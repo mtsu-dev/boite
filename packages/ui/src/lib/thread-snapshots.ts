@@ -11,6 +11,11 @@
  * thread ids as additional data, so a record moved to another slot does not
  * decrypt. A record that does not decrypt or parse is dropped.
  *
+ * The Mac app keeps the key's bytes instead. WebKit wraps a stored CryptoKey
+ * with a key of the login keychain, which is given to the program that made it
+ * alone: signed ad hoc, each update is another program, and macOS asked for the
+ * keychain's password while the web view, waiting for it, held the whole app.
+ *
  * Never kept: an incognito thread or one below it, a thread whose page holds a secret card
  * (pending or not: the card is the only thing that names a secret), and any
  * thread of a connection that is not this owner's (a contact never reaches a
@@ -32,6 +37,7 @@
 
 import type { Account, CoreInfo, MessageId, ModelInfo, Principal, Project, ProviderSummary, Thread, ThreadSummary } from '@boite/contracts';
 import type { ProjectGroupLayout } from './project-thread-view.svelte';
+import { macShell } from './shell-platform';
 
 export const SNAPSHOT_THREADS = 8;
 export const SNAPSHOT_BYTES = 512 * 1024;
@@ -53,7 +59,7 @@ export const SNAPSHOT_READ_WAIT_MS = 250;
  * (a `CryptoKey` read back from IndexedDB is a new object each time), and the
  * addresses this device reached it at, for a purge by address.
  */
-export interface SnapshotMachine { machine: string; id: string; key: CryptoKey; urls: string[] }
+export interface SnapshotMachine { machine: string; id: string; key: CryptoKey | Uint8Array<ArrayBuffer>; urls: string[] }
 /** What can be listed without decrypting: which thread, how big, when last written. */
 export interface SnapshotMeta { machine: string; threadId: string; bytes: number; openedAt: number }
 export interface SnapshotData { iv: Uint8Array; data: ArrayBuffer }
@@ -74,6 +80,8 @@ const UNREADABLE: SnapshotMark = { all: Number.NaN, purge: Number.NaN, url: Numb
 
 /** The storage the snapshots sit in: IndexedDB in the app, a Map in tests. Each method is one atomic step. */
 export interface SnapshotDb {
+  /** Whether a key is stored as its bytes rather than as a `CryptoKey`: the Mac app. */
+  readonly keyBytes?: boolean;
   machine(machine: string): Promise<SnapshotMachine | undefined>;
   machines(): Promise<SnapshotMachine[]>;
   /** The generations and key a write of `threadId`, reaching the machine at `address`, starts from. */
@@ -309,13 +317,18 @@ function readAll(asks: (() => IDBRequest)[], then: (results: unknown[]) => void)
 
 const dropRange = (machine?: string) => machine === undefined ? IDBKeyRange.bound(['drop'], ['drop', []]) : IDBKeyRange.bound(['drop', machine], ['drop', machine, []]);
 
-/** IndexedDB: machines by id, metadata and encrypted data by `[machine, threadId]`, generations by `GenerationKey`. */
+/**
+ * IndexedDB: machines by id, metadata and encrypted data by `[machine, threadId]`, generations by `GenerationKey`.
+ * With `keyBytes`, one version later: the keys that an earlier build stored go unread.
+ */
 export class IndexedSnapshotDb implements SnapshotDb {
   #db: Promise<IDBDatabase> | null = null;
 
+  constructor(readonly keyBytes = false) {}
+
   #open(): Promise<IDBDatabase> {
     return this.#db ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(DATABASE, DATABASE_VERSION);
+      const request = indexedDB.open(DATABASE, DATABASE_VERSION + (this.keyBytes ? 1 : 0));
       request.onupgradeneeded = () => {
         const db = request.result;
         for (const name of [...db.objectStoreNames]) db.deleteObjectStore(name);
@@ -629,7 +642,8 @@ export class ThreadSnapshots {
       // A key made since a mark that found none is fine: the commit checks no purge came since.
       let kept = entry && (!mark || mark.keyId === null || entry.id === mark.keyId) ? entry : undefined;
       if (!entry && mark?.keyId === null) {
-        const key = await this.#subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+        const key = this.#db.keyBytes ? crypto.getRandomValues(new Uint8Array(32))
+          : await this.#subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
         // Another window may make this machine's first key at the same time: the one stored first is everyone's.
         // With no address yet: the mark's goes on with the first record put (`put`), so a write that never lands maps none.
         const made = { machine, id: crypto.randomUUID(), key, urls: [] };
@@ -637,7 +651,7 @@ export class ThreadSnapshots {
         kept = await this.#db.addMachine(made, mark, threadId).catch(() => this.#db.machine(machine));
       }
       if (!kept) return undefined;
-      held = { id: kept.id, key: kept.key };
+      held = { id: kept.id, key: ArrayBuffer.isView(kept.key) ? await this.#subtle.importKey('raw', kept.key, 'AES-GCM', false, ['encrypt', 'decrypt']) : kept.key };
       this.#keys.set(machine, Promise.resolve(held));
     }
     return held;
@@ -832,7 +846,7 @@ export function threadSnapshots(): ThreadSnapshots | null {
   if (shared !== undefined) return shared;
   const subtle = globalThis.crypto?.subtle;
   shared = typeof indexedDB === 'undefined' || !subtle || import.meta.env.MODE === 'test' ? null
-    : new ThreadSnapshots({ db: new IndexedSnapshotDb(), subtle, channel: typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null });
+    : new ThreadSnapshots({ db: new IndexedSnapshotDb(macShell()), subtle, channel: typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null });
   return shared;
 }
 
