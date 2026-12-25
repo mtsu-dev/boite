@@ -81,8 +81,11 @@ export interface QuotaAlert {
   at: Timestamp;
 }
 
-/** An address, or a gateway's shortened one (`chris@…`): the local part, then a domain or the ellipsis that stands for it. */
-const EMAIL = /([\p{L}\p{N}._%+-]+)@((?:[\p{L}\p{N}-]+\.)+\p{L}{2,}|\u2026)/gu;
+/**
+ * An address, or a gateway's shortened one (`chris@…`): the local part, then a domain or the ellipsis that stands for it.
+ * It also matches a word without what makes it an address, so that a long one is read once and not again from each letter.
+ */
+const EMAIL = /[\p{L}\p{N}._%+-]+(@(?:(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}|\u2026))?/gu;
 
 /**
  * Text that names an account cut around its email addresses, in order: the
@@ -93,6 +96,7 @@ export function emailParts(text: string): { text: string; email: boolean }[] {
   const parts: { text: string; email: boolean }[] = [];
   let last = 0;
   for (const match of text.matchAll(EMAIL)) {
+    if (!match[1]) continue;
     if (match.index > last) parts.push({ text: text.slice(last, match.index), email: false });
     parts.push({ text: match[0], email: true });
     last = match.index + match[0].length;
@@ -103,7 +107,7 @@ export function emailParts(text: string): { text: string; email: boolean }[] {
 
 /** The same text with its addresses left out, for what cannot blur: a system notification on a locked screen. */
 export function withoutEmails(text: string): string {
-  return text.replace(EMAIL, '').replace(/\(\s*\)/g, '').split(' \u00b7 ').map((part) => part.trim()).filter(Boolean).join(' \u00b7 ');
+  return text.replace(EMAIL, (word, domain?: string) => domain ? '' : word).replace(/\(\s*\)/g, '').split(' \u00b7 ').map((part) => part.trim()).filter(Boolean).join(' \u00b7 ');
 }
 
 /**
