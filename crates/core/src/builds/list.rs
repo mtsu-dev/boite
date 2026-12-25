@@ -1,7 +1,7 @@
 //! The machines that lend themselves, as the fleet of this one reads them: a file of its own in a folder where others
-//! may keep theirs.
+//! may keep theirs. There is none while this machine does not take part.
 
-use super::{DOCUMENT, Lenders};
+use super::{DOCUMENT, Lenders, shares};
 use crate::{
     App,
     disk::write_private,
@@ -58,7 +58,7 @@ fn names(own: String, machines: &[&str]) -> Vec<String> {
 pub fn write(tx: &mut Tx) -> Result<()> {
     let app = tx.app;
     let said: Lenders = tx.document(DOCUMENT)?;
-    let mut lenders = group::others(tx, app)?;
+    let mut lenders = if shares(tx)? { group::others(tx, app)? } else { vec![] };
     lenders.retain(|member| said.get(&member.card.core_id).is_some_and(|said| said.lends && said.able));
     let path = place(app).filter(|_| !lenders.is_empty());
     let written: Written = tx.document(WRITTEN)?;

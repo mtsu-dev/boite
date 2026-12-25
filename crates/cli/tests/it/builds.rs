@@ -94,6 +94,7 @@ impl Pair {
     }
 
     async fn lend(&self) {
+        self.near.set(json!({ "groupBuilds": true })).await;
         self.far.set(json!({ "groupBuilds": true })).await;
         self.lends(true).await;
     }
@@ -158,8 +159,9 @@ impl Link {
 #[tokio::test]
 async fn a_machine_that_lends_itself_is_reached_and_no_other() {
     let pair = Pair::new().await;
+    pair.near.set(json!({ "groupBuilds": true })).await;
     let listed = pair.near.call::<List>(Empty {}).await;
-    assert!(listed.fleet && !listed.lends && listed.machines.iter().all(|machine| !machine.lends));
+    assert!(listed.fleet && listed.lends && listed.machines.iter().all(|machine| !machine.lends));
     let (code, why) = pair.link().over().await;
     assert_eq!(code, Some(255));
     assert!(why.ends_with("does not lend itself to the builds of other machines."), "{why}");
@@ -201,6 +203,27 @@ async fn a_machine_that_lends_itself_is_reached_and_no_other() {
     pair.lends(false).await;
     soon("the list goes", async || pair.list().is_none()).await;
     assert!(own.exists());
+}
+
+/// Whoever lent itself is found again as soon as the switch is back.
+#[tokio::test]
+async fn the_builds_of_a_machine_that_takes_no_part_stay_there() {
+    let pair = Pair::lending().await;
+    soon("the fleet can read of it", async || pair.list().is_some()).await;
+    let mut open = pair.link();
+    open.begin().await;
+    pair.near.set(json!({ "groupBuilds": false })).await;
+    for link in [open, pair.link()] {
+        let (code, why) = link.over().await;
+        assert_eq!(code, Some(255));
+        assert!(why.starts_with("Builds between machines is off on "), "{why}");
+    }
+    soon("the list goes", async || pair.list().is_none()).await;
+    let listed = pair.near.call::<List>(Empty {}).await;
+    assert!(!listed.lends && listed.machines[0].lends, "the other one still lends itself");
+    pair.near.set(json!({ "groupBuilds": true })).await;
+    soon("the list is back", async || pair.list().is_some()).await;
+    pair.link().begin().await;
 }
 
 #[tokio::test]

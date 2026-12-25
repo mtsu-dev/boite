@@ -15,7 +15,12 @@ use api::{
 };
 use host::Spec;
 use serde::Deserialize;
-use std::{collections::HashMap, env, mem, path::Path, time::Duration};
+use std::{
+    collections::HashMap,
+    env, mem,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{
     sync::watch,
     time::{sleep, timeout},
@@ -74,30 +79,44 @@ pub async fn of(Ctx { app, .. }: Ctx, RunsParams { thread_id }: RunsParams) -> R
         tokio::spawn(follow(app, spec));
         let _ = timeout(FIRST, news.changed()).await;
     }
+    // The disk may take its time, and whoever holds the lock has everybody wait.
+    let place = Place::of(&cwd);
     let mut watch = app.builds.watch.lock();
-    let runs = from(&watch.runs, &cwd);
+    let runs = place.runs(&watch.runs);
     if let Some(said) = watch.looked.get_mut(&thread_id) {
         said.clone_from(&runs);
     }
     Ok(runs)
 }
 
-/// Those asked from the checkout that holds a folder, the last asked first. A worktree may lie in the checkout it is of,
-/// so the nearest one counts. Where Git knows none, each folder above does.
-fn from(runs: &[Seen], cwd: &str) -> Vec<Run> {
-    let real = host::real(Path::new(cwd)).unwrap_or_else(|_| cwd.into());
-    let folders = [Path::new(cwd), &real];
-    let checkouts = folders.map(|folder| folder.ancestors().find(|folder| folder.join(".git").exists()));
-    let is_its = |seen: &&Seen| {
-        folders.iter().zip(checkouts).any(|(folder, checkout)| match checkout {
-            Some(checkout) => checkout == Path::new(&seen.path),
-            None => folder.starts_with(&seen.path),
-        })
-    };
-    let mut own: Vec<_> = runs.iter().filter(is_its).map(|seen| seen.run.clone()).collect();
-    own.sort_by_key(|run| std::cmp::Reverse(run.asked));
-    own.truncate(MOST);
-    own
+/// A folder under both its names, as it is given and as it really is, each with the checkout that holds it. A worktree may
+/// lie in the checkout it is of, so the nearest one counts.
+struct Place([(PathBuf, Option<PathBuf>); 2]);
+
+impl Place {
+    fn of(cwd: &str) -> Self {
+        let real = host::real(Path::new(cwd)).unwrap_or_else(|_| cwd.into());
+        Self([cwd.into(), real].map(|folder| {
+            let checkout = folder.ancestors().find(|folder| folder.join(".git").exists()).map(Path::to_path_buf);
+            (folder, checkout)
+        }))
+    }
+
+    /// Those asked from its checkout, the last asked first. Where Git knows none, from each folder above.
+    fn runs(&self, all: &[Seen]) -> Vec<Run> {
+        let is_its = |seen: &&Seen| {
+            // One whose fleet no longer knows where it came from is of nobody.
+            !seen.path.is_empty()
+                && self.0.iter().any(|(folder, checkout)| match checkout {
+                    Some(checkout) => checkout == Path::new(&seen.path),
+                    None => folder.starts_with(&seen.path),
+                })
+        };
+        let mut own: Vec<_> = all.iter().filter(is_its).map(|seen| seen.run.clone()).collect();
+        own.sort_by_key(|run| std::cmp::Reverse(run.asked));
+        own.truncate(MOST);
+        own
+    }
 }
 
 /// As long as somebody looks. A fleet that ends meanwhile runs nothing, and is asked again.
@@ -160,7 +179,7 @@ fn heard(app: &'static App, runs: Vec<Seen>) {
     for (thread_id, said) in looked {
         // One that was deleted has nobody to tell.
         let Ok(cwd) = app.read(|view| Ok(view.get::<Thread>(thread_id)?.cwd)) else { continue };
-        let now = from(&runs, &cwd);
+        let now = Place::of(&cwd).runs(&runs);
         if now != said {
             app.builds.watch.lock().looked.insert(thread_id, now.clone());
             app.hub.lock().emit(&Ran { thread_id, runs: now });
@@ -181,13 +200,14 @@ mod tests {
              "began":null,"secs":null,"cpu":null,"cmd":"cargo test","note":"m3 is busy"},
             {"run":"boite-13","path":"/work/boite","state":"ok","box":"m3","asked":9,"began":9,"secs":4,"cpu":12.5,
              "cmd":"cargo build","note":""},
-            {"run":"other-1","path":"/work/boiteos","state":"runs","box":"m3","asked":7,"cmd":"make"}],"boxes":[]}"#;
+            {"run":"other-1","path":"/work/boiteos","state":"runs","box":"m3","asked":7,"cmd":"make"},
+            {"run":"lost-1","path":"","state":"ok","box":"m3","asked":8,"cmd":"make"}],"boxes":[]}"#;
         let Line { runs } = serde_json::from_str(line).unwrap();
-        let of = |cwd: &str| from(&runs, cwd).into_iter().map(|run| run.run).collect::<Vec<_>>();
+        let of = |cwd: &str| Place::of(cwd).runs(&runs).into_iter().map(|run| run.run).collect::<Vec<_>>();
         assert_eq!(of("/work/boite/crates"), ["boite-13", "boite-12"]);
         assert_eq!(of("/work/boiteos"), ["other-1"]);
         assert!(of("/work").is_empty());
-        let ended = &from(&runs, "/work/boite")[0];
+        let ended = &Place::of("/work/boite").runs(&runs)[0];
         assert_eq!((ended.machine.as_deref(), ended.cpu, ended.secs), (Some("m3"), Some(12.5), Some(4.0)));
     }
 
@@ -203,7 +223,10 @@ mod tests {
         let run = |name: &str, path: &Path| json!({ "run": name, "path": path, "state": "ok", "asked": 1, "cmd": "x" });
         let line = json!({ "runs": [run("project-1", &project), run("project-2", &worktree)] }).to_string();
         let Line { runs } = serde_json::from_str(&line).unwrap();
-        let of = |cwd: &Path| from(&runs, &cwd.to_string_lossy()).into_iter().map(|run| run.run).collect::<Vec<_>>();
+        let of = |cwd: &Path| {
+            let own = Place::of(&cwd.to_string_lossy()).runs(&runs);
+            own.into_iter().map(|run| run.run).collect::<Vec<_>>()
+        };
         assert_eq!(of(&worktree.join("src")), ["project-2"]);
         assert_eq!((of(&worktree), of(&project)), (vec!["project-2".into()], vec!["project-1".into()]));
         fs::remove_dir_all(&root).unwrap();

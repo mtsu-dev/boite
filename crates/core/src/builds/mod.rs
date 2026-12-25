@@ -1,10 +1,10 @@
 //! The machines of a group that run each other's builds.
 //!
 //! Boite decides nothing of a build: the program `fleet` of each machine does, and it needs a way to the others. Here is
-//! that way. A machine whose owner [lends it](Settings::group_builds) says so to the others, this core writes those that
-//! do in a [list](list) that the fleet reads, and what the fleet then starts, `boite builds link`, becomes a
-//! [stream](link) between the two, made of [frames](wire) that only they can read, which ends at the
-//! [socket](fleet) of the fleet there.
+//! that way. A machine whose owner [has it take part](Settings::group_builds) says so to the others, this core writes
+//! those that do in a [list](list) that the fleet reads if it does too, and what the fleet then starts,
+//! `boite builds link`, becomes a [stream](link) between the two, made of [frames](wire) that only they can read, which
+//! ends at the [socket](fleet) of the fleet there.
 
 mod fleet;
 mod link;
@@ -74,7 +74,7 @@ pub fn routes(routes: &mut Routes) {
             let why = match said.get(&core_id) {
                 Some(Said { able: false, .. }) => Some("it has no fleet".to_string()),
                 Some(Said { lends: false, .. }) => {
-                    Some("its owner has not turned on Builds from other machines there".into())
+                    Some("its owner has not turned on Builds between machines there".into())
                 }
                 Some(_) => None,
                 None => Some("it has not said so yet: it is off, or its Boite is too old".into()),
@@ -86,13 +86,20 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Runs, _>(runs::of);
 }
 
-/// Whether the others may use this machine.
-fn lends(db: &Db) -> Result<bool> {
-    Ok(settings(db)?.group_builds && has_fleet() && !policy::forbids(Rule::NetworkGroups))
+/// Whether this machine takes part: its builds may go to the others.
+fn shares(db: &Db) -> Result<bool> {
+    Ok(settings(db)?.group_builds && !policy::forbids(Rule::NetworkGroups))
 }
 
-/// The switch of this machine moved: the streams that it does not allow any more end, and the others are to hear of it.
+/// Whether the others may use this machine.
+fn lends(db: &Db) -> Result<bool> {
+    Ok(has_fleet() && shares(db)?)
+}
+
+/// The switch of this machine moved: the streams that it does not allow any more end, its fleet finds the others or
+/// does not any more, and they are to hear of it.
 pub fn moved(tx: &mut Tx) -> Result<()> {
+    list::write(tx)?;
     for other in group::others(tx, tx.app)? {
         group::call(tx, &other.card.core_id)?;
     }

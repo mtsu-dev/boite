@@ -116,7 +116,7 @@ export const fr: Translation = {
       cacheKeepalive: 'Garder le cache du prompt au chaud',
       backgroundCompaction: 'Compaction en arrière-plan',
       groupThreads: 'Laisser les autres machines lancer des conversations et ajouter des projets ici',
-      groupBuilds: 'Laisser les agents des autres machines compiler ici',
+      groupBuilds: 'Partager les compilations avec les autres machines du groupe',
       groupBots: "Laisser les mochis des autres machines s'occuper des projets ici",
     },
     zero: {

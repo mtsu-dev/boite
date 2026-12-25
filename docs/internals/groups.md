@@ -929,19 +929,20 @@ schedules, installs a fleet or looks at what passes. Only the Rust core does so:
 the TypeScript core answers as a machine without a fleet, so the settings show
 no switch and the others neither list nor reach it.
 
-- **The switch** is `groupBuilds`, each machine's own, off by default. A Linux
-  machine with a fleet (its link socket, or the program on `PATH`) says
-  `features.fleet`, and only then do the settings show it and may an agent read
-  it or ask for it. An agent may ask for it on another machine, which says
-  whether it can (`able`; one that does not say cannot). The others hear of the
-  switch as `setting.changed` (`key`, `value`, `able`), carried by visits, so a
-  machine that was off hears it when it is back. It is told again to one that
-  starts, as the Boite it had before may have been too old to keep it.
+- **The switch** is `groupBuilds`, each machine's own, off by default. It goes
+  both ways: with it off, a machine neither runs the builds of the others nor
+  sends them its own. A Linux machine with a fleet (its link socket, or the
+  program on `PATH`) says `features.fleet`, and only then do the settings show it
+  and may an agent read it or ask for it. An agent may ask for it on another
+  machine, which says whether it can (`able`; one that does not say cannot). The
+  others hear of the switch as `setting.changed` (`key`, `value`, `able`), carried
+  by visits, so a machine that was off hears it when it is back. It is told again
+  to one that starts, as the Boite it had before may have been too old to keep it.
 - **The list**: a core writes `$XDG_CONFIG_HOME/fleet.d/boite-<id>.json`
   (`~/.config` without it; the first 8 characters of its id), mode 0600, one box
-  for each member that lends itself, whether a fleet is here yet or not. A name
-  that this machine or another box has gets a number (`Studio 2`). It takes away
-  only a file it wrote, and touches no other.
+  for each member that lends itself, whether a fleet is here yet or not, and none
+  while its own switch is off. A name that this machine or another box has gets a
+  number (`Studio 2`). It takes away only a file it wrote, and touches no other.
 - **Opening**: `boite builds link <machine>` upgrades `GET /builds/link/<machine>`
   on its own core with the owner's token. That core asks `builds.open` with 32
   fresh bytes and gets a ticket, good once and for 5 s, then upgrades

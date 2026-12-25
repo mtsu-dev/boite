@@ -38,8 +38,8 @@ pub async fn list(boite: Boite) -> Result<Said> {
     let builds = boite.call::<List>(Empty {}).await?;
     let own = match (builds.fleet, builds.lends) {
         (false, _) => "This machine has no fleet: it neither lends itself nor uses another.",
-        (_, true) => "This machine lends itself to the builds of the others.",
-        _ => "This machine does not lend itself (Settings, Machines and updates).",
+        (_, true) => "This machine lends itself to the builds of the others, and uses theirs.",
+        _ => "This machine takes no part, so its builds stay here (Settings, Machines and updates).",
     };
     let others = builds.machines.iter().map(|machine| match &machine.why {
         None => format!("{} {}: lends itself", machine.core_id, machine.name),

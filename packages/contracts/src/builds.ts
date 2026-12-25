@@ -16,7 +16,7 @@ export interface BuildLender {
 export interface Builds {
   /** This machine has a fleet: without one it neither lends itself nor uses another. */
   fleet: boolean;
-  /** The other machines may run their builds here (`Settings.groupBuilds`). */
+  /** The other machines may run their builds here, and this one there (`Settings.groupBuilds`). */
   lends: boolean;
   machines: BuildLender[];
 }

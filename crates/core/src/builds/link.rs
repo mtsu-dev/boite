@@ -3,7 +3,7 @@
 //! and says nothing to anybody without the key.
 
 use super::{
-    fleet, lends,
+    fleet, lends, shares,
     wire::{Fault, Frame, NO_FLEET, Reader, Sink, Source, Writer, carry, keys},
 };
 use crate::{
@@ -154,6 +154,8 @@ pub fn accept(app: &'static App, mut request: Request<Incoming>, door: watch::Re
         }
         let (mut from_there, mut to_there) = (Source::Frames(reader), Sink::Frames(writer));
         let done = async {
+            // Before a fleet is started for nothing.
+            allowed(app, &from, true).map_err(Fault::away)?;
             let (from_fleet, to_fleet) = split(fleet::join(app).await?);
             let (mut from_fleet, mut to_fleet) = (Source::Bytes(from_fleet), Sink::Bytes(to_fleet));
             let done = both(&mut from_there, &mut to_there, &mut from_fleet, &mut to_fleet);
@@ -217,8 +219,8 @@ async fn end(done: Result<(), Fault>, to: &mut Sink<impl AsyncWrite + Unpin>) {
     }
 }
 
-/// Goes on with a stream as long as the two machines are in one group, the policy here leaves it open, and this one
-/// lends itself if it is the one that builds.
+/// Goes on with a stream as long as the two machines are in one group and this one takes part: it lends itself if it is
+/// the one that builds.
 async fn within(
     app: &'static App,
     with: &Member,
@@ -246,14 +248,17 @@ async fn within(
 }
 
 fn allowed(app: &'static App, with: &Member, is_lent: bool) -> Result<(), String> {
-    let (id, name) = (&with.card.core_id, &with.card.name);
-    let now = app.read(|view| Ok((group::member(view, id).is_ok(), !is_lent || lends(view)?)));
+    let (id, name, own) = (&with.card.core_id, &with.card.name, group::own_name());
+    let now =
+        app.read(|view| Ok((group::member(view, id).is_ok(), if is_lent { lends(view)? } else { shares(view)? })));
     match now.map_err(|error| error.problem().message)? {
-        (false, _) => Err(format!("{name} and {} are not in one group any more.", group::own_name())),
-        (_, false) => {
-            Err(format!("{} does not lend itself to the builds of other machines any more.", group::own_name()))
+        (true, true) => Ok(()),
+        (false, _) => Err(format!("{name} and {own} are not in one group any more.")),
+        _ if is_lent => Err(format!("{own} does not lend itself to the builds of other machines any more.")),
+        _ => {
+            policy::check(Rule::NetworkGroups).map_err(|error| error.problem().message)?;
+            Err(format!("Builds between machines is off on {own}, so its builds stay there."))
         }
-        _ => policy::check(Rule::NetworkGroups).map_err(|error| error.problem().message),
     }
 }
 
@@ -267,6 +272,7 @@ async fn reach(app: &'static App, to: &str) -> Result<Far, Fault> {
     let member = others.iter().find(is_it).cloned();
     let member =
         member.ok_or_else(|| Fault::away(format!("No machine of the group is {to}. boite builds lists them.")))?;
+    allowed(app, &member, false).map_err(Fault::away)?;
     let (id, name) = (&member.card.core_id, &member.card.name);
     let fresh = seal::random().map_err(away)?;
     let open = Open { key: BASE64.encode(fresh) };

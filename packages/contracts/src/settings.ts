@@ -354,10 +354,10 @@ export interface Settings {
    */
   groupBots?: boolean;
   /**
-   * The agents of the other machines of this machine's group may run builds
-   * here, through its fleet, each in a folder of its own. Turned off, every
-   * open stream ends at once. Only a machine with a fleet can. Each machine
-   * decides for itself. Missing reads as off.
+   * This machine and the others of its group that have it on run each other's
+   * builds, through their fleets, each in a folder of its own. Turned off,
+   * nothing comes or goes, and every open stream ends at once. Only a machine
+   * with a fleet can. Each machine decides for itself. Missing reads as off.
    */
   groupBuilds?: boolean;
   /**
