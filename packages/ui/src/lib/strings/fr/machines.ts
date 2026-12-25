@@ -48,7 +48,7 @@ export const fr: Translation = {
     groupThreadsHint: "Les agents des autres machines du groupe peuvent lancer des conversations sur cette machine, dans ses projets, avec leur propre agent (boite thread new --machine), et ajouter ses dossiers comme projets (boite projects add --machine). Désactivé par défaut.",
     groupThreadsBrief: 'Leurs agents peuvent lancer des conversations et ajouter des projets ici.',
     groupBuilds: 'Compilations entre machines',
-    groupBuildsBrief: 'Les machines où ce réglage est activé exécutent des commandes les unes pour les autres, chacune dans un dossier à part.',
+    groupBuildsBrief: 'Celles qui l’activent exécutent les commandes des autres, dans des dossiers à part.',
     groupBuildsHint: "Les machines du groupe où ce réglage est activé exécutent des commandes les unes pour les autres, comme des compilations et des tests : les agents des autres peuvent utiliser cette machine, et ceux d’ici leur envoyer les fichiers de leur dossier de travail. Chaque commande s’exécute dans un dossier à part, et ses changements y restent. Désactiver ce réglage arrête les deux. Désactivé par défaut.",
     groupBots: 'Mochis des autres machines',
     groupBotsBrief: "Leurs mochis personnels ont accès à tous les projets actifs hors brouillons.",
