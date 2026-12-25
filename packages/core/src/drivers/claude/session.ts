@@ -221,7 +221,7 @@ export class ClaudeSession {
       // The turn opened for what the CLI writes on its own takes that output
       // and sends no prompt; any other turn takes it first, without its result.
       this.#woken = false;
-      const adopted = turn.ctx.turn.execution?.operation === 'background';
+      const adopted = turn.ctx.adoptsOutput === true;
       const replay = this.#orphans;
       this.#orphans = [];
       for (const message of replay) {
@@ -237,10 +237,10 @@ export class ClaudeSession {
     } else {
       // Bookkeeping that no output followed was already applied as it came.
       this.#orphans = [];
-      if (turn.ctx.turn.execution?.operation === 'background') {
+      if (turn.ctx.adoptsOutput) {
         // Nothing to adopt: whatever woke the core is already gone.
         this.#waiting.pop();
-        turn.settle();
+        turn.outputGone();
         this.#afterTurns();
         return;
       }
