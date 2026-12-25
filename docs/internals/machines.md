@@ -718,7 +718,14 @@ thread, 4 MiB on the device; the least recently opened goes first, never the
 one just written, whatever the clock says. Each record
 is AES-GCM encrypted under a key made once per machine, non-extractable and
 kept in IndexedDB as a `CryptoKey`, with a random 96-bit IV per record and the
-machine and thread ids as additional data. A record that does not decrypt
+machine and thread ids as additional data. The Mac app keeps the key's bytes
+instead (`macShell`): WebKit wraps a stored `CryptoKey` with a key of the login
+keychain, which macOS gives to the program that made it alone. Our builds are
+signed ad hoc, so each update was another program to it: macOS asked for the
+keychain's password, and the whole app stood still until the answer. That app opens the database one
+version later (3), which drops what earlier builds stored without reading it; an
+older build started after it, such as a Release after a Nightly, finds a version
+it cannot open and keeps no copy. A record that does not decrypt
 with the key a page holds is tried once with the key stored now, which another
 window may have made since, and dropped only if that fails too. Two windows
 making a machine's first key at once both keep the one stored first: one

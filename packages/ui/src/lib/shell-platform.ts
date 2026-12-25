@@ -37,3 +37,8 @@ export function linuxShell(userAgent = typeof navigator === 'undefined' ? '' : n
 export function windowsShell(userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
   return desktopShell() && /\bWindows\b/.test(userAgent);
 }
+
+/** Whether this page runs in the macOS desktop shell, whose web view is WebKit. */
+export function macShell(userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
+  return desktopShell() && /\bMacintosh\b/.test(userAgent);
+}

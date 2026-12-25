@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import type { Message, Thread } from '@boite/contracts';
-import { MemorySnapshotDb, SNAPSHOT_BYTES, SNAPSHOT_THREADS, SNAPSHOT_TOTAL, ThreadSnapshots, deviceScope, setThreadSnapshots, tokenScope, transcriptKey } from './thread-snapshots';
+import { MemorySnapshotDb, SNAPSHOT_BYTES, SNAPSHOT_THREADS, SNAPSHOT_TOTAL, ThreadSnapshots, deviceScope, setThreadSnapshots, threadSnapshots, tokenScope, transcriptKey } from './thread-snapshots';
 import { snapshotPayload } from './store/snapshot-payload';
 import { readEnvironments, removeEnvironment, revokeDeviceKey, revokeEnvironment, upsertEnvironment } from './endpoint-env';
 import { deviceKey } from './device-key';
@@ -35,12 +35,45 @@ test('a written thread reads back whole, and is stored encrypted under a key tha
   expect(record.iv.byteLength).toBe(12);
   expect(new TextDecoder().decode(record.data)).not.toContain('private line');
   const { key } = (await db.machine('core-a'))!;
-  expect(key.extractable).toBe(false);
-  await expect(crypto.subtle.exportKey('raw', key)).rejects.toThrow();
+  expect((key as CryptoKey).extractable).toBe(false);
+  await expect(crypto.subtle.exportKey('raw', key as CryptoKey)).rejects.toThrow();
   // Each record has its own IV.
   await snapshots.write('core-a', null, thread('t2'), null);
   const ivs = [...db.records.values()].map(entry => [...entry.iv].join(','));
   expect(new Set(ivs).size).toBe(2);
+});
+
+test('in the Mac app the key is stored as bytes, and a page that starts again reads with it', async () => {
+  const db = Object.assign(new MemorySnapshotDb(), { keyBytes: true }), options = { db, subtle: crypto.subtle };
+  const snapshots = new ThreadSnapshots(options);
+  await snapshots.write('core-a', null, thread('t1', 'a private line'), 't1-m1' as never);
+  // A CryptoKey in the database, and WebKit asks the keychain for its password before it reads it.
+  const { key } = (await db.machine('core-a'))!;
+  expect(key).toBeInstanceOf(Uint8Array);
+  expect((key as Uint8Array).byteLength).toBe(32);
+  expect(new TextDecoder().decode([...db.records.values()][0]!.data)).not.toContain('private line');
+  const restarted = new ThreadSnapshots(options);
+  expect((await restarted.read('core-a', 't1'))?.after).toBe('t1-m1');
+  await restarted.write('core-a', null, thread('t2'), 't2-m1' as never);
+  expect((await snapshots.read('core-a', 't2'))?.after).toBe('t2-m1');
+});
+
+test('the Mac app opens the database one version later, which drops the keys of earlier builds without reading them', () => {
+  const asked: unknown[] = [];
+  vi.stubEnv('MODE', 'production');
+  vi.stubGlobal('indexedDB', { open: (...open: unknown[]) => { asked.push(open[1]); return {}; } });
+  const opensAs = (system: string): void => {
+    vi.stubGlobal('navigator', { userAgent: `Mozilla/5.0 (${system}) AppleWebKit/605.1.15 (KHTML, like Gecko)` });
+    setThreadSnapshots(undefined);
+    threadSnapshots()!.warm();
+  };
+  opensAs('Macintosh; Intel Mac OS X 10_15_7');
+  vi.stubGlobal('__TAURI_INTERNALS__', {});
+  opensAs('X11; Linux x86_64');
+  opensAs('Macintosh; Intel Mac OS X 10_15_7');
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  expect(asked).toEqual([2, 2, 3]);
 });
 
 test('a startup list belongs to its credential and core, and forgetting the active endpoint purges it and its transcript', async () => {
