@@ -48,10 +48,11 @@ test.each([
   expect(draw(Ellipsis, props)).toEqual(draw(LucideIcon, { icon: lucide('ellipsis'), ...props }));
 });
 
-test('a shape keeps what a template would read as code or as markup', () => {
-  const source = glyphSource({ name: 'odd', node: [['path', { d: 'M1 1', id: 'a"b{c}&' }]] });
-  expect(source).toContain('id="a&quot;b&#123;c}&amp;"');
-  expect(() => parse(source, { modern: true })).not.toThrow();
+test('a shape keeps what would be read as markup', () => {
+  const source = glyphSource({ name: 'odd', node: [['path', { d: 'M1 1', id: 'a"b<c>&' }]] });
+  const svg = document.body.appendChild(document.createElement('div'));
+  svg.innerHTML = JSON.parse(/glyph\(.*, (".*")\);$/m.exec(source)![1]!) as string;
+  expect(svg.firstElementChild!.id).toBe('a"b<c>&');
 });
 
 test('an import from the barrel reaches the files of its icons alone', () => {

@@ -6,25 +6,48 @@ import type { Plugin } from 'vite';
 type Shape = [tag: string, attributes: Record<string, string | number>, children?: Shape[]];
 interface Icon { name: string; size?: number; width?: number; height?: number; aliases?: string[]; node: Shape[] }
 
-const escaped = (value: string | number): string => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('{', '&#123;');
+const escaped = (value: string | number): string => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 const markup = (shapes: Shape[]): string => shapes.map(([tag, attributes]) =>
-  `<${tag}${Object.entries(attributes).map(([name, value]) => ` ${name}="${escaped(value)}"`).join('')} />`).join('');
+  `<${tag}${Object.entries(attributes).map(([name, value]) => ` ${name}="${escaped(value)}"`).join('')}/>`).join('');
 
-/**
- * One icon as a component of its own: the svg `@lucide/svelte` draws, its shapes in the template. Lucide's file hands
- * the shapes to a shared component, which draws each as a `svelte:element` with its attributes spread on: two
- * components, a template and an effect a shape for a picture that never changes. Here a mount clones the finished svg
- * and one effect sets what the caller chose.
- *
- * It takes the attributes the app gives its icons and no other: `lib/icon-plugin.test.ts` names a caller that wants more.
- */
+/** The attributes the app gives its icons. One takes no other: `lib/icon-plugin.test.ts` names a caller that wants more. */
 export const GLYPH_PROPS = ['size', 'strokeWidth', 'class', 'fill', 'color', 'style', 'aria-hidden', 'aria-label'];
 
-export function glyphSource(icon: Icon): string {
-  const classes = ['lucide', icon.name, ...(icon.aliases ?? [])].filter(name => name.trim() !== '').map((name, at) => at ? `lucide-${name}` : name).concat('lucide-icon').join(' ');
-  return `<script>let { size, strokeWidth, class: extra, fill, color, style, 'aria-hidden': hidden, 'aria-label': label } = $props();</script>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${icon.size ?? icon.width ?? 24} ${icon.size ?? icon.height ?? 24}" stroke-linecap="round" stroke-linejoin="round" width={size ?? 24} height={size ?? 24} fill={fill ?? 'none'} stroke={color || 'currentColor'} stroke-width={strokeWidth ?? 2} class={['${classes}', extra]} {style} aria-hidden={hidden ?? (label ? undefined : 'true')} aria-label={label}>${markup(icon.node)}</svg>
+const SHARED = '\0boite-glyph/glyph.js';
+/**
+ * What every icon does, once for all: a mount clones the finished svg `@lucide/svelte` draws and one effect sets what
+ * the caller chose. Lucide's file hands its shapes to a shared component, which draws each as a `svelte:element` with
+ * its attributes spread on: two components, a template and an effect a shape for a picture that never changes.
+ *
+ * These are the calls Svelte's compiler writes for such a component, by hand because it writes them again for each: 300
+ * icons weighed 100 KB more. A Svelte that renames one fails the build, one that changes one fails the test.
+ */
+const GLYPH = `import * as $ from 'svelte/internal/client';
+export const glyph = (box, classes, shapes) => {
+  const root = $.from_svg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + box + '" stroke-linecap="round" stroke-linejoin="round">' + shapes + '</svg>');
+  return ($$anchor, $$props) => {
+    const svg = root();
+    $.template_effect(() => {
+      $.set_attribute(svg, 'width', $$props.size ?? 24);
+      $.set_attribute(svg, 'height', $$props.size ?? 24);
+      $.set_attribute(svg, 'fill', $$props.fill ?? 'none');
+      $.set_attribute(svg, 'stroke', $$props.color || 'currentColor');
+      $.set_attribute(svg, 'stroke-width', $$props.strokeWidth ?? 2);
+      $.set_class(svg, 0, $.clsx(['lucide ' + classes + ' lucide-icon', $$props.class]));
+      $.set_style(svg, $$props.style);
+      $.set_attribute(svg, 'aria-hidden', $$props['aria-hidden'] ?? ($$props['aria-label'] ? undefined : 'true'));
+      $.set_attribute(svg, 'aria-label', $$props['aria-label']);
+    });
+    $.append($$anchor, svg);
+  };
+};
 `;
+
+/** One icon as a component of its own, which holds its shapes and its names alone. */
+export function glyphSource(icon: Icon): string {
+  const classes = [icon.name, ...(icon.aliases ?? [])].filter(name => name.trim() !== '').map(name => `lucide-${name}`).join(' ');
+  const box = `0 0 ${icon.size ?? icon.width ?? 24} ${icon.size ?? icon.height ?? 24}`;
+  return `import { glyph } from ${JSON.stringify(SHARED)};\nexport default /*#__PURE__*/ glyph(${[box, classes, markup(icon.node)].map(text => JSON.stringify(text)).join(', ')});\n`;
 }
 
 /** The shapes one of Lucide's own files holds. */
@@ -34,6 +57,7 @@ export function readGlyph(file: string): Icon {
   return JSON.parse(data) as Icon;
 }
 
+const ICON = '\0boite-icon/';
 const LUCIDE = dirname(createRequire(import.meta.url).resolve('@lucide/svelte'));
 let files: Map<string, string> | undefined;
 
@@ -42,6 +66,13 @@ function fileOf(name: string): string | undefined {
   files ??= new Map(['icons/index.js', 'aliases/aliases.js'].flatMap(list =>
     [...readFileSync(join(LUCIDE, list), 'utf8').matchAll(/^export \{ default as (\w+) \} from '.*\/([\w-]+)\.\w+';$/gm)].map((found): [string, string] => [found[1]!, found[2]!])));
   return files.get(name);
+}
+
+/** The icon a name of the package stands for: a former name leads to today's file. */
+function iconOf(name: string): string {
+  const icon = /^export \{ default \} from ["']\.\/([\w-]+)\.svelte["'];?$/m.exec(readFileSync(join(LUCIDE, 'icons', `${name}.js`), 'utf8'))?.[1];
+  if (!icon) throw new Error(`@lucide/svelte/icons/${name} no longer leads to an icon as this plugin reads it`);
+  return icon;
 }
 
 /**
@@ -70,8 +101,13 @@ export function lucideGlyphs(): Plugin {
     name: 'boite-lucide-glyphs',
     enforce: 'pre',
     apply: (_, { command }) => command === 'build' || !!process.env.VITEST,
+    resolveId(id) {
+      const name = /^@lucide\/svelte\/icons\/([\w-]+)$/.exec(id)?.[1];
+      return name ? { id: `${ICON}${iconOf(name)}.js`, moduleSideEffects: false } : id === SHARED ? id : null;
+    },
     load(id) {
-      return /[\\/]@lucide[\\/]svelte[\\/]dist[\\/]icons[\\/][^\\/?]+\.svelte$/.test(id) ? glyphSource(readGlyph(id)) : null;
+      if (id === SHARED) return GLYPH;
+      return id.startsWith(ICON) ? glyphSource(readGlyph(join(LUCIDE, 'icons', `${id.slice(ICON.length, -'.js'.length)}.svelte`))) : null;
     },
     transform(code, id) {
       return !id.includes('node_modules') && code.includes(`from '@lucide/svelte'`) ? { code: directIcons(code), map: null } : null;

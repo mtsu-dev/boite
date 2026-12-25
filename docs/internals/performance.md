@@ -2309,6 +2309,10 @@ What makes a Back quick:
   (209), a first opening of Settings from 167 to 154, a conversation on a phone
   from 203 to 198, in a build that also catches a press on what moves (`bench/ui-latency.ts --moves --cpu 4`, medians of five runs of each build,
   2026-12-24, a shared Linux runner, 4 processors).
+  What all icons do is written once, in the calls Svelte's compiler makes: a
+  copy in each of the 287 drawn weighed 131 KB of the interface. 1,200 icons
+  take 5.0 ms either way, and 8.1 ms with the attributes spread on, the short
+  way that Svelte offers (medians of 139 rounds, 2026-12-25, Chrome on Linux).
 - An opening goes through the core's answer, and asks for the exchanges with
   other agents, before its first picture. Painted first and asked once idle, a
   conversation came 8 to 18 ms sooner with the CPU 4 times slower, and one with
