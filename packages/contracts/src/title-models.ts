@@ -18,8 +18,8 @@ export const TITLE_MODEL_DEFAULTS: Readonly<Record<string, TitleModelRule>> = {
   claude: { families: [/(?:^|-)haiku(?:-|$)/i], fallback: 'haiku' },
   codex: { families: [/-luna$/i, /-mini$/i], fallback: 'gpt-6-luna' },
   opencode: { families: [], fallback: 'openai/gpt-6-luna' },
-  // DeepSeek Harness writes them on whichever subscription still has quota (`DSH_AUTO_MODEL`).
-  dsh: { families: [], fallback: 'auto/deepseek-flash' },
+  // DeepSeek Harness writes them on Douane's Auto, else on a Flash of one of its subscriptions, never one billed per token.
+  dsh: { families: [/^auto\/deepseek-flash$/, /^(?:opendesign|nexus|opencode_go|mistral)\/\S*deepseek-v\S*-flash/], fallback: 'opencode_go/deepseek-v4.1-flash' },
 };
 
 /** A provider of another id on the same agent takes that agent's defaults. */

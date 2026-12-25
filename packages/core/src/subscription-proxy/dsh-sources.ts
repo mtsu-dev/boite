@@ -41,15 +41,6 @@ function sources(rows: readonly GatewayRow[]): Source[] {
   return [...best.values()].sort((a, b) => rank(a.pool) - rank(b.pool) || a.pool.localeCompare(b.pool));
 }
 
-/** The routes Auto may use, in the order it tries them: one Flash model for each subscription, its ultrafast one if it has it. */
-export function dshAutoRoutes(rows: readonly GatewayRow[]): string[] {
-  const listed = sources(rows);
-  return DSH_AUTO_POOLS.flatMap(pool => {
-    const row = ['flash-ultrafast', 'flash'].map(line => listed.find(source => source.pool === pool && source.line === line)).find(Boolean);
-    return row ? [row.id] : [];
-  });
-}
-
 function label({ id, name }: Source): string {
   // OpenRouter puts the vendor first ("DeepSeek: DeepSeek V4 Pro"). A gateway with no name of its own repeats the id.
   const text = name.replace(/^[^:]+:\s+/, '');
@@ -58,15 +49,17 @@ function label({ id, name }: Source): string {
 }
 
 /**
- * The model list of DeepSeek Harness: Auto, then every source by name. Auto stays
- * the default even when no subscription can serve it, and then says so: a source
- * billed per token is never picked for the user.
+ * The model list of DeepSeek Harness: Auto when this Douane serves it, then every
+ * source by name, subscriptions first. The default is Auto, else the first Flash.
  */
 export function dshCatalog(rows: readonly GatewayRow[]): ModelInfo[] {
-  const models = sources(rows).map(source => {
+  const listed = sources(rows);
+  const models = listed.map(source => {
     const levels = modelCapabilities(source.raw).effort?.levels.map(level => level.id);
     // Every source takes `none`, which not all of them list.
     return dshModel(source.id, label(source), levels?.length ? ['off', ...levels] : undefined);
   });
-  return models.length ? [dshModel(DSH_AUTO_MODEL, 'DeepSeek Flash'), ...models] : [];
+  if (rows.some(row => row.id === DSH_AUTO_MODEL)) return [{ ...dshModel(DSH_AUTO_MODEL, 'DeepSeek Flash'), default: true }, ...models];
+  const first = Math.max(0, listed.findIndex(source => source.line === 'flash'));
+  return models.map((model, index) => ({ ...model, default: index === first }));
 }

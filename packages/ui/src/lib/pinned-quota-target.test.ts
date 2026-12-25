@@ -136,7 +136,7 @@ test('DeepSeek Harness reads the pool of its source, every subscription for Auto
   const mistral = row('mistral', 'gateway-mistral', 'douane');
   const all = [...rows, row('dsh', 'local-dsh'), mistral, row('openrouter', 'gateway-router', 'douane'), pool];
   for (const [model, expected] of [['opencode_go/deepseek-v4.1-flash', [pool]], ['mistral/deepseek-v4-1-flash-1017', [mistral]],
-    ['opendesign/deepseek-v4.1-flash-1214', []], ['auto/deepseek-flash', [pool, mistral]], [null, [pool, mistral]]] as const) {
+    ['opendesign/deepseek-v4.1-flash-1214', []], ['auto/deepseek-flash', [pool, mistral]], [null, [pool]]] as const) {
     expect(pinnedQuotaRows(all, { providerId: 'dsh', model }, dsh, proxy)).toEqual([...expected]);
     expect(pinnedQuotaRows(all, { providerId: 'dsh', model }, dsh, null)).toEqual([]);
   }

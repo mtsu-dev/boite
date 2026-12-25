@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { shareProfile } from '../src/profile-share.ts';
 import type { GatewayQuotaProvider, QuotaWindow, SubscriptionProxy } from '@boite/contracts';
-import { contextAbility, DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE, dshModels, gatewayPoolHasRoom, gatewayPoolSpent, limitQuotaRoute, matchGatewayProvider, subscriptionProxyOnly, subscriptionProxyServes } from '@boite/contracts';
+import { contextAbility, defaultTitleModel, DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE, dshModels, gatewayPoolHasRoom, gatewayPoolSpent, limitQuotaRoute, matchGatewayProvider, subscriptionProxyOnly, subscriptionProxyServes } from '@boite/contracts';
 import { getDriver, setDriver } from '../src/drivers/index.ts';
 import { needsModelDiscovery } from '../src/threads/selection.ts';
 import { agentEnv } from '../src/providers/resolve.ts';
@@ -11,7 +11,7 @@ import { readNativeList } from '../src/providers/saved-catalogs.ts';
 import { updaterEnv } from '../src/providers/update-program.ts';
 import { PROXY_KEY_ENV, PROXY_URL_ENV } from '../src/subscription-proxy/config.ts';
 import { subscriptionProxyEnv } from '../src/subscription-proxy.ts';
-import { dshAutoRoutes, dshCatalog } from '../src/subscription-proxy/dsh-sources.ts';
+import { dshCatalog } from '../src/subscription-proxy/dsh-sources.ts';
 import { fixtureDshProvider } from './dsh-harness.ts';
 import { startTestCore, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -38,14 +38,13 @@ function douane(ids: () => string[]): string {
   return `http://127.0.0.1:${gateway.port}/v1`;
 }
 
-test('the shipped descriptor offers Auto and OpenCode Go, behind Douane alone, in a home of its own', async () => {
+test('the shipped descriptor offers OpenCode Go, behind Douane alone, in a home of its own', async () => {
   harness = await startTestCore();
   const provider = harness.core.providers.require('dsh');
   expect(provider.protocol).toBe('dsh');
   expect(provider.models).toEqual(dshModels());
   expect(provider.models.map(model => [model.id, model.name, model.default, model.effort?.default])).toEqual([
-    ['auto/deepseek-flash', 'DeepSeek Flash · Auto', true, 'max'],
-    ['opencode_go/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214 · OpenCode Go', false, 'max'],
+    ['opencode_go/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214 · OpenCode Go', true, 'max'],
   ]);
   expect(provider.isolation?.alwaysIsolated).toBe(true);
   expect(subscriptionProxyOnly(provider)).toBe(true);
@@ -87,7 +86,7 @@ test('without Douane the account is signed out, lists nothing and reads no quota
 });
 
 test('behind Douane it lists the DeepSeek sources, whatever else the gateway and the agent add, and no child gets the gateway', async () => {
-  let listed = [DSH_GATEWAY_ROUTE, 'mistral/deepseek-v4-1-flash-1017', 'opencode_go/kimi-k3', 'codex/gpt-6.2-sol', 'xai/grok-5'];
+  let listed = [DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE, 'mistral/deepseek-v4-1-flash-1017', 'opencode_go/kimi-k3', 'codex/gpt-6.2-sol', 'xai/grok-5'];
   const url = douane(() => listed);
   const restore = setDriver('dsh', { ...getDriver('dsh'), probe: async () => ({
     models: [{ id: 'opencode_go/glm-6', name: 'GLM 6' }, { ...dshModels()[0]!, name: 'renamed by the agent' }], probedAt: 1,
@@ -155,7 +154,8 @@ test('behind Douane it lists the DeepSeek sources, whatever else the gateway and
 
     // After a restart nothing has read the list yet: a source named outside the picker asks for it.
     expect(needsModelDiscovery(provider, 'unread', 'mistral/deepseek-v4-1-flash-1017', null, null)).toBe(true);
-    expect(needsModelDiscovery(provider, 'unread', DSH_AUTO_MODEL, 'max', null)).toBe(false);
+    expect(needsModelDiscovery(provider, 'unread', DSH_AUTO_MODEL, 'max', null)).toBe(true);
+    expect(needsModelDiscovery(provider, 'unread', DSH_GATEWAY_ROUTE, 'max', null)).toBe(false);
 
     // A Douane without a current DeepSeek model has nothing to offer it.
     listed = ['opencode_go/kimi-k3', 'openrouter/deepseek/deepseek-chat-v3-0324'];
@@ -163,7 +163,7 @@ test('behind Douane it lists the DeepSeek sources, whatever else the gateway and
   } finally { restore(); }
 });
 
-test('the catalog names each source, keeps its newest checkpoint, and Auto stays off per-token sources', () => {
+test('the catalog names each source, keeps its newest checkpoint, and has Auto only when Douane serves it', () => {
   const row = (id: string, name = id, efforts?: string[]) => ({ id, name, raw: { id, ...(efforts ? { reasoning_efforts: efforts } : {}) } });
   const router = [row('openrouter/deepseek/deepseek-v3.2', 'DeepSeek: DeepSeek V3.2'),
     row('openrouter/deepseek/deepseek-v4-pro-0813', 'DeepSeek: DeepSeek V4 Pro 0813', ['max', 'high', 'low', 'none']),
@@ -171,7 +171,7 @@ test('the catalog names each source, keeps its newest checkpoint, and Auto stays
     row('openrouter/deepseek/deepseek-v4.1-flash-1214', 'DeepSeek: DeepSeek V4.1 Flash 1214'),
     row('openrouter/deepseek/deepseek-v4.1-flash', 'DeepSeek: DeepSeek V4.1 Flash'),
     row('openrouter/deepseek/deepseek-v4.1-flash-1214:tee'), row('openrouter/~deepseek/deepseek-flash-latest')];
-  const rows = [...router, row('mistral/deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'),
+  const rows = [row(DSH_AUTO_MODEL, 'DeepSeek Flash'), ...router, row('mistral/deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'),
     row('opencode_go/deepseek-v4-pro', 'DeepSeek V4 Pro', ['max', 'high']), row('opencode_go/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214'),
     row('nexus/accounts/fireworks/models/deepseek-v4p1-flash-1214', 'DeepSeek V4.1 Flash 1214'),
     row('nexus/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast', 'DeepSeek V4.1 Flash 1214 Ultra-fast'),
@@ -184,9 +184,14 @@ test('the catalog names each source, keeps its newest checkpoint, and Auto stays
   ]);
   expect(models[4]!.effort).toMatchObject({ levels: [{ id: 'off' }, { id: 'high' }, { id: 'max' }], default: 'max' });
   expect(models[1]!.effort?.levels).toHaveLength(4);
-  expect(dshAutoRoutes(rows)).toEqual(['nexus/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast',
-    'opencode_go/deepseek-v4.1-flash', 'mistral/deepseek-v4-1-flash-1017']);
-  expect(dshCatalog([row('constructor/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash')])[1]!.name).toBe('DeepSeek V4.1 Flash · Constructor');
+  expect(models.filter(model => model.default).map(model => model.id)).toEqual([DSH_AUTO_MODEL]);
+  expect(dshCatalog([row('constructor/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash')])[0]!.name).toBe('DeepSeek V4.1 Flash · Constructor');
   expect(dshCatalog(router).map(model => [model.id, model.default])).toEqual([
-    [DSH_AUTO_MODEL, true], ['openrouter/deepseek/deepseek-v4-pro-0813', false], ['openrouter/deepseek/deepseek-v4.1-flash-1214', false]]);
+    ['openrouter/deepseek/deepseek-v4-pro-0813', false], ['openrouter/deepseek/deepseek-v4.1-flash-1214', true]]);
+
+  // Titles follow: Auto, else the Flash of a subscription, never one billed per token.
+  const title = (listed: readonly { id: string }[]) => defaultTitleModel({ id: 'dsh', protocol: 'dsh' }, listed);
+  expect(title(models)).toBe(DSH_AUTO_MODEL);
+  expect(title(dshCatalog([...router, row('mistral/deepseek-v4-1-flash-1017')]))).toBe('mistral/deepseek-v4-1-flash-1017');
+  expect(title(dshCatalog(router))).toBe(DSH_GATEWAY_ROUTE);
 });

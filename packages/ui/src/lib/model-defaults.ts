@@ -1,4 +1,4 @@
-import { dshModels, DSH_PROVIDER_ID, resolveModelSelection, type ModelInfo } from '@boite/contracts';
+import { DSH_AUTO_MODEL, dshModel, dshModels, DSH_PROVIDER_ID, resolveModelSelection, type ModelInfo } from '@boite/contracts';
 import { isNamedModel } from './model-order';
 
 export interface ModelDefault { model: string; effort: string | null }
@@ -17,8 +17,8 @@ export const BUILT_IN_MODELS: Readonly<Record<string, ModelInfo>> = {
     { ...level('ultrathink', 'Ultrathink'), description: 'Extended thinking, asked for in the prompt' }] } },
   codex: { id: 'gpt-6.3-astra', name: 'GPT 6.3 Astra', effort: { default: 'medium', levels: [...LOW_TO_XHIGH, level('max', 'Max'), level('ultra', 'Ultra'), level('persistent', 'Persistent')] } },
   grok: { id: 'grok-4.7', name: 'Grok 4.7', effort: { default: 'high', levels: LOW_TO_XHIGH } },
-  // Auto: whichever of Douane's DeepSeek subscriptions still has quota.
-  [DSH_PROVIDER_ID]: dshModels()[0]!
+  // Douane's Auto; the account's list replaces it when this Douane has none.
+  [DSH_PROVIDER_ID]: dshModel(DSH_AUTO_MODEL, 'DeepSeek Flash')
 };
 /**
  * Earlier built-in models, on which a device may have saved its choice. Such a
@@ -33,6 +33,7 @@ export const INITIAL_MODEL_DEFAULTS: ModelDefaults = Object.fromEntries(Object.e
 export const DEFAULT_MODEL_NAMES: Record<string, string> = {
   ...Object.fromEntries([...Object.values(BUILT_IN_MODELS), ...Object.values(FORMER_BUILT_IN_MODELS).flat()].map((model) => [model.id, model.name])),
   // The names the small title models fall back on before a probe (`TITLE_MODEL_DEFAULTS`).
+  ...Object.fromEntries(dshModels().map(model => [model.id, model.name])),
   'haiku': 'Haiku',
   'claude-haiku-5-5': 'Haiku 5.5',
   'claude-haiku-4-5': 'Haiku 4.5',

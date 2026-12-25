@@ -102,15 +102,16 @@ test.each([true, false])('the relay stops on non-Go billing, including the next 
   } finally { await local.close(); await bad.stop(true); }
 });
 
-/** A Douane with three subscriptions and a per-token source, each answering as `answer` says. */
-function sources(answer: (route: string) => Response) {
+/** A Douane answering each request as `answer` says, from the source `served` names on Auto. */
+function sources(answer: (route: string) => Response, served: () => string = () => DSH_GATEWAY_ROUTE) {
   const asked: Record<string, unknown>[] = [];
-  const listed = ['openrouter/deepseek/deepseek-v4.1-flash-1214', 'mistral/deepseek-v4-1-flash-1017', DSH_GATEWAY_ROUTE, 'opendesign/deepseek-v4.1-flash-1214'];
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(req) {
-    if (new URL(req.url).pathname === '/v1/models') return Response.json({ data: listed.map(id => ({ id })) });
+    expect(new URL(req.url).pathname).toBe('/v1/chat/completions');
     const body = await req.json() as Record<string, unknown>;
     asked.push(body);
-    return answer(String(body.model));
+    const response = answer(String(body.model));
+    if (body.model === DSH_AUTO_MODEL && response.ok) response.headers.set('x-douane-source', served());
+    return response;
   } });
   const open = (model: string, routed: string[] = []) => {
     const local = relay({ BOITE_SUBSCRIPTION_PROXY_URL: server.url.origin + '/v1' }, 'dsh-test', model, { routed: route => { routed.push(route); } });
@@ -120,51 +121,41 @@ function sources(answer: (route: string) => Response) {
   return { asked, url: server.url.origin, routes: () => asked.splice(0).map(body => body.model), open, stop: () => server.stop(true) };
 }
 const answered = (route: string) => Response.json({ route, ...(route === DSH_GATEWAY_ROUTE ? { usage: { opencode: { billing_source: 'go' } } } : {}) });
-const spent = () => new Response('spent', { status: 429, headers: { 'retry-after': '3600' } });
 
-test('Auto moves to the next subscription with quota, stays on it, and never reaches a per-token source', async () => {
-  const [design, mistral] = ['opendesign/deepseek-v4.1-flash-1214', 'mistral/deepseek-v4-1-flash-1017'];
-  const out = new Set([design]);
-  const douane = sources(route => out.has(route) ? spent() : answered(route));
-  const first = douane.open(DSH_AUTO_MODEL), second = douane.open(DSH_AUTO_MODEL);
+test('Auto is one request to Douane, and the relay reports each source that answered', async () => {
+  let source = 'opendesign/deepseek-v4.1-flash-1214';
+  const douane = sources(() => Response.json({ usage: { opencode: { billing_source: 'go' } } }), () => source);
+  const auto = douane.open(DSH_AUTO_MODEL);
   try {
-    expect(await (await first.post()).json()).toMatchObject({ route: DSH_GATEWAY_ROUTE });
-    expect(douane.routes()).toEqual([design, DSH_GATEWAY_ROUTE]);
-    // The refusal is known to every conversation, and the source that answers is kept.
-    await second.post();
-    await first.post();
-    expect(douane.routes()).toEqual([DSH_GATEWAY_ROUTE, DSH_GATEWAY_ROUTE]);
-    out.add(DSH_GATEWAY_ROUTE);
-    expect(await (await first.post()).json()).toMatchObject({ route: mistral });
-    expect(first.routed).toEqual([DSH_GATEWAY_ROUTE, mistral]);
-    out.add(mistral);
-    douane.routes();
-    const refused = await first.post();
-    expect(refused.status).toBe(429);
-    expect(await refused.text()).toContain('Mistral 429');
-    expect(douane.routes().sort()).toEqual([design, DSH_GATEWAY_ROUTE, mistral].sort());
-  } finally { await first.close(); await second.close(); await douane.stop(); }
+    expect((await auto.post()).status).toBe(200);
+    expect((await auto.post()).status).toBe(200);
+    source = DSH_GATEWAY_ROUTE;
+    expect((await auto.post()).status).toBe(200);
+    expect(douane.routes()).toEqual([DSH_AUTO_MODEL, DSH_AUTO_MODEL, DSH_AUTO_MODEL]);
+    expect(auto.routed).toEqual(['opendesign/deepseek-v4.1-flash-1214', DSH_GATEWAY_ROUTE]);
+  } finally { await auto.close(); await douane.stop(); }
 });
 
-test('Auto passes over a signed-out source, and leaves Go once it billed outside the subscription', async () => {
-  const [design, mistral] = ['opendesign/deepseek-v4.1-flash-1214', 'mistral/deepseek-v4-1-flash-1017'];
-  const douane = sources(route => route === design ? new Response(null, { status: 401 })
-    : route === DSH_GATEWAY_ROUTE ? Response.json({ usage: { opencode: { billing_source: 'balance' } } }) : answered(route));
-  const first = douane.open(DSH_AUTO_MODEL), next = douane.open(DSH_AUTO_MODEL);
+test('Auto keeps the Go billing guard when Go is the source that answered', async () => {
+  const douane = sources(() => Response.json({ usage: { opencode: { billing_source: 'balance' } } }));
+  const auto = douane.open(DSH_AUTO_MODEL);
   try {
-    expect((await first.post()).status).toBe(403);
-    expect(await (await next.post()).json()).toMatchObject({ route: mistral });
-    expect(douane.routes()).toEqual([design, DSH_GATEWAY_ROUTE, mistral]);
-  } finally { await first.close(); await next.close(); await douane.stop(); }
+    expect((await auto.post()).status).toBe(403);
+    expect((await auto.post()).status).toBe(403);
+    expect(douane.routes()).toEqual([DSH_AUTO_MODEL]);
+  } finally { await auto.close(); await douane.stop(); }
 });
 
-test('a named source never moves to another, and a bad request stops Auto', async () => {
-  const douane = sources(route => route === 'opendesign/deepseek-v4.1-flash-1214' ? new Response(null, { status: 400 }) : spent());
+test('a refusal reaches the agent with its status and source, and a Douane without Auto says what to do', async () => {
+  const douane = sources(route => new Response('private detail', { status: route === DSH_AUTO_MODEL ? 503 : 429 }));
   const named = douane.open('mistral/deepseek-v4-1-flash-1017'), auto = douane.open(DSH_AUTO_MODEL);
   try {
-    expect((await named.post()).status).toBe(429);
-    expect((await auto.post()).status).toBe(400);
-    expect(douane.routes()).toEqual(['mistral/deepseek-v4-1-flash-1017', 'opendesign/deepseek-v4.1-flash-1214']);
+    const refused = await named.post();
+    expect([refused.status, await refused.text()]).toEqual([429, 'Douane refused the DeepSeek request (Mistral 429)']);
+    const missing = await auto.post();
+    expect(missing.status).toBe(503);
+    expect(await missing.text()).toContain('[auto_models.deepseek-flash]');
+    expect(douane.routes()).toEqual(['mistral/deepseek-v4-1-flash-1017', DSH_AUTO_MODEL]);
   } finally { await named.close(); await auto.close(); await douane.stop(); }
 });
 

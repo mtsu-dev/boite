@@ -131,7 +131,7 @@ export const PROBE_PROVIDERS: Pick<ProviderSummary, 'id' | 'name' | 'protocol' |
 
 /** What a Douane with several DeepSeek sources gives DeepSeek Harness, as the core's `dshCatalog` lists it. */
 export const DSH_GATEWAY_MODELS: readonly ModelInfo[] = [
-  dshModel(DSH_AUTO_MODEL, 'DeepSeek Flash'),
+  { ...dshModel(DSH_AUTO_MODEL, 'DeepSeek Flash'), default: true },
   dshModel('opendesign/deepseek-v4.1-flash-1214', 'DeepSeek V4.1 Flash 1214'),
   dshModel('opendesign/deepseek-v4.1-flash-eco', 'DeepSeek V4.1 Flash Eco'),
   dshModel('opencode_go/deepseek-v4-pro', 'DeepSeek V4 Pro', ['off', 'high', 'max']),

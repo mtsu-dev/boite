@@ -1,4 +1,4 @@
-import { DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE } from '@boite/contracts';
+import { DSH_GATEWAY_ROUTE } from '@boite/contracts';
 import { titleInput } from '../../titles.ts';
 import type { SideQuestionContext, TitleContext } from '../types.ts';
 import { relay } from './relay.ts';
@@ -7,7 +7,7 @@ import { relay } from './relay.ts';
 export async function oneShot(ctx: SideQuestionContext | TitleContext): Promise<string> {
   const side = 'signal' in ctx;
   const signal = side ? ctx.signal : AbortSignal.timeout(30000);
-  const endpoint = relay(ctx.accountEnv, 'dsh-one-shot-' + crypto.randomUUID(), (side ? ctx.thread.model : ctx.model) ?? DSH_AUTO_MODEL);
+  const endpoint = relay(ctx.accountEnv, 'dsh-one-shot-' + crypto.randomUUID(), (side ? ctx.thread.model : ctx.model) ?? DSH_GATEWAY_ROUTE);
   try {
     const content = [
       ...(!side && ctx.attachments ? ctx.attachments.map(image => ({ type: 'image_url', image_url: { url: 'data:' + image.mimeType + ';base64,' + image.data } })) : []),
