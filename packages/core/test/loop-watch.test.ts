@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { describeStall, LoopWatch, type LoopStall } from '../src/loop-watch.ts';
 
 function hold(ms: number): void {
@@ -7,42 +7,38 @@ function hold(ms: number): void {
 }
 
 test('a held event loop is reported with the labelled work that held it, and a short pause is not', async () => {
+  // Only `pass` moves the watch's clock: a machine that stands still during a short pause makes no stall of it.
+  let clock = 0;
+  const now = spyOn(performance, 'now').mockImplementation(() => clock);
+  const pass = (ms: number): void => { clock += ms; };
   const stalls: LoopStall[] = [];
   const watch = new LoopWatch(stall => stalls.push(stall), 20, 150);
   watch.start();
   try {
-    await Bun.sleep(30);
     // Work under the threshold for a stall: no report.
-    watch.run('short pass', () => hold(60));
+    watch.run('short pass', () => pass(60));
     await Bun.sleep(60);
     expect(stalls).toEqual([]);
-    const start = performance.now();
-    watch.run('rpc delegation.get', () => hold(200));
-    const elapsed = performance.now() - start;
+    watch.run('rpc delegation.get', () => pass(200));
     // A handler that holds the loop then throws is named too.
-    const throwingStart = performance.now();
-    expect(() => watch.run('rpc threads.get', () => { hold(60); throw new Error('refused'); })).toThrow('refused');
-    const throwingElapsed = performance.now() - throwingStart;
+    expect(() => watch.run('rpc threads.get', () => { pass(60); throw new Error('refused'); })).toThrow('refused');
     watch.note('rpc agents.snapshot', 10);
-    hold(120);
+    pass(120);
+    // Busy JavaScript spends CPU.
+    const { user } = process.cpuUsage();
+    while (process.cpuUsage().user - user < 5_000) { /* until 5 ms of CPU are spent, however long that takes */ }
     await Bun.sleep(60);
     expect(stalls).toHaveLength(1);
     const [stall] = stalls;
-    expect(stall!.ms).toBeGreaterThanOrEqual(250);
-    // Busy JavaScript spends CPU; how much depends on the machine's load.
-    expect(stall!.cpuMs).toBeGreaterThan(0);
+    // All that passed, less the tick's own 20 ms.
+    expect(stall!.ms).toBe(360);
+    expect(stall!.cpuMs).toBeGreaterThanOrEqual(5);
     // Named work only: the 120 ms nobody labelled and the 10 ms read below the floor are left out.
-    const { held } = stall!;
-    expect(held.map(entry => entry.label).sort()).toEqual(['rpc delegation.get', 'rpc threads.get']);
-    // Descheduling can make either call longer. Check ranking separately from each call's bounds.
-    expect(held[0]!.ms).toBeGreaterThanOrEqual(held[1]!.ms);
-    const delegation = held.find(entry => entry.label === 'rpc delegation.get')!;
-    const threads = held.find(entry => entry.label === 'rpc threads.get')!;
-    expect(delegation.ms).toBeGreaterThanOrEqual(200);
-    expect(delegation.ms).toBeLessThanOrEqual(Math.round(elapsed));
-    expect(threads.ms).toBeGreaterThanOrEqual(60);
-    expect(threads.ms).toBeLessThanOrEqual(Math.round(throwingElapsed));
-  } finally { watch.stop(); }
+    expect(stall!.held).toEqual([{ label: 'rpc delegation.get', ms: 200 }, { label: 'rpc threads.get', ms: 60 }]);
+  } finally {
+    watch.stop();
+    now.mockRestore();
+  }
 });
 
 test('a later label with more total time ranks first in a stall', async () => {
