@@ -90,7 +90,9 @@ pub fn wake(tx: &mut Tx, id: ThreadId) -> Result<()> {
         Some(WORDS) if tx.app.dir.join(JOURNAL).exists() => {}
         _ => return Ok(()),
     }
-    tx.then(move |app| app.coming.wake(id));
+    // Before anybody hears of it: whoever opens it next waits for the rest.
+    let app = tx.app;
+    tx.live(move |_| app.coming.wake(id));
     Ok(())
 }
 
