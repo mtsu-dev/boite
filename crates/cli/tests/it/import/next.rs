@@ -337,8 +337,8 @@ async fn an_agent_is_ready_once_the_words_of_its_conversation_are_here() {
     pipes::install(&folder, "acp");
     let before = Before::in_place(&folder);
     let thread = *long(&before, 40, 60).last().unwrap();
-    let account = "INSERT INTO accounts VALUES ('acc_00000000000000000002', 'piper', 'Default', NULL, 'ok', NULL, 1)";
-    before.db.execute(account, []).unwrap();
+    let piper = "INSERT INTO accounts VALUES ('acc_00000000000000000002', 'piper', 'Default', NULL, 'ok', NULL, 1)";
+    before.db.execute(piper, []).unwrap();
     let agent = "provider_id = 'piper', account_id = 'acc_00000000000000000002'";
     before.set(thread, &format!("{agent}, cwd = '{}'", folder.path().display()));
     before.left();
