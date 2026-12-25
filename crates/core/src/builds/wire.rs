@@ -85,7 +85,7 @@ impl Lock {
 /// The keys of a stream that the machine `from` opened to `to` with this ticket: that of what it says, and that of what
 /// it hears.
 pub fn keys(fresh: &[u8; 32], from: &str, to: &str, ticket: &str) -> anyhow::Result<([u8; 32], [u8; 32])> {
-    seal::pair(fresh, &[0; 32], &format!("{LABEL}\n{from}\n{to}\n{ticket}"))
+    seal::pair(fresh, None, &format!("{LABEL}\n{from}\n{to}\n{ticket}"))
 }
 
 pub struct Writer<W> {

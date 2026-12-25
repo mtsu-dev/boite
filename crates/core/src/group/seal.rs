@@ -121,22 +121,23 @@ fn keys_of(
     // Some public keys give the same secret whoever uses them.
     ensure!(shared != [0; 32], "the key is weak");
     let info = format!("{LABEL}\n{from}\n{to}\n{epk}\n{sealed_for}");
-    pair(&shared, secret.unwrap_or(&[0; 32]), &info)
+    pair(&shared, secret, &info)
 }
 
-/// Two keys that whoever knows `secret` can make, and nobody else: what is said `about` them makes them others.
-pub fn pair(secret: &[u8], salt: &[u8; 32], about: &str) -> anyhow::Result<([u8; 32], [u8; 32])> {
+/// Two keys that whoever knows `secret` can make, and nobody else, and `other` too when there is one: what is said
+/// `about` them makes them others.
+pub fn pair(secret: &[u8], other: Option<&[u8; 32]>, about: &str) -> anyhow::Result<([u8; 32], [u8; 32])> {
     struct Both;
     impl ring::hkdf::KeyType for Both {
         fn len(&self) -> usize {
             64
         }
     }
-    let made = Salt::new(HKDF_SHA256, salt).extract(secret);
+    let made = Salt::new(HKDF_SHA256, other.unwrap_or(&[0; 32])).extract(secret);
     let mut keys = [0; 64];
     made.expand(&[about.as_bytes()], Both)?.fill(&mut keys)?;
-    let (one, other) = keys.split_at(32);
-    Ok((one.try_into()?, other.try_into()?))
+    let (one, two) = keys.split_at(32);
+    Ok((one.try_into()?, two.try_into()?))
 }
 
 fn around(what: &str, Way { from, to }: &Way) -> String {
