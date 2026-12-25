@@ -239,6 +239,13 @@ export interface TurnContext {
   turn: Turn;
   prompt: string;
   /**
+   * This attempt takes what the agent wrote with no turn attached (`wake`) and
+   * sends no prompt; with that output gone, the turn ends. Only the first
+   * attempt of a turn the agent opened by itself. A later one, or a turn the
+   * core opened with a prompt of its own, sends it, also as a `background` one.
+   */
+  adoptsOutput?: boolean;
+  /**
    * What reaches a running turn at a safe tool boundary: an authenticated agent
    * message (never a user instruction), or the user's answers to asynchronous
    * questions, for a driver with no steer.
@@ -409,9 +416,9 @@ export interface TurnContext {
   /**
    * The agent resumed on its own after the turn ended (a background shell
    * finished and it went on). The core opens a turn for it with `text` as its
-   * system message; the driver that sees that turn attaches it to the output
-   * already flowing instead of sending a prompt. `display` labels it in the
-   * conversation instead of the background label.
+   * system message; the driver that sees that turn (`adoptsOutput`) attaches it
+   * to the output already flowing instead of sending a prompt. `display` labels
+   * it in the conversation instead of the background label.
    */
   wake?(text: string, display?: string): void;
   /**

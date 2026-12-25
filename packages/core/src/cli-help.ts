@@ -225,6 +225,24 @@ const FAMILY_HELP = {
   secret: 'SECRET_HELP', view: 'VIEW_HELP', window: 'WINDOW_HELP', workflow: 'WORKFLOW_HELP',
 } as const;
 
+/** `boite help visuals`: a subject, not a command. The guide names it (`CHAT_VISUALS`); the Rust program prints the same text (`help/visuals.txt`). */
+const VISUALS_HELP = `Visuals that the chat draws from your answer, with no command. Use them when asked
+for a visual or when a picture explains better than text.
+
+\`\`\`mermaid             flowchart, sequenceDiagram, xychart-beta with "quoted" labels, pie,
+                       gantt, timeline, quadrantChart, sankey-beta, mindmap
+TeX                    \`$$\` or backslash-parens, never single \`$\`
+\`\`\`view                an interactive or animated page of HTML, SVG, CSS and script
+                       (offline, app theme, no fixed color)
+
+Lists, one item per line (prefer them to a view):
+\`\`\`steps, \`\`\`options   \`title | detail\`
+\`\`\`bars, \`\`\`stats      \`label | value | note\`
+A leading \`* \` highlights one. Bars need numbers in units that compare (\`800 ms\`
+and \`4.2 s\`). A block that does not fit stays code.
+
+A larger page, or one kept as a file: boite view help.`;
+
 const commandName = (command?: string): string => command === 'bot' ? 'mochi' : command ?? '';
 
 /** Read the same command entries as the full manual, without its other families. */
@@ -245,6 +263,7 @@ function usageEntries(command: string, action?: string): string[] {
 
 export async function cliHelp([command, action]: string[], version = CORE_VERSION): Promise<string> {
   if (command === undefined) return USAGE;
+  if (command === 'visuals') return VISUALS_HELP;
   if (Object.hasOwn(GUESSED_COMMANDS, command)) throw new ShortUsage(`unknown command ${command}: it is ${GUESSED_COMMANDS[command]}`);
   if (!BUILTIN_COMMANDS.has(command)) throw new Usage(`unknown command ${command}`);
   if (command === 'device') return (await families()).deviceHelp(version);

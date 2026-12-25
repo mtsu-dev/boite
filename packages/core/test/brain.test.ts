@@ -353,8 +353,11 @@ test('short answers ride every turn until switched off, and the first lists the 
       expect(prompt.indexOf(SHORT_ANSWERS)).toBeLessThan(prompt.indexOf('User request:'));
     }
     expect(first).toContain('boite-prove-it: ');
-    expect(first).toContain(join(h.dataDir, 'skills', 'boite-visual', 'SKILL.md'));
-    expect(first).toContain(join(h.dataDir, 'skills', 'boite-design', 'SKILL.md'));
+    expect(first).toContain(`Files: ${join(h.dataDir, 'skills', '<name>', 'SKILL.md')}\n`);
+    for (const name of ['boite-visual', 'boite-design']) {
+      expect(first).toContain(`${name}: `);
+      expect(readFileSync(join(h.dataDir, 'skills', name, 'SKILL.md'), 'utf8')).toContain(`name: ${name}`);
+    }
     h.core.settings.set({ shortAnswers: false });
     expect(await run('Third')).not.toContain('Answer style');
     // Back on, the Boite guide switch still silences it with the rest of Boite's own text.

@@ -353,11 +353,7 @@ export function updateIncident(core: Core, params: RpcParams<'incidents.update'>
  */
 export function incidentsGuide(core: Core): string | null {
   if (!incidentsEnabled(core)) return null;
-  return [
-    'Incidents: this project keeps a private incident list. `boite report "<title>" [--body <text>] [--priority P0..P3] [--tag <t>]` files one;',
-    'report a broken tool, a crash or a guard, even one you worked around, and keep working. `!123` in a message names incident 123 of this project;',
-    '`boite incidents [show <n>|take <n>|resolve <n> --why <text>|reopen <n> --why <text>]` reads and closes them. Never put a secret in one.',
-  ].join(' ');
+  return 'Incidents: this project keeps a private incident list. `boite report "<title>"` files one; report a broken tool, a crash or a guard, even one you worked around, and keep working. `!123` in a message names incident 123: `boite incidents show 123`. Never put a secret in one. More: `boite report help`.';
 }
 
 export function registerIncidentMethods(core: Core): void {

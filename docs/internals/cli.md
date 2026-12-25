@@ -681,6 +681,8 @@ boite help
 Use `boite <command> help`, `boite <command> --help` or `boite help <command>`
 for help without a core connection. Add `--json` for a JSON object with a
 `help` field. Use `--` before a literal argument that looks like a flag or help.
+`boite help visuals` is a subject, not a command: the blocks the chat draws,
+which the Boite guide only names.
 Two guesses agents make get the right command in a one-line error instead of
 the generic one: `boite council`, when no plugin provides that command, names
 `boite delegate council` (`GUESSED_COMMANDS`, `packages/core/src/cli-commands.ts`),

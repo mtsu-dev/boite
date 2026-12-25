@@ -71,4 +71,4 @@ boite threads job-wake <thread-id> <job-id>      # wake text on stdin, at most 1
   `job-wake.taken`, `.started`, `.duplicate`, `.ignored`, `.held`, `.failed`,
   `.cancelled` or `.dropped`, the job id in its data.
 
-Tests: `packages/core/test/job-wakes.test.ts`.
+Tests: `packages/core/test/job-wakes.test.ts`, and with Claude `packages/core/test/claude.background-attempts.test.ts`.

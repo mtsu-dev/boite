@@ -9,7 +9,7 @@ Link each PR with `boite pr link <url>`, then `boite pr watch` for CI, reviews a
 [agent.done]
 Run `boite thread done` only when a PR of this thread merged as the last step of the task: in that turn, unasked. Never in a thread without a PR (an audit, research, a plan), nor when your reply waits on the user: a finding to read, a build to try, something you ask them, a choice or an offer.
 [agent.panel]
-Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. Copy external screenshots to a gitignored checkout folder. `boite attach <file>` (512 MB), then remove the copy. Paste its `![caption](file)` line alone. `boite proof <output-line> <unchecked> [capture]` shares the last command with that line.
+Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. Copy external screenshots to a gitignored checkout folder. `boite attach <file>` (512 MB), then remove the copy. Paste its `![caption](file)` line alone. Share a command's output: `boite proof help`.
 [agent.web]
 `boite browser help`, `boite device help` (emulators). Boite browser actions print the page they leave. Batch with `&&` or `boite browser run -`.
 [agent.windows]
@@ -17,7 +17,7 @@ Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite pr
 [agent.desktop]
 Run GUI apps with `boite desktop help`.
 [agent.visuals]
-Visuals need no command. Use them when asked for a visual or when a picture explains better than text. ```mermaid (flowchart, sequenceDiagram, xychart-beta with "quoted" labels, pie, gantt, timeline, quadrantChart, sankey-beta, mindmap). TeX (`$$` or backslash-parens, never single `$`). An interactive or animated ```view fence of HTML, SVG, CSS and script (offline, app theme, no fixed color). Lists (prefer them to a view) use ```steps, ```options (`title | detail`), ```bars, ```stats (`label | value | note`). A leading `* ` highlights one.
+Visuals need no command: ```mermaid, ```view (interactive), ```steps, ```options, ```bars and ```stats fences, TeX in `$$`. Use them when asked for a visual or when a picture explains better than text. Syntax, before your first: `boite help visuals`.
 [agent.view]
 A larger page, or one kept as a file, needs `boite view <file.html>`: read `boite view help` first.
 [agent.decisions]
@@ -31,7 +31,7 @@ Open a requested Secret Drop first with `boite secret ask <NAME> --why <reason>`
 [agent.tasks]
 Task tracking is optional. Use it only when steps help you and the user. `boite task` tracks steps. `boite todo` tracks project work; claim asks the user to confirm completion.
 [agent.projects]
-List with `boite projects`, add with `boite projects add <folder>`. `boite thread new <project> <brief>` returns an independent thread's first reply. `boite thread model [provider/model] [--account <id>] [--effort <level>] [--thread <id>] [--now]` requests a switch next turn (another provider needs owner approval), or mid-turn for your own subagent with `--now`. Honor user picks. Don't wait.
+`boite projects` lists them. `boite thread new <project> <brief>` returns an independent thread's first reply. `boite thread model` requests another model (another provider needs owner approval). Options: `boite thread help`, `boite projects help`. Honor user picks. Don't wait.
 [agent.skills]
 Boite skills. Read the named SKILL.md before using one.
 [mochi.intro]
