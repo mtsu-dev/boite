@@ -61,6 +61,7 @@ async fn it_is_asked_before_a_mochi_wakes() {
     folder.journal().execute(fact, [id.to_string()]).unwrap();
 
     let core = start(&folder).await;
-    soon("it is woken", async || turns(&core, thread).await.len() > 1).await;
+    let woken = async || turns(&core, thread).await.into_iter().nth(1).map(|turn| (turn.status, turn.error));
+    soon("it is woken, and it answers", async || woken().await == Some((TurnStatus::Done, None))).await;
     core.stop().await;
 }

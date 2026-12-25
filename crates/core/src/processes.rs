@@ -160,12 +160,17 @@ impl Trace {
     }
 
     /// Forgets the oldest. One that runs would be taken for a new one at the next look. The card of an agent stays as
-    /// long as its conversation, and so does the shell that says which turn it is of.
+    /// long as its conversation, and so does the shell that says which turn it is of. The agent of the conversation
+    /// itself has no card, nor what an agent starts itself, and there can be one of each for every turn.
     fn trim(&mut self) {
         if self.0.len() <= MOST {
             return;
         }
-        let stays = |record: &ProcessRecord| record.exited_at.is_none() || programs::is_one(record);
+        let others: HashSet<_> = self.0.iter().filter(|it| programs::read(it).is_none()).map(|it| it.pid).collect();
+        let has_card = |record: &ProcessRecord| {
+            record.parent_pid.is_some_and(|parent| others.contains(&parent)) && programs::is_one(record)
+        };
+        let stays = |record: &ProcessRecord| record.exited_at.is_none() || has_card(record);
         let parents: HashSet<_> = self.0.iter().filter(|it| stays(it)).filter_map(|it| it.parent_pid).collect();
         let mut newest = 0..MOST;
         self.0.retain(|record| newest.next().is_some() || stays(record) || parents.contains(&record.pid));
@@ -269,5 +274,23 @@ mod tests {
         assert_eq!(look(&[agent]), 0, "the agent did not start again");
         assert_eq!(trace.0.len(), MOST + 3);
         assert_eq!(trace.0[MOST..].iter().map(|it| it.pid).collect::<Vec<_>>(), [3, 2, 1]);
+    }
+
+    #[test]
+    fn one_agent_for_each_turn_does_not_fill_the_trace() {
+        let mut trace = Trace::default();
+        for pid in 1..=MOST as u32 + 5 {
+            let agent = Process {
+                pid,
+                // The host started it, which is no process of the conversation, or the launcher of the agent did.
+                parent: Some(if pid % 2 == 0 { pid - 1 } else { 9_999 }),
+                program: "claude".into(),
+                line: Some("claude --print --input-format stream-json".into()),
+                since: u64::from(pid) * 10_000,
+                ..Process::default()
+            };
+            trace.take(&Known::default(), ThreadId::new(), &[agent], Time(0));
+        }
+        assert_eq!((trace.0.len(), trace.0[0].pid), (MOST, MOST as u32 + 5));
     }
 }

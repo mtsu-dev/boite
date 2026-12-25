@@ -151,6 +151,9 @@ async fn what_a_person_left_in_the_background_goes_on() {
     let text = until(&mut core, " .\r\n").await;
     let mut pids = text.rsplit_once("pid=").unwrap().1.split(' ').map_while(|pid| pid.parse().ok());
     let (job, inner) = (pids.next().unwrap(), pids.next().unwrap());
+    // Until then that signal ends it too, and a busy machine takes its time.
+    soon("nohup has given way to what it runs", async || crate::core::told(inner, "-ocommand=").starts_with("sleep"))
+        .await;
     write(&core, shell.id, "exit 3\r").await;
     let asked = Instant::now();
     assert_eq!(core.hear::<terminals::Exited>(|_| true).await.exit_code, Some(3));

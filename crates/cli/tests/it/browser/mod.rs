@@ -360,6 +360,11 @@ async fn a_script_does_many_steps_in_one_call() {
 
 /// The programs that hold the profiles of a data folder.
 fn browsers(folder: &Folder) -> Vec<u32> {
+    programs(folder, "")
+}
+
+/// Those of them that were started with this too.
+fn programs(folder: &Folder, with: &str) -> Vec<u32> {
     let profile = format!("--user-data-dir={}", folder.data().join("browser").display());
     let every = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }";
     let (program, args) = match cfg!(windows) {
@@ -368,7 +373,8 @@ fn browsers(folder: &Folder) -> Vec<u32> {
     };
     let said = std::process::Command::new(program).args(args).output().unwrap().stdout;
     let lines = String::from_utf8_lossy(&said).into_owned();
-    let holds = |line: &str| line.contains(&profile).then(|| line.trim().split(' ').next()?.parse().ok()).flatten();
+    let is_one = |line: &str| line.contains(&profile) && line.contains(with);
+    let holds = |line: &str| is_one(line).then(|| line.trim().split(' ').next()?.parse().ok()).flatten();
     lines.lines().filter_map(holds).collect()
 }
 

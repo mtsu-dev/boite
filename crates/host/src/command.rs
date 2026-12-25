@@ -200,13 +200,27 @@ fn end(group: Option<Group>, grace: Duration, outputs: impl Send + 'static) -> O
         return None;
     }
     LEAVING.fetch_add(1, Relaxed);
+    let mut leaving = Leaving(Some(group));
     let ends = move || {
-        group.finish(grace, false);
+        if let Some(group) = leaving.0.take() {
+            group.finish(grace, false);
+        }
         drop(outputs);
-        LEAVING.fetch_sub(1, Relaxed);
     };
     // The runtime may be going.
     thread::Builder::new().spawn(ends).ok()
+}
+
+/// A command that was asked to end. It ends at once when the system gives no thread to wait on.
+struct Leaving(Option<Group>);
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        if let Some(group) = self.0.take() {
+            group.end();
+        }
+        LEAVING.fetch_sub(1, Relaxed);
+    }
 }
 
 /// Waits for the commands that this program cuts as it ends. One that does not hear is only ended after its grace.

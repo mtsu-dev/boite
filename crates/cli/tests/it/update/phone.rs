@@ -18,7 +18,8 @@ case "$2" in
     printf '{"ok":true,"version":"%s","available":"%s","channel":"nightly","managedUpdate":1}' "$BOITE_WAS" "$next" ;;
   managed-update-launch)
     basename "$(dirname "$3")" | grep -Eq "$BOITE_NAMES" || { echo "$3 is not in its private folder" >&2; exit 1; }
-    cp "$3" "$(dirname "$0")/../plan.json"; echo '{"ok":true}' ;;
+    # Whoever waits for it never finds a half of it.
+    cd "$(dirname "$0")/.." && cp "$3" plan.new && mv plan.new plan.json && echo '{"ok":true}' ;;
 esac
 "#;
 

@@ -254,14 +254,15 @@ async fn a_folder_in_no_repository_has_the_files_of_those_in_it() {
         "mkdir node_modules front; printf one | tee .env node_modules/a front/a front/a.log front/own > app.ts
         cd front; git init -q . ; git init -q lib; printf one > lib/a; printf '*.log' > .gitignore; echo own > .git/info/exclude",
     );
-    let edits = "printf two | tee .env node_modules/a front/a front/lib/a front/new > app.ts";
+    let edits = "printf two | tee .env node_modules/a front/a front/a.log front/lib/a front/new front/own > app.ts";
     let (repository, noted) = place.turn(edits).await;
     let taken = taken_back(&repository, &[noted]).await.unwrap();
-    assert_eq!(told(&taken), (4, 0, vec![]));
+    assert_eq!(told(&taken), (5, 0, vec![]));
     let read = |names: &[&str]| names.iter().map(|name| place.read(name).unwrap_or("-".into())).collect::<Vec<_>>();
     assert_eq!(read(&["app.ts", "front/a", "front/lib/a", "front/new"]), ["one", "one", "one", "-"]);
-    // What nobody works on, or git does not know of, is as the turn left it.
-    assert_eq!(read(&[".env", "node_modules/a", "front/a.log", "front/own"]), ["two", "two", "one", "one"]);
+    // What nobody works on, or a `.gitignore` names, is as the turn left it. The list that a repository in there keeps to
+    // itself is not asked.
+    assert_eq!(read(&[".env", "node_modules/a", "front/a.log", "front/own"]), ["two", "two", "two", "one"]);
 }
 
 #[tokio::test]

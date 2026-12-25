@@ -107,7 +107,9 @@ impl Core {
 
     pub async fn shipped_with(folder: &Folder, own: impl IntoIterator<Item = (&str, String)>) -> Option<Self> {
         let installed = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/lib/boite/boite-core"));
-        let program = std::env::var_os("BOITE_SHIPPED_CORE").map(PathBuf::from).or_else(installed)?;
+        let named = std::env::var_os("BOITE_SHIPPED_CORE").map(PathBuf::from);
+        assert!(named.as_ref().is_none_or(|program| program.exists()), "BOITE_SHIPPED_CORE names no file: {named:?}");
+        let program = named.or_else(installed)?;
         let nowhere = ["BOITE_ANNOUNCEMENTS_URL", "BOITE_MODEL_PRICES_URL", "BOITE_TELEMETRY_URL"];
         let mut command = Command::new(&program);
         command.args(["--port", "0"]).env("BOITE_KEEPER", "0");
@@ -396,7 +398,7 @@ pub fn memory(pid: u32) -> usize {
 }
 
 /// A line on a process. On Windows it has all there is to know, elsewhere what is asked for.
-fn told(pid: u32, what: &str) -> String {
+pub fn told(pid: u32, what: &str) -> String {
     let (program, args) = match cfg!(windows) {
         true => ("tasklist", ["/nh".into(), "/fi".into(), format!("pid eq {pid}")]),
         false => ("ps", [what.into(), "-p".into(), pid.to_string()]),

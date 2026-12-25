@@ -117,8 +117,8 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
     let film = core.call::<Append>(last).await.file.expect("it is whole");
     assert_eq!(film.data, named, "a client knows the name of it from the start");
     let more = most.max(memory(core.pid())) - before;
-    // 15 for this one, and 18 for one of 240: what a few pieces weigh on their way, whatever the size.
-    assert!(more < 20 * MB, "it took {} MB", more / MB);
+    // 15 for this one, 18 for one of 240, and 21 on a busy Mac: what a few pieces weigh on their way, whatever the size.
+    assert!(more < 30 * MB, "it took {} MB", more / MB);
 
     core.attach(thread, vec![film.clone()], vec![]).await;
     let path = given(&core.last_words(thread).await);
