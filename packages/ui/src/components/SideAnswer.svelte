@@ -18,7 +18,7 @@
 
   $effect(() => {
     const close = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || store.page === 'settings') return;
       event.preventDefault();
       event.stopImmediatePropagation();
       onclose();

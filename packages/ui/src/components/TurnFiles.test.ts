@@ -104,7 +104,7 @@ test.each(['card-first', 'files-first', 'hydrated-first'])('a visible diff keeps
   const parts = new DeferredParts({ client: { call }, store: { core: { features: { deferredToolParts: true } } } } as never,
     { messages: () => [message], threadSnapshots: () => [] });
   const cache = new TurnFileCache();
-  const read = () => cache.read('turn', [message], '/repo', false);
+  const read = () => cache.read('turn', [{ messageId: message.id, part }], '/repo');
   const acquireDiff = vi.fn((source: { messageId: string; toolId: string }) => parts.acquireToolOutput('thread', source.messageId, source.toolId, false));
   const props = { store: { openProject: null, pickerAvailable: false } as unknown as Store, cwd: '/repo',
     get files() { return read().files; }, get diffs() { return read().diffs; },

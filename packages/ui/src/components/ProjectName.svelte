@@ -26,8 +26,8 @@
 </script>
 
 <ProjectTile {project} store={owner} size={18} />
-{#if multi}<span class="host" data-testid="project-host" class:away={owner.connection !== 'ready'}
-  title={`${machine.label} · ${strings.connection[owner.connection]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} /></span>{/if}
+{#if multi}<span class="host" data-testid="project-host" class:away={owner.connectionShown !== 'ready'}
+  title={`${machine.label} · ${strings.connection[owner.connectionShown]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} /></span>{/if}
 <span class="names">
   <span class="name project-title" class:gone={project.missing === true} title={`${name}\n${multi ? `${project.path} · ${machine.label}` : project.path}`}>{name}</span>
   {#if multi && (named || homonyms.has(name))}<span class="host-name" data-testid="project-host-name" aria-hidden="true">{machine.label}</span>{/if}
@@ -38,8 +38,8 @@
 <style>
   /* If the counters leave too little room for both names, put the machine below the project. */
   .names { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 2px 8px; }
-  /* Two complete lines fit the sticky header, including the letters below the baseline. */
-  .name, .host-name { min-width: 0; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Two complete lines fit the sticky header, and the padding keeps an accent and a descender inside the clip. */
+  .name, .host-name { min-width: 0; padding-block: 0.15em; margin-block: -0.15em; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A full size step over the rows' 14 px: the card reads as a place, its rows as what is in it. */
   .name { text-align: left; font-size: var(--text-title); font-weight: var(--weight-title); letter-spacing: -0.01em; color: var(--color-foreground); }
   /* Its folder left the disk: the name steps back and a mark says why. */

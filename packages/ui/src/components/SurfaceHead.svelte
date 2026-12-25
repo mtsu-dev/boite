@@ -12,6 +12,8 @@
    */
   let { children }: { children: Snippet } = $props();
   const tools = panelTools();
+  /** In the body nobody measures it: a phone's width sheds the same words as a strip short of room (RightPanel.svelte). */
+  let width = $state(0);
 
   function place(node: HTMLElement): (() => void) | void {
     const slot = tools?.slot;
@@ -24,7 +26,7 @@
   }
 </script>
 
-<div class:panel-toolbar={!tools?.slot} class:in-strip={!!tools?.slot} {@attach place}>{@render children()}</div>
+<div class:panel-toolbar={!tools?.slot} class:in-strip={!!tools?.slot} class:surface-head={!tools?.slot} class:tight={!tools?.slot && width > 0 && width < 480} bind:clientWidth={width} {@attach place}>{@render children()}</div>
 
 <style>
   /* In the strip, its parts are the strip's own flex items. */

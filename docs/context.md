@@ -196,7 +196,8 @@ A Git operation that moved HEAD during the removed turns, such as a pull, a
 merge, a rebase or a checkout, is not undone. The files it changed stay as it
 left them, and Boite restores only the agent's own edits, including commits the
 agent made. A file that both the Git operation and another edit changed is left
-as it is, and a "Files left as they are" notice names it.
+as it is, and a "Files left as they are" notice names it. So is a file you save
+in the moment after a turn ends, before Boite has copied what it left.
 
 Claude Code, Codex, Muse Code, pi and DeepSeek Harness can resume their saved
 sessions when the edit keeps a completed turn with its session history. Other

@@ -1,4 +1,4 @@
-import { expect, vi } from 'vitest';
+import { beforeAll, expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { type RpcMethodName } from '@boite/contracts';
 import { store } from '../lib/store.svelte';
@@ -11,6 +11,9 @@ import { mountOnFake, query, test, waitFor } from '../test/app';
 import { mockPhoneViewport } from '../test/phone-width';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
+
+// Settings is compiled when it is first shown: on a cold runner that takes longer than a scenario waits.
+beforeAll(async () => { await import('../components/SettingsShell.svelte'); }, 120_000);
 
 test('the default machine is followed outside settings, and a follower names it above its pages and stars what it keeps', async () => {
   await mountOnFake('/?fake=1&machines=1');

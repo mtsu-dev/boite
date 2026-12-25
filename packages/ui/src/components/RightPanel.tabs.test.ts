@@ -4,7 +4,7 @@
  * double click swaps the default width and the stored one. A wider window
  * gives the chat the room, not the panel.
  */
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { PANEL_DEFAULT, PANEL_WIDTH_KEY, rightPanel } from '../lib/right-panel.svelte';
@@ -39,6 +39,26 @@ afterEach(async () => {
   if (app) await unmount(app); app = undefined;
   store?.detach(); client?.close(); document.body.innerHTML = '';
   localStorage.clear(); rightPanel.load(); viewport(1024);
+});
+
+test('a panel opened from the empty panel takes the keyboard, which its card had', async () => {
+  await open();
+  mountPanel();
+  await settle();
+  const card = query<HTMLButtonElement>('[data-testid=launch-files]')!;
+  card.focus(); card.click(); await settle();
+  expect(document.activeElement).toBe(tabs()[0]);
+});
+
+test('a file opened from the tree takes the keyboard, which its row had', async () => {
+  await open();
+  store.panel.openFiles();
+  mountPanel();
+  await vi.waitFor(() => { flushSync(); expect(query('[data-testid=files-row][data-kind=file]')).not.toBeNull(); });
+  const row = query('[data-testid=files-row][data-kind=file]')!;
+  row.focus(); row.click(); await settle();
+  expect(row.isConnected).toBe(false);
+  expect(document.activeElement).toBe(tabs().find(tab => tab.getAttribute('aria-selected') === 'true'));
 });
 
 test('the showing tab reads its name and carries the only tab close; the others are glyphs a middle click still closes', async () => {

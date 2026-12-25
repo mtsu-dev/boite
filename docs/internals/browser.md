@@ -627,6 +627,16 @@ command after it alone.
 A command whose caller closed its connection before the command's turn came
 never runs; one already running finishes, since it may be changing the page.
 
+A page whose own script never ends answers nobody, and would not before it is
+closed. A read or an action of such a page fails after 8 seconds and says so;
+when the page has still answered nothing 30 seconds after it was asked, that
+script is ended with `Runtime.terminateExecution` and the page answers again.
+An address, `reload`, `back` and `forward` end it after 1 second, since they
+leave the page anyway, and so does the end of a command given up in its `act`
+step. A page on its way to another document is left alone: it holds every
+question too, and the first script of the next document would be ended instead
+(`crates/browser/src/kit.rs`).
+
 ### Actions and input
 
 A tab a viewer drives is theirs for `BROWSER_USER_HOLD_MS` (15 s) after
@@ -794,6 +804,14 @@ box, scaled with it. A point outside a parent's view, or where something is
 drawn over an iframe, is refused like any covered element, and `--force`
 clicks it through the DOM. After a navigation of the top document the iframe refs of a route
 name nothing, so an old frame ref is refused by name.
+
+A CSS selector or a `text=` target names an element of the page first. Where
+the page has none, the frames of its own origin are searched, then the 30 first
+frames that only their own context can read, each for 1 second at most. A
+selector that several frames match is refused like one that matches twice, a
+text goes to the first frame that shows it, and `get count` adds the frames up.
+`wait` for a target or a text looks into the frames of other origins every
+250 ms (`crates/browser/src/hand.rs`, `wait.rs`).
 
 A new top document numbers its refs from `e1` again, so the core keeps the
 token and address of the top document its last snapshot read
@@ -1004,6 +1022,14 @@ redirects or fetched, and the site its tab ended on. Saving a name again replace
 recipe's command, sites, runs and last result; `recipe show <name>` adds its
 script; `recipe delete <name>` removes it. `browser open` and `navigate` name
 the recipes kept for the site they reach.
+
+Scripts of one conversation can run at once. A step without a tab goes to the
+tab of the script's last step, or to the window which that one opened, and only
+the first one goes to the conversation's current tab. `page.open` does not take
+the tab that another running script is in: it takes one that a script opened its
+page in earlier and that no script is in now, else it opens a tab
+(`crates/core/src/browser/tabs.rs`). The tab stays when its script ends, so
+two scripts at a time leave two tabs, however often they run.
 
 `boite browser recipe run <name> [--tab <id>] [args...]` runs the script as
 `browser run` would and records the result on the recipe. A run that fails

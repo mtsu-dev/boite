@@ -29,6 +29,15 @@ export function microphoneError(error: unknown): string {
   return error instanceof Error ? error.message : strings.speech.failed;
 }
 
+let script: Promise<void> | undefined;
+/** Has the browser hold the capture script before the first press: pressed while the link is gone, it could not be fetched. */
+export function fetchCaptureScript(): void {
+  script ??= (async () => {
+    try { await (await fetch(workletUrl)).arrayBuffer(); }
+    catch { script = undefined; }
+  })();
+}
+
 export class SpeechRecorder {
   private stream: MediaStream | null = null;
   private context: AudioContext | null = null;

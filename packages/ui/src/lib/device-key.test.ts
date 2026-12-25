@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { DEVICE_STORAGE_KEY, deviceKey, dropDeviceKey, forgetLoadedKey, heldDeviceKey } from './device-key';
 
 afterEach(() => {
@@ -25,4 +25,21 @@ test('a refusal about a removed key drops it, and one about an older key leaves 
   expect(heldDeviceKey()?.id).toBe(fresh.id);
   dropDeviceKey(fresh.id);
   expect(localStorage.getItem(DEVICE_STORAGE_KEY)).toBeNull();
+});
+
+test('a launch names the key it holds without the signing code, and a key kept without its id gets it', async () => {
+  const key = await deviceKey();
+  let loaded = 0;
+  vi.resetModules();
+  vi.doMock('@noble/ed25519', (original) => { loaded += 1; return original(); });
+  onTestFinished(() => { vi.doUnmock('@noble/ed25519'); vi.resetModules(); });
+  const launch = await import('./device-key');
+  expect(await launch.heldDeviceId()).toBe(key.id);
+  expect(loaded).toBe(0);
+
+  const { secret } = JSON.parse(localStorage.getItem(DEVICE_STORAGE_KEY)!) as { secret: string };
+  localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ secret }));
+  expect(await launch.heldDeviceId()).toBe(key.id);
+  expect(loaded).toBe(1);
+  expect(JSON.parse(localStorage.getItem(DEVICE_STORAGE_KEY)!)).toEqual({ secret, id: key.id });
 });

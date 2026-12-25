@@ -1,5 +1,6 @@
 import { expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
+import { appViews } from '../lib/app-views';
 import { store } from '../lib/store.svelte';
 import { work } from '../lib/work-prefs.svelte';
 import { rightPanel } from '../lib/right-panel.svelte';
@@ -34,6 +35,29 @@ test('a floating panel can dock after leaving or closing its browser tab and cha
   dockRow()!.click();
   expect(rightPanel.floating).toBe(false);
   expect(rightPanel.maximized).toBe(false);
+});
+
+test('a panel whose code comes after it opened takes the room its stand-in held, without a slide', async ({ app: _app }) => {
+  await waitFor(() => document.querySelector('[data-thread-id="t-trace"]') !== null);
+  query<HTMLButtonElement>('[data-thread-id="t-trace"]').click();
+  await waitFor(() => store.openThread?.id === 't-trace');
+  store.panel.hide();
+  await waitFor(() => document.querySelector('[data-testid=right-panel]') === null);
+  const Panel = await appViews.RightPanel.load();
+  // As on a first visit: opened while its code is on its way.
+  appViews.RightPanel.current = undefined;
+  store.panel.openTasks();
+  await waitFor(() => document.querySelector('.cold-panel') !== null);
+  appViews.RightPanel.current = Panel;
+  await waitFor(() => document.querySelector('[data-testid=right-panel]') !== null);
+  expect(document.querySelector('.cold-panel')).toBeNull();
+  expect(query('[data-testid=right-panel]').classList.contains('still')).toBe(true);
+  // Opened again beside the same conversation, code at hand: it slides.
+  store.panel.hide();
+  await waitFor(() => document.querySelector('[data-testid=right-panel]') === null);
+  store.panel.openTasks();
+  await waitFor(() => document.querySelector('[data-testid=right-panel]') !== null);
+  expect(query('[data-testid=right-panel]').classList.contains('still')).toBe(false);
 });
 
 test("the panel selector lists the terminal, and a control's right click leads to the Appearance page that hides it and brings it back", async () => {
@@ -126,7 +150,10 @@ test('the header button opens the panel on its launcher, which opens the changes
   first.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 20 }));
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=others]') !== null);
   first.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, isPrimary: true, pointerId: 1, pointerType: 'touch' }));
-  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=others]').click();
+  // The row is a tap of its own: the click a lift makes picks nothing (lib/long-press.ts).
+  const others = query<HTMLButtonElement>('[data-testid=context-menu] [data-value=others]');
+  others.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerId: 2, pointerType: 'touch' }));
+  others.click();
   await waitFor(() => document.querySelectorAll('[data-testid=panel-tab]').length === 1);
   expect(store.panel.active?.kind).toBe('changes');
 

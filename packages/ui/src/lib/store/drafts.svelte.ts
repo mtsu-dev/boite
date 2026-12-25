@@ -655,7 +655,7 @@ export class Drafts {
     if (this.ctx.sync.privateRecord(source.section, source.id)) return true;
     if (source.section === 'drafts') return source.draft?.incognito === true;
     const s = this.ctx.store;
-    return s.openThread?.id === source.id ? s.openThread.incognito === true : s.threads.some(thread => thread.id === source.id && thread.incognito);
+    return (s.openThread?.id === source.id ? s.openThread : s.rowOf(source.id))?.incognito === true;
   }
 
   #assetId = (bytes: string): string => {

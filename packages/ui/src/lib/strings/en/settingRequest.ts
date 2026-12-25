@@ -68,6 +68,7 @@ export const strings = {
     on: 'On',
     off: 'Off',
     none: 'None',
+    storageUnlinked: '{mode}, with the sessions no conversation uses',
     worktreeProject: 'Inside each project',
     worktreeShared: 'In {dir}',
     cleanupSummary: 'Keeps {keep}; {idle}; scratch {folders} after {scratch} days',

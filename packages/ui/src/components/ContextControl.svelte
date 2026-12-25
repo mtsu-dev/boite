@@ -65,6 +65,8 @@
   /** Nothing filled, measured or not: the outline alone says the meter is there. */
   const empty = $derived(pending || !percent);
   const named = $derived(pending ? strings.thread.contextPending : left === null ? strings.thread.contextDetails : strings.thread.contextLeftNamed(String(left)));
+  /** A mouse that rests here opens the details. A tap brings its own pointer first: opened by that, the sheet's backdrop took the click and shut it. */
+  function hover(event: PointerEvent) { if (event.pointerType === 'mouse') show(); }
   function hideLater() { clearTimeout(leave); leave = setTimeout(() => { if (!root?.contains(document.activeElement)) popup.hide(); }, 180); }
   onDestroy(() => clearTimeout(leave));
   /**
@@ -83,7 +85,7 @@
 
 <svelte:window onpointerdown={event => { if (event.target instanceof Node && !root?.contains(event.target)) popup.hide(); }} onkeydowncapture={closeOnEscape} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="context" bind:this={root} data-testid="context-meter" data-percent={percent ?? ''} data-level={contextLevel(percent)} data-pending={pending || undefined} data-empty={empty || undefined} onmouseenter={show} onmouseleave={hideLater} onfocusout={hideLater}>
+<div class="context" bind:this={root} data-testid="context-meter" data-percent={percent ?? ''} data-level={contextLevel(percent)} data-pending={pending || undefined} data-empty={empty || undefined} onpointerenter={hover} onpointerleave={(event) => { if (event.pointerType === 'mouse') hideLater(); }} onfocusout={hideLater}>
   <button type="button" class="trigger ghost" data-testid="context-trigger" title={[named, cacheLabel].filter(Boolean).join(', ')} aria-label={[named, cacheLabel].filter(Boolean).join(', ')} aria-expanded={popup.open} aria-haspopup="dialog" onclick={show}>
     <!-- A still ring filled by the share used, grey like the words, never the accent of a spinner. -->
     <svg class="ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle class="track" cx="7" cy="7" r="5.25" /><circle class="used" cx="7" cy="7" r="5.25" pathLength="100" stroke-dasharray="{percent ?? 0} 100" /></svg>
@@ -122,6 +124,8 @@
   .percent { font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   [data-level='full'] .trigger { color: var(--color-caution); }
   .cache-chip { display: flex; align-items: center; gap: 3px; margin-left: 4px; font-size: var(--text-xs); }
+  /* Beside an open panel, French words left the agent's own name one letter: a cold cache keeps its clock, named by the tooltip. */
+  @container composer (min-width: 480px) and (max-width: 680px) { :global(html:lang(fr)) .cache-chip[data-state='cold'] .ui-label { display: none; } }
   .cache-chip[data-state='warm'] :global(svg) { color: var(--color-success); }
   .cache-chip[data-state='maybe'] :global(svg), .cache-chip.low :global(svg) { color: var(--color-caution); }
 </style>

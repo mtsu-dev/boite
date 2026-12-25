@@ -39,7 +39,7 @@
 {/if}
 
 <style>
-  .empty-state { flex: 1; align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); min-height: 0; padding: var(--space-8) var(--space-6); text-align: center; animation: rise var(--dur-3) var(--ease-out-quint); }
+  .empty-state { flex: 1; align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); min-height: 0; padding: var(--space-8) var(--space-6); text-align: center; animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   .mark { display: block; width: 96px; height: 96px; margin-bottom: var(--space-2); }
   .mark :global(svg.robot) { display: block; width: 100%; height: 100%; border-radius: 50%; }
   .line { max-width: 24ch; margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
