@@ -147,9 +147,7 @@ pub fn may_ask(db: &Db, parent: &Thread, what: &str) -> Result<()> {
         refuse!({ "threadId": parent.id }, "the thread that asks for {what} is archived");
     }
     moves::refuse_locked(parent)?;
-    if !team::is_on(db, parent.id)? {
-        refuse!("{}", team::OFF);
-    }
+    // As with a workflow, whoever turned subagents off has not turned councils off.
     if team::paused(db, parent.id)?.is_some() {
         refuse!({ "threadId": parent.id }, "this conversation's subagents are paused; resume them before {what}");
     }

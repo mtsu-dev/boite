@@ -8,7 +8,7 @@ use crate::{
     boite::{Boite, Said, word},
     council, usage, workflow,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use api::{
     ThreadId, Time,
     council::{List as Councils, Status},
@@ -265,7 +265,9 @@ pub async fn result(boite: Boite) -> Result<Said> {
     boite.no_more_than(3)?;
     let agent_id = boite.word(0, "a child thread id")?.parse().map_err(anyhow::Error::msg)?;
     let turn_id = boite.word(1, "the result turn id")?.parse().map_err(anyhow::Error::msg)?;
-    let offset = boite.args.words.get(2).map(|offset| offset.parse()).transpose().context("the offset is a number")?;
+    let Ok(offset) = boite.args.words.get(2).map(|offset| offset.parse()).transpose() else {
+        bail!("offset: expected a nonnegative integer");
+    };
     let limit = boite.args.value("--limit")?;
     let asked = ResultParams { thread_id: boite.thread()?, agent_id, turn_id, offset, limit };
     let page = boite.call::<ReadResult>(asked).await?;

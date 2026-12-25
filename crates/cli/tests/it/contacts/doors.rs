@@ -163,7 +163,9 @@ async fn what_a_contact_said_is_heard_once() {
     }
     sees(&bob).await;
 
-    // Who tries on is not even listened to after a while.
+    // Who tries on from one address is not even listened to after a while.
+    let line = join.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+    let join = [&join[..line], b"X-Forwarded-For: 203.0.113.7\r\n", &join[line..]].concat();
     let mut answers = vec![];
     while !answers.contains(&429) {
         assert!(answers.len() < 30, "{answers:?}");

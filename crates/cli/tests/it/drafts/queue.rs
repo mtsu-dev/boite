@@ -3,12 +3,13 @@
 use super::{keep, key, note, put, text, waiting, written};
 use crate::{
     commands::boite,
-    core::{Core, Folder, words},
+    core::{Core, Folder, PIXEL, words},
+    providers::describe,
     team::spawn,
 };
 use api::{
     accounts, branches,
-    composer::{self, Record, Section, Standing},
+    composer::{self, Record, Section, Standing, Updated},
     messages::{Part, Role},
     permissions,
     threads::{self, PermissionMode, Thread, ThreadParams},
@@ -143,6 +144,36 @@ async fn a_loop_begins_when_its_turn_comes() {
     assert_eq!(asked, ["/busy No room.", "/loop 2x look", "And you?", "/loop 2x look"]);
     let with_file = said.iter().filter(|said| words(&said.parts).contains("note.txt")).count();
     assert_eq!(with_file, 1, "the file went with the first one: {said:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_picture_of_a_loop_is_for_the_agent_it_was_written_for() {
+    let folder = Folder::new();
+    let can = json!({
+        "approvals": true, "hooks": false, "checkpoint": false, "images": false, "planMode": false, "resume": true,
+    });
+    let program = json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+    describe(&folder, "blind", program, json!({ "capabilities": can }));
+    let mut core = Core::start(&folder).await;
+    let [seeing, blind] = [core.thread(&folder).await, core.thread_with(&folder, "blind").await];
+    let picture = json!({ "kind": "image", "mimeType": "image/png", "data": PIXEL, "name": "dot.png" });
+    let picture = keep(&core, serde_json::from_value(picture).unwrap()).await;
+    let asked = |on: &Thread| {
+        let mut asked = item(&on.id.to_string(), "/loop 1x look");
+        asked["attachments"] = json!([picture]);
+        asked["choice"] = json!({ "providerId": on.provider_id, "accountId": on.account_id,
+            "permissionMode": "default", "model": null, "effort": null });
+        written("", json!([asked]))
+    };
+    put(&core.client, &key(Section::Inputs, blind.id), 0, asked(&seeing)).await;
+    let turn = core.next_end(blind.id).await;
+    assert_eq!((turn.status, turn.execution.account_id), (TurnStatus::Done, seeing.account_id));
+    let input = key(Section::Inputs, seeing.id);
+    put(&core.client, &input, 0, asked(&blind)).await;
+    let is_held = |event: &Updated| event.0.key == input && waiting(&event.0).1.is_some();
+    let held = core.hear::<Updated>(is_held).await.0;
+    assert!(waiting(&held).1.unwrap().contains("blind takes no images"), "{held:?}");
     core.stop().await;
 }
 

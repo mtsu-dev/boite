@@ -128,9 +128,9 @@ pub async fn run(app: &'static App, id: &str, stopped: &mut watch::Receiver<bool
                     if id == DOUANE {
                         local::ready(app).await;
                     }
-                    log!(Info, "{id} {version} listens on 127.0.0.1:{port}");
+                    log!(Info, "{id} {} listens on 127.0.0.1:{port}", version.as_deref().unwrap_or_default());
                     programs::change(app, id, Part::Gateway, |one| {
-                        (one.status, one.error, one.version) = (Status::Running, None, Some(version));
+                        (one.status, one.error, one.version) = (Status::Running, None, version);
                     });
                 }
                 Err(error) => {
@@ -148,12 +148,13 @@ pub async fn run(app: &'static App, id: &str, stopped: &mut watch::Receiver<bool
         return Ok(None);
     }
     let code = code.flatten();
-    let why = why.unwrap_or_else(|| {
+    // One that ends well meant to, and stays down.
+    let why = why.or_else(|| {
         let code = code.map_or_else(|| "none".into(), |code| code.to_string());
         let last = said.lock().error.take().map(|error| format!(" ({error})")).unwrap_or_default();
-        format!("{id} exited with code {code}{last}")
+        (code != "0").then(|| format!("{id} exited with code {code}{last}"))
     });
-    Ok(Some(Ended { code, why: Some(why) }))
+    Ok(Some(Ended { code, why }))
 }
 
 async fn start(app: &'static App, plugin: &Installed) -> Result<Child> {
@@ -222,21 +223,21 @@ fn configure(file: &Path, port: u16) -> Result<()> {
     Ok(())
 }
 
-/// Asks a page of the gateway of this machine. `None` is no answer, and one that says nothing of use is empty.
+/// Asks a page of the gateway of this machine. `None` is an answer that says nothing of use, or none at all.
 async fn page(port: u16, page: &str, limit: Duration) -> Option<Value> {
     let request = Request::get(format!("http://127.0.0.1:{port}{page}")).body(vec![]).ok()?;
     let answer = web::member(request, limit, 1 << 20).await.ok()?;
-    let said = answer.status().is_success().then(|| serde_json::from_slice(answer.body()).ok()).flatten();
-    Some(said.unwrap_or_default())
+    answer.status().is_success().then(|| serde_json::from_slice(answer.body()).ok()).flatten()
 }
 
-/// Waits until it says that it is well, and gives its version.
-async fn answers(id: &str, port: u16) -> Result<String, String> {
+/// Waits until it says that it is well, and gives its version if it says one.
+async fn answers(id: &str, port: u16) -> Result<Option<String>, String> {
     let up = async {
         loop {
             let said = page(port, "/health", Duration::from_secs(2)).await.unwrap_or_default();
-            if let Some(version) = said["version"].as_str().filter(|_| said["status"] == "ok") {
-                return version.chars().take(80).collect();
+            if said["status"] == "ok" {
+                let version = said["version"].as_str().filter(|version| !version.is_empty());
+                return version.map(|version| version.chars().take(80).collect());
             }
             sleep(PACE).await;
         }
@@ -306,8 +307,8 @@ pub async fn drain(app: &'static App, id: &str, next: &str) -> bool {
         let since = Instant::now();
         while since.elapsed() < DRAIN && is(app, id, Status::Updating) {
             let said = page(port(&chosen), "/admin/api/summary", Duration::from_secs(5)).await;
-            // One that does not answer is busy, and one that does not say it is not waited for.
-            if said.is_some_and(|said| said["in_flight"].as_u64().is_none_or(|count| count == 0)) {
+            // One that does not say it may be busy: so is one that wants a token for its management.
+            if said.is_some_and(|said| said["in_flight"] == 0) {
                 break;
             }
             sleep(Duration::from_secs(1)).await;

@@ -125,6 +125,19 @@ impl Talk {
 }
 
 #[test]
+fn dsh_is_waited_for_until_it_takes_the_prompt() {
+    let mut talk = Talk::new(&session());
+    let waited = |talk: &Talk| talk.dsh.unanswered().map(|(step, limit)| (step, limit.as_secs()));
+    assert_eq!(waited(&talk), Some(("dsh did not answer initialize".into(), 30)));
+    talk.does("initialize", json!({ "serverInfo": { "name": SERVER } }));
+    assert_eq!(waited(&talk), None, "at rest");
+    talk.tell(prompt("go"));
+    assert_eq!(waited(&talk), Some(("dsh did not answer session/prompt".into(), 30)));
+    talk.does("session/prompt", json!({ "messageId": "m" }));
+    assert_eq!(waited(&talk), None, "a turn takes its time");
+}
+
+#[test]
 fn a_turn_tells_what_it_does_and_where_to_go_on_from() {
     let mut talk = Talk::new(&session());
     let hello = talk.asked("initialize");

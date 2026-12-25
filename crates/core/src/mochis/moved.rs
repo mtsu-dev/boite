@@ -9,7 +9,7 @@ use api::{
     Time,
     moves::{Contents, Left},
 };
-use std::env::consts::OS;
+use host::OS;
 
 /// What came, what did not, and what to look at first. `os` is the system of the machine it left, if that one says it.
 pub fn note(parcel: &Parcel, (from, os): (&str, Option<&str>), to: &str, at: Time, brain: Contents) -> String {

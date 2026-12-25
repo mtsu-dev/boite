@@ -109,36 +109,33 @@ fn beside() -> Value {
 }
 
 #[test]
-fn another_process_is_fast_only_when_this_one_refuses() {
+fn only_a_process_that_starts_fast_is_fast() {
     let slow = Session::default();
     let fast = Session { speed: Some("fast".into()), ..slow.clone() };
+    let other = Session { model: Some("claude-fable-5-2".into()), ..fast.clone() };
     let goes = |talk: &mut Talk, from: &Session, to: &Session| {
         let (_, sent) = talk.does(|codec, out| assert!(codec.adapt(from, to, out)));
         let asked = sent.iter().find(|sent| sent["request"]["subtype"] == "apply_flag_settings").unwrap();
         assert_eq!(asked["request"]["settings"]["fastMode"], to.speed.is_some());
         asked["request_id"].as_str().unwrap().to_string()
     };
-    let says = |talk: &mut Talk, id: &str, subtype: &str| {
-        let response = json!({ "subtype": subtype, "request_id": id, "error": "no" });
+    let refuses = |talk: &mut Talk, id: &str| {
+        let response = json!({ "subtype": "error", "request_id": id, "error": "no" });
         talk.reads([json!({ "type": "control_response", "response": response })]);
         talk.0.is_fit()
     };
-    let mut talk = Talk::new(&slow);
-    let id = goes(&mut talk, &slow, &fast);
+    // It says that it took the flag, and goes on at the usual speed. Its next model may have dropped it.
+    for (from, to) in [(&slow, &fast), (&fast, &other)] {
+        Talk::new(from).does(|codec, out| assert!(!codec.adapt(from, to, out)));
+    }
+    let mut talk = Talk::new(&fast);
+    let id = goes(&mut talk, &fast, &slow);
     assert_eq!(talk.0.is_fit(), None);
-    assert_eq!(says(&mut talk, &id, "success"), Some(true));
-    // Its next model may have dropped it.
-    goes(&mut talk, &fast, &Session { model: Some("claude-fable-5-2".into()), ..fast.clone() });
-    assert_eq!(talk.0.is_fit(), None);
-
-    let mut talk = Talk::new(&slow);
-    let id = goes(&mut talk, &slow, &fast);
-    assert_eq!(says(&mut talk, &id, "error"), Some(false));
-    goes(&mut Talk::new(&fast), &fast, &slow);
+    assert_eq!(refuses(&mut talk, &id), Some(false));
 
     // What it left running would go with it.
     let mut talk = Talk::new(&slow);
     talk.reads([beside()]);
     let id = goes(&mut talk, &slow, &fast);
-    assert_eq!(says(&mut talk, &id, "error"), Some(true));
+    assert_eq!(refuses(&mut talk, &id), Some(true));
 }

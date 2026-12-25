@@ -170,8 +170,24 @@ pub struct Spec {
     pub scratch: Option<String>,
     /// It has a terminal of this size rather than pipes. What it shows is its output, errors included.
     pub terminal: Option<Size>,
-    /// Whose agent this is, which is then held to the [`Bounds`]. Any other child is one that a person started to see.
+    /// Whose agent this is or works for, which is then held to the [`Bounds`]. Any other child is one that a person
+    /// started to see.
     pub agent: Option<String>,
+    /// What becomes of what it left running.
+    #[serde(default)]
+    pub left: Left,
+}
+
+/// What becomes of what a child left running, once it ended by itself. All of it ends with one that is told to end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Left {
+    /// It ends too, as far as it stayed in the group of the child.
+    #[default]
+    Ends,
+    /// It goes on, as what a person started in a terminal does.
+    GoesOn,
+    /// It goes on, and the child is over only once all of it let go of its output.
+    IsWaitedFor,
 }
 
 /// Of a terminal, in characters.
@@ -260,7 +276,11 @@ pub struct Load {
     pub processes: u32,
     /// Of all the processors together, since the reading before.
     pub cpu_percent: f32,
+    /// What they asked the system for, which is what their limits count.
     pub memory: u64,
+    /// What of it is in the memory of the machine, where that is another number.
+    #[serde(default)]
+    pub resident: Option<u64>,
 }
 
 /// Larger than any body either side makes: a length beyond it is noise, not a frame.

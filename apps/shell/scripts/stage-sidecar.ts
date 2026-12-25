@@ -27,11 +27,12 @@
  *
  * Run from the repository root: `bun run apps/shell/scripts/stage-sidecar.ts`.
  */
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requirePinnedBun } from '../../../scripts/ci/bun-version.ts';
 import { RUST_CORE } from '../../../scripts/ci/core-kind.ts';
+import { INSIDE, visualCpp } from './build-core.ts';
 import { readSignature, signatureProblem } from './runtime-signature.ts';
 import { allSidecarWorkers, sidecarWorkers } from './sidecar-workers.ts';
 import { shellTarget } from './targets.ts';
@@ -73,12 +74,15 @@ function buildLauncher(): string | null {
   if (suffix !== '.exe') return null;
   const manifest = join(shell, 'launcher', 'Cargo.toml');
   const targetArgs = cross ? ['--target', triple] : [];
-  const built = Bun.spawnSync(['cargo', 'build', '--release', '--locked', '--manifest-path', manifest, ...targetArgs], { stdout: 'inherit', stderr: 'inherit', windowsHide: true });
+  const built = Bun.spawnSync(['cargo', 'build', '--release', '--locked', '--manifest-path', manifest, ...targetArgs], { env: { ...process.env, ...INSIDE }, stdout: 'inherit', stderr: 'inherit', windowsHide: true });
   if (built.exitCode !== 0) refuse(`the Windows launcher did not build: cargo build --release --manifest-path ${manifest}`);
   const metadata = Bun.spawnSync(['cargo', 'metadata', '--no-deps', '--format-version', '1', '--manifest-path', manifest], { stdout: 'pipe', stderr: 'pipe', windowsHide: true });
   if (metadata.exitCode !== 0) refuse(`cargo metadata failed for ${manifest}: ${metadata.stderr.toString()}`);
   const targetDir = JSON.parse(metadata.stdout.toString()).target_directory as string;
-  return join(targetDir, ...(cross ? [triple] : []), 'release', 'boite.exe');
+  const program = join(targetDir, ...(cross ? [triple] : []), 'release', 'boite.exe');
+  const missing = visualCpp(readFileSync(program));
+  if (missing) refuse(`${program} needs ${missing}, which a clean Windows does not have: RUSTFLAGS must not be set`);
+  return program;
 }
 const launcher = buildLauncher();
 

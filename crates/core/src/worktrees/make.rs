@@ -98,12 +98,13 @@ pub async fn carry_out(app: &'static App, project: &str, made: &Made) -> Result<
     let is_chosen = git.ask(["config", "--get", "checkout.workers"]).await?.is_some();
     let workers = if is_chosen { vec![] } else { vec!["-c", "checkout.workers=0"] };
     let add = ["worktree", "add", "--quiet", "--no-track", "-b", &made.branch, "--", &made.path, &made.start.commit];
-    let added = git.finish(workers.into_iter().chain(add), &[]).await?;
-    if added.status.success() {
+    let added = git.finish(workers.into_iter().chain(add), &[]).await;
+    if added.as_ref().is_ok_and(|added| added.status.success()) {
         return Ok(());
     }
     // A hook of the person can have written something in it.
     let _ = take_back(&git, project, made).await;
+    let added = added?;
     let said = String::from_utf8_lossy(&added.stderr).trim().to_string();
     let code = added.status.code().unwrap_or(-1);
     let why = if said.is_empty() { format!("exit {code}") } else { said };
@@ -393,6 +394,9 @@ pub(super) async fn back(
     if Path::new(&thread.cwd).starts_with(&root) {
         hide(project, &root).await?;
     }
-    let made = git.ask(args).await?.is_some();
+    let mut made = git.ask(&args).await?.is_some();
+    if !made && undo::unlock(&git, branch).await {
+        made = git.ask(args).await?.is_some();
+    }
     Ok(made.then_some(start))
 }

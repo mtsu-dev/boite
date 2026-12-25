@@ -225,12 +225,14 @@ pub fn leave_to(app: &App, protocol: Protocol, thread: ThreadId, why: &str) {
     }
 }
 
-/// Whether a copy is ready without which a turn like the last one would reach the limit.
+/// Whether a copy is ready that is to be taken now: one without which a turn like the last one would reach the limit, or
+/// that of a Codex, which cannot go on in it in the middle of a turn.
 pub fn is_ripe(db: &Tx, thread: &Thread, limit: Option<u64>) -> bool {
     let all = db.app.copies.known.lock();
     let Some(known) = all.get(&thread.id) else { return false };
-    let is_ready = known.copy.as_ref().is_some_and(|copy| copy.made.is_some());
-    is_ready && limit.is_some_and(|limit| tokens(thread).unwrap_or_default() + known.grew >= limit)
+    let Some(copy) = known.copy.as_ref().filter(|copy| copy.made.is_some()) else { return false };
+    let is_last = || limit.is_some_and(|limit| tokens(thread).unwrap_or_default() + known.grew >= limit);
+    copy.of.protocol == Protocol::Codex || is_last()
 }
 
 /// A conversation is about to be compacted. Whether a copy takes its place instead, now or as soon as it is made.

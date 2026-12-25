@@ -1,8 +1,13 @@
 //! What a person chooses, and what the machines and the apps of one owner agree on.
 
-use crate::core::{Core, Folder, words};
+use crate::{
+    core::{Core, Folder, words},
+    devices::Phone,
+};
 use api::{
     Empty, Method, code,
+    core::{Hello, Named},
+    devices::{self, Pair, PairParams},
     messages::Role,
     questions::{self, Question, QuestionAnswer},
     settings::{self, DesktopExperiments, Follow, Get, Instruct, Prefer, Set, SettingAsk, Settings, Updated},
@@ -31,7 +36,6 @@ async fn a_choice_is_checked_kept_and_told() {
         "autoCompact": { "tokens": 200_000, "moments": [], "cacheExpiryMinTokens": null },
         "compactionSummary": "  ",
         "autoGoals": true,
-        "ofTomorrow": { "a": 1 },
     });
     set(&core, change).await.unwrap();
     let chosen = |settings: &Settings| {
@@ -39,7 +43,6 @@ async fn a_choice_is_checked_kept_and_told() {
         assert_eq!(told["publicUrl"], "https://boite.example");
         assert_eq!(told["autoCompact"], json!({ "tokens": 200_000, "moments": [], "cacheExpiryMinTokens": null }));
         assert_eq!((&told["compactionSummary"], &told["focusGuard"]), (&Value::Null, &json!(true)));
-        assert_eq!(told["ofTomorrow"], json!({ "a": 1 }), "a newer client finds what it left");
         assert!(told.get("autoGoals").is_none() && told.get("discordPresence").is_none());
     };
     chosen(&core.hear::<Updated>(|_| true).await.0);
@@ -70,17 +73,22 @@ async fn a_choice_is_checked_kept_and_told() {
         let refused = set(&core, change.clone()).await.expect_err(&change.to_string());
         assert!(refused.contains(field), "{refused}");
     }
+    let unknown = core.refused::<Set>(json!({ "focusGuard": false, "focusGard": true })).await;
+    assert_eq!(unknown.message, "focusGard is not a setting this core knows");
+    assert_eq!((unknown.code, &unknown.data.unwrap()["field"]), (code::INVALID_PARAMS, &json!("focusGard")));
     core.stop().await;
 
-    // One value of the journal makes no sense to this version: it costs that setting, and no other.
+    // One value of the journal makes no sense to this version: it costs that setting, and no other. What a newer
+    // version left there waits for it.
     let journal = folder.journal();
-    let sql = "UPDATE documents SET data = json_set(data, '$.warmProcessMinutes', 'long') WHERE id = 'settings'";
+    let sql = "UPDATE documents SET data = json_set(data, '$.warmProcessMinutes', 'long', '$.ofTomorrow', 1)
+               WHERE id = 'settings'";
     assert_eq!(journal.execute(sql, []).unwrap(), 1);
     drop(journal);
     let core = Core::start(&folder).await;
     let settings = core.call::<Get>(Empty {}).await;
     chosen(&settings);
-    assert_eq!(settings.warm_process_minutes.0, 0);
+    assert_eq!((settings.warm_process_minutes.0, &told(&settings)["ofTomorrow"]), (0, &json!(1)));
     core.stop().await;
 }
 
@@ -143,6 +151,30 @@ async fn phones_have_the_experiments_of_the_desktop_app() {
     let heard = core.hear::<DesktopExperiments>(|_| true).await;
     assert_eq!((&heard.experiments[0], &heard.chosen), (&"resident-agents".to_string(), &chosen));
     assert_eq!(core.call::<Prefer>(prefer(&[])).await.desktop_chosen, Some(chosen));
+    core.stop().await;
+}
+
+/// The desktop app of another computer comes in by a link, as a phone does, and is still the one that phones follow.
+#[tokio::test]
+async fn phones_follow_the_desktop_app_of_another_computer() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let prefer = |app: &str, on: &[&str]| -> <Prefer as Method>::Params {
+        serde_json::from_value(json!({ "app": app, "language": "fr", "experiments": on, "labels": {} })).unwrap()
+    };
+    let come = async |role| {
+        let link = core.call::<Pair>(PairParams { role }).await;
+        let hello = Phone::new().offer(&link.grant);
+        let client = Named { name: "shell".into(), ..hello.client };
+        Client::open(&core.url, &Hello { client, ..hello }).await.unwrap()
+    };
+    let (guest, ..) = come(devices::Role::Device).await;
+    let answer = guest.call::<Prefer>(&prefer("guest-0001", &["design"])).await.unwrap();
+    assert!(answer.desktop_chosen.is_none(), "a guest only says that it is one");
+    let (desktop, ..) = come(devices::Role::Owner).await;
+    desktop.call::<Prefer>(&prefer("desktop-0001", &["raw-audio"])).await.unwrap();
+    let chosen = guest.call::<Prefer>(&prefer("guest-0001", &[])).await.unwrap().desktop_chosen;
+    assert_eq!(chosen.unwrap()[0], "raw-audio");
     core.stop().await;
 }
 

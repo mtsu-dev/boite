@@ -2,12 +2,17 @@
 
 use crate::core::{Core, Folder, words};
 use api::{
+    PROTOCOL,
     messages::{Decision, Part, Role, ToolStatus},
     questions,
     threads::{self, Phase, ProgressChanged, ThreadStatus},
     turns::{self, TurnStatus},
 };
+use futures_util::SinkExt;
+use serde_json::json;
 use std::time::Duration;
+use tokio::net::TcpStream;
+use yawc::{Frame, Options, WebSocket};
 
 #[tokio::test]
 async fn a_prompt_is_answered_and_kept() {
@@ -120,6 +125,30 @@ async fn a_prompt_waits_for_an_account_that_is_there() {
     account.execute("INSERT INTO accounts (id, data) VALUES (?1, ?2)", (id, kept)).unwrap();
     let turn = core.turn(thread.id, "again").await;
     assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
+    core.stop().await;
+}
+
+/// A page cuts a text in the middle of a character, and its socket takes that.
+#[tokio::test]
+async fn words_cut_in_the_middle_of_a_character_are_taken() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let host = core.url.trim_start_matches("http://");
+    let stream = TcpStream::connect(host).await.unwrap();
+    let path = format!("ws://{host}/rpc").parse().unwrap();
+    let mut page = WebSocket::handshake(path, stream, Options::default()).await.unwrap();
+    let hello =
+        json!({ "protocolVersion": PROTOCOL, "token": core.token, "client": { "name": "page", "version": "1" } });
+    let title = json!({ "threadId": thread, "title": "A name cut HALF" });
+    let prompt = json!({ "threadId": thread, "prompt": "words cut HALF" });
+    for (id, method, params) in [(1, "hello", hello), (2, "threads.update", title), (3, "turns.start", prompt)] {
+        let said = json!({ "id": id, "method": method, "params": params }).to_string();
+        page.send(Frame::text(said.replace("HALF", r"\ud83d"))).await.unwrap();
+    }
+    core.hear::<turns::Finished>(|turn| turn.0.thread_id == thread).await;
+    assert_eq!(core.last_words(thread).await, "words cut \u{FFFD}");
+    assert_eq!(core.row(thread).await.title, "A name cut \u{FFFD}");
     core.stop().await;
 }
 

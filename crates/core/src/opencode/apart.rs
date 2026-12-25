@@ -4,13 +4,9 @@
 //! other there. The credentials of the gateway are in the variables of the agent and not in the database of the
 //! account, so a child that works through it can start with one of its own.
 
-use crate::{
-    App,
-    error::{Result, log},
-    store::Db,
-    team,
-};
+use crate::{App, error::Result, store::Db, team};
 use agents::{Env, Session};
+use anyhow::Context;
 use api::{ThreadId, accounts::Account, threads::Thread};
 use std::{env, fs, path::Path};
 
@@ -45,6 +41,7 @@ pub fn set_apart(db: &Db, thread: &Thread, session: &Session, env: &mut Env) -> 
 pub fn forget(app: &'static App, threads: &[ThreadId]) -> Result<()> {
     let Ok(provider) = app.providers.get(SECOND) else { return Ok(()) };
     let accounts = app.read(|view| view.rows::<Account>("WHERE provider = ?1", [SECOND]))?;
+    let mut done = Ok(());
     for account in accounts {
         let env = provider.env(account.isolation_dir.as_deref());
         let Some(home) = told(&env, "XDG_DATA_HOME") else { continue };
@@ -53,15 +50,13 @@ pub fn forget(app: &'static App, threads: &[ThreadId]) -> Result<()> {
             for end in ["", "-wal", "-shm", "-journal"] {
                 let file = folder.join(named(*thread) + end);
                 // A link would lead to what is not ours.
-                if fs::symlink_metadata(&file).is_ok_and(|about| about.is_file())
-                    && let Err(error) = fs::remove_file(&file)
-                {
-                    log!("acp: {} stays: {error}", file.display());
+                if fs::symlink_metadata(&file).is_ok_and(|about| about.is_file()) {
+                    done = done.and(fs::remove_file(&file).with_context(|| file.display().to_string()));
                 }
             }
         }
     }
-    Ok(())
+    Ok(done?)
 }
 
 #[cfg(test)]

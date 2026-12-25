@@ -34,8 +34,7 @@ offline need HTTPS.
 
 - The Tailscale card says what is missing and offers the way out. If Linux
   refuses the change, run `sudo tailscale set --operator=$USER` once.
-- The local network switch applies from the next start; the desktop app
-  restarts its core itself and running agents finish their current step.
+- The local network switch applies at once, and running agents keep working.
 - On Windows, Boite opens only on private networks: press Allow in Windows
   Firewall when it blocks Boite, and mark a public network private first.
 

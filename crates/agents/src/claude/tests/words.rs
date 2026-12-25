@@ -1,6 +1,7 @@
 //! What it says of itself, and why it gave up.
 
 use super::*;
+use api::logs::Level;
 
 fn fails(before: impl IntoIterator<Item = Value>, end: Value) -> (Failure, String) {
     let mut talk = Talk::new(&Session::default());
@@ -160,4 +161,40 @@ fn what_is_written_for_an_hour_is_counted_apart() {
     assert_eq!(long(&[(300, None)]), (300, Some(300)), "all of it, unless it says otherwise");
     assert_eq!(long(&[(50, Some(80))]), (50, None), "no more than what it wrote");
     assert_eq!(long(&[(0, None)]), (0, None));
+}
+
+#[test]
+fn the_log_says_what_held_an_answer_up() {
+    let mut talk = Talk::new(&Session::default());
+    let mut logs = |line: Value| -> Vec<(Level, String)> {
+        let events = talk.does(|codec, out| codec.line(&line.to_string(), out)).0;
+        let logged = events.into_iter().filter_map(|event| match event {
+            Event::Log(level, text) => Some((level, text)),
+            _ => None,
+        });
+        logged.collect()
+    };
+    let mut ready = init();
+    ready["claude_code_version"] = "2.1.355".into();
+    let is_ready = (Level::Info, "claude: version 2.1.355 is ready, with claude-sonnet-5-6[1m]".to_string());
+    assert_eq!(logs(ready.clone()), [is_ready]);
+    assert_eq!(logs(ready), [], "it says so again at every answer");
+
+    let retry = |status: Value| {
+        json!({ "type": "system", "subtype": "api_retry", "attempt": 2, "max_retries": 10, "retry_delay_ms": 1200,
+            "error_status": status, "error": "server_error" })
+    };
+    let failed = |how: &str| {
+        (Level::Warn, format!("claude: a request failed ({how}, server_error): attempt 2 of 10 in 1200 ms"))
+    };
+    assert_eq!(logs(retry(json!(529))), [failed("HTTP 529")]);
+    assert_eq!(logs(retry(Value::Null)), [failed("no answer")]);
+
+    assert_eq!(logs(limit("five_hour", "allowed", json!(60))), []);
+    let mut near = limit("five_hour", "allowed_warning", json!(60));
+    near["rate_limit_info"]["utilization"] = json!(0.91);
+    let said = "claude: limit allowed_warning, window five_hour, 91% used, resets at 1970-01-01T00:01:00Z";
+    assert_eq!(logs(near), [(Level::Info, said.to_string())]);
+    let said = "claude: limit rejected, window seven_day";
+    assert_eq!(logs(limit("seven_day", "rejected", Value::Null)), [(Level::Warn, said.to_string())]);
 }

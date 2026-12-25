@@ -14,12 +14,12 @@ use crate::{
     store::{Db, Tx},
 };
 use api::{
-    ProjectId, ThreadId, Time,
+    ProjectId, ThreadId, Time, TurnId,
     threads::{AboutParams, Thread},
-    turns::{Turn, Usage},
+    turns::Usage,
     usage::{Detail, Get, History, MOST_EDGES, MOST_TURNS, OfThread, Spender, Spent, ThreadParams, Totals},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 use sums::{Models, Sorted, Sums, Total, add, over};
 use tokio::task::spawn_blocking;
@@ -51,23 +51,44 @@ async fn read<T: Send + 'static>(ctx: Ctx, find: impl FnOnce(&Spending) -> Resul
 /// as if it was.
 pub const UNSURE: &str = "unsure";
 
-/// The turns of a conversation that goes for good lose all that says whose they were. What they used still counts.
-pub fn keep(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let bare = "UPDATE turns SET data = json_object('finishedAt', finished, 'usage', data -> 'usage',
-                       'execution', json_object('providerId', provider, 'model', model))
-                 WHERE thread = ?1 AND finished IS NOT NULL";
-    tx.execute(bare, [thread]).map(drop)
+/// The turns that count in a conversation: its own, and behind `out:` those that a rewind took out of it for good, which
+/// nothing but the sums here is to find.
+const OF: &str = "thread IN (?1, 'out:' || ?1)";
+
+/// The turns of a conversation that goes for good lose all but what they used. That still counts: in the conversation a
+/// rewind took them out of, or in none.
+pub fn keep(tx: &mut Tx, thread: ThreadId, counts_in: Option<ThreadId>) -> Result<()> {
+    let bare = format!(
+        "UPDATE turns SET data = json_object('threadId', 'out:' || ?2, 'finishedAt', finished,
+                 'usage', data -> 'usage', 'execution', json_object('providerId', provider, 'model', model))
+          WHERE {OF} AND finished IS NOT NULL"
+    );
+    tx.execute(&bare, (thread, counts_in)).map(drop)
+}
+
+/// Whether a row of the turns is one of those.
+pub fn is_sum(data: &str) -> bool {
+    serde_json::from_str::<Value>(data).is_ok_and(|turn| turn.get("id").is_none() && turn.get("usage").is_some())
+}
+
+/// Not even that is left of a private one.
+pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    tx.execute(&format!("DELETE FROM turns WHERE {OF}"), [thread]).map(drop)
 }
 
 /// What a conversation and all that work for it cost since a moment.
 pub fn cost_since(app: &App, db: &Db, thread: ThreadId, since: Time) -> Result<f64> {
     let family = "finished >= ?2 AND thread IN (WITH RECURSIVE family (id) AS (
-        SELECT ?1 UNION SELECT threads.id FROM threads JOIN family ON parent = family.id) SELECT id FROM family)";
+        SELECT ?1 UNION SELECT threads.id FROM threads JOIN family ON parent = family.id)
+        SELECT id FROM family UNION ALL SELECT 'out:' || id FROM family)";
     let (mut models, mut sums, prices) = (Models::default(), Sorted::new(), prices::known(app));
     over(db, family, (thread, since), |turn| add(&mut sums, models.number(turn), turn.used))?;
     let costs = sums.iter().zip(&models.0).map(|(sums, (_, model))| sums.priced(&prices, model.as_deref()).0.cost());
     Ok(costs.sum())
 }
+
+/// Which turn it was, when it was over, what ran it, and what it said it used.
+type Ran = (TurnId, Time, String, Option<String>, Option<String>);
 
 struct Spending<'a> {
     db: &'a Db,
@@ -105,7 +126,7 @@ impl Spending<'_> {
         let mut totals = Totals { by_thread: HashMap::new(), total: Usage::default() };
         if let Some(id) = asked.thread_id {
             self.thread(id)?;
-            over(self.db, "thread = ?1", [id], |turn| totals.total = totals.total + turn.used.unwrap_or_default())?;
+            over(self.db, OF, [id], |turn| totals.total = totals.total + turn.used.unwrap_or_default())?;
             totals.by_thread.insert(id, totals.total);
             return Ok(totals);
         }
@@ -129,7 +150,7 @@ impl Spending<'_> {
         }
         let total = |id: ThreadId| -> Result<_> {
             let (mut models, mut sums) = (Models::default(), Sorted::new());
-            over(self.db, "thread = ?1 AND finished >= ?2 AND finished < ?3", (id, from, until), |turn| {
+            over(self.db, &format!("{OF} AND finished >= ?2 AND finished < ?3"), (id, from, until), |turn| {
                 add(&mut sums, models.number(turn), turn.used);
             })?;
             Ok(self.total(&models, &sums, wanted))
@@ -137,9 +158,13 @@ impl Spending<'_> {
         let id = asked.thread_id;
         let (thread, own) = (self.thread(id)?, total(id)?);
 
-        let last = "WHERE thread = ?1 AND finished >= ?2 AND finished < ?3 AND (?4 IS NULL OR provider = ?4)
-                    ORDER BY finished DESC, rowid DESC LIMIT ?5";
-        let mut turns = self.db.rows::<Turn>(last, (id, from, until, wanted, MOST_TURNS as i64 + 1))?;
+        let last = format!(
+            "SELECT id, finished, provider, model, data ->> 'usage' FROM turns
+              WHERE {OF} AND finished >= ?2 AND finished < ?3 AND (?4 IS NULL OR provider = ?4)
+              ORDER BY finished DESC, rowid DESC LIMIT ?5"
+        );
+        let read = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?));
+        let mut turns = self.db.all(&last, (id, from, until, wanted, MOST_TURNS as i64 + 1), read)?;
         let truncated = turns.len() > MOST_TURNS;
         turns.truncate(MOST_TURNS);
 
@@ -161,25 +186,18 @@ impl Spending<'_> {
             thread: spender(thread, own, wanted),
             reported: own.reported,
             priced: own.priced,
-            turns: turns.into_iter().rev().map(|turn| self.spent(turn)).collect(),
+            turns: turns.into_iter().rev().map(|turn| self.spent(turn)).collect::<Result<_>>()?,
             truncated,
             children,
         })
     }
 
-    fn spent(&self, Turn { id, finished_at, usage, execution, .. }: Turn) -> Spent {
+    fn spent(&self, (turn_id, finished_at, provider_id, model, usage): Ran) -> Result<Spent> {
+        let usage = usage.map(|usage| serde_json::from_str(&usage)).transpose()?;
         let mut sums = Sums::default();
         sums.add(usage);
-        let model = execution.effective_model.or(execution.model);
         let (total, price) = sums.priced(&self.prices, model.as_deref());
-        Spent {
-            turn_id: id,
-            finished_at: finished_at.unwrap_or_default(),
-            provider_id: execution.provider_id,
-            model,
-            usage: usage.map(|_| total.usage),
-            price,
-        }
+        Ok(Spent { turn_id, finished_at, provider_id, model, usage: usage.map(|_| total.usage), price })
     }
 
     /// Every conversation there is, by its id, deleted ones and those of a removed project included.
@@ -227,7 +245,7 @@ fn spender(thread: Thread, Total { turns, usage, .. }: Total, wanted: Option<&st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::{AccountId, TurnId, usage::Past};
+    use api::{AccountId, usage::Past};
     use serde_json::{Value, json};
     use std::time::Instant;
 

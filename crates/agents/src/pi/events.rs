@@ -6,6 +6,7 @@ use crate::{
     read::{list, string, text, words},
 };
 use api::{
+    logs::Level,
     messages::{Part, Tool, ToolStatus, Trigger},
     threads::{BackgroundKind, BackgroundState, Phase},
     turns::Usage,
@@ -64,6 +65,10 @@ impl Pi {
             "agent_settled" => self.settle(out),
             // An extension can change it too.
             "thinking_level_changed" => self.thinks(string(&told["level"])),
+            "extension_error" => {
+                let (path, error) = (words(&told["extensionPath"]), words(&told["error"]));
+                out.event(Event::Log(Level::Warn, format!("pi extension {path}: {error}")));
+            }
             _ if !self.is_busy() => {}
             "message_update" => {
                 let piece = &told["assistantMessageEvent"];
@@ -93,6 +98,11 @@ impl Pi {
             "compaction_end" if told["reason"] != "manual" && told["aborted"] != true && told["result"].is_object() => {
                 self.uses(&told["result"]["usage"], out);
                 self.summed(&told["result"], true, out);
+            }
+            "compaction_end" if told["reason"] != "manual" && told["aborted"] != true => {
+                let why = string(&told["errorMessage"]).filter(|why| !why.is_empty());
+                let why = why.unwrap_or_else(|| "no reason given".into());
+                out.event(Event::Log(Level::Warn, format!("pi: the automatic compaction failed: {why}")));
             }
             // The one that Boite made beside the work comes as any entry of an extension.
             "entry_appended" if told["entry"]["type"] == "compaction" && is_beside(&told["entry"]) => {

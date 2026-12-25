@@ -143,7 +143,7 @@ impl Address {
 
     /// Reads a message that came over HTTP. Gives the answer, once it is that.
     async fn hear(&self, number: u64, text: &str) -> Option<Answer> {
-        let mut message = serde_json::from_str::<Value>(text).ok().filter(Value::is_object)?;
+        let mut message = api::json::read::<Value>(text).ok().filter(Value::is_object)?;
         self.cover.message(&mut message);
         if !message["method"].is_string() {
             return (message["id"] == number).then(|| answer(&mut message));
@@ -228,7 +228,7 @@ impl Address {
         }
         let body = Limited::new(response.into_body(), LARGEST).collect();
         let body = timeout(SOON, body).await.ok().and_then(Result::ok).map(Collected::to_bytes).unwrap_or_default();
-        let mut said = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+        let mut said = api::json::read::<Value>(&body).unwrap_or_default();
         self.cover.message(&mut said);
         // What the protocol has a word for is said in the words of the server.
         let text = said["error"]["message"].as_str().map(str::to_string);

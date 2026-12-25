@@ -157,7 +157,7 @@ async fn it_has_the_limit_of_the_person() {
 }
 
 #[tokio::test]
-async fn the_same_process_turns_fast() {
+async fn another_process_turns_fast() {
     let script = ["One.", "Two.", "Three."].map(|text| vec![Say::Text(text)]);
     let Some(mut scene) = scene(script).await else { return };
     scene.core.keep_agents().await;
@@ -168,7 +168,7 @@ async fn the_same_process_turns_fast() {
     scene.choose(json!({ "speed": "fast" })).await;
     let turn = scene.said("three").await;
     assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
-    assert_eq!(scene.folder.agent(), process);
+    assert_ne!(scene.folder.agent(), process, "not every account goes faster for being asked");
     let speeds = scene.stage.asked().iter().map(|asked| asked["speed"].clone()).collect::<Vec<_>>();
     assert_eq!(speeds, [Value::Null, Value::Null, json!("fast")]);
     scene.core.stop().await;

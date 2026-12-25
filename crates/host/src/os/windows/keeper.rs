@@ -4,7 +4,7 @@
 //! window only the thread that asked, while that waits for messages. So there is one, for as long as there is an agent
 //! to look after.
 
-use super::{checked, group::Everyone, sound::Sound, tree::event};
+use super::{checked, group::Everyone, processes::Port, sound::Sound, tree::event};
 use crate::{
     frame::{Bounds, News},
     os::quiet::{Front, Hush, Screen},
@@ -16,7 +16,7 @@ use std::{
     mem::take,
     os::windows::io::{AsRawHandle, OwnedHandle, RawHandle},
     ptr::null_mut,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -38,6 +38,8 @@ use windows_sys::Win32::{
 const AGAIN: Duration = Duration::from_secs(60);
 /// How long the thread stays once it has nothing to look after: agents come one after the other.
 const STAYS: Duration = Duration::from_secs(30);
+/// How long the host waits for it as it ends itself, should the system not answer about sound.
+const LEAVES: Duration = Duration::from_secs(1);
 
 /// Whose each process is, for the thread that looks after them. Cloning it is free.
 #[derive(Clone)]
@@ -46,8 +48,12 @@ pub struct Keeper(Arc<Shared>);
 struct Shared {
     state: Mutex<State>,
     all: Everyone,
+    /// Where the system tells of that job.
+    port: OnceLock<Port>,
     /// Wakes the thread.
     bell: OwnedHandle,
+    /// Rings when the thread is gone.
+    gone: Condvar,
     tell: Box<dyn Fn(News) + Send + Sync>,
 }
 
@@ -57,6 +63,8 @@ struct State {
     agents: HashMap<u32, Arc<str>>,
     /// There is a thread.
     runs: bool,
+    /// The host ends, and no other agent comes.
+    over: bool,
     /// Something may play that did not before.
     stirred: bool,
     /// On another device.
@@ -69,14 +77,23 @@ impl State {
     fn is_needed(&self) -> bool {
         !self.agents.is_empty() && (self.bounds.behind || self.bounds.silent)
     }
+
+    /// Whether something may play that did not before, and whether another device does. Both wait for who listens.
+    fn heard(&mut self) -> [bool; 2] {
+        let listens = !self.agents.is_empty() && self.bounds.silent;
+        [&mut self.stirred, &mut self.moved].map(|heard| listens && take(heard))
+    }
 }
 
 impl Keeper {
     pub fn new(tell: impl Fn(News) + Send + Sync + 'static) -> io::Result<Self> {
         let (all, bell) = (Everyone::new()?, event()?);
-        let own = Self(Arc::new(Shared { state: Mutex::default(), all, bell, tell: Box::new(tell) }));
-        let keeper = own.clone();
-        own.0.all.listen(move |pid| keeper.refused(pid, true))?;
+        let (state, port, gone, tell) = (Mutex::default(), OnceLock::new(), Condvar::new(), Box::new(tell));
+        let own = Self(Arc::new(Shared { state, all, port, bell, gone, tell }));
+        // What it has listens for it, and must not keep it.
+        let keeper = Arc::downgrade(&own.0);
+        let refused = move |pid| keeper.upgrade().into_iter().for_each(|own| Self(own).refused(pid, true));
+        let _ = own.0.port.set(own.0.all.listen(refused)?);
         Ok(own)
     }
 
@@ -96,6 +113,15 @@ impl Keeper {
 
     pub fn bounds(&self) -> Bounds {
         self.lock().bounds
+    }
+
+    /// The host ends. What was silent gets its sound back before: Windows remembers it for the next run of a program.
+    pub fn end(&self) {
+        self.change(|state| {
+            state.agents.clear();
+            state.over = true;
+        });
+        drop(self.0.gone.wait_timeout_while(self.lock(), LEAVES, |state| state.runs));
     }
 
     /// The system gave this process no more memory.
@@ -156,7 +182,7 @@ impl Keeper {
         change(&mut state);
         if state.is_needed() && !state.runs {
             let own = self.clone();
-            state.runs = thread::Builder::new().name("quiet".into()).spawn(move || own.watch()).is_ok();
+            state.runs = thread::Builder::new().name("quiet".into()).spawn(move || own.stay()).is_ok();
         }
         drop(state);
         // SAFETY: the event is open for as long as this is.
@@ -165,6 +191,19 @@ impl Keeper {
 
     fn whose(&self, pid: u32) -> Option<String> {
         self.lock().agents.get(&pid).map(|whose| whose.to_string())
+    }
+
+    /// Looks after agents for as long as there are some. There is a thread until the last of them has its sound back, or
+    /// the host could end before.
+    fn stay(&self) {
+        loop {
+            self.watch();
+            let mut state = self.lock();
+            if state.over || !state.is_needed() {
+                state.runs = false;
+                return self.0.gone.notify_all();
+            }
+        }
     }
 
     fn watch(&self) {
@@ -179,14 +218,13 @@ impl Keeper {
         let mut came = vec![unsafe { GetForegroundWindow() } as isize];
         let mut needed = Instant::now();
         loop {
-            let (is_needed, bounds, stirred, moved) = {
+            let (is_needed, bounds, [stirred, moved]) = {
                 let mut state = self.lock();
                 let is_needed = state.is_needed();
-                if !is_needed && needed.elapsed() >= STAYS {
-                    state.runs = false;
+                if state.over || !is_needed && needed.elapsed() >= STAYS {
                     break;
                 }
-                (is_needed, state.bounds, take(&mut state.stirred), take(&mut state.moved))
+                (is_needed, state.bounds, state.heard())
             };
             let now = Instant::now();
             for window in came {
@@ -221,6 +259,7 @@ impl Keeper {
             came = CAME.take();
         }
         // The sound of the last ones, before the system is told that nobody asks for any.
+        hush.keep(|_| None);
         drop((hush, sound, hook));
     }
 
@@ -305,5 +344,34 @@ impl Screen for Windows {
             }
             is_front
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Shows no window and plays nothing.
+    #[test]
+    fn a_device_that_plays_instead_is_heard_of_by_who_listens_next() {
+        let mut state = State { stirred: true, moved: true, ..State::default() };
+        assert_eq!(state.heard(), [false; 2], "nobody is there to listen");
+        state.agents.insert(7, "agent".into());
+        assert_eq!(state.heard(), [false; 2], "agents may be heard");
+        state.bounds.silent = true;
+        assert_eq!([state.heard(), state.heard()], [[true; 2], [false; 2]]);
+    }
+
+    #[test]
+    fn who_ends_waits_until_every_sound_is_given_back() {
+        let keeper = Keeper::new(|_| {}).unwrap();
+        keeper.hold(Bounds { silent: true, ..Bounds::default() });
+        keeper.enter(u32::MAX, &"agent".into());
+        assert!(keeper.lock().runs);
+        // A slow machine may need more than one of them to start it, and it stays longer than all of these.
+        assert!((0..20).any(|_| {
+            keeper.end();
+            !keeper.lock().runs
+        }));
     }
 }

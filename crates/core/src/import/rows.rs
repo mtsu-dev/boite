@@ -78,7 +78,7 @@ pub const TRASH: &str = "SELECT json_array(thread_id, root_id, deleted_at, json(
 /// The turns that it stopped itself as it left for the next one, unless one that is no older than `?1` took them up
 /// already. A subagent is named apart, and goes on if nothing else happened to it and its team may work.
 pub const CUT: &str = "
-    SELECT json_array(cut.thread, turns.id, cut.was) FROM (
+    SELECT json_array(cut.thread, turns.id, cut.was, turns.finished_at) FROM (
         SELECT one.value ->> 'threadId' AS thread, one.value ->> 'turnId' AS turn, one.value ->> 'was' AS was
         FROM settings, json_each(settings.value, '$.turns') AS one
         WHERE settings.key = 'restart-handoff' AND settings.value ->> 'at' > ?1
@@ -133,11 +133,15 @@ pub const PASSES: &str = "
     UNION SELECT json_quote(substr(key, 15)) FROM settings WHERE key GLOB 'agents:keeper:*'
     UNION SELECT json_quote(thread_id) FROM delegated_agents WHERE profile_id = 'mail-sort'";
 
-/// The salon of a council is a child here, of the conversation that started it. A model of Claude once had the name of
-/// its provider in front, which nobody lists any more.
+/// The salon of a council is a child here, of the conversation that started it, which may be a mochi's. A model of Claude
+/// once had the name of its provider in front, which nobody lists any more.
 pub const THREAD: &str = "
     SELECT json_object('id', id, 'projectId', project_id, 'councilId', debate_id, 'parentThreadId',
       coalesce(parent_thread_id, (SELECT parent_thread_id FROM debates WHERE debates.id = debate_id)),
+      'parentIsBot', json(iif(EXISTS (SELECT 1 FROM threads AS parent
+        WHERE parent.id = coalesce(threads.parent_thread_id,
+          (SELECT parent_thread_id FROM debates WHERE debates.id = threads.debate_id))
+        AND parent.agent_session_id IS NOT NULL), 'true', 'false')),
       'forkOrigin', json(fork_origin), 'title', title, 'titleSource', title_source, 'titleState', json(title_state),
       'agentSessionId', agent_session_id, 'providerId', provider_id,
       'accountId', account_id,
@@ -172,6 +176,9 @@ pub fn turns(goes_on: bool) -> String {
          WHERE thread_id = ?1 ORDER BY place"
     )
 }
+
+/// Since when a turn stands on a person: that Boite had no time to close it.
+pub const WAITS: &str = "SELECT json_quote(waiting_since) FROM turns WHERE id = ?1 AND waiting_since IS NOT NULL";
 
 /// When the person last said something. An index of the old journal has it.
 pub const LAST_SAID: &str = "SELECT max(created_at) FROM messages WHERE thread_id = ?1 AND role = 'user'";

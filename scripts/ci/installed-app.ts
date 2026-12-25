@@ -28,7 +28,7 @@ export class InstalledApp {
     const windows = process.platform === 'win32', linux = process.platform === 'linux';
     return { ...process.env, PATH: windows ? process.env.SystemRoot + '\\System32' : '/usr/bin:/bin',
       BOITE_CORE_COMMAND: undefined, BOITE_UI_DIR: undefined, BOITE_CLI_DIR: undefined,
-      BOITE_CORE_EXECUTABLE: undefined, HOME: this.home,
+      BOITE_CORE_EXECUTABLE: undefined, BOITE_MACHINE_NAME: undefined, HOME: this.home,
       XDG_DATA_HOME: linux ? this.#xdgDataHome : process.env.XDG_DATA_HOME,
       BOITE_DATA_DIR: linux || this.#ownData ? undefined : this.data,
       APPIMAGE_EXTRACT_AND_RUN: undefined,

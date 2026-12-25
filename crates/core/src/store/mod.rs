@@ -156,7 +156,11 @@ fn checkpoint(db: &Db, written: &mpsc::Receiver<()>) {
 /// its log moved into the file: what [`take_back`] goes back to.
 fn migrate(Db(db): &Db, steps: &[&str]) -> anyhow::Result<()> {
     let version = version(db)?;
-    ensure!(version <= steps.len(), "this journal has version {version}, this build reads up to {}", steps.len());
+    ensure!(
+        version <= steps.len(),
+        "this journal has version {version}, this build reads up to {}: install the newer Boite again",
+        steps.len()
+    );
     if version > 0 && version < steps.len() {
         let is_busy: bool = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
         ensure!(!is_busy, "another program has the journal open");
@@ -396,7 +400,12 @@ mod tests {
         assert!(format!("{:#}", migrate(&db, &[first, second, wrong]).unwrap_err()).contains("version 3"));
         drop(db);
         assert_eq!(told(&open()), (2, vec!["one!".into()]));
-        assert!(migrate(&open(), &[first]).unwrap_err().to_string().contains("version 2, this build reads up to 1"));
+        assert!(
+            migrate(&open(), &[first])
+                .unwrap_err()
+                .to_string()
+                .contains("reads up to 1: install the newer Boite again")
+        );
 
         // Here is the program from before the second step.
         say(&open(), "two");

@@ -5,7 +5,7 @@ use crate::{
     About, Ask, Event, Out, Reply,
     read::{list, text, words},
 };
-use api::{messages::Part, questions::QuestionOption, threads::Phase};
+use api::{logs::Level, messages::Part, questions::QuestionOption, threads::Phase};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{mem::take, time::Duration};
@@ -106,7 +106,8 @@ impl Pi {
         let message = text(&told["message"]);
         let is_turn = !matches!(self.state, State::Opening | State::Shut | State::Ready);
         match words(&told["notifyType"]) {
-            _ if message.is_empty() || !is_turn => {}
+            _ if message.is_empty() => {}
+            _ if !is_turn => out.event(Event::Log(Level::Info, format!("pi extension: {message}"))),
             "error" => out.event(Event::part(Part::Error { message })),
             _ => out.event(Event::part(Part::Text(api::messages::Text {
                 text: format!("pi: {message}"),

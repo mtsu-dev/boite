@@ -130,7 +130,7 @@ pub struct Acp {
     changing: Option<String>,
     /// It was asked for another mode while the prompt runs, and has not answered.
     moving: bool,
-    /// It refused what it was told in the middle of a prompt.
+    /// It takes nothing in the middle of a prompt, or refused it.
     deaf: bool,
     worn: bool,
 }
@@ -172,6 +172,8 @@ impl Acp {
                     return self.stays_closed(Outcome::Failed { why: Failure::Other, message }, out);
                 }
                 self.agent = self.agent.met(&about["agentInfo"]);
+                // Only the bridge, which is Boite's own program, knows how to tell it.
+                self.deaf = self.agent == Agent::OpenCode2 && !self.session.program.is_empty();
                 self.about = about;
                 self.enter(out);
             }

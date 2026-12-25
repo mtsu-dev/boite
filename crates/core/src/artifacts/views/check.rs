@@ -116,6 +116,7 @@ fn told(Found { mut errors, frames }: Found, picture: Option<&DynamicImage>) -> 
 fn framed(page: &str, script: Option<&str>, scheme: Scheme) -> String {
     // On the line of the theme, so that an error keeps its line.
     let watch = include_str!("check.js").lines().map(str::trim).collect::<Vec<_>>().join(" ");
+    let watch = watch.replace("BLEED", &BLEED.to_string());
     let theme = "<style id=\"boite-view-theme\">";
     let mut page = page.replacen(theme, &format!("<script>{watch}</script>{theme}"), 1);
     if let Some(script) = script {

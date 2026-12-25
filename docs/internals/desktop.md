@@ -23,6 +23,11 @@ Dexter-1 server the owner runs moves the mouse for a plain instruction.
 [`boite window`](windows.md) is the other way to see an app: it captures windows
 of the user's real session and never sends them input.
 
+The files named below are those of the TypeScript core. Where each part is in the
+Rust core, and what differs, is in [windows and the
+desktop](rust.md#windows-and-the-desktop), [Dexter pointer](rust.md#dexter-pointer)
+and [Codex Computer Use](rust.md#codex-computer-use).
+
 ## Commands
 
 ```sh

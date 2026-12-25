@@ -10,7 +10,7 @@ use crate::{
     group::Member,
     mochis::{
         Mochi,
-        desk::{Word, last_word, pace},
+        desk::{GRACE, Word, last_word, pace},
         facts::{BATCH, Fact, tell},
     },
     store::{Db, Tx},
@@ -316,7 +316,7 @@ pub fn heard(tx: &mut Tx, from: &Member, event: wire::Event, revision: i64) -> R
                 "The {about} waits on the user's permission for the tool {}{why}. Only the user can allow it.",
                 json!(asked.tool)
             );
-            Fact { text, needs: true, after: BATCH, ..fact }
+            Fact { text, needs: true, after: GRACE, ..fact }
         }
         _ => return Ok(()),
     };

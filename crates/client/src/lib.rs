@@ -127,7 +127,7 @@ impl Client {
         tokio::spawn(async move {
             while let Some(frame) = from.next().await {
                 if frame.opcode() == OpCode::Text
-                    && let Ok(frame) = serde_json::from_slice(frame.payload())
+                    && let Ok(frame) = api::json::read(frame.payload())
                 {
                     answers.receive(frame, &tell);
                 }

@@ -38,7 +38,8 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     process::{self, Stdio},
-    time::Duration,
+    thread::sleep,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -59,6 +60,8 @@ pub fn program() -> io::Result<PathBuf> {
 pub enum Wish {
     /// It ends too: a person closes this one.
     Close,
+    /// It ends too: its terminal is gone. The system says so, and the shell may say it again.
+    Gone,
     /// It ends too, and is taken up when this one is back: its service is stopped.
     Stop,
     /// It goes on: its service starts again at once.
@@ -164,6 +167,7 @@ pub struct Usage {
     /// The time they have kept a processor for so far.
     pub busy: Duration,
     pub memory: u64,
+    pub resident: Option<u64>,
 }
 
 /// What a group read and wrote on the disks and over the network, or `None` where the system does not say.
@@ -174,6 +178,17 @@ pub struct Moved {
 }
 
 impl Group {
+    /// Ends all of it: asks first, and gives those who hear that `grace`. `is_leaving`: it may be ending by itself.
+    pub fn finish(&self, grace: Duration, is_leaving: bool) {
+        let late = Instant::now() + grace;
+        if self.ask() || is_leaving {
+            while self.is_there() && Instant::now() < late {
+                sleep(Duration::from_millis(20));
+            }
+        }
+        self.end();
+    }
+
     /// Ends one of its processes and what that one started. Another that has its number by now stays.
     pub fn end_one(&self, pid: u32, since: u64) {
         let all = self.running();

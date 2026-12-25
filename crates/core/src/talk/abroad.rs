@@ -43,7 +43,8 @@ pub fn address(app: &App, given: Address) -> Address {
 /// What a contact reaches is [narrower](contacts).
 pub fn refusal(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'static str>> {
     let config = config(db, thread.id)?;
-    Ok(if thread.archived || thread.is_private() || config.mode == Mode::Off {
+    let is_there = !thread.archived && thread.council_id.is_none();
+    Ok(if !is_there || thread.is_private() || config.mode == Mode::Off {
         Some("recipient is unavailable or coordination is disabled")
     } else if !config.remote {
         Some("recipient has not enabled cross-machine coordination")
@@ -232,17 +233,8 @@ pub async fn read(Ctx { app, .. }: Ctx, asked: ReadParams) -> Result<Transcript>
 
 /// The conversations here that the other machines reach.
 fn open(db: &Db) -> Result<Vec<Contact>> {
-    let mut found = vec![];
-    for thread in db.rows::<Thread>("WHERE NOT archived AND parent IS NULL ORDER BY updated DESC", [])? {
-        let config = config(db, thread.id)?;
-        if config.mode != Mode::Off && config.remote && !thread.is_private() {
-            found.push(directory::contact(db, &thread, config)?);
-            if found.len() == directory::LISTED {
-                break;
-            }
-        }
-    }
-    Ok(found)
+    let shown = directory::last(db, true, directory::PUBLIC, [])?;
+    shown.iter().map(|thread| directory::contact(db, thread, config(db, thread.id)?)).collect()
 }
 
 pub async fn listed(app: &'static App, _: Member, _: Empty) -> Result<Vec<Contact>> {
@@ -272,7 +264,7 @@ pub async fn shown(app: &'static App, from: Member, asked: read::Query) -> Resul
         }
         let thread = asked.thread_id.thread().map(|id| view.find::<Thread>(id)).transpose()?.flatten();
         let thread = thread.map(|thread| Thread { archived: false, ..thread });
-        let thread = match thread.filter(|thread| thread.parent_thread_id.is_none()) {
+        let thread = match thread {
             Some(thread) if refusal(view, &thread, &from.card.core_id)?.is_none() => thread,
             _ => refuse!("read.threadId: not a thread open to other machines"),
         };

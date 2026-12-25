@@ -163,7 +163,8 @@ async fn what_waits_in_an_archived_project_goes_when_it_is_back() {
         "model": null, "effort": null });
     put(&core.client, &draft, 0, value).await;
 
-    core.ask::<projects::Archive>(json!({ "projectId": project, "archived": false })).await;
+    // It is added again: that brings it back as well.
+    core.ask::<projects::Add>(json!({ "path": thread.cwd })).await;
     core.queue(&input, &[]).await;
     let made = core.hear::<threads::Created>(|_| true).await.0.read().unwrap();
     core.subscribe(made.id).await;

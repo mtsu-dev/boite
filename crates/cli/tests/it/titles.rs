@@ -3,7 +3,7 @@
 
 use crate::core::{Core, Folder, shown, soon};
 use api::{
-    ThreadId, projects,
+    ThreadId, branches, projects,
     threads::{Create, Retitle, Thread, ThreadParams, TitleSource, Updated},
 };
 use serde_json::{Value, json};
@@ -142,29 +142,76 @@ async fn a_name_a_person_writes_stays() {
     core.stop().await;
 }
 
-#[tokio::test]
-async fn a_branch_is_named_with_its_conversation() {
-    let folder = Folder::new();
-    let mut core = Core::start(&folder).await;
+/// A repository with one commit, and what git says there.
+fn repo(folder: &Folder) -> (PathBuf, impl Fn(&[&str]) -> String + use<>) {
     let repo = folder.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
-    let git = |args: &[&str]| {
+    let at = repo.clone();
+    let git = move |args: &[&str]| {
         let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        let done = Command::new("git").current_dir(&repo).args(who).args(args).output().unwrap();
+        let done = Command::new("git").current_dir(&at).args(who).args(args).output().unwrap();
         String::from_utf8(done.stdout).unwrap()
     };
     git(&["init", "-b", "main"]);
     git(&["commit", "--allow-empty", "-m", "one"]);
+    (repo, git)
+}
+
+/// A conversation in a worktree of its own there, whose branch has yet to be named.
+async fn in_a_worktree(core: &Core, folder: &Folder, repo: &Path) -> ThreadId {
     let project = core.ask::<projects::Add>(json!({ "path": repo })).await;
-    let model = core.thread(&folder).await;
+    let model = core.thread(folder).await;
     let asked = json!({ "projectId": project.id, "providerId": "echo", "accountId": model.account_id, "worktree": {}, "subscribe": true });
     let thread = json!(core.ask::<Create>(asked).await);
     assert_eq!(thread["branchNamingPending"], true);
-    let id = serde_json::from_value::<ThreadId>(thread["id"].clone()).unwrap();
+    serde_json::from_value(thread["id"].clone()).unwrap()
+}
+
+#[tokio::test]
+async fn a_branch_is_named_with_its_conversation() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (repo, git) = repo(&folder);
+    let id = in_a_worktree(&core, &folder, &repo).await;
     core.prompt(id, &format!("Fix the login\n{}", answer("Login", false))).await;
     let named = named(&mut core, 2).await;
     assert_eq!((named.branch.as_deref(), named.branch_naming_pending), (Some("boite/fix-login"), false));
     let branches: Vec<_> = git(&["branch", "--format=%(refname:short)"]).lines().map(Value::from).collect();
     assert_eq!(branches, ["boite/fix-login", "main"]);
+    core.stop().await;
+}
+
+/// A copy has the name of its source, and its branch gets one with the next name.
+#[tokio::test]
+async fn the_branch_of_a_copy_is_named_when_its_person_asks() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (repo, _) = repo(&folder);
+    let id = in_a_worktree(&core, &folder, &repo).await;
+    core.prompt(id, &format!("Fix the login\n{}", answer("Login", false))).await;
+    named(&mut core, 2).await;
+    core.turn(id, "Go on").await;
+    let last = core.messages(id).await.pop().unwrap().head.id;
+    let asked = json!({ "threadId": id, "messageId": last, "worktree": true });
+    let copy = core.ask::<branches::Fork>(asked).await.read().unwrap();
+    assert!(copy.branch.unwrap().starts_with("boite/wt-"));
+    let named = core.call::<Retitle>(ThreadParams { thread_id: copy.id }).await.read().unwrap();
+    assert_eq!(named.branch.as_deref(), Some("boite/fix-login-2"));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_conversation_has_its_name_when_its_branch_cannot_have_one() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (repo, git) = repo(&folder);
+    git(&["branch", "boite/fix-login"]);
+    for number in 2..=20 {
+        git(&["branch", &format!("boite/fix-login-{number}")]);
+    }
+    let id = in_a_worktree(&core, &folder, &repo).await;
+    core.prompt(id, &format!("Fix the login\n{}", answer("Login", false))).await;
+    let named = named(&mut core, 2).await;
+    assert_eq!((&*named.title, named.branch_naming_pending), ("Login", true));
     core.stop().await;
 }

@@ -1,5 +1,6 @@
 //! The message an agent writes: its text as it grows, its calls, and what comes between them.
 
+mod ahead;
 mod page;
 mod shown;
 
@@ -18,6 +19,7 @@ use crate::{
     turns::alone,
     words,
 };
+pub use ahead::Ahead;
 use api::{
     MessageId, Time,
     messages::{Channel, Delta, Head, MessageState, Part, Role, Tool, ToolStatus},
@@ -218,12 +220,10 @@ impl Run {
         }
         agents::describe(&mut tool);
         self.put(tx, place, &Part::Tool(tool.clone()))?;
-        if tool.status == ToolStatus::Done {
-            if is_new_end {
-                tasks::follow(tx, self.thread, &tool)?;
-            }
+        if tool.status == ToolStatus::Done && is_new_end {
+            tasks::follow(tx, self.thread, &tool)?;
             if let Some(turn) = self.turn.filter(|_| tool.name == alone::WAKE) {
-                alone::ask(tx, self.thread, turn, &tool.input)?;
+                alone::ask(tx, self.thread, turn, &tool)?;
             }
         }
         let writing = self.writing(tx)?;
@@ -345,6 +345,8 @@ impl Run {
     /// Finds again what the row leaves out, and shows the clients what only the last core knew.
     pub fn recall(&mut self, tx: &mut Tx) -> Result<()> {
         self.show_phase(tx);
+        // Its agent is there and says it again, or it was caught up with.
+        self.ahead.clear();
         let Some(writing) = &mut self.writing else { return Ok(()) };
         let messages = "SELECT seq FROM messages WHERE turn = ?1 AND data ->> 'role' = 'assistant' ORDER BY seq";
         for message in tx.all(messages, [self.turn], |row| row.get(0))? {

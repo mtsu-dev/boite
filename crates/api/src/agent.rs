@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 pub mod env {
     pub const URL: &str = "BOITE_CORE_URL";
     pub const TOKEN: &str = "BOITE_AGENT_TOKEN";
+    /// The same token, not named TOKEN on purpose: dsh takes such names from its shell, where `boite` needs this one.
+    pub const PASS: &str = "BOITE_AGENT_PASS";
     pub const THREAD: &str = "BOITE_THREAD_ID";
     /// The program that the `boite` of a package starts.
     pub const CORE: &str = "BOITE_CORE_EXECUTABLE";

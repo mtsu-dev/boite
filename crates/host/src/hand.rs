@@ -24,13 +24,15 @@ use tokio::{
 
 const READY: &str = "boite-secret-pipe ready ";
 /// `read` takes a byte at a time, so what follows the word is left whole for the program. Where that cannot start, the
-/// last line repeats a number that only the core and this shell know.
+/// last line repeats a number that only the core and this shell know. Where `sh` is bash, it says so only when told to
+/// outlive a program that does not start.
 const GATE: &str = r#"cd -- "$1" || exit 127
 shift
 printf 'boite-secret-pipe ready %s\n' "${BOITEOS_THREAD:-}"
 IFS= read -r go || exit 126
 case "$go" in 'go '?*) nonce=${go#go } ;; *) exit 126 ;; esac
 trap 'printf "boite-secret-pipe %s unstarted\n" "$nonce"' EXIT
+shopt -s execfail 2> /dev/null || :
 exec "$@""#;
 
 /// The launcher refused to report. Every one can do without, so it is not asked again.

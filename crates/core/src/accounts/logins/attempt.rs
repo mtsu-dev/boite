@@ -81,6 +81,8 @@ impl Attempt {
                         }
                         errand.write(out.stdin);
                     }
+                    // Its log would take the place of the code that the person has to type.
+                    (Said::Complaint(_), Some(talk)) if talk.is_codex() => {}
                     (Said::Line(line) | Said::Complaint(line), _) => self.tell(&line),
                     (Said::Ended { code: Some(0) }, None) => return Ok(()),
                     (Said::Ended { code }, talk) => {
@@ -113,7 +115,7 @@ impl Attempt {
             return;
         }
         // The terms of use may come first: the first address stands until one that looks like a sign-in.
-        if let Some(link) = text.split_whitespace().find(|word| word.starts_with("https://"))
+        if let Some(link) = text.split_whitespace().find_map(|word| Some(&word[word.find("https://")?..]))
             && self.news.url.as_ref().is_none_or(|known| !signs_in(known) && signs_in(link))
         {
             self.news.url = Some(link.into());
@@ -193,7 +195,7 @@ fn sites(text: &str) -> String {
     let site = |word: &str| {
         let (kind, rest) = word.split_at(word.find("://")? + 3);
         let end = rest.find(['/', '?', '#'])?;
-        kind.starts_with("http").then(|| format!("{kind}{}/<redacted>", &rest[..end]))
+        (kind.ends_with("http://") || kind.ends_with("https://")).then(|| format!("{kind}{}/<redacted>", &rest[..end]))
     };
     let words = text.split(' ').map(|word| site(word).map_or(Cow::Borrowed(word), Cow::Owned));
     words.collect::<Vec<_>>().join(" ").chars().take(300).collect()
@@ -202,4 +204,16 @@ fn sites(text: &str) -> String {
 fn signs_in(link: &str) -> bool {
     let link = link.to_lowercase();
     ["auth", "redirect_uri", "client_id", "user_code", "/device", "/login"].iter().any(|word| link.contains(word))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sites;
+
+    #[test]
+    fn a_link_only_names_its_site_wherever_it_starts() {
+        let said = "Open:https://agent.example/oauth?state=1 (http://127.0.0.1:1?code=2) or ftp://agent.example/x";
+        let kept = "Open:https://agent.example/<redacted> (http://127.0.0.1:1/<redacted> or ftp://agent.example/x";
+        assert_eq!(sites(said), kept);
+    }
 }

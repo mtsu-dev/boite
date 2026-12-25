@@ -7,7 +7,7 @@ use super::{
     new::created,
     updated,
 };
-use crate::{error::Result, store::Tx};
+use crate::{error::Result, import, mochis, panel_apps, store::Tx};
 use api::{
     ProjectId, ThreadId,
     threads::{ArchiveParams, Thread},
@@ -50,7 +50,10 @@ pub fn unshelve(tx: &mut Tx, project: ProjectId, open: &[ThreadId]) -> Result<()
     for thread in threads {
         let thread: Thread = serde_json::from_str(&thread)?;
         tx.put(&thread)?;
+        panel_apps::bring_back(tx, thread.id)?;
+        mochis::back_on_desks(tx, thread.id)?;
         created(tx, &thread)?;
+        import::wake(tx, thread.id)?;
     }
     tx.emit(&DeletionsUpdated {});
     for &thread_id in open {

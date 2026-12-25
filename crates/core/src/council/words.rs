@@ -5,7 +5,7 @@ use api::{
     council::{Council, Member, Post, SYSTEM},
 };
 use serde_json::json;
-use std::collections::HashSet;
+use std::{collections::HashSet, iter};
 
 /// What an agent is told of councils, when it can start one.
 /// What a member is told instead of what other agents are.
@@ -122,15 +122,21 @@ fn cut(text: &str, most: usize) -> String {
     format!("{}\n{CUT}{most} characters]", text.chars().take(most - NOTE).collect::<String>().trim_end())
 }
 
-/// What the last line of an answer that starts with `Score:` says after that, without the marks of Markdown.
+/// What the last line of an answer that starts with `Score:` says after that, there or below it, without the marks of
+/// Markdown.
 fn last_score(answer: &str) -> Option<String> {
-    let said = |line: &str| {
-        let line: String = line.chars().filter(|sign| !"*_`".contains(*sign)).collect();
+    let plain = |line: &str| line.chars().filter(|sign| !"*_`".contains(*sign)).collect::<String>();
+    let lines: Vec<_> = answer.lines().map(plain).collect();
+    let said = |(at, line): (usize, &String)| {
         let (name, said) = line.split_once([':', '：'])?;
         let name = name.trim_start_matches([' ', '\t', '>', '#', '-']).trim_end();
-        name.eq_ignore_ascii_case("score").then(|| said.trim().to_string()).filter(|said| !said.is_empty())
+        if !name.eq_ignore_ascii_case("score") {
+            return None;
+        }
+        let below = lines[at + 1..].iter().map(String::as_str);
+        iter::once(said).chain(below).map(str::trim).find(|said| !said.is_empty()).map(String::from)
     };
-    answer.lines().rev().find_map(said)
+    lines.iter().enumerate().rev().find_map(said)
 }
 
 /// The score out of 10 that an answer closes with. Whatever else it says is no score, and none is made up.
@@ -223,6 +229,10 @@ mod tests {
             // The last one counts.
             ("Score: 9/10\nScore: 4/10.", Some(4.0), true),
             ("Score: 9/10\nScore: pending", None, false),
+            ("Score:\n7/10", Some(7.0), true),
+            ("## Score:\n\n`8,5/10`, all in all", Some(8.5), true),
+            ("Score: 9/10\nScore:\n", Some(9.0), true),
+            ("Score:\nGood, 7/10", None, false),
             ("Score: none", None, true),
             ("Score: **None**, this is a plan", None, true),
             ("Score: 11/10", None, false),

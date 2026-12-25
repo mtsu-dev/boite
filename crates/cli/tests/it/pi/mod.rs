@@ -4,11 +4,12 @@
 mod pictures;
 mod real;
 
-pub use real::Set;
+pub use real::{ALONE, Set};
 
 use crate::{
-    core::{Core, Folder, repository, soon},
+    core::{Core, Folder, repository, script, soon, write},
     providers::describe,
+    titles::named,
 };
 use api::{
     ThreadId,
@@ -16,19 +17,28 @@ use api::{
     branches::{Fork, Memory},
     messages::Role,
     providers::{Probe, ProbeParams},
-    threads::Update,
+    threads::{TitleSource, Update},
+    trace,
     turns::{Switched, TurnStatus},
 };
 use serde_json::json;
-use std::{env, fs, os::unix::fs::PermissionsExt};
+use std::fs;
 
-/// Puts a program called `pi` where the core finds one, and gives the `PATH` that has it.
-fn install(folder: &Folder, script: &str) -> (&'static str, String) {
+const PACKAGE: &str = "@earendil-works/pi-coding-agent";
+
+/// Puts a pi of ours where the core finds one. npm leaves a script on Windows, which Boite does not start: it has the
+/// Node beside it read the package.
+fn install(folder: &Folder, text: &str) {
     let bin = folder.path().join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    fs::write(bin.join("pi"), format!("#!/bin/sh\n{script}\n")).unwrap();
-    fs::set_permissions(bin.join("pi"), PermissionsExt::from_mode(0o755)).unwrap();
-    ("PATH", format!("{}:{}", bin.display(), env::var("PATH").unwrap_or_default()))
+    if cfg!(windows) {
+        script(&bin.join("node"), text);
+        write(&bin, "pi.cmd", "@exit 1\r\n");
+        let about = json!({ "name": PACKAGE, "bin": { "pi": "cli.js" } }).to_string();
+        write(&bin.join("node_modules").join(PACKAGE), "package.json", about);
+        write(&bin.join("node_modules").join(PACKAGE), "cli.js", "");
+    } else {
+        script(&bin.join("pi"), text);
+    }
 }
 
 /// `pi --mode rpc`. It says how many prompts its file has, and which model it runs. `/theirs` is a command of an
@@ -39,10 +49,11 @@ model=b
 while [ $# -gt 0 ]; do
     case "$1" in
         --session-id) id=$2; shift ;;
-        --session-dir) dir=$2; shift ;;
+        --session-dir) dir=$(printf %s "$2" | tr '\\' /); shift ;;
         --model) model=${2#a/}; shift ;;
         --no-session) id=none dir=$HOME; shift 0 ;;
         --no-extensions) is_bare=yes ;;
+        --version) echo 1.11.0; exit ;;
     esac
     shift
 done
@@ -52,10 +63,12 @@ if [ "$is_bare" = yes ] && [ "${model#theirs/}" != "$model" ]; then
     exit 1
 fi
 mkdir -p "$dir"
+# On Windows, as a program there has it, and as JSON writes that.
+cwd=$(pwd -W 2> /dev/null | sed 's,/,\\\\,g')
 file=$(ls "$dir"/*_"$id".jsonl 2> /dev/null | head -n 1)
 if [ -z "$file" ]; then
     file=$dir/1_$id.jsonl
-    echo "{\"type\":\"session\",\"id\":\"$id\",\"cwd\":\"$PWD\"}" > "$file"
+    echo "{\"type\":\"session\",\"id\":\"$id\",\"cwd\":\"${cwd:-$PWD}\"}" > "$file"
 fi
 text() { rest=${line#*\"$1\":\"}; printf '%s\n' "${rest%%\"*}"; }
 did() { printf '{"type":"response","id":"%s","success":true,"data":%s}\n' "$(text id)" "$1"; }
@@ -97,7 +110,8 @@ done"#;
 async fn a_conversation_with_pi_is_kept_continued_and_branched() {
     let folder = Folder::new();
     let drafts = folder.path().join("drafts").to_string_lossy().into_owned();
-    let env = [install(&folder, PROGRAM), ("BOITE_DRAFTS_DIR", drafts)];
+    install(&folder, PROGRAM);
+    let env = [("BOITE_DRAFTS_DIR", drafts)];
     let mut core = Core::start_with(&folder, env.clone()).await;
     let thread = core.thread_with(&folder, "pi").await;
     let probe = json!({ "providerId": "pi", "accountId": thread.account_id });
@@ -155,11 +169,50 @@ async fn a_conversation_with_pi_is_kept_continued_and_branched() {
     assert!(!kept(hidden.id).exists());
 }
 
+/// What it does last may still write in the file of the conversation, which the next one goes on with.
+#[tokio::test]
+async fn a_pi_that_leaves_has_its_time_when_the_turn_behind_it_is_stopped() {
+    let folder = Folder::new();
+    // Another one gives the conversation its title.
+    let last = r#"[ "$id" = none ] || { : > "$HOME/leaves"; sleep 3; : > "$HOME/left"; }"#;
+    install(&folder, &format!("{PROGRAM}\n{last}"));
+    let mut core = Core::start(&folder).await;
+    core.keep_agents().await;
+    let thread = core.thread_with(&folder, "pi").await.id;
+    assert_eq!(core.answer(thread, "one").await, "1 on b");
+    core.change(thread, json!({ "model": "a/c" })).await;
+    let turn = core.prompt(thread, "two").await;
+    let home = folder.path().join("home");
+    soon("it makes way for another one", async || home.join("leaves").exists()).await;
+    assert_eq!(core.stop_turn(&turn).await.status, TurnStatus::Stopped);
+    let asked = trace::GetParams { thread_id: thread, limit: None };
+    soon("it is gone", async || core.call::<trace::Get>(asked).await.iter().all(|process| process.exited_at.is_some()))
+        .await;
+    assert!(home.join("left").exists(), "it was ended before its last word");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_title_takes_pi_little_thought() {
+    let folder = Folder::new();
+    install(&folder, PROGRAM);
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread_with(&folder, "pi").await.id;
+    core.change(thread, json!({ "model": "a/b", "effort": "high" })).await;
+    core.prompt(thread, "Fix the login").await;
+    assert_eq!(named(&mut core, 2).await.title_source, TitleSource::Agent);
+    core.stop().await;
+    let started = fs::read_to_string(folder.path().join("home/started")).unwrap();
+    let apart = started.lines().find(|line| line.contains("--no-tools")).unwrap();
+    assert!(apart.ends_with("--model a/b --thinking low"), "{started}");
+}
+
 #[tokio::test]
 async fn a_copy_in_a_worktree_goes_on_with_what_pi_knew() {
     let folder = Folder::new();
     repository(&folder);
-    let mut core = Core::start_with(&folder, [install(&folder, PROGRAM)]).await;
+    install(&folder, PROGRAM);
+    let mut core = Core::start(&folder).await;
     let thread = core.thread_with(&folder, "pi").await;
     core.change(thread.id, json!({ "model": "a/b" })).await;
     assert_eq!(core.answer(thread.id, "one").await, "1 on b");
@@ -177,7 +230,8 @@ async fn a_copy_in_a_worktree_goes_on_with_what_pi_knew() {
 async fn a_turn_starts_on_the_effort_that_pi_was_told_with_its_prompt() {
     let folder = Folder::new();
     let slow = PROGRAM.replacen("get_state)\n", "get_state)\nwhile [ -e \"$HOME/slow\" ]; do sleep 0.1; done\n", 1);
-    let mut core = Core::start_with(&folder, [install(&folder, &slow)]).await;
+    install(&folder, &slow);
+    let mut core = Core::start(&folder).await;
     let thread = core.thread_with(&folder, "pi").await.id;
     core.change(thread, json!({ "model": "a/b", "effort": "low" })).await;
     core.turn(thread, "one").await;
@@ -209,8 +263,13 @@ async fn what_a_file_names_comes_beside_what_its_agent_lists() {
     let folder = Folder::new();
     let named = json!([{ "id": "default", "name": "Default" }, { "id": "a/mine", "name": "Mine" }]);
     let more = json!({ "protocol": "pi", "models": named });
-    describe(&folder, "own", json!([{ "kind": "path", "value": "pi" }]), more);
-    let core = Core::start_with(&folder, [install(&folder, PROGRAM)]).await;
+    let place = match cfg!(windows) {
+        true => json!({ "kind": "npm", "value": format!("{PACKAGE}#pi") }),
+        false => json!({ "kind": "path", "value": "pi" }),
+    };
+    describe(&folder, "own", json!([place]), more);
+    install(&folder, PROGRAM);
+    let core = Core::start(&folder).await;
     let thread = core.thread_with(&folder, "own").await;
     for model in ["a/mine", "a/c", "a/mine"] {
         assert_eq!(core.change(thread.id, json!({ "model": model })).await.model.as_deref(), Some(model));

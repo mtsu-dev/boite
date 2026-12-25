@@ -35,6 +35,12 @@ impl Kin {
         was_there.then(|| parent.clone())
     }
 
+    /// Whether it is one of `these`, which run, or came from one, whatever ended in between.
+    pub fn is_of(&self, these: &[u32]) -> bool {
+        let runs = self.ended.get().is_none();
+        runs && these.contains(&self.pid) || self.parent.as_ref().is_some_and(|parent| parent.is_of(these))
+    }
+
     /// The shell that runs what its copy started for it.
     fn shell(&self) -> Option<&Self> {
         let copy = self.parent.as_deref().filter(|copy| copy.ended.get().is_some_and(|(code, _)| *code == 0))?;
@@ -127,6 +133,22 @@ mod tests {
         assert_eq!(machine.left(NOW), [30, 40]);
         machine.start(20, 10, "another.exe");
         assert_eq!(machine.left(NOW), [30, 40], "a number is not a parent");
+    }
+
+    #[test]
+    fn what_a_copy_that_ended_started_is_still_of_who_started_the_copy() {
+        let mut machine = Machine::default();
+        machine.start(10, HOST, "agent.exe");
+        machine.start(20, 10, "gateway.exe");
+        machine.start(30, 20, "bash.exe");
+        machine.start(40, 30, "build.exe");
+        machine.start(50, 10, "server.exe");
+        machine.end(30, 0);
+        let of = |machine: &Machine| [10, 20, 40, 50].map(|pid| machine.known[&pid].is_of(&[20]));
+        assert_eq!(of(&machine), [false, true, true, false]);
+        machine.end(20, 0);
+        machine.start(20, 10, "another.exe");
+        assert_eq!(of(&machine), [false, true, false, false], "a number is not a parent");
     }
 
     #[test]

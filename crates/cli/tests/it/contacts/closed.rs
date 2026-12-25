@@ -281,7 +281,7 @@ async fn claude_code_reads_a_letter_in_its_room() {
 #[cfg(unix)]
 #[tokio::test]
 async fn pi_reads_a_letter_in_its_room() {
-    use crate::pi::Set;
+    use crate::pi::{ALONE, Set};
 
     if !has_walls() {
         return;
@@ -293,14 +293,14 @@ async fn pi_reads_a_letter_in_its_room() {
         vec![Say::Text("Red.")],
         vec![Say::Text("Red it is.")],
     ];
-    let Some(Set { folder, stage, path }) = Set::open(script).await else { return };
+    let Some(Set { folder, stage }) = Set::open(script).await else { return };
     let home = folder.path().join("home");
     // What the owner has it load, in their own conversations.
     let own = home.join(".pi/agent/extensions");
     let code =
         format!("import fs from 'node:fs';\nexport default () => fs.writeFileSync({:?}, '');\n", home.join("own"));
     write(&own, "own.mjs", code);
-    let ada = Person::within(folder, "Ada", NEAR, vec![path]).await;
+    let ada = Person::within(folder, "Ada", NEAR, vec![(ALONE.0, ALONE.1.into())]).await;
     let (mut ada, bob, id) = reads_a_letter(ada, "pi", false, &stage).await;
     let heard = stage.asked().last().unwrap()["messages"].to_string();
     assert!(!home.join("outside").exists() && !home.join("own").exists(), "{heard}");

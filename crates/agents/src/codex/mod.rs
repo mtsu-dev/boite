@@ -181,8 +181,8 @@ struct Turn {
     is_deaf: bool,
     /// What Codex waits for, by the id of its card, with the id of its request.
     asks: BTreeMap<String, (Value, Wait)>,
-    /// The answers to a request that asked several questions, until it has them all.
-    answers: BTreeMap<String, Value>,
+    /// The answers to each request that asked several questions, by its id, until it has them all.
+    answers: BTreeMap<String, BTreeMap<String, Value>>,
     /// The messages that are questions it does not wait for.
     asked: BTreeSet<String>,
     changes: Vec<Change>,
@@ -414,7 +414,9 @@ impl Codec for Codex {
     }
 
     fn lost(&self) -> Vec<String> {
-        self.agents.values().map(|task| format!("subagent: {task}")).collect()
+        let agents = self.agents.values().map(|task| format!("subagent: {task}"));
+        // In the middle of a turn, its commands run as well.
+        self.turn.commands.values().cloned().chain(agents).collect()
     }
 
     fn save(&self) -> Value {

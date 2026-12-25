@@ -6,9 +6,11 @@ use api::{
     Time,
     resources::{AgentGpu, MachineGpu, MachineMemory, MachineSnapshot, Processor, Volume},
 };
-use host::machine::{self, Card, Gpus, Times};
+use host::{
+    OS,
+    machine::{self, Card, Gpus, Times},
+};
 use std::{
-    env::consts::OS,
     thread::available_parallelism,
     time::{Duration, Instant},
 };

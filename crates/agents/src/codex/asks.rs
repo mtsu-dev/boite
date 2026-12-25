@@ -93,7 +93,7 @@ impl Codex {
                     Reply::Answered(answer) => answer.option_ids.into_iter().chain(answer.text).collect(),
                     Reply::Allow { .. } | Reply::Deny | Reply::Skipped => vec![],
                 };
-                self.turn.answers.insert(name, json!({ "answers": said }));
+                self.turn.answers.entry(request.to_string()).or_default().insert(name, json!({ "answers": said }));
                 return self.questions_over(&request, out);
             }
         };
@@ -103,7 +103,8 @@ impl Codex {
     /// Codex takes the answers of a request together, once nobody is asked any more.
     fn questions_over(&mut self, request: &Value, out: &mut Out) {
         if !self.turn.asks.values().any(|(asked, _)| asked == request) {
-            rpc::answer(out, request, json!({ "answers": std::mem::take(&mut self.turn.answers) }));
+            let answers = self.turn.answers.remove(&request.to_string()).unwrap_or_default();
+            rpc::answer(out, request, json!({ "answers": answers }));
         }
     }
 
@@ -120,7 +121,7 @@ impl Codex {
                 Wait::Question(_) if questions.contains(&request) => continue,
                 Wait::Question(_) => {
                     questions.push(request.clone());
-                    json!({ "answers": std::mem::take(&mut self.turn.answers) })
+                    json!({ "answers": self.turn.answers.remove(&request.to_string()).unwrap_or_default() })
                 }
             };
             rpc::answer(out, &request, answer);
@@ -129,6 +130,7 @@ impl Codex {
 
     /// Codex no longer waits: somebody answered, or it gave up.
     pub(super) fn resolved(&mut self, request: &Value, out: &mut Out) {
+        self.turn.answers.remove(&request.to_string());
         for (id, _) in self.turn.asks.extract_if(.., |_, (asked, _)| asked == request) {
             out.event(Event::Withdraw(id));
         }

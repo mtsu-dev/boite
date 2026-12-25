@@ -7,8 +7,12 @@ use super::{
     told::{self, titled},
     words::Words,
 };
-use anyhow::{Context, Result, bail};
-use api::browser::{Action, Look, Script, Shown};
+use anyhow::{Context, Error, Result, bail};
+use api::{
+    browser::{Action, Look, Script, Shown},
+    rules::here,
+};
+use boite_core::typed;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fmt, fs, io, path::Path};
@@ -56,6 +60,8 @@ enum Ask {
 #[derive(Deserialize)]
 struct Over {
     steps: u32,
+    /// None when it returned nothing, which `null` is not.
+    #[serde(default, deserialize_with = "here")]
     result: Option<Value>,
     #[serde(rename = "where")]
     place: Option<String>,
@@ -109,7 +115,7 @@ impl Boite {
         mut tab: Option<String>,
     ) -> Result<Ran> {
         let start = format!("{SCOPE}\nstart({}, {}, {})", json!(source), json!(name), json!(args));
-        let (mut next, mut sites) = (Script { start: Some(start), answers: vec![] }, BTreeSet::new());
+        let (mut next, mut sites) = (Script { start: Some(start), ..Script::default() }, BTreeSet::new());
         let over = loop {
             let told = self.act(None, Action::Script(next)).await?.value.unwrap_or_default();
             if told["over"] == true {
@@ -133,7 +139,7 @@ impl Boite {
                     }
                 }
             }
-            next = Script { start: None, answers };
+            next = Script { id: told["id"].as_str().map(String::from), start: None, answers };
         };
         if let Some(why) = over.parse {
             bail!("{name} does not parse: {why}");
@@ -220,7 +226,7 @@ fn asked(words: &[String], action: Value, output: Option<String>, tab: Option<St
         let asked = parse::read(words)?;
         Asked { tab: asked.tab.or(tab), ..asked }
     } else {
-        Asked { action: serde_json::from_value(action)?, tab, output, quiet: false }
+        Asked { action: typed::read(&action).map_err(Error::msg)?, tab, output, quiet: false }
     };
     // A script reads whole pages, and leaves what the agent last saw as it is.
     if let Action::Snapshot(look) = &mut asked.action {

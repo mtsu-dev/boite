@@ -45,16 +45,14 @@ What Boite measures for the whole machine depends on the system:
 | --- | --- | --- | --- |
 | Windows | Yes | Yes, with each agent's share | Fixed drives |
 | Linux | Yes | NVIDIA and AMD cards; other cards listed without a load | Disk file systems |
-| macOS | CPU, and the installed memory without how much is in use | Not measured | `/` and `/Volumes` |
+| macOS | Yes | Not measured | `/` and `/Volumes` |
 
 ## One conversation's processes
 
 The panel's Processes surface lists the processes of the conversation on screen,
 running ones first, then recent starts. Boite's own Git reads of the
 conversation's folder are not listed. Each row shows its command under the
-program's name, how long it ran and its peak memory; on Linux a process whose
-peak stayed under Boite's own shows none, since the system cannot tell the two
-apart. The same command that ended the same way several times is one row,
+program's name, how long it ran and its peak memory. The same command that ended the same way several times is one row,
 marked with its number of runs. Expand a row for its command, process IDs,
 CPU time and I/O, and its path when it was started by one. The header says All child processes tracked on Windows,
 or Limited process tracking elsewhere; open it to read what this machine can
@@ -132,13 +130,10 @@ phone cannot.
 - The memory guard works everywhere. The CPU cap, the foreground guard, the
   audio mute and Stop what agents leave running are Windows only. All four
   are greyed out there, with "Works only on a Windows machine".
-- Boite tracks the processes it starts directly. A program that leaves its
-  process group can keep running after its conversation stops.
 - On Linux, when a system memory limit slows a conversation's processes
   instead of failing them, Boite tells you and the agent in the chat. It
   stops nothing for that.
-- On macOS, an agent's memory is its processes' physical footprint, and an
-  agent's CPU reads Not available. The machine's CPU is still shown.
+- On macOS, an agent's memory is its processes' physical footprint.
 
 ## Going further
 

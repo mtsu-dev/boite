@@ -1,7 +1,7 @@
 import { groupRelayUrl, parseGroupRelayUrl, withoutTrailingSlashes, type Group, type GroupCore } from '@boite/contracts';
 import { WsClient, type SocketFactory } from './client';
 import { browserSocket } from './ws-client-utils';
-import { askGroup, FAST_PROBE_MS, firstReachable, firstRoute, gainsRoute, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
+import { askGroup, FAST_PROBE_MS, firstReachable, firstRoute, gainsRoute, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, spares, type MemberRetry, type Pending, type Wanted } from './group-reach';
 import { clearMemberDropped, DROPPED_HOLD_MS, droppedAt, isDropped, isMemberDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
 import { watchGroupSignals } from './group-signals.svelte';
@@ -293,8 +293,8 @@ export class GroupLinks {
 
   /** The member of the group this machine is: what it says itself, or what the group said when it brought it. */
   static coreOf(machine: Machine): string | undefined {
-    // A machine this device's key opens says which it is before it answered: the id its hellos are signed for.
-    return machine.store.group?.self ?? machine.coreId ?? signsFor(machine.id);
+    // Before its group is known: the id its hellos are signed for, else the one it said of itself.
+    return machine.store.group?.self ?? machine.coreId ?? signsFor(machine.id) ?? machine.store.core?.coreId;
   }
 
   /** Use the newest observation already available from this group's cores. */
@@ -410,9 +410,10 @@ export class GroupLinks {
       // Back in sight before its turn: the wake put to sleep while nobody spoke for it is set again, from the same attempt.
       const at = this.#attempts.get(coreId), since = this.#unreached.get(coreId);
       if (at !== undefined && (since !== undefined || this.#directMiss.has(coreId)) && !this.#wakes.has(coreId) && !this.#running.has(coreId) && !this.#due(coreId)) this.#wake(coreId, at, since ?? at);
-      const held = this.workspace.machines.filter((machine) => GroupLinks.coreOf(machine) === coreId);
+      const all = this.workspace.machines.filter((machine) => GroupLinks.coreOf(machine) === coreId), open = [...addresses, ...relays];
+      const spare = this.#running.has(coreId) ? [] : spares(all, this.workspace), held = all.filter((machine) => !spare.includes(machine));
+      for (const machine of spare) await this.#drop(machine, false);
       let existing = held.find((machine) => machine.store.connection === 'ready') ?? held[0];
-      const open = [...addresses, ...relays];
       // Already reached one way: a second entry that strayed has nothing left to find.
       if (existing?.store.connection === 'ready') {
         for (const other of held) if (other !== existing && this.#strayed(other, coreId, open)) await this.#drop(other, false);

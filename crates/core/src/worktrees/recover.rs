@@ -3,7 +3,7 @@
 
 use super::{
     CHECKOUT,
-    base::{REMOTE, commit, remote},
+    base::{commit, remote},
     gate, key,
     listed::has_git,
     make::{Made, New, add, back, hide, root},
@@ -27,8 +27,11 @@ use api::{
     worktrees::{FolderAction, FolderGone, RecoverParams, Start},
 };
 use serde_json::json;
-use std::path::Path;
+use std::{path::Path, time::Duration};
 use tokio::{fs, runtime::Handle};
+
+/// A person waits for that branch: without it the conversation begins again from another commit.
+const FETCH: Duration = Duration::from_secs(60);
 
 async fn is_there(folder: &str) -> bool {
     fs::metadata(folder).await.is_ok_and(|found| found.is_dir())
@@ -74,15 +77,15 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
         })?;
         return Err(files::gone(thread.id, thread.cwd.as_ref()));
     };
-    app.write(|tx| {
-        tx.edit(thread.id, |thread: &mut Thread| {
-            if let Some(commit) = start {
-                thread.worktree_start = Some(Start { commit, fallback: None, diverged: None });
-            }
-            thread.folder_gone = None;
-            thread.worktree_removed = None;
-        })
-    })
+    app.write(|tx| tx.edit(thread.id, |thread: &mut Thread| is_back(thread, start)))
+}
+
+/// Its worktree is there again, from a commit that is not the one it started from if it says so.
+fn is_back(thread: &mut Thread, start: Option<String>) {
+    if let Some(commit) = start {
+        thread.worktree_start = Some(Start { commit, fallback: None, diverged: None });
+    }
+    (thread.folder_gone, thread.worktree_removed) = (None, None);
 }
 
 /// Refuses a prompt for a conversation without a folder, before there is a turn. It holds the one who sends it only
@@ -201,18 +204,15 @@ async fn in_worktree(ctx: Ctx, thread: &Thread, project: ProjectId) -> Result<Pl
         let message = format!("{} is not a git repository: a worktree needs one. Choose another folder.", project.path);
         return Err(unfit(thread.id, "projectId", "a project in a git repository", message));
     }
-    let is_back = match &thread.branch {
-        Some(branch) => {
-            back(ctx.app, Some(&project), thread).await?.is_some()
-                || pull(ctx.app, &project, branch, &thread.cwd).await?
-        }
-        None => false,
-    };
-    if is_back {
+    let mut start = back(ctx.app, Some(&project), thread).await?;
+    if let (None, Some(branch)) = (&start, &thread.branch) {
+        start = pull(ctx.app, &project, branch, &thread.cwd).await?.map(Some);
+    }
+    if let Some(start) = start {
         let row = ctx.app.write(|tx| {
             still(tx, thread)?;
             threads::edit(tx, thread.id, |thread| {
-                (thread.folder_gone, thread.worktree_removed) = (None, None);
+                is_back(thread, start);
                 forget_why(thread);
             })
         })?;
@@ -222,20 +222,25 @@ async fn in_worktree(ctx: Ctx, thread: &Thread, project: ProjectId) -> Result<Pl
     settled.await.map(Place::Settled)
 }
 
-/// Checks a branch out that only the remote has.
-async fn pull(app: &'static App, project: &Project, branch: &str, path: &str) -> Result<bool> {
+/// Checks a branch out that only the remote has, and gives the commit it is at there.
+async fn pull(app: &'static App, project: &Project, branch: &str, path: &str) -> Result<Option<String>> {
     let git = Git::at(&project.path);
-    let Some(remote) = remote(&git).await? else { return Ok(false) };
+    let Some(remote) = remote(&git).await? else { return Ok(None) };
     let tracked = format!("refs/remotes/{remote}/{branch}");
     let wanted = format!("+refs/heads/{branch}:{tracked}");
-    let _alone = gate(app, &project.path).await;
-    let fetched = git.clone().within(REMOTE).ask(["fetch", "--quiet", "--no-tags", &remote, &wanted]).await;
+    let quietly = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
+    let fetched = git.clone().within(FETCH).ask(quietly.into_iter().chain([&*remote, &*wanted])).await;
     if !matches!(fetched, Ok(Some(_))) || commit(&git, &tracked).await?.is_none() {
-        return Ok(false);
+        return Ok(None);
     }
     let start = format!("{remote}/{branch}");
     let args = ["worktree", "add", "--force", "--track", "-b", branch, path, &start];
-    Ok(git.of_person().within(CHECKOUT).ask(args).await?.is_some())
+    let _alone = gate(app, &project.path).await;
+    if git.of_person().within(CHECKOUT).ask(args).await?.is_none() {
+        return Ok(None);
+    }
+    // Another fetch may have moved the branch while this one waited for its turn.
+    commit(&Git::at(path), "HEAD").await
 }
 
 async fn with_folder(app: &'static App, thread: &Thread, project: ProjectId) -> Result<Project> {

@@ -171,16 +171,19 @@ may be 256 KB. Every limit is under [Limits](#limits).
 - `native`: a program built for each platform, one artifact per platform key,
   saved as `<executable>` (`<executable>.exe` on Windows), as in schema 1.
 - `bun`: one JavaScript file for every machine. Boite saves it as
-  `<executable>.js` and runs it with the core's own Bun, so
+  `<executable>.js` and runs it with a Bun of its own, so
   `process.argv.slice(2)` are the arguments, as under `bun <file>.js <args>`.
   The file must be self-contained: bundle its dependencies into it (the SDK's
   `pack` does). Node's built-in modules and Bun's APIs are there, and
   `import.meta.main` is true. Bun reads no `.env` and no `bunfig.toml` from
-  the directory the plugin runs in. In the compiled core the core's own
-  executable runs the file with `BUN_BE_BUN=1`, removed from `process.env`
-  before the file loads; `Bun.spawn` without an `env` still passes it on, so a
-  plugin that starts a compiled Bun program that way passes
-  `env: process.env`.
+  the directory the plugin runs in.
+
+The core has no Bun in it and uses none that is installed on the machine. The
+first plugin that needs one has Boite download the release it is developed
+with, about 50 MB from GitHub, check its SHA-256 and keep it in
+`<data folder>/tools/bun` for every such plugin. An install waits for it. A
+plugin that was there before gets it the first time it runs, and does not run
+until the machine reached GitHub once.
 
 ### Permissions
 
@@ -979,7 +982,7 @@ which moves this machine's sign-ins into the plugin (`subscriptionProxy.move`
 with `target: "plugin"`, [providers](providers.md#moving-connections-to-douane)).
 Its uninstall confirmation says where the sign-ins stay.
 `BOITE_DOUANE_BINARY=<path>` runs that executable for Douane instead of the
-installed one; a `.ts` or `.js` path runs with the core's Bun, which is how the
+installed one; a `.ts` or `.js` path runs with [Boite's Bun](#runtime), which is how the
 tests' fake Douane starts.
 
 ## Install and run
@@ -1239,10 +1242,10 @@ steps below test the whole install, from a git URL with real downloads.
    the JSON above and exit 0.
 3. Publish the artifacts at https URLs, for example a pre-release, and push
    the manifest to a branch of a public repository.
-4. Start a core on a throwaway data directory and the UI beside it:
-   `bun run dev:core --data-dir <empty directory>` and `bun run dev:ui`.
-   In Settings > Plugins, paste the repository URL and the branch name, read
-   the manifest and install.
+4. Start Boite on throwaway data with
+   [`bun run dev:instance --scratch`](development.md#testing-in-boite-dev), and
+   open the link that `bun run dev:instance url` prints. In Settings > Plugins,
+   paste the repository URL and the branch name, read the manifest and install.
 
 `add`, `switch` and `remove` act on the real CLI logins of the machine
 whatever data directory the core uses. Try `list` first.

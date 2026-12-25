@@ -6,10 +6,26 @@ use crate::{
     mochis::{born, snapshot, until},
     team::alone,
 };
-use api::triggers::{Outcome, Save, Unwatched};
+use api::triggers::{Outcome, Save, Trigger, Unwatched};
 use serde_json::{Value, json};
 use std::{fs, path::Path, time::Duration};
 use tokio::time::sleep;
+
+/// Writes a file until a trigger that was just set hears of it. Each time has a while of its own: what is written
+/// once the turn is on its way would begin another.
+async fn wakes(core: &Core, trigger: &Trigger, at: &Path, name: &str) {
+    soon("it listens", async || {
+        write(at, name, "x");
+        for _ in 0..100 {
+            if the(&snapshot(core).await, trigger).last_fired_at > trigger.last_fired_at {
+                return true;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        false
+    })
+    .await;
+}
 
 #[tokio::test]
 async fn files_that_change_together_are_told_together() {
@@ -30,15 +46,8 @@ async fn files_that_change_together_are_told_together() {
         paths.retain(|path| !cfg!(target_os = "macos") || path != "src/own.rs");
         paths
     };
-    let listens = async |core: &mut Core, name: &str| {
-        soon("it listens", async || {
-            write(&at, name, "x");
-            the(&snapshot(core).await, &trigger).last_outcome == Some(Outcome::Fired)
-        })
-        .await;
-        told(core, thread).await.1
-    };
-    assert_eq!(listens(&mut core, "src/on.rs").await, json!({ "kind": "file", "paths": ["src/on.rs"] }));
+    wakes(&core, &trigger, &at, "src/on.rs").await;
+    assert_eq!(told(&mut core, thread).await.1, json!({ "kind": "file", "paths": ["src/on.rs"] }));
 
     // What comes while it is silent is gathered.
     write(&at, "src/deep/new/b.rs", "x");
@@ -57,11 +66,7 @@ async fn files_that_change_together_are_told_together() {
     let off = core.ask::<Save>(changed(&trigger, trigger.revision, json!({ "enabled": false }))).await.trigger;
     write(&at, "src/unseen.rs", "x");
     core.ask::<Save>(changed(&off, off.revision, json!({ "enabled": true }))).await;
-    soon("it listens again", async || {
-        write(&at, "src/back.rs", "x");
-        the(&snapshot(&core).await, &trigger).last_fired_at > off.last_fired_at
-    })
-    .await;
+    wakes(&core, &off, &at, "src/back.rs").await;
     assert_eq!(others(told(&mut core, thread).await.1), ["src/back.rs"]);
     core.stop().await;
 }
@@ -76,11 +81,7 @@ async fn what_changed_before_a_turn_and_is_told_during_it_begins_the_next() {
     let source = json!({ "kind": "file", "projectId": project, "patterns": ["*.md"], "debounceMs": 50 });
     let prompt = format!("/slow 20\nLook at this.\n/run touch {}/own.md", at.display());
     let trigger = made(&core, mochi, source, json!({ "prompt": prompt })).await.trigger;
-    soon("it listens", async || {
-        write(&at, "on.md", "x");
-        the(&snapshot(&core).await, &trigger).last_outcome == Some(Outcome::Fired)
-    })
-    .await;
+    wakes(&core, &trigger, &at, "on.md").await;
     told(&mut core, thread).await;
     // Its cooldown is over, so that the next change begins a turn at once.
     sleep(Duration::from_secs(1)).await;
@@ -97,6 +98,33 @@ async fn what_changed_before_a_turn_and_is_told_during_it_begins_the_next() {
     for name in ["first.md", "late.md"] {
         assert_eq!(told(&mut core, thread).await.1["paths"], json!([name]));
     }
+    core.stop().await;
+}
+
+/// Its files are as old as they were: only the folder says that it came.
+#[tokio::test]
+async fn a_folder_that_a_turn_moves_wakes_nobody() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (mochi, thread) = born(&mut core, &folder, "Pixel").await;
+    let (at, project) = (folder.path().join("project"), project(&core, &folder).await);
+    let source = json!({ "kind": "file", "projectId": project, "patterns": ["**/*.md"], "debounceMs": 50 });
+    let trigger = made(&core, mochi, source, json!({})).await.trigger;
+    wakes(&core, &trigger, &at, "on.md").await;
+    told(&mut core, thread).await;
+    let (from, to) = (at.join("inbox"), at.join("done"));
+    // The turn goes on while the system tells of it.
+    let prompt = format!("Look at this.\n/run mv {} {}\n/pause 500", from.display(), to.display());
+    let trigger = the(&snapshot(&core).await, &trigger);
+    core.ask::<Save>(changed(&trigger, trigger.revision, json!({ "prompt": prompt }))).await;
+    // Its cooldown is over, so that the next change begins a turn at once.
+    sleep(Duration::from_secs(1)).await;
+
+    write(&at, "inbox/deep/a.md", "x");
+    assert_eq!(told(&mut core, thread).await.1["paths"], json!(["inbox/deep/a.md"]));
+    assert!(to.join("deep/a.md").exists() && !from.exists());
+    write(&at, "next.md", "x");
+    assert_eq!(told(&mut core, thread).await.1["paths"], json!(["next.md"]));
     core.stop().await;
 }
 

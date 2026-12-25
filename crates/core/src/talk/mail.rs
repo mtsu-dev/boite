@@ -242,7 +242,6 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
             return Ok(receipt(app, known));
         }
         let to = letter.to.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten();
-        let to = to.filter(|to| to.parent_thread_id.is_none());
         let Some(to) = to else { refuse!("recipient is unavailable or coordination is disabled") };
         if let Some(why) = refusal(tx, &to, machine)? {
             refuse!("{why}");

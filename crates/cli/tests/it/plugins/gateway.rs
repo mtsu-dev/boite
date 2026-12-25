@@ -60,21 +60,29 @@ fn answer(stream: TcpStream, version: &str) {
         let clients = fs::read_to_string("clients").unwrap_or_default();
         let is_known = clients.lines().any(|key| head.contains(&format!("Bearer {key}\r\n")));
         let (status, said) = match head.split(' ').nth(1).unwrap() {
+            "/health" if fs::exists("unnamed").unwrap() => (200, json!({ "status": "ok" })),
             "/health" => (200, json!({ "status": "ok", "version": version })),
             "/admin/api/summary" => {
                 let count = fs::read_to_string("in-flight").unwrap_or_default();
                 if count == "busy" {
                     // It has no time to answer, once.
-                    return fs::write("in-flight", "1").unwrap();
+                    return fs::write("in-flight", "locked").unwrap();
                 }
-                fs::write("in-flight-said", &count).unwrap();
-                (200, json!({ "in_flight": count.trim().parse().unwrap_or(0) }))
+                if count == "locked" {
+                    // Its management wants a token, once.
+                    fs::write("in-flight", "1").unwrap();
+                    (401, json!({ "error": "who is it?" }))
+                } else {
+                    fs::write("in-flight-said", &count).unwrap();
+                    (200, json!({ "in_flight": count.trim().parse().unwrap_or(0) }))
+                }
             }
             "/admin/api/clients" => {
                 let key = format!("key-{}", clients.lines().count() + 1);
                 fs::write("clients", format!("{clients}{key}\n")).unwrap();
                 (200, json!({ "key": key }))
             }
+            "/quit" => std::process::exit(0),
             page if page.starts_with("/admin/api/accounts") => accounts(&head, &body),
             _ if !is_known => (401, json!({ "error": "unknown client" })),
             _ => (404, json!({})),
@@ -193,6 +201,13 @@ async fn a_gateway_serves_the_agents_of_this_machine() {
     TcpListener::bind(("127.0.0.1", port as u16)).unwrap();
     core.ask::<Gateway>(json!({ "id": "douane", "action": "start" })).await;
     becomes(&core, "running").await;
+    // It ends by itself, and well: nobody starts it again.
+    TcpStream::connect(("127.0.0.1", port as u16)).unwrap().write_all(b"GET /quit HTTP/1.1\r\n\r\n").unwrap();
+    assert_eq!(becomes(&core, "stopped").await["exitCode"], 0);
+    // It need not say its version.
+    write(&home, "unnamed", "");
+    core.ask::<Gateway>(json!({ "id": "douane", "action": "start" })).await;
+    assert_eq!(becomes(&core, "running").await["version"], Value::Null);
     core.ask::<SetEnabled>(json!({ "id": "douane", "enabled": false })).await;
     TcpListener::bind(("127.0.0.1", port as u16)).unwrap();
     core.ask::<SetEnabled>(json!({ "id": "douane", "enabled": true })).await;

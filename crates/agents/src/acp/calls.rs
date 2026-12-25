@@ -60,9 +60,11 @@ impl Cards {
         self.0.keys()
     }
 
-    /// Whether one of these still runs that the prompt before did not start.
+    /// Whether one of these still runs that the prompt before did not start. Antigravity never closes the launch of
+    /// an agent, whose own files say whether that one works.
     pub fn runs_beside(&self, before: &[String]) -> bool {
-        self.0.iter().any(|(id, card)| card.is_some() && !before.contains(id))
+        let runs = |card: &Card| card.tool.native_agents.is_none();
+        self.0.iter().any(|(id, card)| card.as_ref().is_some_and(runs) && !before.contains(id))
     }
 }
 

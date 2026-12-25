@@ -3,10 +3,12 @@
 //! One it started, follows or was given wakes it. One it only wrote to tells it with its next turn what became of it. What
 //! a mochi follows by its own choice holds for as long as it may work in that project.
 
+mod away;
 mod news;
 mod pulls;
 
-pub use news::{answered, asked, ended, heard, last_word, pace, silence, wants_permission};
+pub use away::{bring_back, put_away};
+pub use news::{GRACE, answered, asked, ended, heard, last_word, pace, silence, stalled, wants_permission};
 pub use pulls::{moved as pull_moved, of as pull};
 
 use super::{Mochi, afar, called, resident};
@@ -27,7 +29,7 @@ use rusqlite::{
     ToSql,
     types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
 
@@ -116,7 +118,7 @@ pub fn follow(tx: &mut Tx, mochi: MochiId, thread: ThreadId, origin: Origin) -> 
 }
 
 /// A conversation as a desk has it.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Place {
     pub thread: ThreadId,
     pub origin: Origin,
@@ -274,7 +276,7 @@ pub fn shown(db: &Db, agent_id: MochiId, followed: Followed) -> Result<Watch> {
         let options = options.into_iter().map(|option| option.label).collect();
         WatchedQuestion { id, text, options }
     });
-    let stalled_since = news::last_heard(db, &thread)?.filter(|last| *last + SILENT <= Time::now());
+    let stalled_since = stalled(db, &thread, Time::now())?;
     Ok(Watch {
         agent_id,
         thread_id: thread.id,

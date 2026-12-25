@@ -34,6 +34,13 @@ impl Tab {
         Ok(())
     }
 
+    /// Has the wait for its sleep begin again, as whoever worked with it stopped now.
+    pub fn is_left(&self) {
+        if self.asleep.try_lock().is_ok_and(|asleep| !*asleep) {
+            self.uses.send_replace(Instant::now());
+        }
+    }
+
     /// Puts it in front of the others: Chrome can take 30 s for the picture of a tab behind another one, awake or not.
     /// Which one the desktop app shows is a person's choice.
     pub(crate) async fn raise(&self) -> Result<()> {

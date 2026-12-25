@@ -4,6 +4,7 @@ mod begins;
 #[cfg(unix)]
 mod cleanup;
 mod copies;
+mod found;
 mod phone;
 mod shown;
 mod stops;
@@ -115,7 +116,8 @@ pub fn head(core: &str, path: &str, name: &str) -> String {
     found.unwrap_or_else(|| panic!("no {name} in {head}")).1.into()
 }
 
-fn answered(core: &str, path: &str, headers: &str) -> (String, String) {
+/// What is before the body of an answer, and the body.
+pub fn answered(core: &str, path: &str, headers: &str) -> (String, String) {
     let host = core.trim_start_matches("http://");
     let mut stream = TcpStream::connect(host).unwrap();
     write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n").unwrap();

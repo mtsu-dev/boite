@@ -1,7 +1,7 @@
 //! Taking the files of some turns back, all of them or none.
 
 use super::{
-    Checkpoint, KEPT, after, changed, copies,
+    Checkpoint, KEPT, after, changed, copies, has_none,
     heads::{Brought, Head},
     old::{self, Old},
     repository_at, repository_of, working,
@@ -29,15 +29,15 @@ const NAMED: usize = 20;
 const BUSY: &str = "busy";
 
 /// Puts the files that some turns of a conversation changed, the oldest first, back as they were before them. Says what
-/// became of them, nothing in an incognito one, and how to undo it. It is refused where that would lose what somebody
-/// else did, and the files stay where nobody knows how. `inside` a turn, there is no copy.
+/// became of them, nothing where an incognito one has no copy, and how to undo it. It is refused where that would lose
+/// what somebody else did, and the files stay where nobody knows how. `inside` a turn, there is no copy.
 pub async fn rewind(
     app: &'static App,
     thread: &Thread,
     turns: &[TurnId],
     inside: bool,
 ) -> Result<(Option<Files>, Option<Undo>)> {
-    if thread.is_private() {
+    if has_none(app, thread) {
         return Ok((None, None));
     }
     let taken = async {
@@ -84,9 +84,7 @@ async fn take_back(app: &'static App, thread: &Thread, turns: &[TurnId]) -> Resu
     let noted = noted.into_iter().skip(older.len()).collect::<Option<Vec<_>>>();
     let old = Old::read(old::folder(&app.dir, thread.id), folder, older).await?;
     let (Some(mut noted), Some(old)) = (noted, old) else {
-        if !matches!(Head::read(folder).await, Ok(Some(_))) {
-            refuse_vast(folder, &copies(app))?;
-        }
+        refuse_vast(folder, &copies(app, folder), matches!(Head::read(folder).await, Ok(Some(_))))?;
         refuse!("These turns have no copy of the files they started from: the last {KEPT} of a conversation keep one.");
     };
     let repository = match noted.first() {

@@ -4,7 +4,7 @@ use super::{
     super::{Moved, Usage},
     checked,
     keeper::Keeper,
-    processes::{self, Told},
+    processes::{self, Port, Told},
 };
 use crate::frame::{Bounds, Process};
 use std::{
@@ -13,7 +13,8 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     ptr::{from_mut, from_ref, null, null_mut},
     sync::{PoisonError, RwLock},
-    time::Duration,
+    thread::sleep,
+    time::{Duration, Instant},
 };
 use tokio::process::{Child, Command};
 use windows_sys::Win32::System::{
@@ -28,13 +29,17 @@ use windows_sys::Win32::System::{
     ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX},
     SystemServices::JOB_OBJECT_MSG_JOB_MEMORY_LIMIT,
     Threading::{
-        BELOW_NORMAL_PRIORITY_CLASS, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess,
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION,
     },
 };
 
 /// The processes one group is measured by, at most.
 const MOST: usize = 1024;
+
+/// How Hermes starts the one program that runs the turns of all its conversations. Whichever of them started it, it
+/// belongs to none, and it ends by itself once nobody asks it.
+const SHARED: &str = " gateway run --quiet --idle-exit";
 
 /// Held while there is a handle that one child is to inherit: any other that starts then has it too, for as long as it
 /// runs.
@@ -58,7 +63,7 @@ impl Group {
         let group = Self::new()?;
         // It runs nothing before it is in its job, or what it starts first would be out of it. A core that ends in
         // between leaves it so for good.
-        let child = command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED).spawn()?;
+        let child = command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED).spawn()?;
         let process = child.raw_handle().ok_or(io::ErrorKind::NotFound)?;
         if let Some((keeper, whose)) = agent {
             // A job goes into another by its first process, which has to be in that one before.
@@ -102,18 +107,46 @@ impl Group {
         self.told.tidy();
     }
 
-    /// Windows has no polite way to end a process without a window, so `grace` is only for its own cleaning up.
-    pub fn kill(&self, grace: Duration) {
-        let Ok(job) = self.job.try_clone() else { return self.end() };
-        tokio::spawn(async move {
-            tokio::time::sleep(grace).await;
-            end(&job);
-        });
+    /// Its job knows them all, whoever leaves first.
+    pub fn note(&self) {}
+
+    /// Nobody hears it: Windows has no polite way to end a process without a window.
+    pub fn ask(&self) -> bool {
+        false
+    }
+
+    /// Whether anything still runs that ends with it.
+    pub fn is_there(&self) -> bool {
+        let shared = self.shared();
+        if shared.is_empty() { self.is_left() } else { self.told.has_other(&shared) }
+    }
+
+    /// Whether anything is still there that ends with the host, what Hermes shares too.
+    pub fn is_left(&self) -> bool {
+        let mut times = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        ask(&self.job, JobObjectBasicAccountingInformation, &mut times).is_some() && times.ActiveProcesses > 0
+    }
+
+    /// The one that Hermes shares, which does not end with it.
+    fn shared(&self) -> Vec<u32> {
+        let is_shared = |one: &Process| one.line.as_deref().is_some_and(|line| line.contains(SHARED));
+        self.told.running().into_iter().filter(is_shared).map(|one| one.pid).collect()
     }
 
     /// Ends what is left of it, at once.
     pub fn end(&self) {
-        end(&self.job);
+        let late = Instant::now() + Duration::from_secs(1);
+        loop {
+            let shared = self.shared();
+            if shared.is_empty() {
+                return end(&self.job);
+            }
+            if !self.told.end_others(&shared) || Instant::now() > late {
+                return;
+            }
+            // One of them can have started another just then, which is told of before its own end is.
+            sleep(Duration::from_millis(5));
+        }
     }
 
     /// What it uses, or `None` where the system does not say.
@@ -124,11 +157,13 @@ impl Group {
         let mut listed = [0_usize; MOST + 1];
         ask(&self.job, JobObjectBasicProcessIdList, &mut listed)?;
         let count = (listed[0] >> 32).min(MOST);
+        let memory: Vec<_> = listed[1..=count].iter().filter_map(|pid| memory(*pid as u32)).collect();
         Some(Usage {
             processes: times.ActiveProcesses,
             // Tenths of a microsecond.
             busy: Duration::from_nanos((times.TotalUserTime + times.TotalKernelTime) as u64 * 100),
-            memory: listed[1..=count].iter().filter_map(|pid| memory(*pid as u32)).sum(),
+            memory: memory.iter().map(|[asked, _]| asked).sum(),
+            resident: Some(memory.iter().map(|[_, resident]| resident).sum()),
         })
     }
 
@@ -202,14 +237,13 @@ impl Everyone {
         set(&self.0, JobObjectCpuRateControlInformation, &rate)
     }
 
-    /// Tells of each process that was refused memory for what they have together.
-    pub fn listen(&self, refused: impl Fn(u32) + Send + 'static) -> io::Result<()> {
+    /// Tells of each process that was refused memory for what they have together, for as long as the port is there.
+    pub fn listen(&self, refused: impl Fn(u32) + Send + 'static) -> io::Result<Port> {
         processes::hear(&self.0, move |what, pid| {
             if what == JOB_OBJECT_MSG_JOB_MEMORY_LIMIT {
                 refused(pid);
             }
         })
-        .map(drop)
     }
 }
 
@@ -218,8 +252,8 @@ fn end(job: &OwnedHandle) {
     unsafe { TerminateJobObject(job.as_raw_handle(), 9) };
 }
 
-/// What only this process keeps in memory.
-fn memory(pid: u32) -> Option<u64> {
+/// What this process asked the system for, and what it has in the memory of the machine.
+fn memory(pid: u32) -> Option<[u64; 2]> {
     let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
     let size = size_of_val(&counters) as u32;
     // SAFETY: the handle is ours until the end of this block. The longer structure starts as the one that is expected,
@@ -233,7 +267,7 @@ fn memory(pid: u32) -> Option<u64> {
         let counters = (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>();
         checked(K32GetProcessMemoryInfo(process.as_raw_handle(), counters, size)).ok()?;
     }
-    Some(counters.PrivateUsage as u64)
+    Some([counters.PrivateUsage, counters.WorkingSetSize].map(|bytes| bytes as u64))
 }
 
 /// What counts the bytes of the disks and of the network for an agent, in the words of the contract.

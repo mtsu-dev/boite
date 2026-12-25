@@ -2,16 +2,17 @@
 
 use super::{
     find, key_of,
-    queue::{leave, request},
+    queue::{self, is_put_away, leave, request},
     save,
 };
 use crate::{
-    error::{Error, Result},
+    error::{Error, Result, refuse},
     moves, origin,
     store::Tx,
     team, turns,
 };
 use api::{
+    activity::Typed,
     composer::{EnqueueParams, Enqueued, Input, Queued, Record, Standing, Value},
     threads::Thread,
     turns::{StartParams, Turn, TurnStatus},
@@ -28,6 +29,9 @@ pub fn say(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
     let thread = tx.get::<Thread>(thread_id)?;
     let own = turns::request_in(thread_id, &asked.client_request_id);
     let sent = turns::made_saying::<String>(tx, Some(&own), &turns::content(&asked.prompt, &[], &[]))?;
+    if sent.is_none() && is_put_away(tx, thread.project_id)? {
+        refuse!("The project of this conversation is archived. Bring it back to write in it.");
+    }
     // A subagent that was done with goes on when its owner speaks to it.
     if thread.archived && sent.is_none() {
         team::back(tx, thread_id)?;
@@ -36,7 +40,7 @@ pub fn say(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
     let is_next = is_empty && turns::is_free(tx, thread_id)?;
     // Nothing is written down of a private one: its prompt is the next turn from now on.
     if sent.is_some() || thread.incognito || is_next && Path::new(&thread.cwd).is_dir() {
-        return begin(tx, asked, sent);
+        return begin(tx, asked, &own, sent);
     }
     let told = wait(tx, asked, own, record)?;
     if is_next {
@@ -46,12 +50,18 @@ pub fn say(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
     Ok(told)
 }
 
-/// Makes a turn of a prompt, unless it is one already.
-fn begin(tx: &mut Tx, asked: EnqueueParams, sent: Option<String>) -> Result<Enqueued> {
+/// Makes a turn of a prompt, unless it is one already. A goal or a loop makes its own.
+fn begin(tx: &mut Tx, asked: EnqueueParams, own: &str, sent: Option<String>) -> Result<Enqueued> {
     let EnqueueParams { thread_id, prompt, client_request_id: request_id } = asked;
-    let turn_id = match sent {
-        Some(made) => made.parse().ok(),
-        None => {
+    let turn_id = match (sent, Typed::read(&prompt)) {
+        (Some(made), _) => made.parse().ok(),
+        (None, Some(Err(lacking))) => refuse!("{lacking}"),
+        (None, Some(Ok(typed))) => {
+            queue::begin(tx, thread_id, typed, vec![], None)?;
+            turns::remember_saying(tx, Some(own), thread_id, Some(&turns::content(&prompt, &[], &[])))?;
+            None
+        }
+        (None, None) => {
             let said = StartParams {
                 thread_id,
                 prompt,

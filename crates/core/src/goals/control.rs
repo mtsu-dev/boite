@@ -39,7 +39,12 @@ pub fn set_on(tx: &mut Tx, asked: SetActivityParams, choice: Option<&Choice>) ->
     if !attachments.is_empty() && new[0] == new[1] {
         return Err(Error::Invalid("attachments: expected exactly one new goal or one new loop to go with".into()));
     }
-    turns::check_images(tx, &thread, &attachments)?;
+    // What it was written for has to see them, not what the conversation is on.
+    let on = choice.cloned().map_or_else(
+        || thread.clone(),
+        |Choice { provider_id, account_id, model, .. }| Thread { provider_id, account_id, model, ..thread.clone() },
+    );
+    turns::check_images(tx, &on, &attachments)?;
     if let Some(goal) = goal {
         now.goal = goal.map(|goal| new_goal(goal, now.goal.is_some())).transpose()?;
         tx.put_document(&since(id), &0)?;
@@ -123,7 +128,9 @@ pub fn control(tx: &mut Tx, ControlParams { thread_id: id, kind, action }: Contr
         }
         (Control::Resume, _) => {
             (course.status, course.error) = (CourseStatus::Active, None);
-            tx.put_document(&since(id), &iteration)?;
+            if kind == ActivityKind::Goal {
+                tx.put_document(&since(id), &iteration)?;
+            }
         }
         (Control::Complete, ActivityKind::Loop) => refuse!("action: only a goal can be completed"),
         (Control::Complete, _) => (course.status, course.error) = (CourseStatus::Complete, None),

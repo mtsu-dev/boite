@@ -61,6 +61,11 @@ impl<'a> Place<'a> {
         Place { file: FILE, within: "", is_dev: false }
     }
 
+    /// Whether it was agreed to already. What only later versions refuse does not take it away.
+    fn is_installed(self) -> bool {
+        !self.within.is_empty()
+    }
+
     pub fn refuse<T>(self, field: &str, expected: impl Into<String>, found: Option<&Value>) -> Checked<T> {
         Err(self.refusal(field, expected, &described(found)))
     }
@@ -163,7 +168,7 @@ impl<'a> Place<'a> {
                 "accountPools" => self.pools(value)?,
                 "commands" => self.named(value, field, &["name", "description", "usage"], |command, at| {
                     let name = command.get("name");
-                    if BUILT_IN.iter().any(|own| name.is_some_and(|name| name == own)) {
+                    if !self.is_installed() && is_built_in(command) {
                         return self.refuse(&format!("{at}.name"), "a name no built-in boite command takes", name);
                     }
                     self.described(command, at, "usage", 200)
@@ -341,6 +346,10 @@ impl<'a> Place<'a> {
         if let Some(Value::Array(providers)) = clean.pointer_mut("/provides/accountPools/providers") {
             providers.retain(|provider| provider != RETIRED);
         }
+        if let Some(Value::Array(commands)) = clean.pointer_mut("/provides/commands") {
+            // Only of one that is installed: `boite` answers to the name itself by now.
+            commands.retain(|command| !command.as_object().is_some_and(is_built_in));
+        }
         serde_json::from_value(clean).map_err(|error| self.refusal("(file)", "a manifest", &error.to_string()))
     }
 
@@ -359,6 +368,10 @@ impl<'a> Place<'a> {
         }
         Ok(manifest)
     }
+}
+
+fn is_built_in(command: &Map<String, Value>) -> bool {
+    BUILT_IN.iter().any(|own| command.get("name").is_some_and(|name| name == own))
 }
 
 #[cfg(test)]

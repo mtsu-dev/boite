@@ -154,12 +154,17 @@ fn seen(watch: &PullRequestWatch, reading: &Reading) -> api::pulls::Seen {
 }
 
 pub fn put(tx: &mut Tx, id: ThreadId, watch: PullRequestWatch) -> Result<()> {
+    let checks = |watch: &PullRequestWatch| watch.seen.as_ref().map(|seen| seen.checks);
+    let mut has_moved = false;
     let change = |thread: &mut Thread| {
         for known in thread.pull_request_watches.iter_mut().filter(|known| known.url == watch.url) {
+            has_moved |= checks(known) != checks(&watch);
             known.clone_from(&watch);
         }
     };
-    tx.edit(id, change).map(drop)
+    tx.edit(id, change)?;
+    // Its link says nothing of its checks.
+    if has_moved { mochis::pull_moved(tx, id) } else { Ok(()) }
 }
 
 /// Whether the agent worked when a pull request was closed.

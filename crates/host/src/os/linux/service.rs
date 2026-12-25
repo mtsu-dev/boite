@@ -3,6 +3,7 @@
 
 use std::{
     env, fs,
+    os::unix::process::ExitStatusExt,
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -41,7 +42,9 @@ pub fn is_stopped() -> bool {
     let jobs = |groups: String| {
         let mut asks = Command::new("systemctl");
         asks.args(["--user", "list-jobs", "--plain", "--no-legend", service(&groups)?]).stderr(Stdio::null());
-        String::from_utf8(asks.output().ok()?.stdout).ok()
+        // It is in the service too, and may be ended with it before it has said a word.
+        let said = (0..5).find_map(|_| asks.output().ok().filter(|said| said.status.signal().is_none()))?;
+        String::from_utf8(said.stdout).ok()
     };
     fs::read_to_string("/proc/self/cgroup").ok().and_then(jobs).is_some_and(|jobs| is_stop(&jobs))
 }
@@ -51,12 +54,12 @@ fn is_stop(jobs: &str) -> bool {
     jobs.lines().any(|job| job.split_whitespace().nth(2) == Some("stop"))
 }
 
-/// The service of the person that these groups are in. One of the system has no such person to ask.
+/// The service of the person that these groups are in, which may have groups of its own below it. One of the system has
+/// no such person to ask.
 fn service(groups: &str) -> Option<&str> {
-    let path = groups.lines().find_map(|line| line.strip_prefix("0::"))?;
-    let (above, unit) = path.rsplit_once('/')?;
-    let is_persons = above.split('/').any(|part| part.starts_with("user@") && part.ends_with(".service"));
-    (is_persons && unit.ends_with(".service")).then_some(unit)
+    let mut parts = groups.lines().find_map(|line| line.strip_prefix("0::"))?.split('/');
+    parts.find(|part| part.starts_with("user@") && part.ends_with(".service"))?;
+    parts.find(|part| !part.ends_with(".slice")).filter(|unit| unit.ends_with(".service"))
 }
 
 #[cfg(test)]
@@ -69,7 +72,9 @@ mod tests {
         let is = |unit: &str| service(&format!("{person}{unit}\n")).map(String::from);
         assert_eq!(is("/app.slice/boite-app.service").as_deref(), Some("boite-app.service"));
         assert_eq!(is("/app.slice/app-boite@4f1c.service").as_deref(), Some("app-boite@4f1c.service"));
+        assert_eq!(is("/app.slice/app-boite.slice/boite.service/core").as_deref(), Some("boite.service"));
         assert_eq!(is("/app.slice/app-gnome-boite-77.scope"), None);
+        assert_eq!(is("/app.slice/tmux.scope/made-up.service"), None);
         assert_eq!(is(""), None);
         assert_eq!(service("0::/system.slice/boite.service\n"), None);
         assert_eq!(service("0::/\n"), None);

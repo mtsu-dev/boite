@@ -84,7 +84,7 @@ fn packed(launcher: &Path) -> Option<PathBuf> {
     if launcher.file_name()? != "codex" || !script.ends_with("@openai/codex/bin/codex.js") {
         return None;
     }
-    let (system, target) = match env::consts::OS {
+    let (system, target) = match host::OS {
         "linux" => ("linux", "unknown-linux-musl"),
         "macos" => ("darwin", "apple-darwin"),
         _ => return None,
@@ -179,7 +179,7 @@ impl<'a> Search<'a> {
         };
         let folders = env::var_os("PATH").map(|folders| env::split_paths(&folders).collect::<Vec<_>>());
         let is_none = stands_for_none(&path, Path::new(SHIM), &folders.unwrap_or_default());
-        (!is_none).then(|| Program { path: path.to_string_lossy().into_owned(), script: None })
+        (!is_none).then(|| Program { path: written(&path), script: None })
     }
 
     /// The folders of packages, first the one beside what `PATH` has of this agent, whatever put it there.
@@ -223,10 +223,14 @@ impl<'a> Search<'a> {
             let is_there = |node: &PathBuf| node.is_file();
             let node = own.into_iter().find(is_there).or_else(|| host::locate("node"));
             let node = node.or_else(|| usual_nodes().find(is_there)).or_else(|| host::locate("bun"))?;
-            let text = |path: PathBuf| path.to_string_lossy().into_owned();
-            script.is_file().then(|| Program { path: text(node), script: Some(text(script)) })
+            script.is_file().then(|| Program { path: written(&node), script: Some(written(&script)) })
         })
     }
+}
+
+/// A path as its system writes it, whichever way the descriptor has its separators.
+fn written(path: &Path) -> String {
+    path.components().collect::<PathBuf>().to_string_lossy().into_owned()
 }
 
 /// Whether a program is [the shim](SHIM) of an agent that this machine does not have.

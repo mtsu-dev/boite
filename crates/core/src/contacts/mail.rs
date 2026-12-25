@@ -222,7 +222,7 @@ pub async fn receive(app: &'static App, from: Known, letter: Letter) -> Result<m
     app.write(|tx| {
         let known = copies::again(tx, &from)?;
         let to = letter.to.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten();
-        let to = to.filter(|to| to.parent_thread_id.is_none() && !to.is_private());
+        let to = to.filter(|to| !to.is_private());
         let reached = match &to {
             Some(to) => reach::may_reach(tx, &known, to, &letter.from.thread_id)?,
             None => false,

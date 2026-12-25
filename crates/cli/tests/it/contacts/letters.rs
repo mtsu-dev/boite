@@ -1,13 +1,17 @@
 //! What the agents of two people do together: letters, questions to an owner, and what waits for one.
 
-use super::{Person, meet, relay::list};
-use crate::{core::Core, group::AsItIs};
+use super::{
+    Person, meet,
+    relay::{list, send},
+};
+use crate::{core::Core, group::AsItIs, team::spawn};
 use api::{
     Empty, ThreadId,
     contacts::{
         CancelRequest, CloseProject, Configure, Decide, DecideMail, Get, OpenProject, Remove, SendHuman, Updated,
     },
     messages,
+    permissions::Requested,
     talk::{self, Ask, Changed, People, Read, Search},
     threads::ThreadParams,
 };
@@ -112,6 +116,22 @@ impl Desk {
     }
 }
 
+/// Neither the words of one nor that they were said.
+#[tokio::test]
+async fn nobody_finds_a_secret_by_its_words() {
+    let mut guest = Person::new("Bob").await;
+    let (host, [host_id, guest_id]) = meet(Person::new("Ada").await, &mut guest).await;
+    let mut ada = Desk::new(host, &host_id, "I paint the shed").await;
+    let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+    ada.open(&bob, true).await;
+    bob.until(|state| state["contacts"][0]["offers"][0]["name"] == "project").await;
+    ada.person.core.turn(ada.thread, "password: swordfish").await;
+    for (query, count) in [("shed", 1), ("swordfish", 0), ("shed swordfish", 0)] {
+        let found = bob.core().ask::<AsItIs<Search>>(json!({ "threadId": bob.thread, "query": query })).await;
+        assert_eq!(found["matches"].as_array().unwrap().len(), count, "{found}");
+    }
+}
+
 /// Bob's agent works with Ada's, as far as Ada lets it.
 async fn work_together(host: Person, mut guest: Person) {
     let (host, [host_id, guest_id]) = meet(host, &mut guest).await;
@@ -163,6 +183,19 @@ async fn work_together(host: Person, mut guest: Person) {
     let by_hand = json!({ "threadId": bob.thread, "to": to, "text": "It is me, Bob", "requestId": "by hand" });
     bob.core().ask::<AsItIs<SendHuman>>(by_hand).await;
     assert!(ada.hears("It is me, Bob").await.contains("HUMAN CONTACT"));
+
+    // Who works for her agent is in the project too. The test agent of before never waits.
+    if !ada.person.is_shipped {
+        let child = spawn(ada.core(), ada.thread, "I sand the door\n/allow rest").await;
+        ada.person.core.hear::<Requested>(|asked| asked.0.thread_id == child).await;
+        let found = list(&bob).await;
+        assert!(found["agents"].as_array().unwrap().iter().any(|one| one["threadId"] == json!(child)), "{found}");
+        let to = json!({ "coreId": host_id, "threadId": child });
+        let read = bob.core().ask::<AsItIs<Read>>(json!({ "threadId": bob.thread, "target": to })).await;
+        assert_ne!(read["entries"], json!([]));
+        let sent = send(&bob, &to, "Is it smooth?").await;
+        assert_eq!(bob.became(&sent).await["status"], "delivered");
+    }
 
     // What was open is closed, and nothing passes any more.
     let closed = json!({ "coreId": guest_id, "projectId": ada.project });

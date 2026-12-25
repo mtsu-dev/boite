@@ -6,6 +6,7 @@ use crate::{
     store::{Db, Tx},
 };
 use api::{ThreadId, Time, threads::Thread};
+use serde_json::Value;
 use std::{collections::HashSet, fmt::Display};
 
 /// The document that says which old journal is here whole, and [how much](READS) of it the core could read.
@@ -17,6 +18,9 @@ pub const READS: i64 = 1;
 pub const OUTLINE: Time = Time(0);
 /// The same of one from the trash whose turns are here: the rest comes [when somebody asks](super::trash).
 pub const ASLEEP: Time = Time(1);
+/// The same of one whose words are here, and that nobody had on the list when they came: what was kept beside it comes
+/// [with its row](super::trash::wake).
+pub const WORDS: Time = Time(2);
 
 /// The document that says up to when something came in.
 pub fn mark(what: impl Display) -> String {
@@ -42,6 +46,11 @@ pub fn is_here(db: &Db) -> Result<bool> {
     Ok(came(db, "settings")?.is_some())
 }
 
+/// Whether that Boite may still be at work beside this one: its machine is here, and never all of what it had.
+pub fn is_beside(db: &Db) -> Result<bool> {
+    Ok(is_here(db)? && db.document::<Value>(DONE)?.is_null())
+}
+
 /// When a conversation that is here last changed.
 pub fn moved(db: &Db, id: ThreadId) -> Result<Option<Time>> {
     Ok(db.find::<Thread>(id)?.map(|here| here.updated_at))
@@ -53,13 +62,15 @@ pub fn is_due(db: &Db, what: impl Display, here: Option<Time>, there: Time) -> R
     Ok(came == here && came < Some(there))
 }
 
-/// The conversations that are here without what was said in them: those where that is to come, and those asleep.
-pub fn without_words(db: &Db) -> Result<(HashSet<ThreadId>, HashSet<ThreadId>)> {
-    let sql = "WITH here AS (SELECT id, 0 AS is_deleted FROM threads UNION ALL SELECT id, 1 FROM trash)
-        SELECT here.id, is_deleted AND documents.data = ?2 FROM documents JOIN here ON here.id = substr(documents.id, 10)
-        WHERE documents.id >= 'imported:thr_' AND documents.id < 'imported:thr`' AND documents.data IN (?1, ?2)";
-    let found: Vec<(ThreadId, bool)> =
-        db.all(sql, [OUTLINE, ASLEEP].map(|time| time.0.to_string()), |row| Ok((row.get(0)?, row.get(1)?)))?;
-    let those = |asleep: bool| found.iter().filter(|(_, is_asleep)| *is_asleep == asleep).map(|(id, _)| *id).collect();
-    Ok((those(false), those(true)))
+/// The conversations that are not here whole: those where the rest is to come, those asleep, and those off the list
+/// whose words are here.
+pub fn in_parts(db: &Db) -> Result<[HashSet<ThreadId>; 3]> {
+    let sql = "WITH here AS (SELECT id, 0 AS is_away FROM threads UNION ALL SELECT id, 1 FROM trash
+          UNION ALL SELECT id, 1 FROM shelved)
+        SELECT here.id, is_away * documents.data FROM documents JOIN here ON here.id = substr(documents.id, 10)
+        WHERE documents.id >= 'imported:thr_' AND documents.id < 'imported:thr`' AND documents.data IN (?1, ?2, ?3)";
+    let marks = [OUTLINE, ASLEEP, WORDS];
+    let found: Vec<(ThreadId, Time)> =
+        db.all(sql, marks.map(|mark| mark.0.to_string()), |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(marks.map(|mark| found.iter().filter(|(_, it)| *it == mark).map(|(id, _)| *id).collect()))
 }

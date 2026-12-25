@@ -1,8 +1,12 @@
 //! What Claude Code says of itself beside the answer: something of the conversation was lost, or another model took over.
 //! The turn goes on.
 
-use crate::read::{list, words};
-use api::messages::Part;
+use super::failure::when;
+use crate::{
+    Event,
+    read::{list, words},
+};
+use api::{Time, logs::Level, messages::Part};
 use serde_json::{Value, json};
 
 /// How many letters of the details a conversation keeps.
@@ -20,6 +24,36 @@ pub(super) fn read(line: &Value) -> Option<Part> {
         _ => return None,
     };
     Some(Part::Notice { notice, detail: format!("{subtype}: {detail}").chars().take(MOST).collect() })
+}
+
+/// What the log keeps of it, for whoever looks for why an answer took long: nothing that was said. `is_first` when the
+/// process has not said yet that it is ready.
+pub(super) fn logged(line: &Value, is_first: bool) -> Option<Event> {
+    let word = |value: &Value| said(value).unwrap_or("unknown").to_string();
+    let (level, text) = match (words(&line["type"]), words(&line["subtype"])) {
+        ("system", "init") if is_first => {
+            let [version, model] = ["claude_code_version", "model"].map(|field| word(&line[field]));
+            (Level::Info, format!("version {version} is ready, with {model}"))
+        }
+        ("system", "api_retry") => {
+            let status = line["error_status"].as_u64().map_or("no answer".into(), |status| format!("HTTP {status}"));
+            let [attempt, most, wait] = ["attempt", "max_retries", "retry_delay_ms"].map(|field| &line[field]);
+            let why = word(&line["error"]);
+            (Level::Warn, format!("a request failed ({status}, {why}): attempt {attempt} of {most} in {wait} ms"))
+        }
+        ("rate_limit_event", _) => limited(&line["rate_limit_info"])?,
+        _ => return None,
+    };
+    Some(Event::Log(level, format!("claude: {text}")))
+}
+
+fn limited(limit: &Value) -> Option<(Level, String)> {
+    let status = said(&limit["status"]).filter(|status| *status != "allowed")?;
+    let level = if status == "rejected" { Level::Warn } else { Level::Info };
+    let used = limit["utilization"].as_f64().map(|used| format!(", {:.0}% used", used * 100.0));
+    let resets = when(&limit["resetsAt"]).map(|at| format!(", resets at {}", Time(at).iso()));
+    let window = said(&limit["rateLimitType"]).unwrap_or("unknown");
+    Some((level, format!("limit {status}, window {window}{}{}", used.unwrap_or_default(), resets.unwrap_or_default())))
 }
 
 /// The model that answers in the place of the one that refused, unless it only did so for an agent of its own.

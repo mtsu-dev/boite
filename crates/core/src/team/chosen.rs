@@ -119,7 +119,7 @@ pub fn route(config: &Config, parent: &Thread, wanted: &Wanted, known: &Models) 
 }
 
 /// The model of a provider that has this name now, and how hard an older name of it says to think.
-fn listed<'a>(known: &'a Models, provider: &str, model: &str) -> Option<(&'a ModelChoice, Option<&'a str>)> {
+pub fn listed<'a>(known: &'a Models, provider: &str, model: &str) -> Option<(&'a ModelChoice, Option<&'a str>)> {
     let its = || known.all().filter(|choice| choice.provider_id == provider);
     let by_alias = |choice: &'a ModelChoice| {
         choice.aliases.iter().find(|alias| alias.id == model).map(|alias| (choice, alias.effort.as_deref()))

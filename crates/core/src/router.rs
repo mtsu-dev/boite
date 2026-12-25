@@ -87,9 +87,10 @@ impl Caller {
         }
     }
 
-    /// Whether it is a device that may do less than the owner.
+    /// Whether it may do less than the owner: a device, or a plugin, which gets no more than a device does on top of its
+    /// permissions.
     pub fn is_guest(self) -> bool {
-        matches!(self, Self::Paired(_, Role::Device))
+        matches!(self, Self::Paired(_, Role::Device) | Self::Plugin(_))
     }
 }
 
@@ -218,6 +219,22 @@ impl Routes {
 }
 
 impl Call<'_> {
+    fn run(&self, route: &Route) {
+        let (method, started) = (&self.reply.asked.0, Instant::now());
+        let run = || catch_unwind(AssertUnwindSafe(|| (route.run)(self)));
+        self.end(tokio::task::block_in_place(run).unwrap_or_else(|_| Err(panicked(method))));
+        if started.elapsed() > Duration::from_millis(50) {
+            log!(Debug, "slow: {method} held its client for {:?}", started.elapsed());
+        }
+    }
+
+    /// What went well has its answer already, or has it later.
+    fn end(&self, done: Result<()>) {
+        if let Err(error) = done {
+            self.app.hub.lock().send(To::Client(self.client), self.reply.frame(&Err::<(), _>(error)));
+        }
+    }
+
     fn answer_later(&self, method: &'static str, answer: BoxFuture<'static, Frame>) {
         let (app, client, reply) = (self.app, self.client, self.reply.clone());
         tokio::spawn(async move {
@@ -303,16 +320,15 @@ fn named(params: Option<&RawValue>) -> Option<ThreadId> {
 impl App {
     /// Refuses what is not for its caller.
     fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
-        if caller.is_guest()
-            && let Some(what) = narrowed(method, params)
-        {
-            refuse!({ "method": method, "principal": "session" }, "{method}: paired devices {what}");
-        }
         if let Caller::Plugin(plugin) = caller {
             // Whose settings it asks for is looked at with the answer.
             if method != GetSettings::NAME {
                 plugins::check(plugin, method, params)?;
             }
+        } else if caller.is_guest()
+            && let Some(what) = narrowed(method, params)
+        {
+            refuse!({ "method": method, "principal": "session" }, "{method}: paired devices {what}");
         } else if !caller.may(route.callers) {
             if !caller.is_agent() {
                 refuse!({ "method": method, "principal": "session" }, "{method} is for the owner only");
@@ -345,22 +361,21 @@ impl App {
         let refuses = REFUSING.iter().any(|calls| request.method.starts_with(calls));
         let reply = Reply { id, in_pieces: request.progress, asked, refuses };
         let call = Call { app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
-        let started = Instant::now();
-        let done = match self.routes.0.get(&*request.method) {
-            Some(route) => self.check(caller, route, (&request.method, request.params)).and_then(|()| {
-                tokio::task::block_in_place(|| {
-                    self.coming.wait(call.params.map_or("", RawValue::get))?;
-                    catch_unwind(AssertUnwindSafe(|| (route.run)(&call)))
-                        .unwrap_or_else(|_| Err(panicked(&request.method)))
-                })
-            }),
-            None => Err(stub::unknown(&request.method)),
+        let Some(route) = self.routes.0.get(&*request.method) else {
+            return call.end(Err(stub::unknown(&request.method)));
         };
-        if let Err(error) = done {
-            self.hub.lock().send(To::Client(client), call.reply.frame(&Err::<(), _>(error)));
+        if let Err(error) = self.check(caller, route, (&request.method, request.params)) {
+            return call.end(Err(error));
         }
-        if started.elapsed() > Duration::from_millis(50) {
-            log!(Debug, "slow: {} held its client for {:?}", request.method, started.elapsed());
+        let to_come = self.coming.named(call.params.map_or("", RawValue::get));
+        if to_come.is_empty() {
+            return call.run(route);
         }
+        // What its client asks of others meanwhile is answered.
+        let (reply, params) = (call.reply.clone(), call.params.map(ToOwned::to_owned));
+        self.coming.once_here(to_come, move |here| {
+            let call = Call { app: self, caller, client, reply, params: params.as_deref() };
+            here.map_or_else(|error| call.end(Err(error)), |()| call.run(route));
+        });
     }
 }

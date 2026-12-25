@@ -380,7 +380,9 @@ after Stop. Its routines are the owner's schedule and still run at their time.
 While the provider its thread runs on is turned off (`WakeHeld` `off`), its
 event wakes and facts wait instead of being spent, and its status names the
 fix (`problem`); they start once the provider is back on or the mochi moves to
-another model. The facts that wait are bounded as always: 60 waking facts an
+another model. Without a grant for its account it waits the same way, and its
+due routines with it: each runs once when the mochi may use the account again.
+The facts that wait are bounded as always: 60 waking facts an
 hour and one wake's prompt of 16,000 characters, older ones dropped with a line.
 Past the budget, or when admission refuses a wake, its facts wait too
 ([events](#events)).
@@ -565,7 +567,7 @@ request watch at work (`pull-request`) or answered a letter from another agent
 (`coordination`). A failure is always told. So is a turn that answered the
 mochi's own letter (its prompt opens the mochi's section, `RESIDENT_LETTERS`):
 the mochi reads that answer only here
-([coordination](coordination.md#letters-from-the-mochi-of-a-project)), and it
+([coordination](coordination.md#letters-from-a-personal-mochi)), and it
 waits the first step only. A `background` turn is told: it is often where a
 task ended. A user's next message the app sends once the turn ended starts
 after it: the fact waits while its thread is at work, and the turn the thread
@@ -1244,7 +1246,7 @@ ignored. Access is checked against the live project list on every call to
   other, which codes, verifies and opens the pull request, and lands on its
   desk;
 - it steers a thread with a letter marked as its own (`origin: 'resident'`,
-  see [coordination](coordination.md#letters-from-the-mochi-of-a-project)),
+  see [coordination](coordination.md#letters-from-a-personal-mochi)),
   whatever that thread's communication settings, which wakes it even when its
   last turn failed;
 - it marks a thread done (`boite thread done`, the Done list, refused while a
@@ -2152,7 +2154,7 @@ thread:
 - `problem`: why it cannot run, naming the fix: its provider is gone (a mochi
   on a removed provider loads with it) or turned off (by its switch or the
   admin policy; clients hear of it with `providers.updated`), its account is
-  gone or its model left the catalog;
+  gone or no longer granted to it, or its model left the catalog;
 - `nextWake`: the next enabled routine occurrence;
 - `unread`: answers the user has not read on its thread, counted since it was
   last read. Only an answer or a failure counts: a compaction (the hourly one

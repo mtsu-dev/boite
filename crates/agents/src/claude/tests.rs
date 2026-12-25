@@ -35,9 +35,10 @@ impl Talk {
         (out.events, out.stdin.lines().map(|line| serde_json::from_str(line).unwrap()).collect())
     }
 
+    /// Without what only the log has.
     fn reads(&mut self, lines: impl IntoIterator<Item = Value>) -> Vec<Event> {
         let read = |line: Value| self.does(|codec, out| codec.line(&line.to_string(), out)).0;
-        lines.into_iter().flat_map(read).collect()
+        lines.into_iter().flat_map(read).filter(|event| !matches!(event, Event::Log(..))).collect()
     }
 
     fn command(&mut self, command: Command) -> Vec<Value> {

@@ -61,7 +61,8 @@ async function attempt(file: string, retry?: string[]) {
   const entry = desktop ? resolve(core, 'test/fixtures/window-capture-desktop.ts') : 'test';
   const child = Bun.spawn([process.execPath, entry, resolve(core, 'test', file), ...args, ...retry ?? []], {
     cwd: core, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', windowsHide: true,
-    env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+    // These files prove the core of this package, whichever one builds pack.
+    env: { BOITE_E2E_CORE: 'ts', ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
   });
   let stopping: Promise<void> | undefined;
   const terminate = () => stopping ??= (async () => {

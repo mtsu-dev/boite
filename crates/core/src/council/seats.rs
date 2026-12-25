@@ -87,7 +87,7 @@ fn missing(known: &Models, route: &str) -> String {
     }
     let own: Vec<_> = known.choices.iter().filter(|choice| choice.provider_id == provider).map(label).collect();
     if own.is_empty() {
-        return format!("{route}: {provider} is not installed");
+        return format!("{route}: {provider} is not installed; run boite delegate models");
     }
     format!("{provider} does not offer {route}; it has {}", own.join(", "))
 }
@@ -280,7 +280,7 @@ mod tests {
             // A gateway may list a model by the name of its maker.
             ("maker/one", "maker does not offer it; the nearest is gateway/maker/one"),
             ("muse/one", "muse: no logged-in account"),
-            ("grok/one", "grok/one: grok is not installed"),
+            ("grok/one", "grok/one: grok is not installed; run boite delegate models"),
             ("opus", "opus is not a provider/model of boite delegate models"),
         ] {
             assert_eq!(missing(&known, asked), expected);

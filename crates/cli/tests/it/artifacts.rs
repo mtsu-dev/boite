@@ -6,8 +6,9 @@ use crate::{
     workspace::{fetch, head},
 };
 use api::{
-    ThreadId, artifacts,
+    ThreadId, accounts, artifacts,
     attachments::{self, LARGEST},
+    branches,
     messages::{Artifact, File, Message, Part, PartParams},
     panel::{self, Requested, Revealed, Surface},
     turns::TurnStatus,
@@ -31,6 +32,27 @@ async fn published(core: &Core, thread: ThreadId) -> Vec<(Message, Part)> {
 
 fn params<T: serde::de::DeserializeOwned>(params: Value) -> T {
     serde_json::from_value(params).unwrap()
+}
+
+/// The other conversation may be erased one day.
+#[tokio::test]
+async fn a_copy_quotes_what_it_has_itself() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/tool passed").await;
+    core.turn(thread, "/run boite proof passed the-rest").await;
+    let last = core.messages(thread).await.pop().unwrap().head.id;
+    let fork = core.ask::<branches::Fork>(json!({ "threadId": thread, "messageId": last })).await.read().unwrap().id;
+    for thread in [thread, fork] {
+        let messages = core.messages(thread).await;
+        let parts = messages.iter().flat_map(|message| &message.parts).map(|part| json!(part));
+        let quoted: Vec<_> =
+            parts.filter_map(|mut part| Some(part.get_mut("proofSource")?["messageId"].take())).collect();
+        let is_there = |id: &Value| messages.iter().any(|message| json!(message.head.id) == *id);
+        assert!(quoted.len() == 1 && is_there(&quoted[0]), "{quoted:?}");
+    }
+    core.stop().await;
 }
 
 #[tokio::test]
@@ -236,6 +258,13 @@ async fn an_agent_draws_a_page_in_its_answer() {
     assert!(policy.starts_with("sandbox allow-scripts; default-src 'none'; "), "{policy}");
     assert_eq!(packed(&core.url, &shown.url), whole);
 
+    // Another agent is told which file to change.
+    let second = json!({ "providerId": "echo", "label": "Second", "useDefaultLocation": true });
+    let second = core.ask::<accounts::Add>(second).await.id;
+    core.change(thread, json!({ "accountId": second })).await;
+    let told = core.answer(thread, "make it blue").await;
+    assert!(told.contains("[Inline view shown to the user: How it works, from flow.html"), "{told}");
+
     let block = core.call::<artifacts::Block>(params(json!({ "html": "<p>Drawn here</p>" }))).await;
     let again = core.call::<artifacts::Block>(params(json!({ "html": "<p>Drawn here</p>" }))).await;
     assert_eq!(block.url, again.url);
@@ -398,16 +427,24 @@ async fn a_check_waits_for_what_its_script_waits_for() {
         return 'played';";
     fs::write(project.join("plays.js"), plays).unwrap();
     fs::write(project.join("throws.js"), "throw Error('nothing plays')").unwrap();
+    fs::write(project.join("narrow.js"), "if (innerWidth < 400) throw Error('only narrow')").unwrap();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
-    let lines = ["view check clip.html --script plays.js", "view check clip.html --script throws.js"];
+    let lines = ["plays", "throws", "narrow"].map(|script| format!("view check clip.html --script {script}.js"));
     core.turn(thread, &commands(lines)).await;
     let said: String = core.messages(thread).await.iter().skip(1).map(|message| words(&message.parts)).collect();
     core.stop().await;
     if said.contains("no available browser") {
         return eprintln!("skipped: no browser on this machine");
     }
-    for expected in [r#"result: 816px "played""#, r#"result: 330px "played""#, "check script: Error: nothing plays"] {
+    for expected in [
+        r#"result: 816px "played""#,
+        r#"result: 330px "played""#,
+        "error: check script at 816px: Error: nothing plays\n",
+        "error: check script at 330px: Error: nothing plays\n",
+        "error: check script at 330px: Error: only narrow\n",
+    ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
+    assert!(!said.contains("816px: Error: only narrow"), "{said}");
 }

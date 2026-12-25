@@ -82,7 +82,7 @@ fn is_whole(tail: &[Value]) -> bool {
 }
 
 fn records(text: &str) -> Vec<Value> {
-    let records = text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let records = text.lines().filter_map(|line| api::json::read::<Value>(line).ok());
     records.filter(|record| KINDS.contains(&words(&record["type"])) && record["uuid"].is_string()).collect()
 }
 

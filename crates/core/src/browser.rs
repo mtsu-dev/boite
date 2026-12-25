@@ -47,6 +47,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
     task::{Context, Poll, Waker},
 };
 use tabs::Conversation;
@@ -82,6 +83,8 @@ pub struct Browsers {
     host: host::Host,
     of: Mutex<HashMap<ThreadId, Conversation>>,
     downloads: downloads::Downloads,
+    /// Whether what an earlier core left was looked for.
+    is_pruned: AtomicBool,
     tickets: Mutex<Vec<streams::Ticket>>,
     viewers: Mutex<viewers::Viewers>,
     presses: Mutex<presses::Presses>,
@@ -119,8 +122,11 @@ async fn run(Ctx { app, caller, client }: Ctx, asked: CommandParams) -> Result<R
     if !tab_id.as_deref().is_none_or(limits::is_tab) {
         refuse!("browser tabId must come from browser status or open");
     }
-    if matches!(action, Action::ProfileSwitch { .. }) && caller != Caller::Owner {
-        return Err(Error::Unauthorized("changing an open browser tab\u{2019}s profile is for the owner only".into()));
+    if matches!(action, Action::ProfileSwitch { .. }) && !caller.may(api::OWNER) {
+        refuse!(
+            { "method": "browser.command", "principal": caller.principal() },
+            "changing an open browser tab\u{2019}s profile is for the owner only"
+        );
     }
     // Only a person has the word of a person.
     if let (Action::Close { manual } | Action::Open { manual, .. }, Caller::Agent(_)) = (&mut action, caller) {
@@ -211,12 +217,15 @@ pub async fn gives_memory(app: &'static App) -> bool {
 
 /// The person has other profiles than before.
 pub fn settled(tx: &mut Tx) {
-    tx.then(|app| {
-        tokio::spawn(async move {
-            if let Err(error) = profiles::prune(app).await {
-                log!("browser profile cleanup failed: {error:?}");
-            }
-        });
+    tx.then(prune);
+}
+
+fn prune(app: &'static App) {
+    app.browsers.is_pruned.store(true, Relaxed);
+    tokio::spawn(async move {
+        if let Err(error) = profiles::prune(app).await {
+            log!("browser profile cleanup failed: {error:?}");
+        }
     });
 }
 

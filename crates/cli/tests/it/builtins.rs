@@ -12,6 +12,7 @@ use api::{
     mochi_settings::Request,
     mochis::{Ensure, GetBrain, GetConfig, Profile, Reset, Save, SaveBrain, Standing},
     residents::View,
+    team,
     threads::{Archive, Get as GetThread, Remove},
 };
 use serde_json::{Value, json};
@@ -45,6 +46,13 @@ async fn the_mochi_that_comes_with_boite_says_what_boite_has_it_say() {
     let (id, thread) = (first.id, settled(&mut core, first.id).await);
     let viewed = core.ask::<View>(json!({ "threadId": thread })).await;
     assert!(viewed.agent_id.is_none() && viewed.started == Some(vec![]), "it leads what it began, and no project");
+
+    let on = json!({ "enabled": true, "paused": false, "profiles": [] });
+    core.ask::<team::Configure>(json!({ "threadId": thread, "config": on })).await;
+    let project = core.thread(&folder).await.project_id;
+    let sent = json!({ "threadId": thread, "task": "Look around.", "requestId": "1", "project": project });
+    let why = core.refused::<team::Spawn>(sent).await.message;
+    assert!(why.ends_with("is unavailable to this mochi"), "{why}");
 
     for (key, value, why) in [
         ("domain", "Mine", "domain: a built-in mochi's domain is Boite's"),

@@ -36,7 +36,6 @@ ended for their memory. All else in it is a trail of what the other tables say.
 | Column | Why it may stay |
 | --- | --- |
 | `turns.agent_totals` | the running sum of a session, from which the usage of the next turn was taken off. The first turn here opens the session again and starts from its own first report |
-| `turns.waiting_since` | since when a running turn waits for a person: that turn is cut, and the next one waits anew |
 | `threads.branch_naming_pending` | the branch keeps the name that it has |
 | `turn_requests.message_id`, `.fingerprint` | the message is found by its turn, and the words are compared themselves |
 | `coordination_letters.request_id`, `.fingerprint`, `delegation_messages.sender_id`, `.fingerprint`, `delegated_agents.fingerprint`, `debates.request_id`, `.fingerprint`, `.version` | they tell a repeated request from a new one, or say again what `data` says |
@@ -50,7 +49,7 @@ Those of a conversation, whose key ends with its id:
 | Key | Why it may stay |
 | --- | --- |
 | `spawns:`, `bot-spawns:`, `group-spawns:` | which request started which conversation, for repeats. The one thing that nothing else says, that a conversation works for a contact, is read |
-| `brain-sent:`, `coordination-sent:` | what its session was already told. It is told once more, in a session that goes on |
+| `coordination-sent:` | read, but for `hash`: the words were others there, and a session that was told a part of them is taken to know ours |
 | `activity-choice:`, `activity-composer-follow-up:` | the model that a goal was typed with, and which prompt it came from. A goal goes on with the model of its conversation |
 | `background-loss-hold:` | a stop held the notice of lost work back. That turn was stopped, so nothing here goes on by itself either |
 | `background-loss:` with a `retryFingerprint` | the person had cut that prompt out again |
@@ -100,7 +99,7 @@ Those of the machine:
 
 | Key | Why it may stay |
 | --- | --- |
-| `model-catalog:`, `mcp-tools:`, `mcp-manifest:`, `subscription-proxy-opencode-models` | lists that are asked for again |
+| `mcp-tools:`, `mcp-manifest:`, `subscription-proxy-opencode-models` | lists that are asked for again |
 | `account-login-revision:`, `subscription-proxy-key-revision` | names for "the login changed", which mean nothing to another core |
 | `agent-updates-waiting` | an update of an agent that waited for a turn: it is offered again |
 | `native-late-usage` | what a program used after its turn, counted until it ended with that Boite |

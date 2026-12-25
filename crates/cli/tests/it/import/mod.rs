@@ -22,6 +22,10 @@ mod since_mochis;
 mod since_people;
 mod since_profile;
 mod since_things;
+#[cfg(target_os = "linux")]
+mod sources;
+#[cfg(unix)]
+mod told;
 mod trash;
 mod work;
 
@@ -211,6 +215,8 @@ async fn all_that_was_said_before_is_here() {
     before.keep("incidents:prj_00000000000000000001", &json!({ "next": 8, "incidents": [incident] }));
 
     before.say(old, 1, "user", &text("a common word"));
+    // JavaScript cuts a text in the middle of a character, and keeps it.
+    before.db.execute(r"UPDATE messages SET parts = replace(parts, 'word', 'word \ud83d')", []).unwrap();
     let image = json!({ "type": "image", "mimeType": "image/png", "data": PIXEL, "alt": null });
     before.say(recent, 2, "user", &json!([{ "type": "text", "text": "a common word" }, image]));
     let output = "a long output ".repeat(1000);
@@ -245,6 +251,7 @@ async fn all_that_was_said_before_is_here() {
     assert_eq!((thread.account_id, thread.project_id, thread.pinned), (echo[0].id, Some(project.id), true));
     assert_eq!(json!([thread.status, thread.last_user_message_at]), json!(["idle", 2]));
     assert_eq!(json!(threads[1].worktree_removed), removed);
+    assert_eq!(core.last_words(old).await, "a common word \u{FFFD}");
 
     let said = core.messages(recent).await;
     assert_eq!(head(&said[0])["state"], "complete", "nothing is under way any more");

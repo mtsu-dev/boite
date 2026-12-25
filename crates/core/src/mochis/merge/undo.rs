@@ -166,7 +166,8 @@ fn facts_back(tx: &mut Tx, id: MochiId, record: &Record, owners: &HashMap<String
     for (key, thread) in tx.all(sql, [id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<ThreadId>>(1)?)))? {
         let mut hearers = vec![];
         for old in record.from.iter().filter(|_| thread.is_some()) {
-            if desk::places(tx, old.id)?.iter().any(|place| Some(place.thread) == thread) {
+            let is_here = desk::places(tx, old.id)?.iter().any(|place| Some(place.thread) == thread);
+            if is_here || thread.map_or(Ok(false), |thread| afar::hears(tx, old.id, thread))? {
                 hearers.push(old.id);
             }
         }

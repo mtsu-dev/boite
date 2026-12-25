@@ -22,7 +22,7 @@ use std::{
 };
 
 /// How much of the log of our journal is filled before it goes into the file.
-const LOG: usize = 64 << 20;
+const LOG: usize = 4 << 20;
 /// A message comes in before all that is said here, in the place it had there.
 const BEFORE: i64 = -1 << 40;
 /// Where the places of what comes in start: before those of all that is said here, for a search looks at the last
@@ -124,13 +124,13 @@ impl Old {
     }
 
     fn message(&self, row: &Row) -> Result<Said> {
-        let head = serde_json::from_str::<Head>(row.get_ref(2)?.as_str()?)?;
-        let mut parts = serde_json::from_str::<Vec<Box<RawValue>>>(row.get_ref(1)?.as_str()?)?;
+        let head = api::json::read::<Head>(row.get_ref(2)?.as_str()?)?;
+        let mut parts = api::json::read::<Vec<Box<RawValue>>>(row.get_ref(1)?.as_str()?)?;
         if row.get(3)? {
             let mut newer = self.db.prepare_cached(rows::STREAMING)?;
             let newer = newer.query_map([head.id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
             for (index, part) in newer.collect::<Result<Vec<_>, _>>()? {
-                let part = RawValue::from_string(part)?;
+                let part = api::json::read::<Box<RawValue>>(part)?;
                 if let Some(old) = parts.get_mut(index as usize) {
                     *old = part;
                 } else {
@@ -257,6 +257,7 @@ impl Old {
         self.logged.set(self.logged.get() + bytes);
         if self.logged.get() > LOG {
             self.app.store.flush()?;
+            self.file.iter().for_each(host::read_once);
             self.logged.set(0);
         }
         Ok(())

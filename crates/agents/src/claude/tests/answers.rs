@@ -55,6 +55,15 @@ fn an_answer_that_was_cut_is_taken_back() {
 }
 
 #[test]
+fn half_a_character_takes_no_words_away() {
+    let mut talk = begun();
+    talk.reads([begins("m1", MODEL)]);
+    let line = says("cut HALF").to_string().replace("HALF", r"\ud83d");
+    let (events, _) = talk.does(|codec, out| codec.line(&line, out));
+    assert_eq!(events, [text("cut \u{FFFD}")]);
+}
+
+#[test]
 fn another_model_takes_over_what_one_refused() {
     let falls = |scope: &str| {
         json!({ "type": "system", "subtype": "model_refusal_fallback", "scope": scope, "original_model": MODEL,

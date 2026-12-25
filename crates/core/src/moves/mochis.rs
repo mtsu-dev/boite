@@ -20,7 +20,7 @@ use crate::{
     mochis::{self, Mochi, away},
     router::{Ctx, Routes},
     store::{Db, Tx},
-    threads, token, turns,
+    team, threads, token, turns,
 };
 use api::{
     Cancelled, MochiId, ThreadId,
@@ -95,6 +95,9 @@ pub fn at_work(db: &Db, thread: ThreadId) -> Result<Option<Thread>> {
     for id in threads::family(db, thread)? {
         if !turns::is_free(db, id)? {
             return db.find(id);
+        }
+        if let Some(elsewhere) = team::far::at_work(db, id)? {
+            return Ok(Some(elsewhere));
         }
     }
     Ok(None)
@@ -194,23 +197,32 @@ fn outcome(now: Move) -> Result<MochiMoved> {
 }
 
 async fn preview(Ctx { app, .. }: Ctx, asked: PreviewParams) -> Result<Preview> {
-    let (mochi, titles, os, left, blocked) = app.read(|view| {
+    let (mochi, titles, os, left, locked) = app.read(|view| {
         let mochi = view.get::<Mochi>(asked.agent_id)?;
         let member = asked.machine.as_deref().map(|typed| named(view, app, typed)).transpose()?;
         let mut left = away::left(view, app, &mochi)?;
         left.messages = history(view, mochi.thread())?.omitted;
-        let blocked = view.find::<Thread>(mochi.thread())?.as_ref().and_then(locked);
-        let blocked = blocked.or(away::facts(view, asked.agent_id).err().map(|error| error.problem().message));
-        Ok((mochi, away::titles(view, asked.agent_id)?, member.and_then(|it| it.card.os), left, blocked))
+        let locked = view.find::<Thread>(mochi.thread())?.as_ref().and_then(locked);
+        Ok((mochi, away::titles(view, asked.agent_id)?, member.and_then(|it| it.card.os), left, locked))
     })?;
     // Nothing of one put away is weighed: it does not go.
     let packed = match refuse_archived(&mochi) {
         Ok(()) => pack(&mochi, os.as_deref()).await,
         Err(archived) => Err(archived),
     };
-    let (brain, plain, problem) = match packed {
-        Ok((packed, open)) => (packed.manifest.contents(open), packed.manifest.is_plain(), blocked),
-        Err(error) => (Default::default(), true, Some(error.problem().message)),
+    let why = |error: Error| Some(error.problem().message);
+    let (packed, open) = match packed {
+        Ok(packed) => packed,
+        Err(error) => {
+            let problem = why(error);
+            return Ok(Preview { thread_titles: titles, brain: Default::default(), plain: true, left, problem });
+        }
+    };
+    let (brain, plain) = (packed.manifest.contents(open), packed.manifest.is_plain());
+    // What else would keep it here, or its picture.
+    let (left, problem) = match parcel(app, "preview", &mochi, &packed) {
+        Ok(parcel) => (parcel.left.unwrap_or(left), locked),
+        Err(error) => (left, locked.or(why(error))),
     };
     Ok(Preview { thread_titles: titles, brain, plain, left, problem })
 }
@@ -228,21 +240,25 @@ async fn pack(mochi: &Mochi, os: Option<&str>) -> Result<(Packed, usize)> {
 }
 
 /// Everything that crosses for a mochi as it is now.
-async fn parcel(app: &'static App, now: &Move, id: MochiId, member: &Member) -> Result<(Parcel, Packed)> {
+async fn whole(app: &'static App, now: &Move, id: MochiId, member: &Member) -> Result<(Parcel, Packed)> {
     let mochi = app.read(|view| view.get::<Mochi>(id))?;
     let (packed, _) = pack(&mochi, member.card.os.as_deref()).await?;
-    let files = &packed.manifest;
+    Ok((parcel(app, &now.request, &mochi, &packed)?, packed))
+}
+
+fn parcel(app: &'static App, request: &str, mochi: &Mochi, packed: &Packed) -> Result<Parcel> {
+    let (id, files) = (mochi.profile.id, &packed.manifest);
     let tree = Tree { manifest: packed.print.clone(), files: files.files.len(), bytes: files.bytes() };
     let mut parcel = app.read(|view| {
-        let history = history(view, now.thread)?;
-        let mut left = away::left(view, app, &mochi)?;
+        let history = history(view, mochi.thread())?;
+        let mut left = away::left(view, app, mochi)?;
         left.messages = history.omitted;
         Ok(Parcel {
             v: 2,
-            request_id: now.request.clone(),
+            request_id: request.into(),
             from: From { core_id: app.keys.id.clone(), name: group::own_name() },
-            profile: away::profile(app, &mochi),
-            settings: away::settings(&mochi),
+            profile: away::profile(app, mochi),
+            settings: away::settings(mochi),
             brain: Default::default(),
             tree: Some(tree),
             routines: away::routines(view, id)?,
@@ -258,12 +274,12 @@ async fn parcel(app: &'static App, now: &Move, id: MochiId, member: &Member) -> 
     if weight > parcel::WHOLE {
         refuse!("{} comes to {weight} bytes, more than a move carries; shorten its instructions first", mochi.name());
     }
-    Ok((parcel, packed))
+    Ok(parcel)
 }
 
 /// Sends the files of a mochi, which make nothing there yet.
 pub async fn hand_over(app: &'static App, now: &Move, id: MochiId, member: &Member) -> Result<()> {
-    let (parcel, packed) = parcel(app, now, id, member).await?;
+    let (parcel, packed) = whole(app, now, id, member).await?;
     if takes_text(app, member, &parcel, &packed).await? {
         return Ok(());
     }
@@ -347,7 +363,7 @@ fn pieces(packed: &Packed, missing: &HashSet<String>, there: &Held) -> Vec<Piece
 pub async fn publish(app: &'static App, now: &Move, id: MochiId, member: &Member) -> Result<Event> {
     let mut is_old = None;
     for _ in 0..ROUNDS {
-        let (mut parcel, packed) = parcel(app, now, id, member).await?;
+        let (mut parcel, packed) = whole(app, now, id, member).await?;
         if is_old.is_none() {
             is_old = Some(takes_text(app, member, &parcel, &packed).await?);
         }

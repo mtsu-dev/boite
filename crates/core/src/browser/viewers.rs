@@ -300,8 +300,10 @@ async fn selection(
     timeout(FIRST, held.tab.selection()).await.map_err(anyhow::Error::from)?.map_err(failed)
 }
 
+/// The desktop app says it again every few seconds while it shows one of its views, which sleeps as any tab once nobody
+/// says so.
 async fn stay(Ctx { app, client, .. }: Ctx, WatchParams { thread_id, tab_id }: WatchParams) -> Result<Done> {
     admit(app, client, thread_id)?;
-    app.browsers.held(thread_id, Some(&tab_id))?;
+    app.browsers.held(thread_id, Some(&tab_id))?.tab.wake().await.map_err(failed)?;
     Ok(DONE)
 }

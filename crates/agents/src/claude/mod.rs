@@ -224,7 +224,7 @@ impl Claude {
 impl Codec for Claude {
     fn line(&mut self, line: &str, out: &mut Out) {
         // Anything else is the noise of a hook or a wrapper.
-        if let Ok(line) = serde_json::from_str(line) {
+        if let Ok(line) = api::json::read(line) {
             self.read(&line, out);
         }
     }

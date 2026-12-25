@@ -9,7 +9,7 @@ use crate::{
     token::hash,
 };
 use api::{RoutineId, routines::Routine, threads::Thread};
-use host::Spec;
+use host::{Left, Spec};
 use serde_json::json;
 use std::time::Duration;
 use tokio::time::timeout;
@@ -53,7 +53,8 @@ pub async fn look(app: &'static App, id: RoutineId) {
 }
 
 async fn run(app: &App, command: &str, thread: Thread) -> Result<Found> {
-    let spec = Spec { cwd: thread.cwd, agent: Some(thread.id.to_string()), ..terminals::command(command) };
+    let (agent, left) = (Some(thread.id.to_string()), Left::GoesOn);
+    let spec = Spec { cwd: thread.cwd, agent, left, ..terminals::command(command) };
     let mut errand = Errand::start(app, spec)?;
     let mut said = [String::new(), String::new()];
     let whole = async {

@@ -174,9 +174,9 @@ pub fn rested(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 pub fn stop(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     let children = "SELECT id FROM threads WHERE parent = ?1 AND watching > 0";
     for child in tx.all(children, [thread], |row| row.get::<_, ThreadId>(0))? {
-        watch::leave(tx, child, |_| true)?;
+        watch::end(tx, child, |_| true)?;
     }
-    watch::leave(tx, thread, |_| true)
+    watch::end(tx, thread, |_| true)
 }
 
 /// A person brought a conversation back: they are not asked whether it is done with what it has.

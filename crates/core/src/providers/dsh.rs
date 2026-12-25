@@ -5,7 +5,7 @@ use super::Provider;
 use crate::{
     App,
     error::{Result, refuse},
-    gateway::dsh::{door, gateway},
+    gateway::dsh::{door, forget, gateway, sources::is_deepseek},
     projects,
     settings::{compaction, limit, settings},
     store::Db,
@@ -13,7 +13,7 @@ use crate::{
 };
 use agents::{
     Bridge, Compaction, Env, Protocol, Session,
-    dsh::{EFFORTS, ROUTE, address},
+    dsh::{EFFORTS, address},
 };
 use api::{ThreadId, threads::Thread};
 use host::{Fence, Fenced, Spec, fence};
@@ -31,8 +31,8 @@ const HOOKS: [(&str, &str); 2] = [("claude", "claude-code"), ("codex", "codex")]
 /// What a conversation of dsh starts with, besides what each agent does.
 pub fn complete(app: &App, db: &Db, provider: &Provider, thread: &Thread, session: &mut Session) -> Result<()> {
     gateway(db, provider)?;
-    if session.asked_model().is_some_and(|model| model != ROUTE) {
-        refuse!("dsh only runs DeepSeek Flash on OpenCode Go");
+    if session.asked_model().is_some_and(|model| !is_deepseek(model)) {
+        refuse!("dsh only runs DeepSeek models");
     }
     if session.effort.as_ref().is_some_and(|effort| !EFFORTS.contains(&&**effort)) {
         refuse!("Unsupported dsh effort");
@@ -122,8 +122,9 @@ pub fn enclose(app: &App, db: &Db, thread: &Thread, session: &Session, spec: Spe
 }
 
 /// Its process is over: so is what it had for that time.
-pub fn clear(run: &Run) {
+pub fn clear(app: &App, run: &Run) {
     if run.protocol == Protocol::Dsh {
+        forget(app, run.thread);
         let _ = fs::remove_dir_all(&run.session.additions);
     }
 }

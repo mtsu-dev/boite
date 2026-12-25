@@ -8,7 +8,9 @@ use super::{
 };
 use crate::core::{Core, Folder, soon};
 use api::{
-    Empty, mochis,
+    Empty,
+    logs::{Summarize, SummaryParams},
+    mochis,
     threads::{AboutParams, Stats, ThreadParams},
     trash, usage,
 };
@@ -68,6 +70,21 @@ async fn no_conversation_stays_there_without_a_word() {
         assert!(log.contains(why), "{why}: {log}");
     }
     assert!((600..700).contains(&used), "what was private is not told, nor what cannot be read: {used}");
+}
+
+/// Settings shows what is a warning under what went wrong on this machine.
+#[tokio::test]
+async fn a_takeover_that_lost_nothing_is_no_problem() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let thread = before.thread(1, 900);
+    before.turn(thread, 1, "done", "hello");
+    before.left();
+    let core = Core::start(&folder).await;
+    soon("the import is over", async || logged(&folder).contains(" 0 things could not be read")).await;
+    let problems = core.call::<Summarize>(SummaryParams::default()).await.problems;
+    assert!(problems.iter().all(|problem| problem.source != "import"), "{problems:?}");
+    core.stop().await;
 }
 
 /// Before it became a message of the system, a compaction that a person asked for was one of theirs.

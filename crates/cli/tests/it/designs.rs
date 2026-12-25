@@ -262,3 +262,18 @@ async fn a_phone_reads_a_design_and_adds_to_what_is_said_of_it() {
     assert_eq!((unknown.code, &*unknown.message), (code::NOT_FOUND, "pin not found: nope"));
     core.stop().await;
 }
+
+#[tokio::test]
+async fn a_title_that_is_too_long_is_refused_and_not_cut() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let title = "é".repeat(160);
+    for wrong in [format!("{title}é"), " ".into()] {
+        let refused = core.refused::<Create>(json!({ "threadId": thread, "title": wrong })).await;
+        assert_eq!(refused.message, "design.create title must be 1 to 160 characters");
+    }
+    let made = core.call::<Create>(params(thread, json!({ "title": format!(" {title} ") }))).await;
+    assert_eq!(made.title, title);
+    core.stop().await;
+}

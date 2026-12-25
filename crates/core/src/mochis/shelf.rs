@@ -139,7 +139,20 @@ fn added<'a>(name: &str, before: &'a str, lines: &[&'a str]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::added;
+    use super::*;
+    use std::{env, fs, process};
+
+    #[test]
+    fn a_notebook_that_was_only_listed_keeps_what_it_holds() {
+        let brain = env::temp_dir().join(format!("boite-shelf-{}", process::id()));
+        fs::create_dir_all(brain.join(FOLDER)).unwrap();
+        fs::write(brain.join(file("lab")), "# lab\n\nGrey.\n").unwrap();
+        let blocks = [("lab".into(), "Blue.".into())];
+        let whole = Files::from([(file("lab"), hash("# lab\n\nGrey.\n"))]);
+        let after = |shown: &Files| plan(&brain, &blocks, shown).unwrap().remove(0).after;
+        assert_eq!([after(&Files::new()), after(&whole)], ["# lab\n\nGrey.\nBlue.\n", "Blue.\n"]);
+        fs::remove_dir_all(brain).unwrap();
+    }
 
     #[test]
     fn lines_are_added_to_a_notebook_once() {

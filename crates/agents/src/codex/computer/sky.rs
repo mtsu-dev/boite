@@ -126,7 +126,7 @@ impl Sky {
         if self.over.is_some() || line.trim().is_empty() {
             return vec![];
         }
-        let Ok(told) = serde_json::from_str::<Value>(line) else {
+        let Ok(told) = api::json::read::<Value>(line) else {
             return self.end("the Computer Use host wrote a line that is not JSON".into());
         };
         match words(&told["type"]) {

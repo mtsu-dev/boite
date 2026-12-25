@@ -4,14 +4,18 @@ use super::{Machine, look, of, used, write};
 use crate::{
     accounts::add,
     core::{script, soon},
+    devices::{Browser, Phone, delivery},
 };
 use api::{
     accounts::{self, Period, QuotaStatus},
-    gateway, installs,
+    devices::{Pair, PairParams},
+    gateway, installs, push,
 };
+use client::Client;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
+use tokio::net::TcpListener;
 
 fn read(file: &Path) -> Value {
     serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
@@ -238,4 +242,30 @@ async fn an_alert_reads_the_account_it_is_about_alone() {
     assert_eq!(core.hear::<accounts::QuotaAlert>(|_| true).await.provider_id, "codex");
     core.stop().await;
     assert_eq!(machine.asked("/api/oauth/usage"), 0, "nobody wants to hear of that one");
+}
+
+/// The number on the icon of a phone is that of the last notification.
+#[tokio::test]
+async fn an_alert_says_how_many_conversations_wait() {
+    let mut machine = Machine::new().await;
+    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    machine.web.url = format!("http://{}", service.local_addr().unwrap());
+    // Nobody answers for it there.
+    fs::remove_file(machine.folder.path().join("home/.claude/.credentials.json")).unwrap();
+    let core = machine.core().await;
+    look(&core).await;
+    let account_id = core.account("codex").await.unwrap().id.to_string();
+    let params = accounts::SetAlertParams { account_id, period: Period::Weekly, thresholds: vec![20] };
+    core.call::<accounts::SetAlert>(params).await;
+    let link = core.call::<Pair>(PairParams::default()).await;
+    let (phone, _, _events) = Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap();
+    let browser = Browser::new();
+    phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
+
+    let window = json!({ "usedPercent": 85, "windowDurationMins": 10080, "resetsAt": 4_070_908_800_i64 });
+    write(&machine.folder.path().join("home/.codex/limits.json"), &json!({ "rateLimits": { "secondary": window } }));
+    machine.is_time(&core).await;
+    let told = browser.open(&delivery(&service, 201).await.1);
+    assert_eq!((told.kind, told.badge), (Some(push::Kind::Limits), Some(0)), "{}", told.body);
+    core.stop().await;
 }

@@ -114,7 +114,8 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     }
     let turn = alone::add(tx, id, Operation::Keepalive, PROMPT.into(), LABEL)?;
     tx.edit(turn.id, |turn: &mut Turn| turn.execution.automatic = Some(true))?;
-    tx.edit(id, |thread: &mut Thread| thread.status = ThreadStatus::Queued)?;
+    let now = tx.now;
+    tx.edit(id, |thread: &mut Thread| (thread.status, thread.updated_at) = (ThreadStatus::Queued, now))?;
     let pings = wait.pings + 1;
     let message = format!("Prompt cache keepalive ping {pings} sent");
     tx.then(move |_| {

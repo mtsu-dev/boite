@@ -1,5 +1,10 @@
 # Keeper
 
+The keeper belongs to the TypeScript core. The Rust core has the host in its place,
+which holds every agent, terminal and command, on Windows too, and whose turns a
+restart does not end ([closing and restart](architecture.md#closing-and-restart)).
+The name is left in `BOITE_KEEPER=0`: with it nothing outlives the core.
+
 A thread's terminal can outlive the core that opened it. On Linux and macOS
 the core asks a small process, the keeper, to start each thread shell. The
 keeper holds the PTY, so a restart, an update or a crash of the core leaves

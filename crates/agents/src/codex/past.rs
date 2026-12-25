@@ -142,7 +142,7 @@ fn call(kind: &str, body: &Value, past: &mut Past, at: &str) {
 
 /// JSON in a string, or the string when it holds none.
 fn parsed(arguments: &Value) -> Value {
-    arguments.as_str().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_else(|| arguments.clone())
+    arguments.as_str().and_then(|text| api::json::read(text).ok()).unwrap_or_else(|| arguments.clone())
 }
 
 fn given(output: &Value) -> String {

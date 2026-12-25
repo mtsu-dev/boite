@@ -287,7 +287,7 @@ pub fn catch_up(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 }
 
 /// Sets a goal or a loop, which makes its own turns. Gives the conversation that has it.
-fn begin(
+pub fn begin(
     tx: &mut Tx,
     thread_id: ThreadId,
     typed: Typed,

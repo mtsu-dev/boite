@@ -269,6 +269,47 @@ async fn a_mochi_makes_its_own_triggers_and_no_webhook() {
     core.stop().await;
 }
 
+/// A mochi writes this JSON by hand, and reads what to put right.
+#[tokio::test]
+async fn a_mistake_in_what_a_mochi_types_is_named_by_its_field() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (_, thread) = born(&mut core, &folder, "Pixel").await;
+    let mistakes = [
+        ("schedule {}", "schedule must be an object"),
+        ("schedule []", "mochi schedule needs a JSON object"),
+        (r#"schedule {"schedule":{"kind":"interval","everyMinutes":60}}"#, "name: expected 1 to 80 characters"),
+        (r#"schedule {"name":"T","prompt":"p","schedule":"0 12 * * *"}"#, "schedule must be an object"),
+        (
+            r#"schedule {"name":"T","schedule":{"kind":"interval","everyMinutes":60}}"#,
+            "prompt: expected 1 to 4000 characters",
+        ),
+        (
+            r#"schedule {"name":"T","prompt":"p","schedule":{"kind":"once","at":"2027-05-01T09:00:00Z"}}"#,
+            "schedule.at must be a whole number",
+        ),
+        (
+            r#"trigger {"name":"T","prompt":"p","source":{"kind":"incidents","projectId":"Tides"}}"#,
+            "source.projectId: expected an id such as prj_",
+        ),
+        (
+            r#"trigger {"name":"T","prompt":"p","source":{"kind":"webhook"},"cooldownSeconds":-1}"#,
+            "cooldownSeconds must be a whole number",
+        ),
+        (r#"mail plan {"name":"T","prompt":"p","filter":"bogus"}"#, "filter must be all or no-bulk"),
+        (r#"mail plan {"prompt":"p","filter":"all"}"#, "name: expected a value"),
+        (
+            r#"mail plan {"name":"T","prompt":"p","filter":"all","triage":{"providerId":"echo","accountId":"nope","model":"echo"}}"#,
+            "boite mochi mail models lists them",
+        ),
+    ];
+    let said = core.answer(thread, &commands(mistakes.map(|(typed, _)| format!("mochi {typed}")))).await;
+    for (typed, named) in mistakes {
+        assert!(said.contains(named), "{typed} did not say {named}: {said}");
+    }
+    core.stop().await;
+}
+
 /// What happens to a trigger while its person writes takes nothing from what they write. Another edit does.
 #[tokio::test]
 async fn an_edit_and_a_pause_let_go_of_what_waits() {

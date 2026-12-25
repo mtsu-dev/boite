@@ -15,6 +15,7 @@ use crate::{
 use anyhow::{Context, Result, anyhow};
 use api::{
     Problem, ThreadId, code,
+    letters::{Letter, NEVER},
     residents::View,
     team::{Child, Get, Send, SendParams},
     threads::ThreadParams,
@@ -82,14 +83,15 @@ fn is_no_relative(problem: &Problem, target: ThreadId) -> bool {
 }
 
 async fn answer(boite: &Boite, id: &str, text: String) -> Result<Said> {
-    let talk = talk::own(boite).await?;
-    if talk.messages.iter().any(|seen| seen.letter.id == id && seen.letter.to == talk.own) {
-        return talk::answer(boite, id, text).await;
-    }
     let thread_id = boite.thread()?;
+    // Those of its team are among the others too: only what the team wrote has no end there.
     let mail = boite.call::<Get>(ThreadParams { thread_id }).await?.messages;
-    let Some(letter) = mail.iter().find(|letter| letter.id == id && letter.to.thread_id.thread() == Some(thread_id))
-    else {
+    let is_it = |letter: &&Letter| letter.id == id && letter.to.thread_id.thread() == Some(thread_id);
+    let Some(letter) = mail.iter().filter(is_it).find(|letter| letter.expires_at == NEVER) else {
+        let talk = talk::own(boite).await?;
+        if talk.messages.iter().any(|seen| seen.letter.id == id && seen.letter.to == talk.own) {
+            return talk::answer(boite, id, text).await;
+        }
         usage!("send {id}: no message with this id came to this thread; boite threads inbox lists them");
     };
     let to_thread_id = letter.from.thread_id.thread().context("nobody of this machine wrote it")?;

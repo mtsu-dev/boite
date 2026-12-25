@@ -16,6 +16,8 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
     pub(super) fn list(&mut self, first: Option<u64>, width: f32, lists: usize) -> Sheet {
         let mut sheet = Sheet::default();
         let mut number = first;
+        // The box of the item that this list is in.
+        let ticked = self.ticked.take();
         while self.events.next_if(|event| matches!(event, Event::Start(Tag::Item))).is_some() {
             let item = self.blocks(width - INDENT, lists + 1);
             let top = if sheet.size.y == 0.0 { 0.0 } else { sheet.size.y + ITEM_GAP };
@@ -35,6 +37,7 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
             sheet.place(&item, vec2(INDENT, top));
         }
         self.events.next();
+        self.ticked = ticked;
         sheet
     }
 

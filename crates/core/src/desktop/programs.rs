@@ -11,7 +11,7 @@ use api::{
     ThreadId, Time,
     desktop::{Kind, Running},
 };
-use host::{Child, ChildId, Exit, Host, Output, Spec};
+use host::{Child, ChildId, Exit, Host, Left, Output, Spec};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs::File, io::Write as _, path::Path, slice::from_mut, time::Duration};
 use tokio::time::timeout;
@@ -49,7 +49,7 @@ impl Desktop {
         while self.programs.len() > MOST
             && let Some(at) = self.programs.iter().position(ended)
         {
-            self.programs.remove(at);
+            self.older.push(self.programs.remove(at).child);
         }
     }
 }
@@ -95,6 +95,7 @@ impl Followed {
 /// Starts a program on a desktop, and gives what follows it unless it has ended already.
 pub async fn start(
     app: &'static App,
+    thread: ThreadId,
     desktop: &Desktop,
     words: Vec<String>,
     cwd: &Path,
@@ -121,8 +122,11 @@ pub async fn start(
     } else {
         (its, args)
     };
-    let spec =
-        Spec { program, args, env: env(&desktop.env), cwd: cwd.to_string_lossy().into_owned(), ..Spec::default() };
+    // On that of the person it is there to be seen.
+    let agent = (desktop.kind != Kind::Session).then(|| thread.to_string());
+    let (env, cwd) = (env(&desktop.env), cwd.to_string_lossy().into_owned());
+    // A launcher ends once its window is there.
+    let spec = Spec { program, args, env, cwd, agent, left: Left::GoesOn, ..Spec::default() };
     let mut followed = Followed { child: app.host.spawn(child, spec), log: Some(file), left: KEPT };
     // Whether it could be started is the first thing it says.
     let mut pid = match followed.child.next().await {
@@ -171,7 +175,7 @@ pub fn follow(app: &'static App, thread: ThreadId, desktop: &str, mut followed: 
         if let Err(error) = ended {
             log!("{thread}: a program of its desktop ended with {code}, which is not known: {error:?}");
         }
-        followed.child.forget();
+        // The host still has it: what it left there ends with the desktop.
         app.desktops.followed.lock().remove(&child);
     });
     all.insert(child, task);

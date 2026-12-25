@@ -53,7 +53,9 @@ async fn last(app: &'static App, offered: Release) -> Release {
         log!("whether there is a newer Boite: {error:#}");
         None
     });
-    let release = offered.clone().or_newer(found);
+    // The app of a phone may be set to another channel by now, and the owner agreed to nothing of that one.
+    let is_other = matches!(&app.update.place, Place::Phone(phone) if phone.channel() != channel);
+    let release = offered.clone().or_newer(found.filter(|_| !is_other));
     if release != offered {
         say(app, Event::Newer(release.clone().into()));
     }

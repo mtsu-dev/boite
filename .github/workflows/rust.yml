@@ -2,7 +2,8 @@ name: rust
 
 # The Rust core (docs/internals/rust.md). It runs on its own on a pull request
 # that changes it, and no ruleset requires it (docs/internals/ci.md#check-names).
-# A run by hand on main saves the caches that pull requests restore.
+# The nightly and a release candidate run it on the commit they publish, which
+# also saves the caches that pull requests restore; so does a run by hand on main.
 
 on:
   pull_request:
@@ -18,6 +19,10 @@ on:
         description: The commit to test; empty tests the caller's own.
         type: string
         default: ''
+      apart:
+        description: The crates whose tests to leave out.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -30,6 +35,8 @@ env:
   CARGO_BUILD_JOBS: 8
   # A panic names its line without it, and each program is 200 MB with it.
   CARGO_PROFILE_DEV_DEBUG: 0
+  # For scripts/ci/rust-part.sh.
+  APART: ${{ inputs.apart }}
 
 jobs:
   checks:
@@ -102,7 +109,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && startsWith(env.PART, '1/') }}
       # The tests that start a real one, against a model of their own, pass over one that is not there.
       - name: The agents the tests know
-        run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0 @opencode/cli@2.6.7
+        run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0 @opencode/cli@2.6.7 @earendil-works/pi-coding-agent@1.11.0
       # Without these, so do the tests of an agent held in (docs/internals/contacts.md) and of a program with a window.
       - name: What the window links, what closes a room, and a screen
         run: |
@@ -120,6 +127,10 @@ jobs:
       - name: What the tests heard, against the contract
         if: ${{ !cancelled() }}
         run: bun scripts/port/wire.ts "$RUNNER_TEMP/wire.tsv"
+      # The checks of a pull request compile nothing, and run these on the TypeScript core.
+      - name: bun run dev:instance on this core
+        if: ${{ !cancelled() && startsWith(env.PART, '1/') }}
+        run: BOITE_E2E_CORE=target/debug/boite bun test scripts/dev
       - name: A server of the TypeScript core becomes this one, and goes back
         if: ${{ !cancelled() && startsWith(env.PART, '1/') }}
         run: |
@@ -141,6 +152,16 @@ jobs:
     env:
       PART: 1/3
     steps: &tests
+      # A program starting while this service reads C: waits for it
+      # (docs/internals/ci.md#the-storage-service-of-windows-runners).
+      - name: Stop the Windows Storage Service
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          Set-Service StorSvc -StartupType Disabled
+          Stop-Service StorSvc -Force
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.ref }}
@@ -155,7 +176,7 @@ jobs:
       # The tests that start a real one, against a model of their own, pass over one that is not there.
       - name: The agents the tests know
         shell: bash
-        run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0 @opencode/cli@2.6.7
+        run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0 @opencode/cli@2.6.7 @earendil-works/pi-coding-agent@1.11.0
       # Windows takes the network of a runner for a public one, where contacts do not meet.
       - name: A private network
         if: runner.os == 'Windows'

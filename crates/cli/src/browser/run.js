@@ -1,15 +1,20 @@
 // What a script of `boite browser run` has in scope. It runs in a blank page that nobody sees, and does nothing by
 // itself: each step is an action, or the words of a command, which the command line performs and answers.
-const asked = [], waiting = new Map();
-let steps = 0, ring = () => {}, over = null;
+const waiting = new Map();
+let asked = [], steps = 0, ring = () => {}, over = null, isDone = false;
+
+// A page without an address is no secure place, and has no such function. A blob goes by such a name.
+crypto.randomUUID ??= () => URL.createObjectURL(new Blob()).slice(-36);
 
 class StepError extends Error {
   constructor(where, reason) { super(reason); this.where = where; }
 }
 const tell = ask => { asked.push(ask); ring(); };
+const LATE = 'the script had ended before this: await each step, and loop with for...of, as forEach waits for none';
 /** One step. `label` is what is printed of it: never a text, which can be a password. */
 const step = (label, what) => new Promise((done, fail) => {
   const id = ++steps;
+  if (isDone) return fail(new StepError(`step ${id}, ${label}`, LATE));
   waiting.set(id, answer => 'error' in answer ? fail(new StepError(`step ${id}, ${label}`, answer.error)) : done(answer.reply));
   tell({ id, label, ...what });
 });
@@ -78,26 +83,54 @@ const page = {
   command: (...words) => step(words.slice(0, 2).join(' '), { words: words.map(String) }),
 };
 
-const scope = { page, console: { log: said('out'), info: said('out'), warn: said('err'), error: said('err') }, sleep: ms => new Promise(done => setTimeout(done, ms)) };
+const scope = { page, console: { log: said('out'), info: said('out'), warn: said('err'), error: said('err') }, sleep: ms => new Promise((done, fail) => isDone ? fail(new Error(LATE)) : setTimeout(done, ms)) };
 const Body = Object.getPrototypeOf(async () => {}).constructor;
 /** The line of the script an error comes from: a function made of a text has lines of its own above it. */
 const lineOf = (error, name) => { const at = String(error?.stack).split(name + ':')[1]; return at ? parseInt(at) - 2 : null; };
+
+/** What stopped a script, with the way out where it asked for what only a program or a page of the site has. */
+const told = why => {
+  const isOfPrograms = /\b(require|module|exports|process|Buffer|Bun|Deno|global|__dirname|__filename) is not defined|import statement|module specifier|imported module/;
+  if (isOfPrograms.test(why)) return `${why}. A script has page, args, console, sleep and what a web page has, nothing of Node or Bun: read files and start programs from your own shell, and pass what the script needs as args`;
+  return why === 'Failed to fetch' ? `${why}. A script has no site of its own: page.fetch(url) sends it from the open page` : why;
+};
+
+/** What a script returns, as JSON has it: Chrome itself would make a date an object with nothing in it. */
+const plain = one => { const text = JSON.stringify(one); return text === undefined ? String(one) : JSON.parse(text); };
+
+/** Once the page has told each failure that nobody listens to: it does so in turn, and one of ours is the last. */
+const heard = () => new Promise(heard => setTimeout(() => Promise.reject({ heard })));
 
 // Called by the text that `run.rs` puts after this one, as `next` is.
 // oxlint-disable-next-line no-unused-vars
 function start(source, name, args) {
   let body;
   try { body = new Body('page', 'args', 'console', 'sleep', `${source}\n//# sourceURL=${name}`); }
-  catch (error) { over = { over: true, steps, parse: error.message }; return; }
-  body(page, args, scope.console, scope.sleep).then(
-    result => { over = { over: true, steps, result }; },
-    error => { const line = lineOf(error, name); over = { over: true, steps, where: error?.where ?? (line ? `${name} line ${line}` : name), error: error?.message ?? String(error) }; },
-  ).finally(() => ring());
+  catch (error) { over = { over: true, steps, parse: told(error.message) }; return; }
+  const stop = error => {
+    if (over?.error) return;
+    const line = lineOf(error, name);
+    over = { over: true, steps, where: error?.where ?? (line ? `${name} line ${line}` : name), error: error?.where ? error.message : told(error?.message ?? String(error)) };
+    // What it printed is still told, and no step is taken any more.
+    isDone = true;
+    asked = asked.filter(ask => ask.to);
+    ring();
+  };
+  // A step that nobody awaits stops it too when it fails, and so does what a timer throws.
+  addEventListener('unhandledrejection', ({ reason }) => reason?.heard ? reason.heard() : stop(reason));
+  addEventListener('error', ({ error, message }) => stop(error ?? message));
+  body(page, args, scope.console, scope.sleep).then(async result => {
+    isDone = true;
+    await heard();
+    over ??= { over: true, steps, result: result === undefined ? result : plain(result) };
+    ring();
+  }).catch(stop);
 }
 /** Takes what the last steps gave, and returns what the script asks next, or how it ended. */
 // oxlint-disable-next-line no-unused-vars
 async function next(answers, patience) {
   for (const answer of answers) { waiting.get(answer.id)?.(answer); waiting.delete(answer.id); }
+  if (isDone || answers.some(answer => 'error' in answer)) await heard();
   if (!asked.length && !over) await new Promise(done => { ring = done; setTimeout(done, patience); });
   return asked.length ? { asks: asked.splice(0) } : over ?? { asks: [] };
 }

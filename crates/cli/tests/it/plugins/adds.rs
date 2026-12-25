@@ -4,13 +4,18 @@ use super::*;
 use crate::{
     commands::boite,
     core::{commands, holds, sh, soon},
+    devices::Phone,
+    group::{join, through},
+    workflows::when,
 };
 use api::{
+    Time,
     brain::Commands,
     code,
     devices::Focus,
     plugins::{Accounts, ChangeAccount, Dev, GetSettings, List, Run, SetEnabled, SetGrants, SetSettings, Uninstall},
     threads, todos, turns,
+    workflows::{self, StepStatus},
 };
 
 fn greeter(more: &Value) -> Value {
@@ -116,9 +121,11 @@ async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
     let first = run().await.unwrap();
     let (plugin, _events) = as_plugin(&core, &first).await.unwrap();
     plugin.call::<threads::List>(&threads::ListParams::default()).await.unwrap();
-    let closed = plugin.call::<List>(&Empty {}).await.unwrap_err().message;
+    let closed = plugin.call::<List>(&Empty {}).await.unwrap_err();
     let whose = "installing, removing, granting, turning off and setting up plugins is the owner's";
-    assert_eq!(closed, format!("plugins.list is never open to plugins: {whose}"));
+    // Its token is as good as before.
+    let refusal = (code::REFUSED, format!("plugins.list is never open to plugins: {whose}"));
+    assert_eq!((closed.code, closed.message), refusal);
 
     // Less is granted: the program that already talks is cut off, and so is its key.
     core.ask::<SetGrants>(json!({ "id": "hello", "grants": ["threads.read"] })).await;
@@ -164,6 +171,47 @@ async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
     core.stop().await;
 }
 
+/// What its permissions open is no more than a paired device has of it.
+#[tokio::test]
+async fn a_plugin_gets_no_more_than_a_device() {
+    let folder = Folder::new();
+    let core = start(&folder).await;
+    let more = json!({ "permissions": ["files.read", "projects.write", "screens.read"] });
+    core.ask::<Dev>(json!({ "path": written(&folder, "hello", greeter(&more)) })).await;
+    let thread = core.thread(&folder).await.id;
+    let asked = json!({ "name": "hello-threads", "args": [], "cwd": folder.path() });
+    let key = token(&core.ask::<Run>(asked).await.stdout);
+    let (plugin, _events) = as_plugin(&core, &key).await.unwrap();
+    let project = folder.path().join("project");
+    write(&project, "notes.txt", "hello");
+    write(&project, ".env", "KEY=1");
+    let file = |path: &str| json!({ "threadId": thread, "path": path });
+    plugin.raw("files.read", &file("notes.txt")).await.unwrap();
+    for (method, asked, why) in [
+        ("files.read", file(".env"), "a paired device does not read credential files"),
+        ("projects.add", json!({ "path": folder.data() }), "a paired device does not add boite's data folder"),
+        ("devices.sessions", json!({ "threadId": thread }), "subscribe to the conversation before"),
+    ] {
+        let refused = plugin.raw(method, &asked).await.expect_err(method).message;
+        assert!(refused.starts_with(why), "{refused}");
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_plugin_has_no_way_to_another_machine() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut near, mut far) = (start(&folders[0]).await, Core::start(&folders[1]).await);
+    let (_, far_id) = join(&mut near, &mut far).await;
+    near.ask::<Dev>(json!({ "path": written(&folders[0], "hello", greeter(&json!({}))) })).await;
+    let asked = json!({ "name": "hello-threads", "args": [], "cwd": folders[0].path() });
+    let key = token(&near.ask::<Run>(asked).await.stdout);
+    let hello = Phone::new().proof(&far_id, Time::now());
+    let (answer, _) = through(&near, &far_id, &hello, json!(key)).await;
+    let why = answer["error"]["message"].as_str().unwrap();
+    assert!(why.starts_with("This machine passes on nothing"), "{answer}");
+}
+
 #[tokio::test]
 async fn a_plugin_reads_the_settings_it_declares() {
     let folder = Folder::new();
@@ -195,7 +243,7 @@ async fn a_plugin_reads_the_settings_it_declares() {
     assert!(told.contains("\"times\":3"), "{told}");
     let get = |id: &str| serde_json::from_value(json!({ "id": id })).unwrap();
     assert_eq!(json!(plugin.call::<GetSettings>(&get("hello")).await.unwrap())["times"], 3);
-    plugin.call::<GetSettings>(&get("other")).await.unwrap_err();
+    assert_eq!(plugin.call::<GetSettings>(&get("other")).await.unwrap_err().code, code::REFUSED);
     core.stop().await;
 }
 
@@ -230,6 +278,17 @@ async fn what_a_plugin_does_bears_its_name() {
     let asked = serde_json::from_value(json!({ "threadId": model.id })).unwrap();
     let why = plugin.call::<threads::Archive>(&asked).await.unwrap_err().message;
     assert_eq!(why, "threadId: unsent input is still open on a device; expected an idle conversation family");
+    // What a person paused would end with it, and they are not asked.
+    core.subscribe(id).await;
+    let steps = json!([{ "id": "look", "task": "all is in place", "checkpoint": true }]);
+    let run = json!({ "threadId": id, "requestId": "one", "plan": { "name": "Look", "steps": steps } });
+    let run = core.ask::<workflows::Start>(run).await;
+    when(&mut core, &run, |run| run.nodes[0].status == StepStatus::Done).await;
+    let control = |action: &str| json!({ "threadId": id, "runId": run.id, "action": action });
+    core.ask::<workflows::Control>(control("pause")).await;
+    let why = plugin.call::<threads::Archive>(&archive).await.unwrap_err().message;
+    assert_eq!(why, "threadId: a workflow is still running; expected an idle conversation family");
+    core.ask::<workflows::Control>(control("stop")).await;
     let row = json!(plugin.call::<threads::Archive>(&archive).await.unwrap());
     assert_eq!((&row["archived"], &row["archiveReason"]["type"]), (&json!(true), &json!("plugin")), "{row}");
     assert_eq!(row["archiveReason"]["pluginName"], "HELLO");

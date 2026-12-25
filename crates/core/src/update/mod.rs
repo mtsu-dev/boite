@@ -149,17 +149,36 @@ pub fn settle(app: &'static App) -> Result<()> {
             *updates.moved.lock() = channel::moved(&app.dir);
             folder.clear();
         }
-        Place::Phone(_) => {
-            if let Some(why) = phone::failure(&app.dir) {
-                updates.state.send_replace(State::Failed(None, why));
-            }
-        }
+        Place::Phone(_) => hear(app)?,
         Place::Image | Place::Elsewhere => return Ok(()),
     }
     app.write(|tx| timers::set(tx, &Timer::Release, tx.now + debug_time("BOITE_UPDATE_SOON", SOON)))
 }
 
+/// What the app of a phone says of the last update, while no other one is under way.
+fn hear(app: &'static App) -> Result<()> {
+    let updates = &app.update;
+    let Place::Phone(phone) = &updates.place else { return Ok(()) };
+    app.write(|tx| {
+        let state = updates.state.borrow().clone();
+        if !matches!(state, State::Idle | State::Current | State::Available(_) | State::Blocked(_) | State::Failed(..))
+        {
+            return Ok(());
+        }
+        let offered = state.release().cloned();
+        let next = match phone.outcome(&app.dir) {
+            Some(Some(why)) => State::Failed(offered, why),
+            Some(None) if matches!(state, State::Failed(..)) => offered.map_or(State::Idle, State::Available),
+            _ => return Ok(()),
+        };
+        updates.state.send_replace(next);
+        tx.emit(&Changed(status(app)));
+        Ok(())
+    })
+}
+
 async fn get(Ctx { app, .. }: Ctx, Refresh { refresh }: Refresh) -> Result<Status> {
+    hear(app)?;
     if refresh {
         policy::check(Rule::UpdatesServer)?;
         app.write(look)?;

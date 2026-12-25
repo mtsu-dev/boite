@@ -100,7 +100,7 @@ impl Chrome {
         if self.tab(&target.target_id).is_some() {
             return;
         }
-        let chrome = self.clone();
+        let (chrome, joins) = (self.clone(), self.joins());
         tokio::spawn(async move {
             // One that closes itself at once is no tab.
             let Ok(tab) = chrome.take(target.target_id.clone()).await else { return };
@@ -118,7 +118,7 @@ impl Chrome {
                 true
             });
             tab.read_title();
-            chrome.told.send(Told::Opened { by, tab }).ok();
+            chrome.told.send(Told::Opened { by, tab, joins }).ok();
         });
     }
 }
@@ -139,6 +139,7 @@ impl Tab {
             /// What one pixel of the screen measures in the page.
             scale: f64,
         }
+        self.wake().await?;
         let View { x, y, width, height, scale } = self.main().call("view", &[]).await?;
         let mut asked = json!({ "format": "jpeg", "quality": quality, "captureBeyondViewport": false });
         if let Some(widest) = widest.map(f64::from).filter(|widest| width / scale > *widest) {

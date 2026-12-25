@@ -1,9 +1,9 @@
 //! A letter from one conversation to another.
 
-use super::{abroad, changed, config, directory, mail, refusal};
+use super::{abroad, changed, check_free, config, directory, mail, refusal};
 use crate::{
     contacts,
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     group, letters, mochis, projects,
     store::{Db, Tx},
     team,
@@ -42,7 +42,8 @@ pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
     let SendParams { thread_id, to, text, reply_to, request_id } = asked;
     let text = words::text("text", &text, LONGEST, true)?;
     words::text("requestId", &request_id, 128, true)?;
-    let (key, to) = (format!("{thread_id}:{request_id}"), abroad::address(tx.app, to));
+    // Not the name that the letters of a [team](team::send) have, which would take a repeated one for its own.
+    let (key, to) = (format!("letter:{thread_id}:{request_id}"), abroad::address(tx.app, to));
     if let Some(made) = turns::made::<String>(tx, Some(&key))? {
         // That of a mochi has an origin of its own, which who sends it does not say.
         let is_by_owner = |origin: Origin| origin == Origin::ContactHuman;
@@ -51,12 +52,16 @@ pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
                 && is_by_owner(letter.origin) == is_by_owner(origin)
         };
         return match letters::find(tx, &made)? {
-            Some(letter) if is_same(&letter) => Ok(letter),
+            Some(letter) if is_same(&letter) => letters::sent(tx, letter),
             _ => refuse!("requestId already used for different content"),
         };
     }
     let from = tx.get::<Thread>(thread_id)?;
-    let peer = to.thread_id.thread().filter(|_| to.core_id == HERE).map(|id| tx.get::<Thread>(id)).transpose()?;
+    let peer = match to.thread_id.thread() {
+        Some(id) if to.core_id == HERE => Some(tx.get::<Thread>(id)?),
+        None if to.core_id == HERE => return Err(Error::missing("thread", &to.thread_id)),
+        _ => None,
+    };
     if to.thread_id == from.id {
         refuse!("an agent cannot message itself");
     }
@@ -66,9 +71,7 @@ pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
     {
         return team::send(tx, api::team::SendParams { thread_id, to_thread_id: to.id, text, request_id });
     }
-    if config(tx, from.id)?.paused {
-        refuse!("coordination paused by the owner");
-    }
+    check_free(tx, from.id)?;
     if tx.caller.is_agent() {
         contacts::refuse_letter(tx, from.id, &to.core_id)?;
     }
@@ -94,10 +97,9 @@ pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
         _ => tx.now + FRESH,
     };
     let letter = Letter { reply_to, expires_at, ..letter };
-    let id = letter.id.clone();
-    turns::remember(tx, Some(&key), &id)?;
+    turns::remember(tx, Some(&key), &letter.id)?;
     post(tx, letter.clone())?;
-    Ok(letters::find(tx, &id)?.unwrap_or(letter))
+    letters::sent(tx, letter)
 }
 
 /// A letter with what its ends are now, for whoever reads it once they are gone.

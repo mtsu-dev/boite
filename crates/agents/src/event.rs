@@ -111,6 +111,8 @@ pub enum Event {
     },
     /// It no longer waits for that one.
     Withdraw(String),
+    /// Something else than the person allowed that one.
+    Granted(String),
     /// It does not take the permission mode that it was [asked to](crate::Codec::allow) after all. It stops, and its turn
     /// goes on with the mode of a new prompt.
     StartsOver,

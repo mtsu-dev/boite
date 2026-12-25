@@ -51,6 +51,19 @@ impl Vars<'_> {
     fn path(&self, name: &str) -> Option<PathBuf> {
         Some(self.1.join(self.text(name)?))
     }
+
+    fn home(&self) -> PathBuf {
+        self.path("HOME").or_else(env::home_dir).unwrap_or_default()
+    }
+
+    fn own_folder(&self) -> PathBuf {
+        self.path("XDG_CONFIG_HOME").unwrap_or_else(|| self.home().join(".config")).join("opencode")
+    }
+}
+
+/// Where OpenCode has its own configuration, with these variables and in this folder.
+pub fn own_folder(env: &Env, cwd: &Path) -> PathBuf {
+    Vars(env, cwd).own_folder()
 }
 
 /// Has OpenCode leave out all that a context does not keep.
@@ -128,8 +141,7 @@ struct Read {
 
 impl Read {
     fn all(vars: &Vars) -> Self {
-        let home = vars.path("HOME").or_else(env::home_dir).unwrap_or_default();
-        let own = vars.path("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")).join("opencode");
+        let (home, own) = (vars.home(), vars.own_folder());
         // From the top of the repository, or of the disk, down to the folder.
         let mut way: Vec<_> = vars.1.ancestors().collect();
         way.truncate(way.iter().position(|at| at.join(".git").exists()).map_or(way.len(), |top| top + 1));

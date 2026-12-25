@@ -8,7 +8,7 @@
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-const ALLOWED = new Set(['MIT', 'MIT-0', 'Apache-2.0', 'BSD-1-Clause', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'Zlib', 'MPL-2.0', 'Unicode-3.0', 'CC0-1.0', 'Unlicense', '0BSD']);
+const ALLOWED = new Set(['MIT', 'MIT-0', 'Apache-2.0', 'BSD-1-Clause', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'Zlib', 'MPL-2.0', 'Unicode-3.0', 'CC0-1.0', 'Unlicense', '0BSD', 'CDLA-Permissive-2.0']);
 
 interface Crate { id: string; name: string; version: string; source: string | null; license: string | null; authors: string[]; repository: string | null; manifest_path: string }
 interface Metadata {

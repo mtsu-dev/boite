@@ -3,10 +3,10 @@
 use crate::{
     brain,
     core::{Core, Folder},
-    mochis::born,
+    mochis::{born, born_beside},
     team::alone,
 };
-use api::{settings::Instruct, team};
+use api::{settings::Instruct, team, threads};
 use serde_json::json;
 
 const STYLE: &str = "Answer style: brief updates. Lead with the result. Keep the final reply plain, concise and \
@@ -65,4 +65,46 @@ async fn a_mochi_without_subagents_reads_of_them_once_somebody_speaks_of_them() 
         core.turn(thread, prompt).await;
         assert_eq!(brain::told(&folder, thread).contains("Boite subagents"), is_told, "{prompt}");
     }
+}
+
+/// An agent that takes it with a prompt has it in its session: only what changed comes again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_part_of_the_guide_that_changed_comes_alone() {
+    let mut scene = crate::acp::fakes::Scene::open().await;
+    for (prompt, incidents, told) in
+        [("Task one", false, (true, false)), ("Task two", true, (false, true)), ("Task three", true, (false, false))]
+    {
+        scene.core.set(json!({ "incidents": incidents })).await;
+        scene.core.turn(scene.thread, prompt).await;
+        let heard = scene.heard();
+        let said = heard.iter().find(|line| line.contains("session/prompt") && line.contains(prompt)).unwrap();
+        assert_eq!((said.contains("You run in Boite"), said.contains("boite incidents")), told, "{prompt}");
+    }
+    scene.core.stop().await;
+}
+
+/// One that sums up on `/compact` does not say that its session is shorter now.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_that_was_asked_to_compact_is_told_all_again() {
+    let mut scene = crate::acp::fakes::Scene::open().await;
+    std::fs::write(scene.folder.path().join("bin/fake.compacts"), "").unwrap();
+    let other = scene.core.row(scene.thread).await;
+    let mochi = born_beside(&mut scene.core, &other, "Pixel").await.1;
+    for (thread, known) in [(scene.thread, "You run in Boite"), (mochi, "Watch the printer.")] {
+        for prompt in ["Task one", "Task two"] {
+            scene.core.turn(thread, &format!("{prompt} of {thread}")).await;
+        }
+        let turn = scene.core.ask::<threads::Compact>(json!({ "threadId": thread })).await;
+        scene.core.done(turn.id).await;
+        scene.core.turn(thread, &format!("Task three of {thread}")).await;
+        let heard = scene.heard();
+        for (prompt, is_told) in [("Task two", false), ("Task three", true)] {
+            let prompt = format!("{prompt} of {thread}");
+            let said = heard.iter().find(|line| line.contains("session/prompt") && line.contains(&prompt)).unwrap();
+            assert_eq!(said.contains(known), is_told, "{prompt}");
+        }
+    }
+    scene.core.stop().await;
 }

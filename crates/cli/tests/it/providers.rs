@@ -128,6 +128,29 @@ async fn an_agent_is_found_wherever_its_file_says() {
 }
 
 #[tokio::test]
+async fn a_program_that_would_not_say_its_version_is_asked_again() {
+    for restarts in [false, true] {
+        let folder = Folder::new();
+        let at = |inside: &str| folder.path().join(inside);
+        // What it needs comes later, and its own file stays as it is.
+        script(&at("bin/late"), &format!("[ -e '{}' ] && echo late 2.0.0", sh(&at("node"))));
+        describe(&folder, "late", json!([{ "kind": "path", "value": "late", "major": 2 }]), json!({}));
+        let mut core = alone(&folder).await;
+        assert!(!runs(&core.call::<providers::List>(Empty {}).await, "late"));
+        fs::write(at("node"), "").unwrap();
+        let listing = if restarts {
+            core.stop().await;
+            core = alone(&folder).await;
+            core.call::<providers::List>(Empty {}).await
+        } else {
+            core.call::<providers::Reload>(Empty {}).await
+        };
+        assert!(runs(&listing, "late"), "after a restart: {restarts}");
+        core.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;

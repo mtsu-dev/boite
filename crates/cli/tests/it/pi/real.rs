@@ -1,13 +1,15 @@
 //! The real pi, with a model of ours behind it.
 
-use super::install;
 use crate::{
     core::{Core, Folder, PIXEL, tools},
     stage::{Line, Say, Stage, installed},
+    titles::named,
 };
 use api::{
-    messages::{Part, PartChanged, ToolStatus},
+    branches::{Fork, Memory},
+    messages::{Part, PartChanged, Role, ToolStatus},
     providers::{Probe, ProbeParams},
+    threads::TitleSource,
     turns::{self, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -17,15 +19,17 @@ use std::fs;
 pub struct Set {
     pub folder: Folder,
     pub stage: Stage,
-    pub path: (&'static str, String),
 }
+
+/// What its core is started with: pi asks nothing of the network.
+pub const ALONE: (&str, &str) = ("PI_OFFLINE", "1");
 
 impl Set {
     /// Nothing where pi is not installed: its tests have nothing to say there.
     pub async fn open(script: impl IntoIterator<Item = Line>) -> Option<Self> {
         let real = installed("pi")?;
         let (folder, stage) = (Folder::new(), Stage::open(script).await);
-        let path = install(&folder, &format!("export PI_OFFLINE=1\nexec '{}' \"$@\"", real.display()));
+        folder.brings(&real);
         let model = |id: &str| {
             json!({ "id": id, "name": format!("Model {id}"), "reasoning": true, "input": ["text", "image"],
                 "contextWindow": 100_000, "maxTokens": 8000 })
@@ -37,11 +41,11 @@ impl Set {
         fs::write(own.join("models.json"), json!({ "providers": { "stage": stage_of } }).to_string()).unwrap();
         let settings = json!({ "defaultProvider": "stage", "defaultModel": "one", "defaultThinkingLevel": "low" });
         fs::write(own.join("settings.json"), settings.to_string()).unwrap();
-        Some(Self { folder, stage, path })
+        Some(Self { folder, stage })
     }
 
     async fn core(&self) -> Core {
-        let core = Core::start_with(&self.folder, [self.path.clone()]).await;
+        let core = Core::start_with(&self.folder, [(ALONE.0, ALONE.1.into())]).await;
         core.keep_agents().await;
         core
     }
@@ -120,5 +124,33 @@ async fn pi_can_be_steered_and_stopped() {
     let turn = core.ask::<turns::Start>(asked).await;
     core.finished(turn.id).await;
     assert!(set.asked().to_string().contains("data:image/png;base64,"), "{}", set.asked());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_pi_said_names_a_conversation_and_goes_into_a_branch_of_it() {
+    let script = ["Apricot noted.", "Blueberry noted.", "Cherry noted.", "Kiwi noted."];
+    let Some(set) = Set::open(script.map(|text| vec![Say::Text(text)])).await else { return };
+    set.stage.says_aside(r#"{"title":"Fruit to buy","needsRefinement":false,"branch":"fruit"}"#);
+    let mut core = set.core().await;
+    let thread = core.thread_with(&set.folder, "pi").await;
+    let turn = core.prompt(thread.id, "Buy an apricot").await;
+    let row = named(&mut core, 2).await;
+    assert_eq!((&*row.title, row.title_source), ("Fruit to buy", TitleSource::Agent));
+    assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Done);
+    assert_eq!(core.answer(thread.id, "Buy a blueberry").await, "Blueberry noted.");
+
+    let answer = core.said_by(Role::Assistant, thread.id).await[0];
+    let fork = core.ask::<Fork>(json!({ "threadId": thread.id, "messageId": answer })).await.read().unwrap();
+    assert_eq!(fork.fork_origin.unwrap().mode, Memory::Native);
+    core.subscribe(fork.id).await;
+    let prompt = core.said_by(Role::User, thread.id).await[1];
+    assert_eq!(core.answer(fork.id, "Buy a cherry").await, "Cherry noted.");
+    let in_the_fork = set.asked().to_string();
+    assert_eq!(core.rewind(thread.id, prompt).await.session, Memory::Native);
+    assert_eq!(core.answer(thread.id, "Buy a kiwi").await, "Kiwi noted.");
+    for heard in [in_the_fork, set.asked().to_string()] {
+        assert!(heard.contains("Apricot noted.") && !heard.contains("lueberry"), "{heard}");
+    }
     core.stop().await;
 }

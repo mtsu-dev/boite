@@ -11,7 +11,7 @@ use crate::{
     App, background,
     error::{Error, Result, log},
     store::{Db, Document, Tx},
-    team,
+    talk, team,
     words::start,
     worktrees,
 };
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// How long it waits, one time in a row after the other. Then it leaves it to a person.
-const TRIES: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(300)];
+pub const TRIES: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(300)];
 /// The same when the core is back: what cut it is over.
 const BACK: Duration = Duration::from_secs(3);
 /// How much of an error its agent is told.
@@ -174,6 +174,7 @@ pub fn review_loss(tx: &mut Tx, id: ThreadId) -> Result<()> {
         || turn.status == TurnStatus::Stopped
         || Trouble::of(tx, id)?.review.is_some()
         || !background::owes_loss(tx, id)?
+        || talk::is_held(tx, id)?
         || team::is_child(tx, &thread)?
     {
         return Ok(());

@@ -112,13 +112,25 @@ async fn a_program_on_it_reaches_nothing_of_the_person() {
     assert!(fs::read_to_string(&app.log).unwrap().contains("display"), "it says why");
     let missing = core.client.call::<Run>(&asked(&thread, &["no-such-program"])).await.unwrap_err();
     assert!(missing.message.contains("no-such-program did not start"), "{}", missing.message);
+    // One ends once what it started is there, as a launcher does.
+    let launcher = ["sh", "-c", "setsid sleep 1008 & echo $!"];
+    let Ran { app: launcher, .. } = core.call::<Run>(asked(&thread, &launcher)).await;
+    let left = fs::read_to_string(&launcher.log).unwrap().trim().parse().unwrap();
+    assert!(launcher.exit_code == Some(0) && runs(left), "{launcher:?}");
     let Ran { app, .. } = core.call::<Run>(asked(&thread, &["xmessage", "Until the end"])).await;
     let its = ThreadParams { thread_id: thread.id };
     let (one, two) = tokio::join!(core.client.call::<Stop>(&its), core.client.call::<Stop>(&its));
     assert!(!runs(app.pid) && desktops(&folder) == 0, "it says so once all of it ended");
+    soon("so does what was left there", async || !runs(left)).await;
     assert!(one.unwrap().stopped && two.unwrap().stopped);
     assert!(!core.call::<Stop>(ThreadParams { thread_id: thread.id }).await.stopped);
+
+    let Ran { app: launcher, .. } =
+        core.call::<Run>(asked(&thread, &["sh", "-c", "setsid sleep 1010 & echo $!"])).await;
+    let left = fs::read_to_string(&launcher.log).unwrap().trim().parse().unwrap();
+    assert!(runs(left));
     core.stop().await;
+    assert!(!runs(left), "it ends with Boite too");
 }
 
 #[tokio::test]
