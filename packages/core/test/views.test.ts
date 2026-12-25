@@ -63,12 +63,15 @@ async function cli(...args: string[]): Promise<{ code: number; output: string; e
 
 test('the session guide sends a visual to the chat\'s own Mermaid, TeX and view blocks first, and view help carries the page rules', async () => {
   const guide = agentGuide(true);
-  // A diagram, a chart, a formula or a small page needs no command and no help to read: the guide names the blocks chat draws.
+  // The guide names the blocks chat draws and when to use them; what each one takes is one read away, in `boite help visuals`.
   expect(guide).toContain(CHAT_VISUALS);
-  for (const header of ['```mermaid', 'flowchart', 'sequenceDiagram', 'xychart-beta with "quoted" labels', 'pie', 'gantt', 'timeline', 'quadrantChart', 'sankey-beta', 'mindmap', '`$$`', 'never single `$`', '```view fence of HTML, SVG, CSS and script', 'interactive or animated', 'no fixed color']) expect(CHAT_VISUALS).toContain(header);
+  for (const fence of ['```mermaid', '```view', '```steps', '```options', '```bars', '```stats', '`$$`', '`boite help visuals`']) expect(CHAT_VISUALS).toContain(fence);
   expect(CHAT_VISUALS).toMatch(/when asked for a visual or when a picture explains better than text/);
-  // A list, a choice, a measure or a few numbers need no page: the plain-line fences come before a view.
-  for (const fence of ['```steps', '```options', '```bars', '```stats', '`title | detail`', '`label | value | note`', 'leading `* ` highlights', 'prefer them to a view']) expect(CHAT_VISUALS).toContain(fence);
+  const visuals = await cli('help', 'visuals');
+  expect(visuals.code).toBe(0);
+  for (const fact of ['```mermaid', 'flowchart', 'sequenceDiagram', 'xychart-beta with "quoted" labels', 'pie', 'gantt', 'timeline', 'quadrantChart', 'sankey-beta', 'mindmap', '`$$`', 'never single `$`', 'HTML, SVG, CSS and script', 'interactive or animated', 'no fixed color', '`title | detail`', '`label | value | note`', 'leading `* ` highlights', 'prefer them to a view']) expect(visuals.output).toContain(fact);
+  // The Rust program prints the same page.
+  expect(visuals.output.trim()).toBe(readFileSync(join(import.meta.dirname, '../../../crates/cli/src/help/visuals.txt'), 'utf8').trim());
   // Then the page a block does not suit: its help is read before a page, not before every visual.
   expect(guide.indexOf(CHAT_VISUALS)).toBeLessThan(guide.indexOf(VIEW_GUIDE_LINE));
   expect(VIEW_GUIDE_LINE).toMatch(/^A larger page, or one kept as a file, needs `boite view/);
@@ -80,10 +83,11 @@ test('the session guide sends a visual to the chat\'s own Mermaid, TeX and view 
   expect(agentGuide(true, false, skills)).not.toContain('boite-report-issue');
   expect(agentGuide(true, false, skills)).toContain('boite-prove-it: d2\nFile: /p');
   expect(agentGuide(true, true, skills)).toContain('; skill boite-report-issue: /r');
-  // Two lines of the session prompt, which every turn of every thread pays for: 419 before the ```view fence, whose 130
-  // spare a small page its command and its help (549 measured 2026-10-26), then 167 for the plain-line fences, which
-  // spare a list its page (716 measured 2026-11-25).
-  expect(CHAT_VISUALS.length + VIEW_GUIDE_LINE.length).toBeLessThan(720);
+  // Skills kept side by side name their folder once.
+  const beside = ['one', 'two'].map(name => ({ name, description: `d-${name}`, path: join('/data/skills', name, 'SKILL.md') }));
+  expect(agentGuide(true, false, beside)).toContain(`before using one.\nFiles: ${join('/data/skills', '<name>', 'SKILL.md')}\none: d-one\ntwo: d-two\n`);
+  // Two lines of the session prompt, which every turn of every thread pays for: 716 with the syntax of each block, now in the help.
+  expect(CHAT_VISUALS.length + VIEW_GUIDE_LINE.length).toBeLessThan(360);
   const help = await cli('view', 'help');
   expect(help.code).toBe(0);
   expect(help.output).toContain(VIEW_HELP);

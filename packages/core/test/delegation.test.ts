@@ -354,9 +354,10 @@ test('the parent learns dynamic workflows and coordination within a compact prom
   // always run on its own model reads an owner default route as a wrong model (5991 measured on Linux 2026-12-20).
   // Then 50 for `[--now]` and "or mid-turn for your own subagent": a parent that does not know it waits for a
   // subagent's long turn to end before its model changes (6041 measured on Linux 2026-12-21).
+  // Then 599 fewer: block syntax, options and one path per skill moved to help pages the guide names (5442 measured on Linux 2026-12-25).
   expect(prompt).toContain(OWN_DONE);
   expect(prompt).toContain('boite-design: ');
-  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 6042 : 6016);
+  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5443 : 5417);
   runs.get(threadId)!.finish();
   await waitFor(() => h.core.threads.require(threadId).status === 'idle');
   await owner.call('turns.start', { threadId, prompt: 'Continue' });
