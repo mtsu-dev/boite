@@ -7,13 +7,14 @@ use crate::{
     group::AsItIs,
 };
 use api::{
-    Empty, ThreadId, Time, TurnId, accounts, composer,
+    Empty, ThreadId, Time, TurnId, accounts, composer, devices,
     messages::Role,
-    mochis, projects, push, settings, threads,
+    mochis, projects, pulls, push, settings, shared, threads,
     turns::{Turn, TurnStatus},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
 use client::Client;
+use futures_util::future::join_all;
 use ring::{
     rand::SystemRandom,
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair},
@@ -21,7 +22,7 @@ use ring::{
 use rusqlite::params;
 use serde_json::json;
 use std::{fs, process::Stdio};
-use tokio::{process::Command, time::timeout};
+use tokio::{join, process::Command, time::timeout};
 
 pub(super) const MINUTE: i64 = 60_000;
 
@@ -293,6 +294,38 @@ async fn a_start_that_is_cut_goes_on_with_what_is_left() {
     assert_eq!(words_of(&core.messages(new).await[0].parts), "said meanwhile");
     core.stop().await;
     assert!(fs::read(folder.data().join("journal.db")).unwrap() == old);
+}
+
+/// An interface that connects asks something of all it lists, and says where its person looks.
+#[tokio::test]
+async fn whoever_opens_a_conversation_waits_for_none_that_is_only_listed() {
+    const WORDS: usize = 60;
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let threads = long(&before, 100, WORDS as i64);
+    before.left();
+    let core = Core::start(&folder).await;
+    let (last, others) = threads.split_last().unwrap();
+
+    let opens = async {
+        is_whole(&core, *last, others.len(), WORDS).await;
+        to_come(&folder)
+    };
+    let looks = async {
+        let written = others.iter().map(ToString::to_string).collect::<Vec<_>>();
+        core.ask::<devices::Focus>(json!({ "threadId": others[0], "protectedThreadIds": written })).await;
+        to_come(&folder)
+    };
+    let lists = join_all(others.iter().map(async |thread| {
+        let thread = json!({ "threadId": thread });
+        join!(core.ask::<shared::List>(thread.clone()), core.ask::<pulls::Badged>(thread))
+    }));
+    let (opened, looked, listed) = join!(opens, looks, lists);
+    assert!(opened > 0, "it came before those that are only listed");
+    assert!(looked > 0, "where a person looks is known at once");
+    assert!(listed.iter().all(|(shared, badge)| shared.is_empty() && badge.is_none()));
+    all_here(&folder).await;
+    core.stop().await;
 }
 
 /// Only where `TMPDIR` is a small disk, like a `tmpfs` of 400 MB: nobody's own disk is filled for this.

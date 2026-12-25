@@ -41,8 +41,10 @@ struct Now {
     asleep: HashSet<ThreadId>,
     /// The words of these are here, and the rest comes once they are on the list again.
     apart: HashSet<ThreadId>,
-    /// Somebody waits for these.
+    /// A person or an agent waits for these. The last is the first to come.
     wanted: Vec<ThreadId>,
+    /// Only a list waits for these: they come once nobody waits for another.
+    listed: Vec<ThreadId>,
     /// Those whose words are being written. One can have another come first.
     under_way: Vec<ThreadId>,
     /// Why it last stopped.
@@ -72,6 +74,10 @@ impl Drop for Bringing<'_> {
 impl Now {
     fn lacks(&self, id: ThreadId) -> bool {
         self.left.contains(&id) || self.asleep.contains(&id)
+    }
+
+    fn is_asked(&self) -> bool {
+        !self.wanted.is_empty() || !self.listed.is_empty()
     }
 
     /// Whether nobody can ask for anything any more.
@@ -147,10 +153,12 @@ impl Coming {
         names.filter(|id| now.lacks(*id)).collect()
     }
 
-    /// Has these come before the others, and does this when they are here, or cannot come now.
-    pub fn once_here(&self, ids: Vec<ThreadId>, go: impl FnOnce(Result<()>) + Send + 'static) {
+    /// Has these come before the others, and does this when they are here, or cannot come now. What only a `list` shows
+    /// of them holds up nobody who opens one.
+    pub fn once_here(&self, ids: Vec<ThreadId>, is_list: bool, go: impl FnOnce(Result<()>) + Send + 'static) {
         let mut now = self.now.lock();
-        now.wanted.extend(&ids);
+        let waits = if is_list { &mut now.listed } else { &mut now.wanted };
+        waits.extend(&ids);
         now.held.push((ids, Box::new(go)));
         self.ring(now, false);
     }
@@ -158,7 +166,7 @@ impl Coming {
     /// The same for whoever has nothing else to do.
     pub fn wait(&self, request: &str) -> Result<()> {
         let (tell, told) = mpsc::channel();
-        self.once_here(self.named(request), move |here| drop(tell.send(here)));
+        self.once_here(self.named(request), false, move |here| drop(tell.send(here)));
         told.recv().unwrap_or_else(|_| Err(Error::Unavailable("Boite ended.".into())))
     }
 
@@ -181,7 +189,7 @@ impl Coming {
     /// The next one to bring in, and whether somebody asked for it: of `all`, or only of those that somebody or
     /// something waits for.
     pub(super) fn next(&self, all: bool) -> Option<(ThreadId, bool)> {
-        self.wanted().map(|id| (id, true)).or_else(|| {
+        self.wanted().or_else(|| self.asked(|now| &mut now.listed)).map(|id| (id, true)).or_else(|| {
             let Now { left, order, awaited, .. } = &mut *self.now.lock();
             order.retain(|id| left.contains(id));
             let next = order.iter().rposition(|id| all || awaited.contains(id))?;
@@ -226,7 +234,7 @@ impl Coming {
     /// Waits until one is to be brought in. Says no when there is none that anybody could ask for.
     pub(super) fn is_asked(&self) -> bool {
         let mut now = self.now.lock();
-        while now.left.is_empty() && now.wanted.is_empty() && !now.is_done() {
+        while now.left.is_empty() && !now.is_asked() && !now.is_done() {
             self.bell.wait(&mut now);
         }
         !now.is_done()
@@ -234,8 +242,12 @@ impl Coming {
 
     /// One that somebody waits for.
     pub(super) fn wanted(&self) -> Option<ThreadId> {
+        self.asked(|now| &mut now.wanted)
+    }
+
+    fn asked(&self, of: fn(&mut Now) -> &mut Vec<ThreadId>) -> Option<ThreadId> {
         let now = &mut *self.now.lock();
-        while let Some(id) = now.wanted.pop() {
+        while let Some(id) = of(now).pop() {
             if now.lacks(id) && !now.under_way.contains(&id) {
                 return Some(id);
             }
@@ -271,6 +283,7 @@ impl Coming {
         let mut now = self.now.lock();
         now.under_way.clear();
         now.wanted.clear();
+        now.listed.clear();
         now.order.splice(0..0, one);
         now.why = why;
         self.ring(now, true);
@@ -280,7 +293,7 @@ impl Coming {
     pub(super) fn rest(&self, pause: Duration) {
         let mut now = self.now.lock();
         let until = Instant::now() + pause;
-        while now.wanted.is_empty() && !self.bell.wait_until(&mut now, until).timed_out() {}
+        while !now.is_asked() && !self.bell.wait_until(&mut now, until).timed_out() {}
     }
 }
 
@@ -313,12 +326,30 @@ mod tests {
         coming.arrived(last, false);
         coming.wait(&format!(r#"{{"threadId":"{last}"}}"#)).unwrap();
         let (tell, told) = mpsc::channel();
-        coming.once_here(vec![first], move |here| tell.send(here.is_err()).unwrap());
+        coming.once_here(vec![first], false, move |here| tell.send(here.is_err()).unwrap());
         assert_eq!((coming.wanted(), told.try_recv()), (Some(first), Err(mpsc::TryRecvError::Empty)));
         drop(bringing);
         assert!(told.try_recv().unwrap(), "whatever ends that, whoever waits is told");
         let refused = coming.wait(&format!(r#"{{"threadId":"{first}"}}"#)).unwrap_err();
         assert!(refused.problem().message.contains("Start Boite again"));
+    }
+
+    #[test]
+    fn what_a_list_shows_holds_up_nobody_who_opens_one() {
+        let [opened, listed, also, other] = [1, 2, 3, 4].map(id);
+        let coming = Coming::default();
+        coming.expect(vec![other, listed, also, opened], [].into(), Default::default());
+        coming.once_here(vec![opened], false, |_| {});
+        coming.once_here(vec![listed], true, |_| {});
+        coming.once_here(vec![also], true, |_| {});
+        assert_eq!(coming.next(true), Some((opened, true)));
+        assert!(coming.begin(opened));
+        assert_eq!(coming.wanted(), None, "the one that a person opened gives way to no list");
+        coming.arrived(opened, false);
+        assert_eq!([(); 2].map(|()| coming.next(false)), [Some((also, true)), Some((listed, true))]);
+        coming.once_here(vec![listed], true, |_| {});
+        coming.once_here(vec![other], false, |_| {});
+        assert_eq!(coming.wanted(), Some(other), "and a list that is read gives way to a person");
     }
 
     #[test]
