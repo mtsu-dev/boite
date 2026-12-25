@@ -65,7 +65,9 @@ mod mobiles;
 mod mochis;
 mod mochis_bounds;
 mod mochis_cards;
+mod mochis_desk;
 mod mochis_held;
+mod mochis_kept;
 mod mochis_mail;
 mod mochis_passes;
 mod mochis_triggers;
@@ -76,7 +78,6 @@ mod outside;
 mod panel_apps;
 #[cfg(unix)]
 mod permissions;
-#[cfg(unix)]
 mod pi;
 mod plugins;
 mod pointer;

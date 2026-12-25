@@ -65,10 +65,11 @@ use windows_sys::Win32::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
     },
+    System::Console::{GetConsoleCP, SetConsoleCtrlHandler},
+    System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, SetErrorMode},
     System::LibraryLoader::LOAD_WITH_ALTERED_SEARCH_PATH,
     System::Threading::{
-        CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS, GetCurrentProcess,
-        GetProcessHandleCount,
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, DETACHED_PROCESS, GetCurrentProcess, GetProcessHandleCount,
     },
 };
 
@@ -99,6 +100,9 @@ impl Report {
 
 /// Quoted for Python, which is what reads it: a link holds `&`, and `cmd` would take what follows for a command.
 pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"'"#;
+
+/// Only Linux is told that a file is not read again.
+pub fn read_once(_: &fs::File) {}
 
 /// The system does that well by itself.
 pub fn share_memory() {}
@@ -325,9 +329,32 @@ pub fn take_output() -> io::Result<fs::File> {
     Ok(io::stdout().as_handle().try_clone_to_owned()?.into())
 }
 
+/// What the core and the host do first, for themselves and all they start.
+pub fn begin() {
+    own_output();
+    // One that lacks a library, or breaks, ends and says so with its code. By default Windows opens a window for that,
+    // and the program waits for whoever closes it.
+    // SAFETY: it only sets a number of this process.
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX) };
+    // What a script starts in its background ignores Ctrl+C, and so would every terminal of a Boite started like that.
+    // A core with a console goes on ignoring it: the one who started it asked for that.
+    // SAFETY: they only read and set numbers of this process.
+    unsafe {
+        if GetConsoleCP() == 0 {
+            SetConsoleCtrlHandler(None, 0);
+        }
+    }
+}
+
+#[cfg(test)]
+pub fn error_mode() -> u32 {
+    // SAFETY: it only reads a number of this process.
+    unsafe { windows_sys::Win32::System::Diagnostics::Debug::GetErrorMode() }
+}
+
 /// Keeps the output of this process its own, and whatever else its parent had it inherit: whoever reads that to its end
 /// waits for the end of this process alone, and not for what it leaves behind.
-pub fn own_output() {
+fn own_output() {
     let mut left = 0;
     // SAFETY: the handle always stands for this process.
     unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut left) };
@@ -351,8 +378,8 @@ pub fn detached(program: &Path, dir: &Path) -> io::Result<Option<std::process::C
         command.arg("host").arg(dir).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
         command.creation_flags(flags).spawn().map(Some)
     };
-    let alone = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
-    start(alone | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| start(alone))
+    // Not in a group of its own: such a process ignores Ctrl+C, and so does all that it starts, terminals too.
+    start(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| start(DETACHED_PROCESS))
 }
 
 /// The program under a name of its own in `folder`. Windows replaces no file that runs, and the host runs on while an

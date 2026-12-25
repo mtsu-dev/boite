@@ -358,6 +358,14 @@ async fn a_pass_that_was_under_way_is_over_and_what_was_brought_back_stays() {
         (child, turn)
     });
     before.keep(&format!("delegation-kept:{}", back.0), &json!(back.1));
+    let salon = before.thread(7, 700);
+    before.set(salon, "debate_id = 'cnl_00000000000000000001'");
+    let council = json!({ "id": "cnl_00000000000000000001", "request": "Is it good?", "parentThreadId": own,
+        "salonThreadId": salon, "round": 1, "roundsDone": 1, "status": "done", "members": [], "timeoutMinutes": 30,
+        "note": null, "delivered": true, "roundDeadline": 1, "warnings": [], "createdAt": 1, "updatedAt": 1,
+        "finishedAt": 1, "version": 7, "internal": { "options": {} } });
+    let sql = "INSERT INTO debates VALUES (?1, ?2, ?3, 1)";
+    before.db.execute(sql, params!["cnl_00000000000000000001", own.to_string(), council.to_string()]).unwrap();
     before.left();
 
     let core = Core::start(&folder).await;
@@ -369,5 +377,8 @@ async fn a_pass_that_was_under_way_is_over_and_what_was_brought_back_stays() {
     }
     soon("the other is put away", async || core.row(done.0).await.archived).await;
     assert!(!core.row(back.0).await.archived, "a person brought it back");
+    // What a mochi has others do is on the list of the project, and counts there once it is over.
+    assert!(core.row(back.0).await.parent_is_bot && !core.row(own).await.parent_is_bot);
+    assert!(core.row(salon).await.parent_is_bot, "it is a child of the mochi that called the council");
     core.stop().await;
 }

@@ -5,7 +5,7 @@ use crate::{
     boite::{Boite, Said, word},
     usage,
 };
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use api::{
     ThreadId,
     incidents::{
@@ -121,7 +121,9 @@ fn row(incident: &Incident) -> String {
 
 /// The thread of the agent, or what the owner names.
 fn scope(boite: &Boite) -> Result<Scope> {
-    let project_id = boite.args.value("--project")?;
+    // An agent knows its project by name, and reads here what to give instead.
+    let read = |id: &str| id.parse().map_err(|why: String| anyhow!("--project: {why}; boite projects lists them"));
+    let project_id = boite.args.text("--project").map(read).transpose()?;
     let thread_id: Option<ThreadId> = match project_id {
         Some(_) if boite.agent.is_none() && !boite.args.has("--thread") => None,
         _ => Some(boite.thread()?),

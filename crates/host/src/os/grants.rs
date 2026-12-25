@@ -66,6 +66,11 @@ impl Grants {
     }
 }
 
+/// Node reads the settings of OpenSSL before it runs anything, and stops when it may not: it is given empty ones.
+pub fn openssl() -> Vec<(String, Option<String>)> {
+    vec![("OPENSSL_CONF".into(), Some("/dev/null".into()))]
+}
+
 /// Whether one of two folders is in the other.
 fn touch(one: &Path, other: &Path) -> bool {
     one.starts_with(other) || other.starts_with(one)

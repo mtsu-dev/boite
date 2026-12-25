@@ -3,13 +3,16 @@
 #[cfg(unix)]
 mod antigravity;
 #[cfg(unix)]
-mod fakes;
+pub mod fakes;
+#[cfg(unix)]
+mod known;
 #[cfg(unix)]
 mod levels;
 #[cfg(unix)]
 mod native;
 #[cfg(unix)]
 mod plans;
+mod real;
 #[cfg(unix)]
 mod yields;
 

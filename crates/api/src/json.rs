@@ -6,7 +6,7 @@ use serde::{
     de::{DeserializeOwned, Error},
 };
 use serde_json::value::RawValue;
-use std::marker::PhantomData;
+use std::{borrow::Cow, marker::PhantomData};
 
 /// The JSON text of a `T`. The side that needs the value asks for it with [`Json::read`].
 #[derive(Serialize, Deserialize)]
@@ -61,6 +61,46 @@ impl<T> std::fmt::Debug for Json<T> {
     }
 }
 
+/// Reads JSON that another program wrote. Many are written in JavaScript, whose own reader takes what ours refuses: half
+/// of a character, a byte order mark before the text, and bytes that are no text.
+pub fn read<T: DeserializeOwned>(text: impl AsRef<[u8]>) -> serde_json::Result<T> {
+    serde_json::from_str(&mended(&text))
+}
+
+/// The text of such JSON, for a value that borrows from it.
+pub fn mended<T: AsRef<[u8]> + ?Sized>(text: &T) -> Cow<'_, str> {
+    let text = text.as_ref();
+    match String::from_utf8_lossy(text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text)) {
+        Cow::Borrowed(text) => whole(text),
+        Cow::Owned(text) => whole(&text).into_owned().into(),
+    }
+}
+
+/// The same JSON without halves of characters. A text that JavaScript cut in the middle of an emoji ends in `\ud83d`, which
+/// becomes the character that a page shows for it.
+pub fn whole(text: &str) -> Cow<'_, str> {
+    if !["\\ud", "\\uD"].iter().any(|half| text.contains(half)) {
+        return text.into();
+    }
+    let unit = |at: usize| u16::from_str_radix(text.get(at..at + 6)?.strip_prefix("\\u")?, 16).ok();
+    let (mut mended, mut done, mut at) = (String::new(), 0, 0);
+    while let Some(next) = text.as_bytes().get(at..).and_then(|rest| rest.iter().position(|byte| *byte == b'\\')) {
+        at += next;
+        at += match (unit(at), unit(at + 6)) {
+            (Some(0xD800..=0xDBFF), Some(0xDC00..=0xDFFF)) => 12,
+            (Some(0xD800..=0xDFFF), _) => {
+                mended += &text[done..at];
+                mended += "\\ufffd";
+                done = at + 6;
+                6
+            }
+            // A backslash that another one stands for begins nothing.
+            _ => 2,
+        };
+    }
+    if done == 0 { text.into() } else { (mended + &text[done..]).into() }
+}
+
 /// One JSON object with the fields of two, neither of which is read. No name may be in both.
 pub fn merge(object: &str, more: &str) -> String {
     let start = object.trim_end().strip_suffix('}').expect("a JSON object").trim_end();
@@ -102,5 +142,18 @@ mod tests {
         assert_eq!(merge(r#"{"a":1}"#, r#"{"b":2}"#), r#"{"a":1,"b":2}"#);
         assert_eq!(merge("{}", r#"{"b":2}"#), r#"{"b":2}"#);
         assert_eq!(merge(r#"{"a":1}"#, "{ }"), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn half_a_character_is_read_as_an_unknown_one() {
+        let said = |text: &str| read::<String>(text).unwrap();
+        assert_eq!(said(r#""one \ud83d""#), "one \u{fffd}");
+        assert_eq!(said(r#""\uDE00\n two""#), "\u{fffd}\n two");
+        assert_eq!(said(r#""\ud83d\ud83d\ude00\ud83dx \uD83D\uDE00""#), "\u{fffd}\u{1f600}\u{fffd}x \u{1f600}");
+        assert_eq!(said(r#""C:\\ud83d\\""#), "C:\\ud83d\\", "no character at all");
+        assert!(matches!(whole(r#""\ud83d\ude00""#), Cow::Borrowed(_)));
+        assert_eq!(whole("{\"\\ud83d\\\u{e9}"), "{\"\\ufffd\\\u{e9}", "what is no JSON does no harm");
+        assert!(read::<String>(r#""\ud83"#).is_err());
+        assert_eq!(read::<String>(b"\xEF\xBB\xBF\"a\xFF\"").unwrap(), "a\u{fffd}");
     }
 }

@@ -209,7 +209,13 @@ async fn the_machine_is_the_one_that_it_was() {
     before.keep("web-push.keys", &json!({ "publicKey": public, "privateKey": BASE64_URL.encode(private) }));
     before.keep("web-push.subscriptions", &json!({ session: Browser::new().subscription() }));
     before.keep("agents:limits", &json!({ "paused": true, "backgroundConcurrency": 2 }));
-    before.keep("settings", &json!({ "shortAnswers": false, "quotaOrder": [ACCOUNT] }));
+    let agent = |mode: &str, value: &str| json!({ "mode": mode, "value": value });
+    let profiles = |mode: &str| {
+        json!([{ "id": "work", "name": "Work", "userAgent": agent(mode, "Mozilla/5.0 (X11) Stage/1") },
+            { "id": "shop", "name": "Shop", "userAgent": agent("suffix", "Stage/1") }, { "id": "bare", "name": "Bare" }])
+    };
+    let settings = json!({ "shortAnswers": false, "quotaOrder": [ACCOUNT], "browserProfiles": profiles("suffix") });
+    before.keep("settings", &settings);
     let input = json!({ "input": { "text": "half a thought", "attachments": [], "queued": [], "paused": false },
         "draft": { "projectId": "prj_00000000000000000001", "worktree": false } });
     before.write("drafts", "draft", 5, &input);
@@ -225,6 +231,7 @@ async fn the_machine_is_the_one_that_it_was() {
     assert_eq!((status.subscribed, status.public_key), (true, public), "what its browser subscribed to");
     let chosen = core.call::<settings::Get>(Empty {}).await;
     assert_eq!(json!([chosen.short_answers, chosen.quota_order]), json!([false, [ACCOUNT]]));
+    assert_eq!(json!(chosen.browser_profiles), profiles("replace"), "a whole one was read as one in place of its own");
     assert_eq!(core.call::<accounts::List>(Empty {}).await[0].id.to_string(), ACCOUNT);
     let [project] = &core.call::<projects::List>(Empty {}).await[..] else { panic!("one project") };
     assert_eq!(project.auto_remove_worktrees, Some(true), "nothing is held back");

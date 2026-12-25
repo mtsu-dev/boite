@@ -177,7 +177,8 @@ async fn converse(
         let refused = |id: &RawValue, error| {
             server.app.hub.lock().send(To::Client(client), Frame::answer(id, &Err::<(), _>(error)));
         };
-        match serde_json::from_slice::<Call>(frame.payload()) {
+        let asked = api::json::mended(frame.payload());
+        match serde_json::from_str::<Call>(&asked) {
             // The same greeting again only asks whether anybody is there.
             Ok(Call { id: Some(id), method, .. }) if method == "hello" => {
                 server.app.hub.lock().send(To::Client(client), Frame::answer(&id, &Ok(server.welcome(caller))));
@@ -201,7 +202,7 @@ type Refusal = (u16, Option<(Box<RawValue>, Error)>);
 /// What a program says it is called, whether or not it is let in.
 fn called(greeting: Option<&WebFrame>) -> String {
     let said = greeting.filter(|frame| frame.payload().len() <= LARGEST_HELLO);
-    let said = said.and_then(|frame| serde_json::from_slice::<Value>(frame.payload()).ok());
+    let said = said.and_then(|frame| api::json::read::<Value>(frame.payload()).ok());
     said.and_then(|said| Some(said.pointer("/params/client/name")?.as_str()?.to_owned())).unwrap_or_default()
 }
 
@@ -210,8 +211,8 @@ fn called(greeting: Option<&WebFrame>) -> String {
 /// One that is refused is told why before the connection closes: a device decides from it whether to try again.
 fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, Named, Vec<String>), Refusal> {
     let unknown = (close::UNAUTHORIZED, None);
-    let hello = Some(frame.payload()).filter(|hello| hello.len() <= LARGEST_HELLO);
-    let call = hello.and_then(|hello| serde_json::from_slice::<Call>(hello).ok());
+    let hello = Some(frame.payload()).filter(|hello| hello.len() <= LARGEST_HELLO).map(api::json::mended);
+    let call = hello.as_deref().and_then(|hello| serde_json::from_str::<Call>(hello).ok());
     let Some(Call { id: Some(id), method, params, .. }) = call else { return Err(unknown) };
     let refused = |code, error| Err((code, Some((id.clone(), error))));
     if method != "hello" {

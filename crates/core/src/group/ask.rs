@@ -99,7 +99,7 @@ impl Asked {
     pub fn open(app: &App, from: &str, theirs: &str, body: &[u8]) -> Result<(Self, Answer)> {
         let way = Way { from: from.into(), to: app.keys.id.clone() };
         let (text, answer) = seal::open(body, &app.keys, way.clone(), None)?;
-        let asked: Self = serde_json::from_str(read(theirs, "", &text)?)?;
+        let asked: Self = api::json::read(read(theirs, "", &text)?)?;
         if asked.goes(&way.from, &way.to) {
             Ok((asked, answer))
         } else {
@@ -110,7 +110,7 @@ impl Asked {
     /// What the machine `from` only signed, for all to read.
     pub fn signed(app: &App, from: &str, theirs: &str, signature: &str, body: &[u8]) -> Result<Self> {
         let text = std::str::from_utf8(body)?;
-        let asked: Self = serde_json::from_str(text)?;
+        let asked: Self = api::json::read(text)?;
         let is_theirs = keys::vouched(theirs, text, signature) && asked.goes(from, &app.keys.id);
         if is_theirs { Ok(asked) } else { Err(anyhow!("somebody else says it").into()) }
     }
@@ -154,7 +154,7 @@ impl Reply {
 
     /// The same of a text whose signature was looked at.
     pub fn of(text: &str, nonce: &str) -> anyhow::Result<Self> {
-        let reply: Self = serde_json::from_str(text)?;
+        let reply: Self = api::json::read(text)?;
         anyhow::ensure!(reply.nonce == nonce, "it answers another question");
         Ok(reply)
     }

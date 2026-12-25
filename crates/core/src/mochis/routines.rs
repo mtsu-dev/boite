@@ -4,14 +4,15 @@ mod again;
 mod due;
 
 pub use again::{again, changed};
-pub use due::{came_to, due, ended, looked, run, start};
+pub use due::{due, ended, let_go, looked, missed, run, start};
 
-use super::{Mochi, apart, called, schedule, settings, words::text};
+use super::{Mochi, apart, called, facts, schedule, settings, words::text};
 use crate::{
     Caller,
     error::{Error, Result, refuse},
     store::{Db, Row, Tx},
     timers::{self, Timer},
+    typed,
 };
 use api::{
     MochiId, Removed, RoutineId, Time,
@@ -127,8 +128,7 @@ fn write(
     }
     fields["agentId"] = json!(mochi.profile.id);
     fields["updatedAt"] = json!(tx.now);
-    let wrong = |error| Error::Invalid(format!("routine: {error}"));
-    let mut routine = serde_json::from_value::<Routine>(fields).map_err(wrong)?;
+    let mut routine = typed::read::<Routine>(&fields).map_err(Error::Invalid)?;
     routine.name = text("name", &routine.name, 80, true)?;
     routine.prompt = text("prompt", &routine.prompt, 4_000, true)?;
     let check = text("check", routine.check.as_deref().unwrap_or_default(), 2_000, false)?;
@@ -143,6 +143,9 @@ fn write(
     routine.revision += 1;
     tx.put(&routine)?;
     arm(tx, &routine)?;
+    if !routine.enabled {
+        facts::untell(tx, routine.agent_id, &key(routine.id))?;
+    }
     if routine.builtin.is_some() {
         settings::changed(tx, routine.agent_id)?;
     }
@@ -248,7 +251,10 @@ pub fn move_brief(tx: &mut Tx, mochi: MochiId, time: Option<&str>) -> Result<()>
     };
     let mut value = json!({ "enabled": time.is_some() });
     if let Some(time) = time {
-        value["schedule"] = json!({ "kind": "daily", "time": time, "timezone": schedule::zone() });
+        value["schedule"] = match routine.schedule {
+            Schedule::Daily { timezone, days, .. } => json!(Schedule::Daily { time: time.into(), timezone, days }),
+            _ => json!({ "kind": "daily", "time": time, "timezone": schedule::zone() }),
+        };
     }
     let Value::Object(value) = value else { return Ok(()) };
     save(tx, SaveParams { id: Some(routine.id), expected_revision: None, thread_id: None, value }).map(drop)
@@ -273,6 +279,7 @@ pub fn remove(tx: &mut Tx, asked: RoutineParams) -> Result<Removed> {
 pub fn forget(tx: &mut Tx, routine: &Routine) -> Result<()> {
     timers::unset(tx, &Timer::Routine(routine.id))?;
     apart::forget(tx, routine.id)?;
+    due::forget_read(tx, routine.id)?;
     tx.execute("DELETE FROM facts WHERE mochi = ?1 AND key = ?2", (routine.agent_id, key(routine.id)))?;
     tx.remove::<Routine>(routine.id)?;
     tx.mochis_changed();

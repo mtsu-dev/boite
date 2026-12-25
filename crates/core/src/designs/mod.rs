@@ -119,6 +119,10 @@ impl Desk {
 
     fn create(&self, asked: CreateParams) -> Result<Document> {
         let title = asked.title.trim().to_string();
+        // Somebody wrote this one: only what an imported page is called is cut.
+        if !document::is_text(&title, document::NAME) {
+            refuse!("design.create title must be 1 to 160 characters");
+        }
         let mut tokens = asked.tokens_css.unwrap_or_else(|| include_str!("tokens.css").into());
         if asked.from_project_tokens {
             let system = system::extract(&self.cwd);

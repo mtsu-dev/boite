@@ -154,6 +154,8 @@ where it is.
   the owner has the same page, with the gear opening as a sheet; a paired
   device has none.
 - The download is limited to 64 MB, over https only.
+- A plugin that is a script runs with Bun. Boite downloads Bun from GitHub
+  once, about 50 MB, when the first such plugin is installed or runs.
 - Plugins detected in your [brain](brain.md) folder are agent plugins, not
   these: install them through their agent.
 

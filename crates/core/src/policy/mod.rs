@@ -80,11 +80,11 @@ pub fn routes(routes: &mut Routes) {
 
 /// Follows the file for as long as the core runs.
 pub fn start(app: &'static App) {
-    app.policy.lock().complain();
+    app.policy_followed.lock().complain();
     tokio::spawn(async move {
         loop {
             sleep(EVERY).await;
-            if read() != *app.policy.lock()
+            if read() != *app.policy_followed.lock()
                 && let Err(error) = block_in_place(|| look(app))
             {
                 log!("the policy of this machine: {error:?}");
@@ -96,29 +96,38 @@ pub fn start(app: &'static App) {
 /// Reads the file. When it says something new, the clients are told, and all that follows from it is done.
 fn look(app: &'static App) -> Result<Policy> {
     let now = read();
-    let before = mem::replace(&mut *app.policy.lock(), now.clone());
+    let before = mem::replace(&mut *app.policy_followed.lock(), now.clone());
     if now != before {
         now.complain();
-        providers::reload(app)?;
-        app.telemetry.ruled();
-        app.write(|tx| {
-            tx.emit(&Changed(now.told()));
-            announcements::ruled(tx)?;
-            contacts::catch_up(tx)?;
-            tx.then(contacts::switched);
-            tx.then(builds::look_again);
-            if now.forbids(Rule::AgentDesktop) {
-                tx.then(desktop::computer::end_all);
-                tx.then(desktop::pointer::stop_all);
-            }
-            settings::ruled(tx, &before, &now)?;
-            mochis::mail::look_again(tx)
-        })?;
-        if before.forbids(Rule::Mcp) != now.forbids(Rule::Mcp) {
-            mcp::ruled(app);
+        if let Err(error) = follow(app, &before, &now) {
+            // The new rules are in force all the same. What follows from them is tried again at the next look.
+            *app.policy_followed.lock() = before;
+            return Err(error);
         }
     }
     Ok(now.told())
+}
+
+fn follow(app: &'static App, before: &Rules, now: &Rules) -> Result<()> {
+    providers::reload(app)?;
+    app.telemetry.ruled();
+    app.write(|tx| {
+        tx.emit(&Changed(now.told()));
+        announcements::ruled(tx)?;
+        contacts::catch_up(tx)?;
+        tx.then(contacts::switched);
+        tx.then(builds::look_again);
+        if now.forbids(Rule::AgentDesktop) {
+            tx.then(desktop::computer::end_all);
+            tx.then(desktop::pointer::stop_all);
+        }
+        settings::ruled(tx, before, now)?;
+        mochis::mail::look_again(tx)
+    })?;
+    if before.forbids(Rule::Mcp) != now.forbids(Rule::Mcp) {
+        mcp::ruled(app);
+    }
+    Ok(())
 }
 
 /// The most that may be told of how Boite is used.

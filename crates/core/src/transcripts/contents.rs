@@ -94,11 +94,11 @@ pub fn failures(folder: &Path) -> Vec<Failure> {
 pub fn records(pack: &Path) -> Result<impl Iterator<Item = (u64, Option<Value>)> + use<>> {
     let lines = BufReader::new(zstd::Decoder::new(File::open(pack)?)?).lines();
     let written = lines.map_while(Result::ok).filter(|line| !line.is_empty());
-    Ok((1..).zip(written.map(|line| serde_json::from_str(&line).ok())))
+    Ok((1..).zip(written.map(|line| api::json::read(&line).ok())))
 }
 
 /// When a record was written.
-fn written(record: &Value) -> Option<Time> {
+pub fn written(record: &Value) -> Option<Time> {
     let ours = [&record["t"], &record["turn"]["queuedAt"], &record["message"]["createdAt"]];
     let there = || record["timestamp"].as_str().map(moment).filter(|at| *at != Time::default());
     ours.into_iter().find_map(Value::as_i64).map(Time).or_else(there)
@@ -122,6 +122,7 @@ fn failed(record: &Value, tools: &mut HashMap<String, String>) -> Vec<Wrong> {
         Some("error") => wrong.push(("error", None, words(&body["message"]))),
         Some("stream_error") => wrong.push(("stream_error", None, words(&body["message"]))),
         Some("turn_aborted") => wrong.push(("turn_aborted", None, words(&body["reason"]))),
+        Some("item_completed") => wrong.extend(item(&body["item"])),
         _ => {}
     }
     let said = &record["message"]["content"];
@@ -144,10 +145,28 @@ fn failed(record: &Value, tools: &mut HashMap<String, String>) -> Vec<Wrong> {
     if let Some(error) = record["turn"]["error"].as_str() {
         wrong.push(("turn", None, error.into()));
     }
-    for part in record["parts"].as_array().into_iter().flatten().filter(|part| part["status"] == "error") {
+    let is_wrong =
+        |part: &&Value| part["status"] == "error" || part["status"] == "denied" || ended_badly(&part["exitCode"]);
+    for part in record["parts"].as_array().into_iter().flatten().filter(is_wrong) {
         wrong.push(("tool", part["name"].as_str().map(Into::into), words(&part["output"])));
     }
     wrong
+}
+
+/// What Codex did by itself, such as a command that its tool ran: often nothing else tells that it failed.
+fn item(item: &Value) -> Option<Wrong> {
+    let error = &item["error"];
+    let is_wrong = ended_badly(&item["exit_code"])
+        || item["status"] == "failed"
+        || item["status"] == "declined"
+        || !(error.is_null() || *error == false || *error == "");
+    let said = ["aggregated_output", "stderr", "error", "output", "status"].map(|name| words(&item[name]));
+    let why = said.into_iter().find(|said| !said.trim().is_empty()).unwrap_or_default();
+    is_wrong.then(|| ("item", item["type"].as_str().map(Into::into), why))
+}
+
+fn ended_badly(code: &Value) -> bool {
+    code.as_i64().is_some_and(|code| code != 0)
 }
 
 /// Whether the output of a call of Codex tells of a failure, which only its words do.
@@ -201,25 +220,49 @@ mod tests {
         let output =
             |id: &str, output: &str| body(json!({ "type": "function_call_output", "call_id": id, "output": output }));
         let wrapped = json!({ "output": "gone", "metadata": { "exit_code": 9 } }).to_string();
+        let ran = |mut item: Value| {
+            item["type"] = "command_execution".into();
+            json!({ "type": "event_msg", "payload": { "type": "item_completed", "item": item } })
+        };
         let lines = [
             body(json!({ "type": "function_call", "call_id": "b", "name": "shell" })),
             output("b", "Exit code: 0\nerror: only a word"),
             output("b", "Exit code: 2"),
             output("c", &wrapped),
             json!({ "type": "event_msg", "payload": { "type": "turn_aborted", "reason": "interrupted" } }),
+            ran(json!({ "exit_code": 0, "status": "completed", "aggregated_output": "fine", "error": null })),
+            ran(json!({ "exit_code": 101, "status": "failed", "aggregated_output": "", "stderr": "no such crate" })),
+            ran(json!({ "status": "declined" })),
         ];
         let shell = Some("shell".to_string());
         let expected = [
             ("tool", shell, "Exit code: 2".into()),
             ("tool", None, wrapped.clone()),
             ("turn_aborted", None, "interrupted".into()),
+            ("item", Some("command_execution".into()), "no such crate".into()),
+            ("item", Some("command_execution".into()), "declined".into()),
         ];
         assert_eq!(of(&lines), expected);
 
-        let parts =
-            json!([{ "type": "tool", "name": "Edit", "status": "error", "output": "stale" }, { "type": "text" }]);
+        let call = |name: &str, status: &str, output: &str| json!({ "type": "tool", "name": name, "status": status, "output": output });
+        let mut ended = call("Bash", "done", "2 tests failed");
+        ended["exitCode"] = 1.into();
+        let parts = json!([
+            call("Edit", "error", "stale"),
+            call("Write", "denied", "not there"),
+            call("Read", "done", "all"),
+            ended,
+            { "type": "text" }
+        ]);
         let ours =
             [json!({ "k": "turn", "turn": { "error": "it stopped" } }), json!({ "k": "message", "parts": parts })];
-        assert_eq!(of(&ours), [("turn", None, "it stopped".into()), ("tool", Some("Edit".into()), "stale".into())]);
+        let of_a = |name: &str, why: &str| ("tool", Some(name.into()), why.into());
+        let expected = [
+            ("turn", None, "it stopped".into()),
+            of_a("Edit", "stale"),
+            of_a("Write", "not there"),
+            of_a("Bash", "2 tests failed"),
+        ];
+        assert_eq!(of(&ours), expected);
     }
 }

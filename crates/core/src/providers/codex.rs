@@ -1,6 +1,6 @@
 //! What Codex starts with, besides what each agent does.
 
-use super::Provider;
+use super::{Provider, newest::is_newer};
 use crate::{
     error::Result,
     gateway,
@@ -41,9 +41,15 @@ pub fn complete(db: &Db, provider: &Provider, thread: &Thread, session: &mut Ses
 /// Where Codex begins a summary beside the work by itself, if it does.
 pub fn starts_at(db: &Db, provider: &Provider, thread: &Thread, rules: &CompactionPolicy) -> Result<Option<u8>> {
     let window = thread.context.as_ref().and_then(|context| context.window);
-    // A provider that is not OpenAI's may not know how, and neither may a gateway.
-    let sums_up = !names_provider(&provider.args) && gateway::of(db, provider)?.is_none();
+    // A provider that is not OpenAI's may not know how, and neither may a gateway or an older Codex.
+    let is_able = provider.version().is_none_or(sums_up);
+    let sums_up = is_able && !names_provider(&provider.args) && gateway::of(db, provider)?.is_none();
     Ok(limit(rules).zip(window).filter(|_| rules.background_compaction && sums_up).map(share))
+}
+
+/// Whether this version makes a summary beside the work.
+fn sums_up(version: &str) -> bool {
+    is_newer("0.162.999", version)
 }
 
 /// Codex counts in percent of the window, not of what the person allows.
@@ -68,6 +74,12 @@ mod tests {
     #[test]
     fn a_summary_begins_at_a_share_of_the_window() {
         assert_eq!([(100_000, 200_000), (1, 1_000_000), (900_000, 200_000)].map(share), [40, 1, 100]);
+    }
+
+    #[test]
+    fn an_older_codex_leaves_the_summary_to_the_copies_of_boite() {
+        let versions = ["0.144.6", "0.162.1", "0.163.0-alpha.2", "0.163.0", "0.179.0", "1.0.0"];
+        assert_eq!(versions.map(sums_up), [false, false, true, true, true, true]);
     }
 
     #[test]

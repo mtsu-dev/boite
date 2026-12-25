@@ -181,7 +181,8 @@ async fn work(
 async fn bring(app: &'static App, mut wanted: Wanted, last: Option<&Installed>) -> Result<(Wanted, Coming)> {
     let id = wanted.manifest.id.clone();
     if let Some(entry) = recommended::of(&id) {
-        let _ = timeout(LOOK, updates::check(app, &id)).await;
+        // On its own: whoever stops the install, or is tired of waiting, does not leave it half done.
+        let _ = timeout(LOOK, tokio::spawn(updates::check(app, &entry.manifest.id))).await;
         wanted.manifest = updates::target(app, entry, last.map(|plugin| &plugin.manifest));
     }
     let manifest = &wanted.manifest;
@@ -241,7 +242,7 @@ pub async fn uninstall(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<Plugin
     programs::forget(app, &id).await;
     access::revoke(app, &id);
     pools::forget(app, &id);
-    disk::remove(app, &id)?;
+    disk::remove(app, &id).await?;
     // Last: one that could not go keeps what its owner narrowed. Its data stays, and so does the address of its gateway.
     choices::change(app, &id, |chosen| {
         *chosen = choices::Choices { port: chosen.port, ..Default::default() };

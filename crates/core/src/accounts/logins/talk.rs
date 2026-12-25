@@ -63,8 +63,10 @@ impl Talk {
 
     /// What to say of an agent that ended before it was signed in, after these last words.
     pub fn gone(&self, code: Option<i32>, last: String) -> String {
-        let Way::Acp { .. } = self.way else { return last };
         let code = code.map_or("unknown".into(), |code| code.to_string());
+        if self.is_codex() {
+            return format!("Codex closed during sign-in (exit {code}). Retry the connection.");
+        }
         let why = format!("the agent exited with code {code} before it authenticated");
         if last.is_empty() { why } else { format!("{why}: {last}") }
     }
@@ -104,7 +106,7 @@ impl Talk {
                 Heard::Nothing
             }
             // Some print a line of text among their messages.
-            (None, _) if !line.starts_with('{') => Heard::Text(line.into()),
+            (None, Way::Acp { .. }) if !line.starts_with('{') => Heard::Text(line.into()),
             _ => Heard::Nothing,
         }
     }

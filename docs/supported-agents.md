@@ -62,7 +62,7 @@ individual switches.
 | Codex | Yes | Yes | Yes | Yes | No | Yes |
 | OpenCode 2 | Yes | Yes | Yes | No | No | No |
 | OpenCode 1 (obsolete) | No | Yes | Yes | No | No | No |
-| Muse Code | Yes | Yes | Yes | No | No | No |
+| Muse Code | Yes | Yes | Yes | No | No | Yes |
 | Antigravity | Yes | No | Yes | No | No | No |
 | Grok | No | Yes | Yes | No | No | No |
 | Hermes Agent | Yes | No | Yes | No | No | No |

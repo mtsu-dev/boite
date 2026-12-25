@@ -60,6 +60,11 @@ impl Claude {
         if fixed(from) != fixed(to) || limit(from) != limit(to) || moves && (to.model.is_none() || may_have_it) {
             return false;
         }
+        // One that runs takes the flag, says so, and on some accounts goes on at the usual speed. Only one that
+        // started with it is fast for certain.
+        if is_free && fast(to) && (moves || !fast(from)) {
+            return false;
+        }
         if from.limit() != to.limit() {
             self.is_unfit = true;
             out.event(Event::Warning(limit::WAITS.into()));

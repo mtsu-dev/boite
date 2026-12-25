@@ -131,7 +131,7 @@ async fn document(address: &str) -> Result<Option<Value>> {
         let answer = ask(request.body(vec![])?, host(&at)).await?;
         let next = answer.headers().get(LOCATION).filter(|_| answer.status().is_redirection());
         let Some(next) = next.and_then(|next| next.to_str().ok()?.parse().ok()) else {
-            let found = answer.status().is_success().then(|| serde_json::from_slice::<Value>(answer.body()).ok());
+            let found = answer.status().is_success().then(|| api::json::read::<Value>(answer.body()).ok());
             return Ok(found.flatten().filter(Value::is_object));
         };
         at = web::onward(at, next)?;

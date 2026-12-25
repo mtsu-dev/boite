@@ -8,6 +8,7 @@ mod relay;
 use crate::{
     core::{Core, Folder, soon, words},
     devices::{Phone, knock, refusal},
+    team::spawn,
     workspace::fetch,
 };
 use api::{
@@ -21,6 +22,7 @@ use api::{
     letters::Address,
     messages::Part,
     panel::{Reveal, Revealed},
+    permissions::Requested,
     settings,
     talk::{self, Changed, Check, Identity, ListContacts, Peer, Read, Search, SendParams, Trust, TrustParams, Untrust},
     turns::Finished,
@@ -123,7 +125,7 @@ async fn dial(near: &Core, far: &str) -> WebSocket<TcpStream> {
 }
 
 /// What a machine answers to a client that says hello to it through another one, and the line to it.
-async fn through(near: &Core, far: &str, hello: &Hello, relay: Value) -> (Value, WebSocket<TcpStream>) {
+pub async fn through(near: &Core, far: &str, hello: &Hello, relay: Value) -> (Value, WebSocket<TcpStream>) {
     let mut socket = dial(near, far).await;
     let mut params = json!(hello);
     params["relay"] = relay;
@@ -335,6 +337,31 @@ async fn a_machine_that_was_off_hears_what_it_missed() {
     host.call::<Remove>(MachineParams { core_id: guest_id }).await;
     let mut guest = Core::start(&folders[1]).await;
     until(&mut guest, Option::is_none).await;
+}
+
+/// One that works for the agent of another machine is found, read and written to as that agent is.
+#[tokio::test]
+async fn an_agent_finds_the_subagents_of_another_machine() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut host, mut guest) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let (host_id, guest_id) = join(&mut host, &mut guest).await;
+    let near = End::new(&mut host, &folders[0], &host_id).await;
+    let far = End::new(&mut guest, &folders[1], &guest_id).await;
+    let peer = Peer { read_threads: Some(true), ..host.call::<Identity>(Empty {}).await };
+    guest.call::<Trust>(TrustParams { peer }).await;
+    let child = spawn(&guest, far.thread, "I sand the door\n/allow rest").await;
+    guest.hear::<Requested>(|asked| asked.0.thread_id == child).await;
+
+    let to = End { thread: child, core: guest_id };
+    let found = host.ask::<ListContacts>(json!({ "threadId": near.thread })).await;
+    assert!(found.agents.iter().any(|one| one.thread_id == child), "{found:?}");
+    let found = host.ask::<Search>(json!({ "threadId": near.thread, "query": "sand door" })).await.matches;
+    assert!(found.iter().any(|one| one.contact.thread_id == child), "{found:?}");
+    let page = host.ask::<Read>(json!({ "threadId": near.thread, "target": to.address() })).await;
+    assert_eq!((page.contact.thread_id == child, page.entries.is_empty()), (true, false), "{page:?}");
+    let letter = json!({ "threadId": near.thread, "to": to.address(), "text": "Is it smooth?", "requestId": "1" });
+    let sent = host.ask::<talk::Send>(letter).await.id;
+    assert_eq!(settled(&mut host, &near, &sent).await["status"], "delivered");
 }
 
 #[tokio::test]

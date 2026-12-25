@@ -117,6 +117,25 @@ async fn an_account_of_its_own_has_what_the_person_has() {
 }
 
 #[tokio::test]
+async fn a_subagent_of_another_agent_has_the_login_that_is_there() {
+    let folder = Folder::new();
+    let auth = json!({ "kind": "oauth-cli", "session": ["auth.json"], "optional": true });
+    agent(&folder, "eager", json!({ "auth": auth }));
+    let core = alone(&folder).await;
+    let first = list(&core).await.into_iter().find(|one| one.provider_id == "eager").unwrap();
+    assert_eq!((first.isolation_dir, first.status), (None, AccountStatus::Unknown));
+    let other = add(&core, "eager", true).await;
+    fs::write(Path::new(&other.isolation_dir.unwrap()).join("auth.json"), "{}").unwrap();
+    let check = accounts::CheckParams { account_id: other.id, refresh: false };
+    assert_eq!(core.call::<accounts::Check>(check).await.status, AccountStatus::Ok);
+    let parent = core.thread(&folder).await.id;
+    let models = core.ask::<api::team::ListModels>(json!({ "threadId": parent })).await;
+    let offered = models.choices.iter().find(|choice| choice.provider_id == "eager").unwrap();
+    assert_eq!(offered.account_id, other.id);
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn the_hooks_of_a_person_are_counted_where_the_agent_reads_them() {
     let folder = Folder::new();
     let person = folder.path().join("home").join(".hermes");
@@ -170,13 +189,13 @@ async fn a_program_signs_someone_in() {
         &folder.path().join("signs"),
         r#"
         echo "Terms: https://agent.example/terms"
-        printf '\033[1mOpen https://agent.example/oauth?state=1\033[0m\n' >&2
+        printf '\033[1mOpen:https://agent.example/oauth?state=1\033[0m\n' >&2
         read code
         test "$code" = right || { echo "Wrong code"; exit 3; }
-        echo "$PLACE" > "$HERMES_HOME/auth.json"
+        echo "$PLACE" > "$1/auth.json"
         echo Welcome"#,
     );
-    let login = json!({ "command": [signs], "env": { "PLACE": "{isolationDir}" } });
+    let login = json!({ "command": [signs, "{isolationDir}"], "env": { "PLACE": "{isolationDir}" } });
     agent(&folder, "signer", json!({ "login": login }));
     let mut core = alone(&folder).await;
     let all = list(&core).await;
@@ -187,7 +206,7 @@ async fn a_program_signs_someone_in() {
 
     let id = add(&core, "signer", true).await.id;
     core.call::<accounts::SignIn>(of(id)).await;
-    let link = |login: &Login| login.url.as_ref().is_some_and(|url| url.ends_with("/oauth?state=1"));
+    let link = |login: &Login| login.url.as_ref().is_some_and(|url| url == "https://agent.example/oauth?state=1");
     core.hear::<Login>(|login| login.output.ends_with("state=1") && link(login)).await;
     assert!(core.client.call::<accounts::SignIn>(&of(id)).await.is_err(), "one at a time");
     assert!(link(&core.call::<accounts::SignIns>(Empty {}).await[0]));
@@ -289,6 +308,7 @@ async fn an_agent_signs_someone_in_itself() {
             *account/read*) echo '{"id":2,"result":{"account":{"email":"me@example.com"}}}'; read nothing; exit;;
         esac
         echo '{"id":2,"result":{"loginId":"a","verificationUrl":"https://agent.example/device","userCode":"AB-12"}}'
+        if [ -e "$HERMES_HOME/auth.json" ]; then echo 'ERROR no plugins' >&2; exit 3; fi
         echo '{}' > "$HERMES_HOME/auth.json"
         echo '{"method":"account/login/completed","params":{"loginId":"a","success":true,"error":null}}'
         read nothing"#,
@@ -334,6 +354,15 @@ async fn an_agent_signs_someone_in_itself() {
         ("https://agent.example/device\nAB-12", "https://agent.example/device")
     );
     core.hear::<Login>(|login| login.state == LoginState::Done).await;
+
+    core.call::<accounts::SignIn>(of(id)).await;
+    let ended = |login: &Login| {
+        let shows = login.url.is_none() || login.output.contains("AB-12");
+        assert!(login.state != LoginState::Running || shows, "its log took the place of the code: {}", login.output);
+        login.state == LoginState::Failed
+    };
+    let failed = core.hear::<Login>(ended).await;
+    assert_eq!(failed.output, "Codex closed during sign-in (exit 3). Retry the connection.");
     core.stop().await;
 }
 

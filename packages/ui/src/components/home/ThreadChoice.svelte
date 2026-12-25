@@ -24,7 +24,7 @@
   const popover = new Closing();
   let trigger = $state<HTMLButtonElement | undefined>(undefined);
   let byKeyboard = $state(false);
-  const machine = $derived(workspace.machinesOr(store).find(entry => entry.store === store)!);
+  const machine = $derived((workspace.machines.find(entry => entry.store === store) ?? workspace.machinesOr(store).find(entry => entry.store === store))!);
 
   /** Most recent first: the conversation the owner has in mind is likely one they just used. */
   const groups = $derived.by<ProjectGroup[]>(() => {

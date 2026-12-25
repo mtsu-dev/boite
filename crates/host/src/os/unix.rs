@@ -13,7 +13,7 @@ mod look;
 mod terminal;
 mod wish;
 
-pub use family::{Table, own_output};
+pub use family::{Table, begin};
 pub use files::*;
 pub use look::{look, look_at, make_file, open_itself};
 pub use system::{SIMULATORS, Walls, computer, desktop, view};
@@ -49,14 +49,13 @@ use std::{
 };
 pub use system::{
     Changes, FOLLOWS, METERS, Orphans, Tree, adapters, certificates, documents, fence, graphics, launcher, machine,
-    share_memory, start_key,
+    read_once, share_memory, start_key,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
     process::{Child, Command},
-    task::spawn_blocking,
-    time::{sleep, timeout},
+    time::timeout,
 };
 
 /// Names a locale where nobody did: what starts from a dock or a launcher may get none, and its agents and terminals
@@ -130,9 +129,9 @@ pub fn chat_apps() -> Vec<PathBuf> {
         ".flatpak/dev.vencord.Vesktop/xdg-run",
     ];
     let named = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"].into_iter().filter_map(env::var_os);
-    // They take the first there is, too.
-    let base = named.map(PathBuf::from).find(|base| base.is_absolute()).unwrap_or_else(|| "/tmp".into());
-    let folders = FOLDERS.iter().map(|folder| base.join(folder));
+    // They take the first there is, but one that was started outside the session had others.
+    let bases = named.map(PathBuf::from).chain(["/tmp".into()]).filter(|base| base.is_absolute());
+    let folders = bases.flat_map(|base| FOLDERS.map(|folder| base.join(folder)));
     let paths = folders.flat_map(|folder| (0..10).map(move |number| folder.join(format!("discord-ipc-{number}"))));
     paths.filter(|path| path.exists()).collect()
 }
@@ -232,6 +231,8 @@ impl Keeper {
     }
 
     pub fn hold(&self, _bounds: Bounds) {}
+
+    pub fn end(&self) {}
 }
 
 /// A child and everything it started, as one thing.
@@ -242,9 +243,9 @@ pub struct Group {
 }
 
 impl Group {
-    pub fn spawn(command: &mut Command, _agent: Option<(&Keeper, &str)>) -> io::Result<(Child, Self)> {
+    pub fn spawn(command: &mut Command, agent: Option<(&Keeper, &str)>) -> io::Result<(Child, Self)> {
         lead(command.as_std_mut());
-        let (child, family) = Family::spawn(command)?;
+        let (child, family) = Family::spawn(command, agent.is_some())?;
         Ok((child, Self { family, polite: Signal::TERM }))
     }
 
@@ -253,15 +254,24 @@ impl Group {
     /// Only Windows says which process started another that is gone.
     pub fn tidy(&self) {}
 
-    /// Asks it to end, and ends it if it has not after `grace`.
-    pub fn kill(&self, grace: Duration) {
-        let (family, polite) = (self.family.clone(), self.polite);
-        tokio::spawn(async move {
-            let asked = family.clone();
-            let _ = spawn_blocking(move || asked.signal(polite)).await;
-            sleep(grace).await;
-            spawn_blocking(move || family.end());
-        });
+    /// Writes down who is to end with it, before it leaves.
+    pub fn note(&self) {
+        self.family.note();
+    }
+
+    /// Asks it to end. Says whether anybody is there to hear it.
+    pub fn ask(&self) -> bool {
+        self.family.ask(self.polite)
+    }
+
+    /// Whether one of those that were asked is still there.
+    pub fn is_there(&self) -> bool {
+        self.family.is_there()
+    }
+
+    /// Whether it left something running that is to end with the host.
+    pub fn is_left(&self) -> bool {
+        self.family.is_left()
     }
 
     /// Ends what is left of it, at once.

@@ -106,6 +106,7 @@ mod todos;
 mod token;
 mod transcripts;
 mod turns;
+pub mod typed;
 pub mod update;
 mod usage;
 mod veil;
@@ -176,8 +177,8 @@ pub struct App {
     host: Host,
     routes: Routes,
     providers: Providers,
-    /// What the clients were told of the administrator's rules.
-    policy: Mutex<policy::Rules>,
+    /// The administrator's rules as they were last followed. Those in force are always read from their file.
+    policy_followed: Mutex<policy::Rules>,
     prices: Prices,
     /// What the [chat apps](presence) of this machine are told.
     presence: presence::Presence,
@@ -195,6 +196,8 @@ pub struct App {
     /// Accounts, and gateways, that are being asked what is left of their plans.
     limits: limits::Asking,
     pools: gateway::quotas::Asking,
+    /// The sources of DeepSeek behind a gateway.
+    sources: gateway::dsh::Known,
     desktop: Mutex<Desktop>,
     apps: Mutex<Apps>,
     sessions: Mutex<Sessions>,
@@ -256,6 +259,8 @@ pub struct App {
     desktops: desktop::Desktops,
     /// What becomes of the [old conversations](transcripts).
     packing: Mutex<api::transcripts::Progress>,
+    /// What agents have of conversations that are gone for good.
+    gone: Mutex<Vec<transcripts::Gone>>,
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
     update: update::Updates,
@@ -304,7 +309,7 @@ impl App {
             host,
             routes: methods::routes(),
             providers: Providers::default(),
-            policy: Mutex::new(policy::read()),
+            policy_followed: Mutex::new(policy::read()),
             prices: Prices::default(),
             presence: presence::Presence::default(),
             wake: Wake::default(),
@@ -323,6 +328,7 @@ impl App {
             hooks: hooks::Ledger::default(),
             limits: limits::Asking::default(),
             pools: gateway::quotas::Asking::default(),
+            sources: gateway::dsh::Known::default(),
             designs: Mutex::default(),
             panel_apps: panel_apps::Live::default(),
             blocks: Mutex::default(),
@@ -365,6 +371,7 @@ impl App {
             plugins: plugins::Plugins::default(),
             incoming: Mutex::default(),
             packing: Mutex::default(),
+            gone: Mutex::default(),
         }));
         app.start(import, survivors).map_err(Error::into_anyhow)?;
         Ok(app)
@@ -379,7 +386,7 @@ impl App {
         // Its accounts first: an agent that has one needs no other.
         let old = import::open(self, import)?;
         providers::installs::settle(&self.dir);
-        providers::reload(self)?;
+        providers::start(self)?;
         bounds::start(self)?;
         accounts::start(self)?;
         let survivors = terminals::recover(self, survivors)?;

@@ -15,7 +15,7 @@ use agents::{
 };
 use anyhow::{Context, Result, bail};
 pub use apart::{forget, set_apart};
-pub use context::leave_out;
+pub use context::{leave_out, own_folder};
 use serde_json::{Map, Value};
 use server::{Plan, Server};
 use std::{

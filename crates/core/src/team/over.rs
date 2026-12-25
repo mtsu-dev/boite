@@ -7,7 +7,7 @@
 //! One that was stopped or that failed stays, to go on. One put away comes [back] when its parent or its owner writes to
 //! it. Nothing here waits: a transaction [looks](look) at the children it touched when it commits.
 
-use super::{Given, ends::say_aloud, is_at_work};
+use super::{Given, is_at_work};
 use crate::{
     App, council, drafts,
     error::Result,
@@ -25,7 +25,6 @@ use api::{
 pub fn look(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let is_there = |child: &Thread| child.parent_thread_id.is_some() && !child.archived;
     let Some(child) = tx.find::<Thread>(id)?.filter(is_there) else { return Ok(()) };
-    say_aloud(tx, &child)?;
     if is_over(tx, &child)? { threads::finish(tx, &child) } else { Ok(()) }
 }
 
@@ -91,11 +90,15 @@ pub fn back(tx: &mut Tx, child: ThreadId) -> Result<bool> {
     Ok(true)
 }
 
-/// The last core may have left before it put some of them away, or have been one that kept them all.
+/// The last core may have left before it put some of them away, or have been one that kept them all. That can be
+/// thousands to look at, and whoever changes anything waits for each change.
 pub fn sweep(app: &'static App) -> Result<()> {
-    app.write(|tx| {
-        let open = "SELECT id FROM threads WHERE parent IS NOT NULL AND NOT archived";
-        tx.all(open, [], |row| row.get(0))?.into_iter().for_each(|id| tx.look_at(id));
-        Ok(())
+    let open = "SELECT id FROM threads WHERE parent IS NOT NULL AND NOT archived";
+    let open = app.read(|view| view.all(open, [], |row| row.get::<_, ThreadId>(0)))?;
+    open.chunks(50).try_for_each(|some| {
+        app.write(|tx| {
+            some.iter().for_each(|id| tx.look_at(*id));
+            Ok(())
+        })
     })
 }

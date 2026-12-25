@@ -88,9 +88,10 @@ pub fn held(path: &Path) -> Result<Option<String>> {
             refuse!("{shown}: refused, it is not a regular file");
         }
     }
-    match fs::read_to_string(path) {
+    match fs::read(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        read => Ok(Some(read?)),
+        // Another program may write in it with letters of its own, and the mochi is to go on.
+        read => Ok(Some(String::from_utf8_lossy(&read?).into_owned())),
     }
 }
 
@@ -168,7 +169,8 @@ pub fn move_all(tx: &mut Tx, asked: RootParams) -> Result<Root> {
     if before.root == to {
         return root(tx, tx.app);
     }
-    if mochis.iter().any(|mochi| threads::is_busy(tx, mochi.thread()).unwrap_or(true)) {
+    let passes = tx.one::<i64>("SELECT 1 FROM passes LIMIT 1", [])?.is_some();
+    if passes || mochis.iter().any(|mochi| threads::is_busy(tx, mochi.thread()).unwrap_or(true)) {
         refuse!("agents are at work; move their brains once they finish");
     }
     put_household(tx, &Household { root: to.clone(), ..before })?;

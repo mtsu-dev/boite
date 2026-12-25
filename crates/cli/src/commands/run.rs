@@ -4,7 +4,7 @@ use super::{Run, find, is_plugins};
 use crate::{
     args::{Args, Usage, wrong},
     boite::{Boite, Said},
-    builds, desktop, help, msys, plugins,
+    builds, desktop, help, msys, only, plugins,
     reach::{Reach, reach},
 };
 use anyhow::{Error, Result, anyhow};
@@ -83,6 +83,7 @@ fn answer(mut args: Args) -> Result<Said> {
         false => find(args.naming()).map(|(command, length)| (command.run, length))?,
     };
     let called = args.take_words(length);
+    only::check(&args, &called)?;
     runtime()?.block_on(async {
         let Reach { client, principal, is_agent, thread } =
             reach(&args, &called).await.map_err(|error| help::guessed(&called).unwrap_or(error))?;

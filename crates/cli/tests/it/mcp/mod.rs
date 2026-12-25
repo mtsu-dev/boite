@@ -1,6 +1,7 @@
 //! The MCP servers of a person: a program the test writes and a site it plays, the agents that call them for real, and
 //! what never comes out of them.
 
+mod cost;
 mod offers;
 #[cfg(unix)]
 mod own;

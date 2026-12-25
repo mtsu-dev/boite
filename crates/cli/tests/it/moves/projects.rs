@@ -1,10 +1,13 @@
 //! A conversation that goes on in another project of the same machine.
 
-use crate::core::{Core, Folder, git, repository, soon};
+use crate::{
+    commands::boite,
+    core::{Core, Folder, git, holds, repository, soon},
+};
 use api::{
-    ProjectId,
+    ProjectId, accounts,
     branches::Memory,
-    messages::Role,
+    messages::{Delta, Role},
     moves, projects,
     questions::Asked,
     threads::{self, Thread},
@@ -60,6 +63,17 @@ async fn a_conversation_goes_on_in_another_project() {
     assert!(why.message.contains("already"), "{}", why.message);
 }
 
+/// A person names it in a terminal as in every other command.
+#[tokio::test]
+async fn a_command_moves_the_conversation_it_names() {
+    let (folder, core, thread, shop) = shop().await;
+    let id = thread.id.to_string();
+    let told = boite(&folder, &["thread", "move", "shop", "--thread", &id]).unwrap();
+    assert!(told.starts_with("Moved to shop ("), "{told}");
+    assert_eq!(core.row(thread.id).await.project_id, Some(shop.id));
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_person_says_whether_what_still_runs_ends_with_the_move() {
     let (_folder, mut core, thread, shop) = shop().await;
@@ -96,6 +110,32 @@ async fn a_prompt_that_is_written_again_says_the_move_again() {
     core.turn(thread.id, "Which one?").await;
     let said = core.last_words(thread.id).await;
     assert!(said.contains(before) && said.contains(&shop.path), "{said}");
+}
+
+/// One that did not hear of the move, or was not there, would look for the files of before in the new folder.
+#[tokio::test]
+async fn an_agent_that_missed_the_move_is_told_of_it() {
+    let (_folder, mut core, thread, shop) = shop().await;
+    core.ask::<moves::Move>(json!({ "threadId": thread.id, "projectId": shop.id })).await;
+    let turn = core.prompt(thread.id, "Which color?\n/pause 60000").await;
+    let mut said = String::new();
+    core.hear::<Delta>(|delta| {
+        said.push_str(&delta.text);
+        said.contains("Which")
+    })
+    .await;
+    core.stop_turn(&turn).await;
+    let moved = "This thread moved from project project";
+    let again = format!("[Earlier interrupted user message]\n{moved}");
+    holds(&core.answer(thread.id, "Go on").await, &[&again, "Which color?"]);
+
+    let second = json!({ "providerId": "echo", "label": "Second", "useDefaultLocation": true });
+    let second = core.ask::<accounts::Add>(second).await.id;
+    core.change(thread.id, json!({ "accountId": second })).await;
+    let told = core.answer(thread.id, "Is it dry?").await;
+    let place = "Continue this existing conversation. The thread moved to another folder during it";
+    holds(&told, &[place, "User: I paint the shed", &format!("User: {moved}"), "Which color?"]);
+    core.stop().await;
 }
 
 #[tokio::test]

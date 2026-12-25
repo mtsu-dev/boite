@@ -36,7 +36,7 @@ pub fn claude(cwd: &str) -> Vec<Value> {
 }
 
 /// The same as Codex writes it.
-fn codex(cwd: &str, session: &str, source: Value) -> Vec<Value> {
+pub fn codex(cwd: &str, session: &str, source: Value) -> Vec<Value> {
     let line =
         |kind: &str, body: Value| json!({ "timestamp": "2026-09-11T08:00:00.000Z", "type": kind, "payload": body });
     let item = |kind: &str| json!({ "type": "item_completed", "item": { "type": kind, "content": [{ "type": "text", "text": "Count the files" }] } });
@@ -69,6 +69,8 @@ async fn a_conversation_is_listed_and_brought_in_once() {
         write(&day.join(format!("rollout-2026-09-11T08-00-00-{session}.jsonl")), &codex(cwd, session, source));
     }
 
+    // A name that says nothing is none.
+    write(&codex_home.join("session_index.jsonl"), &[json!({ "id": "x-1", "thread_name": "  " })]);
     let list = async || {
         let mut listed = core.call::<List>(ProjectParams { project_id: project }).await;
         listed.sort_by(|one, other| one.session_id.cmp(&other.session_id));

@@ -34,8 +34,7 @@ fn entry(db: &Db, asking: &Asking, thread: &Thread) -> Result<Option<SharedThrea
     let kept = &asking.kept;
     let config = talk::config(db, thread.id)?;
     let is_of = thread.project_id.is_some_and(|id| id.to_string() == kept.project);
-    if !is_of || config.mode == Mode::Off || !config.remote || thread.is_private() || thread.parent_thread_id.is_some()
-    {
+    if !is_of || config.mode == Mode::Off || !config.remote || thread.is_private() || thread.council_id.is_some() {
         return Ok(None);
     }
     let place = ThreadRef::new(kept.local().clone(), thread.id.into());
@@ -67,8 +66,8 @@ pub fn listed(db: &Db, asking: &Asking) -> Result<Vec<SharedThread>> {
 
 fn entries(db: &Db, asking: &Asking) -> Result<Vec<SharedThread>> {
     let mut found = vec![];
-    let sql = "WHERE NOT archived AND parent IS NULL AND project = ?1 ORDER BY updated DESC";
-    for thread in db.rows::<Thread>(sql, [&asking.kept.project])? {
+    let sql = format!("WHERE {} AND project = ?1 ORDER BY updated DESC", directory::LIVING);
+    for thread in db.rows::<Thread>(&sql, [&asking.kept.project])? {
         found.extend(entry(db, asking, &thread)?);
         if found.len() == directory::LISTED {
             break;

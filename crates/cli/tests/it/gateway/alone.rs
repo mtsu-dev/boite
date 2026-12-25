@@ -173,3 +173,36 @@ async fn muse_goes_through_a_gateway_that_has_a_plan_of_meta() {
     core.ask::<gateway::Quotas>(json!({ "refresh": true })).await;
     assert_eq!(standing(&core, &own).await, AccountStatus::Unauthenticated);
 }
+
+/// No variable holds a long list, and in the sandbox of BoiteOS an agent sees its own folder, not the one of Boite.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn opencode_finds_a_long_list_beside_its_own_configuration() {
+    let (folder, gateway) = (Folder::new(), Stage::open([]).await);
+    let said = folder.path().join("said");
+    let program = folder.path().join("npm/lib/node_modules/opencode-ai/bin/opencode.exe");
+    crate::core::script(&program, &format!("export -p > {}\nexit 1", said.display()));
+    let row =
+        |id: String| json!({ "id": id, "supported_endpoint_types": ["openai"], "thinking": { "levels": ["low"] } });
+    let list = |count| json!({ "data": (0..count).map(|at| row(format!("stage/kimi-{at}"))).collect::<Vec<_>>() });
+    let core = start(&folder, &gateway).await;
+    gateway.give("/v1/models", 200, list(2));
+    lead(&core, &gateway, "douane").await;
+    let own = add(&core, "opencode").await;
+    // The list of the gateway is enough, whatever became of the program.
+    let started = async || {
+        core.ask::<providers::Probe>(again(&own)).await;
+        fs::read_to_string(&said).unwrap().replace(['\'', '"'], "")
+    };
+    let env = started().await;
+    assert!(env.contains("stage/kimi-1") && !env.contains("OPENCODE_CONFIG="), "{env}");
+
+    gateway.give("/v1/models", 200, list(300));
+    let env = started().await;
+    assert!(!env.contains("stage/kimi-1"), "{env}");
+    let file = PathBuf::from(own.isolation_dir.as_ref().unwrap()).join("opencode/boite-gateway-opencode-douane.json");
+    assert!(env.contains(&format!("OPENCODE_CONFIG={}\n", file.display())), "{env}");
+    let kept: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(kept["provider"]["douane"]["models"].as_object().unwrap().len(), 300);
+    core.stop().await;
+}

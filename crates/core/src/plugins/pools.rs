@@ -80,7 +80,7 @@ async fn read(app: &'static App, plugin: &Installed, refresh: bool) -> Result<Ve
 
 /// Reads what `list` prints. It has percentages, and no time at which they start again.
 fn pool(provider: &str, said: &str) -> anyhow::Result<Pool> {
-    let said: Value = serde_json::from_str(said).map_err(|_| anyhow!("returned invalid JSON."))?;
+    let said: Value = api::json::read(said).map_err(|_| anyhow!("returned invalid JSON."))?;
     let said = said.as_object().context("JSON must be an object.")?;
     let accounts = said.get("accounts").and_then(Value::as_array).context("JSON must contain an accounts array.")?;
     let account = |row: &Value| {

@@ -204,9 +204,6 @@ tabs: the agent uses the browser described in
   5 minutes. The agent's next command or your next look wakes it.
 - A paired phone can act in pages as you would, signed-in sites included, but
   cannot open or close tabs. Pair only devices you would trust with that.
-- On Windows, a program on the same PC that finds the agent browser's port can
-  drive it. Do not copy sign-ins into it on a PC other people have an account
-  on.
 - A download weighs at most 1 GiB, and a machine holds at most 2 GiB of
   downloads. A conversation lists its last 20. One the agent does not save is
   deleted an hour after it ends.

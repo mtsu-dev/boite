@@ -109,7 +109,7 @@ fn checked(folder: &Path, DecisionAsk { lines, not_done, review, .. }: DecisionA
     }
     let lines = lines.iter().map(|line| said("decision.lines", line, LONGEST)).collect::<Result<_>>()?;
     let review = match review {
-        Some(Surface::Browser { url, .. }) if url.split('/').nth(2).is_some_and(|host| host.contains('@')) => {
+        Some(Surface::Browser { url, .. }) if panel::has_login(&url) => {
             refuse!("decision.review: an address with a user name or password in it is refused")
         }
         Some(review @ (Surface::File { .. } | Surface::Diff { .. } | Surface::Browser { .. })) => {

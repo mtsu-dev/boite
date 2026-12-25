@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
+    io::{self, ErrorKind},
     path::PathBuf,
     process::Output,
     time::{Duration, Instant},
@@ -166,6 +167,9 @@ impl Git {
         for (name, value) in english.into_iter().chain([("GIT_TERMINAL_PROMPT", "0"), ("GCM_INTERACTIVE", "never")]) {
             command.env(name, value);
         }
+        // One that is asked to end takes apart what it has made, for as long as that takes, and whoever comes by
+        // meanwhile finds a folder without a repository. We have a way of our own: `worktrees::undo`.
+        command.kill_on_drop(subcommand(&args) == "worktree add");
         // A core started by a hook or a script of the person would work in that repository instead.
         for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_ASKPASS", "SSH_ASKPASS"] {
             command.env_remove(name);
@@ -190,7 +194,10 @@ impl Git {
             Err(_) if took >= self.limit => {
                 refuse!("git {} did not answer within {} s", subcommand(&args), self.limit.as_secs())
             }
-            Err(error) if self.cwd.is_dir() => Err(error.into()),
+            Err(error) if self.cwd.is_dir() => match error.downcast_ref::<io::Error>().map(io::Error::kind) {
+                Some(ErrorKind::NotFound) => refuse!("git did not start ({error:#}): install it, or put it on PATH"),
+                _ => Err(error.into()),
+            },
             // A program that starts in a folder that is gone fails as one that is not installed.
             Err(_) => {
                 let folder = self.cwd.display();
@@ -259,9 +266,9 @@ impl Git {
         Ok(output.status.success().then(|| line(&output.stdout)))
     }
 
-    /// Whether something in it is committed nowhere.
+    /// Whether something in it is committed nowhere. A person may have told git to say nothing of new files.
     pub async fn is_dirty(&self) -> Result<bool> {
-        Ok(!self.run(["status", "--porcelain", "-z"]).await?.is_empty())
+        Ok(!self.run(["status", "--porcelain", "-z", "--untracked-files=normal"]).await?.is_empty())
     }
 
     /// The same, or something that git was told to leave out of what it says: it removes that without a word.

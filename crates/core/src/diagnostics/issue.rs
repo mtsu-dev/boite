@@ -1,7 +1,7 @@
 //! An issue for the developers, with what an export says of the machine and as much of the log as there is room for. The
 //! person sends it, or their own `gh` does.
 
-use super::{export, reach};
+use super::{export, reach, summary::AVAILABLE};
 use crate::{
     Caller,
     error::{Error, Result, log},
@@ -14,9 +14,12 @@ use std::{process, time::Duration};
 use tokio::process::Command;
 
 const REPOSITORY: &str = "mtsu-dev/boite";
-/// What GitHub takes in an issue, and what fits in the address of a new one.
+/// What GitHub takes in an issue, and the most of it that goes in an address.
 const BODY: usize = 60_000;
-const ADDRESS: usize = 2000;
+const SHORT: usize = 2000;
+/// How long the address of a new issue may be. Whoever is not signed in is sent to a page whose own address holds this
+/// one, and GitHub answers a longer one with an error, never with the form.
+const ADDRESS: usize = 3000;
 
 pub async fn issue(ctx: Ctx, asked: IssueParams) -> Result<Drafted> {
     let (title, description) = (asked.title.trim(), asked.description.trim());
@@ -34,7 +37,6 @@ pub async fn issue(ctx: Ctx, asked: IssueParams) -> Result<Drafted> {
     let logs = ExportParams { thread_id: asked.thread_id, ..ExportParams::default() };
     let logs = if asked.include_logs == Some(false) { None } else { Some(export(ctx, logs).await?) };
     let body = body(&description, logs.as_ref(), BODY);
-    let short = body_for_address(&description, logs.as_ref());
     let gh = login().await;
     let (mut url, mut error) = (None, None);
     if asked.submit == Some(true) {
@@ -53,11 +55,7 @@ pub async fn issue(ctx: Ctx, asked: IssueParams) -> Result<Drafted> {
     }
     Ok(Drafted {
         repository: REPOSITORY.into(),
-        prefill_url: format!(
-            "https://github.com/{REPOSITORY}/issues/new?title={}&body={}",
-            words::escaped(&title),
-            words::escaped(&short)
-        ),
+        prefill_url: address(&title, &description, logs.as_ref()),
         title,
         body,
         url,
@@ -73,6 +71,9 @@ fn body(description: &str, logs: Option<&Exported>, most: usize) -> String {
     if let Some(Exported { text, summary, .. }) = logs {
         let Environment { version, channel, platform, os_release, arch, .. } = &summary.environment;
         body += &format!("\n### Machine\n\nBoite {version} ({channel}) on {platform} {os_release} {arch}\n");
+        let agents = summary.environment.providers.iter().filter(|agent| agent.state == AVAILABLE);
+        let agents: Vec<_> = agents.map(|it| format!("{} {}", it.id, it.version.as_deref().unwrap_or("-"))).collect();
+        body += &format!("Agents: {}\n", if agents.is_empty() { "none".into() } else { agents.join(", ") });
         if !summary.problems.is_empty() {
             body += "\n### Problems\n\n";
         }
@@ -95,11 +96,13 @@ fn body(description: &str, logs: Option<&Exported>, most: usize) -> String {
     words::start(&body, most)
 }
 
-/// The same, with no more than an address can hold.
-fn body_for_address(description: &str, logs: Option<&Exported>) -> String {
-    let lengths = std::iter::successors(Some(ADDRESS), |most| Some(most * 3 / 4));
-    let bodies = lengths.map(|most| body(description, logs, most));
-    bodies.into_iter().find(|body| words::escaped(body).len() <= ADDRESS + ADDRESS / 2).unwrap_or_default()
+/// Where a new issue is written, with as much in it as an address can hold. A letter may take nine there.
+fn address(title: &str, description: &str, logs: Option<&Exported>) -> String {
+    let start = format!("https://github.com/{REPOSITORY}/issues/new?title={}&body=", words::escaped(title));
+    let lengths = std::iter::successors(Some(SHORT), |most| Some(most * 3 / 4).filter(|most| *most > 0));
+    let mut bodies = lengths.map(|most| words::escaped(&body(description, logs, most)));
+    let fits = bodies.find(|body| start.len() + body.len() <= ADDRESS).unwrap_or_default();
+    start + &fits
 }
 
 async fn gh(args: &[&str], input: &str, limit: u64) -> anyhow::Result<process::Output> {
@@ -125,4 +128,18 @@ async fn create(title: &str, body: &str) -> anyhow::Result<String> {
     anyhow::ensure!(said.status.success() && url.starts_with("https://"), "{}", String::from_utf8_lossy(&said.stderr));
     log!(Info, "an issue was made: {url}");
     Ok(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_never_longer_than_github_takes() {
+        let said = "The list stays empty. ".repeat(200);
+        let short = address("The list stays empty", &said, None);
+        assert!(short.len() <= ADDRESS && short.len() > ADDRESS / 2, "{}", short.len());
+        let wide = address(&"\u{7a7a}".repeat(200), &"\u{7a7a}".repeat(2000), None);
+        assert!(wide.len() <= ADDRESS && !wide.ends_with("&body="), "{}", wide.len());
+    }
 }

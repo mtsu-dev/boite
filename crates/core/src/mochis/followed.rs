@@ -4,7 +4,7 @@
 
 use super::{
     Mochi,
-    open::{List, parsed},
+    open::{List, bounded, parsed},
     quotes::Checked,
     words::start,
 };
@@ -109,7 +109,7 @@ fn apply(
             if text.trim().is_empty() {
                 return Ok(None);
             }
-            let item = list.add(Item { text, ..item })?;
+            let item = list.add(bounded(Item { text, ..item }))?;
             settled.added += item.text.chars().count();
             Ok(Some(("added", item)))
         }
@@ -120,7 +120,8 @@ fn apply(
                 return Ok(None);
             }
             let (due, blocked_by, see) = (new.due.or(old.due), new.blocked_by.or(old.blocked_by), new.see.or(old.see));
-            Ok(Some(("updated", list.update(Item { text, state: new.state, due, blocked_by, see, ..old })?)))
+            let item = bounded(Item { text, state: new.state, due, blocked_by, see, ..old });
+            Ok(Some(("updated", list.update(item)?)))
         }
         Change::Close { id, how } => {
             let Some(old) = known(&id) else { return Ok(None) };

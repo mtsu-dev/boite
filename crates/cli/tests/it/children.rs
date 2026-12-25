@@ -1,8 +1,8 @@
 //! What becomes of a child between its turns, and when its parent hears of it.
 
 use crate::{
-    core::{Core, Folder, holds, shown, soon},
-    team::{alone, spawn},
+    core::{Core, Folder, holds, repository, shown, slow_look, soon, words},
+    team::{alone, spawn, spawn_with},
 };
 use api::{
     ThreadId, council,
@@ -16,6 +16,7 @@ use api::{
     turns::{self, Finished, Operation, TurnStatus},
 };
 use serde_json::json;
+use std::{fs, path::Path};
 
 async fn team_of(core: &Core, parent: ThreadId) -> Team {
     core.ask::<team::Get>(json!({ "threadId": parent })).await
@@ -138,6 +139,33 @@ async fn a_result_waits_for_the_others_five_minutes_at_most() {
     let said = core.messages(parent).await;
     assert_eq!(said.iter().filter(|message| message.head.role == Role::System).count(), 1);
     assert!(!core.row(slow).await.archived, "it still works");
+}
+
+/// Its own result comes a moment later, once what became of its worktree is known.
+#[tokio::test]
+async fn a_result_waits_for_one_whose_worktree_is_looked_at() {
+    let folder = Folder::new();
+    let project = repository(&folder);
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let apart = spawn_with(&core, parent, "/ask Which?\nthe one apart", json!({ "worktree": true })).await;
+    let asked = core.hear::<Asked>(|_| true).await.0;
+    let read = core.hear::<Finished>(|event| event.0.thread_id == parent).await.0;
+    let seen = slow_look(&project, Path::new(&core.row(apart).await.cwd));
+    core.reply(&asked, "Blue").await;
+    core.hear::<Finished>(|event| event.0.thread_id == apart).await;
+    let quick = spawn(&core, parent, "the quick one").await;
+    core.hear::<Finished>(|event| event.0.thread_id == quick).await;
+    let letters = team_of(&core, parent).await.messages;
+    let held = letters.iter().find(|letter| letter.from.thread_id == quick).unwrap();
+    assert_eq!(held.error.as_deref(), Some("Held until the other subagents finish, 5 min at most"));
+
+    fs::write(seen, "").unwrap();
+    let both = core.hear::<Finished>(|event| event.0.thread_id == parent && event.0.id != read.id).await.0;
+    let said = core.messages(parent).await;
+    let said: String =
+        said.iter().filter(|message| message.head.turn_id == both.id).map(|message| words(&message.parts)).collect();
+    holds(&said, &["the quick one", "the one apart"]);
 }
 
 #[tokio::test]
@@ -293,6 +321,12 @@ async fn a_team_that_goes_on_takes_a_child_along_that_failed() {
     let parent = core.thread(&folder).await.id;
     let child = spawn(&core, parent, "/fail out of credit").await;
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    // Making room in its conversation says nothing of its task.
+    let compacted = core.ask::<threads::Compact>(json!({ "threadId": child })).await;
+    core.finished(compacted.id).await;
+    let shown = team_of(&core, parent).await.agents.remove(0);
+    assert_eq!(shown.last_turn.map(|turn| turn.status), Some(TurnStatus::Error));
+    assert!(shown.result.is_some_and(|said| said.starts_with("You are a Boite subagent of ")));
     let team = json!({ "threadId": parent });
     assert_eq!(core.ask::<team::ResumeTeam>(team.clone()).await.agents, [child]);
     let next = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;

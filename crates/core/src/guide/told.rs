@@ -1,0 +1,112 @@
+//! What a session was told of all that Boite says, by an agent that takes it with a prompt alone. The session keeps it, so
+//! each part comes again only once it changed, or when the turn that brought it did not come to its end.
+
+use super::{Part, parts};
+use crate::{
+    brain,
+    error::Result,
+    store::{Document, Tx},
+    token,
+};
+use agents::Protocol;
+use api::{
+    ThreadId, TurnId,
+    threads::Thread,
+    turns::{Turn, TurnStatus},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// What the session of a conversation has.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Told {
+    generation: u64,
+    parts: BTreeMap<Part, Held>,
+    /// Until its first prompt here says which of our words it stands for.
+    former: Option<Former>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Held {
+    hash: String,
+    /// The turn that brought it, unless the Boite before this one did.
+    turn: Option<TurnId>,
+}
+
+/// What the Boite before this one told a session. Its words were others, so ours are taken as known, but for those of the
+/// person: they may have changed since.
+#[derive(Serialize, Deserialize)]
+pub struct Former {
+    generation: u64,
+    /// Those that it told apart from the rest.
+    parts: Vec<Part>,
+    /// The hash of what it said of the [brain].
+    brain: Option<String>,
+}
+
+impl Document for Told {
+    const NAME: &str = "guide";
+    type Id = ThreadId;
+}
+
+impl Former {
+    /// Whether it told this part, which has these words here.
+    fn knows(&self, part: Part, text: &str) -> bool {
+        match part {
+            // It began every session with these.
+            Part::Rules | Part::Boite | Part::Incidents | Part::Skills | Part::Plugins => true,
+            Part::Talk | Part::Apps | Part::Team => self.parts.contains(&part),
+            Part::Brain => self.brain.as_ref() == Some(&token::hash(brain::former(text))),
+        }
+    }
+}
+
+/// What a turn has to tell its session, if the agent takes it nowhere else.
+pub(super) fn given(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<String> {
+    let protocol = tx.app.providers.get(&thread.provider_id)?.protocol;
+    if protocol.is_none_or(Protocol::takes_instructions) {
+        return Ok(String::new());
+    }
+    let (mut told, generation) = (Told::of(tx, thread.id)?, thread.session_generation);
+    if thread.session_id.is_none() || told.generation != generation {
+        told = Told { generation, ..Told::default() };
+    }
+    let (former, mut given) = (told.former.take(), String::new());
+    for (part, text) in parts(tx.app, tx, thread)? {
+        let hash = token::hash(&text);
+        let is_there = match told.parts.get(&part) {
+            Some(held) => held.hash == hash && is_kept(tx, held)?,
+            None => false,
+        };
+        if text.is_empty() || is_there {
+            continue;
+        }
+        let is_known = former.as_ref().is_some_and(|former| former.knows(part, &text));
+        if !is_known {
+            given += &text;
+        }
+        told.parts.insert(part, Held { hash, turn: (!is_known).then_some(turn.id) });
+    }
+    if former.is_some() || !given.is_empty() {
+        told.put(tx, thread.id)?;
+    }
+    Ok(if given.is_empty() { given } else { given + "\n" })
+}
+
+/// Whether the turn that brought it came to its end.
+fn is_kept(tx: &Tx, held: &Held) -> Result<bool> {
+    let Some(turn) = held.turn else { return Ok(true) };
+    Ok(tx.find::<Turn>(turn)?.is_some_and(|turn| turn.status == TurnStatus::Done))
+}
+
+/// Its session was made shorter, and may have lost them.
+pub fn compacted(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    Told::forget(tx, thread)
+}
+
+/// Its session goes on here, with what it was told of there.
+pub fn take_over(tx: &mut Tx, thread: ThreadId, former: Option<Former>) -> Result<()> {
+    let Some(former) = former else { return Told::forget(tx, thread) };
+    Told { generation: former.generation, former: Some(former), ..Told::default() }.put(tx, thread)
+}

@@ -7,6 +7,8 @@ mod mouse;
 mod pages;
 mod panel;
 mod profiles;
+mod reads;
+mod scripts;
 
 use crate::core::{Core, Folder, PATIENCE, runs, soon};
 use api::{

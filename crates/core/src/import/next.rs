@@ -10,16 +10,16 @@
 
 use super::{
     Old,
-    marks::{ASLEEP, DONE, OUTLINE, came, mark, moved, without_words},
+    marks::{ASLEEP, DONE, OUTLINE, WORDS, came, in_parts, mark, moved},
     notice, rows,
     trash::{in_trash, is_deleted, is_known},
 };
 use crate::{
-    background,
+    background, council,
     error::{Result, log},
-    messages, mochis,
+    goals, messages, mochis, pulls,
     store::{Db, Tx},
-    team, threads, titles, transcripts, turns,
+    team, threads, titles, transcripts, turns, workflows,
 };
 use api::{
     ThreadId, Time,
@@ -35,6 +35,8 @@ use std::{
 const OUTLINES: usize = 200;
 /// How long it rests when it cannot go on by itself.
 const PAUSE: Duration = Duration::from_secs(60);
+/// What is said of work that was yet to come when its conversation left the list.
+const PUT_AWAY: &str = "Stopped when the thread was deleted or its project removed.";
 
 /// A conversation without its words.
 struct Outline {
@@ -73,11 +75,13 @@ impl Old {
         self.desks()?;
         self.afar()?;
         // It erases these when it ends, unless it had no time to.
-        let private = "SELECT json_array(account_id, session_id) FROM threads
-            WHERE incognito = 1 AND session_id IS NOT NULL
-            UNION SELECT json_array(saved.key, saved.value ->> 'sessionId') FROM threads
+        let private = "SELECT json_array(isolation_dir, session) FROM (
+              SELECT account_id AS account, session_id AS session FROM threads
+              WHERE incognito = 1 AND session_id IS NOT NULL
+              UNION SELECT saved.key, saved.value ->> 'sessionId' FROM threads
               JOIN settings ON settings.key = 'account-sessions:' || threads.id,
-              json_each(settings.value, '$.saved') AS saved WHERE incognito = 1";
+              json_each(settings.value, '$.saved') AS saved WHERE incognito = 1
+            ) JOIN accounts ON accounts.id = account";
         let private = self.beside("what an incognito conversation left", private, [])?;
         transcripts::leave(self.app, private.into_iter().collect());
         let queued = "SELECT json_quote(id) FROM composer_records WHERE section = 'inputs' AND value IS NOT NULL";
@@ -85,12 +89,12 @@ impl Old {
             .iter()
             .try_for_each(|id| self.draft("inputs", id))?;
 
-        let (left, asleep) = self.app.read(|view| without_words(view))?;
+        let [left, asleep, apart] = self.app.read(|view| in_parts(view))?;
         let mut order = ids.into_iter().filter(|id| left.contains(id)).collect::<Vec<_>>();
         // The others stay as they were: those that a person sees first, first.
         order.sort_by_key(|id| !first.contains(id));
         log!(Info, "import: {} conversations are to come", order.len());
-        self.app.coming.expect(order, first, asleep);
+        self.app.coming.expect(order, first, [asleep, apart]);
         Ok(())
     }
 
@@ -109,6 +113,10 @@ impl Old {
             let is_running = turn.status == TurnStatus::Running;
             thread.status = if is_running { ThreadStatus::Running } else { ThreadStatus::Queued };
             thread.running_since = turn.started_at.filter(|_| is_running);
+            if is_running {
+                thread.waited = turn.waited.or(Some(0));
+                thread.waiting_since = self.beside("since when a turn waits", rows::WAITS, [turn.id])?.pop();
+            }
         }
         thread.last_user_message_at = self.db.prepare_cached(rows::LAST_SAID)?.query_row([id], |row| row.get(0))?;
         self.left.plans(&mut thread);
@@ -223,7 +231,12 @@ impl Old {
             // Without the rest, but not at work for ever.
             self.app.write(|tx| self.came_in(tx, id, &turns))?;
         }
-        self.app.coming.arrived(id);
+        let is_apart = self.app.read(|view| came(view, id))? == Some(WORDS);
+        self.app.coming.arrived(id, is_apart);
+        // It may be on the list again since that was written.
+        if is_apart && self.app.read(|view| moved(view, id))?.is_some() {
+            self.app.coming.wake(id);
+        }
         Ok(())
     }
 
@@ -246,12 +259,14 @@ impl Old {
     }
 
     fn bring(&self, id: ThreadId, turns: &[Turn]) -> Result<()> {
-        self.app.write(|tx| messages::remove_former(tx, id))?;
-        self.all_said(id, None)?;
-        let thread = self.app.read(|view| view.find::<Thread>(id))?;
-        let beside = thread.map(|thread| self.what_is_beside(&thread)).transpose()?;
+        if self.app.read(|view| came(view, id))? != Some(WORDS) {
+            self.app.write(|tx| messages::remove_former(tx, id))?;
+            self.all_said(id, None)?;
+        }
+        let beside = self.thread(id)?.map(|thread| self.what_is_beside(&thread)).transpose()?;
         self.app.write(|tx| {
-            if is_known(tx, id)? {
+            // It may have left the list, or be on it again, while all this was read.
+            if tx.find::<Thread>(id)?.is_some() {
                 beside.map_or(Ok(()), |beside| beside.take_over(tx, id))?;
             }
             self.came_in(tx, id, turns)
@@ -275,12 +290,22 @@ impl Old {
         Ok(())
     }
 
-    /// The change that has the last of a conversation. One that is in the trash, or just was, has nothing to go on with.
+    /// The change that has the last of a conversation. One that is not on the list, or just was not, has nothing to go on
+    /// with.
     fn came_in(&self, tx: &mut Tx, id: ThreadId, turns: &[Turn]) -> Result<()> {
         self.turns_in(tx, turns)?;
-        let (now, was_asleep) = (tx.now, came(tx, id)? == Some(ASLEEP));
-        let thread = tx.find::<Thread>(id)?.filter(|_| !was_asleep);
-        tx.put_document(&mark(id), &thread.as_ref().map_or(now, |thread| thread.updated_at))?;
+        let (here, was_away) = (tx.find::<Thread>(id)?, matches!(came(tx, id)?, Some(ASLEEP | WORDS)));
+        let is_away = here.is_none() && is_known(tx, id)?;
+        if here.is_some() && was_away {
+            // What ends as one leaves the list was yet to come when this one did.
+            goals::pause(tx, id)?;
+            workflows::stop(tx, id, PUT_AWAY)?;
+            council::stop_round(tx, id, PUT_AWAY)?;
+            pulls::stop(tx, id)?;
+        }
+        let thread = here.filter(|_| !was_away);
+        let up_to = thread.as_ref().map_or(tx.now, |thread| thread.updated_at);
+        tx.put_document(&mark(id), if is_away { &WORDS } else { &up_to })?;
         let is_archived = thread.as_ref().map(|thread| thread.archived);
         if is_archived == Some(true) {
             background::cancel(tx, id, &mut self.running(id)?)?;
@@ -289,7 +314,8 @@ impl Old {
             return turns::lost(tx, id, turns::UPDATED, turns::Again::IfAsked);
         }
         titles::consider(tx, id)?;
-        turns::came_in(tx, id, self.arrival(id)?)?;
+        let arrival = self.arrival(tx, id)?;
+        turns::came_in(tx, id, arrival)?;
         // What it was yet to be told waited for it to be here.
         mochis::of_thread(tx, id)?.map_or(Ok(()), |mochi| mochis::consider(tx, mochi.profile.id))
     }
@@ -328,7 +354,7 @@ fn is_next(db: &Db, id: ThreadId, there: Time, is_deleted: bool) -> Result<bool>
     let (here, is_untouched) = match (moved(db, id)?, trash) {
         // One that came in the trash has the time at which it did, or is still asleep.
         (Some(here), _) => (here, came == here || came == OUTLINE),
-        (None, Some((here, deleted))) => (here, deleted <= came || came <= ASLEEP),
+        (None, Some((here, deleted))) => (here, deleted <= came || came <= WORDS),
         // It was erased here.
         (None, None) => return Ok(false),
     };

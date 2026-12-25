@@ -1,7 +1,11 @@
 //! How full the window of a conversation is, and what its agent has not measured yet.
 
 use super::Run;
-use crate::{error::Result, store::Tx, turns::forget_session};
+use crate::{
+    error::Result,
+    store::Tx,
+    turns::{forget_session, left},
+};
 use api::{
     messages::{Part, Trigger},
     threads::{Breakdown, Context, Thread},
@@ -57,6 +61,8 @@ impl Run {
                 forget_session(thread);
                 thread.context = context;
             })?;
+            // The session of another account would be told the summary of what it still has whole.
+            left::shortened(tx, self.thread, self.generation + 1, None)?;
         }
         Ok(())
     }

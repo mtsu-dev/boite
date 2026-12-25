@@ -6,16 +6,25 @@ use std::{
     env,
     ffi::OsStr,
     future::Ready,
-    io,
+    io, mem,
     path::{Path, PathBuf},
+    pin::pin,
     process::{ExitStatus, Output, Stdio},
-    time::Duration,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    thread::{self, JoinHandle, sleep},
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{ChildStdout, Command},
+    process::{ChildStderr, ChildStdout, Command},
+    task::spawn_blocking,
     time::timeout,
 };
+
+/// What a command that is asked to end has for putting away what it holds.
+const GRACE: Duration = Duration::from_secs(2);
+/// How many were asked to, and are still there.
+static LEAVING: AtomicUsize = AtomicUsize::new(0);
 
 /// How a command ended, and what it said.
 pub struct Finished {
@@ -99,7 +108,8 @@ pub struct Captured {
 type Greet = fn(&mut BufReader<ChildStdout>) -> Ready<Option<Vec<u8>>>;
 
 /// Runs a command for whoever waits for it: all it started ends with it at its limit, and when nobody waits any more.
-/// Of each output it keeps the first `most` bytes. `started` is called once it runs.
+/// It is asked to first, unless it is one to [`kill_on_drop`](Command::kill_on_drop). Of each output it keeps the first
+/// `most` bytes. `started` is called once it runs.
 pub async fn capture(
     command: Command,
     input: &[u8],
@@ -121,16 +131,17 @@ pub async fn capture_after(
 ) -> Result<Captured> {
     let program = command.as_std().get_program().to_string_lossy().into_owned();
     command.stdin(if input.is_empty() && greet.is_none() { Stdio::null() } else { Stdio::piped() });
-    command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let grace = if command.get_kill_on_drop() { Duration::ZERO } else { GRACE };
     let (mut child, group) = Group::spawn(&mut command, None).with_context(|| format!("could not run {program}"))?;
-    let mut group = Leash(Some(group));
+    let outputs = (child.stdout.take().map(BufReader::new), child.stderr.take());
+    let mut leash = Leash { group: Some(group), grace, outputs };
     started();
-    let (out, err) = (child.stdout.take().expect("it is piped"), child.stderr.take().expect("it is piped"));
+    let Leash { group, outputs: (Some(out), Some(err)), .. } = &mut leash else { unreachable!("they are piped") };
     let (mut stdout, mut stderr, stdin) = (vec![], vec![], child.stdin.take());
     let talk = async {
-        let mut out = BufReader::new(out);
         let first = match greet {
-            Some(greet) => greet(&mut out).await,
+            Some(greet) => greet(out).await,
             None => Some(vec![]),
         };
         let feed = async move {
@@ -143,26 +154,66 @@ pub async fn capture_after(
         };
         tokio::join!(feed, keep(out, &mut stdout, most)).1
     };
-    let work = async { tokio::join!(child.wait(), talk, keep(err, &mut stderr, most)) };
-    let (status, is_cut) = match timeout(limit, work).await {
-        Ok((status, out, err)) => {
-            // What it leaves behind on purpose may stay.
-            group.0 = None;
-            (Some(status?), out? | err?)
+    let (status, is_cut) = {
+        let mut work = pin!(async { tokio::join!(child.wait(), talk, keep(err, &mut stderr, most)) });
+        match timeout(limit, &mut work).await {
+            Ok((status, out, err)) => {
+                // What it leaves behind on purpose may stay.
+                *group = None;
+                (Some(status?), out? | err?)
+            }
+            Err(_) => {
+                // Its caller may look at once at what it held.
+                let ends = end(group.take(), grace, ());
+                let mut over = pin!(spawn_blocking(|| ends.map(JoinHandle::join)));
+                tokio::select! {
+                    _ = &mut over => {}
+                    _ = work => drop(over.await),
+                }
+                (None, false)
+            }
         }
-        Err(_) => (None, false),
     };
     Ok(Captured { status, stdout, stderr, is_cut })
 }
 
 /// Ends what is left of a command, unless it is let go.
-struct Leash(Option<Group>);
+struct Leash {
+    group: Option<Group>,
+    grace: Duration,
+    outputs: (Option<BufReader<ChildStdout>>, Option<ChildStderr>),
+}
 
 impl Drop for Leash {
     fn drop(&mut self) {
-        if let Some(group) = &self.0 {
-            group.end();
-        }
+        end(self.group.take(), self.grace, mem::take(&mut self.outputs));
+    }
+}
+
+/// Ends all of a command. Git that is killed in the middle of a change leaves its lock, and nobody gets past that: one
+/// that was asked takes it away. A shell says that it was ended, and dies of it when nobody holds its `outputs` any
+/// more. Gives what is over once all of it has ended, if that takes a moment.
+fn end(group: Option<Group>, grace: Duration, outputs: impl Send + 'static) -> Option<JoinHandle<()>> {
+    let group = group?;
+    if grace.is_zero() || !group.ask() {
+        group.end();
+        return None;
+    }
+    LEAVING.fetch_add(1, Relaxed);
+    let ends = move || {
+        group.finish(grace, false);
+        drop(outputs);
+        LEAVING.fetch_sub(1, Relaxed);
+    };
+    // The runtime may be going.
+    thread::Builder::new().spawn(ends).ok()
+}
+
+/// Waits for the commands that this program cuts as it ends. One that does not hear is only ended after its grace.
+pub fn settle() {
+    let late = Instant::now() + GRACE + Duration::from_secs(1);
+    while LEAVING.load(Relaxed) > 0 && Instant::now() < late {
+        sleep(Duration::from_millis(5));
     }
 }
 
@@ -185,7 +236,7 @@ async fn keep(mut from: impl AsyncRead + Unpin, kept: &mut Vec<u8>, most: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, net::TcpStream, process, thread};
+    use std::{fs, net::TcpStream, process};
     use tokio::net::TcpListener;
 
     /// This program again, for one of the tests that others start.
@@ -214,14 +265,100 @@ mod tests {
     #[ignore = "it is what the test above starts"]
     #[expect(clippy::zombie_processes, reason = "it leaves it behind on purpose")]
     fn leaves_a_helper() {
-        part("holds_on").as_std_mut().spawn().unwrap();
+        let helper = part("holds_on");
+        let mut deaf = Command::new("sh");
+        deaf.args(["-c", "trap '' TERM; exec \"$@\"", "sh"]).arg(helper.as_std().get_program());
+        deaf.args(helper.as_std().get_args());
+        let mut helper = if cfg!(unix) { deaf } else { helper };
+        helper.as_std_mut().spawn().unwrap();
     }
 
     #[test]
     #[ignore = "it is what the test above starts"]
     fn holds_on() {
         let _held = TcpStream::connect(env::var("DOOR").unwrap()).unwrap();
-        thread::sleep(Duration::from_secs(60));
+        sleep(Duration::from_secs(60));
+    }
+
+    /// Git does so with its locks.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_that_is_cut_puts_away_what_it_holds() {
+        let held = env::temp_dir().join(format!("boite-command-{}-held", process::id()));
+        let holds = |is_killed| {
+            let mut command = Command::new("sh");
+            command.args(["-c", "trap 'rm \"$0\"; exit' TERM; : > \"$0\"; while :; do sleep 0.1; done"]);
+            command.arg(&held).kill_on_drop(is_killed);
+            command
+        };
+        let is_there = async |wanted: bool| {
+            let seen = async {
+                while held.exists() != wanted {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            timeout(Duration::from_secs(10), seen).await.expect("it holds something, and puts it away");
+        };
+        for is_at_its_limit in [true, false] {
+            let limit = Duration::from_secs(if is_at_its_limit { 2 } else { 60 });
+            let ran = run(holds(false), b"", limit);
+            if is_at_its_limit {
+                let (ran, ()) = tokio::join!(ran, is_there(true));
+                assert!(ran.is_err() && !held.exists());
+            } else {
+                tokio::select! { _ = ran => unreachable!(), () = is_there(true) => {} }
+                settle();
+                assert!(!held.exists(), "nobody waits for it any more");
+            }
+        }
+        // What asks for it is not asked.
+        assert!(run(holds(true), b"", Duration::from_secs(2)).await.is_err());
+        assert!(held.exists());
+        fs::remove_file(held).unwrap();
+    }
+
+    /// A script has what it starts in its background ignore Ctrl+C, and a desktop lets a program open few files.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn what_boite_starts_hears_ctrl_c_and_may_open_many_files() {
+        let boite = part("begins_and_starts_one");
+        let mut command = Command::new("sh");
+        command.args(["-c", "trap '' INT; ulimit -Sn 200; exec \"$@\"", "sh"]).arg(boite.as_std().get_program());
+        command.args(boite.as_std().get_args());
+        let said = run(command, b"", Duration::from_secs(20)).await.unwrap();
+        let said = String::from_utf8_lossy(&said.stdout);
+        let files = said.lines().find_map(|line| line.strip_prefix("files ")?.parse::<u64>().ok());
+        assert!(files.is_some_and(|files| files > 200) && !said.contains("deaf"), "{said}");
+    }
+
+    /// It would wait for a person to close it.
+    #[cfg(windows)]
+    #[test]
+    fn what_boite_starts_opens_no_window_when_it_breaks() {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_DEFAULT_ERROR_MODE;
+        let mut boite = part("begins_and_starts_one").into_std();
+        let said = boite.creation_flags(CREATE_DEFAULT_ERROR_MODE).output().unwrap().stdout;
+        let said = String::from_utf8_lossy(&said);
+        assert!(said.contains("error mode 0x8003"), "{said}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "it is what the test below starts"]
+    fn says_its_error_mode() {
+        println!("\nerror mode {:#x}", crate::os::error_mode());
+    }
+
+    #[tokio::test]
+    #[ignore = "it is what the test above starts"]
+    async fn begins_and_starts_one() {
+        crate::os::begin();
+        let mut shell = Command::new("sh");
+        shell.args(["-c", "echo files $(ulimit -Sn); kill -INT $$; echo deaf"]);
+        let command = if cfg!(unix) { shell } else { part("says_its_error_mode") };
+        let said = run(command, b"", Duration::from_secs(10)).await.unwrap();
+        println!("\n{}", String::from_utf8_lossy(&said.stdout));
     }
 
     #[tokio::test]

@@ -3,7 +3,7 @@
 use crate::{
     core::{Core, Folder, commands, sh, soon, words},
     devices::Phone,
-    mochis::{born, count, missed, routine, snapshot, until},
+    mochis::{born, count, missed, routine, settle, snapshot, until},
     pulls::{GitHub, link, pull},
     team::alone,
 };
@@ -13,8 +13,8 @@ use api::{
     messages::{Part, PartChanged},
     mochi_settings::{Apply, ApplyParams, Key, Read, Request},
     mochis::{
-        Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetAvatar, SetGrants, SetLimits,
-        SetRoot, Tell, Who,
+        Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetAvatar, SetGrants, SetLimits, Tell,
+        Who,
     },
     panel::Requested,
     questions::{Answer, Asked, OpenPage, Question},
@@ -39,7 +39,7 @@ pub async fn next(core: &mut Core, thread: ThreadId) -> String {
 }
 
 /// The question that a command of an agent asks, once its turn is over.
-async fn raised(core: &mut Core, thread: ThreadId, command: &str) -> Question {
+pub async fn raised(core: &mut Core, thread: ThreadId, command: &str) -> Question {
     // The cards drawn before were heard too.
     core.heard();
     let turn = core.prompt(thread, &format!("/run boite {command}")).await;
@@ -55,9 +55,9 @@ async fn a_card_changes_a_setting_of_a_mochi_once_its_person_agrees() {
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let about = |key: &str, value: Value| json!({ "threadId": thread, "key": key, "value": value, "reason": "Why." });
     for (key, value, why) in [
-        ("watch", json!(2), "5 to 1440"),
+        ("watch", json!(2), "watch: expected minutes from 5 to 1440"),
         ("notify", json!("when-needed"), "already"),
-        ("dailyBudget", json!(0), "dailyBudgetUsd"),
+        ("dailyBudget", json!(0), "dailyBudget: expected dollars a day"),
         ("morningBrief", json!("soon"), "HH:mm"),
         ("projects", json!(["project"]), "reaches every active project"),
         ("eventWakes", json!(true), "no longer a mochi setting"),
@@ -96,6 +96,10 @@ async fn a_card_changes_a_setting_of_a_mochi_once_its_person_agrees() {
     choose(&core, thread, card.question_id, "refuse").await;
     let told = next(&mut core, thread).await;
     assert!(told.contains("refused: Pixel's dailyBudget stays null"), "{told}");
+    let card = core.ask::<Request>(about("dailyBudget", json!(2))).await;
+    core.ask::<Apply>(json!({ "threadId": thread, "questionId": card.question_id })).await;
+    let told = next(&mut core, thread).await;
+    assert!(told.contains("applied: Pixel's dailyBudget is now 2") && !told.contains("2.0"), "{told}");
     let read = core.ask::<Read>(json!({ "threadId": thread, "agent": "pixel" })).await;
     let of = |key: Key| read.settings.iter().find(|one| one.key == key).unwrap().value.clone();
     assert_eq!((of(Key::Notify), of(Key::MorningBrief)), (json!("morning-only"), json!("08:00")));
@@ -271,7 +275,7 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
     let who = Who { agent_id: Some(id), thread_id: None };
     let before = core.call::<GetBrain>(who).await.path;
     let brains = host::real(folder.path()).unwrap().join("brains");
-    let root = core.ask::<SetRoot>(json!({ "path": brains })).await;
+    let root = settle(&mut core, &brains).await;
     let after = core.call::<GetBrain>(who).await.path;
     assert!(root.custom && after.starts_with(brains.to_str().unwrap()), "{after}");
     assert!(fs::exists(format!("{after}/MEMORY.md")).unwrap() && !fs::exists(before).unwrap());

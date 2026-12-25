@@ -36,6 +36,8 @@ struct Now {
     /// The tab it is for, and whether it acts in it already.
     tab: Option<String>,
     acts: bool,
+    /// The profile that it opens a tab of.
+    opens: Option<String>,
     given_up: bool,
 }
 
@@ -43,7 +45,7 @@ impl Running {
     fn new(action: &Action, tab: Option<String>) -> Self {
         let (action, now) = (action.kind(), Time::now());
         let until = Instant::now() + patience(&action, Step::Act);
-        let step = Now { step: Step::Act, since: now, until, tab, acts: false, given_up: false };
+        let step = Now { step: Step::Act, since: now, until, tab, acts: false, opens: None, given_up: false };
         Self { action, since: now, now: step.into(), moved: Notify::new() }
     }
 
@@ -61,6 +63,15 @@ impl Running {
     /// It is about this tab from now on.
     pub fn is_for(&self, held: &Held) {
         self.now.lock().tab = Some(held.name.clone());
+    }
+
+    /// It opens a tab of this profile, whose browser stays for that.
+    pub fn opens(&self, profile: &str) {
+        self.now.lock().opens = Some(profile.into());
+    }
+
+    pub fn is_opening(&self, profile: &str) -> bool {
+        self.now.lock().opens.as_deref() == Some(profile)
     }
 
     /// It acts in its tab from now on.
@@ -81,13 +92,20 @@ impl Running {
         }
     }
 
-    /// Returns once a step took too long.
+    /// Returns once a step took too long, and lets the work go no further.
     async fn stalls(&self) {
         loop {
             let until = self.now.lock().until;
             tokio::select! {
                 () = self.moved.notified() => {}
-                () = sleep_until(until) => return,
+                () = sleep_until(until) => {
+                    let mut now = self.now.lock();
+                    // It may have begun its next step this very moment.
+                    if now.until == until {
+                        now.given_up = true;
+                        return;
+                    }
+                }
             }
         }
     }
@@ -134,6 +152,7 @@ pub async fn run(
         tokio::spawn(async move { commands::run(app, thread, tab.as_deref(), action, &running).await })
     };
     let done = tokio::select! {
+        biased;
         done = &mut work => Some(done),
         () = running.stalls() => None,
     };
@@ -144,9 +163,8 @@ pub async fn run(
         return done?;
     }
     let (told, held) = {
-        let mut now = running.now.lock();
-        now.given_up = true;
-        (Now { tab: now.tab.clone(), ..*now }, now.tab.clone().filter(|_| now.acts))
+        let now = running.now.lock();
+        (Now { tab: now.tab.clone(), opens: None, ..*now }, now.tab.clone().filter(|_| now.acts))
     };
     let (action, step, now) = (&running.action, said(told.step), Time::now());
     let on = told.tab.map(|tab| format!(" on tab {tab}")).unwrap_or_default();
@@ -171,4 +189,29 @@ pub async fn run(
     refuse!(
         "browser {action} gave up after its {step} step took {took} s; the conversation's next browser command runs now"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::pin::pin;
+    use tokio::time::{sleep, timeout};
+
+    #[tokio::test]
+    async fn a_step_that_begins_as_the_last_one_was_to_end_has_its_own_time() {
+        let moment = Duration::from_millis(5);
+        for _ in 0..20 {
+            let running = Running::new(&Action::Status, None);
+            running.now.lock().until = Instant::now() + moment;
+            let mut stalls = pin!(running.stalls());
+            if timeout(Duration::ZERO, &mut stalls).await.is_ok() {
+                // The machine was slower than this moment is long.
+                continue;
+            }
+            sleep(3 * moment).await;
+            running.enter(Step::Wake).unwrap();
+            assert!(timeout(moment, stalls).await.is_err());
+            running.enter(Step::Act).unwrap();
+        }
+    }
 }

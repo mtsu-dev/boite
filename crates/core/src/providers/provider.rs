@@ -86,7 +86,7 @@ impl Provider {
             Err(error) => (Err(error.problem().message), None),
         };
         let places = Places::new(folder.as_deref(), &app.program);
-        let profile = file.profiles.remove(env::consts::OS).unwrap_or_default();
+        let profile = file.profiles.remove(host::OS).unwrap_or_default();
         let said: Map<String, Value> = serde_json::from_str(&text).expect("it was just read");
         let enabled = switch.unwrap_or(said.get("experimental") != Some(&json!(true)));
         let protocol = serde_json::from_value(json!(file.speaks)).ok();

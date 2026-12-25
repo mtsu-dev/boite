@@ -3,12 +3,14 @@
 use super::{decide, row, said, said_in};
 use crate::{
     core::{Core, Folder, commands, holds, soon, words},
+    mochis::born_beside,
     team::spawn,
 };
 use api::{
     ThreadId,
+    messages::Role,
     providers::{SetEnabled, SetEnabledParams},
-    questions::{Asked, Question},
+    questions::{Answered, Asked, List, Question},
     talk, team,
     threads::Archive,
     turns::{Finished, Started, Turn, TurnStatus},
@@ -163,6 +165,30 @@ async fn a_switch_at_once_leaves_a_subagent_at_rest_where_it_is() {
     core.stop().await;
 }
 
+/// The card goes with the answer that is taken back, and what it asked with the card.
+#[tokio::test]
+async fn a_switch_is_asked_for_again_after_a_retry() {
+    let folder = Folder::new();
+    let mut core = with_two_models(&folder, "lister").await;
+    let id = core.thread_with(&folder, "lister").await.id;
+    let child = spawn(&core, id, "/pause 60000").await;
+    core.hear::<Started>(|event| event.0.thread_id == child).await;
+    let wanted = format!("thread model lister/large --thread {child} --now");
+    let first = at_once(&mut core, id, &wanted).await;
+    let asked = *core.said_by(Role::User, id).await.last().unwrap();
+    core.rewind(id, asked).await;
+    assert!(core.hear::<Answered>(|told| told.question_id == first.id).await.answer.is_none());
+
+    let turn = core.prompt(id, &commands([&wanted])).await;
+    core.finished(turn.id).await;
+    let told = said_in(&core, &turn).await;
+    assert!(!told.contains("another model request is pending"), "{told}");
+    let again = core.ask::<List>(json!({ "threadId": id })).await;
+    assert_eq!(again.len(), 1, "{told}");
+    decide(&core, &again[0], "refuse").await;
+    core.stop().await;
+}
+
 /// Until the turn that a switch stops is over, somebody may want something else.
 #[cfg(unix)]
 #[tokio::test]
@@ -282,7 +308,8 @@ async fn another_conversation_changes_only_while_it_may_be_spoken_to() {
     core.ask::<talk::Configure>(json!({ "threadId": other, "config": off })).await;
     decide(&core, &asked, "once").await;
     assert_eq!(row(&core, other).await["model"], "large");
-    holds(&said(&mut core, id, &wanted("small")).await, &["target: expected a reachable local thread"]);
+    let told = said(&mut core, id, &(wanted("small") + &commands([format!("thread model --thread {other}")]))).await;
+    assert_eq!(told.matches("target: expected a reachable local thread").count(), 2, "{told}");
 
     // The level it starts at anyway is now its own.
     said(&mut core, id, &commands(["thread model --effort high"])).await;
@@ -291,5 +318,24 @@ async fn another_conversation_changes_only_while_it_may_be_spoken_to() {
     assert_eq!(asked.text, text);
     decide(&core, &asked, "once").await;
     assert_eq!(row(&core, id).await["effort"], "high");
+    core.stop().await;
+}
+
+/// Neither has a project, so neither finds the other.
+#[tokio::test]
+async fn a_mochi_does_not_choose_what_another_one_runs_on() {
+    let folder = Folder::new();
+    let mut core = with_two_models(&folder, "lister").await;
+    let near = core.thread_with(&folder, "lister").await;
+    let (_, own) = born_beside(&mut core, &near, "Pixel").await;
+    let (_, other) = born_beside(&mut core, &near, "Vega").await;
+    // Nor what one of its own projects does, which it may lead otherwise.
+    let lines = [
+        format!("thread model lister/large --thread {other}"),
+        format!("thread model lister/large --thread {}", near.id),
+        format!("thread model --thread {}", near.id),
+    ];
+    let told = said(&mut core, own, &commands(lines)).await;
+    assert_eq!(told.matches("error: target: expected a reachable local thread\n").count(), 3, "{told}");
     core.stop().await;
 }

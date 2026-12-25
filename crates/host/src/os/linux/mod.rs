@@ -1,5 +1,6 @@
 //! The processes of Linux, as `/proc` shows them.
 
+mod boxed;
 mod changes;
 pub mod computer;
 pub mod desktop;
@@ -15,6 +16,7 @@ mod tree;
 pub mod view;
 mod work;
 
+pub use boxed::handed;
 pub use changes::Changes;
 pub use fence::fence;
 pub use network::adapters;
@@ -23,7 +25,10 @@ pub use service::{apart, is_stopped};
 pub use traffic::traffic;
 pub use tree::Tree;
 
-use super::{Process as Shown, unix::family::Process};
+use super::{
+    Process as Shown,
+    unix::family::{Process, SHARED},
+};
 use rustix::process::{Pid, WaitOptions, getpid, set_child_subreaper, waitpid};
 use std::{
     env, fs, io,
@@ -69,6 +74,12 @@ pub fn certificates() -> Option<String> {
     ];
     let mut places = env::var("NIX_SSL_CERT_FILE").into_iter().chain(places.map(String::from));
     places.find(|path| Path::new(path).is_absolute() && Path::new(path).exists())
+}
+
+/// Gives back the memory in which the system keeps what was read of a file. It would drop what other programs use before
+/// it finds out that nobody reads this one again.
+pub fn read_once(file: &fs::File) {
+    let _ = rustix::fs::fadvise(file, 0, None, rustix::fs::Advice::DontNeed);
 }
 
 /// Has the threads of this process share two pools of memory. The C library gives each thread one of its own, and
@@ -156,15 +167,20 @@ fn parse(pid: Pid, stat: &str) -> Option<Process> {
     })
 }
 
-/// Whose child a process becomes once its parent ended: see [`Orphans`].
-pub fn heir() -> i32 {
-    getpid().as_raw_pid()
+/// Whether it was started with this variable.
+fn has(pid: Pid, wanted: &str) -> bool {
+    let environment = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    environment.split(|byte| *byte == 0).any(|variable| variable == wanted.as_bytes())
 }
 
-/// Whether it was started with this variable.
-pub fn carries(pid: Pid, _leader: i32, mark: &str) -> bool {
-    let environment = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-    environment.split(|byte| *byte == 0).any(|variable| variable == mark.as_bytes())
+/// Whether it works for every conversation of its agent.
+pub fn is_shared(pid: Pid) -> bool {
+    has(pid, SHARED)
+}
+
+/// Only a Mac opens an app for another program.
+pub fn is_app_of(_pid: Pid, _leader: Pid) -> bool {
+    false
 }
 
 /// When the machine runs out of memory, an agent goes before the rest of what the person has open.
@@ -203,9 +219,10 @@ pub fn shown(process: Process) -> Option<Shown> {
 }
 
 /// What only this process keeps in memory, and what it shares on purpose. The files it has mapped are left out: they
-/// belong to everybody, and go when the memory is needed.
+/// belong to everybody, and go when the memory is needed. The kernel of an old phone does not tell them apart.
 fn kept(status: &str) -> Option<u64> {
-    Some(kilobytes(status, "RssAnon:")? + kilobytes(status, "RssShmem:").unwrap_or(0))
+    let own = kilobytes(status, "RssAnon:").map(|own| own + kilobytes(status, "RssShmem:").unwrap_or(0));
+    own.or_else(|| kilobytes(status, "VmRSS:"))
 }
 
 /// The bytes of a line that counts them by the thousand.
@@ -260,6 +277,15 @@ mod tests {
             (found.parent, found.group, found.busy.as_millis(), found.born, found.dead),
             (7, 40, 180, 24_279_939, true)
         );
+    }
+
+    #[test]
+    fn what_a_process_keeps_is_known_on_an_old_kernel_too() {
+        let old = "VmHWM:\t     900 kB\nVmRSS:\t     800 kB\nVmData:\t     100 kB\n";
+        assert_eq!(kept(old), Some(800 << 10));
+        let parts = "RssAnon:\t     300 kB\nRssFile:\t     490 kB\nRssShmem:\t      10 kB\n";
+        assert_eq!(kept(&format!("{old}{parts}")), Some(310 << 10));
+        assert_eq!(kept("Name:\tkthreadd\n"), None, "one of the kernel has none");
     }
 
     #[test]

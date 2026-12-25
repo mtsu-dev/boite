@@ -8,7 +8,7 @@ use api::{
     turns::TurnStatus,
 };
 use host::{Child, Host, Output, Spec};
-use std::{path::Path, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 fn boite() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_boite"))
@@ -19,6 +19,7 @@ fn script(host: &Host, folder: &Folder, script: &str) -> Child {
     let spec = Spec {
         program: core::script(&folder.path().join("agent"), script).to_string_lossy().into_owned(),
         cwd: folder.path().to_string_lossy().into_owned(),
+        agent: Some("one".into()),
         ..Spec::default()
     };
     host.spawn(Host::new_child().unwrap(), spec)
@@ -40,34 +41,85 @@ async fn printed(child: &mut Child, wanted: impl Fn(&str) -> bool) -> String {
     text
 }
 
-#[tokio::test]
-async fn what_left_the_group_of_an_agent_ends_with_it() {
-    let folder = Folder::new();
-    let (host, _) = Host::connect(folder.path(), boite()).await.unwrap();
-    // A session of its own where the system has a program for it, and a parent that is gone: nothing but the host still
-    // knows whose this is.
-    let alone = if cfg!(target_os = "linux") { "setsid" } else { "" };
-    let left = format!("({alone} sh -c 'sleep 1001; :' & echo) ; exec sleep 1002");
-    let mut agent = script(&host, &folder, &left);
-    printed(&mut agent, |text| text.ends_with('\n')).await;
-    // Not a shell that is about to start it.
-    let sleeps = |line: &str| line.ends_with("1001") && !line.contains("-c");
-    let pid = async {
+/// Waits for one that an agent started, by all the words it was started with.
+async fn started(host: &Host, agent: &Child, wanted: impl Fn(&str) -> bool) -> u32 {
+    let found = async {
         loop {
             let measured = host.measure(vec![agent.id]).await;
             let mut inside = measured.into_iter().flat_map(|measure| measure.inside);
-            if let Some(found) = inside.rfind(|one| one.line.as_deref().is_some_and(sleeps)) {
+            if let Some(found) = inside.rfind(|one| one.line.as_deref().is_some_and(&wanted)) {
                 return found.pid;
             }
         }
     };
-    let pid = tokio::time::timeout(PATIENCE, pid).await.expect("the host knows it");
-    assert!(core::runs(pid));
+    tokio::time::timeout(PATIENCE, found).await.expect("the host knows it")
+}
 
-    agent.kill(Duration::from_secs(5));
+/// The shell of an agent has a session of its own. What it waits for ends with the agent. A server that it left behind,
+/// with `nohup ... &`, is there for the person, and a turn ends its agent.
+#[tokio::test]
+async fn an_agent_takes_what_it_runs_and_not_what_it_left() {
+    for is_asked in [false, true] {
+        let folder = Folder::new();
+        let (host, _) = Host::connect(folder.path(), boite()).await.unwrap();
+        // The number that Windows gives it is not the one that its shell knows.
+        let its = "sleep $2 & echo $1 $(cat /proc/$$/winpid 2> /dev/null || echo $$) .; wait";
+        fs::write(folder.path().join("one"), its).unwrap();
+        let alone = if cfg!(unix) { "perl -MPOSIX -e 'setsid(); exec @ARGV'" } else { "" };
+        let all = format!("({alone} sh one left 1001 &); {alone} sh one held 1002 & read -r _; read -r _");
+        let mut agent = script(&host, &folder, &all);
+        // Only of one that somebody talks to does the end of its input mean anything.
+        agent.write("\n");
+        let text = printed(&mut agent, |text| text.matches('.').count() == 2).await;
+        let pid = |name: &str| text.split_once(name).unwrap().1.split_whitespace().next().unwrap().parse().unwrap();
+        let (left, held) = (pid("left"), pid("held"));
+        assert!(core::runs(left) && core::runs(held));
+        if is_asked {
+            agent.kill(Duration::from_secs(5))
+        } else {
+            agent.close_input()
+        }
+        printed(&mut agent, |_| false).await;
+        assert!(!core::runs(held), "it is gone when its agent is said to have ended");
+        assert_eq!(core::runs(left), cfg!(unix), "a job of Windows holds all of it");
+        #[cfg(unix)]
+        assert!(std::process::Command::new("kill").args(["--", &format!("-{left}")]).status().unwrap().success());
+        host.stop().await;
+    }
+}
+
+/// Hermes has one that runs the turns of all its conversations, and the first of them starts it. macOS hides the
+/// variables of the programs it brings, so there it is tested with another one, in the host.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn what_the_conversations_of_an_agent_share_outlives_the_one_that_started_it() {
+    let folder = Folder::new();
+    let (host, _) = Host::connect(folder.path(), boite()).await.unwrap();
+    let alone = if cfg!(unix) { "setsid" } else { "" };
+    // The number that Windows gives it is not the one that its shell knows.
+    let runs = "sleep 1005 & cat /proc/$$/winpid 2> /dev/null || echo $$; wait";
+    let shared = format!("{alone} sh -c '{runs}' hermes gateway run --quiet --idle-exit");
+    // These start others at every moment, as they are ended too.
+    let busy = "for one in 1 2 3 4; do (for each in $(seq 50); do sleep 1007 & done; wait) & done";
+    let all = format!("(HERMES_GATEWAY_DETACHED=1 {shared} & sh -c 'sleep 1006; :' &); read -r _; {busy}; read -r _");
+    let mut agent = script(&host, &folder, &all);
+    let shared = printed(&mut agent, |text| text.ends_with('\n')).await.trim().parse().unwrap();
+    let left = started(&host, &agent, |line| line.ends_with("1006") && !line.contains("-c")).await;
+    agent.write("\n");
+    started(&host, &agent, |line| line.ends_with("1007")).await;
+    // It ends by itself, as one that crashed.
+    agent.write("\n");
     printed(&mut agent, |_| false).await;
-    assert!(!core::runs(pid), "it is gone when its agent is said to have ended");
+    assert!(!core::runs(left));
+    let is_one = |line: &str| line.ends_with("1007");
+    let inside = async || host.measure(vec![agent.id]).await.into_iter().flat_map(|measure| measure.inside);
+    let others = async || inside().await.any(|one| one.ended.is_none() && one.line.as_deref().is_some_and(is_one));
+    soon("those that they started meanwhile are gone", async || !others().await).await;
+    assert!(core::runs(shared), "it would end with what it started");
+    #[cfg(unix)]
+    assert!(std::process::Command::new("kill").args(["--", &format!("-{shared}")]).status().unwrap().success());
     host.stop().await;
+    assert!(!core::runs(shared), "nothing outlives the host on Windows");
 }
 
 /// Only how busy it is takes a moment to know.
@@ -86,7 +138,7 @@ async fn an_agent_is_counted_as_soon_as_it_is_there() {
 async fn a_host_works_in_a_folder_whose_path_no_socket_can_have() {
     let folder = Folder::new();
     let deep = folder.path().join("d".repeat(100)).join("e".repeat(100));
-    std::fs::create_dir_all(&deep).unwrap();
+    fs::create_dir_all(&deep).unwrap();
     let (host, _) = Host::connect(&deep, boite()).await.unwrap();
     assert_eq!(printed(&mut script(&host, &folder, "echo here"), |_| false).await, "here\n");
     host.stop().await;
@@ -127,7 +179,7 @@ async fn an_agent_at_work_shows_what_it_uses_and_can_be_ended() {
 fn runs(folder: &Folder, name: &str, sh: &str, cmd: &str) -> String {
     let (shell, ending, script) = if cfg!(windows) { ("cmd /c", ".cmd", cmd) } else { ("sh", ".sh", sh) };
     let file = folder.path().join(name.to_string() + ending);
-    std::fs::write(&file, script).unwrap();
+    fs::write(&file, script).unwrap();
     format!("/run {shell} {}", file.display())
 }
 
@@ -227,6 +279,24 @@ async fn what_an_agent_started_unwatched_is_known_after_it() {
     core.stop().await;
 }
 
+/// It ends them all with one code, which says that nothing failed by itself.
+#[cfg(windows)]
+#[tokio::test]
+async fn what_ends_with_an_agent_is_known_as_stopped() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.open(thread.id).await;
+    let turn = core.prompt(thread.id, &runs(&folder, "work", "", "@ping -n 1003 127.0.0.1 >nul")).await;
+    let is_it = |it: &resources::ProcessRecord| it.command_line.as_ref().is_some_and(|line| line.contains("1003"));
+    let ping = core.hear::<trace::Started>(|it| is_it(&it.0)).await.0;
+    core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await;
+    core.finished(turn.id).await;
+    let ended = core.hear::<trace::Exited>(|it| it.0.pid == ping.pid).await.0;
+    assert_eq!(ended.exit_code, Some(9), "{ended:?}");
+    core.stop().await;
+}
+
 /// What is on the disks has its tests where the system is asked: here a folder may be in memory.
 #[cfg_attr(windows, ignore = "the system does not count them apart")]
 #[tokio::test]
@@ -237,7 +307,7 @@ async fn what_an_agent_moves_is_counted_while_somebody_looks() {
     let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = server.local_addr().unwrap().port();
     let talk = format!("exec 3<>/dev/tcp/127.0.0.1/{port}; while printf %4096d 1 >&3; do sleep 0.1; done");
-    std::fs::write(folder.path().join("talk"), talk).unwrap();
+    fs::write(folder.path().join("talk"), talk).unwrap();
     let turn = core.prompt(thread.id, &format!("/run bash {}", folder.path().join("talk").display())).await;
     let (mut reads, mut heard) = (server.accept().await.unwrap().0, tokio::io::sink());
     tokio::spawn(async move { tokio::io::copy(&mut reads, &mut heard).await });
@@ -265,8 +335,8 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     let (_other, mut events) = core.another().await;
     let cap = serde_json::json!({ "threadMemoryCapMb": 100 });
     core.call::<api::settings::Set>(cap.as_object().unwrap().clone()).await;
-    // One line without an end, which `tail` has to keep whole. What an agent starts first counts as itself.
-    let hog = "sleep 4; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1";
+    // One line without an end, which `tail` has to keep whole.
+    let hog = "sleep 1; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1";
     let line = runs(&folder, "hog", hog, "");
     // It has said something by then, so that the note has a place in its answer.
     let turn = core.prompt(thread.id, &format!("/alone\n/tool Ready\n{line}")).await;
@@ -306,6 +376,47 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
         }
     };
     tokio::time::timeout(PATIENCE, calm).await.expect("it is over, and said to be");
+    core.stop().await;
+}
+
+/// What it starts before it says a word counts as the agent itself, which is never ended.
+#[cfg_attr(windows, ignore = "the system refuses it the memory first, see `bounds`")]
+#[tokio::test]
+async fn an_agent_that_had_nothing_to_give_back_is_soon_looked_at_again() {
+    let folder = Folder::new();
+    let helper = format!(
+        "[ -z \"$BOITE_THREAD_ID\" ] || {{
+            mkfifo '{0}'; {{ head -c 150000000 /dev/zero; read _ <'{0}'; }} | tail -n 1 >/dev/null & sleep 1
+        }}; exec '{1}' \"$@\"",
+        folder.path().join("never").display(),
+        boite().display()
+    );
+    folder.offers("heavy", &["one"]);
+    let file = folder.data().join("providers/heavy.json");
+    let mut heavy: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    heavy["profiles"][std::env::consts::OS]["executable"][0]["value"] =
+        serde_json::json!(core::script(&folder.path().join("heavy"), &helper));
+    fs::write(file, heavy.to_string()).unwrap();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread_with(&folder, "heavy").await;
+    let cap = serde_json::json!({ "threadMemoryCapMb": 100 });
+    core.call::<api::settings::Set>(cap.as_object().unwrap().clone()).await;
+    let turn = core.prompt(thread.id, "/ask And now?\n/run sleep 1001").await;
+    let asked = core.hear::<api::questions::Asked>(|_| true).await.0;
+    let spared = async |core: &Core| {
+        let lines = core.ask::<api::logs::Read>(serde_json::json!({ "threadId": thread.id })).await;
+        lines.iter().filter(|it| it.line.event == "memory.nothing-killable").count()
+    };
+    soon("nothing can be ended", async || spared(&core).await > 0).await;
+    // It is looked at once more by then, and what starts now is not the agent.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    core.reply(&asked, "work").await;
+    let ended = core.hear::<trace::MemoryEvent>(|it| it.what != trace::MemoryNews::Pressure);
+    let ended = tokio::time::timeout(PATIENCE / 3, ended).await.expect("what it starts next is ended soon");
+    assert!(ended.exe.is_some(), "{ended:?}");
+    assert_eq!(spared(&core).await, 1, "it is said once");
+    core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await;
+    core.finished(turn.id).await;
     core.stop().await;
 }
 
@@ -352,7 +463,7 @@ async fn a_machine_that_refused_to_stay_awake_is_asked_again() {
     let turn = core.prompt(thread.id, "/run sleep 60").await;
     let refused = trace::Vigil { held: false, available: false };
     soon("the machine refused", async || core.call::<trace::KeepAwake>(api::Empty {}).await == refused).await;
-    std::fs::write(allows, "").unwrap();
+    fs::write(allows, "").unwrap();
     let allowed = async {
         for keep_awake in [false, true].into_iter().cycle() {
             core.ask::<api::settings::Set>(serde_json::json!({ "keepAwake": keep_awake })).await;

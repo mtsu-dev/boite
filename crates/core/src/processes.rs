@@ -3,12 +3,14 @@
 //!
 //! The agent itself is written down as it [starts](begin) and as it [ends](end), looked at or not. The
 //! [round of the agents](crate::resources::start) looks inside the others, and what it sees is written down only when
-//! something started or ended. A conversation keeps its last [`MOST`] processes, which are gone with it. Where the
-//! system tells nothing, one that lived between two looks was never seen.
+//! something started or ended. A conversation keeps its last [`MOST`] processes, those that run, and the agents that
+//! work was given to; they are gone with it. Where the system tells nothing, one that lived between two looks was never
+//! seen.
 
 use crate::{
     App,
     error::Result,
+    resources::whole,
     router::{Ctx, Routes},
     secrets::mask::Known,
     store::{Document, Tx},
@@ -23,6 +25,7 @@ use api::{
 };
 use host::{Measure, Process};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// How much of its command line a process keeps: enough to tell two of them apart.
 const LINE: usize = 400;
@@ -34,8 +37,9 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Get, _>(|Ctx { app, .. }, asked| async move {
         let thread = asked.thread_id;
         prepared::note(app, thread)?;
-        let child = app.read(|view| Ok(view.find::<Run>(thread)?.map(|run| run.child)))?;
-        let measures = app.host.measure(child.into_iter().collect()).await;
+        let run = app.read(|view| view.find::<Run>(thread))?;
+        let child = run.as_ref().map(|run| run.child);
+        let measures = whole::measure(app, run.as_slice(), child.into_iter().collect()).await;
         // Where the system does not say what is inside, an agent that runs has nothing in it, not even itself.
         let mut looks = measures.iter().filter(|measure| !measure.inside.is_empty());
         let known = match looks.find(|measure| Some(measure.child) == child) {
@@ -67,7 +71,7 @@ pub fn begin(tx: &mut Tx, thread: ThreadId, pid: u32, program: String, line: Str
     // No look has seen it yet: what it uses is not known.
     let record = ProcessRecord { cpu_ms: None, ..record(&tx.app.secrets.known, thread, &process) };
     trace.0.insert(0, record.clone());
-    trace.0.truncate(MOST);
+    trace.trim();
     trace.put(tx, thread)?;
     tx.emit(&Started(record));
     Ok(())
@@ -151,8 +155,20 @@ impl Trace {
             exited.extend(record.exited_at.map(|_| record.clone()));
             self.0.insert(0, record);
         }
-        self.0.truncate(MOST);
+        self.trim();
         (started, exited)
+    }
+
+    /// Forgets the oldest. One that runs would be taken for a new one at the next look. The card of an agent stays as
+    /// long as its conversation, and so does the shell that says which turn it is of.
+    fn trim(&mut self) {
+        if self.0.len() <= MOST {
+            return;
+        }
+        let stays = |record: &ProcessRecord| record.exited_at.is_none() || programs::is_one(record);
+        let parents: HashSet<_> = self.0.iter().filter(|it| stays(it)).filter_map(|it| it.parent_pid).collect();
+        let mut newest = 0..MOST;
+        self.0.retain(|record| newest.next().is_some() || stays(record) || parents.contains(&record.pid));
     }
 }
 
@@ -221,6 +237,7 @@ mod tests {
             pid,
             since: u64::from(pid) * 10_000,
             line: Some(line.into()),
+            ended: Some(Ended { at: u64::from(pid) * 10_000 + 1, code: 0 }),
             ..Process::default()
         });
         let known = Known::default();
@@ -229,5 +246,28 @@ mod tests {
         assert_eq!((trace.0.len(), trace.0[0].pid), (MOST, MOST as u32 + 4));
         let kept = trace.0[0].command_line.as_deref().unwrap();
         assert!(kept.starts_with("curl -H") && !kept.contains("BBBB") && !kept.contains("a.test"), "{kept}");
+    }
+
+    #[test]
+    fn what_runs_and_what_an_agent_was_given_outlast_a_long_build() {
+        let process = |pid, parent, line: &str| Process {
+            pid,
+            parent: Some(parent),
+            program: line.split(' ').next().unwrap_or_default().into(),
+            line: Some(line.into()),
+            since: u64::from(pid) * 10_000,
+            ..Process::default()
+        };
+        let over = |process: Process| Process { ended: Some(Ended { at: process.since + 1, code: 0 }), ..process };
+        let agent = process(1, 0, "claude");
+        let given = [over(process(2, 1, "sh -c 'codex exec fix'")), over(process(3, 2, "codex exec fix"))];
+        let build = (0..2 * MOST as u32).map(|n| over(process(100 + n, 1, "cc")));
+        let mut trace = Trace::default();
+        let mut look = |seen: &[Process]| trace.take(&Known::default(), ThreadId::new(), seen, Time(0)).0.len();
+        look(&[&[agent.clone()][..], &given].concat());
+        look(&[agent.clone()].into_iter().chain(build).collect::<Vec<_>>());
+        assert_eq!(look(&[agent]), 0, "the agent did not start again");
+        assert_eq!(trace.0.len(), MOST + 3);
+        assert_eq!(trace.0[MOST..].iter().map(|it| it.pid).collect::<Vec<_>>(), [3, 2, 1]);
     }
 }

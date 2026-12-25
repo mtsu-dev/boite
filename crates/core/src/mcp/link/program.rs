@@ -6,7 +6,7 @@ use crate::{
     mcp::{cover::Cover, launch::Launch},
     words::keep_end,
 };
-use api::mcp::Failure;
+use api::{ThreadId, mcp::Failure};
 use host::{Child, Host, Output, Spec};
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Duration};
@@ -53,16 +53,30 @@ impl Program {
     pub fn start(
         app: &'static App,
         launch: Launch,
+        agent: Option<ThreadId>,
         (cwd, grace): (&str, Duration),
         cover: Cover,
         ear: Ear,
     ) -> Result<Self, Trouble> {
         let Launch { program, args, env } = launch;
-        let spec = Spec { program, args, env, cwd: cwd.into(), ..Spec::default() };
+        let spec = Spec {
+            program,
+            args,
+            env,
+            cwd: cwd.into(),
+            agent: agent.map(|thread| thread.to_string()),
+            ..Spec::default()
+        };
         let child = Host::new_child().map_err(|error| Trouble::new(Failure::Exited, error.to_string()))?;
+        if let Some(thread) = agent {
+            app.mcp.servers.lock().insert(child, thread);
+        }
         let (orders, asked) = unbounded_channel();
         let work = Work { child: app.host.spawn(child, spec), grace, cover, ear, waiting: HashMap::new() };
-        tokio::spawn(work.serve(asked));
+        tokio::spawn(async move {
+            work.serve(asked).await;
+            app.mcp.servers.lock().remove(&child);
+        });
         Ok(Self(orders))
     }
 
@@ -158,7 +172,7 @@ impl Work {
 
     fn hear(&mut self, line: &str) {
         // Many a program greets a person first.
-        let Ok(mut message @ Value::Object(_)) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(mut message @ Value::Object(_)) = api::json::read::<Value>(line) else { return };
         self.cover.message(&mut message);
         if message["method"].is_string() {
             if let Some(reply) = (self.ear)(message) {

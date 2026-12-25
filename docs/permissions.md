@@ -46,9 +46,10 @@ the agent. Check [your agent](#per-agent) before allowing unattended work.
 
 A new conversation starts in the last mode you picked on a draft.
 
-The new mode reaches the agent before its next prompt. Codex cannot change
-it during a turn, so a running Codex turn is interrupted and resumed with the
-new mode, in the same conversation.
+The new mode counts at once, for a running turn too. A card that waits is
+answered when the new mode allows or refuses such a request by itself. An agent
+that cannot change its mode during a turn, such as Codex, is interrupted and
+resumed with the new mode, in the same conversation.
 
 ## Per agent
 
@@ -117,13 +118,14 @@ What Always in a folder never covers:
 - Another conversation.
 
 While a card waits, the round Stop button stays at the end of the empty
-message box. If you stop the turn, or Boite closes or restarts, while a card
-is still open, the agent is told no and the card reads Not answered, with a
-quiet shield: nobody denied it.
+message box. If you stop the turn or close Boite while a card is still open,
+the agent is told no and the card reads Not answered, with a quiet shield:
+nobody denied it. Through an update or a restart of Boite, the card keeps
+waiting for your answer.
 
 The time a card, a question or a secret waits on you is not the agent's work:
 the reply's Worked for leaves it out and the same line says, for example,
-waited 2m 30s for you. A reply Boite resumes after a restart counts none of it.
+waited 2m 30s for you.
 
 With Codex in its default mode, a command or file change outside what This
 folder allows, a wider sandbox (granted for the rest of the turn) and a tool

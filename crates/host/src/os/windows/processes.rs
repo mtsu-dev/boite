@@ -126,14 +126,31 @@ impl Told {
         running.values().map(|known| known.process(false)).collect()
     }
 
+    /// Whether any other still runs than these and what they started.
+    pub fn has_other(&self, these: &[u32]) -> bool {
+        lock(&self.heard).others(these).any(Known::runs)
+    }
+
+    /// Ends all but these and what they started, and says whether it knew of any. None of those can lend its number to
+    /// another: it is held here.
+    pub fn end_others(&self, these: &[u32]) -> bool {
+        let heard = lock(&self.heard);
+        let others: Vec<_> = heard.others(these).collect();
+        others.iter().for_each(|known| end_process(known.first.pid));
+        !others.is_empty()
+    }
+
     /// Those that ended since this was last asked.
     pub fn ended(&self) -> Vec<Process> {
-        take(&mut lock(&self.heard).ended).into()
+        let mut heard = lock(&self.heard);
+        heard.look();
+        take(&mut heard.ended).into()
     }
 
     /// Ends what is left with nobody above it. None of those can lend its number to another: it is held here.
     pub fn tidy(&self) {
-        let heard = lock(&self.heard);
+        let mut heard = lock(&self.heard);
+        heard.look();
         let running: Vec<_> = heard.running.keys().filter_map(|pid| heard.kin.get(pid)).cloned().collect();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
         let since = |pid| Known::open(pid).filter(Known::runs).map(|known| known.process(false).since);
@@ -152,6 +169,19 @@ fn lock(heard: &Mutex<Heard>) -> MutexGuard<'_, Heard> {
 }
 
 impl Heard {
+    fn others(&self, these: &[u32]) -> impl Iterator<Item = &Known> {
+        let is_of = |pid| self.kin.get(pid).is_some_and(|kin| kin.is_of(these));
+        self.running.iter().filter(move |(pid, _)| !is_of(pid)).map(|(_, known)| known)
+    }
+
+    /// An agent may have put what it started in a job of its own: when that one is ended, no job tells of it.
+    fn look(&mut self) {
+        // One that is ending has its code before it has its time.
+        let is_over = |known: &Known| !known.runs() && known.process(true).ended.is_some_and(|ended| ended.at > 0);
+        let over: Vec<_> = self.running.iter().filter(|(_, known)| is_over(known)).map(|(pid, _)| *pid).collect();
+        over.into_iter().for_each(|pid| self.hear(JOB_OBJECT_MSG_EXIT_PROCESS, pid));
+    }
+
     fn hear(&mut self, what: u32, pid: u32) {
         match what {
             JOB_OBJECT_MSG_NEW_PROCESS => {

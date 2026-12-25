@@ -64,16 +64,21 @@ pub struct Reach {
 
 /// Whether what runs this gave it the core, the token and the conversation of an agent.
 pub fn is_agent() -> bool {
-    [names::URL, names::TOKEN, names::THREAD].iter().all(|name| given(name).is_some())
+    token().is_some() && [names::URL, names::THREAD].iter().all(|name| given(name).is_some())
 }
 
 fn given(name: &str) -> Option<String> {
     env::var(name).ok().filter(|value| !value.is_empty())
 }
 
+/// The token of the agent that runs this.
+fn token() -> Option<String> {
+    given(names::TOKEN).or_else(|| given(names::PASS))
+}
+
 /// What only one of the two may run is refused before any core is looked for.
 fn may_run(called: &str) -> Result<()> {
-    let is_inside = [names::URL, names::TOKEN].iter().any(|name| given(name).is_some());
+    let is_inside = given(names::URL).is_some() || token().is_some();
     match called {
         "mcp" if !is_agent() => {
             bail!("boite mcp requires the thread-bound agent environment; owner credential fallback is disabled")
@@ -92,7 +97,7 @@ fn may_run(called: &str) -> Result<()> {
 /// Another connection for the same agent, which its end can close while the first goes on.
 pub async fn again() -> Result<Client> {
     let url = given(names::URL).context("no core")?;
-    Ok(open(&url, &given(names::TOKEN).context("no token")?).await?.0)
+    Ok(open(&url, &token().context("no token")?).await?.0)
 }
 
 pub async fn reach(args: &Args, called: &str) -> Result<Reach> {
@@ -100,7 +105,7 @@ pub async fn reach(args: &Args, called: &str) -> Result<Reach> {
     let own = given(names::THREAD);
     let asked = args.own("--thread");
     let read = |id: String| id.parse().map_err(anyhow::Error::msg);
-    if let (Some(url), Some(token), Some(own)) = (given(names::URL), given(names::TOKEN), own.clone()) {
+    if let (Some(url), Some(token), Some(own)) = (given(names::URL), token(), own.clone()) {
         // Here the option names the one whose model changes. The one that asks is still this one.
         let is_target = called == "thread model";
         if let Some(asked) = asked.filter(|asked| *asked != own && !is_target) {

@@ -232,11 +232,15 @@ async fn work(app: &'static App, id: &str, before: Option<String>) -> Result<()>
     let program = provider.installed()?.clone();
     let (of, copy, last) = (provider.clone(), program.clone(), latest.clone());
     let way = spawn_blocking(move || Way::of(&of, &copy, last.as_deref())).await??;
+    // Until the updater ended.
+    let _alone;
     let (call, package) = match way {
         Way::Alone(release) => return release.put(app, &provider, latest).await,
         Way::Apt(package) => {
+            let asked = Instant::now();
+            _alone = package.alone(app).await;
             // The files that an old list names may be gone.
-            package.latest(app, &provider.name, Instant::now()).await?;
+            package.latest(app, &provider.name, asked).await?;
             (package.upgrade(), None)
         }
         Way::Npm(package, npm) => (package.install(&npm, latest.as_deref().unwrap_or("latest")), Some(package)),

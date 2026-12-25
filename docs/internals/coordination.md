@@ -22,6 +22,9 @@ returns the thread's own `CoordinationConfig` cut to the reach (`projects` for
 the other projects of this machine, `machine(coreId)` for another machine).
 The directory, search and read (`coordination-directory.ts`) and `send`
 take it instead of the thread's config, so the thread's config only narrows.
+Two threads without a project, as those of mochis, are not of one: neither
+lists, finds or reads the other below `machine`, though a letter to its address
+arrives.
 Unchanged by the reach: a parent and its subagents, a workflow and its steps,
 a personal mochi and top-level conversations in active projects, the
 Contacts mochi's thread, a project shared with a contact (its threads keep
@@ -88,21 +91,14 @@ or contact request says whether Stop or your setting holds it.
 A failed turn does not: another agent's message wakes the thread to resume, and
 a message that arrived during the failed turn reaches it right after. Each
 message starts at most one turn, so a provider that keeps failing cannot loop.
-A core restart pauses conversations with unfinished turns or pending messages;
-idle conversations without pending work remain reachable. A pause the core
-applied by itself ends with your next message in that conversation, with a turn
-that resumes it after a restart or a failure, or with its parent's message to a
-subagent. A restart's pause, or one left by a wake that could not start, also
-ends with the next agent message, so a crashed thread can be woken; the
-directory does not list it as paused. Stop's pause waits for you, and a pause
-you set in Communication settings stays until you resume it. Paired devices can read the panel;
-only an owner
-connection can change permissions.
+A core restart pauses nothing: letters that waited are read once the core is
+back. Stop's pause ends with your next message in that conversation, with a
+turn that you resume there, or with its parent's message to a subagent. A pause
+you set in Communication settings stays until you resume it. Paired devices can
+read the panel; only an owner connection can change permissions.
 
-A contact's request decision also clears an automatic restart pause before
-delivery. A disconnected `collaboration.wait` client releases its waiter, so
-it cannot consume a later letter or suppress that letter's wake. Stop and
-explicit owner pauses remain in force.
+A disconnected `collaboration.wait` client releases its waiter, so it cannot
+consume a later letter or suppress that letter's wake.
 
 ## Discussions
 
@@ -168,9 +164,7 @@ timeline. A letter cannot grant approval. A reply wakes the mochi only if
 it watches the conversation, started it or received it from the owner.
 A resident letter reaches a thread even when that recipient has paused
 ordinary coordination. An explicit pause or Stop on the sender still blocks
-sending. A technical pause after a restart or missed wake ends when the
-sender makes a fresh, authorized request to send. A resident letter waits
-six hours and delivery checks access again. The core's events to the mochi are not
+sending. A resident letter waits six hours and delivery checks access again. The core's events to the mochi are not
 letters: they reach it as `event` turns on its own thread.
 
 ## Reaching another computer

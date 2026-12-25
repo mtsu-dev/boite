@@ -3,9 +3,11 @@
 //!
 //! Two may write at once, so each change says what it was made from, and what is older is refused.
 
+mod away;
 mod live;
 mod sources;
 
+pub use away::{bring_back, put_away};
 pub use live::{Live, start};
 
 use crate::{

@@ -24,12 +24,12 @@ belongs at the system path, writable only by administrators. On Windows,
 points elsewhere, and a location that cannot be checked is read anyway, so the
 read fails closed instead of falling back to the variable.
 
-The core looks at the file every 3 seconds (a `stat`; the file is read only
-when its inode, size or modification time changed) and on every client read
-of the policy. An edit applies without a restart: settings it locks change at
-once, providers it blocks show as off, and clients receive `policy.changed`.
-Two exceptions need a restart: `network.lan` decides the listening address at
-startup, and `network.contacts` closes Tailscale Funnel routes at startup. The owner's
+The core reads the file each time a rule is asked for, so an edit counts at once.
+Within 3 seconds, or at the next client read of the policy, the rest follows:
+settings it locks change, providers it blocks show as off, addresses of the network
+and Tailscale Funnel routes it forbids close, and clients receive `policy.changed`
+(`crates/core/src/policy/mod.rs`). In the TypeScript core `network.lan` and those
+routes wait for a restart. The owner's
 own `contacts` setting ([contacts](contacts.md#the-owners-switch)) refuses the
 same calls without the policy. Local contact links and their extra listener follow
 `network.lan` immediately, including on a standalone core. Group LAN listeners

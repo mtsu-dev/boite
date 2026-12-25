@@ -51,7 +51,9 @@ pub fn check(plan: &Value, profiles: &[String]) -> Checked<(Plan, Vec<Vec<String
     let (steps, after) =
         check_steps(plan.get("steps"), profiles, &[], "steps")?.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
     let limits = plan.get("limits");
-    let known = limits.map(check_limits).transpose()?.unwrap_or(DEFAULTS);
+    let is_shared = |step: &Step| step.compute.is_some();
+    let known = limits.map(|limits| check_limits(limits, steps.iter().any(is_shared))).transpose()?;
+    let known = known.unwrap_or(DEFAULTS);
     if steps.len() > known.max_steps {
         wrong!(
             "limits.maxSteps: the plan has {0} steps, over the limit of {1} executions per run; set \"limits\": \
@@ -68,7 +70,8 @@ pub fn check(plan: &Value, profiles: &[String]) -> Checked<(Plan, Vec<Vec<String
     Ok((Plan { name, steps, limits: named }, after, known))
 }
 
-fn check_limits(limits: &Value) -> Checked<Limits> {
+/// Machines of others hold as many steps at once as they like, so a plan that uses one may name any number.
+fn check_limits(limits: &Value, is_shared: bool) -> Checked<Limits> {
     let Some(limits) = limits.as_object() else { wrong!("limits: expected {{ maxConcurrent, maxSteps }}") };
     let limit = |key: &str, default: usize, most: usize| match limits.get(key) {
         None => Ok(default),
@@ -77,8 +80,9 @@ fn check_limits(limits: &Value) -> Checked<Limits> {
             _ => Err(format!("limits.{key}: expected an integer from 1 to {most}")),
         },
     };
+    let most = if is_shared { i32::MAX as usize } else { MOST.max_concurrent };
     Ok(Limits {
-        max_concurrent: limit("maxConcurrent", DEFAULTS.max_concurrent, MOST.max_concurrent)?,
+        max_concurrent: limit("maxConcurrent", DEFAULTS.max_concurrent, most)?,
         max_steps: limit("maxSteps", DEFAULTS.max_steps, MOST.max_steps)?,
     })
 }
@@ -163,6 +167,15 @@ mod tests {
         assert_eq!((limits.max_concurrent, limits.max_steps), (3, 24));
         let graph = plan.steps.iter().zip(&after).map(|(step, after)| link(step, after)).collect::<Vec<_>>();
         assert_eq!(levels(&graph), [vec!["a", "d"], vec!["b"], vec!["c"]]);
+    }
+
+    #[test]
+    fn a_plan_that_uses_machines_of_others_has_as_many_steps_at_once_as_it_likes() {
+        let host = json!({ "ownerCoreId": "a".repeat(64), "coreId": "b".repeat(64), "projectId": "shed" });
+        let compute = json!({ "sharedProjectId": "1", "profileId": "1", "host": host, "baseCommit": "c".repeat(40) });
+        let steps = json!([{ "id": "a", "task": "a", "compute": compute }]);
+        let plan = json!({ "name": "Test", "steps": steps, "limits": { "maxConcurrent": 20 } });
+        assert_eq!(check(&plan, &[]).unwrap().2.max_concurrent, 20);
     }
 
     #[test]

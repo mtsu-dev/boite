@@ -52,6 +52,7 @@ unicode-normalization = "0.1"
 unicode-segmentation = "1"
 x25519-dalek = { version = "2", default-features = false }
 url = "2.5"
+webpki-roots = "1"
 yawc = { version = "0.5", default-features = false, features = ["zlib"] }
 zeroize = "1"
 zstd = "0.14"
@@ -71,7 +72,19 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 
+# Two units compile in half the time of one, for a program as quick (docs/internals/ci.md#the-rust-core).
 [profile.release]
-codegen-units = 1
+codegen-units = 2
 lto = "thin"
 strip = "debuginfo"
+
+# For the packages that nobody installs: less than half the time (docs/internals/ci.md#the-rust-core).
+[profile.quick]
+inherits = "release"
+codegen-units = 16
+lto = "off"
+opt-level = 0
+strip = "symbols"
+
+[profile.quick.package."*"]
+opt-level = 1

@@ -227,7 +227,14 @@ impl Session {
         let (session, id) = (Arc::downgrade(self), server.id.clone());
         let ear: Ear = Arc::new(move |message| session.upgrade()?.hear(&id, message));
         let env = super::own::is_own(&server.id).then(|| app.mcp.sessions.env(self.thread)).flatten();
-        let to = Target { server, own: app.mcp.safe.of(&server.id), folder: &self.folder, grace: GRACE, env };
+        let to = Target {
+            server,
+            own: app.mcp.safe.of(&server.id),
+            folder: &self.folder,
+            grace: GRACE,
+            env,
+            agent: Some(self.thread),
+        };
         let mut hello = self.hello.clone();
         if !hello["protocolVersion"].is_string() {
             hello = greeting(VERSIONS[0]);

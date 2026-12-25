@@ -46,8 +46,8 @@ async function withCore(mode: string, action: (directory: string, child: Bun.Sub
   }
 }
 
-async function stop(directory: string, idleOnly: boolean, explicit = false) {
-  return Bun.spawn(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
+async function stop(directory: string, idleOnly: boolean, explicit = false, run = ['-File', script]) {
+  return Bun.spawn(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...run], {
     env: { ...process.env, BOITE_STOP_DIR: directory, BOITE_STOP_EXE: join(directory, 'boite-core.exe'), BOITE_STOP_IDLE: idleOnly ? '1' : '0', BOITE_STOP_EXPLICIT: explicit ? '1' : '0' },
     stdout: 'pipe', stderr: 'pipe', windowsHide: true,
   }).exited;
@@ -78,6 +78,16 @@ describe.skipIf(process.platform !== 'win32')('manual installer admission', () =
       expect(readFileSync(join(directory, 'admissions'), 'utf8').trim().split('\n')).toEqual(['/shutdown-for-update', '/shutdown-if-idle']);
     });
   }, 60_000);
+
+  test('no request draws a progress bar, which takes minutes beside busy processes', async () => {
+    await withCore('legacy-idle', async (directory) => {
+      const seen = join(directory, 'progress');
+      const watched = `function Invoke-WebRequest { Add-Content -LiteralPath '${seen}' $ProgressPreference; Microsoft.PowerShell.Utility\\Invoke-WebRequest @args }`;
+      expect(await stop(directory, true, true, ['-Command', `${watched}; & '${script}'; exit $LASTEXITCODE`])).toBe(0);
+      expect(readFileSync(seen, 'utf8').trim().split(/\r?\n/)).toEqual(['SilentlyContinue', 'SilentlyContinue']);
+    });
+  }, 60_000);
+
   test('an installed bundle hosted by bun.exe must exit before installation proceeds', async () => {
     await withCore('idle', async (directory, child) => {
       await withCore('busy', async (_otherDirectory, unrelated) => {

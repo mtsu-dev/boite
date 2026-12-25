@@ -5,7 +5,7 @@ use super::{
     site::{Site, get},
 };
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, soon},
     mochis::{born, until},
 };
 use api::{
@@ -167,6 +167,20 @@ async fn an_outside_agent_wakes_a_mochi_once_and_is_told_of_its_reply() {
     assert_eq!(Outsider { url: bot.url.clone(), token: old.clone() }.say(json!({})).await.0, 401);
 
     leaves_with_its_key(core, &folder, bot, &old, access.id.as_str()).await;
+}
+
+/// The address of a proxy is what counts, and some write its name.
+#[tokio::test]
+async fn a_trusted_proxy_that_is_no_address_is_told() {
+    let folder = Folder::new();
+    let core = Core::start_with(&folder, [("BOITE_TRUSTED_PROXIES", "127.0.0.1, traefik".into())]).await;
+    core.call::<settings::Set>(json!({ "remoteAccess": true }).as_object().unwrap().clone()).await;
+    let nobody = Outsider { url: format!("{}/mcp/mochi/none", core.url), token: "wrong".into() };
+    nobody.say(json!({})).await;
+    let log = folder.data().join("logs/core.ndjson");
+    let told = r#"BOITE_TRUSTED_PROXIES: [\"traefik\"] ignored"#;
+    soon("the log says so", async || fs::read_to_string(&log).is_ok_and(|log| log.contains(told))).await;
+    core.stop().await;
 }
 
 #[tokio::test]

@@ -302,7 +302,7 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
             }
             tx.execute("DELETE FROM news WHERE seq = ?1", [seq])?;
             let note = match news.thread_id {
-                None => news.note,
+                None => Notification { badge: Some(badge(tx, None)?), ..news.note },
                 Some(id) => {
                     let Some(thread) = tx.find::<Thread>(id)? else { continue };
                     let title = if thread.is_private() { news.note.title } else { words::start(&thread.title, 200) };

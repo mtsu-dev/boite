@@ -12,17 +12,16 @@ use crate::{
     router::Ctx,
     settings::settings,
     store::{Tx, View},
-    team, turns,
+    team,
 };
 use api::{
     ThreadId,
     mochis::{Bearings, CardParams, CreateAnswer, CreateParams, Created, Draft, Selection, Standing},
-    questions::QuestionOption,
+    questions::{QuestionAnswer, QuestionOption},
     settings::{BotCreation, Requested, SettingAsk},
     threads::{PermissionMode, Thread},
-    turns::Operation,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<CreateAnswer> {
     let parent = ctx.app.read(|view| view.get::<Thread>(asked.thread_id))?;
@@ -108,14 +107,9 @@ pub fn approve(tx: &mut Tx, asked: CardParams) -> Result<Created> {
     // Somebody may have taken it since the card was drawn.
     refuse_taken(tx, &bot.name)?;
     let made = make(tx, *bot)?;
-    let (id, name) = (made.agent.id, &made.agent.own.name);
-    let applied = json!({ "agentId": id, "threadId": made.thread_id });
-    asks::agreed(tx, thread_id, question_id, applied)?;
-    let to = made
-        .thread_id
-        .map(|thread| format!("; its conversation is {thread}, and boite send {thread} <text> writes to it"));
-    let told = format!("approved: the mochi \"{name}\" exists ({id}){}", to.unwrap_or_default());
-    turns::go_on(tx, thread_id, Operation::Event, told, "Mochi created")?;
+    let value = Some(json!({ "agentId": made.agent.id, "threadId": made.thread_id }));
+    let applied = QuestionAnswer { option_ids: vec!["applied".into()], value, ..QuestionAnswer::default() };
+    asks::answer_alone(tx, question_id, applied)?;
     Ok(made)
 }
 
@@ -137,7 +131,16 @@ fn make(tx: &mut Tx, bot: Bearings) -> Result<Created> {
     Ok(Created { agent: profile, thread_id: Some(session.thread_id) })
 }
 
-/// What the agent that proposed one reads when the person does not want it.
+/// What the agent that proposed one reads once it was made.
+pub fn approved(name: &str, made: &Value) -> String {
+    let id = |of: &str| made[of].as_str().unwrap_or("id unknown");
+    let (id, thread) = (id("agentId"), id("threadId"));
+    format!(
+        "approved: the mochi \"{name}\" exists ({id}); its conversation is {thread}, and boite send {thread} <text> writes to it"
+    )
+}
+
+/// The same when the person does not want it.
 pub fn declined(name: &str) -> String {
     format!("declined: the user did not create the mochi \"{name}\"; nothing was created")
 }

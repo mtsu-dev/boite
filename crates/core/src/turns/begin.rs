@@ -150,10 +150,11 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
     });
 }
 
-/// Refuses to go on with a turn whose account was signed out since it was asked for.
+/// Refuses to go on with a turn whose account was signed out since it was asked for, or taken from its mochi.
 pub fn can_run(tx: &mut Tx, turn: TurnId) -> Result<()> {
-    let account = tx.find::<Turn>(turn)?.map(|turn| turn.execution.account_id);
-    account.map_or(Ok(()), |account| accounts::check_login(tx, account))
+    let Some(turn) = tx.find::<Turn>(turn)? else { return Ok(()) };
+    mochis::check_turn(tx, &turn)?;
+    accounts::check_login(tx, turn.execution.account_id)
 }
 
 pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
@@ -166,7 +167,7 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
         turn.switched = switched;
     })?;
     let thread = tx.edit(turn.thread_id, |thread: &mut Thread| {
-        thread.status = ThreadStatus::Running;
+        (thread.status, thread.updated_at) = (ThreadStatus::Running, now);
         (thread.running_since, thread.request_since) = (Some(now), Some(asked_at));
         (thread.waited, thread.waiting_since) = (Some(0), None);
         thread.agent_done_at = None;
@@ -200,6 +201,9 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
 /// What the agent of a turn is told first.
 pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     if turn.execution.operation == Some(Operation::Compact) {
+        // Not every agent says that its session is shorter now.
+        mochis::forget(tx, turn.thread_id)?;
+        guide::compacted(tx, turn.thread_id)?;
         return Ok(Command::Compact);
     }
     if is_ping(turn) {

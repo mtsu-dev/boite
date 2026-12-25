@@ -1,6 +1,6 @@
 //! Waiting for what an agent names: a state of the page, an address, something shown in it.
 
-use crate::{Page, kit::moved, tab::Tab};
+use crate::{Page, act::YOUNG, kit::moved, tab::Tab};
 use anyhow::{Result, bail};
 use api::browser::{Load, Wait};
 use serde_json::json;
@@ -57,8 +57,12 @@ impl Tab {
             Load::Domcontentloaded => self.until(end, |page| page.ready && !page.starting).await,
             Load::Load => self.until(end, |page| page.loaded && !page.starting).await,
             Load::Networkidle => loop {
-                let still = |page: &Page| !page.starting && !page.calls.busy(Duration::MAX);
-                if !self.until(end, still).await? {
+                // A call that takes long is a page that listens. Nothing says when one has come to that.
+                let still = |page: &Page| page.loaded && !page.starting && !page.calls.busy(YOUNG);
+                if !self.until(end.min(Instant::now() + YOUNG), still).await? {
+                    if Instant::now() < end {
+                        continue;
+                    }
                     return Ok(false);
                 }
                 let since = self.page().calls.quiet_since().unwrap_or_else(Instant::now).elapsed();

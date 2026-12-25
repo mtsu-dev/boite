@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::locate::{configure_core_resources, CoreCommand};
+use super::locate::{configure_core_resources, serve_repository_ui, CoreCommand};
 use super::{Launch, POLL_INTERVAL};
 use crate::platform::{self, job, job::CoreJob};
 
@@ -128,6 +128,7 @@ pub(super) fn spawn_core(launch: &Launch) -> Result<(Spawned, Option<CoreJob>), 
     if let Some(directory) = deployed.as_ref().or(working_directory.as_ref()) {
         command.current_dir(directory);
     }
+    if let Some(repo) = &working_directory { serve_repository_ui(&mut command, repo); }
     if let Some(resources) = deployed.as_ref().or(launch.resources.as_ref()) { configure_core_resources(&mut command, resources); }
     platform::prepare_command(&mut command);
 

@@ -141,9 +141,9 @@ impl Reach {
     }
 }
 
-/// The last text of each conversation that has these letters as they are, for an agent that looks for `v0.3` or for the
-/// middle of a name.
-pub fn said(db: &Db, letters: &str) -> Result<HashMap<ThreadId, i64>> {
+/// The texts of each conversation that have these letters as they are, the last first, for an agent that looks for `v0.3`
+/// or for the middle of a name.
+pub fn said(db: &Db, letters: &str) -> Result<HashMap<ThreadId, Vec<i64>>> {
     let pieces = words(letters).map(|word| plain(word.text).collect::<String>()).collect::<Vec<_>>();
     let mut asked = vec![];
     for piece in pieces.iter().filter(|piece| piece.chars().count() >= INSIDE) {
@@ -157,13 +157,17 @@ pub fn said(db: &Db, letters: &str) -> Result<HashMap<ThreadId, i64>> {
         return Ok(HashMap::new());
     }
     // One word has them wherever the index has it. Of several, only the text says whether they are side by side.
-    let sql = "SELECT messages.thread, max(parts.seq) FROM words JOIN parts ON parts.seq = words.rowid
+    let sql = "SELECT messages.thread, parts.seq FROM words JOIN parts ON parts.seq = words.rowid
                  JOIN messages ON messages.seq = parts.message
                WHERE words MATCH ?1 AND parts.head LIKE '{\"type\":\"text\"%' AND messages.data ->> 'role' <> 'system'
                  AND (?2 OR instr(lower(coalesce(parts.head ->> 'displayText', parts.head ->> 'text')), ?3))
-               GROUP BY messages.thread";
+               ORDER BY words.rowid DESC";
     let given = (asked.join(" AND "), pieces.len() == 1, letters.to_lowercase());
-    Ok(db.all(sql, given, |row| Ok((row.get(0)?, row.get(1)?)))?.into_iter().collect())
+    let mut said = HashMap::<_, Vec<_>>::new();
+    for (thread, place) in db.all(sql, given, |row| Ok((row.get(0)?, row.get(1)?)))? {
+        said.entry(thread).or_default().push(place);
+    }
+    Ok(said)
 }
 
 /// The words of the journal that have these letters after their start, those said most first. What is only the letters

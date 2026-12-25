@@ -3,8 +3,8 @@
 use crate::{
     claude::{scene, start, told},
     commands::boite,
-    core::{Core, Folder, PIXEL, commands},
-    outside::{claude, write},
+    core::{Core, Folder, PIXEL, commands, soon},
+    outside::{claude, codex, write},
     stage::Say,
 };
 use api::{
@@ -12,7 +12,7 @@ use api::{
     accounts::{self, Account},
     imports::Run,
     projects, settings, threads,
-    transcripts::{CompactUnlinked, Failures, List, Open, Preview, Progress},
+    transcripts::{CompactUnlinked, Failures, List, Open, Preview, Progress, Record},
     turns::TurnStatus,
 };
 use serde_json::{Value, json};
@@ -20,6 +20,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 
 const MONTH: i64 = 31 * 24 * 60 * 60 * 1000;
@@ -40,19 +41,30 @@ fn unpacked(pack: &Path) -> String {
     String::from_utf8(zstd::decode_all(fs::File::open(pack).unwrap()).unwrap()).unwrap()
 }
 
-/// Where Claude Code keeps what it had in a folder.
-fn project_home(account: &Account, project: &Path) -> PathBuf {
+/// Where Claude Code keeps what it had in a folder, beside the login in `home`.
+fn project_home(home: impl AsRef<Path>, project: &Path) -> PathBuf {
     let name = project.to_string_lossy().replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
-    Path::new(account.isolation_dir.as_ref().unwrap()).join("projects").join(name)
+    home.as_ref().join("projects").join(name)
 }
 
 /// Where Claude Code keeps its files of an account that Boite made, one for each of `sessions`, and the conversation
 /// that goes on from it. One that is `loose` has none.
 async fn kept(folder: &Folder, core: &Core, sessions: &[&'static str]) -> (PathBuf, HashMap<&'static str, ThreadId>) {
+    let account = core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;
+    kept_by(&account, folder, core, sessions).await
+}
+
+/// The same of any account.
+async fn kept_by(
+    account: &Account,
+    folder: &Folder,
+    core: &Core,
+    sessions: &[&'static str],
+) -> (PathBuf, HashMap<&'static str, ThreadId>) {
     let path = folder.path().join("project");
     let project = core.ask::<projects::Add>(json!({ "path": path })).await.id;
-    let account = core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;
-    let (cwd, home) = (path.to_string_lossy().into_owned(), project_home(&account, &path));
+    let home = account.isolation_dir.as_ref().map_or_else(|| folder.home().join(".claude"), PathBuf::from);
+    let (cwd, home) = (path.to_string_lossy().into_owned(), project_home(home, &path));
     let mut of = HashMap::new();
     for session in sessions {
         write(&home.join(format!("{session}.jsonl")), &claude(&cwd));
@@ -76,6 +88,9 @@ async fn old_ones_are_packed_and_erased_as_the_person_chose() {
     let journal = folder.journal();
     let rename = "UPDATE threads SET data = json_set(data, '$.sessionId', 'shared') WHERE id = ?1";
     journal.execute(rename, [of["copy"].to_string()]).unwrap();
+    // One that ended in an error is as old as the others.
+    let ended = "UPDATE threads SET data = json_set(data, '$.status', 'error') WHERE id = ?1";
+    journal.execute(ended, [of["idle"].to_string()]).unwrap();
     let own = folder.path().join("own.jsonl");
     fs::rename(file("linked"), &own).unwrap();
     // Windows lets only some people do this.
@@ -164,6 +179,148 @@ async fn what_an_agent_kept_goes_with_a_conversation_that_is_gone() {
     assert!(!home.join("before").exists());
 }
 
+/// The person may have the same in a terminal, where nothing tells this core.
+#[tokio::test]
+async fn beside_the_usual_login_only_what_the_person_chose_takes_files() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let usual = json!({ "providerId": "claude", "label": "usual", "useDefaultLocation": true });
+    let [account, same] = [core.ask::<accounts::Add>(usual.clone()).await, core.ask::<accounts::Add>(usual).await];
+    let all = ["before", "idle", "used", "gone", "shared", "copy", "loose"];
+    let (home, of) = kept_by(&account, &folder, &core, &all).await;
+    let file = |session: &str| home.join(format!("{session}.jsonl"));
+    for session in ["idle", "shared"] {
+        let long_ago = SystemTime::now() - Duration::from_millis(MONTH as u64);
+        fs::File::options().append(true).open(file(session)).unwrap().set_modified(long_ago).unwrap();
+    }
+    // Two conversations go on from the same file, each with an account of its own.
+    let journal = folder.journal();
+    let rename = "UPDATE threads SET data = json_set(data, '$.sessionId', 'shared', '$.accountId', ?1) WHERE id = ?2";
+    journal.execute(rename, [same.id.to_string(), of["copy"].to_string()]).unwrap();
+    let delete = async |core: &Core, session: &str| {
+        core.ask::<threads::Remove>(json!({ "threadId": of[session] })).await;
+        journal.execute("UPDATE trash SET at = at - ?1", [MONTH]).unwrap();
+    };
+
+    delete(&core, "before").await;
+    core.ask::<settings::Set>(json!({ "threadDeletionRetentionDays": 29 })).await;
+    let left = journal.query_row("SELECT count(*) FROM trash", [], |row| row.get::<_, i64>(0)).unwrap();
+    // A core does not end before its work on the disk is done.
+    core.stop().await;
+    assert_eq!((left, all.map(|session| file(session).exists())), (0, [true; 7]), "nobody chose yet");
+
+    core = Core::start(&folder).await;
+    delete(&core, "gone").await;
+    let storage =
+        json!({ "idleCompactDays": 30, "deletedCompactDays": 30, "deletedEraseDays": null, "imagesEraseDays": null });
+    let forecast = core.ask::<Preview>(json!({ "policy": storage })).await;
+    assert_eq!((forecast.compact.threads, forecast.unlinked.sessions), (2, 0));
+    assert_eq!(choose(&mut core, json!({ "mode": "storage" })).await.compacted, 2);
+    core.ask::<CompactUnlinked>(json!({ "days": 0 })).await;
+    assert_eq!(over(&mut core).await.compacted, 0);
+    let left = all.map(|session| file(session).exists());
+    assert_eq!(left, [true, false, true, false, true, true, true]);
+    let pack = folder.data().join("packed").join(of["idle"].to_string()).join("idle/idle.jsonl.zst");
+    assert!(unpacked(&pack).contains("List the files"));
+    core.stop().await;
+}
+
+/// Codex packs some files itself, puts others in another folder, and has one for each agent that another one started.
+#[tokio::test]
+async fn all_that_codex_kept_of_a_conversation_is_packed_with_it() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let path = folder.path().join("project");
+    let project = core.ask::<projects::Add>(json!({ "path": path })).await.id;
+    let account = core.ask::<accounts::Add>(json!({ "providerId": "codex", "label": "mine" })).await;
+    let (cwd, home) = (path.to_string_lossy().into_owned(), PathBuf::from(account.isolation_dir.unwrap()));
+    let (day, next) = (home.join("sessions/2026/09/11"), home.join("sessions/2026/09/12"));
+    let file = |folder: &Path, session: &str| folder.join(format!("rollout-2026-09-11T08-00-00-{session}.jsonl"));
+    let by = |parent: &str| json!({ "subagent": { "thread_spawn": { "parent_thread_id": parent } } });
+    write(&file(&day, "one"), &codex(&cwd, "one", json!("cli")));
+    let asked = json!({ "projectId": project, "accountId": account.id, "sessionId": "one" });
+    let id = core.ask::<Run>(asked).await.read().unwrap().id;
+    let said = fs::read(file(&day, "one")).unwrap();
+    let packed = file(&home.join("archived_sessions"), "one").with_extension("jsonl.zst");
+    fs::create_dir_all(packed.parent().unwrap()).unwrap();
+    fs::write(&packed, zstd::encode_all(&*said, 3).unwrap()).unwrap();
+    fs::remove_file(file(&day, "one")).unwrap();
+    write(&file(&day, "two"), &codex(&cwd, "two", by("one")));
+    write(&file(&next, "three"), &codex(&cwd, "three", by("two")));
+    // Its parent is not here: it is of no conversation.
+    write(&file(&day, "four"), &codex(&cwd, "four", by("lost")));
+
+    assert_eq!(choose(&mut core, json!({ "mode": "storage" })).await.compacted, 1);
+    let pack = folder.data().join("packed").join(id.to_string()).join("one");
+    let kept = ["one", "two", "three"].map(|session| unpacked(&file(&pack, session).with_extension("jsonl.zst")));
+    assert_eq!(kept[0].as_bytes(), said);
+    assert!(kept[1].contains(r#""id":"two""#) && kept[2].contains(r#""id":"three""#));
+    let left = [&packed, &file(&day, "two"), &file(&next, "three"), &file(&day, "four")].map(|file| file.exists());
+    assert_eq!(left, [false, false, false, true]);
+    let sessions = core.ask::<Open>(json!({ "conversation": id })).await.sessions;
+    assert_eq!(sessions.len(), 3, "{sessions:?}");
+    core.stop().await;
+}
+
+/// An OpenCode 2 that works for another conversation through the gateway has a database of its own.
+#[tokio::test]
+async fn the_database_of_an_agent_goes_with_an_incognito_conversation() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let account = core.ask::<accounts::Add>(json!({ "providerId": "opencode-v2", "label": "mine" })).await;
+    let home = Path::new(account.isolation_dir.as_ref().unwrap()).join("opencode");
+    let all = [core.incognito("echo").await.id, core.thread(&folder).await.id];
+    let database = |thread: ThreadId| home.join(format!("boite-{thread}.db"));
+    fs::create_dir_all(&home).unwrap();
+    for thread in all {
+        fs::write(database(thread), "said").unwrap();
+        core.ask::<threads::Remove>(json!({ "threadId": thread })).await;
+    }
+    // A core does not end before its work on the disk is done.
+    core.stop().await;
+    assert_eq!(all.map(|thread| database(thread).exists()), [false, true], "the other may come back");
+}
+
+/// An agent at work in an incognito conversation, and the database that it writes to until it is ended.
+async fn at_its_database(core: &Core) -> (ThreadId, PathBuf) {
+    let account = core.ask::<accounts::Add>(json!({ "providerId": "opencode-v2", "label": "mine" })).await;
+    let home = Path::new(account.isolation_dir.as_ref().unwrap()).join("opencode");
+    fs::create_dir_all(&home).unwrap();
+    let thread = core.incognito("echo").await.id;
+    let database = home.join(format!("boite-{thread}.db"));
+    let at = database.display();
+    // Windows erases no file that a program holds. Elsewhere it is there again with the next word.
+    let writes = match cfg!(windows) {
+        true => format!(
+            "powershell -NoProfile -Command $held=[IO.File]::Open('{at}','Create','Write','Read');Start-Sleep 1000"
+        ),
+        false => format!("while :; do echo said > '{at}'; done"),
+    };
+    core.prompt(thread, &format!("/shell {writes}")).await;
+    soon("it writes", async || database.exists()).await;
+    (thread, database)
+}
+
+#[tokio::test]
+async fn the_database_that_an_agent_holds_goes_with_its_incognito_conversation() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (thread, database) = at_its_database(&core).await;
+    core.ask::<threads::Remove>(json!({ "threadId": thread })).await;
+    soon("it is gone", async || !database.exists()).await;
+    core.stop().await;
+    assert!(!database.exists());
+}
+
+#[tokio::test]
+async fn the_database_that_an_agent_holds_goes_with_its_core() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (_, database) = at_its_database(&core).await;
+    core.stop().await;
+    assert!(!database.exists());
+}
+
 /// By the owner and by an agent, and by both with a command.
 #[tokio::test]
 async fn what_is_packed_is_read_line_by_line() {
@@ -172,7 +329,7 @@ async fn what_is_packed_is_read_line_by_line() {
     let path = folder.path().join("project");
     let project = core.ask::<projects::Add>(json!({ "path": path })).await.id;
     let account = core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;
-    let home = project_home(&account, &path);
+    let home = project_home(account.isolation_dir.as_ref().unwrap(), &path);
     let mut lines = claude(&path.to_string_lossy());
     let source = json!({ "type": "base64", "media_type": "image/png", "data": PIXEL });
     let content = json!([{ "type": "text", "text": "No such folder" }, { "type": "image", "source": source }]);
@@ -212,6 +369,7 @@ async fn what_is_packed_is_read_line_by_line() {
     let page = read(json!({ "after": 3, "limit": 1 })).await;
     let mut shown = lines[3].clone();
     shown["message"]["content"][0]["content"][1]["source"]["data"] = json!("");
+    shown["t"] = json!(1_789_027_203_000_i64);
     assert_eq!((page.records[0].line, &page.records[0].record, page.next), (4, &shown, Some(4)));
     let page = read(json!({ "kinds": ["user"], "after": 4 })).await;
     assert_eq!((page.records.len(), page.next), (1, Some(7)), "a page is not too heavy");
@@ -222,6 +380,16 @@ async fn what_is_packed_is_read_line_by_line() {
     assert_eq!(read(json!({ "query": "many files" })).await.records[0].line, 5);
     let page = core.ask::<Open>(json!({ "conversation": id, "sessionId": "journal", "kinds": ["turn"] })).await;
     assert!(!page.records.is_empty() && page.records.iter().all(|line| line.record["k"] == "turn"));
+    for (kind, role) in [("user", "user"), ("assistant", "assistant"), ("call", "assistant"), ("result", "assistant")] {
+        let page = core.ask::<Open>(json!({ "conversation": id, "sessionId": "journal", "kinds": [kind] })).await;
+        let is_right = |line: &Record| line.record["message"]["role"] == role && line.record["t"].is_i64();
+        assert!(!page.records.is_empty() && page.records.iter().all(is_right), "{kind}: {page:?}");
+    }
+    let lines = async |kind: &str| {
+        let page = read(json!({ "kinds": [kind], "limit": 4 })).await;
+        page.records.iter().map(|record| record.line).collect::<Vec<_>>()
+    };
+    assert_eq!((lines("call").await, lines("result").await), (vec![3], vec![4]), "a result is no word of a person");
     let page = core.ask::<Open>(json!({ "conversation": "../accounts" })).await;
     assert_eq!((page.session_id, page.sessions.len(), page.next), (None, 0, None));
     for (asked, field) in [

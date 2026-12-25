@@ -330,10 +330,10 @@ the day then `Draft-` and a code, since the agent already works there.
   there.
 - Under the message box, Work in a folder of mine opens a folder instead.
 - A draft that grew can become a project: right-click its row, or press and
-  hold it on a phone, then Make its folder a project. Its folder is added as
-  a project named after the folder, or after the day and the first words of
-  the title when the folder still has its provisional name, and the
-  conversation moves into it.
+  hold it on a phone, then Move to project, Make its folder a project. Its
+  folder is added as a project named after the folder, or after the day and the
+  first words of the title when the folder still has its provisional name, and
+  the conversation moves into it.
 - On Windows, Boite follows a Documents folder that OneDrive or you moved. On
   Linux it reads the Documents folder your desktop sets.
 - A paired phone can start a draft too.
@@ -608,8 +608,8 @@ a mode and press Apply.
 | Custom | you set each delay | you set each delay |
 
 - Compacted means smaller, not summarized: every message, the agent's
-  reasoning, every tool call and every error stay. Long tool outputs are
-  shortened and each image is stored once.
+  reasoning, every tool call with its output, every image and every error stay.
+  The agent's own files of the conversation are compressed.
 - A deleted conversation restores until it is compacted. After that it has
   left the app and stays readable for audits, by you and by your agents.
 - An open conversation that was compacted still shows whole. Replying to it

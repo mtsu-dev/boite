@@ -9,7 +9,7 @@ use api::worktrees::Start;
 use std::time::Duration;
 
 /// A conversation starts within this, whatever its remote does.
-pub(super) const REMOTE: Duration = Duration::from_millis(2500);
+const REMOTE: Duration = Duration::from_millis(2500);
 
 pub(super) async fn commit(git: &Git, name: &str) -> Result<Option<String>> {
     git.ask(["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).await

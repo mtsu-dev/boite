@@ -1,11 +1,12 @@
 //! The real Muse, with a model of ours behind it.
 
-use super::install;
+use super::BIN;
 use crate::{
-    core::{Core, Folder, PIXEL, tools, words},
-    stage::{Line, Say, Stage},
+    core::{Core, Folder, PIXEL, tools, words, write},
+    stage::{Line, Say, Stage, installed},
 };
 use api::{
+    accounts,
     branches::Memory,
     messages::{self, Decision, Part, Role, ToolStatus},
     permissions, questions,
@@ -13,44 +14,47 @@ use api::{
     turns::{self, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, path::PathBuf};
+use std::{
+    env::{self, consts::EXE_SUFFIX},
+    ffi::OsStr,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
 
 /// The real Muse in folders of its own, and the model it asks.
 struct Set {
     folder: Folder,
     stage: Stage,
+    /// What its core has for a `PATH`.
+    path: String,
 }
 
 impl Set {
     /// Nothing where Muse is not installed: its tests have nothing to say there.
     async fn open(script: impl IntoIterator<Item = Line>) -> Option<Self> {
-        let release = host::locate("muse").and_then(|launcher| {
-            let release = fs::read_to_string(launcher.with_file_name(".muse-version")).ok()?.trim().to_string();
-            Some((launcher.with_file_name(format!("muse-bin-{release}")), release))
-                .filter(|(program, _)| program.is_file())
-        });
-        let Some((program, release)) = release else {
-            eprintln!("skipped: muse is not installed");
-            return None;
-        };
+        let muse = installed("muse")?;
         let (folder, stage) = (Folder::new(), Stage::open(script).await);
-        // The key takes the place of an account, and nothing leaves this machine. In a window this small, Muse makes
-        // room when it is told to.
-        let limit = "context_compaction.provider_context_limit_tokens=60000";
-        let script = format!(
-            "export META_API_KEY=key HTTPS_PROXY=http://127.0.0.1:9\nexec '{}' \"$@\" -c {limit}",
-            program.display()
-        );
-        install(&folder, &release, &script);
-        let settings = json!({ "schema_version": 1, "model": "muse-one",
-            "endpoint_transport": { "base_url": format!("{}/v1", stage.url), "auth": "bearer" } });
-        fs::create_dir_all(folder.path().join("home/.config/muse")).unwrap();
-        fs::write(folder.path().join("home/.config/muse/settings.json"), settings.to_string()).unwrap();
-        Some(Self { folder, stage })
+        let path = bring(&folder, &muse);
+        let config = folder.path().join("home/.config/muse");
+        // Muse lists its own models only to who is signed in. In a window this small, it makes room when it is told to.
+        let models = ["muse-one", "muse-two"]
+            .map(|id| json!({ "model_id": id, "provider_id": "meta", "profile_id": "tbh", "visibility": "visible" }));
+        let settings = json!({ "schema_version": 1, "model": "muse-one", "model_catalog": models,
+            "endpoint_transport": { "base_url": format!("{}/v1", stage.url), "auth": "bearer" },
+            "context_compaction": { "provider_context_limit_tokens": 60_000 } });
+        write(&config, "settings.json", settings.to_string());
+        // As `muse auth set` leaves it. The core refuses an account without its login.
+        let login = json!({ "schema_version": 1, "providers": { "meta": { "api_key": "key" } } });
+        write(&config, "auth.json", login.to_string());
+        Some(Self { folder, stage, path })
     }
 
+    /// Nothing leaves this machine.
     async fn core(&self) -> Core {
-        let core = Core::start(&self.folder).await;
+        let env = [("HTTPS_PROXY", "http://127.0.0.1:9".into()), ("PATH", self.path.clone())];
+        let core = Core::start_with(&self.folder, env).await;
         core.keep_agents().await;
         core
     }
@@ -61,6 +65,31 @@ impl Set {
         core.change(thread.id, json!({ "permissionMode": mode })).await;
         thread
     }
+}
+
+/// Has the core find the Muse of this machine through the `PATH` it gives: the launcher of Meta with the release that
+/// it starts, or a program that is all of it. That one is in a folder named after its release, as where Boite installs
+/// it: the core starts a release as it wants to be started.
+fn bring(folder: &Folder, muse: &Path) -> String {
+    let release = fs::read_to_string(muse.with_file_name(".muse-version"));
+    let started = release.map(|release| format!("muse-bin-{}{EXE_SUFFIX}", release.trim()));
+    let (bin, beside) = match &started {
+        Ok(started) => (folder.path().join(BIN), vec![".muse-version", started]),
+        Err(_) => (folder.path().join(release_of(muse)), vec![]),
+    };
+    fs::create_dir_all(&bin).unwrap();
+    for name in beside.into_iter().chain(muse.file_name().and_then(OsStr::to_str)) {
+        host::link_file(&muse.with_file_name(name), &bin.join(name)).unwrap();
+    }
+    let path = env::join_paths([bin].into_iter().chain(env::split_paths(&folder.programs())));
+    path.unwrap().into_string().unwrap()
+}
+
+/// `Muse Code 1.4.13 (1.4.13-R6996.1)`
+fn release_of(muse: &Path) -> String {
+    let said = Command::new(muse).arg("--version").output().unwrap().stdout;
+    let said = String::from_utf8(said).unwrap();
+    said.split(['(', ')']).nth(1).unwrap_or_else(|| panic!("{said}")).into()
 }
 
 fn shell(command: &str) -> Say {
@@ -91,8 +120,14 @@ async fn a_turn_shows_what_muse_did() {
         panic!("{shown:?}")
     };
     assert_eq!((&*thought.text, &*first.text, &*last.text), ("Let me look.", "I look.", "It says out."));
-    assert_eq!((&*call.name, call.status, call.exit_code), ("Bash", ToolStatus::Done, Some(0)));
-    assert_eq!(call.output.as_deref(), Some("out\n"));
+    // On Windows its shell is PowerShell, of which it tells as of any other tool.
+    if cfg!(windows) {
+        assert_eq!((&*call.name, call.status), ("powershell", ToolStatus::Done));
+        assert!(call.output.as_ref().is_some_and(|output| output.contains("out")), "{call:?}");
+    } else {
+        assert_eq!((&*call.name, call.status, call.exit_code), ("Bash", ToolStatus::Done, Some(0)));
+        assert_eq!(call.output.as_deref(), Some("out\n"));
+    }
     assert_eq!(core.open(thread.id).await["context"]["tokens"], 1250);
 
     // The same conversation, in another process.
@@ -131,7 +166,7 @@ async fn muse_asks_and_changes_its_ways() {
     core.decide(Decision::Allow).await;
     core.decide(Decision::Deny).await;
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
-    assert_eq!(asked.text, "Which one?");
+    assert_eq!(asked.text, "Pick: Which one?");
     let answer = questions::QuestionAnswer {
         option_ids: vec![asked.options[1].id.clone()],
         ..questions::QuestionAnswer::default()
@@ -158,11 +193,13 @@ async fn muse_asks_and_changes_its_ways() {
 
 #[tokio::test]
 async fn muse_can_be_stopped_and_steered() {
+    // Muse can end a turn before it reads what was added to it, which then starts another one.
+    let late = Say::Wait(Duration::from_secs(1));
     let script = [
         vec![Say::Text("One "), Say::Hold, Say::Text("two.")],
         vec![shell("until [ -e go ]; do sleep 0.02; done; echo went")],
         vec![Say::Text("Fine.")],
-        vec![Say::Text("One "), Say::Hold, Say::Text("two.")],
+        vec![Say::Text("One "), Say::Hold, late, Say::Text("two.")],
         vec![Say::Text("Hurried.")],
     ];
     let Some(set) = Set::open(script).await else { return };
@@ -170,8 +207,8 @@ async fn muse_can_be_stopped_and_steered() {
     let thread = set.thread(&core, PermissionMode::BypassPermissions).await;
     let turn = core.prompt(thread.id, "count").await;
     core.writes().await;
+    let stopped = set.folder.agent();
     assert_eq!(core.stop_turn(&turn).await.status, TurnStatus::Stopped);
-    let process = set.folder.agent();
 
     let turn = core.prompt(thread.id, "wait").await;
     core.hear::<messages::PartChanged>(|part| matches!(part.part.read(), Ok(Part::Tool(_)))).await;
@@ -179,6 +216,8 @@ async fn muse_can_be_stopped_and_steered() {
     fs::write(set.folder.path().join("project/go"), "").unwrap();
     core.done(turn.id).await;
     assert!(set.stage.heard().contains("by the way"), "{}", set.stage.heard());
+    let process = set.folder.agent();
+    assert_ne!(process, stopped, "the one that was stopped went");
 
     // Nothing is left to do in the turn: Muse starts another, which is the same for whoever waits.
     let turn = core.prompt(thread.id, "count").await;
@@ -186,8 +225,9 @@ async fn muse_can_be_stopped_and_steered() {
     core.steer(&turn, "hurry").await;
     set.stage.go_on();
     core.done(turn.id).await;
-    let answer = core.messages(thread.id).await.into_iter().rfind(|said| said.head.role == Role::Assistant).unwrap();
-    assert_eq!(words(&answer.parts), "One \n\ntwo.\n\nHurried.");
+    let shown = core.messages(thread.id).await.into_iter().skip_while(|said| said.head.turn_id != turn.id);
+    let shown = shown.map(|said| words(&said.parts)).collect::<Vec<_>>();
+    assert_eq!(shown, ["count", "One ", "hurry", "two.\n\nHurried."]);
     assert!(set.stage.heard().contains("hurry"), "{}", set.stage.heard());
     assert_eq!(set.folder.agent(), process);
     core.stop().await;
@@ -278,6 +318,7 @@ async fn a_failure_says_what_muse_says() {
     let thread = set.thread(&core, PermissionMode::Default).await;
     let error = core.turn(thread.id, "try").await.error.unwrap();
     assert!(error.ends_with("is signed out. Sign in again, then resume this conversation."), "{error}");
+    core.ask::<accounts::Check>(json!({ "accountId": thread.account_id, "refresh": true })).await;
     let turn = core.prompt(thread.id, "try").await;
     core.done(turn.id).await;
     assert_eq!(core.last_words(thread.id).await, "Back.");

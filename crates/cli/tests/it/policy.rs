@@ -1,7 +1,7 @@
 //! What an administrator lets a machine run.
 
 use crate::{
-    core::{Core, Folder, script},
+    core::{Core, Folder, script, soon},
     installs::{listed, offer, program},
     providers::describe,
 };
@@ -133,5 +133,21 @@ async fn what_the_administrator_decides_is_no_setting_of_the_person() {
     core.call::<settings::Set>(set(json!({ "autoInstallUpdates": false, "focusGuard": false }))).await;
     fs::remove_file(&file).unwrap();
     core.hear::<settings::Updated>(|event| is_on(&event.0) == (true, true)).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_could_not_follow_from_the_file_does_once_it_can() {
+    let folder = Folder::new();
+    let file = folder.path().join("policy.json");
+    let mut core = Core::start_with(&folder, [("BOITE_POLICY_FILE", file.to_string_lossy().into_owned())]).await;
+    let journal = folder.journal();
+    journal.execute_batch("ALTER TABLE contact_chat_wakes RENAME TO set_aside").unwrap();
+    fs::write(&file, r#"{ "agentDesktop": false }"#).unwrap();
+    soon("a step fails", async || core.attempt::<policy::Get>(json!({})).await.is_err()).await;
+    let run = json!({ "threadId": ThreadId::new(), "command": ["true"], "cwd": "/" });
+    assert_eq!(refused::<Run>(&core, run).await.1["policy"], "agentDesktop", "it is in force all the same");
+    journal.execute_batch("ALTER TABLE set_aside RENAME TO contact_chat_wakes").unwrap();
+    core.hear::<policy::Changed>(|event| event.0.locked == [Rule::AgentDesktop]).await;
     core.stop().await;
 }

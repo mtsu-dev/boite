@@ -49,7 +49,7 @@ export const strings = {
     removeBody: 'The other machines stop trusting it as each one hears of it. A machine that is off learns it when it comes back. The phones added on it stay in the group.',
     leave: 'Leave the group', leaveTitle: 'Leave {group}?',
     leaveBody: 'This machine forgets the group. Phones added on this machine leave the group with it.',
-    lanHint: 'A phone reaches this link once the local network is on and Boite has restarted.',
+    lanHint: 'A phone reaches this machine once the local network is on. Turn it on, then make a new link.',
     tailscale: {
       hint: 'With HTTPS through Tailscale, the link names this machine: {url}. The Boite app on a phone opens it.',
       enable: 'HTTPS via Tailscale',
@@ -66,7 +66,7 @@ export const strings = {
     reach: {
       loopback: 'This link only works on this computer: Boite does not listen on the local network yet.',
       button: 'Make it reachable on the local network',
-      restarting: 'Boite is restarting to listen on the local network. Running agents finish their current step and carry on.',
+      restarting: 'Boite is restarting to listen on the local network. Running agents keep working.',
       failed: 'Boite did not come back on the local network. Quit it from the tray, open it again, then add the phone.'
     },
     firewall: {

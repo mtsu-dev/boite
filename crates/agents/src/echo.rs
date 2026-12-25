@@ -17,7 +17,8 @@
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose`
 //! for want of the conversation, unless it is told what was said in it before. It never has the one of the session
 //! `gone`. After its answer, `/leave <ms> <text>`
-//! keeps something running for that long, then says the text in a turn of its own. With `/drop <ms> <text>` that fails
+//! keeps something running for that long, then says the text in a turn of its own, which `/busy <message>` as its text
+//! fails. With `/drop <ms> <text>` that fails
 //! and it says nothing, with `/forget <ms> <text>` that ends well and it says nothing either, `/quit` ends it, and `/linger <ms>` takes that long to leave once its input is closed. It offers
 //! the models of `BOITE_ECHO_MODELS`, compacts no copy with `BOITE_ECHO_KEEPS`, and pauses for `BOITE_ECHO_PACE` between words when nobody says `/slow`.
 //!

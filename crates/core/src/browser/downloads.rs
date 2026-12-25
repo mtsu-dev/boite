@@ -118,7 +118,10 @@ impl App {
                 if kept.guid == guid && kept.shown.state == DownloadState::Downloading {
                     (kept.shown.bytes, kept.shown.total_bytes) = (received, Some(total).filter(|total| *total > 0));
                 }
-                held += kept.shown.bytes.max(kept.shown.total_bytes.unwrap_or(0));
+                // The file of one that was stopped is gone.
+                if matches!(kept.shown.state, DownloadState::Downloading | DownloadState::Done) {
+                    held += kept.shown.bytes.max(kept.shown.total_bytes.unwrap_or(0));
+                }
             }
         });
         if received.max(total) > LARGEST {
@@ -205,11 +208,14 @@ impl App {
     }
 
     fn delete(&self, guid: &str) {
-        let file = self.downloads().join(guid);
-        if let Err(error) = fs::remove_file(&file)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            log!("the download {} stays until the next browser: {error}", file.display());
+        // Chrome writes under the second name until it has the whole.
+        for name in [guid.to_string(), format!("{guid}.crdownload")] {
+            let file = self.downloads().join(name);
+            if let Err(error) = fs::remove_file(&file)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                log!("the download {} stays until the next browser: {error}", file.display());
+            }
         }
     }
 

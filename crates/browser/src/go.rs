@@ -51,6 +51,13 @@ impl Tab {
         gone
     }
 
+    /// Stays where it is: while an address is waited for, the page before it does nothing that it is asked.
+    fn give_up(&self) {
+        drop(self.session.send("Page.stopLoading", json!({})));
+        let stays = self.page().url.clone();
+        self.turns_to(stays, None);
+    }
+
     /// Whether the document after `before` came in time.
     async fn has_come(&self, before: u64, first: bool) -> Result<bool> {
         let there = |page: &crate::Page| page.document > before && page.ready;
@@ -107,6 +114,11 @@ impl Tab {
         let mut told = json!({ "ok": true, "navigated": true });
         let is_there = loader_id.is_none() || self.has_come(before, first).await?;
         let document = self.page().document;
+        if !is_there && document == before {
+            self.give_up();
+            let within = (LOADS_WITHIN + MOVES_WITHIN).as_secs();
+            bail!("{url} did not answer within {within} s; open it again once its server does");
+        }
         if is_there && self.rest(document).await? {
             // Its title comes to the browser by another way, a moment later.
             let title: Option<String> = self.main().call("get", &[json!("title")]).await.ok();
@@ -210,5 +222,24 @@ impl Tab {
         }
         let there = |page: &crate::Page| page.moves > before.1 || (page.document > before.0 && page.ready);
         self.until(Instant::now() + MOVES_WITHIN, there).await.map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::Wire;
+    use std::iter::from_fn;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_says_nothing_is_named_and_waited_for_no_more() {
+        let (orders, mut ordered) = unbounded_channel();
+        let (root, _events) = Wire::new(orders).session("");
+        let tab = Tab::attach(&root, "view", "tab", None, None, unbounded_channel().0);
+        tab.is_at("https://before.example/", "Before");
+        let refused = tab.arrive("https://silent.example/", false).await.unwrap_err().to_string();
+        assert!(refused.starts_with("https://silent.example/ did not answer within 30 s"), "{refused}");
+        assert!(from_fn(|| ordered.try_recv().ok()).any(|order| order.contains("Page.stopLoading")));
     }
 }

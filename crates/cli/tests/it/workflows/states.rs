@@ -1,9 +1,9 @@
 //! A run that waits for somebody, or has done all it may, and what can be done to it and around it then.
 
-use super::{asks, control, run, start, states, told, when};
+use super::{asks, block, control, run, start, states, told, when};
 use crate::core::{Folder, commands, git, holds, repository, shown, soon};
 use api::{
-    threads::{BackgroundWait, Updated},
+    threads::{self, BackgroundWait, Updated},
     turns,
     workflows::{RunStatus, StepStatus},
 };
@@ -33,6 +33,33 @@ async fn an_agent_is_not_done_while_its_run_is_at_work() {
     let over = when(&mut core, &run, |run| run.status == RunStatus::Stopped).await;
     assert_eq!(over.error.as_deref(), Some("The thread was archived."));
     assert_eq!(states(&over)[1], ("build", StepStatus::Stopped, 0));
+}
+
+#[tokio::test]
+async fn a_round_whose_conversation_was_put_away_has_another() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let until = json!({ "path": "review.verdict", "equals": "yes" });
+    let steps = json!([
+        { "id": "fix", "task": "fix it" },
+        { "id": "review", "after": ["fix"], "task": "/ask good?", "output": { "verdict": "string" },
+          "repeat": { "from": "fix", "until": until, "max": 3 } },
+    ]);
+    let run = run(&core, thread, steps).await;
+    let mut gone = vec![];
+    for verdict in ["no", "still no", "yes"] {
+        let asked = asks(&mut core, "good?").await;
+        let now = when(&mut core, &run, |run| run.nodes[1].status == StepStatus::Running).await;
+        let fix = &now.nodes[0].instances[0];
+        assert!(!gone.contains(&fix.thread_id.unwrap()), "nobody looks at that one");
+        assert_eq!(fix.previous_attempts.iter().map(|before| before.thread_id).collect::<Vec<_>>(), gone);
+        gone.extend(fix.thread_id);
+        core.ask::<threads::Archive>(json!({ "threadId": fix.thread_id })).await;
+        core.reply(&asked, &block(json!({ "verdict": verdict }))).await;
+    }
+    let over = when(&mut core, &run, |run| run.delivered).await;
+    assert_eq!((over.status, over.nodes[1].round), (RunStatus::Done, Some(3)));
 }
 
 #[tokio::test]

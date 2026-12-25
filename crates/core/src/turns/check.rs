@@ -1,5 +1,6 @@
 //! Whether something can be said in a conversation.
 
+use super::is_free;
 use crate::{
     contacts,
     error::{Error, Result, refuse},
@@ -15,6 +16,7 @@ use api::{
     threads::Thread,
     turns::Turn,
 };
+use serde_json::json;
 
 /// Refuses a turn that could not run.
 pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
@@ -34,6 +36,16 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     contacts::refuse_turn(db, thread)?;
     contacts::refuse_work(db, thread.id)?;
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
+}
+
+/// Refuses what is to run now while something else does, or waits to. Its row says to the client what that is.
+pub fn refuse_second(db: &Tx, thread: &Thread) -> Result<()> {
+    if is_free(db, thread.id)? {
+        return Ok(());
+    }
+    let row = threads::row(db, thread)?;
+    let data = json!({ "threadId": thread.id, "reason": "turn-in-flight", "thread": row });
+    Err(Error::Because("this thread already has an in-flight turn".into(), data))
 }
 
 /// Why a prompt that waits could not be said, if it could not.

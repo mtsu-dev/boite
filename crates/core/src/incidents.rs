@@ -98,8 +98,9 @@ fn project(db: &Db, caller: Caller, Scope { thread_id, project_id }: Scope) -> R
         None if caller.is_agent() => refuse!("incidents: an agent names its own thread"),
         None => None,
     };
-    // A mochi is in no project, and works in all of them.
-    let is_mochi = thread_id.map_or(Ok(None), |thread| mochis::of_thread(db, thread))?.is_some();
+    // A mochi is in no project, and works in all of them, but for the one that Boite came with.
+    let mochi = thread_id.map_or(Ok(None), |thread| mochis::of_thread(db, thread))?;
+    let is_mochi = mochi.is_some_and(|mochi| mochi.profile.builtin.is_none());
     match (of_thread, project_id) {
         (None, Some(named)) if is_mochi && triggers::is_open(db, named)? => Ok(named),
         (Some(own), Some(named)) if own != named => {

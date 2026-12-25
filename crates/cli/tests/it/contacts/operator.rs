@@ -164,7 +164,7 @@ async fn find_somebody(host: Person, guest: Person) {
 
     // The Operator does see her threads. It reads what was asked, and sends it on.
     let told = bob.agent(&["contacts", "threads ask Who knows which blue it is?"]).await;
-    holds(&told, &["contacts.bot.view: only the Contacts mochi's thread calls this", ": pending"]);
+    holds(&told, &["Contacts mochi (only its own thread):", ": pending"]);
     let asked = bob.request(pending("out")).await;
     assert_eq!((&asked["contact"], &asked["stage"]), (&json!(""), &json!("bot")));
     let id = asked["id"].as_str().unwrap();
@@ -191,7 +191,8 @@ async fn find_somebody(host: Person, guest: Person) {
     ada.woken(&format!("Request {id} from contact Bob (not trusted")).await;
     let connect = format!("contacts connect {id} {}", ada.thread);
     let show = format!("contacts ask-owner {id} connect {} It has the paint", ada.thread);
-    let told = ada.settles(&[&connect, &show]).await;
+    let told = ada.settles(&["contacts connect", &connect, &show]).await;
+    holds(&told, &["contacts connect needs a request id"]);
     let first =
         format!("contacts.bot.connect: Bob is not trusted; ask the owner first with boite contacts ask-owner {id}");
     holds(&told, &[&first, "shows the owner your plan. Their Accept runs it as written"]);

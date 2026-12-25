@@ -2,7 +2,7 @@
 
 use super::{chosen::named_by, far};
 use crate::{
-    App,
+    App, accounts,
     error::{Result, log, refuse},
     providers::{Provider, models},
     router::Ctx,
@@ -10,7 +10,7 @@ use crate::{
 };
 use api::{
     Time,
-    accounts::{Account, AccountStatus},
+    accounts::Account,
     providers::{Choice, resolve},
     team::{Config, ModelChoice, Models, ModelsParams, Profile, Unavailable},
     threads::Thread,
@@ -78,7 +78,7 @@ fn providers(view: &View, parent: &Thread) -> Result<Vec<(Arc<Provider>, Option<
             return view.find::<Account>(parent.account_id);
         }
         let found = view.rows::<Account>("WHERE provider = ?1 ORDER BY rowid", [&provider.id])?;
-        Ok(found.into_iter().find(|account| account.status != AccountStatus::Unauthenticated))
+        Ok(accounts::first_choice(&found).cloned())
     };
     view.app.providers.available().into_iter().map(|provider| Ok((provider.clone(), account(&provider)?))).collect()
 }

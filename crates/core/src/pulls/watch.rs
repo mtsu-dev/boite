@@ -150,8 +150,13 @@ pub fn unwatch(tx: &mut Tx, WatchParams { thread_id, url }: WatchParams) -> Resu
     Ok(tx.get::<Thread>(thread_id)?.pull_request_watches)
 }
 
+/// Ends the watches that `which` picks, for a conversation that goes on without them.
+pub fn leave(tx: &mut Tx, thread: ThreadId, which: impl Fn(&str) -> bool) -> Result<()> {
+    if end(tx, thread, which)? { team::unwatched(tx, thread) } else { Ok(()) }
+}
+
 /// Ends the watches that `which` picks, with what they had yet to say. Whether there were any.
-pub fn leave(tx: &mut Tx, thread: ThreadId, which: impl Fn(&str) -> bool) -> Result<bool> {
+pub fn end(tx: &mut Tx, thread: ThreadId, which: impl Fn(&str) -> bool) -> Result<bool> {
     let mut pulls = Pulls::of(tx, thread)?;
     let known = pulls.told.len();
     pulls.told.retain(|url, _| !which(url));

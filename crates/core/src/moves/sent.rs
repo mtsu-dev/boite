@@ -14,7 +14,7 @@ use crate::{
     messages, mochis,
     router::Ctx,
     store::{Db, Tx},
-    threads, worktrees,
+    team, threads, worktrees,
 };
 use api::{
     DONE, Done, Json, ThreadId,
@@ -38,7 +38,7 @@ fn source(db: &Db, thread: ThreadId) -> Result<(Thread, Project)> {
     if thread.pending_move.is_some() {
         refuse!("Cancel the move to another project before moving this thread to another machine");
     }
-    let is_own = thread.agent_session_id.is_none() && thread.parent_thread_id.is_none() && thread.council_id.is_none();
+    let is_own = thread.agent_session_id.is_none() && !team::is_child(db, &thread)? && thread.council_id.is_none();
     let Some(project) = thread.project_id.filter(|_| is_own && !thread.archived && !thread.incognito) else {
         refuse!("Only an active project conversation can move between machines");
     };
@@ -55,13 +55,20 @@ pub fn settled(db: &Tx, thread: ThreadId) -> Result<()> {
         refuse!("Send or clear the queued messages before moving this thread");
     }
     // The card of a mochi waits for as long as its person likes. It stays behind.
-    let goes_on = if mochis::of_thread(db, thread)?.is_some() { agent::works_on } else { agent::goes_on };
+    let is_mochi = mochis::of_thread(db, thread)?.is_some();
+    let goes_on = if is_mochi { agent::works_on } else { agent::goes_on };
     for id in threads::family(db, thread)? {
         if db.one::<i64>("SELECT 1 FROM terminals WHERE thread = ?1", [id])?.is_some() {
             refuse!("Close the open terminals before moving this thread");
         }
         let runs = "SELECT 1 FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused')";
-        if goes_on(db, &db.get(id)?)?.is_some() || db.one::<i64>(runs, [id])?.is_some() {
+        // What a subagent elsewhere finds comes back here.
+        let is_away = if is_mochi {
+            team::far::at_work(db, id)?.is_some()
+        } else {
+            team::far::summed(db, id)?.0.is_some_and(|sum| sum.count > sum.watching || sum.asking > 0)
+        };
+        if goes_on(db, &db.get(id)?)?.is_some() || is_away || db.one::<i64>(runs, [id])?.is_some() {
             refuse!("Stop the background work, subagents or other move before moving this thread");
         }
     }

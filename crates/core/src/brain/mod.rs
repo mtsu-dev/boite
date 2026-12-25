@@ -138,6 +138,13 @@ pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
     app.brain.read(&path)?.told(&thread.provider_id, &listed(app, db, thread)?)
 }
 
+/// The same in the words of the Boite before this one, whose hash says what it told a session.
+pub fn former(told: &str) -> String {
+    let ours = "The instructions below apply to every turn of this session.";
+    let its = "Instructions below apply to every turn of this session and come again only when they change.";
+    told.trim_start_matches('\n').replacen(ours, its, 1) + "\n"
+}
+
 /// The skills that Claude Code lists to its model by itself, unless its conversation has no tool for them.
 fn listed(app: &App, db: &Db, thread: &Thread) -> Result<HashSet<PathBuf>> {
     let tools = thread.context_mode.as_ref().and_then(|context| context.tools.as_ref());

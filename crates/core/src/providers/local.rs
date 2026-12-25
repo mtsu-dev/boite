@@ -16,7 +16,7 @@ use api::{
 use parking_lot::Mutex;
 use serde_json::json;
 use std::{
-    env, fs,
+    fs,
     iter::successors,
     path::{MAIN_SEPARATOR, Path, PathBuf},
 };
@@ -237,7 +237,7 @@ fn describe(id: &str, agent: &LocalAgent) -> String {
         "protocol": "acp",
         "roots": ["{isolationDir}"],
         "profiles": {
-            env::consts::OS: {
+            host::OS: {
                 "executable": [{ "kind": kind, "value": agent.command }],
                 "launch": { "args": agent.args },
                 "env": agent.env,

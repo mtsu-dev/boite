@@ -2,16 +2,19 @@
 
 use crate::{
     core::{Core, Folder, script, soon},
+    devices::paired,
     providers::describe,
 };
 use api::{
     Time,
+    branches::{Fork, ForkParams, PointParams},
     logs::{
         Export, ExportFile, ExportParams, Exported, IssueParams, Level, Line, Login, LogsParams, NoChoice, Origin,
         Query, Read as ReadLog, Report, SummaryParams,
     },
-    settings,
-    threads::{Thread, Update},
+    messages::Role,
+    projects, settings,
+    threads::{Remove, Subscribe, Thread, ThreadParams, Update},
     trace::{Get, GetParams},
 };
 use serde_json::{Value, json};
@@ -66,6 +69,8 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     assert_eq!(core.ask::<Report>(said).await.accepted, 2);
     core.stop().await;
 
+    fs::create_dir_all(folder.data().join("providers")).unwrap();
+    fs::write(folder.data().join("providers/broken.json"), "{}").unwrap();
     let core = Core::start(&folder).await;
     let warnings = Query { min_level: Some(Level::Warn), thread_id: Some(thread.id), ..Query::default() };
     let kept = core.call::<ReadLog>(warnings.clone()).await;
@@ -88,6 +93,17 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     let mentioned = summary.threads.iter().find(|it| it.thread_id == thread.id).unwrap();
     // The end of the turn and why, and how its only attempt ended beside what the page said.
     assert_eq!((mentioned.errors, mentioned.warnings), (2, 2));
+
+    // A file that describes no agent is told of there too, and which model gives the titles.
+    let titles = json!({ "titleModel": { "providerId": "echo", "model": "default" } });
+    core.call::<settings::Set>(titles.as_object().unwrap().clone()).await;
+    let environment = core.call::<api::logs::Summarize>(SummaryParams::default()).await.environment;
+    let broken = environment.providers.iter().find(|it| it.id == "broken.json").expect("the file is named");
+    assert!(broken.state.starts_with("rejected: "), "{}", broken.state);
+    assert_eq!(
+        (&environment.settings["titleModel"], &environment.settings["publicUrl"]),
+        (&json!("echo/default"), &json!("unset"))
+    );
 
     let file = core.call::<ExportFile>(NoChoice {}).await;
     let host = core.url.trim_start_matches("http://");
@@ -113,7 +129,8 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     assert!(problems.contains(table), "{problems}");
     let exported = boite(&folder, &["logs", "export", "--out", "given.txt"]);
     assert!(exported.contains("\nwritten: given.txt") && folder.path().join("given.txt").exists(), "{exported}");
-    assert!(boite(&folder, &["logs", "--since", "yesterday"]).starts_with("error: --since takes 30m, 2h or 1d"));
+    let refused = boite(&folder, &["logs", "--since", "yesterday"]);
+    assert!(refused.starts_with("--since expects 30m, 2h, 1d or a date, got yesterday\nusage: "), "{refused}");
     core.stop().await;
 }
 
@@ -229,6 +246,41 @@ async fn what_others_wrote_in_the_log_is_read_with_it() {
 }
 
 #[tokio::test]
+async fn a_phone_says_what_failed_only_under_what_it_has_open() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (thread, phone) = (core.thread(&folder).await.id, paired(&core).await);
+    let said = |event: &str| {
+        serde_json::from_value(json!({ "records": [{ "level": "warn", "at": 1, "source": "ui.page", "event": event,
+            "message": "m", "threadId": thread }] }))
+        .unwrap()
+    };
+    phone.call::<Report>(&said("before")).await.unwrap();
+    phone.call::<Subscribe>(&serde_json::from_value(json!({ "threadId": thread })).unwrap()).await.unwrap();
+    phone.call::<Report>(&said("after")).await.unwrap();
+    let kept = core.call::<ReadLog>(Query { source: Some("ui.page".into()), ..Query::default() }).await;
+    let under = |event: &str| kept.iter().find(|kept| kept.line.event == event).expect(event).line.thread_id;
+    assert_eq!((under("before"), under("after")), (None, Some(thread)));
+    core.stop().await;
+}
+
+/// A conversation works in a worktree or a folder that is of no project.
+#[tokio::test]
+async fn a_folder_beside_the_projects_is_as_personal_as_theirs() {
+    let folder = Folder::new();
+    let (core, thread) = failed(&folder).await;
+    let moved = "UPDATE threads SET data = json_set(data, '$.cwd', '/srv/divorce') WHERE id = ?1";
+    folder.journal().execute(moved, [thread.id.to_string()]).unwrap();
+    let said = json!({ "records": [{ "level": "warn", "at": 1, "source": "ui.page", "event": "crashed",
+        "message": "it broke in /srv/divorce/letter.txt" }] });
+    core.ask::<Report>(said).await;
+    let veiled = core.call::<ReadLog>(Query { anonymize: Some(true), ..Query::default() }).await;
+    let text = serde_json::to_string(&veiled).unwrap();
+    assert!(!text.contains("divorce") && text.contains(">/letter.txt"), "{text}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn an_agent_reads_its_own_log_for_as_long_as_the_owner_lets_it() {
     let folder = Folder::new();
     let (mut core, other) = failed(&folder).await;
@@ -258,6 +310,9 @@ async fn an_agent_reads_its_own_log_for_as_long_as_the_owner_lets_it() {
     let drafted = core.call::<api::logs::Issue>(draft).await;
     assert_eq!((drafted.gh, drafted.url.as_deref()), (Login::Unauthenticated, None));
     assert!(!drafted.body.contains("BBBB") && drafted.body.contains("turns/turn.finished"), "{}", drafted.body);
+    // This machine may have others.
+    let agents = drafted.body.lines().find_map(|line| line.strip_prefix("Agents: ")).unwrap_or_default();
+    assert!(agents.split(", ").any(|agent| agent == "echo -"), "{}", drafted.body);
     assert!(drafted.prefill_url.len() < 4000, "{}", drafted.prefill_url.len());
 
     let closed = json!({ "agentLogAccess": false });
@@ -294,5 +349,46 @@ async fn the_journal_is_looked_through_a_page_at_a_time() {
     assert!(told.contains("terminal-streaming-message (state: ") && !told.contains(&id), "{told}");
     let wrong = core.refused::<api::journal::Inspect>(json!({ "limit": 501 })).await;
     assert_eq!(wrong.message, "limit: expected an integer from 1 to 500");
+    core.stop().await;
+}
+
+/// What a rewind took out, what is in the trash or in a project that was removed, and the sums of what is gone for good.
+#[tokio::test]
+async fn what_was_put_away_is_no_fault_of_the_journal() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.turn(id, "one").await;
+    let turn = core.prompt(id, "/slow 60000\nfar away").await;
+    core.writes().await;
+    core.steer(&turn, "and more").await;
+    core.stop_turn(&turn).await;
+    let is_whole = |when: &str| {
+        let told = boite(&folder, &["journal-check"]);
+        assert!(told.starts_with("checked: ") && told.contains("; issues: 0; more: no"), "{when}: {told}");
+    };
+    let answer = core.said_by(Role::Assistant, id).await[1];
+    let point = PointParams { thread_id: id, message_id: answer };
+    let fork = core.call::<Fork>(ForkParams { point, worktree: false }).await.read().unwrap();
+    is_whole("a fork");
+
+    let prompts = core.said_by(Role::User, id).await;
+    let last = core.messages(id).await.into_iter().find(|said| said.head.id == prompts[2]).unwrap();
+    assert_eq!(last.head.turn_id, turn.id, "it goes without its turn");
+    core.rewind(id, prompts[2]).await;
+    is_whole("a rewind to the middle of a turn");
+    core.rewind(id, prompts[0]).await;
+    is_whole("a rewind of all of it");
+    core.turn(id, "again").await;
+    is_whole("a rewind that stays");
+    core.call::<Remove>(ThreadParams { thread_id: id }).await;
+    is_whole("in the trash");
+
+    core.stop().await;
+    folder.journal().execute_batch("UPDATE trash SET at = 0; UPDATE timers SET at = 0").unwrap();
+    let core = Core::start(&folder).await;
+    is_whole("gone for good");
+    core.ask::<projects::Remove>(json!({ "projectId": fork.project_id })).await;
+    is_whole("without its project");
     core.stop().await;
 }

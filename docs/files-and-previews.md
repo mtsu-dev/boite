@@ -24,7 +24,7 @@ straight to the computer running the conversation. The progress bar shows
 how much has arrived. Remove a file to cancel its transfer. If the connection
 drops, attach the file again. The receiving computer needs enough free space
 for the whole file. The agent gets the file's path. Boite cleans up unused
-uploads after ten minutes and keeps files used by a message, draft or queue.
+uploads after a day and keeps files used by a message, draft or queue.
 
 Moving a conversation leaves large files on the original computer. The
 history still shows their names and sizes. Attach a file again on the new

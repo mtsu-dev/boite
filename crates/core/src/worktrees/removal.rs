@@ -10,6 +10,7 @@ use super::{
     emptied::{Leftovers, clear},
     gate, key,
     listed::{self, Listed},
+    undo::unlock,
     vacant,
 };
 use crate::{
@@ -23,14 +24,18 @@ use std::{
     collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
+use tokio::time::sleep;
 
 /// What a folder that is being removed is called, before its own name.
 const ASIDE: &str = ".boite-removing-";
 /// The files that somebody wrote too late, and what says where they were.
 pub(super) const SAVED: &str = "saved";
 const SAYS: &str = "recovery.json";
+/// How long what an agent held may take to be free. Windows moves no folder that a program runs in, and the turn of an
+/// agent is over a moment before the agent is gone.
+const LET_GO: Duration = Duration::from_secs(2);
 /// More commits than this in the log of one worktree are not looked at one by one.
 const LOGGED: usize = 2_000;
 
@@ -78,7 +83,7 @@ pub(super) async fn remove(app: &'static App, it: &Settled<'_>, late: impl Fn() 
     }
     // Before anybody is asked: a turn that begins from here on waits, and one that began is seen.
     let _leaving = Leaving::new(app, &one.key);
-    vacant(app, project, one, it.giving)?;
+    vacant(app, project, one, it.giving).await?;
     late()?;
     let git = Git::at(&project.path).of_person().within(CHECKOUT);
     let (own, aside) = aside(&one.path)?;
@@ -90,13 +95,17 @@ pub(super) async fn remove(app: &'static App, it: &Settled<'_>, late: impl Fn() 
         }
         _ => error.into(),
     })?;
-    if let Err(error) = git.run(["worktree", "move", &one.path, &aside]).await {
-        let _ = fs::remove_dir(&own);
-        return Err(error);
+    let began = Instant::now();
+    while let Err(error) = git.run(["worktree", "move", &one.path, &aside]).await {
+        if !cfg!(windows) || began.elapsed() >= LET_GO {
+            let _ = fs::remove_dir(&own);
+            return Err(error);
+        }
+        sleep(Duration::from_millis(200)).await;
     }
     let cleared = async {
         // Whoever began in it a moment ago is known by now, and its folder comes back.
-        vacant(app, project, one, it.giving)?;
+        vacant(app, project, one, it.giving).await?;
         let at = Git::at(&aside);
         let is_on =
             at.ask(["symbolic-ref", "--quiet", "HEAD"]).await?.is_some_and(|on| on == format!("refs/heads/{branch}"));
@@ -247,8 +256,12 @@ pub(super) async fn over(app: &'static App, project: &Project, thread: &Thread, 
     }
     let (git, own) = (Git::at(&project.path), format!("refs/heads/{branch}"));
     let is_gone = match commit(&git, &own).await? {
+        Some(at) if at == start => {
+            let goes = async || Ok::<_, Error>(git.ask(["update-ref", "-d", &own, start]).await?.is_some());
+            goes().await? || unlock(&git, branch).await && goes().await?
+        }
         // One with commits is told as it is.
-        Some(at) => at == start && git.ask(["update-ref", "-d", &own, start]).await?.is_some(),
+        Some(_) => false,
         None => true,
     };
     let one = || Listed {

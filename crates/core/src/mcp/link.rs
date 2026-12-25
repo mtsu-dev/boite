@@ -9,7 +9,10 @@ use super::{cover::Cover, launch::launch, safe::Own, session::Env};
 use crate::App;
 use address::Address;
 use agents::rpc::Fault;
-use api::mcp::{Failure, Server, Way};
+use api::{
+    ThreadId,
+    mcp::{Failure, Server, Way},
+};
 use program::Program;
 use serde_json::{Value, json};
 use std::{
@@ -101,18 +104,20 @@ pub struct Target<'a> {
     pub grace: Duration,
     /// The variables of the agent, for a server of its own file.
     pub env: Option<Arc<Env>>,
+    /// Whose agent it works for, and is held to the same bounds as.
+    pub agent: Option<ThreadId>,
 }
 
 impl Link {
     /// Starts the program of a server, or begins a session at its address, with the greeting of a client.
     pub async fn open(app: &'static App, to: Target<'_>, hello: Value, ear: Ear) -> Result<Self, Trouble> {
-        let Target { server, own, folder, grace, env } = to;
+        let Target { server, own, folder, grace, env, agent } = to;
         let way = match &server.way {
             Way::Stdio { command, args } => {
                 let given = [&server.env, &own.env];
                 let launch = launch((command, args), &given, Path::new(folder), env.as_deref());
                 let launch = launch.map_err(|text| Trouble::new(Failure::CommandMissing, text))?;
-                Line::Program(Program::start(app, launch, (folder, grace), Cover::new(app, &own), ear)?)
+                Line::Program(Program::start(app, launch, agent, (folder, grace), Cover::new(app, &own), ear)?)
             }
             Way::Http { .. } => {
                 let address = Arc::new(Address::new(app, server, &own, ear));
@@ -151,7 +156,11 @@ impl Link {
     /// Asks it something. It is told when nobody waits for the answer any more.
     pub async fn ask(&self, method: &str, params: Value) -> Answer {
         let number = self.asked.fetch_add(1, Relaxed) + 1;
-        let message = json!({ "jsonrpc": "2.0", "id": number, "method": method, "params": params });
+        let mut message = json!({ "jsonrpc": "2.0", "id": number, "method": method });
+        // An agent that has none to give leaves them out, and many a server drops a request with a null there.
+        if !params.is_null() {
+            message["params"] = params;
+        }
         match &self.way {
             Line::Program(program) => program.ask(number, message).await,
             // On the heap: a call holds on to all of this at each step on its way there.

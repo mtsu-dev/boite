@@ -250,6 +250,7 @@ export class Store {
   fromCopy(threadId: string): boolean { return this.#ctx.connection.startup.copied.has(threadId); }
   get offlineCopyNotice() { return this.offlineCopy && this.#ctx.connection.startup.overdue; } // Shown past `COPY_NOTICE_MS`: the notice says so.
   get startupProjectIdentity() { return this.#ctx.connection.startup.projectIdentity; }
+  get startupCoreId() { return this.#ctx.connection.startup.identity?.machine; }
   get startupHistory() { return this.#ctx.connection.startup.history; }
   rememberStartupHistory(projects: readonly string[], rows: ThreadSummary[]): void { this.#ctx.connection.startup.rememberHistory(projects, rows); }
   rememberStartupList(): void { this.#ctx.connection.startup.changed(); }

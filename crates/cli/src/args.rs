@@ -1,8 +1,8 @@
 //! What was typed after `boite`: words, and options that begin with `--`. An agent reads what is wrong and types it
 //! again, so each mistake names the option and what it takes.
 
-use crate::{browser, commands::is_plugins, desktop};
-use anyhow::{Context, Result};
+use crate::{browser, commands::is_plugins, desktop, only};
+use anyhow::Result;
 use std::{fmt, str::FromStr};
 
 /// A command that was typed wrong: it ends with 2, and its message is followed by how the command is written.
@@ -127,7 +127,7 @@ const MOCHI: [&str; 3] = ["mochi", "bot", "agent"];
 /// The commands of a mochi whose options are read with their text.
 const READ_THEIR_OWN: [&str; 6] = ["remember", "new-session", "memory", "recall", "open", "tidy"];
 /// Those that every command takes, wherever they stand.
-const COMMON: [&str; 5] = ["--json", "--thread", "--data-dir", "--core", "--channel"];
+pub const COMMON: [&str; 5] = ["--json", "--thread", "--data-dir", "--core", "--channel"];
 const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 /// The most characters of an answer that one page has, and the most rows of anything else.
 const LONGEST: (u32, u32) = (16_000, 1000);
@@ -211,7 +211,12 @@ impl Args {
             let message = "thread show has no --full; read the whole conversation with boite threads read <thread>";
             return Err(Usage { message: message.into(), is_whole: true }.into());
         }
-        let Some(takes) = self.takes(name) else { usage!("unknown flag {word}") };
+        let Some(takes) = self.takes(name) else {
+            if self.is_council() {
+                return Err(wrong(only::of_councils(name)));
+            }
+            usage!("unknown flag {word}")
+        };
         let value = match takes {
             Takes::Nothing if given.is_some() => usage!("{name} takes no value"),
             Takes::Nothing => String::new(),
@@ -223,6 +228,10 @@ impl Args {
         self.check(name, takes, &value)?;
         self.options.push((name.into(), value));
         Ok(())
+    }
+
+    fn is_council(&self) -> bool {
+        self.words.starts_with(&["delegate".into(), "council".into()])
     }
 
     fn takes(&self, name: &str) -> Option<Takes> {
@@ -240,7 +249,11 @@ impl Args {
     }
 
     fn check(&self, name: &str, takes: Takes, value: &str) -> Result<()> {
-        if takes == Takes::Number && !value.parse::<f64>().is_ok_and(|value| value.is_finite() && value >= 0.0) {
+        // A council tells its own limits.
+        if takes == Takes::Number
+            && !self.is_council()
+            && !value.parse::<f64>().is_ok_and(|value| value.is_finite() && value >= 0.0)
+        {
             usage!("{name} needs a number, got {value}");
         }
         let is_result = self.words.starts_with(&["delegate".into(), "result".into()]);
@@ -267,6 +280,11 @@ impl Args {
         self.words.drain(..length).collect::<Vec<_>>().join(" ")
     }
 
+    /// The options that were given.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.options.iter().map(|(name, _)| name.as_str())
+    }
+
     pub fn has(&self, option: &str) -> bool {
         self.text(option).is_some()
     }
@@ -285,8 +303,17 @@ impl Args {
     }
 
     pub fn value<T: FromStr>(&self, option: &str) -> Result<Option<T>> {
-        let read = |text: &str| text.parse().ok().with_context(|| format!("{option} cannot be {text:?}"));
-        self.text(option).map(read).transpose()
+        self.read_as(option, |text| text.parse().ok(), |text| format!("{option} cannot be {text:?}"))
+    }
+
+    /// The same, for an option with words of its own for what it takes.
+    pub fn read_as<T>(
+        &self,
+        option: &str,
+        read: impl Fn(&str) -> Option<T>,
+        told: impl Fn(&str) -> String,
+    ) -> Result<Option<T>> {
+        self.text(option).map(|text| read(text).ok_or_else(|| wrong(told(text)))).transpose()
     }
 
     /// What the words ask to be told about, when that is all they ask.

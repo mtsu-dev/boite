@@ -167,7 +167,7 @@ impl Server {
         }
         match &answer.into_body()[..] {
             [] => Ok(Value::Null),
-            body => serde_json::from_slice(body).map_err(|error| fault(format!("OpenCode answered no JSON: {error}"))),
+            body => api::json::read(body).map_err(|error| fault(format!("OpenCode answered no JSON: {error}"))),
         }
     }
 }
@@ -191,7 +191,7 @@ impl Events {
                 let line: Vec<_> = self.buffer.drain(..=self.searched + end).collect();
                 self.searched = 0;
                 if let Some(event) = line.strip_prefix(b"data:") {
-                    return Ok(Some(serde_json::from_slice(event).context("OpenCode told an event that is no JSON")?));
+                    return Ok(Some(api::json::read(event).context("OpenCode told an event that is no JSON")?));
                 }
             }
             self.searched = self.buffer.len();

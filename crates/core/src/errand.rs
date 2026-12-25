@@ -196,6 +196,8 @@ impl Drop for Errand {
     fn drop(&mut self) {
         let Some(child) = self.child.take() else { return };
         match (self.patience, Handle::try_current()) {
+            // What it left running may go on.
+            _ if self.is_over => child.forget(),
             (Some(patience), Ok(here)) => drop(here.spawn(finish(child, self.leaves.take(), patience))),
             _ => end(child),
         }

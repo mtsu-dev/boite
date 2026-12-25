@@ -1,7 +1,7 @@
 //! What comes in an answer beside words and calls: notices, summaries, and what a person is asked.
 
 use super::Run;
-use crate::{asks, error::Result, guide, mochis, snooze, store::Tx, threads, turns::copies};
+use crate::{asks, error::Result, guide, mochis, store::Tx, threads, turns::copies};
 use agents::Ask;
 use api::{
     TurnId,
@@ -32,7 +32,6 @@ impl Run {
         let place = self.next(tx)?;
         let part = asks::open(tx, self.thread, turn, place, ask)?;
         self.put(tx, place, &part)?;
-        threads::count_asks(tx, self.thread)?;
-        snooze::end(tx, self.thread)
+        threads::count_asks(tx, self.thread)
     }
 }

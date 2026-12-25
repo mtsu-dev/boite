@@ -6,7 +6,7 @@ use api::{
     messages::{Decision, Role},
     permissions::{Requested, Resolved},
     questions::Asked,
-    threads::PermissionMode,
+    threads::{PermissionMode, ThreadStatus},
     turns::{StartedOn, Stop, StopParams, Switched, TurnStatus},
 };
 use serde_json::json;
@@ -104,6 +104,23 @@ async fn an_agent_that_takes_no_other_permissions_comes_back_with_them() {
     core.change(thread, json!({ "permissionMode": "yolo" })).await;
     core.call::<Stop>(StopParams { thread_id: thread, expected_turn_id: Some(turn.id) }).await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Stopped);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn nobody_is_waited_for_while_an_agent_goes_on_with_other_permissions() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let turn = core.prompt(thread, "/alone\n/allow ls\n/slow 60000\nfar away").await;
+    core.hear::<Requested>(|_| true).await;
+    let row = core.row(thread).await;
+    assert_eq!((row.status, row.waiting_since.is_some()), (ThreadStatus::Waiting, true));
+    core.change(thread, json!({ "permissionMode": "yolo" })).await;
+    core.hear::<Resolved>(|_| true).await;
+    let row = core.row(thread).await;
+    assert_eq!((row.status, row.waiting_since), (ThreadStatus::Running, None));
+    assert_eq!(core.stop_turn(&turn).await.status, TurnStatus::Stopped);
     core.stop().await;
 }
 

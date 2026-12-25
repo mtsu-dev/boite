@@ -14,6 +14,8 @@ pub struct Way<'a> {
     pub page: Option<&'a str>,
     /// What the machine of the group that carries it says of its own part of the way.
     pub relayed: Option<&'a str>,
+    /// Whether this machine has an adapter of Tailscale.
+    pub is_member: bool,
 }
 
 /// `public` is the address the owner gave this core for the outside, and `own` are those of this machine.
@@ -22,9 +24,9 @@ pub fn is_sealed(way: &Way, public: Option<&str>, own: &[IpAddr]) -> bool {
         return false;
     }
     let from = way.from.to_canonical();
-    // A carrier gives addresses of the same range as Tailscale does. Only Tailscale gives these.
-    let is_member =
-        own.iter().any(|address| matches!(address, IpAddr::V6(address) if is_tailscale(address.segments())));
+    // A carrier gives addresses of the same range as Tailscale does. Only Tailscale gives these, but not where IPv6 is off.
+    let is_member = way.is_member
+        || own.iter().any(|address| matches!(address, IpAddr::V6(address) if is_tailscale(address.segments())));
     let is_in_tailnet = |address: &IpAddr| match address {
         IpAddr::V4(address) => is_member && is_tailnet(*address),
         IpAddr::V6(address) => is_member && is_tailscale(address.segments()),
@@ -72,6 +74,8 @@ mod tests {
     const PUBLIC: Option<&str> = Some("https://boite.example");
     const HOME: &[&str] = &["192.0.2.10", "2001:db8::10", "fe80::10"];
     const TAILNET: &[&str] = &["192.0.2.10", "100.64.0.15", "fd7a:115c:a1e0::15"];
+    /// The same, with an adapter of Tailscale that has the one address.
+    const NO_IPV6: &[&str] = &["192.0.2.10", "100.64.0.16"];
 
     fn sealed(
         from: &str,
@@ -81,8 +85,9 @@ mod tests {
         public: Option<&str>,
         own: &[&str],
     ) -> bool {
+        let is_member = own == NO_IPV6;
         let own: Vec<_> = own.iter().map(|address| address.parse().unwrap()).collect();
-        is_sealed(&Way { from: from.parse().unwrap(), host: Some(host), page, relayed }, public, &own)
+        is_sealed(&Way { from: from.parse().unwrap(), host: Some(host), page, relayed, is_member }, public, &own)
     }
 
     #[test]
@@ -102,6 +107,9 @@ mod tests {
             (true, "::ffff:100.101.102.103", "100.64.0.15:7000", None, None, None, TAILNET),
             (true, "fd7a:115c:a1e0::1", "box.tail.ts.net", None, None, None, TAILNET),
             (false, "100.101.102.103", "100.64.0.15:7000", None, None, None, &["192.0.2.10", "100.64.0.15"]),
+            (true, "100.101.102.103", "100.64.0.16:7000", None, None, None, NO_IPV6),
+            (true, "127.0.0.1", "100.64.0.16:3773", None, None, None, NO_IPV6),
+            (false, "192.0.2.20", "192.0.2.10:7000", None, None, None, NO_IPV6),
             (false, "100.101.102.103", "100.64.0.15:7000", None, Some("plain"), None, TAILNET),
             // The network at home.
             (false, "192.0.2.20", "192.0.2.10:7000", None, Some("encrypted"), None, HOME),

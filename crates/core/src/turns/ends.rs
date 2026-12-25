@@ -10,7 +10,7 @@
 use super::{
     LEAVE, active, add,
     after::{Cause, go_on_after},
-    alone::read_letters,
+    alone::{self, read_letters},
     clock, compact, copies, full, has_running, is_ping, is_upkeep, left, limited, live, new_turn, pause, pump, queue,
     resets, resume, session, warm,
 };
@@ -24,11 +24,11 @@ use crate::{
     store::Tx,
     talk, team,
     telemetry::Fact,
-    titles,
+    threads, titles,
 };
 use agents::{Failure, Outcome};
 use api::{
-    Audience, ThreadId, TurnId,
+    Audience, ThreadId, Time, TurnId,
     accounts::AccountStatus,
     messages::{MessageState, Role},
     threads::{Thread, ThreadStatus},
@@ -57,8 +57,10 @@ pub enum End {
 pub enum Again {
     /// The core or the machine went away under it.
     AfterCrash,
-    /// The Boite before this one stopped it as it left, for this one to go on with. That is no failure.
-    HandedOver,
+    /// The Boite before this one stopped it at this moment as it left, for this one to go on with. That is no failure.
+    HandedOver(Time),
+    /// Somebody closed Boite with its agent at work. That is no failure either.
+    Closed,
     /// Its agent failed, or ended before its answer did.
     AfterError,
     /// Somebody wanted it to stop, or it would only be cut again.
@@ -145,7 +147,11 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         End::Cut { why, again } => {
             resume::after_cut(tx, &turn, again, &why)?;
             match again {
-                Again::HandedOver => close_as(tx, turn, TurnStatus::Stopped, None, false),
+                Again::HandedOver(at) => close_as(tx, turn, TurnStatus::Stopped, None, false, at),
+                Again::Closed => {
+                    let now = tx.now;
+                    close_as(tx, turn, TurnStatus::Stopped, None, false, now)
+                }
                 _ => close(tx, turn, TurnStatus::Error, Some(why)),
             }
         }
@@ -171,16 +177,25 @@ fn left_something(turn: &Turn) -> bool {
 fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
     checkpoints::reopen(tx, turn.id)?;
     asks::withdraw(tx, turn.thread_id, None)?;
+    threads::count_asks(tx, turn.thread_id)?;
     messages::close(tx, turn.id, MessageState::Complete)
 }
 
 /// A turn is over, and its conversation is free for the next one.
 fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> Result<()> {
-    close_as(tx, turn, status, error, status == TurnStatus::Stopped)
+    let now = tx.now;
+    close_as(tx, turn, status, error, status == TurnStatus::Stopped, now)
 }
 
-/// The same, with whether somebody stopped it.
-fn close_as(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>, is_stopped: bool) -> Result<()> {
+/// The same, with whether somebody stopped it and when it ended.
+fn close_as(
+    tx: &mut Tx,
+    turn: Turn,
+    status: TurnStatus,
+    error: Option<String>,
+    is_stopped: bool,
+    at: Time,
+) -> Result<()> {
     let (now, thread) = (tx.now, turn.thread_id);
     secrets::turn_over(tx, &turn)?;
     pause::forget(tx, turn.id)?;
@@ -204,14 +219,16 @@ fn close_as(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>, 
         // It is noted already when its agent said the end itself.
         tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
     }
+    // One that nobody waited for is still to be answered.
+    let open = tx.one::<u32>("SELECT count(*) FROM questions WHERE thread = ?1", [thread])?.unwrap_or(0);
     let waited = match turn.started_at {
-        Some(_) => tx.edit(thread, |thread: &mut Thread| clock::stand(thread, false, now))?.waited,
+        Some(_) => tx.edit(thread, |thread: &mut Thread| clock::stand(thread, false, at))?.waited,
         None => None,
     };
     let mut turn = tx.edit(turn.id, |turn: &mut Turn| {
         turn.status = status;
         turn.waited = waited.filter(|waited| *waited > 0);
-        turn.finished_at = Some(now);
+        turn.finished_at = Some(at);
         turn.error = error;
         turn.queue_hold = None;
     })?;
@@ -250,7 +267,7 @@ fn close_as(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>, 
         };
         (thread.running_since, thread.waited) = (None, None);
         clock::rest(thread);
-        thread.open_questions = 0;
+        thread.open_questions = open;
         if is_unseen && !thread.unread {
             (thread.unread, thread.first_unread_message_id) = (true, reply);
         }
@@ -266,6 +283,7 @@ fn close_as(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>, 
         compact::consider(tx, thread)?;
     }
     warm::consider(tx, &turn)?;
+    alone::rested(tx, thread)?;
     // Before the next one starts, on what was chosen for it. A turn that only changed its model is not over for anybody.
     if agent::rested(tx, &turn)? {
         return Ok(());
@@ -273,6 +291,8 @@ fn close_as(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>, 
     moves::rested(tx, thread)?;
     goals::ended(tx, &turn)?;
     let is_followed = drafts::waits(tx, thread)?;
+    // This one may have ended hours ago, with a Boite that was closed. What follows begins now.
+    tx.now = tx.now.max(Time::now());
     pump(tx, thread)?;
     // The one place where whoever waits for the end of a turn hears of it.
     team::ended(tx, &turn)?;

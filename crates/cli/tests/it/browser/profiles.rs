@@ -75,6 +75,54 @@ async fn a_sign_in_stays_when_the_last_tab_leaves_its_profile() {
 }
 
 #[tokio::test]
+async fn a_private_sign_in_ends_with_the_last_private_tab() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    let left = folder.data().join("browser/private-01234567-89ab-cdef-0123-456789abcdef");
+    std::fs::create_dir_all(&left).unwrap();
+    let open = ["open", "-q", &format!("{}/second", serve()), "--profile", "private"];
+    let cookie = ["eval", "document.cookie"];
+    typed.say(&open).await;
+    soon("what an earlier core left is gone", async || !left.exists()).await;
+    typed.say(&["eval", "document.cookie = 'who=Ada'"]).await;
+    typed.say(&open).await;
+    typed.say(&["close"]).await;
+    assert_eq!(typed.say(&cookie).await, "who=Ada", "another private tab is open");
+    typed.say(&["close"]).await;
+    typed.say(&open).await;
+    assert_eq!(typed.say(&cookie).await, "");
+    typed.say(&["close"]).await;
+    let kept = folder.data().join("browser/private");
+    soon("nothing of it stays on the disk", async || !kept.exists()).await;
+    core.stop().await;
+}
+
+/// The next one would find its sign-ins.
+#[tokio::test]
+async fn a_private_tab_never_opens_on_what_another_left() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    let left = folder.data().join("browser/private/left");
+    std::fs::create_dir_all(left.join("inside")).unwrap();
+    let open = ["open", "-q", &format!("{}/second", serve()), "--profile", "private"];
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::File::options().write(true).create_new(true).share_mode(0).open(left.join("held")).unwrap();
+        let refused = typed.run(&open, "").await.unwrap_err();
+        assert!(refused.contains("while what the last one left cannot be removed"), "{refused}");
+        drop(held);
+    }
+    #[cfg(unix)]
+    std::fs::set_permissions(&left, std::os::unix::fs::PermissionsExt::from_mode(0o0)).unwrap();
+    typed.say(&open).await;
+    assert!(!left.exists());
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_passkey_is_made_used_and_refused() {
     let folder = Folder::new();
     let Some(core) = start(&folder).await else { return };
@@ -109,5 +157,22 @@ async fn a_passkey_is_made_used_and_refused() {
     assert_eq!(said().await, account);
     let gone = typed.run(&["passkey", "cancel", &id], "").await.unwrap_err();
     assert!(gone.contains(&format!("no passkey request {id} waits in this conversation")), "{gone}");
+    core.stop().await;
+}
+
+/// The browser of private tabs ends with the last one, but not under one that opens.
+#[tokio::test]
+async fn a_private_tab_opens_while_the_last_one_closes() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let mut closes = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    let mut opens = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    let open = ["open", "-q", &format!("{}/second", serve()), "--profile", "private"];
+    closes.say(&open).await;
+    for _ in 0..6 {
+        tokio::join!(closes.say(&["close"]), opens.say(&open));
+        assert_eq!(opens.say(&["get", "title"]).await, "Second");
+        std::mem::swap(&mut closes, &mut opens);
+    }
     core.stop().await;
 }

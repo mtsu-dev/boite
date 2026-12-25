@@ -14,6 +14,7 @@ use crate::{
     AGENT, Audience, DEVICE, Done, Empty, OWNER, ThreadId,
     call::{events, methods},
     is_false, none,
+    rules::some,
     threads::ThreadParams,
 };
 use serde::{Deserialize, Serialize};
@@ -80,7 +81,7 @@ pub struct Reply {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, deserialize_with = "some", skip_serializing_if = "none")]
     pub value: Option<Value>,
     #[serde(default, skip_serializing_if = "none")]
     pub screenshot: Option<Screenshot>,

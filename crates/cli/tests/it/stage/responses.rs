@@ -74,14 +74,20 @@ pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
     tell(pieces, "completed", &json!({ "response": whole(&answer, &json!(output)) }));
 }
 
-/// Muse has its model fill in a form for a summary: every field of the one tool it gives.
+/// Muse has its model sum up a conversation: in words, with all its tools there, or as older ones do in a form, which is
+/// every field of the one tool that it gives.
 pub fn aside(request: &Value) -> Value {
-    let (_, tool) = tools(request).last().unwrap_or((None, &Value::Null));
-    let fields = tool["parameters"]["properties"].as_object().into_iter().flatten();
-    let filled: Value = fields.map(|(field, _)| (field.clone(), json!("aside"))).collect();
-    let call = json!({ "type": "function_call", "id": id("fc"), "call_id": id("call"), "name": tool["name"],
-        "namespace": request["tools"][0]["name"], "arguments": filled.to_string(), "status": "completed" });
-    whole(&opening(request), &json!([call]))
+    let grouped = tools(request).filter_map(|(drawer, tool)| Some((drawer?, tool))).collect::<Vec<_>>();
+    let said = if let [(drawer, tool)] = grouped[..] {
+        let fields = tool["parameters"]["properties"].as_object().into_iter().flatten();
+        let filled: Value = fields.map(|(field, _)| (field.clone(), json!("aside"))).collect();
+        json!({ "type": "function_call", "id": id("fc"), "call_id": id("call"), "name": tool["name"],
+            "namespace": drawer, "arguments": filled.to_string(), "status": "completed" })
+    } else {
+        let part = json!({ "type": "output_text", "text": "aside", "annotations": [] });
+        json!({ "type": "message", "role": "assistant", "id": id("msg"), "status": "completed", "content": [part] })
+    };
+    whole(&opening(request), &json!([said]))
 }
 
 fn opening(request: &Value) -> Value {

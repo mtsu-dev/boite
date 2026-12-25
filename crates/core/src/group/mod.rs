@@ -67,7 +67,6 @@ use roster::{Admission, Card, Served};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
-    env,
     sync::atomic::AtomicUsize,
     time::Duration,
 };
@@ -238,7 +237,7 @@ fn card(db: &Db, app: &App) -> Result<Card> {
     }
     addresses.truncate(8);
     let box_sig = keys.sign(&roster::vouches_for_box(&keys.id, &keys.sealed_public));
-    let os = Some(env::consts::OS).filter(|os| ["linux", "macos", "windows"].contains(os)).map(str::to_string);
+    let os = Some(host::OS).filter(|os| ["linux", "macos", "windows"].contains(os)).map(str::to_string);
     let addresses = Items(addresses);
     let (core_id, public_key) = (keys.id.clone(), keys.public.clone());
     Ok(Card { core_id, name, public_key, sealed: keys.sealed_public.clone(), box_sig, addresses, os })

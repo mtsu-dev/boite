@@ -10,7 +10,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use bytes::Bytes;
-use child::{Child, MUTE, feed, follow, hear};
+use child::{Child, MUTE, ended, feed, follow, hear};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     env, fs, mem,
@@ -21,8 +21,8 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::Command,
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
-    task::spawn_blocking,
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
+    task::{JoinHandle, spawn_blocking},
     time::sleep_until,
 };
 pub use traffic::Counts;
@@ -34,6 +34,8 @@ pub const AHEAD: usize = 32 << 20;
 const ASIDE: usize = 1 << 20;
 /// How long a child has to end by itself when the host is told to stop.
 const GRACE: Duration = Duration::from_secs(2);
+/// How long the host waits for them in all. Not even a kill ends one that waits for a folder on a machine that is gone.
+const LAST: Duration = Duration::from_secs(6);
 /// How long children go on with nothing to say and no core to say it to. `BOITE_HOST_ALONE` gives another number of
 /// seconds. `BOITE_KEEPER=0` gives none: a person who sets it wants nothing to outlive its core.
 const ALONE: Duration = Duration::from_secs(60 * 60);
@@ -53,11 +55,13 @@ pub async fn run(dir: &Path) -> Result<()> {
     let last = Instant::now();
     let mut host = Host {
         children: HashMap::new(),
+        left: vec![],
+        ends: vec![],
         swept: HashSet::new(),
         core: None,
         cores: 0,
         last,
-        stopping: false,
+        stopped: None,
         events,
         keeper,
     };
@@ -65,7 +69,8 @@ pub async fn run(dir: &Path) -> Result<()> {
     host.connect(tokio::time::timeout(Duration::from_secs(10), listener.accept()).await??);
     while host.is_needed() {
         tokio::select! {
-            core = listener.accept() => host.connect(core?),
+            // The next core waits for a host of its own.
+            core = listener.accept(), if host.stopped.is_none() => host.connect(core?),
             () = orphans.ended() => orphans.bury(&host.running().map(|child| child.status.pid).collect::<Vec<_>>()),
             Some(news) = notes.recv() => host.tell(news, Bytes::new()),
             Some(event) = inbox.recv() => match event {
@@ -78,9 +83,16 @@ pub async fn run(dir: &Path) -> Result<()> {
                 Event::Hushed(child) => host.hushed(child),
                 Event::Exited(child, exit) => host.exited(child, exit),
             },
-            () = sleep_until((host.last + alone).into()), if host.core.is_none() && !host.stopping => host.stop(),
+            () = sleep_until((host.last + alone).into()), if host.core.is_none() && host.stopped.is_none() => host.stop(),
+            () = sleep_until((host.stopped.unwrap_or(host.last) + LAST).into()), if host.stopped.is_some() => break,
         }
     }
+    host.clear();
+    // The runtime drops what it has not begun when it goes.
+    for end in host.ends {
+        let _ = end.await;
+    }
+    host.keeper.end();
     Ok(())
 }
 
@@ -121,6 +133,10 @@ impl Drop for Scratch {
 
 struct Host {
     children: HashMap<ChildId, Child>,
+    /// What those that are forgotten left running.
+    left: Vec<Arc<Group>>,
+    /// What ends all that is there, once the host was told to stop.
+    ends: Vec<JoinHandle<()>>,
     /// The folders that hold those of the programs that unpack, once nothing old is left in them.
     swept: HashSet<PathBuf>,
     core: Option<mpsc::UnboundedSender<Letter>>,
@@ -128,7 +144,8 @@ struct Host {
     cores: u64,
     /// When there was a core for the last time, or a child wrote.
     last: Instant,
-    stopping: bool,
+    /// When it was told to stop.
+    stopped: Option<Instant>,
     events: mpsc::Sender<Event>,
     keeper: os::Keeper,
 }
@@ -136,8 +153,9 @@ struct Host {
 impl Host {
     fn is_needed(&self) -> bool {
         // A child that ended has a last word for the next core, until a core forgets it.
-        let children = self.children.values().any(|child| child.is_running() || !self.stopping);
-        children || self.core.is_some() && !self.stopping
+        let goes_on = self.stopped.is_none();
+        self.children.values().any(|child| child.is_running() || goes_on)
+            || goes_on && (self.core.is_some() || self.left.iter().any(|group| group.is_left()))
     }
 
     fn running(&self) -> impl Iterator<Item = &Child> {
@@ -193,7 +211,10 @@ impl Host {
                 };
                 self.tell(news, Bytes::new());
             }
-            Order::Forget { child } => drop(self.children.remove(&child)),
+            Order::Forget { child } => {
+                self.left.extend(self.children.remove(&child).map(|child| child.group));
+                self.left.retain(|group| group.is_left());
+            }
             Order::Stop => self.stop(),
             Order::Bound(bounds) => {
                 self.keeper.hold(bounds);
@@ -206,10 +227,7 @@ impl Host {
             Order::Measure { inside, traffic } => self.measure(inside, traffic),
             Order::Read { child, from } => self.read(child, from),
             Order::Write { child, at } => self.with(child, |child| child.write(at, body)),
-            Order::CloseInput { child } => self.with(child, |child| {
-                child.input = None;
-                child.status.closed = true;
-            }),
+            Order::CloseInput { child } => self.with(child, Child::close),
             Order::Ack { child, upto } => self.with(child, |child| child.forget(upto)),
             Order::Resize { child, size } => self.with(child, |child| {
                 // One whose terminal is already gone has no size any more.
@@ -219,7 +237,9 @@ impl Host {
                 let group = child.group.clone();
                 spawn_blocking(move || group.end_one(pid, since));
             }),
-            Order::Kill { child, grace } => self.with(child, |child| child.group.kill(Duration::from_millis(grace))),
+            Order::Kill { child, grace } => self.with(child, |child| {
+                child.kill(Duration::from_millis(grace));
+            }),
         }
     }
 
@@ -246,12 +266,20 @@ impl Host {
     }
 
     fn stop(&mut self) {
-        self.stopping = true;
-        self.running().for_each(|child| child.group.kill(GRACE));
+        self.stopped.get_or_insert_with(Instant::now);
+        // One that is over may have left something.
+        self.ends.extend(self.children.values().map(|child| child.kill(GRACE)));
+        self.clear();
+    }
+
+    /// Nothing outlives the host.
+    fn clear(&mut self) {
+        let ends = self.left.drain(..).map(|group| spawn_blocking(move || group.finish(GRACE, false)));
+        self.ends.extend(ends);
     }
 
     fn spawn(&mut self, id: ChildId, spec: &Spec) -> Result<u32> {
-        ensure!(!self.stopping, "Boite is closing");
+        ensure!(self.stopped.is_none(), "Boite is closing");
         let own = if spec.program.is_empty() { os::program()? } else { spec.program.clone().into() };
         let mut command = Command::new(own);
         command.args(&spec.args);
@@ -278,22 +306,21 @@ impl Host {
         let (input, pending) = mpsc::unbounded_channel();
         tokio::spawn(feed(pipe, pending));
         let room = Arc::new(Semaphore::new(AHEAD));
-        let output = tokio::spawn(hear(output, self.events.clone(), room.clone(), id));
+        let (over, is_over) = watch::channel(false);
+        let output = tokio::spawn(hear(output, self.events.clone(), room.clone(), is_over.clone(), id));
         let failed = move |bytes, room| Event::Errors(id, bytes, room);
         let aside = Arc::new(Semaphore::new(ASIDE));
-        let errors = errors.map(|errors| tokio::spawn(follow(errors, self.events.clone(), aside, failed)));
-        let (events, left) = (self.events.clone(), group.clone());
+        let errors = errors.map(|errors| tokio::spawn(follow(errors, self.events.clone(), aside, is_over, failed)));
+        let ending = watch::Sender::new(false);
+        let (events, left, told) = (self.events.clone(), (group.clone(), spec.left), ending.subscribe());
         tokio::spawn(async move {
-            let exit = exit.await;
-            // What it started ends with it, and lets go of its pipes.
-            let _ = spawn_blocking(move || left.end()).await;
-            let drained = async {
+            let read = async {
                 let _ = output.await;
                 if let Some(errors) = errors {
                     let _ = errors.await;
                 }
             };
-            let _ = tokio::time::timeout(Duration::from_secs(2), drained).await;
+            let exit = ended(exit, read, over, left, told).await;
             let _ = events.send(Event::Exited(id, exit)).await;
             // Nobody waits for it: it can hold more than a gigabyte.
             drop(scratch);
@@ -313,6 +340,7 @@ impl Host {
                 disk: Watched::default(),
                 network: Watched::default(),
                 input: Some(input),
+                ending,
                 unread: VecDeque::new(),
                 unread_from: 0,
                 room,
@@ -338,8 +366,9 @@ impl Host {
 
     /// Looks at every process there is, which takes a while: no child waits for it.
     fn measure(&self, inside: Vec<ChildId>, traffic: bool) {
-        let running = self.children.iter().filter(|(_, child)| child.is_running());
-        let groups: Vec<_> = running.map(|(id, child)| (*id, child.group.clone())).collect();
+        // One that is over still says how those in it ended, until it is forgotten.
+        let asked = self.children.iter().filter(|(id, child)| child.is_running() || inside.contains(id));
+        let groups: Vec<_> = asked.map(|(id, child)| (*id, child.group.clone())).collect();
         let events = self.events.clone();
         spawn_blocking(move || {
             let table = Table::read();
@@ -357,7 +386,7 @@ impl Host {
 
     fn measured(&mut self, seen: Vec<Seen>) {
         let measure = |Seen { child: id, usage, inside, moved }| {
-            let child = self.children.get_mut(&id).filter(|child| child.is_running())?;
+            let child = self.children.get_mut(&id)?;
             let load = child.load(usage?);
             let since = child.since.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
             let [disk, network] = moved.map(|moved| child.traffic(moved)).unwrap_or_default();
@@ -382,7 +411,7 @@ impl Host {
     fn hushed(&self, id: ChildId) {
         if let Some(child) = self.children.get(&id).filter(|child| child.is_mute()) {
             self.tell(News::Errors { child: id }, Bytes::from_static(MUTE));
-            child.group.kill(GRACE);
+            child.kill(GRACE);
         }
     }
 

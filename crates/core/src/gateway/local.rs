@@ -108,7 +108,7 @@ async fn new_client(proxy: &SubscriptionProxy) -> Result<Option<String>, ()> {
     if answer.status() == StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let said: Value = serde_json::from_slice(answer.body()).map_err(drop)?;
+    let said: Value = api::json::read(answer.body()).map_err(drop)?;
     let key = said["key"].as_str().filter(|key| answer.status().is_success() && super::is_key(key));
     key.map(|key| Some(key.into())).ok_or(())
 }

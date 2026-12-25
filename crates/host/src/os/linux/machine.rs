@@ -3,27 +3,35 @@
 pub use super::work::{gpus, held};
 use super::{super::unix::disk, kilobytes, line};
 use crate::machine::{Disk, Memory, Times};
+use rustix::system::uname;
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
 
-/// What the system calls itself.
+/// What the system calls itself. A phone has no such file: there it is the kernel.
 pub fn label() -> Option<String> {
-    Some(line(&fs::read_to_string("/etc/os-release").ok()?, "PRETTY_NAME=")?.trim_matches('"').into())
+    let text = fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let kernel = || format!("Linux {}", uname().release().to_string_lossy());
+    Some(line(&text, "PRETTY_NAME=").map_or_else(kernel, |name| name.trim_matches('"').into()))
 }
 
 /// Its name and its version, in the words that a distribution cannot choose freely. One that has no versions says none.
 pub fn release() -> Option<String> {
-    let text = ["/etc/os-release", "/usr/lib/os-release"].iter().find_map(|file| fs::read_to_string(file).ok())?;
+    let text = ["/etc/os-release", "/usr/lib/os-release"].iter().find_map(|file| fs::read_to_string(file).ok());
+    // A phone has neither file.
+    Some(named(&text.unwrap_or_default()))
+}
+
+fn named(text: &str) -> String {
     let is_plain = |word: &&str| {
         let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte);
         (1..=24).contains(&word.len()) && word.bytes().all(is_plain)
     };
-    let word = |name| line(&text, name).map(|word| word.trim_matches(['"', '\''])).filter(is_plain);
-    let Some(name) = word("ID=") else { return Some("linux".into()) };
-    Some(word("VERSION_ID=").map_or_else(|| name.into(), |version| format!("{name} {version}")))
+    let word = |name| line(text, name).map(|word| word.trim_matches(['"', '\''])).filter(is_plain);
+    let Some(name) = word("ID=") else { return "linux".into() };
+    word("VERSION_ID=").map_or_else(|| name.into(), |version| format!("{name} {version}"))
 }
 
 /// Where an administrator writes what they decide for everyone.
@@ -80,4 +88,18 @@ pub fn disks() -> Vec<Disk> {
     let mut disks: Vec<_> = places.into_values().filter_map(disk).collect();
     disks.sort_by(|a, b| a.name.cmp(&b.name));
     disks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named;
+
+    #[test]
+    fn a_linux_without_a_name_is_a_linux() {
+        let debian = "PRETTY_NAME=\"Debian GNU/Linux 13\"\nID=debian\nVERSION_ID=\"13\"\n";
+        let cases = [("", "linux"), ("ID=\"My Own\"\n", "linux"), ("ID=arch\n", "arch"), (debian, "debian 13")];
+        for (text, name) in cases {
+            assert_eq!(named(text), name);
+        }
+    }
 }

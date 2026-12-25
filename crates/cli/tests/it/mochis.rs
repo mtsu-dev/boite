@@ -6,9 +6,10 @@ use crate::{
 };
 use api::{
     MochiId, ThreadId, Time, capabilities, code,
+    messages::Role,
     mochis::{
         Approve, Brain, Changed, Configure, Create, CreateAnswer, Get, GetBrain, GetConfig, GetParams, MochiParams,
-        NewSession, PutOnDesk, Save, SaveBrain, SetLimits, Snapshot, Tell, WatchState, Who,
+        NewSession, PutOnDesk, Root, Save, SaveBrain, SetLimits, SetRoot, Snapshot, Tell, WatchState, Who,
     },
     notebooks::{AddItem, CloseItem, ListItems, Note, Recall, Write},
     projects::AddCategory,
@@ -19,6 +20,7 @@ use api::{
     turns::{Finished, Operation, Turn},
 };
 use serde_json::{Value, json};
+use std::path::Path;
 
 /// A mochi that has introduced itself. What it is told goes by at once.
 pub async fn born(core: &mut Core, folder: &Folder, name: &str) -> (MochiId, ThreadId) {
@@ -67,6 +69,17 @@ pub async fn back_later(core: Core, folder: &Folder, change: &str) -> Core {
     core.crash().await;
     folder.journal().execute_batch(change).unwrap();
     Core::start(folder).await
+}
+
+/// Has the mochis live in another folder, once no pass works in the one they have.
+pub async fn settle(core: &mut Core, path: &Path) -> Root {
+    loop {
+        match core.attempt::<SetRoot>(json!({ "path": path })).await {
+            Ok(root) => return root,
+            Err(why) => assert!(why.message.contains("once they finish"), "{why:?}"),
+        }
+        core.hear::<Changed>(|_| true).await;
+    }
 }
 
 pub async fn routine(core: &Core, id: MochiId, schedule: Value, prompt: &str) -> Routine {
@@ -170,6 +183,26 @@ async fn a_routine_missed_while_the_core_was_away_runs_once() {
     assert_eq!(count(&folder, ran), 1, "however many times it was missed");
     let person: Thread = serde_json::from_value(core.open(thread).await).unwrap();
     assert!(person.unread, "a finding is for its person to read");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_routine_that_its_person_runs_says_when_it_ran() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    let to_come = Time(Time::now().0 + 86_400_000);
+    for (schedule, is_dated) in [
+        (json!({ "kind": "interval", "everyMinutes": 60 }), true),
+        // It would be over with its date.
+        (json!({ "kind": "once", "at": to_come }), false),
+    ] {
+        let look = routine(&core, id, schedule, "/say The paper is low.").await;
+        core.runs(&look).await;
+        let of = |shown: &Snapshot| shown.routines.iter().find(|one| one.id == look.id).cloned().unwrap();
+        let ran = until(&mut core, |shown| of(shown).last_outcome == Some(Outcome::Done)).await;
+        assert_eq!((of(&ran).last_scheduled_at.is_some(), of(&ran).next_at), (is_dated, look.next_at));
+    }
     core.stop().await;
 }
 
@@ -398,8 +431,13 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
 
     let CreateAnswer::Asked(card) = core.ask::<Create>(params.clone()).await else { panic!("nobody was asked") };
     let made = core.ask::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
-    let (_, told) = woken(&mut core, thread, Operation::Event).await;
-    assert!(told.contains("approved: the mochi \"Ink\" exists") && told.contains(&made.agent.id.to_string()), "{told}");
+    let turn = core.hear::<Finished>(|ended| ended.0.thread_id == thread).await.0;
+    let read = core.messages(thread).await;
+    let own = read.iter().find(|one| one.head.turn_id == turn.id && one.head.role == Role::User);
+    let own = crate::core::words(&own.expect("the person said so").parts);
+    let asked = "> Create the mochi \"Ink\", which runs with full access to this machine\n\napproved: the mochi";
+    let known = format!("({}); its conversation is {}, and", made.agent.id, made.thread_id.unwrap());
+    assert!(own.starts_with(asked) && own.contains(&known), "{own}");
     let again = core.refused::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
     assert!(again.message.contains("is no open mochi card of thread"), "{}", again.message);
 

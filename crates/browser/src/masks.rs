@@ -107,7 +107,7 @@ fn decoded(text: &str) -> String {
 }
 
 pub fn masked_body(body: &str) -> String {
-    if let Ok(mut json) = serde_json::from_str::<Value>(body) {
+    if let Ok(mut json) = api::json::read::<Value>(body) {
         mask(&mut json);
         return json.to_string();
     }

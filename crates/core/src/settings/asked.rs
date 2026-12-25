@@ -394,6 +394,7 @@ pub fn words(setting: &SettingAsk, answer: &QuestionAnswer) -> String {
                 format!("dismissed: the user did not open Settings at {place}")
             }
         }
+        SettingAsk::Bot { bot, .. } if outcome == "applied" => mochis::approved(&bot.name, now),
         SettingAsk::Bot { bot, .. } => mochis::declined(&bot.name),
     }
 }

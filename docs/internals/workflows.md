@@ -326,13 +326,12 @@ merely disabled holds nothing: only a paused one does. Pause launches nothing ne
 the steps already running still finish, and a paused run whose every step ended
 is done.
 
-An update or a restart from the app hands the run over: each running step is
-cut at its next tool boundary and waits again with "Interrupted by a core
-restart", the run stays running, and the next core runs those steps again with
-that line in their prompt ([restart handoff](restart-handoff.md)). After a
-crash or a handoff older than an hour, running runs pause, marked as held by
-a restart, and each interrupted execution waits on its own thread. Resume runs
-it again with the same line in its prompt. At startup, the core also attempts
+The agents of a run live in the host, so an update, a restart or a crash of the
+core cuts no step: the next core finds them. An agent that did not survive is
+taken up again by itself. After Boite was closed by its owner, or was away for
+more than an hour, running runs pause, marked as held by a restart, and each
+interrupted execution waits on its own thread with "Interrupted by a core
+restart". Resume runs it again with the same line in its prompt. At startup, the core also attempts
 delivery of pending summaries for successful and failed runs. A busy parent
 receives the result after its turn finishes. Admission of the summary turn and
 the delivery record commit together. If the core stops before starting that
@@ -345,6 +344,10 @@ runs again, the "Not started" executions wait again, and the step's answer
 feeds the steps after it as if it had never stopped. A paused run takes such a
 turn too, since the turn runs either way; the pause still holds the steps after
 it until the run resumes.
+
+The pause of a team stops the steps at work, and whatever resumes the run then,
+be it `boite workflow resume` or the retry of another step, has them go on in
+their own conversations.
 
 A step that finished, or one of a run that is over, keeps its result when its
 parent sends it more work with `boite delegate send`: that turn answers the

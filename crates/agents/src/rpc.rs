@@ -54,6 +54,11 @@ impl<T> Rpc<T> {
         self.sent
     }
 
+    /// What it has yet to answer, the oldest first.
+    pub fn unanswered(&self) -> impl Iterator<Item = &T> {
+        self.waiting.values()
+    }
+
     /// Reads a line, or `None` when it is no message or answers nothing that was asked. Codex leaves out `jsonrpc`.
     pub fn read(&mut self, line: &str) -> Option<Message<T>> {
         #[derive(Deserialize)]
@@ -66,7 +71,7 @@ impl<T> Rpc<T> {
             result: Value,
             error: Option<Fault>,
         }
-        let Line { id, method, params, result, error } = serde_json::from_str(line).ok()?;
+        let Line { id, method, params, result, error } = api::json::read(line).ok()?;
         Some(match (method, id) {
             (Some(method), Some(id)) => Message::Request { id, method, params },
             (Some(method), None) => Message::Notice { method, params },
@@ -115,6 +120,12 @@ mod tests {
         );
         assert_eq!(rpc.read(r#"{"id":1,"result":3}"#), None);
         assert_eq!(rpc.read("npm warn"), None);
+        let half = Message::Notice { method: "said".into(), params: json!("cut \u{FFFD}") };
+        assert_eq!(
+            rpc.read(r#"{"method":"said","params":"cut \ud83d"}"#),
+            Some(half),
+            "JavaScript cuts a character in two"
+        );
         let request = Message::Request { id: json!("x"), method: "may".into(), params: Value::Null };
         assert_eq!(rpc.read(r#"{"id":"x","method":"may"}"#), Some(request));
     }

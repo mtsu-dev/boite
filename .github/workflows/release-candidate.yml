@@ -92,6 +92,14 @@ jobs:
       actions: read
       pull-requests: read
 
+  # The Rust core has its tests in a workflow of its own, which ci.yml does not run.
+  rust:
+    needs: version
+    uses: ./.github/workflows/rust.yml
+    with:
+      # The native window is in no package yet, and holds none back.
+      apart: boite-app
+
   image:
     needs: version
     uses: ./.github/workflows/server.yml

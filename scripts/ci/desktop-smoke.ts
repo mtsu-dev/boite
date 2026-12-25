@@ -1,6 +1,7 @@
 /** Run the installed layout, from outside the checkout, without Bun on PATH. */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile, readlink } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import type { CoreEndpoint } from './desktop-smoke-endpoint.ts';
@@ -45,6 +46,8 @@ try {
       if (id !== undefined) internalAnswers.push({ id, at: Date.now() });
     },
   });
+  // The page keeps unsent drafts and folded projects under this name: with another one, nobody finds them.
+  if (client.core.hostname !== hostname()) throw new Error(`The installed core calls this machine ${client.core.hostname}, and its system ${hostname()}`);
   const providers = await client.call('providers.list', {});
   if (providers.rejected.length) throw new Error(`Rejected bundled providers: ${JSON.stringify(providers.rejected)}`);
   if (process.platform !== 'win32' && !providers.loaded.find(value => value.id === 'claude')?.available) {

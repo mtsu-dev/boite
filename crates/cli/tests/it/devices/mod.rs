@@ -11,11 +11,13 @@ pub use push::{Browser, delivery, posted};
 use crate::{
     commands::at_the_server,
     core::{Core, Folder, record, script, shut_down, soon},
+    workspace::fetch,
 };
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
     agent::Where,
-    code,
+    artifacts::{Block, BlockParams},
+    browser, code,
     core::{DeviceHello, Hello, Named, Principal},
     devices::{
         EnableParams, FirewallState, FirewallStatus, List, NetworkChanged, Pair, PairParams, Revoke, RevokeParams,
@@ -60,6 +62,9 @@ async fn an_agent_speaks_for_its_conversation_until_that_is_put_away() {
     assert_eq!(other.unwrap_err().code, code::REFUSED);
     let whole = serde_json::from_value(serde_json::json!({ "threadId": thread_id })).unwrap();
     assert_eq!(agent.call::<threads::Get>(&whole).await.unwrap_err().code, code::REFUSED);
+    let switch = json!({ "threadId": thread_id, "action": { "kind": "profile-switch", "profile": "default" } });
+    let switch = serde_json::from_value(switch).unwrap();
+    assert_eq!(agent.call::<browser::Command>(&switch).await.unwrap_err().code, code::REFUSED);
 
     core.crash().await;
     let mut core = Core::start(&folder).await;
@@ -213,11 +218,14 @@ async fn a_phone_comes_in_with_a_link_and_leaves_when_the_owner_says() {
     assert_eq!(refusal(&core, &phone.proof(core_id, late)).await.code, code::REFUSED);
     assert_eq!(guest.call::<Pair>(&PairParams::default()).await.unwrap_err().code, code::REFUSED);
     assert!(guest.call::<List>(&Empty {}).await.unwrap()[0].current);
+    let drawn = guest.call::<Block>(&BlockParams { html: "<p>Drawn here</p>".into() }).await.unwrap();
+    assert_eq!(fetch(&core.url, &drawn.url, "").0, "200");
 
     core.call::<Revoke>(RevokeParams { session_id: session }).await;
     core.hear::<SessionsUpdated>(|event| event.state == SessionState::Revoked).await;
     while events.next().await.is_some() {}
     assert!(guest.call::<List>(&Empty {}).await.is_err());
+    assert_eq!(fetch(&core.url, &drawn.url, "").0, "404", "nor does an address it had open anything");
     // It throws its key away only if this very core says so.
     let hello = phone.proof(core_id, Time::now());
     let Some(DeviceHello::Proof { nonce, .. }) = &hello.device else { unreachable!() };
@@ -339,8 +347,21 @@ async fn whoever_tries_too_often_is_refused_and_nobody_else() {
         assert!(tries.join_all().await.into_iter().all(|code| code.unwrap() == 4001));
     }
     assert_eq!(from("203.0.113.7").await.unwrap(), 429);
-    assert_eq!(from("203.0.113.8").await.unwrap(), 4001);
+    let added = "10.9.9.8\r\nX-Forwarded-For: 203.0.113.7";
+    assert_eq!(from(added).await.unwrap(), 429, "a proxy may say it on a line of its own");
+    // By chance one of them may share the place of that address, not both.
+    let others = [from("203.0.113.8").await.unwrap(), from("203.0.113.9").await.unwrap()];
+    assert!(others.contains(&4001), "{others:?}");
     assert_eq!(knock(&address, &format!("Host: {address}")), 4001, "this machine never waits");
+    // A proxy that does not say whom it brings brings everybody.
+    let unnamed = || {
+        let address = address.clone();
+        spawn_blocking(move || knock(&address, "Host: box.example"))
+    };
+    for _ in 0..5 {
+        let tries: JoinSet<_> = (0..5).map(|_| unnamed()).collect();
+        assert!(tries.join_all().await.into_iter().all(|code| code.unwrap() == 4001));
+    }
     core.stop().await;
 }
 
