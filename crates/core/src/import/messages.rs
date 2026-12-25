@@ -124,13 +124,13 @@ impl Old {
     }
 
     fn message(&self, row: &Row) -> Result<Said> {
-        let head = serde_json::from_str::<Head>(row.get_ref(2)?.as_str()?)?;
-        let mut parts = serde_json::from_str::<Vec<Box<RawValue>>>(row.get_ref(1)?.as_str()?)?;
+        let head = api::json::read::<Head>(row.get_ref(2)?.as_str()?)?;
+        let mut parts = api::json::read::<Vec<Box<RawValue>>>(row.get_ref(1)?.as_str()?)?;
         if row.get(3)? {
             let mut newer = self.db.prepare_cached(rows::STREAMING)?;
             let newer = newer.query_map([head.id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
             for (index, part) in newer.collect::<Result<Vec<_>, _>>()? {
-                let part = RawValue::from_string(part)?;
+                let part = api::json::read::<Box<RawValue>>(part)?;
                 if let Some(old) = parts.get_mut(index as usize) {
                     *old = part;
                 } else {

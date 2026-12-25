@@ -253,13 +253,14 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
         return Ok(whole(200, aside(&request).to_string()));
     }
     // An agent also asks for a title, a summary or a suggestion on the side. Those bring no tools, or the one with which
-    // Codex asks the person, or say what they are, and are not in the script.
+    // Codex asks the person or Grok gets a title, or say what they are, and are not in the script.
     let suggests = request["messages"]
         .as_array()
         // An effort may stand at the end, in a message that says nothing.
         .and_then(|said| said.iter().rfind(|said| said["content"].as_array().is_none_or(|parts| !parts.is_empty())))
         .is_some_and(|last| last["content"].to_string().contains("[SUGGESTION MODE:"));
-    let acts = |tools: &Vec<Value>| tools.iter().any(|tool| tool["name"] != "message_user") && !sums_up(&request);
+    let is_aside = |tool: &Value| tool["name"] == "message_user" || tool["function"]["name"] == "session_title";
+    let acts = |tools: &Vec<Value>| !tools.iter().all(is_aside) && !sums_up(&request);
     let held = play.lock().unwrap().open.subscribe();
     let mut number = 0;
     let line = if request["tools"].as_array().is_some_and(acts) && !suggests {

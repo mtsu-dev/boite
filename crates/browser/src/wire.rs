@@ -107,7 +107,9 @@ impl Wire {
     }
 
     pub fn hear(&self, said: &[u8]) {
-        let Ok(said) = serde_json::from_slice::<Said>(said) else { return };
+        // A script of ours may cut the words of a page in the middle of a character.
+        let said = api::json::mended(said);
+        let Ok(said) = serde_json::from_str::<Said>(&said) else { return };
         let mut state = self.state.lock();
         if let Some(id) = said.id {
             let answer = match said.error {

@@ -82,7 +82,8 @@ pub fn add(
         let expected = format!("a string of up to {LONGEST_NAME} characters after trimming");
         refuse!({ "field": "name", "expected": expected }, "projects.add.name must be {expected}");
     }
-    register(ctx, &folder, Some(name).filter(|name| !name.is_empty()), None, also)
+    let kind = kind(&folder.to_string_lossy());
+    register(ctx, &folder, Some(name).filter(|name| !name.is_empty()), kind, also)
 }
 
 fn register(
@@ -96,19 +97,27 @@ fn register(
     // It is there, or nobody would be here.
     let looked = look(folder, Looked { repository: false, missing: None });
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
+        if kind == Some(ProjectKind::Drafts) {
+            // Where a person has their documents may change.
+            let all = tx.rows::<Project>("", [])?.into_iter();
+            for former in all.filter(|project| project.kind == kind && key(&project.path) != key(&path)) {
+                edit(tx, former.id, |project| project.kind = None)?;
+            }
+        }
         if let Some(known) = at(tx, &path)? {
             let was = Looked { repository: known.repository, missing: known.missing };
-            if known.archived.is_none() && was == looked {
+            if known.archived.is_none() && was == looked && known.kind == kind {
                 return shown(tx, known);
             }
             return edit(tx, known.id, |project| {
                 (project.archived, project.repository, project.missing) = (None, looked.repository, None);
+                project.kind = kind;
             });
         }
         let (project, open) = match gone(tx, &path)? {
             Some(Away { project, open }) => {
                 let name = name.map_or_else(|| project.name.clone(), Into::into);
-                (Project { name, archived: None, repository: looked.repository, missing: None, ..project }, open)
+                (Project { name, kind, archived: None, repository: looked.repository, missing: None, ..project }, open)
             }
             None => {
                 let own = || folder.file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into());

@@ -226,7 +226,7 @@ impl Old {
     fn rows<T: DeserializeOwned>(&self, sql: &str, params: impl Params) -> Result<Vec<T>> {
         let mut rows = self.db.prepare_cached(sql)?;
         let texts = rows.query_map(params, |row| row.get::<_, String>(0))?;
-        texts.map(|text| Ok(serde_json::from_str(&text?)?)).collect()
+        texts.map(|text| Ok(api::json::read(text?)?)).collect()
     }
 
     /// The rows that go with something larger, `what` for the log. It comes in without those that cannot be read.
@@ -245,7 +245,7 @@ impl Old {
         let mut rows = self.db.prepare_cached(sql)?;
         let mut found = vec![];
         for text in rows.query_map(params, |row| row.get::<_, String>(0))? {
-            match text.map_err(Into::into).and_then(|text| Ok(serde_json::from_str(&with(text))?)) {
+            match text.map_err(Into::into).and_then(|text| Ok(api::json::read(with(text))?)) {
                 Ok(row) => found.push(row),
                 Err(error) => self.stays(&what, error)?,
             }
@@ -256,7 +256,7 @@ impl Old {
     /// A row that a conversation is nothing without: when it cannot be read, both stay there.
     fn needed<T: DeserializeOwned>(&self, sql: &str, params: impl Params) -> Result<Option<T>> {
         let text = self.db.prepare_cached(sql)?.query_row(params, |row| row.get(0)).optional()?;
-        Ok(text.map(|text| serde_json::from_str(&self.ours(text))).transpose()?)
+        Ok(text.map(|text| api::json::read(self.ours(text))).transpose()?)
     }
 
     fn setting<T: DeserializeOwned + Default>(&self, key: &str) -> Result<T> {

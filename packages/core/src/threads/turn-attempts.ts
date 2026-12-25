@@ -329,6 +329,7 @@ export class TurnAttempts {
         break;
       }
       const context = prepared.build(account);
+      context.adoptsOutput = this.threads.deferred.takeOwnTurn(threadId, turnId);
       state.thread.permissionMode = context.thread.permissionMode = permissions.mode;
       // Whether this attempt writes anything but an error: the agent's session then holds work a new try must not repeat.
       let wrote = false;
@@ -514,7 +515,7 @@ export class TurnAttempts {
         because = 'retry on a fresh session';
         continue;
       }
-      wroteBefore ||= wrote;
+      wroteBefore ||= wrote || context.adoptsOutput; // The session also holds what a turn the agent opened by itself answers.
       // The model was at capacity: the same turn tries again later, in the
       // same native session. Nothing written yet: the same input goes again.
       // Something written: a short continue prompt, so paid work is not redone.

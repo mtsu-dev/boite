@@ -1,6 +1,6 @@
 //! A conversation that Claude Code compacts a copy of while it goes on.
 
-use super::{Scene, bash, scene, told};
+use super::{Scene, bash, scene, set, start, told};
 use crate::{
     core::soon,
     stage::{Line, Say},
@@ -17,10 +17,13 @@ use tokio::time::sleep;
 const SUMMARY: &str = "<summary>They asked for a first thing.</summary>";
 
 async fn begin(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
-    let scene = scene(script).await?;
+    Some(ruled(scene(script).await?).await)
+}
+
+async fn ruled(scene: Scene) -> Scene {
     let rule = json!({ "autoCompact": { "tokens": 80_000, "moments": [] }, "backgroundCompaction": true });
     scene.core.set(rule).await;
-    Some(scene)
+    scene
 }
 
 #[tokio::test]
@@ -90,6 +93,20 @@ impl Scene {
         let turn = self.core.prompt(self.thread.id, "Work").await;
         soon("a copy is asked for", async || self.stage.asked().len() == 3).await;
         turn
+    }
+
+    /// It works on until its copy is there, and in that one from then on.
+    async fn takes_over(&mut self) {
+        let turn = self.works().await;
+        soon("a copy is compacted", async || self.has_a_copy()).await;
+        sleep(Duration::from_secs(1)).await;
+        self.lets_go();
+        let turn = self.core.finished(turn.id).await;
+        assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
+        let heard = told(self.stage.asked().last().unwrap());
+        assert!(heard.contains("They asked for a first thing.") && heard.contains("aaaa"), "{heard}");
+        let parts = self.all().await;
+        assert_eq!((summaries(&parts), self.stage.asked().len()), (vec![true], 4), "{parts:?}");
     }
 
     /// Whether the copy has its summary.
@@ -233,23 +250,46 @@ async fn a_turn_without_a_copy_is_compacted_by_its_agent() {
     scene.core.stop().await;
 }
 
-#[tokio::test]
-async fn a_copy_takes_over_when_its_agent_would_compact() {
+/// Of a turn that reaches the limit as it goes on.
+fn reaches() -> [Line; 4] {
     // It counts more for what a call gave back than we do.
     let first = vec![Say::Fills(70_000), Say::Text("I begin."), bash("echo one")];
     let long = "until [ -e go ]; do sleep 0.1; done; head -c 12000 /dev/zero | tr '\\0' 'a'";
     let second = vec![Say::Fills(76_300), Say::Text("I go on."), bash(long)];
-    let script = [first, second, vec![Say::Text(SUMMARY)], vec![Say::Text("All done.")]];
-    let Some(mut scene) = begin(script).await else { return };
-    let turn = scene.works().await;
-    soon("a copy is compacted", async || scene.has_a_copy()).await;
-    sleep(Duration::from_secs(1)).await;
-    scene.lets_go();
-    let turn = scene.core.finished(turn.id).await;
-    assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
-    let heard = told(scene.stage.asked().last().unwrap());
-    assert!(heard.contains("They asked for a first thing.") && heard.contains("aaaa"), "{heard}");
-    let parts = scene.all().await;
-    assert_eq!((summaries(&parts), scene.stage.asked().len()), (vec![true], 4), "{parts:?}");
+    [first, second, vec![Say::Text(SUMMARY)], vec![Say::Text("All done.")]]
+}
+
+#[tokio::test]
+async fn a_copy_takes_over_when_its_agent_would_compact() {
+    let Some(mut scene) = begin(reaches()).await else { return };
+    scene.takes_over().await;
+    scene.core.stop().await;
+}
+
+/// The first copy is asked for an entry that is not there, as when its agent is slow to write it down.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_copy_waits_for_its_agent_to_write_down_what_it_said() {
+    const LATE: &str = r#"case " $* " in *" --resume-session-at "*)
+    if [ ! -e "$HOME/looked" ]; then
+        : > "$HOME/looked"
+        left=$# last=
+        while [ "$left" -gt 0 ]; do
+            word=$1; shift
+            [ "$last" = --resume-session-at ] && word=00000000-0000-4000-8000-000000000000
+            set -- "$@" "$word"; last=$word left=$((left - 1))
+        done
+    fi;;
+esac
+exec "${0%/*}/real" "$@""#;
+    let Some((folder, stage)) = set(reaches()).await else { return };
+    let bin = folder.path().join("bin");
+    fs::rename(bin.join("claude"), bin.join("real")).unwrap();
+    crate::core::script(&bin.join("claude"), LATE);
+    let core = start(&folder, &stage).await;
+    let thread = core.thread_with(&folder, "claude").await;
+    let mut scene = ruled(Scene { folder, stage, core, thread }).await;
+    scene.takes_over().await;
+    assert!(scene.folder.path().join("home/looked").exists());
     scene.core.stop().await;
 }

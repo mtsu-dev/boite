@@ -7,7 +7,7 @@ use api::{
     agent::env::{THREAD, TOKEN, URL},
     terminals::{Shell, ShellKind},
 };
-use host::{Size, Spec};
+use host::{Left, Size, Spec};
 use std::{
     env, fs,
     io::{Read, Seek, SeekFrom},
@@ -70,8 +70,8 @@ pub fn spec(app: &App, size: Size, thread: Option<ThreadId>) -> Result<(Spec, Sh
     let looks = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
     let mut env = around(app, thread)?;
     env.extend(looks.map(|(name, value)| (name.into(), Some(value.into()))));
-    let spec =
-        Spec { program: program.to_string_lossy().into_owned(), args, env, terminal: Some(size), ..Spec::default() };
+    let (program, terminal) = (program.to_string_lossy().into_owned(), Some(size));
+    let spec = Spec { program, args, env, terminal, left: Left::GoesOn, ..Spec::default() };
     Ok((spec, Shell { name, kind, integrated }))
 }
 

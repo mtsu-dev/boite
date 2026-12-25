@@ -206,7 +206,7 @@ impl Agent {
     /// The same. A prompt goes to an agent that has not said yet whether it is [fit](Codec::is_fit) for it only when
     /// it says nothing more: its turn then ends as the agent does.
     pub(super) fn give(&mut self, is_last: bool) -> Result<()> {
-        let (app, mut full, mut goes) = (self.app, self.closed, None);
+        let (app, is_leaving, mut full, mut goes) = (self.app, self.closed, self.closed, None);
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
             let thread = tx.get::<Thread>(run.thread)?;
@@ -247,8 +247,9 @@ impl Agent {
             for (seq, data) in waiting {
                 if data == LEAVE {
                     if run.turn.is_none() {
-                        // One that only starts has nothing to save.
-                        (full, goes) = (true, Some(if codec.hears() { GOES } else { Duration::ZERO }));
+                        // One that only starts has nothing to save, and one that leaves already keeps its time.
+                        full = true;
+                        goes = if codec.hears() { (!is_leaving).then_some(GOES) } else { Some(Duration::ZERO) };
                         run.goes(tx)?;
                         // Another one is ready once its person writes again.
                         app.ahead.lock().forget(run.thread);

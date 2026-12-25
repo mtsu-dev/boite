@@ -1,5 +1,6 @@
 //! How much of a plan is left: the programs are scripts, and the whole internet is a [`Stage`].
 
+mod google;
 mod others;
 mod resets;
 mod spark;
@@ -181,7 +182,7 @@ async fn anthropic_is_told_which_claude_code_is_here() {
     };
     let core = machine.core().await;
     look(&core).await;
-    assert_eq!(named(), "", "nobody asked the program yet");
+    assert_eq!(named(), "Boite", "nobody asked the program yet");
     core.call::<installs::Updates>(api::Refresh { refresh: true }).await;
     core.stop().await;
 

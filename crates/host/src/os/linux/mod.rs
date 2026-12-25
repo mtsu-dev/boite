@@ -25,7 +25,10 @@ pub use service::{apart, is_stopped};
 pub use traffic::traffic;
 pub use tree::Tree;
 
-use super::{Process as Shown, unix::family::Process};
+use super::{
+    Process as Shown,
+    unix::family::{Process, SHARED},
+};
 use rustix::process::{Pid, WaitOptions, getpid, set_child_subreaper, waitpid};
 use std::{
     env, fs, io,
@@ -164,15 +167,20 @@ fn parse(pid: Pid, stat: &str) -> Option<Process> {
     })
 }
 
-/// Whose child a process becomes once its parent ended: see [`Orphans`].
-pub fn heir() -> i32 {
-    getpid().as_raw_pid()
+/// Whether it was started with this variable.
+fn has(pid: Pid, wanted: &str) -> bool {
+    let environment = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    environment.split(|byte| *byte == 0).any(|variable| variable == wanted.as_bytes())
 }
 
-/// Whether it was started with this variable.
-pub fn carries(pid: Pid, _leader: i32, mark: &str) -> bool {
-    let environment = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-    environment.split(|byte| *byte == 0).any(|variable| variable == mark.as_bytes())
+/// Whether it works for every conversation of its agent.
+pub fn is_shared(pid: Pid) -> bool {
+    has(pid, SHARED)
+}
+
+/// Only a Mac opens an app for another program.
+pub fn is_app_of(_pid: Pid, _leader: Pid) -> bool {
+    false
 }
 
 /// When the machine runs out of memory, an agent goes before the rest of what the person has open.

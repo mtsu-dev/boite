@@ -93,6 +93,30 @@ async fn a_project_is_put_away_and_named_and_every_client_hears_it_once() {
 }
 
 #[tokio::test]
+async fn the_folder_of_the_drafts_is_theirs_however_it_came_on_the_list() {
+    let folder = Folder::new();
+    let [first, second] = ["First", "Second"].map(|name| folder.path().join(name));
+    fs::create_dir_all(&first).unwrap();
+    let env = |drafts: &Path| [("BOITE_DRAFTS_DIR", drafts.to_string_lossy().into_owned())];
+    let core = Core::start_with(&folder, env(&first)).await;
+    // The disk of Windows tells no small letter from a capital.
+    let typed = first.to_string_lossy().into_owned();
+    let typed = if cfg!(windows) { typed.to_lowercase() } else { typed };
+    let added = core.ask::<projects::Add>(json!({ "path": typed, "name": "Mine" })).await;
+    let drafts = core.call::<projects::Drafts>(Empty {}).await;
+    assert_eq!((added.kind, drafts.id, drafts.kind), (Some(ProjectKind::Drafts), added.id, added.kind));
+    core.stop().await;
+
+    // A person has their documents elsewhere since: what was the folder of the drafts is one like the others.
+    let core = Core::start_with(&folder, env(&second)).await;
+    let drafts = core.call::<projects::Drafts>(Empty {}).await;
+    assert_eq!((Path::new(&drafts.path), drafts.kind), (&*second, Some(ProjectKind::Drafts)));
+    assert_eq!(listed(&core, added.id).await.kind, None);
+    core.ask::<projects::Rename>(json!({ "projectId": added.id, "name": "Old drafts" })).await;
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_person_looks_through_folders_to_add_one() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;

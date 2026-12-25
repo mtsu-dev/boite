@@ -12,8 +12,9 @@ const BIRTH: u64 = 3000;
 fn is_agent(agent: &Measure, spoke: Option<Time>, process: &Process) -> bool {
     // The clock of the system may not be that of the host.
     let since = agent.inside.iter().find(|it| it.pid == agent.pid).map_or(agent.since, |first| first.since);
-    let birth = spoke.map_or(BIRTH, |at| at.0.cast_unsigned().saturating_sub(agent.since).min(BIRTH));
-    process.pid == agent.pid || process.since < since + birth
+    // And it may have gone back since: then nobody knows how long this took.
+    let birth = spoke.map(|at| at.0.cast_unsigned().saturating_sub(agent.since)).filter(|birth| *birth > 0);
+    process.pid == agent.pid || process.since < since + birth.map_or(BIRTH, |birth| birth.min(BIRTH))
 }
 
 /// The heaviest process that an agent, which `spoke` first then, or one of its servers started, or such a server, unless
@@ -60,11 +61,12 @@ mod tests {
         let served =
             [idle, (1, part(2, 20, vec![process(20, 50_100, 500)])), (3, part(4, 30, vec![process(30, 0, 999)]))];
         assert_eq!(ended(&served, Limit::ThreadQuota), Some((2, 20)));
-        // Once it speaks, what it starts is its work. One that is slow to, or that spoke to a core before, is all there
-        // after a while. The clock of the system is late here.
+        // Once it speaks, what it starts is its work. One that is slow to, that spoke to a core before, or that spoke
+        // after the clock went back, is all there after a while. The clock of the system is late here.
         let early = agent(vec![process(10, 49_500, 900), process(11, 49_900, 800), process(12, 50_600, 300)]);
         let ended =
             |spoke: Option<i64>| victim(&early, spoke.map(Time), over(Limit::ThreadQuota)).map(|(_, it)| it.pid);
-        assert_eq!([Some(51_000), Some(52_000), Some(90_000), None].map(ended), [Some(12), None, None, None]);
+        assert_eq!(ended(Some(51_000)), Some(12));
+        assert_eq!([Some(52_000), Some(90_000), None, Some(49_000)].map(ended), [None; 4]);
     }
 }

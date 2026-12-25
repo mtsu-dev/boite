@@ -126,6 +126,10 @@ impl Told {
         running.values().map(|known| known.process(false)).collect()
     }
 
+    pub fn is_of(&self, pid: u32, these: &[u32]) -> bool {
+        lock(&self.heard).kin.get(&pid).is_some_and(|kin| kin.is_of(these))
+    }
+
     /// Those that ended since this was last asked.
     pub fn ended(&self) -> Vec<Process> {
         let mut heard = lock(&self.heard);

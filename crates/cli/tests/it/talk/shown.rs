@@ -34,7 +34,9 @@ async fn a_long_answer_says_how_to_read_the_rest() {
     let rest = long.encode_utf16().skip(at.parse().unwrap()).collect::<Vec<_>>();
     let rest = String::from_utf16(&rest).unwrap();
     let read = said(&mut core, mochi, &commands([command])).await;
-    assert!(read.contains(&rest) && !read.contains("w0 "), "{read}");
+    // Above it stands what the conversation is called, which may still be how its first prompt begins.
+    let (_, page) = read.split_once(" assistant: ").expect(&read);
+    assert!(page.contains(&rest) && !page.contains("w0 "), "{read}");
 
     let row = core.ask::<Read>(json!({ "threadId": mochi, "target": near.id })).await;
     let answer = row.last_answer.unwrap();

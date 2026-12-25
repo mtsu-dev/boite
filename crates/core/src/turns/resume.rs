@@ -70,6 +70,8 @@ pub struct Trouble {
     pub first: First,
     /// The turn that a person let be: only they go on with it.
     pub let_be: Option<TurnId>,
+    /// The turn that its agent began by itself: its session holds what it was answering.
+    pub own: Option<TurnId>,
 }
 
 /// What has to be known before a conversation goes on after a limit.
@@ -245,7 +247,7 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
                 return ends::end(tx, turn.id, End::Cut { why: error.problem().message, again: Again::IfAsked }, None);
             }
             run::progress(tx, thread.id, turn.id, Phase::Starting, None, tx.now);
-            let answered = messages::answered(tx, turn.id)?;
+            let answered = Trouble::of(tx, thread.id)?.own == Some(turn.id) || messages::answered(tx, turn.id)?;
             if !answered && tx.one::<i64>("SELECT 1 FROM runs WHERE id = ?1", [thread.id])?.is_none() {
                 return open_again(tx, &turn);
             }

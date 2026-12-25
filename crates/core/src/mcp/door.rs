@@ -102,7 +102,7 @@ pub async fn message(request: Request<Incoming>, largest: usize) -> Result<Value
     let Ok(body) = Limited::new(request.into_body(), largest).collect().await else {
         return Err((StatusCode::PAYLOAD_TOO_LARGE, code::INVALID_REQUEST, "This is too large."));
     };
-    match serde_json::from_slice::<Value>(&body.to_bytes()) {
+    match api::json::read::<Value>(body.to_bytes()) {
         Ok(message) if message.is_object() => Ok(message),
         Ok(_) => Err((StatusCode::BAD_REQUEST, code::INVALID_REQUEST, "One message at a time.")),
         Err(_) => Err((StatusCode::BAD_REQUEST, code::PARSE, "This is no JSON.")),

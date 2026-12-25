@@ -189,7 +189,9 @@ async fn an_answer_goes_on_after_what_came_between() {
     let mut core = Core::start(&folder).await;
     let one = core.thread(&folder).await.id;
     let other = core.thread(&folder).await.id;
-    let turn = core.prompt(one, &format!("Before it.\n/run boite send {other} Hello\n/tool look\nAfter it.")).await;
+    // What it says is taken in once a frame, and a letter as it comes: one that follows at once would be the first.
+    let asked = format!("Before it.\n/pause 100\n/run boite send {other} Hello\n/tool look\nAfter it.");
+    let turn = core.prompt(one, &asked).await;
     core.done(turn.id).await;
     let messages = core.messages(one).await;
     let letter = &core.ask::<talk::Get>(json!({ "threadId": one })).await.messages[0];

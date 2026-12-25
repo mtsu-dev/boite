@@ -70,7 +70,7 @@ use std::{
     time::Duration,
 };
 use strangers::Strangers;
-use tokio::{net::TcpStream, sync::watch, time::timeout};
+use tokio::{net::TcpStream, sync::watch, task::spawn_blocking, time::timeout};
 
 pub use about::{hostname, machine_name};
 pub use answers::{Body, reply, text, whole};
@@ -249,8 +249,10 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     app.hub.lock().close();
     app.secrets.wipe();
     turns::leave(app, ending).await;
+    let mut marks = vec![];
     if ending.is_whole() {
         incognito::forget_all(app);
+        marks = desktop::marks(app);
         // Before anything ends: whoever waits for an agent or a command takes its end for a failure of that one.
         app.store.close();
     }
@@ -263,6 +265,7 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
         if timeout(HOST_ENDS_WITHIN, app.host.stop()).await.is_err() {
             log!(Warn, "the host did not end in time");
         }
+        let _ = spawn_blocking(move || marks.iter().for_each(|mark| host::desktop::clear(mark))).await;
         let _ = incognito::erase_all(app).await;
     }
     // The agents that had it are gone by now.

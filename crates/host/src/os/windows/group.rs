@@ -4,7 +4,7 @@ use super::{
     super::{Moved, Usage},
     checked,
     keeper::Keeper,
-    processes::{self, Port, Told},
+    processes::{self, Port, Told, end_process},
 };
 use crate::frame::{Bounds, Process};
 use std::{
@@ -28,13 +28,17 @@ use windows_sys::Win32::System::{
     ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX},
     SystemServices::JOB_OBJECT_MSG_JOB_MEMORY_LIMIT,
     Threading::{
-        BELOW_NORMAL_PRIORITY_CLASS, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess,
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION,
     },
 };
 
 /// The processes one group is measured by, at most.
 const MOST: usize = 1024;
+
+/// How Hermes starts the one program that runs the turns of all its conversations. Whichever of them started it, it
+/// belongs to none, and it ends by itself once nobody asks it.
+const SHARED: &str = " gateway run --quiet --idle-exit";
 
 /// Held while there is a handle that one child is to inherit: any other that starts then has it too, for as long as it
 /// runs.
@@ -58,7 +62,7 @@ impl Group {
         let group = Self::new()?;
         // It runs nothing before it is in its job, or what it starts first would be out of it. A core that ends in
         // between leaves it so for good.
-        let child = command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED).spawn()?;
+        let child = command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED).spawn()?;
         let process = child.raw_handle().ok_or(io::ErrorKind::NotFound)?;
         if let Some((keeper, whose)) = agent {
             // A job goes into another by its first process, which has to be in that one before.
@@ -102,18 +106,32 @@ impl Group {
         self.told.tidy();
     }
 
-    /// Windows has no polite way to end a process without a window, so `grace` is only for its own cleaning up.
-    pub fn kill(&self, grace: Duration) {
-        let Ok(job) = self.job.try_clone() else { return self.end() };
-        tokio::spawn(async move {
-            tokio::time::sleep(grace).await;
-            end(&job);
-        });
+    /// Its job knows them all, whoever leaves first.
+    pub fn note(&self) {}
+
+    /// Nobody hears it: Windows has no polite way to end a process without a window.
+    pub fn ask(&self) -> bool {
+        false
+    }
+
+    pub fn is_there(&self) -> bool {
+        let mut times = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        ask(&self.job, JobObjectBasicAccountingInformation, &mut times).is_some() && times.ActiveProcesses > 0
+    }
+
+    pub fn is_left(&self) -> bool {
+        self.is_there()
     }
 
     /// Ends what is left of it, at once.
     pub fn end(&self) {
-        end(&self.job);
+        let running = self.told.running();
+        let is_shared = |one: &&Process| one.line.as_deref().is_some_and(|line| line.contains(SHARED));
+        let shared: Vec<_> = running.iter().filter(is_shared).map(|one| one.pid).collect();
+        if shared.is_empty() {
+            return end(&self.job);
+        }
+        running.iter().filter(|one| !self.told.is_of(one.pid, &shared)).for_each(|one| end_process(one.pid));
     }
 
     /// What it uses, or `None` where the system does not say.

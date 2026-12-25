@@ -130,8 +130,8 @@ export function createClaudeDriver(deps: ClaudeDeps): Driver {
       const turn = new ClaudeTurn(ctx);
       // A turn opened for output the CLI wrote on its own belongs to that CLI.
       // With the CLI gone there is nothing to adopt and no prompt to send.
-      if (ctx.turn.execution?.operation === 'background' && sessions.current.get(ctx.thread.id)?.adoptable() !== true) {
-        turn.settle();
+      if (ctx.adoptsOutput && sessions.current.get(ctx.thread.id)?.adoptable() !== true) {
+        turn.outputGone();
         return { done: turn.done, stop: (): void => undefined };
       }
       attach(turn);

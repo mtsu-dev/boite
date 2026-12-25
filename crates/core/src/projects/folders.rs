@@ -4,6 +4,7 @@
 use super::edit;
 use crate::{
     App,
+    disk::key,
     error::{Error, Result, log, refuse},
     files,
 };
@@ -210,7 +211,7 @@ pub(super) fn drafts_folder() -> Option<PathBuf> {
 
 /// What the project of a folder is, when it is not like the others.
 pub fn kind(path: &str) -> Option<ProjectKind> {
-    drafts_folder().is_some_and(|folder| folder == Path::new(path)).then_some(ProjectKind::Drafts)
+    drafts_folder().is_some_and(|folder| key(&folder.to_string_lossy()) == key(path)).then_some(ProjectKind::Drafts)
 }
 
 /// The folder a new conversation works in when nobody chose one: in the drafts, one of its own, which a person knows

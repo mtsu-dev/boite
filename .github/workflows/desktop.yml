@@ -120,6 +120,15 @@ jobs:
     # Rust core for whoever runs it.
     timeout-minutes: 110
     steps:
+      # As in the Windows core shards: a program starting while this service reads C:
+      # waits for it (docs/internals/ci.md#the-storage-service-of-windows-runners).
+      - name: Stop the Windows Storage Service
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          Set-Service StorSvc -StartupType Disabled
+          Stop-Service StorSvc -Force
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.ref }}

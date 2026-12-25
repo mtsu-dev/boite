@@ -16,7 +16,7 @@ use api::{
     terminals::{Run, RunAnswer, RunParams, RunStop, RunStopParams, ShellKind},
     threads::Thread,
 };
-use host::{Child, Host, Output, Spec};
+use host::{Child, Host, Left, Output, Spec};
 use parking_lot::Mutex;
 use serde_json::json;
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -96,7 +96,9 @@ fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAn
         runs.insert(run_id.clone(), (thread_id, stop.clone()));
     }
     let id = run_id.clone();
-    let spec = Spec { cwd, env: shell::around(tx.app, Some(thread_id))?, ..spec(&command) };
+    // A server that it leaves in the background shows what it prints, until somebody stops it.
+    let left = Left::IsWaitedFor;
+    let spec = Spec { cwd, env: shell::around(tx.app, Some(thread_id))?, left, ..spec(&command) };
     tx.then(move |app| {
         tokio::spawn(async move {
             let started = Time::now();
@@ -145,6 +147,7 @@ async fn follow(app: &App, spec: Spec, stop: &Notify) -> Outcome {
                 Output::Errors(bytes) => outcome.keep(&app.secrets.known, &bytes),
                 Output::Exited(exit) => {
                     outcome.exit_code = exit.code.filter(|_| outcome.stopped.is_none());
+                    child.forget();
                     return outcome;
                 }
                 Output::Lost(why) => {

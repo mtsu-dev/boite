@@ -131,8 +131,7 @@ impl Address {
             status if !status.is_success() => return Err(failed(&format!("returned HTTP {}", status.as_u16()))),
             _ => {}
         }
-        let said: Value =
-            serde_json::from_slice(answer.body()).map_err(|_| failed("expected an OpenAI models response"))?;
+        let said: Value = api::json::read(answer.body()).map_err(|_| failed("expected an OpenAI models response"))?;
         let rows = said["data"].as_array().filter(|rows| rows.len() <= MOST);
         rows.cloned().ok_or_else(|| failed("expected a bounded data array"))
     }

@@ -111,7 +111,7 @@ fn added(mut tasks: Vec<Task>, Tool { input, output, .. }: &Tool) -> Option<Vec<
     static MADE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)Task\s+#?(\d+)\s+created").expect("a pattern that is right"));
     let said = output.as_deref()?;
-    let answer = serde_json::from_str::<Value>(said).unwrap_or_default();
+    let answer = api::json::read::<Value>(said).unwrap_or_default();
     let told = [&answer["task"]["id"], &answer["taskId"], &answer["id"]].into_iter().find_map(name_of);
     let id = told.or_else(|| Some(MADE.captures(said)?[1].to_string()))?;
     tasks.retain(|task| task.id != id);

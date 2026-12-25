@@ -63,8 +63,11 @@ pub fn settled(db: &Tx, thread: ThreadId) -> Result<()> {
         }
         let runs = "SELECT 1 FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused')";
         // What a subagent elsewhere finds comes back here.
-        let sum = team::far::summed(db, id)?.0.filter(|_| !is_mochi);
-        let is_away = sum.is_some_and(|sum| sum.count > sum.watching || sum.asking > 0);
+        let is_away = if is_mochi {
+            team::far::at_work(db, id)?.is_some()
+        } else {
+            team::far::summed(db, id)?.0.is_some_and(|sum| sum.count > sum.watching || sum.asking > 0)
+        };
         if goes_on(db, &db.get(id)?)?.is_some() || is_away || db.one::<i64>(runs, [id])?.is_some() {
             refuse!("Stop the background work, subagents or other move before moving this thread");
         }

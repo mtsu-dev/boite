@@ -1,27 +1,35 @@
 //! One child of the host: what it wrote that the core has not saved, and what it uses.
 
-use super::{Event, traffic::Watched};
+use super::{Event, GRACE, traffic::Watched};
 use crate::{
-    frame::{ChildId, Load, Status, Traffic},
+    frame::{ChildId, Exit, Left, Load, Status, Traffic},
     os::{Group, Moved, Screen, Usage},
 };
 use bytes::Bytes;
 use std::{
     collections::VecDeque,
+    pin::pin,
     sync::Arc,
     thread::available_parallelism,
     time::{Duration, Instant, SystemTime},
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
-    time::sleep,
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy, sink},
+    select,
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
+    task::{JoinHandle, spawn_blocking},
+    time::{sleep, timeout},
 };
 
 /// How long an agent that closed its output has to end.
 const ENDS: Duration = Duration::from_secs(1);
 /// Why it is ended if it does not, for whoever reads how its turn went.
 pub const MUTE: &[u8] = b"\nIt closed its output and went on without it, so Boite ended it.";
+
+/// What still comes from a child that is over comes without a pause this long.
+const PAUSE: Duration = Duration::from_millis(100);
+/// No pipe holds more of what a child wrote before it ended.
+const REST: usize = 1 << 20;
 
 /// A share of the processor over less than this says nothing: the last one stands.
 const MOMENT: Duration = Duration::from_millis(400);
@@ -39,6 +47,8 @@ pub struct Child {
     pub disk: Watched,
     pub network: Watched,
     pub input: Option<mpsc::UnboundedSender<Bytes>>,
+    /// Whether it was told to end, and all that comes from it.
+    pub ending: watch::Sender<bool>,
     /// What it wrote and the core has not acknowledged, oldest first.
     pub unread: VecDeque<Bytes>,
     pub unread_from: u64,
@@ -52,9 +62,37 @@ impl Child {
         self.status.exit.is_none()
     }
 
+    /// A program that an agent started for itself is not one.
+    fn is_talked_to(&self) -> bool {
+        self.is_agent && self.status.received > 0
+    }
+
     /// It is an agent that somebody talks to, and nobody hears it any more.
     pub fn is_mute(&self) -> bool {
-        self.is_agent && self.is_running() && self.status.received > 0 && !self.status.closed
+        self.is_talked_to() && self.is_running() && !self.status.closed
+    }
+
+    /// Nothing more comes for it. An agent leaves then, and all that it still runs ends with it.
+    pub fn close(&mut self) {
+        let input = self.input.take();
+        self.status.closed = true;
+        if self.is_talked_to() {
+            self.ending.send_replace(true);
+            let group = self.group.clone();
+            // It would be gone before it is known what it runs.
+            spawn_blocking(move || {
+                group.note();
+                drop(input);
+            });
+        }
+    }
+
+    /// Asks it to end, and ends it if it has not after `grace`. Where nothing can be asked, an agent may be leaving by
+    /// itself once its input ended, and all else ends at once: a person who closes a terminal waits for that.
+    pub fn kill(&self, grace: Duration) -> JoinHandle<()> {
+        self.ending.send_replace(true);
+        let (group, is_leaving) = (self.group.clone(), self.is_talked_to() && self.status.closed);
+        spawn_blocking(move || group.finish(grace, is_leaving))
     }
 
     pub fn load(&mut self, Usage { processes, busy, memory, resident }: Usage) -> Load {
@@ -114,34 +152,89 @@ impl Child {
     }
 }
 
-/// Passes on what a pipe says, as it comes. `room` is what may be in flight before the writer has to wait.
+/// Passes on what a pipe says, as it comes. `room` is what may be in flight before the writer has to wait. Once the
+/// child is `over`, only what it had written still counts.
 pub async fn follow(
-    mut pipe: impl AsyncRead + Unpin,
+    mut pipe: impl AsyncRead + Send + Unpin + 'static,
     events: mpsc::Sender<Event>,
     room: Arc<Semaphore>,
+    mut over: watch::Receiver<bool>,
     event: impl Fn(Bytes, OwnedSemaphorePermit) -> Event,
 ) {
-    let mut buffer = vec![0; 64 << 10];
-    while let Ok(count @ 1..) = pipe.read(&mut buffer).await {
+    let (mut buffer, mut rest) = (vec![0; 64 << 10], REST);
+    while rest > 0 {
+        let count = select! {
+            biased;
+            read = pipe.read(&mut buffer) => match read {
+                Ok(count @ 1..) => count,
+                _ => return,
+            },
+            () = async { is(&mut over).await; sleep(PAUSE).await } => break,
+        };
+        if *over.borrow() {
+            rest = rest.saturating_sub(count);
+        }
         // The semaphore closes only with the host.
         let Ok(taken) = room.clone().acquire_many_owned(count as u32).await else { return };
         if events.send(event(Bytes::copy_from_slice(&buffer[..count]), taken)).await.is_err() {
             return;
         }
     }
+    // What it left running would die of an output that nobody holds.
+    tokio::spawn(async move { copy(&mut pipe, &mut sink()).await });
+}
+
+/// Waits until it is so.
+async fn is(told: &mut watch::Receiver<bool>) {
+    drop(told.wait_for(|told| *told).await);
 }
 
 /// The same for its output, whose room [`Child::forget`] gives back.
-pub async fn hear(pipe: impl AsyncRead + Unpin, events: mpsc::Sender<Event>, room: Arc<Semaphore>, child: ChildId) {
+pub async fn hear(
+    pipe: impl AsyncRead + Send + Unpin + 'static,
+    events: mpsc::Sender<Event>,
+    room: Arc<Semaphore>,
+    over: watch::Receiver<bool>,
+    child: ChildId,
+) {
     let wrote = |bytes, room: OwnedSemaphorePermit| {
         room.forget();
         Event::Wrote(child, bytes)
     };
-    follow(pipe, events.clone(), room, wrote).await;
+    follow(pipe, events.clone(), room, over, wrote).await;
     tokio::spawn(async move {
         sleep(ENDS).await;
         let _ = events.send(Event::Hushed(child)).await;
     });
+}
+
+/// Waits for the end of a child and for the last of what it wrote. What is to end with it is gone by then.
+pub async fn ended(
+    exit: impl Future<Output = Exit>,
+    read: impl Future<Output = ()>,
+    over: watch::Sender<bool>,
+    (group, left): (Arc<Group>, Left),
+    mut ending: watch::Receiver<bool>,
+) -> Exit {
+    let exit = exit.await;
+    let mut read = pin!(read);
+    let mut is_read = false;
+    if left == Left::IsWaitedFor {
+        select! {
+            () = &mut read => is_read = true,
+            () = is(&mut ending) => {}
+        }
+    }
+    let is_told = *ending.borrow();
+    if is_told || left == Left::Ends {
+        let ends = move || if is_told { group.finish(GRACE, false) } else { group.end() };
+        let _ = spawn_blocking(ends).await;
+    }
+    over.send_replace(true);
+    if !is_read {
+        let _ = timeout(Duration::from_secs(2), read).await;
+    }
+    exit
 }
 
 pub async fn feed(mut pipe: impl AsyncWrite + Unpin, mut pending: mpsc::UnboundedReceiver<Bytes>) {
@@ -161,7 +254,8 @@ mod tests {
     async fn errors_that_nobody_takes_stay_with_the_child() {
         let (events, mut inbox) = mpsc::channel(1000);
         let room = Arc::new(Semaphore::new(1 << 20));
-        tokio::spawn(follow(tokio::io::repeat(b'x'), events, room.clone(), |bytes, room| {
+        let (_goes_on, over) = watch::channel(false);
+        tokio::spawn(follow(tokio::io::repeat(b'x'), events, room.clone(), over, |bytes, room| {
             Event::Errors(1, bytes, room)
         }));
         let mut held = vec![];

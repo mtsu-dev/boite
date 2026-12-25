@@ -172,7 +172,7 @@ impl Work {
 
     fn hear(&mut self, line: &str) {
         // Many a program greets a person first.
-        let Ok(mut message @ Value::Object(_)) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(mut message @ Value::Object(_)) = api::json::read::<Value>(line) else { return };
         self.cover.message(&mut message);
         if message["method"].is_string() {
             if let Some(reply) = (self.ear)(message) {

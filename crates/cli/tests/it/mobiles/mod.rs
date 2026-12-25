@@ -47,13 +47,14 @@ case "$*" in
     exit 1 ;;
 esac"#;
 
-/// It runs until `adb emu kill` takes it off the list, as the window of a real one.
+/// It runs until `adb emu kill` takes it off the list, as the window of a real one, and saves itself then.
 const EMULATORS: &str = r#"
 echo "emulator $*" >> "$sdk/calls"
 if [ "$1" = -list-avds ]; then echo 'INFO    | Storing crashdata in: /tmp/emu-crash.db'; cat "$sdk/emulators"; exit; fi
 if [ -e "$sdk/broken" ]; then cat "$sdk/broken" >&2; exit 1; fi
 echo "$2" > "$sdk/starts" && mv "$sdk/starts" "$sdk/on/emulator-5554"
-while [ -e "$sdk/on/emulator-5554" ]; do sleep 0.1; done"#;
+while [ -e "$sdk/on/emulator-5554" ]; do sleep 0.1; done
+sleep 0.5; echo 'emulator saved' >> "$sdk/calls""#;
 
 /// The tools of Android, as Android Studio lays them out.
 struct Sdk(PathBuf);
@@ -228,6 +229,7 @@ async fn an_agent_starts_an_emulator_and_a_person_watches_it() {
     holds(&ran(&mut core, thread, "close --shutdown").await, &["closed: Pixel_8 (powered off)"]);
     assert!(sdk.was_called("adb -s emulator-5554 emu kill"));
     holds(&ran(&mut core, thread, "list").await, &["Pixel_8 android emulator stopped", "open here: none"]);
+    soon("it has the time to save itself", async || sdk.was_called("emulator saved")).await;
     core.stop().await;
 }
 

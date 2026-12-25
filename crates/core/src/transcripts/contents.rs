@@ -94,7 +94,7 @@ pub fn failures(folder: &Path) -> Vec<Failure> {
 pub fn records(pack: &Path) -> Result<impl Iterator<Item = (u64, Option<Value>)> + use<>> {
     let lines = BufReader::new(zstd::Decoder::new(File::open(pack)?)?).lines();
     let written = lines.map_while(Result::ok).filter(|line| !line.is_empty());
-    Ok((1..).zip(written.map(|line| serde_json::from_str(&line).ok())))
+    Ok((1..).zip(written.map(|line| api::json::read(&line).ok())))
 }
 
 /// When a record was written.

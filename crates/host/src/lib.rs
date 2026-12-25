@@ -32,20 +32,20 @@ pub mod speech;
 pub mod windows;
 
 pub use client::{Child, Host, Output};
-pub use command::{Captured, Finished, capture, command, locate, locate_on, locate_program, places, run};
+pub use command::{Captured, Finished, capture, command, locate, locate_on, locate_program, places, run, settle};
 pub use frame::{
-    Bounds, ChildId, Ended, Exit, Load, Measure, News, Process, Size, Spec, Status, Traffic, VERSION as PROTOCOL,
+    Bounds, ChildId, Ended, Exit, Left, Load, Measure, News, Process, Size, Spec, Status, Traffic, VERSION as PROTOCOL,
 };
 pub use hand::{Handed, Recipient, hand};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
     Awake, Changes, Driven, FOLLOWS, Fence, Fenced, Firewall, Kind, Look, METERS, SIMULATORS, Tree, Wish, android_sdk,
-    browsers, can_write, certificates, chat_apps, compared, conpty, dial, documents, drive, fence, git, graphics, hold,
-    hostname, identity, identity_of, is_at, is_only_name, is_private_file, is_script, is_worked_in, keepers, launcher,
-    link_file, link_folder, look, look_at, make_file, make_program, name_locale, new_file, open_file, open_itself,
-    own_output, path_of, place, private_file, private_folder, read_once, real, room, sandbox_path, share_memory, shell,
-    stamp, start_key, told_to_end, trade, turn_into,
+    begin, browsers, can_write, certificates, chat_apps, compared, conpty, dial, documents, drive, fence, git,
+    graphics, hold, hostname, identity, identity_of, is_at, is_only_name, is_private_file, is_script, is_worked_in,
+    keepers, launcher, link_file, link_folder, look, look_at, make_file, make_program, name_locale, new_file,
+    open_file, open_itself, path_of, place, private_file, private_folder, read_once, real, room, sandbox_path,
+    share_memory, shell, stamp, start_key, told_to_end, trade, turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

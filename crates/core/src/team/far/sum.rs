@@ -29,6 +29,17 @@ pub fn summed(db: &Db, root: ThreadId) -> Result<(Option<Working>, Vec<Asking>)>
     Ok(((sum.count + sum.asking > 0).then_some(sum), asking))
 }
 
+/// The first child elsewhere that works for it. One that is to stop counts no more: its machine may be off for days.
+pub fn at_work(db: &Db, root: ThreadId) -> Result<Option<Thread>> {
+    for away in db.rows::<Away>("WHERE parent = ?1 AND child IS NOT NULL ORDER BY rowid", [root])? {
+        let thread = away.thread().transpose()?.filter(|thread| !thread.archived && is_at_work(thread));
+        if thread.is_some() && away.stop.is_none() {
+            return Ok(thread);
+        }
+    }
+    Ok(None)
+}
+
 /// A child whose turn is over is still at work while it waits for the checks of a pull request.
 fn add(sum: &mut Working, child: &Thread) {
     let is_idle = child.status == ThreadStatus::Idle;

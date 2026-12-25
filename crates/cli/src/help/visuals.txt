@@ -1,0 +1,16 @@
+Visuals that the chat draws from your answer, with no command. Use them when asked
+for a visual or when a picture explains better than text.
+
+```mermaid             flowchart, sequenceDiagram, xychart-beta with "quoted" labels, pie,
+                       gantt, timeline, quadrantChart, sankey-beta, mindmap
+TeX                    `$$` or backslash-parens, never single `$`
+```view                an interactive or animated page of HTML, SVG, CSS and script
+                       (offline, app theme, no fixed color)
+
+Lists, one item per line (prefer them to a view):
+```steps, ```options   `title | detail`
+```bars, ```stats      `label | value | note`
+A leading `* ` highlights one. Bars need numbers in units that compare (`800 ms`
+and `4.2 s`). A block that does not fit stays code.
+
+A larger page, or one kept as a file: boite view help.

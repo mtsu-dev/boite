@@ -152,6 +152,16 @@ jobs:
     env:
       PART: 1/3
     steps: &tests
+      # A program starting while this service reads C: waits for it
+      # (docs/internals/ci.md#the-storage-service-of-windows-runners).
+      - name: Stop the Windows Storage Service
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          Set-Service StorSvc -StartupType Disabled
+          Stop-Service StorSvc -Force
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.ref }}

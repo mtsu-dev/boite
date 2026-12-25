@@ -55,15 +55,21 @@ pub fn told(app: &App, db: &Db, words: &Words, reader: Reader) -> Result<String>
         _ => true,
     };
     let own = if reader == Reader::Mochi { &OF_MOCHI[..] } else { &[] };
-    let (mut lines, mut report) = (vec![Some(words.get("agent.skills").to_string())], String::new());
+    // They are side by side: one line says where all are.
+    let files = app.dir.join("skills").join("<name>").join("SKILL.md");
+    let (mut lines, mut report) = (vec![], String::new());
     for (name, text) in own.iter().chain(ALL.iter().filter(|(name, _)| is_for(name))) {
         let Some(path) = kept(&app.dir, name, text) else { continue };
         if *name == REPORT {
             report = format!("; skill {name}: {path}");
         } else {
             let said = text.lines().find_map(|line| line.strip_prefix("description: ")).unwrap_or_default();
-            lines.push(Some(format!("{name}: {}\nFile: {path}", serde_json::from_str::<String>(said)?)));
+            lines.push(Some(format!("{name}: {}", serde_json::from_str::<String>(said)?)));
         }
+    }
+    if !lines.is_empty() {
+        let head = [words.get("agent.skills").to_string(), format!("Files: {}", files.display())];
+        lines.splice(0..0, head.map(Some));
     }
     lines.push(settings(db)?.agent_log_access.then(|| LOGS.to_string() + &report));
     Ok(joined(lines, "\n"))

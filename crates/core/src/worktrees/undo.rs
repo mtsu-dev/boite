@@ -1,7 +1,7 @@
 //! Worktrees that go again, for nobody ever got them.
 
 use super::{CHECKOUT, gate, listed, make::Made};
-use crate::{App, error::Result, git::Git};
+use crate::{App, error::Result, files, git::Git, logs};
 use std::{fs, path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
 
@@ -34,6 +34,24 @@ pub(super) async fn clear(git: &Git, path: &str) -> Result<()> {
         git.run(["worktree", "prune"]).await?;
     }
     Ok(())
+}
+
+/// Takes away the locks that a git of an earlier core left on a branch when it was killed in the middle of a change: no
+/// other gets past them. Says whether there were any.
+pub(super) async fn unlock(git: &Git, branch: &str) -> bool {
+    let own = format!("refs/heads/{branch}.lock");
+    let places = ["rev-parse", "--path-format=absolute", "--git-path", &own, "--git-path", "packed-refs.lock"];
+    let said = git.ask(places).await.ok().flatten().unwrap_or_default();
+    let goes = |lock: &str| {
+        // One of now is that of a git at work.
+        let is_left = fs::metadata(lock).is_ok_and(|lock| files::modified(&lock) < logs::started());
+        is_left && fs::remove_file(lock).is_ok()
+    };
+    let Some((own, all)) = said.split_once('\n') else { return false };
+    let was_locked = goes(own);
+    // Whoever deletes a branch holds back all others that do.
+    let _ = was_locked && goes(all);
+    was_locked
 }
 
 /// Whether git has yet to put files there: it locks a worktree until it has them all.

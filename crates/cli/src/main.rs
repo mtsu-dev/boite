@@ -124,7 +124,7 @@ fn main() -> ExitCode {
 }
 
 fn host(folder: &Path) -> Result<()> {
-    host::own_output();
+    host::begin();
     until_done(&mut Builder::new_current_thread(), host::server::run(folder))?
 }
 
@@ -133,6 +133,8 @@ fn until_done<T>(threads: &mut Builder, work: impl Future<Output = T>) -> io::Re
     let runtime = threads.enable_all().build()?;
     let done = runtime.block_on(work);
     runtime.shutdown_timeout(LEAVES);
+    // Those it cut then.
+    host::settle();
     Ok(done)
 }
 

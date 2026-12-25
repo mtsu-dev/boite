@@ -1,11 +1,14 @@
 //! The processes of a Mac, as its library `libproc` shows them.
 
 use crate::{
-    os::{Moved, Process as Shown, unix::family::Process},
+    os::{
+        Moved, Process as Shown,
+        unix::family::{Process, SHARED},
+    },
     server::Counts,
 };
 use libc::{CTL_KERN, KERN_PROCARGS2, PROC_PIDTBSDINFO, RUSAGE_INFO_V4, SZOMB, proc_bsdinfo, rusage_info_v4};
-use rustix::process::{Pid, getpid, getsid};
+use rustix::process::{Pid, getpid};
 use std::{
     ffi::OsString,
     mem::zeroed,
@@ -57,16 +60,22 @@ pub fn start_key() -> Option<String> {
     Some(of(getpid())?.born.to_string())
 }
 
-/// Whose child a process becomes once its parent ended: the first process of the system takes it.
-pub fn heir() -> i32 {
-    1
+/// Whether it was started with this variable. The system tells nobody those of its own programs.
+fn has(pid: Pid, wanted: &str) -> bool {
+    started_with(pid).is_some_and(|(_, variables)| variables.iter().any(|variable| variable == wanted))
 }
 
-/// Whether it comes from this leader. The system tells nobody the variables of its own programs, and those are known
-/// by the session they were started in.
-pub fn carries(pid: Pid, leader: i32, mark: &str) -> bool {
-    getsid(Some(pid)).is_ok_and(|session| session.as_raw_pid() == leader)
-        || started_with(pid).is_some_and(|(_, variables)| variables.iter().any(|variable| variable == mark))
+/// Whether it works for every conversation of its agent.
+pub fn is_shared(pid: Pid) -> bool {
+    has(pid, SHARED)
+}
+
+/// What an app has that the system opened for a program of ours, with the number of that one.
+pub const APP: &str = "BOITE_APP";
+
+/// Whether it is such an app of this one.
+pub fn is_app_of(pid: Pid, leader: Pid) -> bool {
+    has(pid, &format!("{APP}={}", leader.as_raw_pid()))
 }
 
 /// The system lets nobody say which program it should end first.
@@ -171,7 +180,11 @@ fn parse(text: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::{
+        env::current_exe,
+        io::{Write, stdin},
+        process::{Command, Stdio},
+    };
 
     #[test]
     fn words_come_before_variables() {
@@ -183,18 +196,37 @@ mod tests {
     }
 
     #[test]
+    fn what_hermes_shares_comes_from_nobody() {
+        for (name, is_so) in [("HERMES_HOME", false), ("HERMES_GATEWAY_DETACHED", true)] {
+            let mut command = Command::new(current_exe().unwrap());
+            command.args(["--ignored", "waits_for_its_end"]).env(name, "1");
+            let mut child = command.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            let pid = Pid::from_child(&child);
+            assert_eq!(is_shared(pid), is_so, "{name}");
+            drop(child.stdin.take());
+            assert!(child.wait().unwrap().success());
+        }
+    }
+
+    #[test]
+    #[ignore = "it is what the test above starts"]
+    fn waits_for_its_end() {
+        stdin().read_line(&mut String::new()).unwrap();
+    }
+
+    #[test]
     fn this_one_is_among_all() {
         let own = processes().into_iter().find(|process| process.pid == getpid()).expect("itself");
         let seen = shown(own).expect("it runs");
         assert!(!own.dead && own.busy > Duration::ZERO && seen.memory > 1 << 20, "{own:?} {seen:?}");
-        assert_eq!(PathBuf::from(&seen.program), crate::real(std::env::current_exe().unwrap()).unwrap());
+        assert_eq!(PathBuf::from(&seen.program), crate::real(current_exe().unwrap()).unwrap());
         assert!(seen.line.is_some_and(|line| line.starts_with(&std::env::args().next().unwrap())));
     }
 
     #[test]
     fn what_is_written_to_a_disk_counts() {
         let wrote = || traffic(&[vec![getpid()]]).remove(0).disk.unwrap().values().map(|[_, wrote]| wrote).sum::<u64>();
-        let (before, path) = (wrote(), std::env::current_exe().unwrap().with_extension("written"));
+        let (before, path) = (wrote(), current_exe().unwrap().with_extension("written"));
         let mut file = std::fs::File::create(&path).unwrap();
         file.write_all(&vec![7; 1 << 20]).unwrap();
         file.sync_all().unwrap();

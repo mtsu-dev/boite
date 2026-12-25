@@ -98,6 +98,24 @@ async fn an_overloaded_agent_is_asked_again() {
 }
 
 #[tokio::test]
+async fn an_agent_refused_in_a_turn_of_its_own_goes_on_with_it() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    core.keep_agents().await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/leave 100 /busy No room.\nstarted").await;
+    let own = planned(&mut core).await.retry.unwrap().turn_id;
+    core.crash().await;
+    wind(&folder);
+    let mut core = Core::reopen(&folder, thread).await;
+    assert_eq!(over(&mut core, thread, own).await.status, TurnStatus::Done);
+    // Its session holds what it was answering, and the title of its turn asks for nothing.
+    let said = said(&core, thread).await;
+    assert!(said.last().unwrap().1.starts_with("Model capacity interrupted"), "{said:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_person_gives_up_a_wait() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
