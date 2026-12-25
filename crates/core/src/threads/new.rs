@@ -6,7 +6,7 @@ use crate::{
     drafts::ready::{self, Claim},
     error::{Error, Result},
     plugins, projects,
-    providers::Provider,
+    providers::{Provider, models},
     router::Ctx,
     store::{Db, Tx, View},
     talk,
@@ -66,7 +66,10 @@ pub async fn create(
 
 /// The project of a new conversation, once all that was chosen for it fits.
 pub async fn check(ctx: Ctx, asked: &CreateParams, like: Option<&Thread>) -> Result<Project> {
-    let own = || ctx.app.providers.get(&asked.provider_id).ok()?.default_model();
+    let own = || {
+        let provider = ctx.app.providers.get(&asked.provider_id).ok()?;
+        ctx.app.read(|view| models::start(view, &provider, asked.account_id)).ok()?
+    };
     let model = asked.model.clone().or_else(own);
     let pick = Pick { model, effort: asked.effort.clone(), speed: asked.speed.clone() };
     selection::learn(ctx.app, asked.account_id, &pick).await?;
@@ -101,7 +104,10 @@ fn choice(db: &Db, app: &App, asked: &CreateParams, like: Option<&Thread>) -> Re
         let message = format!("The account {} is not one of {}.", account.label, provider.name);
         return Err(Error::Because(message, json!({ "accountId": account.id, "providerId": provider.id })));
     }
-    let model = asked.model.clone().or_else(|| provider.default_model());
+    let model = match &asked.model {
+        Some(model) => Some(model.clone()),
+        None => models::start(db, &provider, account.id)?,
+    };
     let pick = Pick { model, effort: asked.effort.clone(), speed: asked.speed.clone() };
     let pick = selection::check(db, &provider, account.id, pick, like)?;
     Ok((account, provider, pick))

@@ -3,7 +3,7 @@
 use super::{Before, text};
 use crate::{
     core::soon,
-    dsh::{MISTRAL, ROUTE, Set, rows},
+    dsh::{AUTO, MISTRAL, ROUTE, Set, rows},
 };
 use api::asides::{AsideAnswered, AskAside, AskAsideParams};
 use serde_json::json;
@@ -29,7 +29,7 @@ async fn a_conversation_with_the_only_model_there_was_goes_on_with_it() {
     let mut core = set.core_as(&["--import", &before.folder.to_string_lossy()]).await;
     soon("both come in", async || core.threads().await.len() == 2).await;
     set.lead(&core, true).await;
-    set.gateway.give("/v1/models", 200, rows(&[ROUTE, MISTRAL, "opendesign/deepseek-v4.1-flash"]));
+    set.gateway.give("/v1/models", 200, rows(&[AUTO, ROUTE, MISTRAL]));
     assert_eq!(core.row(chosen).await.model.as_deref(), Some(ROUTE));
     set.gateway.calls();
     let mut asked = vec![];
@@ -42,8 +42,8 @@ async fn a_conversation_with_the_only_model_there_was_goes_on_with_it() {
         let calls = set.gateway.calls().into_iter().filter(|call| call.what == "POST /v1/chat/completions");
         asked.extend(calls.map(|call| call.body["model"].clone()));
     }
-    // Where nobody chose a model, any plan with room does.
-    assert_eq!(asked, [ROUTE, "opendesign/deepseek-v4.1-flash"]);
+    // Where nobody chose a model, the first of the list that is known does.
+    assert_eq!(asked, [ROUTE, ROUTE]);
     core.change(chosen, json!({ "effort": "low" })).await;
     let row = core.change(chosen, json!({ "model": MISTRAL })).await;
     assert_eq!(row.model.as_deref(), Some(MISTRAL));

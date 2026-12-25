@@ -1,19 +1,17 @@
-//! Who serves the models of DeepSeek through the gateway. DeepSeek Harness offers them by name, after one that stands
-//! for whichever plan still has room.
+//! Who serves the models of DeepSeek through the gateway. DeepSeek Harness offers them by name, after the Auto of Douane
+//! where it has one, which stands for whichever plan still has room.
 //!
 //! The first part of an id says whose plan or account it is, and the last one which model.
 
 use crate::gateway::offer::Offer;
-use agents::dsh::EFFORTS;
+use agents::dsh::{EFFORTS, ROUTE};
 use api::providers::{Choice, Efforts, Model};
 
-/// It is no route of the gateway: each request goes to a plan that still has room.
+/// A model of Douane itself, which gives each request to a plan that still has room.
 pub const AUTO: &str = "auto/deepseek-flash";
-/// Whose plans that goes to, in this order. None is paid by the token, which only the person decides to spend. Mistral
-/// comes last, as it serves an older model.
+/// Whose plans that goes to, for what is left of them and for the order of the list. None is paid by the token, which
+/// only the person decides to spend.
 const PLANS: [&str; 4] = ["opendesign", "nexus", "opencode_go", "mistral"];
-/// What it takes from each of them, the first that it has.
-const LINES: [&str; 2] = ["flash-ultrafast", "flash"];
 /// The oldest version that the agent works with.
 const OLDEST: u32 = 4;
 
@@ -25,8 +23,7 @@ pub fn plan(route: &str) -> String {
 /// The plans that a conversation on a model can use.
 pub fn plans(model: &str) -> Vec<String> {
     match model {
-        // Nobody chose one.
-        "" | "default" | AUTO => PLANS.map(String::from).into(),
+        AUTO => PLANS.map(String::from).into(),
         model => vec![plan(model)],
     }
 }
@@ -58,29 +55,40 @@ pub fn is_deepseek(model: &str) -> bool {
 
 /// Whether a gateway offers it to the agent.
 pub fn is_one(offer: &Offer) -> bool {
-    Served::of(offer).is_some()
+    offer.model.id == AUTO || Served::of(offer).is_some()
 }
 
-/// The list of the agent. The first of it is the one to start with, even where no plan can serve it and it only says
-/// so: what is paid by the token is never chosen for the person.
+/// The list of the agent. It starts with Auto where the gateway has it, and else with a Flash of the first source that
+/// serves one.
 pub fn catalog(offers: &[Offer]) -> Vec<Model> {
     let served = newest(offers);
-    if served.is_empty() {
-        return vec![];
-    }
-    let auto = shown(AUTO, "DeepSeek Flash", None);
-    let served = served.iter().map(|one| shown(&one.offer.model.id, &one.label(), one.offer.model.effort.as_ref()));
-    [Model { default: true, ..auto }].into_iter().chain(served).collect()
+    let has_auto = offers.iter().any(|offer| offer.model.id == AUTO);
+    let auto = has_auto.then(|| Model { default: true, ..shown(AUTO, "DeepSeek Flash", None) });
+    let first = flash(&served).filter(|_| !has_auto);
+    let served = served.iter().map(|one| {
+        let Model { id, effort, .. } = &one.offer.model;
+        Model { default: first == Some(&**id), ..shown(id, &one.label(), effort.as_ref()) }
+    });
+    auto.into_iter().chain(served).collect()
 }
 
-/// The routes that the first of the list can take, in the order it tries them: one for each plan.
-pub fn routes(offers: &[Offer]) -> Vec<String> {
-    let served = newest(offers);
-    let of = |plan: &str| {
-        let has = |line: &str| served.iter().find(|one| one.plan == plan && one.line == line);
-        LINES.into_iter().find_map(has).map(|one| one.offer.model.id.clone())
+/// The plain Flash of the first source that has any, or what it has of it.
+fn flash<'a>(served: &[Served<'a>]) -> Option<&'a str> {
+    let mut all = served.iter().filter(|one| one.line.starts_with("flash"));
+    let first = all.clone().next()?;
+    let plain = all.find(|one| one.plan == first.plan && one.line == "flash");
+    Some(&plain.unwrap_or(first).offer.model.id)
+}
+
+/// The one that does small things for the core: Auto, or else a Flash that a plan pays for.
+pub fn small(listed: &[Model]) -> String {
+    let is_flash = |id: &str| {
+        let words = id.rsplit('/').next().and_then(parts).map(|(_, _, words)| words.to_lowercase());
+        PLANS.contains(&&*plan(id)) && words.is_some_and(|words| words.contains("-flash"))
     };
-    PLANS.into_iter().filter_map(of).collect()
+    let first = listed.iter().filter(|model| model.default);
+    let mut ids = first.chain(listed).map(|model| &*model.id);
+    ids.find(|id| *id == AUTO || is_flash(id)).unwrap_or(ROUTE).into()
 }
 
 fn shown(id: &str, label: &str, told: Option<&Efforts>) -> Model {
@@ -210,6 +218,7 @@ mod tests {
                 json!({ "id": "opendesign/deepseek-v4.1-flash-eco" }),
                 json!({ "id": "opendesign/kimi-k3" }),
                 json!({ "id": "deepseek-v4.1-flash" }),
+                row(AUTO, "DeepSeek Flash"),
             ],
         ];
         let offers = offers(&rows.concat());
@@ -235,34 +244,32 @@ mod tests {
             (levels.join(" "), effort.default.clone().unwrap())
         };
         assert_eq!([levels(4), levels(1)], ["off high max", "off low high max"].map(|all| (all.into(), "max".into())));
-        // Nothing paid by the token, and no model that is not the one it stands for.
-        assert_eq!(
-            routes(&offers),
-            [
-                "nexus/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
-                "opencode_go/deepseek-v4.1-flash",
-                "mistral/deepseek-v4-1-flash-1017",
-            ]
-        );
+        assert_eq!(models.iter().map(|model| model.default).collect::<Vec<_>>()[..2], [true, false]);
+        assert_eq!(small(&models), AUTO);
     }
 
     #[test]
-    fn the_list_starts_with_the_plans_even_where_there_is_none() {
-        let offers_of_router = offers(&router());
-        let listed: Vec<_> = catalog(&offers_of_router).into_iter().map(|model| (model.id, model.default)).collect();
-        let expected = [
-            (AUTO, true),
-            ("openrouter/deepseek/deepseek-v4-pro-0813", false),
-            ("openrouter/deepseek/deepseek-v4.1-flash-1214", false),
-        ];
-        assert_eq!(listed, expected.map(|(id, default)| (id.to_string(), default)));
-        assert!(routes(&offers_of_router).is_empty());
+    fn without_auto_the_list_starts_on_a_flash_and_small_things_never_cost_by_the_token() {
+        let start = |rows: &[Value]| {
+            let models = catalog(&offers(rows));
+            let first: Vec<_> = models.iter().filter(|model| model.default).map(|model| model.id.clone()).collect();
+            (first.join(" "), small(&models))
+        };
+        let ids = |ids: &[&str]| ids.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>();
+        let is = |first: &str, small: &str| (first.to_string(), small.to_string());
+        let (fast, plain) = ("nexus/x/deepseek-v4p1-flash-1214-ultrafast", "nexus/x/deepseek-v4p1-flash-1214");
+        let pro = "opendesign/deepseek-v4.1-pro";
+        assert_eq!(start(&ids(&[ROUTE, pro, fast, plain])), is(plain, plain));
+        assert_eq!(start(&ids(&[ROUTE, pro, fast])), is(fast, fast));
+        assert_eq!(start(&ids(&[pro])), is("", ROUTE));
+        assert_eq!(start(&ids(&[AUTO])), is(AUTO, AUTO));
+        assert_eq!(start(&router()), is("openrouter/deepseek/deepseek-v4.1-flash-1214", ROUTE));
         assert!(catalog(&offers(&router()[..1])).is_empty(), "nothing of the version it needs");
     }
 
     #[test]
     fn a_model_is_named_after_its_id_and_its_source() {
-        let named = |id: &str| catalog(&offers(&[json!({ "id": id })]))[1].name.clone();
+        let named = |id: &str| catalog(&offers(&[json!({ "id": id })]))[0].name.clone();
         for (id, name) in [
             ("constructor/deepseek-v4.1-flash", "DeepSeek V4.1 Flash · Constructor"),
             ("my-own_source/x/DeepSeek-V4p1-Flash", "DeepSeek V4.1 Flash · My Own Source"),

@@ -1,7 +1,10 @@
 //! The model that does small things for the core, and the newest of a family.
 
-use super::{Provider, models::kept};
-use crate::{error::Result, gateway::dsh::sources::AUTO, store::Db};
+use super::{
+    Provider,
+    models::{kept, known},
+};
+use crate::{error::Result, gateway::dsh::sources, store::Db};
 use agents::Protocol;
 use api::{AccountId, providers::Model};
 
@@ -11,7 +14,7 @@ pub fn model(db: &Db, provider: &Provider, protocol: Protocol, account: AccountI
     let (families, otherwise): (&[&str], _) = match protocol {
         Protocol::Claude => (&["haiku"], "haiku"),
         Protocol::Codex => (&["luna", "mini"], "gpt-6-luna"),
-        Protocol::Dsh => return Ok(Some(AUTO.into())),
+        Protocol::Dsh => return Ok(Some(sources::small(&known(db, provider, account)?))),
         Protocol::Acp if provider.id == "opencode" => (&[], "openai/gpt-6-luna"),
         Protocol::Acp | Protocol::Echo | Protocol::Muse | Protocol::Pi => return Ok(None),
     };

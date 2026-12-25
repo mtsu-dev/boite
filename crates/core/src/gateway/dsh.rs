@@ -1,28 +1,27 @@
 //! The model of DeepSeek Harness, which the core asks in its place: no key ever reaches that agent.
 //!
-//! Its process sends its requests to an address of this core that holds its own token. They go on to a [source](sources)
-//! of Douane, the one that the conversation is on, with nothing in them but what a model reads. An answer of OpenCode Go
-//! has to say that the plan of the owner paid for it. After one that does not, the agent is gone.
+//! Its process sends its requests to an address of this core that holds its own token. They go on to Douane, for the
+//! [model](sources) that the conversation is on, with nothing in them but what a model reads. Which plan takes a request
+//! for Auto is up to Douane, which says so in its answer. One of OpenCode Go has to say that the plan of the owner paid
+//! for it. After one that does not, the agent is gone.
 
 mod asked;
 mod bill;
-mod known;
 pub mod sources;
-
-pub use known::{Known, forget};
 
 use super::{Address, Way};
 use crate::{
     App, attachments,
     error::{Result, log, refuse},
-    providers::Provider,
+    providers::{Provider, models::known},
     server::{Body, whole},
     store::{Db, View},
     token,
     turns::{self, Run},
+    web,
 };
-use agents::{Protocol, TOKEN};
-use api::{ThreadId, threads::Thread};
+use agents::{Protocol, TOKEN, dsh::ROUTE};
+use api::{AccountId, ThreadId, threads::Thread};
 use asked::Asked;
 use bill::{Bill, is_paid};
 use bytes::Bytes;
@@ -33,9 +32,8 @@ use hyper::{
     body::{Frame, Incoming},
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
-use known::FAILED;
 use serde_json::{Value, json};
-use sources::AUTO;
+use sources::{AUTO, name};
 use std::{io, time::Duration};
 use tokio::time::timeout;
 
@@ -46,6 +44,12 @@ const PAGE: &str = "/v1/chat/completions";
 const LARGEST: usize = 128 << 20;
 /// How long the answer to one question may take. Whoever asks has less patience than that.
 const LIMIT: Duration = Duration::from_secs(600);
+/// Where Douane says which model answered a request for Auto.
+const SOURCE: &str = "x-douane-source";
+const FAILED: &str = "The Douane request failed";
+/// Douane answers the same without an Auto as when no source of it can answer.
+const NOT_READY: &str = "Douane has no DeepSeek source ready for Auto: check [auto_models.deepseek-flash] in its \
+    configuration, or pick a source by name";
 const UNPAID: &str = "Douane did not confirm OpenCode Go billing";
 const OFF: &str = "dsh requires an enabled Douane subscription proxy with a DeepSeek model";
 
@@ -62,6 +66,12 @@ pub fn gateway(db: &Db, provider: &Provider) -> Result<Address> {
     }
 }
 
+/// The model of whoever chose none: the one that the list of an account starts with.
+pub fn first(db: &Db, provider: &Provider, account: AccountId) -> Result<String> {
+    let listed = known(db, provider, account)?;
+    Ok(listed.into_iter().find(|model| model.default).map_or_else(|| ROUTE.into(), |model| model.id))
+}
+
 /// Where the requests of a conversation go, and for which model. What a process was started with counts: the person may
 /// have chosen another one for the next turn already.
 fn serving(app: &App, db: &View, thread: ThreadId) -> Result<Option<(Address, String)>> {
@@ -71,8 +81,11 @@ fn serving(app: &App, db: &View, thread: ThreadId) -> Result<Option<(Address, St
         return Ok(None);
     }
     let run = db.find::<Run>(thread)?;
-    let model = run.and_then(|run| run.session.asked_model().map(String::from));
-    Ok(Some((gateway(db, &provider)?, model.unwrap_or_else(|| AUTO.into()))))
+    let model = match run.as_ref().and_then(|run| run.session.asked_model()) {
+        Some(model) => model.into(),
+        None => first(db, &provider, about.account_id)?,
+    };
+    Ok(Some((gateway(db, &provider)?, model)))
 }
 
 /// Answers a process of dsh, if its token is that of one.
@@ -90,16 +103,13 @@ pub async fn answer(
     let Some(asked) = body.ok().and_then(|body| Asked::read(&body)) else {
         return says(StatusCode::BAD_REQUEST, "Expected the DeepSeek model of this relay");
     };
-    let (route, answer) = match app.sources.send(&gateway, Some(thread), &model, &asked).await {
+    let (route, answer) = match send(&gateway, &format!("dsh-{thread}"), &model, &asked).await {
         Ok(answer) => answer,
         Err((status, words)) => return says(status, &words),
     };
     // The others have one way to pay alone, and say nothing of it.
     let is_go = is_go(&route);
-    let unpaid = move || {
-        app.sources.unpaid(&gateway, &route);
-        expel(app, thread);
-    };
+    let unpaid = move || expel(app, thread);
     if asked.streams() || !is_go {
         return passed(answer, is_go.then_some(unpaid));
     }
@@ -112,6 +122,35 @@ pub async fn answer(
     typed(StatusCode::OK, whole(answer), HeaderValue::from_static("application/json"))
 }
 
+/// Why nobody answered, as the agent hears it.
+type Refused = (StatusCode, String);
+
+/// Has a model take what is asked, and says whose answer it is.
+async fn send(
+    gateway: &Address,
+    session: &str,
+    model: &str,
+    asked: &Asked,
+) -> Result<(String, Response<Incoming>), Refused> {
+    let failed = || (StatusCode::BAD_GATEWAY, FAILED.to_string());
+    let request = asked.to(model).and_then(|body| gateway.request(session, body)).map_err(|_| failed())?;
+    let answer = web::open(request).await.map_err(|_| failed())?;
+    let status = answer.status();
+    if status.is_success() {
+        let told = answer.headers().get(SOURCE).and_then(|told| told.to_str().ok());
+        let route = told.unwrap_or(model).to_string();
+        if model == AUTO {
+            log!(Info, "dsh: source={route}");
+        }
+        return Ok((route, answer));
+    }
+    Err(match status {
+        _ if status.is_redirection() => failed(),
+        StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE if model == AUTO => (status, NOT_READY.into()),
+        _ => (status, format!("Douane refused the DeepSeek request ({} {})", name(model), status.as_u16())),
+    })
+}
+
 fn is_go(route: &str) -> bool {
     sources::plan(route) == "opencode_go"
 }
@@ -122,7 +161,10 @@ async fn read(answer: Response<Incoming>) -> Option<Bytes> {
 
 /// One question and its answer, with no process and no conversation.
 pub async fn ask(app: &'static App, provider: &Provider, asked: crate::ask::Question) -> Result<String> {
-    let gateway = app.read(|view| gateway(view, provider))?;
+    let chosen = asked.model.filter(|model| !matches!(&**model, "" | "default"));
+    let (gateway, model) = app.read(|view| {
+        Ok((gateway(view, provider)?, chosen.map_or_else(|| first(view, provider, asked.account), Ok)?))
+    })?;
     let mut prompt = asked.prompt;
     attachments::load(&mut prompt, None)?;
     let (text, images) = prompt.split();
@@ -130,12 +172,11 @@ pub async fn ask(app: &'static App, provider: &Provider, asked: crate::ask::Ques
         |(kind, data)| json!({ "type": "image_url", "image_url": { "url": format!("data:{kind};base64,{data}") } });
     let content: Vec<Value> = images.into_iter().map(image).chain([json!({ "type": "text", "text": text })]).collect();
     let question = Asked::once(&content, asked.effort.as_deref())?;
-    let model = asked.model.filter(|model| !matches!(&**model, "" | "default")).unwrap_or_else(|| AUTO.into());
+    let session = format!("dsh-one-shot-{}", agents::uuid('4'));
     let answer = async {
-        let (route, answer) = app.sources.send(&gateway, None, &model, &question).await.map_err(|(_, words)| words)?;
+        let (route, answer) = send(&gateway, &session, &model, &question).await.map_err(|(_, words)| words)?;
         let answer: Value = serde_json::from_slice(&read(answer).await.ok_or(FAILED)?).unwrap_or_default();
         if is_go(&route) && !is_paid(&answer) {
-            app.sources.unpaid(&gateway, &route);
             return Err(UNPAID.to_string());
         }
         Ok(answer)

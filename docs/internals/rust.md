@@ -995,10 +995,9 @@ merges.
 - DeepSeek Harness always asks for one model, and the core asks it in its place
   (`gateway/dsh.rs`): the agent holds no key, and never knows who serves it, so a
   conversation goes on when that changes. The gateway's list says who can
-  (`gateway/dsh/sources.rs`). `auto/deepseek-flash` is no route: a request goes to
-  the first plan that takes it, never to a source paid by the token. Who refused is
-  asked last for a while, in every conversation, and that is lost with the core
-  (`gateway/dsh/known.rs`). An answer of OpenCode Go that its plan did not pay for
+  (`gateway/dsh/sources.rs`). `auto/deepseek-flash` is a model of Douane, and is
+  in that list only where Douane has it: Douane gives each request to a plan that
+  takes it, and says which one in `x-douane-source`. An answer of OpenCode Go that its plan did not pay for
   ends the process. It starts only behind a fence of the system
   (`core/src/providers/dsh.rs`, `host/src/os/*/fence.rs`): Landlock and a filter of
   system calls on Linux, `sandbox-exec` on macOS. Where there is none, it does not
