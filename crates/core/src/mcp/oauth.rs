@@ -228,7 +228,7 @@ impl Refusal {
 
 /// The JSON of an answer.
 fn read(answer: &Response<Bytes>) -> std::result::Result<Value, Refusal> {
-    let said = serde_json::from_slice::<Value>(answer.body()).unwrap_or_default();
+    let said = api::json::read::<Value>(answer.body()).unwrap_or_default();
     if answer.status().is_success() && said.is_object() {
         return Ok(said);
     }

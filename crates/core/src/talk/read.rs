@@ -11,6 +11,7 @@ use api::{
     letters::End,
     messages::{Head, Part, Tool},
     talk::{Contact, ENTRIES, ENTRY, ENTRY_PAGE, Entry, Page, Transcript},
+    turns::Turn,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -21,6 +22,10 @@ const MOST: usize = 100;
 const TOOLS: usize = 50;
 /// What a page may weigh, as an agent takes it in one answer of a tool.
 const PAGE: usize = 16_384;
+/// How much of the last answer is shown beside what a conversation is.
+const ANSWER: usize = 4_000;
+/// The largest place that JavaScript counts to.
+const LONGEST: u64 = 9_007_199_254_740_991;
 
 /// What one machine reads of a conversation of another.
 #[derive(Serialize, Deserialize)]
@@ -121,6 +126,23 @@ fn newest(tools: &mut Vec<String>, most: usize) {
         let all = out + before.unwrap_or(0);
         tools.splice(..out + usize::from(before.is_some()), [format!("+{all} earlier")]);
     }
+}
+
+/// What an agent answered in a turn, or why it did not: as much as fits, and how to [read on](one).
+pub fn answer(db: &Db, turn: &Turn) -> Result<Option<String>> {
+    let Some((message, id, text)) = messages::answering(db, turn.id)? else { return Ok(turn.error.clone()) };
+    if text.encode_utf16().count() <= ANSWER {
+        return Ok(Some(text));
+    }
+    let note = |at: u64| {
+        let read = format!("boite threads read {} --entry {id} --offset {at}", turn.thread_id);
+        format!("\n[Cut at character {at} of this message. The rest: {read}]")
+    };
+    // Places are counted in the message as it is read there, which shows its errors too.
+    let (whole, _) = said(db, message, |text| text)?;
+    let room = ANSWER.saturating_sub(note(LONGEST).len());
+    let (shown, at) = stretch(&whole, 0, room);
+    Ok(Some(shown + &note(at as u64)))
 }
 
 /// The last messages before a moment that say something, the oldest first, and whether there are others.

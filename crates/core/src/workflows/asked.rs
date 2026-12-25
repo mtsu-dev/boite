@@ -52,7 +52,8 @@ fn with_usage(db: &Db, mut run: Run) -> Result<Run> {
     let turns = "JOIN documents ON documents.id = 'child/' || threads.id
                  WHERE parent = ?1 AND documents.data -> 'step' ->> 'run' = ?2
                    AND turns.data ->> 'startedAt' AND turns.data ->> 'finishedAt'
-                   AND coalesce(turns.data -> 'execution' ->> 'operation', '') != 'compact'
+                   AND (turns.data ->> 'usage' IS NOT NULL
+                        OR coalesce(turns.data -> 'execution' ->> 'operation', '') != 'compact')
                  GROUP BY 1";
     let used = team::used(db, by, turns, (run.root_thread_id, run.id))?;
     let used = used.into_iter().map(|used| (used.by.clone(), used)).collect::<HashMap<_, _>>();

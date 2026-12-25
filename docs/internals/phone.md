@@ -108,20 +108,19 @@ The core binds `127.0.0.1` by default, which no other device can reach. `--lan`
 binds `0.0.0.0` instead, and `--host` takes a specific address:
 
 ```bash
-bun packages/core/src/main.ts --lan
+cargo run -p boite-cli -- core --lan
 ```
 
 Settings, System, Phone app, Reachable on the local network saves
-`listenOnLan`. The core
-reads it at startup; enabling it binds `0.0.0.0`. Explicit `--host` or `--lan`
-flags take precedence. A running core never rebinds, so changing the switch
-requires a restart. The startup log names the address and its source.
+`listenOnLan`. The core opens a listener on each address of the network, and closes
+it, as the switch says ([the door](rust.md#the-door)). Explicit `--host` or `--lan`
+flags take precedence. The TypeScript core reads the setting at startup alone and
+binds `0.0.0.0`.
 
-Closing the desktop app's window leaves its core running, so in the desktop app
-the switch restarts the core itself through `core.restart`, owner only: the
-restart an update makes, where each running turn ends its tool call and the next
-core resumes it ([restart handoff](restart-handoff.md)), and the shell starts
-that core again. A link to add a device that names a loopback address gets no QR
+So in the desktop app the switch also restarts the core through `core.restart`, owner
+only: agents go on in the host ([closing and
+restart](architecture.md#closing-and-restart)), and the shell starts that core again.
+A link to add a device that names a loopback address gets no QR
 code: on a phone it would name the phone. The Add a device panel says
 so instead and offers Make it reachable on the local network, which saves the
 setting, asks for the firewall rule on Windows, restarts and shows the new link. A core the

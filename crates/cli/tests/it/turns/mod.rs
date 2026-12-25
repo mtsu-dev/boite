@@ -19,7 +19,7 @@ use crate::{
     providers::describe,
 };
 use api::{
-    ThreadId, TurnId,
+    ThreadId, Time, TurnId,
     accounts::{self, AccountStatus},
     code,
     messages::{PartChanged, Role},
@@ -30,7 +30,15 @@ use api::{
         RetryKind, Start, Started, Steer, SteerParams, Stop, StopParams, Turn, TurnStatus,
     },
 };
+use host::Host;
 use serde_json::json;
+use std::path::Path;
+
+/// Ends what outlived a core, with all its agents.
+pub async fn host_ends(folder: &Folder) {
+    let (host, _) = Host::connect(&folder.data(), Path::new(env!("CARGO_BIN_EXE_boite"))).await.unwrap();
+    host.stop().await;
+}
 
 /// Has every timer due at the next start.
 fn wind(folder: &Folder) {
@@ -90,6 +98,24 @@ async fn an_overloaded_agent_is_asked_again() {
 }
 
 #[tokio::test]
+async fn an_agent_refused_in_a_turn_of_its_own_goes_on_with_it() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    core.keep_agents().await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/leave 100 /busy No room.\nstarted").await;
+    let own = planned(&mut core).await.retry.unwrap().turn_id;
+    core.crash().await;
+    wind(&folder);
+    let mut core = Core::reopen(&folder, thread).await;
+    assert_eq!(over(&mut core, thread, own).await.status, TurnStatus::Done);
+    // Its session holds what it was answering, and the title of its turn asks for nothing.
+    let said = said(&core, thread).await;
+    assert!(said.last().unwrap().1.starts_with("Model capacity interrupted"), "{said:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_person_gives_up_a_wait() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
@@ -99,6 +125,8 @@ async fn a_person_gives_up_a_wait() {
     assert!(core.call::<CancelRetry>(ThreadParams { thread_id: thread.id }).await.cancelled);
     let first = core.finished(first.id).await;
     assert_eq!((first.status, first.error.as_deref()), (TurnStatus::Error, Some("No room.")));
+    let row = core.row(thread.id).await;
+    assert_eq!((row.retry, row.recovery.unwrap().turn_id), (None, first.id), "it goes on only if its person says so");
 
     let second = core.prompt(thread.id, "/busy No room.").await;
     planned(&mut core).await;
@@ -272,9 +300,14 @@ async fn what_was_closed_on_purpose_waits_for_a_person() {
     let turn = core.prompt(thread.id, "/slow 60000\nfar away").await;
     core.hear::<PartChanged>(|_| true).await;
     core.stop().await;
+    let before = Time::now();
     let mut core = Core::reopen(&folder, thread.id).await;
     let cut = core.row(thread.id).await;
     assert!(cut.retry.is_none() && cut.recovery.is_some());
+    assert_eq!((cut.status, cut.unread), (ThreadStatus::Idle, false), "nothing failed");
+    let ended = over(&mut core, thread.id, turn.id).await;
+    assert_eq!((ended.status, ended.error), (TurnStatus::Stopped, None));
+    assert!(ended.finished_at.unwrap() <= before, "it ended as Boite did");
     let resumed = core.call::<Resume>(resume(&turn)).await;
     assert_eq!(core.finished(resumed.id).await.status, TurnStatus::Done);
     assert_eq!(core.row(thread.id).await.recovery, None);

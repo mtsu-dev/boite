@@ -6,7 +6,7 @@ use crate::{
     providers::describe,
 };
 use api::{
-    ThreadId, providers,
+    ThreadId, agent, providers,
     turns::{Turn, TurnStatus},
 };
 use serde_json::json;
@@ -74,7 +74,9 @@ async fn played(plays: Plays) -> (Folder, Core, ThreadId) {
     let text = parts.into_iter().fold(PLAYED.to_string(), |text, (name, part)| text.replace(name, part));
     let program = script(&folder.path().join("played"), &text);
     let file = [json!({ "kind": "file", "value": program })];
-    describe(&folder, "played", json!(file), json!({ "protocol": "claude-sdk" }));
+    let levels = json!({ "levels": [{ "id": "low", "label": "Low" }], "default": "low" });
+    let named = json!({ "id": "named", "name": "Named", "effort": levels });
+    describe(&folder, "played", json!(file), json!({ "protocol": "claude-sdk", "models": [named] }));
     let core = Core::start_with(&folder, [("BOITE_PATIENCE", PATIENCE.to_string())]).await;
     let thread = core.thread_with(&folder, "played").await.id;
     (folder, core, thread)
@@ -167,6 +169,22 @@ async fn one_that_does_not_end_after_it_listed_its_models_is_ended() {
     let listed = core.ask::<providers::Probe>(asked).await.models.read().unwrap();
     assert!(listed.iter().any(|model| model.id == "claude-played-1"), "{listed:?}");
     is_ended(process(&folder), Instant::now()).await;
+    core.stop().await;
+}
+
+/// What it takes is asked for the model it is on, and its list does not have what the file names.
+#[tokio::test]
+async fn an_agent_may_ask_for_a_model_that_only_the_file_names() {
+    let first = r#"begins; while [ ! -e "NOTES.go" ]; do sleep 0.05; done"#;
+    let (folder, mut core, thread) = played(Plays { first, ..PLAYS }).await;
+    core.change(thread, json!({ "model": "claude-played-1" })).await;
+    let turn = core.prompt(thread, "hello").await;
+    soon("it works", async || !read(&folder, "notes.told").is_empty()).await;
+    let asked = json!({ "threadId": thread, "model": "played/named", "effort": "low" });
+    let pick = core.ask::<agent::SetModel>(asked).await.pick;
+    assert_eq!((pick.model.as_deref(), pick.effort.as_deref()), (Some("named"), Some("low")));
+    fs::write(folder.path().join("notes.go"), "").unwrap();
+    is_done(&core.finished(turn.id).await);
     core.stop().await;
 }
 

@@ -42,7 +42,7 @@ pub async fn release(folder: &Path) {
     let Ok(shared) = fs::read(folder.join("keeper.json")) else { return };
     match timeout(Duration::from_secs(5), end(folder, &shared)).await {
         Ok(Ok(0)) => {}
-        Ok(Ok(ended)) => log!("import: {ended} agents and terminals of the Boite before this one ended"),
+        Ok(Ok(ended)) => log!(Info, "import: {ended} agents and terminals of the Boite before this one ended"),
         Ok(Err(error)) => log!("import: the Boite before this one may have left agents running: {error:?}"),
         Err(_) => log!("import: the agents that the Boite before this one left do not answer"),
     }

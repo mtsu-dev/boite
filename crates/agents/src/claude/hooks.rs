@@ -70,11 +70,12 @@ impl Claude {
 /// One has run. It refuses with the exit code 2, or in the JSON it writes, which can also stop the turn.
 pub(super) fn ran(line: &Value) -> Ran {
     let text = |name: &str| line[name].as_str().unwrap_or_default().trim();
-    let told: Value = serde_json::from_str(text("stdout")).unwrap_or_default();
-    let (asked, none) = (&told["hookSpecificOutput"], &Value::Null);
+    let told: Value = api::json::read(text("stdout")).unwrap_or_default();
+    let (asked, none, cancelled) = (&told["hookSpecificOutput"], &Value::Null, json!("cancelled before it answered"));
     let (outcome, reason) = match line["outcome"].as_str() {
+        Some("cancelled") => (Outcome::Failed, &cancelled),
         _ if line["exit_code"] == 2 => (Outcome::Blocked, none),
-        Some("error" | "cancelled") => (Outcome::Failed, none),
+        Some("error") => (Outcome::Failed, none),
         _ if told["continue"] == false => (Outcome::Stopped, &told["stopReason"]),
         _ if told["decision"] == "block" => (Outcome::Blocked, &told["reason"]),
         _ if asked["permissionDecision"] == "deny" => (Outcome::Blocked, &asked["permissionDecisionReason"]),
@@ -116,7 +117,8 @@ mod tests {
         assert_eq!(of("success", 0, json!({ "systemMessage": "hi" }), "a word"), (Outcome::Ok, None));
         assert_eq!(of("error", 2, Value::Null, "no bash here\n"), said(Outcome::Blocked, "no bash here"));
         assert_eq!(of("error", 1, Value::Null, "it broke"), said(Outcome::Failed, "it broke"));
-        assert_eq!(of("cancelled", 0, Value::Null, ""), (Outcome::Failed, None));
+        assert_eq!(of("cancelled", 0, Value::Null, ""), said(Outcome::Failed, "cancelled before it answered"));
+        assert_eq!(of("error", 1, Value::Null, ""), (Outcome::Failed, None));
         let deny = json!({ "permissionDecision": "deny", "permissionDecisionReason": "not in this repository" });
         let deny = of("success", 0, json!({ "hookSpecificOutput": deny }), "");
         assert_eq!(deny, said(Outcome::Blocked, "not in this repository"));

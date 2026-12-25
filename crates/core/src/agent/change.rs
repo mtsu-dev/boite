@@ -28,6 +28,8 @@ use api::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub const BEYOND: &str = "target: expected a reachable local thread";
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Change {
     source: ThreadId,
@@ -98,10 +100,11 @@ fn running(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
     Ok(turns::active(db, thread)?.into_iter().next())
 }
 
-/// Whether a conversation may not speak to another one. Somebody may have put an end to it.
-fn is_beyond(db: &Db, from: &Thread, to: &Thread) -> Result<bool> {
-    let is_near = from.id == to.id || to.parent_thread_id == Some(from.id);
-    Ok(!is_near && talk::refusal(db, from.id, to)?.is_some())
+/// Whether a conversation does not find another one. Somebody may have put an end to it. A mochi says nothing of what
+/// those that it looks after run on.
+pub fn is_beyond(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
+    let is_near = from == to.id || to.parent_thread_id == Some(from);
+    Ok(!is_near && !talk::is_found(db, from, to)?)
 }
 
 /// Refuses for a conversation whose model an agent cannot change, or not during this turn.
@@ -137,8 +140,8 @@ pub fn change(
     now: bool,
 ) -> Result<ModelSet> {
     let (from, to) = (tx.get::<Thread>(source)?, tx.get::<Thread>(target)?);
-    if is_beyond(tx, &from, &to)? {
-        refuse!("target: expected a reachable local thread");
+    if is_beyond(tx, source, &to)? {
+        refuse!("{BEYOND}");
     }
     if now && to.parent_thread_id != Some(source) {
         refuse!(
@@ -278,7 +281,7 @@ fn advance(tx: &mut Tx, target: ThreadId) -> Result<bool> {
     if change.versions != (from.selection_version, to.selection_version) || to.archived || from.archived {
         return drop_it(tx, &change, target);
     }
-    if is_beyond(tx, &from, &to)? {
+    if is_beyond(tx, from.id, &to)? {
         return drop_it(tx, &change, target);
     }
     // Its account may have been signed out or taken away since, or its provider turned off.
@@ -382,10 +385,7 @@ fn drop_it(tx: &mut Tx, change: &Change, target: ThreadId) -> Result<bool> {
 
 /// The turn that a change stopped or held back goes on, on what the conversation runs on now.
 fn let_go(tx: &mut Tx, change: &Change, target: ThreadId, is_made: bool) -> Result<bool> {
-    let thread = tx.get::<Thread>(target)?;
-    if thread.archived {
-        return Ok(false);
-    }
+    let Some(thread) = tx.find::<Thread>(target)?.filter(|thread| !thread.archived) else { return Ok(false) };
     if let Some(why) = &change.resumes {
         return team::take_up(tx, &thread, why).map(|()| true);
     }

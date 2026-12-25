@@ -288,7 +288,7 @@ async fn open(ctx: Ctx, asked: OpenParams) -> Result<Opened> {
         };
         if !is_up {
             log!(Info, "{thread}: starts the device {id}");
-            boot::start(app, &mut all, found);
+            boot::start(app, thread, &mut all, found);
         }
         drop(all);
         tell_all(tx, &id);

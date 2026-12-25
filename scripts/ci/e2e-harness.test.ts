@@ -41,7 +41,8 @@ test('the Windows core shards and the installer job stop the Storage Service bef
   };
   // Linux and macOS share the core steps.
   expect(first('ci.yml', 'core-windows-x64-1').if).toBe("runner.os == 'Windows'");
-  for (const step of [first('ci.yml', 'core-windows-x64-1'), first('ci.yml', 'core-windows-x64-2'), first('desktop.yml', 'windows')]) {
+  const steps = [first('ci.yml', 'core-windows-x64-1'), first('ci.yml', 'core-windows-x64-2'), first('desktop.yml', 'windows'), first('rust.yml', 'windows-1')];
+  for (const step of steps) {
     expect(step.run).toContain('Set-Service StorSvc -StartupType Disabled');
     expect(step.run).toContain('Stop-Service StorSvc');
     expect(step['continue-on-error']).toBe(true);
@@ -96,8 +97,8 @@ test('what starts the core that builds pack runs without it too, and fails', () 
 });
 
 test('the core main keeps is made again whenever a file its build reads changes', () => {
-  const workflow = readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8');
-  const key = /key: e2e-core-\$\{\{ hashFiles\((.+)\) \}\}/.exec(workflow)?.[1] ?? '';
+  const action = readFileSync(join(repo, '.github/actions/kept-core/action.yml'), 'utf8');
+  const key = /key: core-\$\{\{ inputs\.name \}\}-\$\{\{ hashFiles\((.+)\) \}\}/.exec(action)?.[1] ?? '';
   const globs = [...key.matchAll(/'([^']+)'/g)].map(([, glob]) => glob!);
   const wanted = (file: string) => globs.some((glob) => !glob.startsWith('!') && new Bun.Glob(glob).match(file));
   const outside = new Set<string>();

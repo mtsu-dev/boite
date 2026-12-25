@@ -5,12 +5,13 @@ use crate::{
     providers::describe,
 };
 use api::{
-    ThreadId, code, composer,
+    ThreadId, brain, capabilities, code, composer,
     messages::{NativeStatus, NativeUpdate, Part},
     providers::{AddLocal, Reload, RemoveLocal},
+    questions,
     team::{self, Native, NativeSource},
     threads::{Compact, PermissionMode},
-    turns::{Finished, Turn, TurnStatus},
+    turns::{Finished, Started, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt};
@@ -19,7 +20,7 @@ use tokio::task::spawn_blocking;
 /// Writes down each line it hears beside it. It has no command, and one that is `slow` only ends when it is told to: with
 /// a `step`, it first runs a tool until the test writes in its pipe. It `holds` its end until then as well. With `one
 /// step` it says that it is done after its tool, unless it was told to stop by the time that Boite answers it.
-const AGENT: &str = r#"
+pub(super) const AGENT: &str = r#"
 text() { rest=${line#*\"$1\":\"}; echo "${rest%%\"*}"; }
 say() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; }
 answer() { rest=${line#*\"id\":}; say "\"id\":${rest%%[,\}]*},\"result\":$1"; }
@@ -37,13 +38,15 @@ while read -r line; do
         session/new)
             modes='"currentModeId":"default","availableModes":[{"id":"default"},{"id":"plan"}]'
             answer "{\"sessionId\":\"s\",\"modes\":{$modes}}"
-            tell '"available_commands_update","availableCommands":[]' ;;
+            commands=; [ -f "$0.compacts" ] && commands='{"name":"compact","description":"Sums up"}'
+            tell "\"available_commands_update\",\"availableCommands\":[$commands]" ;;
         session/set_mode)
             rest=${line#*\"id\":}
             say "\"id\":${rest%%[,\}]*},\"error\":{\"code\":-32603,\"message\":\"not now\"}" ;;
         session/prompt)
             asked=$line
             case "$line" in
+                *"is compacting this conversation"*"Take your time"*) ;;
                 *"is compacting this conversation"*) speak "All that was said."; answer '{"stopReason":"end_turn"}' ;;
                 *"set permission mode"*) speak "I go on."; answer '{"stopReason":"end_turn"}' ;;
                 *'slow step"'*)
@@ -86,8 +89,7 @@ pub struct Scene {
 impl Scene {
     pub async fn open() -> Self {
         let folder = Folder::new();
-        script(&folder.path().join("bin/fake"), AGENT);
-        describe(&folder, "fake", json!([{ "kind": "path", "value": "fake" }]), json!({ "protocol": "acp" }));
+        install(&folder);
         let core = Core::start(&folder).await;
         core.keep_agents().await;
         let thread = core.thread_with(&folder, "fake").await.id;
@@ -144,22 +146,29 @@ impl Scene {
     }
 }
 
-fn heard(folder: &Folder, program: &str) -> Vec<String> {
+/// Puts the agent `fake` in the folder of a test.
+pub fn install(folder: &Folder) {
+    script(&folder.path().join("bin/fake"), AGENT);
+    describe(folder, "fake", json!([{ "kind": "path", "value": "fake" }]), json!({ "protocol": "acp" }));
+}
+
+pub fn heard(folder: &Folder, program: &str) -> Vec<String> {
     let heard = fs::read_to_string(folder.path().join(format!("bin/{program}.heard"))).unwrap_or_default();
     heard.lines().map(Into::into).collect()
 }
 
 #[tokio::test]
-async fn an_agent_that_is_there_by_its_version_is_asked_before_the_first_prompt() {
-    let folder = Folder::new();
-    let version = "[ \"$1\" = --version ] && { sleep 0.5; echo 1.19.6; exit; }";
-    script(&folder.path().join("bin/old"), &format!("{version}\n{AGENT}"));
-    let place = json!([{ "kind": "path", "value": "old", "major": 1 }]);
-    describe(&folder, "old", place, json!({ "protocol": "acp" }));
-    let mut core = Core::start(&folder).await;
-    let thread = core.thread_with(&folder, "old").await.id;
-    let turn = core.prompt(thread, "hello").await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+async fn an_agent_without_the_guide_still_learns_to_ask() {
+    let mut scene = Scene::open().await;
+    let config = brain::Config { boite_guide: Some(false), ..brain::Config::default() };
+    scene.core.call::<brain::Configure>(config).await;
+    for prompt in ["One", "Two"] {
+        scene.core.turn(scene.thread, prompt).await;
+    }
+    let heard = scene.heard();
+    let told: Vec<_> = heard.iter().filter(|line| line.contains("boite ask")).collect();
+    assert_eq!(told.len(), 1, "its session keeps it");
+    assert!(told[0].contains("One") && !told[0].contains("You run in Boite"), "{told:?}");
 }
 
 #[tokio::test]
@@ -177,6 +186,60 @@ async fn an_agent_that_cannot_compact_sums_up_and_begins_anew() {
     let last = scene.heard().into_iter().rfind(|line| line.contains("session/prompt")).unwrap();
     assert!(last.contains("<conversation-summary>") && last.contains("All that was said."), "{last}");
     assert!(last.contains("go on") && !last.contains("hello"), "{last}");
+    scene.core.stop().await;
+}
+
+/// Nobody hears it while the agent sums up.
+#[tokio::test]
+async fn an_answer_given_in_a_compaction_that_is_stopped_goes_with_the_next_prompt() {
+    let mut scene = Scene::open().await;
+    fs::write(scene.folder.path().join("bin/fake.loads"), "").unwrap();
+    scene.core.set(json!({ "compactionSummary": "Take your time." })).await;
+    scene.core.turn(scene.thread, "hello").await;
+    let asked = scene.core.ask::<questions::Ask>(json!({ "threadId": scene.thread, "text": "Which color?" })).await;
+    let turn = scene.core.ask::<Compact>(json!({ "threadId": scene.thread })).await;
+    scene.core.hear::<Started>(|begun| begun.0.id == turn.id).await;
+    let blue =
+        json!({ "threadId": scene.thread, "questionId": asked.question_id, "optionIds": [], "text": "Prussian blue" });
+    scene.core.ask::<questions::Answer>(blue).await;
+    assert_eq!(scene.core.stop_turn(&turn).await.status, TurnStatus::Stopped);
+
+    scene.core.turn(scene.thread, "go on").await;
+    let last = scene.heard().into_iter().rfind(|line| line.contains("session/prompt")).unwrap();
+    assert!(last.contains("Prussian blue") && last.contains("go on") && !last.contains("hello"), "{last}");
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn no_account_goes_on_with_what_was_summed_up_elsewhere() {
+    let mut scene = Scene::open().await;
+    let (fake, echo) = (scene.core.account("fake").await.unwrap().id, scene.core.account("echo").await.unwrap().id);
+    let thread = scene.core.thread(&scene.folder).await.id;
+    scene.core.turn(thread, "blue widgets").await;
+    scene.core.change(thread, json!({ "accountId": fake })).await;
+    assert_eq!(scene.core.answer(thread, "hello").await, "Fine.");
+    let turn = scene.core.ask::<Compact>(json!({ "threadId": thread })).await;
+    scene.core.done(turn.id).await;
+
+    let back = scene.core.change(thread, json!({ "accountId": echo })).await;
+    assert_eq!(back.session_id, None, "it has all of it, and the summary is shorter");
+    let told = scene.core.answer(thread, "go on").await;
+    assert!(told.contains("All that was said.") && !told.contains("blue widgets"), "{told}");
+    scene.core.stop().await;
+}
+
+/// A client that asks whether to compact first would have its prompt refused.
+#[tokio::test]
+async fn an_agent_that_did_not_list_its_commands_is_not_said_to_compact() {
+    let mut scene = Scene::open().await;
+    scene.core.turn(scene.thread, "hello").await;
+    let asked = json!({ "threadId": scene.thread });
+    assert!(scene.core.ask::<capabilities::Get>(asked.clone()).await.compaction.available);
+
+    // As a conversation of the Boite before this one, which did not write them down.
+    scene.folder.journal().execute("DELETE FROM documents WHERE id LIKE 'commands/%'", []).unwrap();
+    assert!(!scene.core.ask::<capabilities::Get>(asked.clone()).await.compaction.available);
+    assert_eq!(scene.core.refused::<Compact>(asked).await.message, "this agent has not listed its commands yet");
     scene.core.stop().await;
 }
 

@@ -20,7 +20,7 @@ use api::{
     turns::Turn,
 };
 use rusqlite::Row;
-use serde_json::{Value, json, to_value};
+use serde_json::{json, to_value};
 
 /// What a question has, whoever asks it.
 #[derive(Default)]
@@ -120,8 +120,7 @@ fn page(url: String) -> Result<Page> {
     if !panel::is_web(&url) {
         refuse!("open: expected a page, http or https, got {url}");
     }
-    let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next());
-    if host.is_some_and(|host| host.contains('@')) {
+    if panel::has_login(&url) {
         refuse!("open: an address with a user name or password in it is refused");
     }
     Ok(Page { url })
@@ -180,14 +179,6 @@ pub fn take_back(tx: &mut Tx, question: QuestionId) -> Result<()> {
     let Some(held) = tx.find::<Held<Question>>(question)? else { return Ok(()) };
     settle(tx, &held, None)?;
     threads::count_asks(tx, held.asked.thread_id)
-}
-
-/// The person agreed with what a card of this conversation proposes: doing it, and telling the agent, is for the caller.
-pub fn agreed(tx: &mut Tx, thread: ThreadId, question: QuestionId, made: Value) -> Result<()> {
-    let held = tx.get::<Held<Question>>(question)?;
-    let answer = QuestionAnswer { option_ids: vec!["applied".into()], value: Some(made), ..QuestionAnswer::default() };
-    settle(tx, &held, Some(answer))?;
-    threads::count_asks(tx, thread)
 }
 
 /// What a card that waits in this conversation asks for.

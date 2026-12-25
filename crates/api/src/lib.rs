@@ -18,7 +18,7 @@
 
 mod call;
 mod id;
-mod json;
+pub mod json;
 mod text;
 mod time;
 mod wire;

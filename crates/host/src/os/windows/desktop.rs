@@ -87,6 +87,9 @@ impl Drop for Desktop {
     }
 }
 
+/// What runs there ends with the job of who started it.
+pub fn clear(_mark: &str) {}
+
 /// Only a Mac has programs that are folders.
 pub fn app(_name: &str) -> Option<String> {
     None

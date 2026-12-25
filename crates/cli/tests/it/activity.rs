@@ -1,10 +1,13 @@
 //! What goes on beside the answers: work left running, a list of tasks, a conversation put aside.
 
-use crate::core::{Core, Folder, shown};
+use crate::core::{Core, Folder, shown, soon};
 use api::{
-    Time,
+    RequestId, Time,
     activity::{Change, ChangeParams, SuggestionChanged, TasksChange, TasksGet, TasksSet},
     messages::Role,
+    permissions::{self, Requested},
+    questions::{self, Asked},
+    talk,
     threads::{BackgroundChanged, Snooze, SnoozeParams, ThreadParams, Updated},
     turns::{Operation, Started, Stop, StopParams, TurnStatus},
 };
@@ -83,6 +86,54 @@ async fn an_agent_is_woken_when_it_asked_to_be() {
     core.stop().await;
 }
 
+/// What ends beside it has the agent begin a turn too, and a turn may be at work when it comes due.
+#[tokio::test]
+async fn a_wake_waits_for_its_own_time() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let first = core.prompt(thread, "/wake 600 look again\n/leave 1500 the build\nstarted").await;
+    core.finished(first.id).await;
+    let next = core.hear::<Started>(|Started(next)| next.id != first.id).await.0;
+    core.finished(next.id).await;
+    assert_eq!(core.last_words(thread).await, "the build");
+    assert_eq!(core.open(thread).await["wake"]["prompt"], "look again");
+
+    let planned = || {
+        let wakes = "SELECT count(*) FROM timers WHERE what LIKE '{\"Wake\"%'";
+        folder.journal().query_row(wakes, [], |row| row.get::<_, u32>(0)).unwrap()
+    };
+    let turn = core.prompt(thread, "/wake 1 look closer\n/ask Which one?").await;
+    let asked = core.hear::<Asked>(|_| true).await.0;
+    soon("it is due", async || planned() == 0).await;
+    core.reply(&asked, "That one").await;
+    core.finished(turn.id).await;
+    let open = core.open(thread).await;
+    let turns = open["turns"].as_array().unwrap().len();
+    assert_eq!((&open["wake"]["prompt"], turns, planned()), (&json!("look closer"), 3, 1), "its agent may wake first");
+    core.stop().await;
+}
+
+/// A loop that somebody pauses would go on otherwise, each time that its agent sleeps.
+#[tokio::test]
+async fn nothing_wakes_a_conversation_that_is_paused() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let set = |paused: bool| {
+        let config = json!({ "mode": "brief", "resources": "", "remote": false, "paused": paused });
+        json!({ "threadId": thread, "config": config })
+    };
+    core.turn(thread, "/wake 600 look again").await;
+    core.ask::<talk::Configure>(set(true)).await;
+    assert_eq!(core.open(thread).await["wake"], Value::Null);
+    core.turn(thread, "/wake 600 look again").await;
+    assert_eq!(core.open(thread).await["wake"], Value::Null);
+    core.ask::<talk::Configure>(set(false)).await;
+    assert_eq!(core.open(thread).await["wake"], Value::Null, "what is over does not come back");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_list_is_kept_by_the_agent_and_by_its_tools() {
     let folder = Folder::new();
@@ -142,5 +193,27 @@ async fn a_conversation_put_aside_comes_back() {
     let core = Core::start(&folder).await;
     let back = core.open(thread.id).await;
     assert_eq!((&back["snoozedUntil"], &back["unread"]), (&Value::Null, &json!(true)));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_conversation_put_aside_comes_back_for_what_waits_for_its_person() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let until = Some(Time::now() + Duration::from_secs(3600));
+    let snooze = SnoozeParams { thread_id: id, until };
+    let turn = core.prompt(id, "/allow this\n/allow that\n/allow this").await;
+    let mut card = core.hear::<Requested>(|_| true).await.0;
+    let given = |card: RequestId| json!({ "requestId": card, "decision": "allow", "always": true });
+    core.ask::<permissions::Answer>(given(card.id)).await;
+    card = core.hear::<Requested>(|_| true).await.0;
+    core.call::<Snooze>(snooze).await;
+    core.ask::<permissions::Answer>(given(card.id)).await;
+    core.finished(turn.id).await;
+    assert_eq!(core.row(id).await.snoozed_until, until, "what is allowed for good asks nobody");
+
+    core.ask::<questions::Ask>(json!({ "threadId": id, "text": "Which one?" })).await;
+    assert_eq!(core.row(id).await.snoozed_until, None);
     core.stop().await;
 }

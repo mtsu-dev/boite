@@ -93,6 +93,17 @@ impl Muse {
         }
     }
 
+    /// An approval is over. A rule that the person gave with another answer can have allowed it.
+    pub(super) fn decided(&mut self, params: &Value, out: &mut Out) {
+        let approval = text(&params["approvalId"]);
+        if text(&params["decision"]).starts_with("approved") {
+            for (id, _) in self.turn.asks.extract_if(.., |_, wait| wait.of() == approval) {
+                out.event(Event::Granted(id));
+            }
+        }
+        self.resolved(&params["approvalId"], out);
+    }
+
     /// Muse no longer waits: somebody answered, or it gave up.
     pub(super) fn resolved(&mut self, asked: &Value, out: &mut Out) {
         let asked = text(asked);

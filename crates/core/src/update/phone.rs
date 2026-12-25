@@ -9,10 +9,11 @@ use super::{
 use crate::{disk::write_private, token};
 use anyhow::{Context, Result, bail, ensure};
 use api::update::Channel;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    env, fs,
+    env, fs, mem,
     path::{Path, PathBuf},
     process,
     time::{Duration, Instant},
@@ -26,6 +27,8 @@ const PATIENCE: Duration = Duration::from_secs(15 * 60);
 pub struct Phone {
     root: PathBuf,
     controller: PathBuf,
+    /// What it said last of an update that is over.
+    said: Mutex<Vec<u8>>,
 }
 
 #[derive(Deserialize)]
@@ -57,7 +60,7 @@ impl Phone {
         let controller = controller.context(
             "The Boite Server of this phone is too old to be updated from here. Run boite-server update in Termux once",
         )?;
-        Ok(Some(Self { root, controller }))
+        Ok(Some(Self { root, controller, said: Mutex::default() }))
     }
 
     /// The app has the choice of the channel.
@@ -67,6 +70,14 @@ impl Phone {
             .and_then(|text| serde_json::from_slice(&text).ok())
             .unwrap_or(Settings { channel: Channel::Stable })
             .channel
+    }
+
+    /// What it says anew of the last update: why that was taken back, or that it was not. It has this core start before
+    /// it says so.
+    pub fn outcome(&self, dir: &Path) -> Option<Option<String>> {
+        let said = fs::read(dir.join("server-update-result.json")).ok()?;
+        let outcome = serde_json::from_slice::<Value>(&said).ok()?["error"].as_str().map(Into::into);
+        (mem::replace(&mut *self.said.lock(), said.clone()) != said).then_some(outcome)
     }
 
     async fn ask(&self, args: &[&str]) -> Result<Value> {
@@ -148,12 +159,6 @@ impl Drop for Errand {
             let _ = write_private(&self.0.join("cancelled"), b"");
         }
     }
-}
-
-/// Why the last update of this phone was taken back, until one is not.
-pub fn failure(dir: &Path) -> Option<String> {
-    let said: Value = serde_json::from_slice(&fs::read(dir.join("server-update-result.json")).ok()?).ok()?;
-    said["error"].as_str().map(Into::into)
 }
 
 #[cfg(test)]

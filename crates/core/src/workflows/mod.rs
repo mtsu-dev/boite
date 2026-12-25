@@ -114,8 +114,27 @@ fn change(tx: &mut Tx, mut run: Run) -> Result<()> {
         let why = "Subagents are paused for this thread. Resume to continue.".into();
         advance::pause(&mut run, by, at, Some(why));
     }
-    let acts = advance::advance(&mut run, tx.now);
+    let mut acts = advance::advance(&mut run, tx.now);
+    for act in &mut acts {
+        if let Act::Ask { thread, .. } = act
+            && let Some(key) = begin_anew(tx, &mut run, *thread)?
+        {
+            *act = Act::Start(key);
+        }
+    }
     perform(tx, run, acts)
+}
+
+/// An execution whose conversation was put away meanwhile gets another one. Says which one that is.
+fn begin_anew(db: &Db, run: &mut Run, thread: ThreadId) -> Result<Option<String>> {
+    if !db.get::<Thread>(thread)?.archived {
+        return Ok(None);
+    }
+    let mut all = run.nodes.iter_mut().flat_map(|node| &mut node.instances);
+    let Some(one) = all.find(|one| one.thread_id == Some(thread)) else { return Ok(None) };
+    one.previous_attempts.extend(open::attempt(one));
+    (one.status, one.attempts, one.thread_id, one.started_at) = (StepStatus::Waiting, 0, None, None);
+    Ok(Some(one.key.clone()))
 }
 
 /// The row first: what stops or starts in this transaction reads it again.
@@ -273,6 +292,14 @@ pub fn has_answered(db: &Db, step: &StepOf, turn: &Turn) -> Result<bool> {
     Ok(run.plan.steps[n].output.as_ref().is_some_and(|shape| values::shaped(&answer, shape).is_ok()))
 }
 
+/// What the agent of a step is told of it, until that is over.
+pub fn role(db: &Db, step: &StepOf, thread: ThreadId) -> Result<Option<String>> {
+    let Some(run) = db.find::<Run>(step.run)? else { return Ok(None) };
+    let place = current(&run, &step.key, thread).map(|(n, i)| (n, &run.nodes[n].instances[i]));
+    let open = place.filter(|(_, one)| matches!(one.status, StepStatus::Waiting | StepStatus::Running));
+    Ok(open.map(|(n, one)| notices::role(&run, n, one)))
+}
+
 /// The execution that this conversation works on.
 fn at_work(run: &Run, key: &str, thread: ThreadId) -> Option<(usize, usize)> {
     current(run, key, thread).filter(|(n, i)| run.nodes[*n].instances[*i].status == StepStatus::Running)
@@ -325,6 +352,11 @@ pub fn was_sent_back(db: &Db, step: &StepOf, last: Option<&Turn>) -> Result<bool
 
 pub fn is_done(db: &Db, step: &StepOf) -> Result<bool> {
     Ok(db.find::<Run>(step.run)?.is_some_and(|run| run.status == RunStatus::Done))
+}
+
+/// Whether somebody ended the run of a step, and with it what that was to do.
+pub fn is_stopped(db: &Db, step: &StepOf) -> Result<bool> {
+    Ok(db.find::<Run>(step.run)?.is_none_or(|run| run.status == RunStatus::Stopped))
 }
 
 /// What a step had left running ended without waking it: that is all it will say. Says whether it is one at work.

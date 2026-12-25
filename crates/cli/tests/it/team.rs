@@ -1,6 +1,6 @@
 //! Subagents: a conversation that gives work to others, and what it can do to them.
 
-use crate::core::{Core, Folder, commands, git, repository};
+use crate::core::{Core, Folder, commands, git, repository, words};
 use api::{
     Empty, ThreadId,
     agent::SpawnThread,
@@ -71,10 +71,11 @@ async fn a_child_asks_its_parent_and_says_what_it_found() {
     let result = agents[0].result.as_ref().unwrap();
     assert_eq!(result.trim_end(), "blue", "what it says after the answer");
     assert_eq!(core.open(parent).await["subagentQuestions"], json!([]));
-    let page = json!({ "threadId": parent, "agentId": child, "turnId": agents[0].result_ref.unwrap().turn_id,
-                       "offset": 1, "limit": 2 });
+    let mut page = json!({ "threadId": parent, "agentId": child, "turnId": agents[0].result_ref.unwrap().turn_id });
+    let end = core.ask::<team::ReadResult>(page.clone()).await.text.trim_end().chars().count();
+    (page["offset"], page["limit"]) = (json!(end - 3), json!(2));
     let page = core.ask::<team::ReadResult>(page).await;
-    assert_eq!((page.text.as_str(), page.next_offset), ("lu", Some(3)));
+    assert_eq!((page.text.as_str(), page.next_offset), ("lu", Some(end - 1)));
 
     // A child gives no work, and the same request gives none twice.
     let task =
@@ -136,6 +137,13 @@ async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
     let core = Core::start(&folder).await;
     let parent = core.thread_with(&folder, "pair").await;
     core.change(parent.id, json!({ "model": "former", "effort": "high", "speed": "fast" })).await;
+    let listed = |name: &str, effort: Option<&str>| {
+        let profile = json!({ "id": "own", "name": name, "providerId": "pair", "accountId": parent.account_id,
+            "model": "former", "effort": effort });
+        let config = json!({ "enabled": true, "paused": false, "profiles": [profile], "anyModel": true });
+        json!({ "threadId": parent.id, "config": config })
+    };
+    core.ask::<team::Configure>(listed("Own", Some("high"))).await;
     core.stop().await;
     folder.offers("pair", &["latter"]);
     let core = Core::start(&folder).await;
@@ -159,6 +167,10 @@ async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
     for why in refusals {
         assert!(why.starts_with("model: no installed model matches \"pair/former\""), "{why}");
     }
+    core.ask::<team::Configure>(listed("Another name", Some("high"))).await;
+    core.ask::<team::Configure>(listed("Another name", None)).await;
+    let why = core.refused::<team::Configure>(listed("Another name", Some("high"))).await.message;
+    assert_eq!(why, "pair has no model former.");
 }
 
 #[tokio::test]
@@ -180,6 +192,43 @@ async fn work_that_a_child_leaves_running_puts_its_result_off() {
 }
 
 #[tokio::test]
+async fn a_question_that_its_child_does_not_wait_for_keeps_nobody() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    spawn(&core, parent, "/run boite ask Blue?\n/pause 500\nGreen.").await;
+    core.hear::<Asked>(|event| event.0.text == "Blue?").await;
+    let (state, agents) = wait(&core, parent).await;
+    assert_eq!(state, Settlement::Settled);
+    assert!(agents[0].result.as_ref().is_some_and(|said| said.ends_with("Green.")));
+}
+
+/// An answer in the middle of a turn begins a new message, and only the last one is sent.
+#[tokio::test]
+async fn a_result_can_be_read_from_its_first_word() {
+    let folder = Folder::new();
+    let core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let rest = "and so do the walls ".repeat(300);
+    let task = format!("The roof leaks.\n/ask Which walls?\n{rest}");
+    let child = spawn_with(&core, parent, &task, json!({ "requestId": "1" })).await;
+    assert_eq!(wait(&core, parent).await.0, Settlement::NeedsInput);
+    let words = json!({ "threadId": parent, "toThreadId": child, "text": "All of them.", "requestId": "2" });
+    core.ask::<team::Send>(words).await;
+    let sent = wait(&core, parent).await.1.remove(0);
+    let turn = sent.result_ref.unwrap().turn_id;
+    let read = async |offset: usize| {
+        let asked = json!({ "threadId": parent, "agentId": child, "turnId": turn, "offset": offset });
+        core.ask::<team::ReadResult>(asked).await.text
+    };
+    let (start, note) = sent.result.as_deref().unwrap().split_once("\n[Cut at character ").unwrap();
+    let whole = read(0).await;
+    assert!(whole.contains("The roof leaks.") && !start.contains("The roof leaks."), "{whole}");
+    let at = note.split_once(' ').unwrap().0.parse().unwrap();
+    assert!(whole.ends_with(&format!("{start}{}", read(at).await)), "{note}");
+}
+
+#[tokio::test]
 async fn whoever_stops_a_parent_pauses_its_team() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
@@ -196,6 +245,8 @@ async fn whoever_stops_a_parent_pauses_its_team() {
     let more = json!({ "threadId": parent, "task": "x", "requestId": "2" });
     let why = core.refused::<team::Spawn>(more).await.message;
     assert_eq!(why, "subagents are paused; boite delegate resume continues them");
+    let steer = json!({ "threadId": parent, "toThreadId": child, "text": "Paint it red.", "requestId": "3" });
+    assert_eq!(core.refused::<team::Send>(steer).await.message, why, "nobody reads it now");
 
     let resumed = core.ask::<team::ResumeTeam>(json!({ "threadId": parent })).await;
     assert_eq!((resumed.unpaused, resumed.agents), (true, vec![child]));
@@ -224,6 +275,21 @@ async fn whoever_stops_a_parent_pauses_its_team() {
 }
 
 #[tokio::test]
+async fn whoever_puts_a_child_away_knows_that_it_stopped() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "/pause 60000").await;
+    core.ask::<threads::Archive>(json!({ "threadId": child })).await;
+    let ended = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
+    assert_eq!(ended.status, TurnStatus::Stopped);
+    spawn(&core, parent, "all is done").await;
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    let told = core.messages(parent).await.iter().map(|message| words(&message.parts)).collect::<String>();
+    assert!(told.contains("all is done") && !told.contains("stopped"), "{told}");
+}
+
+#[tokio::test]
 async fn a_child_has_a_worktree_for_as_long_as_there_is_something_in_it() {
     let folder = Folder::new();
     let path = repository(&folder);
@@ -232,10 +298,10 @@ async fn a_child_has_a_worktree_for_as_long_as_there_is_something_in_it() {
     let parent = core.thread(&folder).await.id;
     let own = json!({ "worktree": true });
     let child = spawn_with(&core, parent, "/run git commit --allow-empty -q -m kept", own.clone()).await;
-    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     let (_, agents) = wait(&core, parent).await;
     let kept = agents[0].worktree.clone().unwrap();
-    assert_eq!((kept.state, kept.commits), (FolderState::Kept, Some(1)));
+    assert_eq!((kept.state, kept.commits), (FolderState::Kept, Some(1)), "what a wait says is final");
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     assert_eq!(kept.base, Some(git(&path, &["rev-parse", "HEAD"])));
     assert_eq!(git(Path::new(&kept.path), &["log", "-1", "--format=%s"]), "kept");
     let letter = &core.ask::<team::Get>(json!({ "threadId": parent })).await.messages[0].text;
@@ -250,7 +316,8 @@ async fn a_child_has_a_worktree_for_as_long_as_there_is_something_in_it() {
     assert_eq!((kept.state, kept.commits, kept.dirty), (FolderState::Kept, Some(0), Some(true)));
     assert!(Path::new(&kept.path).join("notes.txt").exists());
 
-    let idle = spawn_with(&core, parent, "nothing to do", own).await;
+    // Its agent is there for a moment after its turn, and Windows moves no folder that a program runs in.
+    let idle = spawn_with(&core, parent, "/linger 1000\nnothing to do", own).await;
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     let removed = |agents: Vec<Child>| agents.into_iter().nth(2).unwrap().worktree.unwrap();
     let gone = removed(wait(&core, parent).await.1);
@@ -267,6 +334,20 @@ async fn a_child_has_a_worktree_for_as_long_as_there_is_something_in_it() {
     assert_eq!(row.await.0.read().unwrap().cwd, gone.path);
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     assert_ne!(child, idle);
+}
+
+/// Nobody writes to a parent how a team ended that somebody stopped: only its wait hears that the worktrees were seen.
+#[tokio::test]
+async fn a_wait_ends_with_a_team_that_somebody_stops() {
+    let folder = Folder::new();
+    repository(&folder);
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    spawn_with(&core, parent, "/slow 60000\nfar away", json!({ "worktree": true })).await;
+    core.writes().await;
+    let waits = core.ask::<team::Wait>(json!({ "threadId": parent, "timeoutMs": 20_000 }));
+    let (waited, _) = tokio::join!(waits, core.ask::<team::StopTeam>(json!({ "threadId": parent })));
+    assert_eq!((waited.timed_out, waited.state), (false, Settlement::Settled));
 }
 
 #[tokio::test]

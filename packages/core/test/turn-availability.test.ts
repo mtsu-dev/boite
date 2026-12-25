@@ -18,15 +18,26 @@ import * as threadCwd from '../src/threads/cwd.ts';
 
 const delays = [...CAPACITY_RETRY.delaysMs];
 const limits = { ...LIMIT_RESUME };
+const now = Date.now;
 beforeEach(() => {
   CAPACITY_RETRY.delaysMs = [40, 40, 40];
   LIMIT_RESUME.marginMs = 0;
   LIMIT_RESUME.startDelayMs = 0;
+  LIMIT_RESUME.maxStepMs = 40;
 });
 afterEach(() => {
   CAPACITY_RETRY.delaysMs = delays;
   Object.assign(LIMIT_RESUME, limits);
+  Date.now = now;
 });
+
+/** A reset no test reaches by waiting, however slow the machine: `passReset` moves the clock over it. */
+const RESET_MS = 60_000;
+const LIMITED = `[usage-limit:${RESET_MS}]`;
+/** Moves the core's clock past a reset planned `RESET_MS` ahead. Its timer reads the clock again within `maxStepMs`. */
+function passReset(): void {
+  Date.now = () => now() + RESET_MS;
+}
 
 function text(messages: Message[]): string {
   return messages.filter(message => message.role === 'assistant').flatMap(message => message.parts).map(part => part.type === 'text' ? part.text : '').join('');
@@ -298,10 +309,11 @@ test('a fresh core without autoResumeLimitedThreads set plans the resume by defa
     expect(effectiveSetting(h.core.settings.get(), 'autoResumeLimitedThreads')).toBe(true);
     const client = await h.connect();
     const { threadId } = await echoThread(h, client);
-    const turn = await client.call('turns.start', { threadId, prompt: '[usage-limit:400]' });
-    await waitFor(() => retryOf(h, threadId)?.kind === 'usage-limit', 2000);
+    const turn = await client.call('turns.start', { threadId, prompt: LIMITED });
+    await waitFor(() => retryOf(h, threadId)?.kind === 'usage-limit');
     expect(retryOf(h, threadId)?.turnId).toBe(turn.id);
-    await waitFor(() => h.core.journal.listTurns(threadId).length === 2, 3000);
+    passReset();
+    await waitFor(() => h.core.journal.listTurns(threadId).length === 2);
     expect(h.core.journal.listTurns(threadId)[1]!.execution?.operation).toBe('resume');
   } finally { await h.stop(); }
 });
@@ -329,11 +341,12 @@ test('a thread stopped by a usage limit resumes once at the reset, never for a w
     await Bun.sleep(50);
     expect(retryOf(h, threadId)).toBeNull();
 
-    const limited = await client.call('turns.start', { threadId, prompt: '[usage-limit:400]' });
+    const limited = await client.call('turns.start', { threadId, prompt: LIMITED });
     await waitFor(() => retryOf(h, threadId)?.kind === 'usage-limit');
     const planned = retryOf(h, threadId)!;
     expect(planned.turnId).toBe(limited.id);
     expect(planned.resetsAt).toBeGreaterThan(Date.now());
+    passReset();
     await waitFor(() => h.core.journal.listTurns(threadId).length === 3);
     const resumed = h.core.journal.listTurns(threadId)[2]!;
     expect(resumed.execution?.operation).toBe('resume');
@@ -388,11 +401,12 @@ test('a cache ping neither cancels a planned usage limit resume nor stands for t
   try {
     const client = await h.connect();
     const { threadId } = await echoThread(h, client);
-    const limited = await client.call('turns.start', { threadId, prompt: '[usage-limit:500]' });
+    const limited = await client.call('turns.start', { threadId, prompt: LIMITED });
     await waitFor(() => retryOf(h, threadId)?.turnId === limited.id);
     const ping = h.core.threads.startTurn(threadId, 'ping', { kind: 'keepalive' });
     await waitFor(() => h.core.journal.getTurn(ping.id)?.status === 'done');
     expect(retryOf(h, threadId)).toMatchObject({ kind: 'usage-limit', turnId: limited.id });
+    passReset();
     await waitFor(() => h.core.journal.listTurns(threadId).length === 3);
     expect(h.core.journal.listTurns(threadId)[2]!.execution?.operation).toBe('resume');
   } finally { await h.stop(); }
@@ -429,11 +443,12 @@ test('a resume refuses a thread whose model changed since the limit', async () =
   try {
     const client = await h.connect();
     const { threadId } = await echoThread(h, client);
-    const turn = await client.call('turns.start', { threadId, prompt: '[usage-limit:300]' });
+    const turn = await client.call('turns.start', { threadId, prompt: LIMITED });
     await waitFor(() => retryOf(h, threadId)?.turnId === turn.id);
     const thread = h.core.journal.getThread(threadId)!;
     h.core.journal.putThread({ ...thread, model: 'another-model' });
-    await waitFor(() => retryOf(h, threadId) === null, 3000);
+    passReset();
+    await waitFor(() => retryOf(h, threadId) === null);
     await Bun.sleep(100);
     expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
     await h.core.logs.flush();
@@ -1012,7 +1027,7 @@ test('a quota read that a sign-in as someone else overtook is read again before 
 
 test('an owner route change on a mochi resumes its quota-cut turn once and drops the old timer', async () => {
   const h = await startTestCore();
-  const resetsAt = Date.now() + 1_500;
+  const resetsAt = Date.now() + RESET_MS;
   const { contexts, restore } = limitedOnce(resetsAt, 'Draft the weekly note');
   try {
     const client = await h.connect();
@@ -1035,9 +1050,11 @@ test('an owner route change on a mochi resumes its quota-cut turn once and drops
     agent = await client.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: agent.revision, config: {
       ...runtime, defaultRoute: route, allowedRoutes: [...runtime.allowedRoutes, { ...route, id: 'alternate', name: 'Alternate' }],
     } });
-    await waitFor(() => contexts.length === asked + 1, 1_000);
+    // The old reset is still a minute ahead: only the new route can resume it.
+    await waitFor(() => contexts.length === asked + 1);
     // The old reset passes without a second resume.
-    await Bun.sleep(Math.max(0, resetsAt + 300 - Date.now()));
+    passReset();
+    await Bun.sleep(300);
     const resumes = h.core.journal.listTurns(threadId).filter(turn => turn.execution?.operation === 'resume');
     expect(contexts).toHaveLength(asked + 1);
     expect(resumes).toHaveLength(1);
@@ -1758,10 +1775,11 @@ test('an archive that rolls back keeps the planned resume, which still fires', a
   try {
     const client = await h.connect();
     const { threadId } = await echoThread(h, client);
-    const turn = await client.call('turns.start', { threadId, prompt: '[usage-limit:800]' });
+    const turn = await client.call('turns.start', { threadId, prompt: LIMITED });
     await waitFor(() => retryOf(h, threadId)?.turnId === turn.id);
     rolledBackArchive(h, threadId);
     expect([h.core.threads.require(threadId).archived, retryOf(h, threadId)?.turnId]).toEqual([false, turn.id]);
+    passReset();
     await waitFor(() => h.core.journal.listTurns(threadId)[1]?.execution?.operation === 'resume', 5000);
   } finally { await h.stop(); }
 });
@@ -1792,7 +1810,7 @@ test('a planned quota resume from an older core offers recovery and still fires'
   const h = await startTestCore({ settings: { autoResumeLimitedThreads: true } });
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);
-  const turn = await client.call('turns.start', { threadId, prompt: '[usage-limit:1500]' });
+  const turn = await client.call('turns.start', { threadId, prompt: LIMITED });
   await waitFor(() => retryOf(h, threadId)?.turnId === turn.id);
   const { recovery: _, ...oldEntry } = h.core.threads.resumes.entry(threadId)!;
   h.core.journal.setSetting('resumes', { [threadId]: oldEntry });
@@ -1804,6 +1822,7 @@ test('a planned quota resume from an older core offers recovery and still fires'
   try {
     expect(next.threads.list({}).find(thread => thread.id === threadId)?.retry?.kind).toBe('usage-limit');
     expect(next.threads.get(threadId).recovery).toEqual({ kind: 'usage-limit', turnId: turn.id, resetsAt: oldEntry.plan!.resetsAt });
+    passReset();
     await waitFor(() => next.journal.listTurns(threadId).length === 2, 5000);
     const resumed = next.journal.listTurns(threadId)[1]!;
     await waitFor(() => next.journal.getTurn(resumed.id)?.status === 'done');

@@ -56,9 +56,15 @@ pub struct Visit {
 }
 
 impl Visits {
+    /// Ends some sessions, there as here: a server that hears nothing may keep one for hours.
     pub fn end(&self, which: impl Fn(&Visit) -> bool) {
-        // Each says goodbye with its last request.
-        self.0.lock().retain(|visit| !which(visit));
+        let left = self.0.lock().extract_if(.., |visit| which(visit)).collect::<Vec<_>>();
+        left.iter().for_each(|visit| visit.address.lock().leave());
+    }
+
+    /// Drops a session that its server does not know any more, or hears the end of from its agent.
+    fn forget(&self, gone: &Arc<Visit>) {
+        self.0.lock().retain(|visit| !Arc::ptr_eq(visit, gone));
     }
 
     fn find(&self, thread: ThreadId, server: &str, id: &str) -> Option<Arc<Visit>> {
@@ -99,7 +105,7 @@ pub async fn answer(app: &'static App, thread: ThreadId, server: Server, request
     let is_said = |name: &str| SAID.contains(&name) || name.starts_with(PARAMETER);
     let headers = parts.headers.iter().filter(|(name, _)| is_said(name.as_str()));
     let headers = headers.map(|(name, value)| (name.clone(), value.clone())).collect();
-    let message = serde_json::from_str(&body).unwrap_or_default();
+    let message = api::json::read(&body).unwrap_or_default();
     let asked = Asked { method: parts.method, headers, body, message };
     let id = parts.headers.get(SESSION).and_then(|id| id.to_str().ok());
     let mut leave = Leave::new(app, thread, &server);
@@ -154,7 +160,7 @@ async fn again(app: &'static App, (thread, server, id): (ThreadId, &Server, &str
         Some(visit) => {
             let address = visit.address.lock().clone();
             if is_goodbye {
-                app.mcp.visits.end(|one| std::ptr::eq(one, &*visit));
+                app.mcp.visits.forget(&visit);
                 return Ok((send(&address).await?, address, None));
             }
             let response = send(&address).await?;
@@ -180,7 +186,7 @@ async fn again(app: &'static App, (thread, server, id): (ThreadId, &Server, &str
     };
     let address = Arc::new(new(app, server));
     if let Err(trouble) = address.greet(visit.hello.clone()).await {
-        app.mcp.visits.end(|one| std::ptr::eq(one, &*visit));
+        app.mcp.visits.forget(&visit);
         return Err(trouble);
     }
     *visit.address.lock() = address.clone();
@@ -311,7 +317,7 @@ impl Relay {
 
 /// The version that a server chose in its answer to a greeting.
 fn learn(address: &Address, answer: &str) {
-    let answer = serde_json::from_str::<Value>(answer).unwrap_or_default();
+    let answer = api::json::read::<Value>(answer).unwrap_or_default();
     if let Some(version) = answer["result"]["protocolVersion"].as_str() {
         address.version.get_or_init(|| version.into());
     }

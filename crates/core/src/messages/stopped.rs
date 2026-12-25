@@ -5,6 +5,7 @@ use super::{Place, said};
 use crate::{
     attachments,
     error::Result,
+    moves,
     store::{Db, Tx},
 };
 use api::{
@@ -55,7 +56,7 @@ pub fn recall(
             let at = path.map_or_else(String::new, |path| format!(", at {path}"));
             lines.push(format!("[File: {name}{at}]"));
         }
-        lines.push(text);
+        lines.push(moves::note(tx, message)? + &text);
         lines.push("[Earlier interrupted user message]".into());
         lines.reverse();
         entries.push(lines.join("\n"));
@@ -67,11 +68,12 @@ pub fn recall(
 }
 
 /// The messages of a person that were stopped since the last turn that an agent went through with, the newest first. What
-/// Boite says by itself is none of them, and neither is a command of the agent.
+/// Boite says by itself is none of them, and neither is a command of the agent. An answer can be given in a turn that
+/// Boite began, a compaction, which no agent hears before that ends.
 fn unanswered(db: &Db, thread: ThreadId, mut seq: i64, received: Option<TurnId>) -> Result<Vec<i64>> {
     // One that took up another turn was told all of it again.
     let sql = "SELECT messages.seq, status, turns.id, turns.data ->> '$.execution.queuedInputInterrupted', messages.data ->> 'role' = 'user' AND head ->> 'activity' IS NULL
-                 AND turns.data ->> '$.execution.operation' IS NULL AS own, head ->> 'text'
+                 AND (status = 'stopped' OR turns.data ->> '$.execution.operation' IS NULL) AS own, head ->> 'text'
                FROM messages JOIN turns ON turns.id = turn JOIN parts ON message = messages.seq AND idx = 0
                WHERE messages.thread = ?1 AND messages.seq < ?2 AND (own
                  OR messages.data ->> 'role' = 'system' AND turns.data ->> '$.execution.operation' = 'resume')

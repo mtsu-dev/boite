@@ -4,8 +4,9 @@ use super::{fetch, head};
 use crate::core::{Core, Folder, repository, write};
 use api::files::{self, Content, FileContent};
 use serde_json::json;
+use std::fs;
 #[cfg(unix)]
-use std::{fs, time::Duration};
+use std::time::Duration;
 
 #[tokio::test]
 async fn a_file_that_cannot_be_shown_says_why() {
@@ -46,6 +47,25 @@ async fn a_file_that_cannot_be_shown_says_why() {
             fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
             assert_eq!(fs::read_to_string(&locked).unwrap(), "kept");
         }
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn the_mark_of_a_text_of_windows_is_kept_and_not_shown() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    for (there, saved) in [("\u{feff}# One", "\u{feff}# Two"), ("# One", "# Two")] {
+        write(&path, "notes.md", there);
+        let read = core.ask::<files::Read>(json!({ "threadId": id, "path": "notes.md" })).await;
+        let Content::Text { text, .. } = read.content else { panic!("{read:?}") };
+        assert_eq!(text, "# One");
+        let save = json!({ "threadId": id, "path": "notes.md", "text": "# Two" });
+        let written = core.ask::<files::Write>(save).await;
+        assert_eq!(fs::read_to_string(path.join("notes.md")).unwrap(), saved);
+        assert_eq!(written.bytes, saved.len() as u64);
     }
     core.stop().await;
 }

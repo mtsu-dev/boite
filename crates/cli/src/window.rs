@@ -3,8 +3,9 @@
 use crate::{
     args::Args,
     boite::{Boite, Said},
+    usage,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use api::{
     rules::{Name, Program},
     threads::ThreadParams,
@@ -13,15 +14,15 @@ use api::{
         Window,
     },
 };
-use std::path::{PathBuf, absolute};
+use std::{
+    path::{PathBuf, absolute},
+    str::FromStr,
+};
 
 pub const HELP: &str = include_str!("window/help.txt");
 
 pub async fn list(boite: Boite) -> Result<Said> {
-    match boite.args.words.first().map(String::as_str) {
-        None | Some("list") => boite.no_more_than(1)?,
-        Some(action) => bail!("window: unknown action {action}; boite window help lists them"),
-    }
+    boite.no_more_than(0)?;
     let answer = boite.call::<List>(ThreadParams { thread_id: boite.thread()? }).await?;
     let mut lines = match (&answer.support.reason, answer.windows.is_empty()) {
         (Some(why), _) => vec![format!("window capture is unavailable here: {why}")],
@@ -51,21 +52,27 @@ pub async fn screenshot(boite: Boite) -> Result<Said> {
         thread_id: boite.thread()?,
         target: target(&boite)?,
         output: output(&boite.args)?,
-        max: boite.args.value("--max")?,
-        crop: boite.args.text("--crop").map(crop).transpose()?,
+        max: whole(&boite.args, "--max")?,
+        crop: boite
+            .args
+            .read_as("--crop", crop, |_| "window --crop takes x,y,w,h in pixels, or in fractions from 0 to 1".into())?,
     };
     let shot = boite.call::<Screenshot>(params).await?;
     Said::new(written(&shot), &shot)
 }
 
 pub async fn clip(boite: Boite) -> Result<Said> {
+    let is_time = |seconds: &f64| seconds.is_finite() && *seconds >= 0.0;
+    let seconds = |text: &str| text.parse().ok().filter(is_time);
+    let seconds = boite.args.read_as("--seconds", seconds, |_| "window --seconds needs a number".into())?;
+    let Some(seconds) = seconds else { usage!("window clip needs --seconds (at most 10)") };
     let params = ClipParams {
         thread_id: boite.thread()?,
         target: target(&boite)?,
-        seconds: boite.args.value("--seconds")?.context("this needs --seconds, at most 10")?,
-        fps: boite.args.value("--fps")?,
+        seconds,
+        fps: whole(&boite.args, "--fps")?,
         output: output(&boite.args)?,
-        max: boite.args.value("--max")?,
+        max: whole(&boite.args, "--max")?,
     };
     let clip = boite.call::<Clip>(params).await?;
     let frames = format!("frames: {} over {} s at {} fps", clip.frames, clip.seconds, clip.fps);
@@ -90,12 +97,18 @@ pub async fn close(boite: Boite) -> Result<Said> {
 fn target(boite: &Boite) -> Result<Target> {
     boite.no_more_than(0)?;
     let args = &boite.args;
-    Ok(match (args.value("--id")?, args.text("--process"), args.text("--title")) {
-        (Some(id), None, None) => Target::Id(id),
-        (None, Some(process), None) => Target::Process(Program(process.into())),
-        (None, None, Some(title)) => Target::Title(Name(title.into())),
-        _ => bail!("this needs one of --id, --process and --title"),
+    if ["--id", "--process", "--title"].into_iter().filter(|option| args.has(option)).count() != 1 {
+        usage!("window needs exactly one of --id, --process or --title");
+    }
+    Ok(match (args.value("--id")?, args.text("--process")) {
+        (Some(id), _) => Target::Id(id),
+        (None, Some(process)) => Target::Process(Program(process.into())),
+        (None, None) => Target::Title(Name(args.own("--title").unwrap_or_default())),
     })
+}
+
+fn whole<T: FromStr>(args: &Args, option: &str) -> Result<Option<T>> {
+    args.read_as(option, |text| text.parse().ok(), |_| format!("window {option} needs a whole number"))
 }
 
 /// From where the command runs, which the core does not know.
@@ -104,13 +117,11 @@ fn output(args: &Args) -> Result<Option<PathBuf>> {
 }
 
 /// `x,y,w,h`: fractions when none is over 1 and one has a point, else pixels.
-fn crop(text: &str) -> Result<Crop> {
-    let wrong = || "--crop takes x,y,w,h in pixels, or in fractions from 0 to 1";
-    let sides: Vec<f64> =
-        text.split(',').map(|side| side.trim().parse()).collect::<Result<_, _>>().with_context(wrong)?;
-    let [x, y, width, height] = sides[..] else { bail!(wrong()) };
+fn crop(text: &str) -> Option<Crop> {
+    let sides: Vec<f64> = text.split(',').map(|side| side.trim().parse()).collect::<Result<_, _>>().ok()?;
+    let [x, y, width, height] = sides[..] else { return None };
     let is_fraction = text.contains('.') && sides.iter().all(|side| *side <= 1.0);
-    Ok(Crop { x, y, width, height, unit: if is_fraction { Unit::Fraction } else { Unit::Px } })
+    Some(Crop { x, y, width, height, unit: if is_fraction { Unit::Fraction } else { Unit::Px } })
 }
 
 fn written(Shot { window_id, process, path, size, source }: &Shot) -> Vec<String> {
@@ -134,6 +145,6 @@ mod tests {
         assert_eq!((half.x, half.height, half.unit), (0.5, 1.0, Unit::Fraction));
         assert_eq!(crop("0, 0, 1, 1").unwrap().unit, Unit::Px);
         assert_eq!(crop("10,20,300,1.5").unwrap().unit, Unit::Px);
-        assert!(crop("1,2,3").is_err() && crop("a,b,c,d").is_err());
+        assert!(crop("1,2,3").is_none() && crop("a,b,c,d").is_none());
     }
 }

@@ -1,7 +1,7 @@
 //! The conversations an agent finds: those it may write to, those put away that it may bring back, and those where
 //! something was said.
 
-use super::{OUT_OF_REACH, letter::agent, may_reach, reach, refusal};
+use super::{OUT_OF_REACH, are_near, hidden, letter::agent, reach, too_far};
 use crate::{
     error::{Result, refuse},
     messages, projects, search,
@@ -15,33 +15,51 @@ use api::{
     talk::{Archived, Config, Contact, Match, Named, UnarchiveParams},
     threads::{ArchiveParams, Thread, ThreadParams},
 };
-use std::{cmp::Reverse, collections::HashMap};
+use rusqlite::Params;
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 /// How many conversations a list has, the last to move first.
 pub const LISTED: usize = 100;
+/// Those that other agents find: the sub-agents too, but no salon of a council, which runs no agent.
+pub const LIVING: &str = "NOT archived AND data ->> 'councilId' IS NULL";
+/// Those that are not [private](Thread::is_private).
+pub const PUBLIC: &str = "data ->> 'incognito' IS NOT 1 AND data ->> 'incognitoParent' IS NOT 1";
 const FOUND: usize = 20;
-const EXCERPTS: u32 = 3;
+const EXCERPTS: usize = 3;
 const EXCERPT: usize = 160;
 const WORDS: usize = 8;
 
-/// Those of this machine that a conversation may write to.
+/// Those of this machine that a conversation may write to: the last of its own project, then those of the others that
+/// are among the last of all.
 pub fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
     let (own, config, reach) = (db.get::<Thread>(id)?, super::config(db, id)?, reach(db, id)?);
     if own.archived || config.mode == Mode::Off {
         return Ok(vec![]);
     }
-    let sql = "WHERE NOT archived AND parent IS NULL AND id <> ?1 ORDER BY project IS ?2 DESC, updated DESC";
-    let mut found = vec![];
-    for other in db.rows::<Thread>(sql, (id, own.project_id))? {
-        let theirs = super::config(db, other.id)?;
-        if theirs.mode != Mode::Off && may_reach(&own, &config, &other, &theirs, reach).is_none() {
-            found.push(contact(db, &other, theirs)?);
-            if found.len() == LISTED {
-                break;
-            }
-        }
-    }
-    Ok(found)
+    let near = match own.project_id {
+        Some(project) => last(db, false, "id <> ?1 AND project = ?2", (id, project))?,
+        None => vec![],
+    };
+    // The others are open to it, or not one of them is.
+    let is_wide = too_far(&config, &Config::default(), reach).is_none();
+    let others = if is_wide { last(db, true, "id <> ?1", [id])? } else { vec![] };
+    let others = others.into_iter().filter(|other| !are_near(&own, other));
+    near.into_iter().chain(others).map(|other| contact(db, &other, super::config(db, other.id)?)).collect()
+}
+
+/// The last to move of those that a condition selects and that agents may write to, from other projects too where
+/// `is_remote`. The journal chooses them: it may have thousands, and this opens those of the list alone.
+pub fn last(db: &Db, is_remote: bool, condition: &str, params: impl Params) -> Result<Vec<Thread>> {
+    let closed = if is_remote { "OR NOT data ->> '$.config.remote'" } else { "" };
+    let filter = format!(
+        "WHERE {condition} AND {LIVING} AND NOT EXISTS (SELECT 1 FROM documents
+           WHERE id = 'talk/' || threads.id AND (data ->> '$.config.mode' = 'off' {closed}))
+         ORDER BY updated DESC LIMIT {LISTED}"
+    );
+    db.rows(&filter, params)
 }
 
 pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
@@ -79,7 +97,7 @@ fn may_reopen(db: &Db, own: &Thread, target: &Thread) -> Result<bool> {
     let (config, theirs) = (super::config(db, own.id)?, super::config(db, target.id)?);
     let kept = target.archived && !target.incognito && own.id != target.id;
     let open = !own.archived && config.mode != Mode::Off && theirs.mode != Mode::Off;
-    Ok(kept && open && may_reach(own, &config, target, &theirs, reach(db, own.id)?).is_none())
+    Ok(kept && open && (are_near(own, target) || too_far(&config, &theirs, reach(db, own.id)?).is_none()))
 }
 
 pub fn archived(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Archived>> {
@@ -138,7 +156,7 @@ pub fn words(query: &str) -> Result<Vec<String>> {
 /// What a search reads of what was said.
 pub enum Chat {
     Open,
-    /// Another person sees it, each text as this leaves it.
+    /// Another person sees it, but for the texts that this changes: nobody hears that something was said in those.
     Veiled(fn(String) -> String),
     Closed,
 }
@@ -163,7 +181,7 @@ fn matched(
     contact: Contact,
     words: &[String],
     chat: &Chat,
-    said: &mut HashMap<String, HashMap<ThreadId, i64>>,
+    said: &mut HashMap<String, HashMap<ThreadId, Vec<i64>>>,
 ) -> Result<Option<Match>> {
     let fields = [
         ("title", Some(&contact.title)),
@@ -178,30 +196,43 @@ fn matched(
         .filter(|(_, value)| words.iter().any(|word| has(*value, word)))
         .map(|(name, _)| (*name).to_string())
         .collect();
-    let mut places = vec![];
+    let mut found = vec![];
     for word in words {
         if !said.contains_key(word) {
             let places = if matches!(chat, Chat::Closed) { HashMap::new() } else { search::said(db, word)? };
             said.insert(word.clone(), places);
         }
-        let place = contact.thread_id.thread().and_then(|thread| said[word].get(&thread));
-        if place.is_none() && !fields.iter().any(|(_, value)| has(*value, word)) {
+        let places = contact.thread_id.thread().and_then(|thread| said[word].get(&thread));
+        let its = places.map_or(Ok(vec![]), |places| excerpts(db, places, word, chat))?;
+        if its.is_empty() && !fields.iter().any(|(_, value)| has(*value, word)) {
             return Ok(None);
         }
-        places.extend(place.map(|place| (*place, word)));
+        found.extend(its.into_iter().enumerate());
     }
-    let mut excerpts = vec![];
-    places.dedup_by_key(|(place, _)| *place);
-    for (place, word) in places.into_iter().take(EXCERPTS as usize) {
-        if let Part::Text(Text { text, .. }) = messages::read(db, "seq = ?1", [place])? {
-            let text = if let Chat::Veiled(veil) = chat { veil(text) } else { text };
-            excerpts.push(around(&text, word));
-        }
-    }
+    // The last text with each of the words, then the ones before.
+    found.sort_by_key(|(turn, _)| *turn);
+    let mut once = HashSet::new();
+    found.retain(|(_, (place, _))| once.insert(*place));
+    let excerpts: Vec<_> = found.into_iter().map(|(_, (_, text))| text).take(EXCERPTS).collect();
     if !excerpts.is_empty() {
         matched.push("chat".into());
     }
     Ok(Some(Match { contact, matched, excerpts }))
+}
+
+/// What is around a word in the last texts that have it, but for those that whoever looks may not read.
+fn excerpts(db: &Db, places: &[i64], word: &str, chat: &Chat) -> Result<Vec<(i64, String)>> {
+    let mut found = vec![];
+    for place in places {
+        let Part::Text(Text { text, .. }) = messages::read(db, "seq = ?1", [place])? else { continue };
+        if !matches!(chat, Chat::Veiled(veil) if veil(text.clone()) != text) {
+            found.push((*place, around(&text, word)));
+        }
+        if found.len() == EXCERPTS {
+            break;
+        }
+    }
+    Ok(found)
 }
 
 /// The words of a text around one of them.
@@ -216,21 +247,101 @@ fn around(text: &str, word: &str) -> String {
     format!("{before}{}{after}", shown.trim())
 }
 
-/// A conversation that an agent may read: any that it may write to, done or not.
+/// A conversation that an agent may read: any that it finds, done or not.
 pub fn readable(db: &Db, own: ThreadId, target: ThreadId) -> Result<Contact> {
     let Some(thread) = db.find::<Thread>(target)? else { refuse!("target: no reachable thread has this address") };
     if own != target {
         let away = Thread { archived: false, ..thread.clone() };
-        if db.get::<Thread>(own)?.archived {
+        let reader = db.get::<Thread>(own)?;
+        if reader.archived {
             refuse!("an archived thread reads no other");
         }
-        match refusal(db, own, &away)? {
+        match hidden(db, own, &away)? {
             None => {}
             // What a setting closes, its owner opens.
-            Some(why) if why == OUT_OF_REACH => refuse!("target: {why}"),
+            Some(why) if why == OUT_OF_REACH && reader.project_id != thread.project_id => refuse!("target: {why}"),
             Some(_) => refuse!("target: {target} is not a contact this thread may reach; see boite threads"),
         }
     }
     let config = super::config(db, target)?;
     contact(db, &thread, config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{AccountId, CouncilId, ProjectId};
+    use serde_json::{Value, json};
+
+    fn put(db: &Db, table: &str, id: &str, row: &Value) {
+        db.all(&format!("INSERT INTO {table} (id, data) VALUES (?1, ?2)"), (id, row.to_string()), |_| Ok(())).unwrap();
+    }
+
+    fn thread(db: &Db, project: Option<ProjectId>, updated: i64, more: &Value) -> ThreadId {
+        let id = ThreadId::new();
+        let mut row = json!({ "id": id, "projectId": project, "title": "Words of a person", "titleSource": "prompt",
+            "providerId": "claude", "accountId": AccountId::new(), "model": null, "effort": null, "sessionId": null,
+            "permissionMode": "default", "cwd": "/home/somebody/projects/something", "branch": null, "status": "idle",
+            "unread": false, "archived": false, "pinned": false, "createdAt": 1, "updatedAt": updated });
+        row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        put(db, "threads", id.as_str(), &row);
+        id
+    }
+
+    fn allow(db: &Db, thread: ThreadId, mode: &str, remote: bool) {
+        let config = json!({ "config": { "mode": mode, "resources": "", "remote": remote, "paused": false } });
+        put(db, "documents", &format!("talk/{thread}"), &config);
+    }
+
+    fn ids(found: Vec<Contact>) -> Vec<ThreadId> {
+        found.into_iter().map(|contact| contact.thread_id.thread().unwrap()).collect()
+    }
+
+    /// A row that is no conversation stands behind the hundred of each list: whoever opens it fails.
+    #[test]
+    fn only_the_conversations_of_the_list_are_opened() {
+        let (db, here, there) = (Db::empty(), ProjectId::new(), ProjectId::new());
+        let own = thread(&db, Some(here), 9_000, &json!({}));
+        let more = [json!({ "archived": true }), json!({ "councilId": CouncilId::new() })];
+        for (at, more) in (8_000..).zip(&more) {
+            thread(&db, Some(here), at, more);
+            thread(&db, Some(there), at, more);
+        }
+        for project in [here, there] {
+            allow(&db, thread(&db, Some(project), 7_000, &json!({})), "off", true);
+        }
+        let (shut, far_shut) =
+            (thread(&db, Some(here), 6_001, &json!({})), thread(&db, Some(there), 6_000, &json!({})));
+        allow(&db, shut, "team", false);
+        allow(&db, far_shut, "team", false);
+        let secret = thread(&db, Some(there), 5_000, &json!({ "incognito": true }));
+        let under = thread(&db, Some(there), 4_999, &json!({ "incognitoParent": true }));
+        let mut all = vec![];
+        for at in (0..120).rev() {
+            let id = thread(&db, Some([here, there][at as usize % 2]), 1_000 + at, &json!({}));
+            allow(&db, id, "brief", true);
+            all.push(id);
+        }
+        for project in [here, there] {
+            for at in 0..60 {
+                thread(&db, Some(project), 500 + at, &json!({}));
+            }
+            put(&db, "threads", project.as_str(), &json!({ "projectId": project, "archived": false, "updatedAt": 1 }));
+        }
+
+        let near = ids(reachable(&db, own).unwrap());
+        assert_eq!((near.len(), near[0], near[1]), (LISTED, shut, all[1]), "the setting keeps it in its project");
+        put(&db, "documents", "settings", &json!({ "coordinationReach": "machine" }));
+        let wide = ids(reachable(&db, own).unwrap());
+        assert_eq!(wide[..LISTED], near);
+        // Fifty of the last hundred that are open to all are of its own project, and two of the others are private.
+        let far: Vec<_> = all[..98].iter().copied().step_by(2).collect();
+        assert_eq!(wide[LISTED..], [vec![secret, under], far].concat());
+
+        let public = last(&db, true, PUBLIC, []).unwrap();
+        assert_eq!(public.iter().map(|thread| thread.id).collect::<Vec<_>>()[..3], [own, all[0], all[1]]);
+        assert_eq!(public.len(), LISTED);
+        let shared = last(&db, true, &format!("project = ?1 AND {PUBLIC}"), [there]).unwrap();
+        assert_eq!((shared.len(), shared[0].id, shared[59].id), (LISTED, all[0], all[118]));
+    }
 }

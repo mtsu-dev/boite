@@ -62,7 +62,16 @@ async fn a_mention_wakes_the_operator_of_the_other_side() {
 
     // It reads what they share and answers there. Nobody else does, and it answers nothing but who asked for it.
     let chat = format!("contacts chat {}", bob.id);
-    holds(&ada.agent(&[&chat]).await, &["contacts.bot.chat: only the Contacts mochi's thread calls this"]);
+    let not_yours = "contacts.bot.chat: only the Contacts mochi's thread calls this";
+    let told = ada.agent(&[&chat, "contacts chat nope abc"]).await;
+    assert_eq!(told.matches(not_yours).count(), 2, "{told}");
+    let told = ada.agent(&["contacts", "contacts view"]).await;
+    let help = "Contacts mochi (only its own thread):";
+    holds(&told, &[help, "contacts.bot.view: only the Contacts mochi's thread calls this"]);
+    let no_number = "seq: expected a positive message number";
+    let told = ada.settles(&["contacts chat nope abc", "contacts reply nope x hello", &format!("{chat} abc")]).await;
+    holds(&told, &["coreId: expected a linked contact on this machine", no_number]);
+    assert_eq!(told.matches(no_number).count(), 2, "{told}");
     let answer = format!("contacts reply {} {asked} It is dry now", bob.id);
     let wrong = format!("contacts reply {} {human} It is not", bob.id);
     let told = ada.settles(&[&chat, &answer, &answer, &wrong]).await;

@@ -1,10 +1,14 @@
 //! What a chat app of this machine is told of the work, with one that this test plays.
 
+#[cfg(unix)]
+use crate::core::PATIENCE;
 use crate::core::{Core, Folder};
 use api::presence::{Set, SetParams, Status};
 use client::Client;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(unix)]
+use tokio::time::timeout;
 
 /// Where a chat app listens, by the name that a client is told.
 #[cfg(unix)]
@@ -52,6 +56,23 @@ async fn say(app: &mut (impl AsyncWriteExt + Unpin), body: Value) {
     app.write_u32_le(1).await.unwrap();
     app.write_u32_le(body.len() as u32).await.unwrap();
     app.write_all(body.as_bytes()).await.unwrap();
+}
+
+/// A bridge that somebody starts from a service has no folder of the session, and listens where it is told.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_chat_app_from_outside_the_session_is_found() {
+    let folder = Folder::new();
+    let [session, other] = ["run", "tmp"].map(|name| folder.path().join(name));
+    std::fs::create_dir_all(&session).unwrap();
+    let app = App::new(&other);
+    let env = [("XDG_RUNTIME_DIR", session), ("TMPDIR", other)];
+    let core = Core::start_with(&folder, env.map(|(name, path)| (name, path.to_string_lossy().into_owned()))).await;
+    let (desktop, ..) = Client::connect(&core.url, &core.token, "shell").await.unwrap();
+    assert!(desktop.call::<Set>(&doing("2 agents")).await.unwrap().active);
+    let mut app = timeout(PATIENCE, app.accept()).await.expect("it is spoken to");
+    assert_eq!(hear(&mut app).await.unwrap().0, 0);
+    core.stop().await;
 }
 
 fn doing(details: &str) -> SetParams {

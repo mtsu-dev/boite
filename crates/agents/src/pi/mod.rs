@@ -125,6 +125,8 @@ struct Turn {
 impl Pi {
     pub fn open(session: &Session, out: &mut Out) -> Self {
         let mut pi = Self { session: session.clone(), ..Self::default() };
+        // The last process made a summary that no request has shown the size of.
+        pi.turn.is_shorter = session.measured.as_ref().is_some_and(|context| context.pending == Some(true));
         if !session.bare {
             pi.order("get_commands", json!({}), Asked::Commands, out);
         }
@@ -264,7 +266,7 @@ impl Pi {
 
 impl Codec for Pi {
     fn line(&mut self, line: &str, out: &mut Out) {
-        let Ok(told) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(told) = api::json::read::<Value>(line) else { return };
         if told["type"] == "response" {
             let Some(to) = self.asked.remove(words(&told["id"])) else { return };
             let refused = || string(&told["error"]).unwrap_or(format!("pi refused {}", words(&told["command"])));

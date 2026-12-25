@@ -1,7 +1,7 @@
 //! Two projects of two people that belong together: their agents see each other's conversations, and nobody else's.
 
 use super::{Person, letters::Desk, meet, relay::list};
-use crate::{core::words, group::AsItIs};
+use crate::{core::words, group::AsItIs, team::spawn};
 use api::{
     contacts::Updated,
     providers::SetEnabled,
@@ -154,6 +154,30 @@ async fn belong_together(host: Person, mut guest: Person) {
     }
     assert!(bob.hears("Which blue is it?").await.contains("CONTACT"));
     assert_eq!(ada.became(&sent).await["status"], "delivered");
+
+    // One that its owner keeps to its own project is not shown to the other any more, who hears of that.
+    let bobs = |found: &Value| {
+        found["threads"].as_array().unwrap().iter().filter(|one| one["ref"]["project"] == bob.place()).count()
+    };
+    ada.sees(&here, |found| bobs(found) == 1).await;
+    bob.core().rests(bob.thread).await;
+    for (remote, shown) in [(false, 0), (true, 1)] {
+        let config = json!({ "mode": "brief", "resources": "", "remote": remote, "paused": false });
+        // What it heard before says nothing of this.
+        ada.person.core.heard();
+        bob.core().ask::<talk::Configure>(json!({ "threadId": bob.thread, "config": config })).await;
+        ada.person.core.hear::<Changed>(|_| true).await;
+        ada.sees(&here, |found| bobs(found) == shown).await;
+    }
+
+    // Who works for the other's agent is shown as well.
+    let child = spawn(bob.core(), bob.thread, "I sand the door\n/allow rest").await;
+    let of_child = |found: &Value| {
+        found["threads"].as_array().unwrap().iter().find(|one| one["ref"]["threadId"] == json!(child)).cloned()
+    };
+    let found = ada.sees(&here, |found| of_child(found).is_some()).await;
+    let page = json!({ "threadId": ada.thread, "sharedProjectId": id, "target": of_child(&found).unwrap()["ref"] });
+    assert_ne!(ada.core().ask::<AsItIs<Read>>(page).await["entries"], json!([]));
 
     // An owner changes only what is its own.
     let asked = json!({

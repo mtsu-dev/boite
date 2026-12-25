@@ -10,4 +10,6 @@ test('a Drafts conversation is not offered a move to another machine; a project 
   const thread = (projectId: string) => ({ id: 't', projectId, parentThreadId: null, agentSessionId: null, archived: false, incognito: false }) as unknown as ThreadSummary;
   expect(canMoveToMachine(store, thread('p-app'))).toBe(true);
   expect(canMoveToMachine(store, thread('p-drafts'))).toBe(false);
+  // The notice of a move that failed asks this too: a mochi goes from its own page.
+  expect(canMoveToMachine(store, { ...thread('p-app'), agentSessionId: 'mochi' })).toBe(false);
 });

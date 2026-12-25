@@ -183,6 +183,14 @@ async fn profiles_lead_to_the_folder_and_get_their_files_back() {
     assert_eq!(of(&status, "Claude Code").state, LinkState::Linked);
     assert!(of(&status, "Grok").error.unwrap().contains("changed outside Boite"));
 
+    // Rules of its person that an agent reads first came since.
+    let first = home.join(".pi/agent/AGENTS.override.md");
+    assert_eq!(of(&status, "pi").state, LinkState::Linked);
+    fs::write(&first, "First.\n").unwrap();
+    let pi = of(&core.call::<Get>(Empty {}).await, "pi");
+    assert!(pi.state == LinkState::Blocked && pi.error.unwrap().contains("AGENTS.override.md takes precedence"));
+    fs::remove_file(first).unwrap();
+
     // The skills are a click of their own, for the agents that are here.
     let claude =
         |status: &Status| status.skills.iter().flatten().find(|it| it.harness == Harness::Claude).cloned().unwrap();
@@ -370,11 +378,11 @@ async fn each_agent_is_told_of_the_skills_for_it() {
     let (_, thread) = born(&mut core, &folder, "Pixel").await;
     let path = folder.data().join("skills").join("boite-finding").join("SKILL.md");
     let (said, skill) = (told(&folder, thread), fs::read_to_string(&path).unwrap());
-    let line = format!(
-        "boite-finding: When: on a routine or event wake you notice something the user did not ask about and would want to know. Not for: an answer to the user, or the news a routine exists to report.\nFile: {}\n",
-        path.display()
-    );
-    assert!(said.contains(&line) && said.contains("`boite logs problems`"), "{said}");
+    let line = "boite-finding: When: on a routine or event wake you notice something the user did not ask about and would want to know. Not for: an answer to the user, or the news a routine exists to report.\n";
+    // They are side by side: where one is tells where all are.
+    let files = path.display().to_string().replace("boite-finding", "<name>");
+    assert!(said.contains(&format!("before using one.\nFiles: {files}\n")), "{said}");
+    assert!(said.contains(line) && said.contains("`boite logs problems`"), "{said}");
     assert!(skill.contains("whose first line starts with `[spotted]`"), "{skill}");
 
     let other = core.thread(&folder).await.id;
@@ -388,7 +396,7 @@ async fn each_agent_is_told_of_the_skills_for_it() {
     core.call::<Configure>(Config { boite_guide: Some(false), ..config(&root) }).await;
     core.turn(thread, "One").await;
     let said = told(&folder, thread);
-    assert!(said.contains(&format!("boite-finding ({})", path.display())) && !said.contains(&line), "{said}");
+    assert!(said.contains(&format!("boite-finding ({})", path.display())) && !said.contains(line), "{said}");
     assert!(said.contains("[quiet]") && !said.contains("boite logs problems"), "{said}");
     assert_eq!(fs::read_to_string(&path).unwrap(), skill);
     core.stop().await;

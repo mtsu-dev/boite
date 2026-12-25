@@ -76,6 +76,14 @@ async fn an_agent_knows_who_its_account_is() {
     assert_eq!(told(&shown), (AccountStatus::Ok, None));
     core.hear::<Updated>(|event| event.0.id == id && event.0.identity.as_deref() == Some("me@example.com")).await;
     core.stop().await;
+
+    fs::remove_file(folder.path().join("claude")).unwrap();
+    let core = alone(&folder).await;
+    let away = core.refused::<accounts::Check>(json!({ "accountId": id, "refresh": true })).await;
+    assert!(away.message.contains("is not installed on this machine"), "{}", away.message);
+    let left = list(&core).await.into_iter().find(|account| account.id == id).unwrap();
+    assert_eq!(told(&left), (AccountStatus::Ok, Some("me@example.com".into())), "nobody said otherwise");
+    core.stop().await;
 }
 
 #[tokio::test]

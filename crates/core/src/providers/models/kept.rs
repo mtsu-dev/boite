@@ -1,9 +1,14 @@
 //! What Boite keeps of the models of an account.
 
-use crate::{error::Result, providers::Provider, store::Document};
+use crate::{
+    error::Result,
+    providers::Provider,
+    store::{Document, Tx},
+};
 use agents::Protocol;
 use api::{
-    AccountId,
+    AccountId, Json, Time,
+    accounts::Account,
     providers::{Catalog, Model},
 };
 use serde::{Deserialize, Serialize};
@@ -72,6 +77,28 @@ impl Kept {
 impl Document for Kept {
     const NAME: &'static str = "models";
     type Id = AccountId;
+}
+
+/// What the Boite before this one had listed for an account, and when: shown until the agent said it again, which the
+/// first look asks of it, as nothing tells here what the list was read from.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Before {
+    account_id: AccountId,
+    models: Vec<Model>,
+    probed_at: Time,
+    own: Option<Vec<Model>>,
+}
+
+pub fn take_over(tx: &mut Tx, lists: Vec<Before>) -> Result<()> {
+    for list in lists {
+        let kept = Kept::of(tx, list.account_id)?;
+        if kept.catalog.is_none() && tx.find::<Account>(list.account_id)?.is_some() {
+            let catalog = Some(Catalog { models: Json::new(&list.models), probed_at: list.probed_at });
+            Kept { catalog, own: list.own.unwrap_or_default(), ..kept }.put(tx, list.account_id)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

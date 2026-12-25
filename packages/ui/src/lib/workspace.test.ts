@@ -1862,6 +1862,36 @@ test('network signals every 2.5 seconds leave a handshake that takes 3 seconds t
   }
 });
 
+test('a core held at two addresses is in the lists once: as it is on screen, else where it answers, else as it came first', () => {
+  const w = new Workspace();
+  const held = (id: string, coreId = 'b', names = {}) => {
+    const store = new Store();
+    store.connection = 'ready';
+    store.core = { hostname: 'studio', dataDir: '/d', channel: 'stable', coreId, ...names } as unknown as Store['core'];
+    return { id, label: id, store };
+  };
+  const [first, second] = [held('http://192.168.1.20:1'), held('http://100.64.0.2:1')];
+  const listed = () => w.machinesOr(w.active).map((machine) => machine.id);
+  w.machines = [first, second];
+  expect(listed()).toEqual([first.id]);
+  first.store.connection = 'connecting';
+  expect(listed()).toEqual([second.id]);
+  w.active = first.store;
+  expect(listed()).toEqual([first.id]);
+  // Two machines of one name and one folder are two, and so are two folders of one machine.
+  w.machines = [first, held('http://10.0.0.3:1', 'c'), held('http://10.0.0.4:1', 'b', { dataDir: '/trial' }), held('http://10.0.0.5:1', undefined, { coreId: undefined })];
+  expect(listed()).toHaveLength(4);
+});
+
+test('a machine out of reach at its own address, known from its copy here, gives way in the lists to where it answers', () => {
+  const w = new Workspace();
+  const names = { hostname: 'studio', dataDir: '/d', channel: 'stable' };
+  const away = { connection: 'connecting', core: null, startupProjectIdentity: names, startupCoreId: 'b' } as unknown as Store;
+  const answers = { connection: 'ready', core: { ...names, coreId: 'b' } } as unknown as Store;
+  w.machines = [{ id: 'http://192.168.1.20:1', label: 'Studio', store: away }, { id: 'http://100.64.0.2:1', label: 'Studio', store: answers }];
+  expect(w.machinesOr(w.active).map((machine) => machine.id)).toEqual(['http://100.64.0.2:1']);
+});
+
 test('a right-to-left machine name is isolated, so the tag after it stays after it; a Latin one is left as it is', () => {
   expect(isolated('תחנה')).toBe('⁨תחנה⁩');
   expect(isolated('studio')).toBe('studio');

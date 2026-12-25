@@ -1,9 +1,9 @@
 //! A command that an agent wants run as root, which BoiteOS holds until its person answers.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, PATIENCE};
 use api::{
     ThreadId,
-    messages::Decision,
+    messages::{Decision, Role},
     permissions::{Answer, AnswerParams, List, Permission, Requested, Resolved},
     threads::{AboutParams, Archive},
 };
@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
+    time::timeout,
 };
 
 /// The part of the system that holds them.
@@ -26,7 +27,7 @@ impl System {
 
     async fn hears(&mut self) -> Value {
         let mut line = String::new();
-        self.0.read_line(&mut line).await.unwrap();
+        timeout(PATIENCE, self.0.read_line(&mut line)).await.expect("the core says something").unwrap();
         serde_json::from_str(&line).unwrap()
     }
 
@@ -99,8 +100,17 @@ async fn a_command_waits_for_its_person_whatever_the_mode() {
     let mut system = System::meets(&listener).await;
     assert!(waiting(&mut core, thread).await.is_empty());
 
-    core.ask::<Archive>(json!({ "threadId": thread, "archived": true })).await;
-    system.asks("r6", thread, "/etc").await;
+    // Its card goes with the answer that it is in.
+    let cut = system.asks_in(&mut core, "r6", thread, "/etc").await;
+    let prompt = core.said_by(Role::User, thread).await[0];
+    core.rewind(thread, prompt).await;
     assert_eq!(system.hears().await, json!({ "answer": { "id": "r6", "allow": false } }));
+    assert_eq!(core.hear::<Resolved>(|it| it.request_id == cut.id).await.unanswered, Some(true));
+    assert!(waiting(&mut core, thread).await.is_empty());
+
+    core.turn(thread, "Hello again.").await;
+    core.ask::<Archive>(json!({ "threadId": thread, "archived": true })).await;
+    system.asks("r7", thread, "/etc").await;
+    assert_eq!(system.hears().await, json!({ "answer": { "id": "r7", "allow": false } }));
     core.stop().await;
 }

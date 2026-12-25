@@ -1,6 +1,10 @@
 //! The pull requests of the conversations on a desk, and of those that they started: a merge and checks that fail are news,
 //! once, for each mochi. One that it sees for the first time is only noted.
 
+use super::{
+    ARCHIVED,
+    news::{Follower, followers},
+};
 use crate::{
     error::Result,
     mochis::facts::{self, BATCH, Fact},
@@ -11,7 +15,7 @@ use crate::{
 use api::{
     MochiId, ThreadId,
     mochis::{Checks, PullState, WatchedPull},
-    pulls::{LinkedPullRequest, PullState as State},
+    pulls::{LinkedPullRequest, PullState as State, Seen},
     threads::Thread,
 };
 use serde_json::json;
@@ -124,13 +128,24 @@ fn compare(tx: &mut Tx, mochi: MochiId, thread: &Thread, place: ThreadId, before
     }
     let known = serde_json::to_string(&known)?;
     tx.execute("UPDATE desk SET pull = ?3 WHERE mochi = ?1 AND thread = ?2", (mochi, place, known))?;
-    if !super::hears(tx, mochi, place)? {
+    if desk.archived && desk.archived_at.is_none_or(|at| at + ARCHIVED <= tx.now) {
         return Ok(());
     }
+    let Some(Follower { waits, .. }) = followers(tx, place)?.into_iter().find(|one| one.mochi == mochi) else {
+        return Ok(());
+    };
     for pull in news {
-        facts::tell(tx, mochi, told(thread, &desk, &pull))?;
+        facts::tell(tx, mochi, Fact { waits, ..told(thread, &desk, &pull) })?;
     }
     Ok(())
+}
+
+/// How many of its checks fail, and on which commit.
+fn failing(thread: &Thread, url: &str) -> String {
+    let watch = thread.pull_request_watches.iter().find(|watch| watch.url == url);
+    let seen = watch.and_then(|watch| watch.seen.as_ref());
+    let said = |seen: &Seen| format!(" ({} of {} failed on {})", seen.checks.failed, seen.checks.total, seen.head);
+    seen.map(said).unwrap_or_default()
 }
 
 fn told(thread: &Thread, desk: &Thread, pull: &WatchedPull) -> Fact {
@@ -145,9 +160,15 @@ fn told(thread: &Thread, desk: &Thread, pull: &WatchedPull) -> Fact {
         let done = format!("Mark the thread done (boite thread done {}) once nothing is left in it.", desk.id);
         format!("Pull request #{number} of {of}, was merged: {}. {done}", json!(url))
     } else {
-        let whom = if is_own { "it" } else { "its parent" };
-        let steer = format!("steer {whom} with boite send {} if it is not fixing them.", desk.id);
-        format!("Checks fail on pull request #{number} of {of}: {}. {steer}", json!(url))
+        let status = json!(thread.status);
+        let status = status.as_str().unwrap_or_default();
+        let (whom, whose) = if is_own {
+            ("it", format!("Its thread is {status}"))
+        } else {
+            ("its parent", format!("Thread {} is {status}", thread.id))
+        };
+        let steer = format!("{whose}; steer {whom} with boite send {} if it is not fixing them.", desk.id);
+        format!("Checks fail on pull request #{number} of {of}{}: {}. {steer}", failing(thread, url), json!(url))
     };
     let key = format!("pull:{url}");
     Fact { key, text, thread: Some(desk.id), needs: !is_merged, after: BATCH, ..Fact::default() }

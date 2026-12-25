@@ -10,7 +10,9 @@ use api::{
     panel_apps::{
         Allow, Ask, Change, Changed, Create, List, Open, PanelApp, Pin, Read, Remove, Restore, Revoke, Save, Update,
     },
-    threads::{Archive, Thread},
+    projects,
+    threads::{self, Archive, Thread},
+    trash,
 };
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
@@ -77,6 +79,37 @@ async fn whoever_writes_from_an_older_version_is_refused() {
     assert!(core.ask::<List>(json!({ "threadId": own.id })).await.is_empty());
     let left: u32 = folder.journal().query_row("SELECT count(*) FROM panel_pages", [], |row| row.get(0)).unwrap();
     assert_eq!(left, 0);
+    core.stop().await;
+}
+
+/// Whoever takes the conversation, or its project, back finds them as they were.
+#[tokio::test]
+async fn they_come_back_with_their_conversation() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let mut core = start(&folder, &internet).await;
+    let own = core.thread(&folder).await;
+    let app = core.ask::<Create>(clock(&own)).await;
+    let with = |more: Value| of(&own, &app, more);
+    core.ask::<Ask>(with(json!({ "spec": { "kind": "thread" } }))).await;
+    core.ask::<Update>(with(json!({ "version": 1, "html": "<svg></svg>" }))).await;
+    let read = async |core: &Core| json!(core.ask::<Read>(with(json!({}))).await);
+    let before = read(&core).await;
+    let its = json!({ "threadId": own.id });
+    core.ask::<threads::Remove>(its.clone()).await;
+    core.hear::<Changed>(|told| told.change == Change::Remove).await;
+    core.ask::<trash::Restore>(its.clone()).await;
+    core.hear::<Changed>(|told| told.change == Change::Update).await;
+    assert_eq!(read(&core).await, before);
+    core.ask::<projects::Remove>(json!({ "projectId": own.project_id })).await;
+    core.ask::<projects::Add>(json!({ "path": own.cwd })).await;
+    assert_eq!(read(&core).await, before);
+    let first = core.ask::<Restore>(with(json!({ "version": 2, "restore": 1 }))).await;
+    assert_eq!(first.html, "<b>12</b>");
+    let kept = "SELECT count(*) FROM documents WHERE id LIKE 'panel-apps/%'";
+    let kept = || folder.journal().query_row(kept, [], |row| row.get::<_, u32>(0)).unwrap();
+    assert_eq!(kept(), 0);
+    core.ask::<threads::Remove>(its).await;
+    assert_eq!(kept(), 1);
     core.stop().await;
 }
 
@@ -205,7 +238,7 @@ async fn an_agent_keeps_its_apps_with_the_command_line() {
     let other = core.thread(&folder).await;
     let sql = "SELECT data ->> '$.session.instructions' FROM runs WHERE id = ?1";
     for (thread, is_own) in [(own.id, true), (other.id, false)] {
-        core.ask::<api::threads::Update>(json!({ "threadId": thread, "title": "Boards" })).await;
+        core.ask::<threads::Update>(json!({ "threadId": thread, "title": "Boards" })).await;
         core.answer(thread, "hello").await;
         let told: String = folder.journal().query_row(sql, [thread.to_string()], |row| row.get(0)).unwrap();
         assert!(told.contains("`boite app help`") && told.contains("\"mission\":\"Tasks\"") == is_own, "{told}");

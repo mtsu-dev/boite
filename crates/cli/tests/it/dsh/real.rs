@@ -77,7 +77,7 @@ async fn a_turn_works_in_its_fence_and_the_next_process_knows_it() {
     ran.sort();
     assert_eq!(ran, ["claude", "codex"]);
     let asked = set.gateway.asked().pop().unwrap();
-    assert_eq!((&asked["reasoning_effort"], &asked["thinking"]["type"]), (&json!("max"), &json!("enabled")));
+    assert_eq!((&asked["reasoning_effort"], &asked["thinking"]), (&json!("max"), &Value::Null));
     core.stop().await;
 
     let mut core = set.core().await;
@@ -94,7 +94,7 @@ async fn a_turn_works_in_its_fence_and_the_next_process_knows_it() {
     let asked = set.gateway.asked().pop().unwrap();
     let heard = asked["messages"].to_string();
     assert!(heard.contains("All seen.") && !heard.contains("once more"), "{heard}");
-    assert_eq!((&asked["reasoning_effort"], &asked["thinking"]["type"]), (&Value::Null, &json!("disabled")));
+    assert_eq!((&asked["reasoning_effort"], &asked["thinking"]), (&json!("none"), &Value::Null));
     let compact = CompactParams { thread_id: fork.id, expected_selection_version: None };
     let turn = core.call::<Compact>(compact).await;
     core.done(turn.id).await;
@@ -105,11 +105,15 @@ async fn a_turn_works_in_its_fence_and_the_next_process_knows_it() {
 
 #[tokio::test]
 async fn dsh_can_be_steered_asked_and_stopped() {
+    // Its own rules stop a command that writes, and it asks for more when the model does.
+    let mut wider = json!({ "command": "boite where > out", "description": "A test" });
+    wider["sandbox_permissions"] = json!("workspace-write");
+    wider["justification"] = json!("It writes a file");
     let script = [
         vec![bash("sleep 1")],
         vec![Say::Text("Both.")],
         vec![Say::Text("I begin."), Say::Hold],
-        vec![bash("echo out > out")],
+        vec![Say::Call("bash", wider)],
         vec![Say::Text("It is there.")],
     ];
     let Some(set) = open(script).await else { return };
@@ -132,7 +136,9 @@ async fn dsh_can_be_steered_asked_and_stopped() {
     assert_eq!(core.decide(Decision::Allow).await.tool_name, "bash");
     core.done(turn.id).await;
     assert_eq!(core.last_words(thread.id).await, "It is there.");
-    assert!(set.folder.path().join("project/out").exists());
+    // And `boite` works within those rules too.
+    let out = fs::read_to_string(set.folder.path().join("project/out")).unwrap();
+    assert!(out.contains(&thread.id.to_string()), "{out}");
     let asked = set.gateway.asked().pop().unwrap();
     assert!(asked.to_string().contains("write it"), "{asked}");
     core.stop().await;

@@ -40,7 +40,14 @@ async fn mochis_that_become_one_keep_what_they_follow_elsewhere() {
     soon("the other machine knows that one", async || known(both).await == 2 && known(bob).await == 0).await;
 
     rested(&mut pair.near.core, both).await;
+    // What waits to be told goes back to the one that follows it.
+    let waits = format!(
+        "INSERT INTO facts (mochi, key, text, thread, wakes, needs, at) VALUES ('{both}', 'remote:news', 'Dry.', '{memo}', 0, 0, 1)"
+    );
+    pair.near.folder.journal().execute_batch(&waits).unwrap();
     pair.near.core.ask::<Undo>(json!({ "agentId": both })).await;
+    let told = format!("SELECT count(*) FROM facts WHERE key = 'remote:news' AND mochi = '{bob}'");
+    assert_eq!(count(&pair.near.folder, &told), 1);
     assert_eq!(follows(&pair.near.core, pair.mochi).await, [(other, Origin::Followed)]);
     assert_eq!(follows(&pair.near.core, bob).await, bobs);
     soon("it knows each again", async || known(both).await == 0 && known(bob).await == 2).await;

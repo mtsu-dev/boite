@@ -22,7 +22,7 @@ struct Wanted {
 }
 
 /// The most letters kept of a complaint.
-const COMPLAINT: usize = 1000;
+const COMPLAINT: usize = 2000;
 
 impl Tab {
     /// Changes what is known of the page, and says so when its title, its address or its health is another.
@@ -54,18 +54,17 @@ impl Tab {
                 Ok(page) if page.lost.is_none() => page.document,
                 _ => return,
             };
-            let (main, mut known) = (self.main(), String::new());
+            // The first one is none that is known: a page without a title says so, and is not named by its address.
+            let (main, mut asked) = (self.main(), [Value::Null]);
             loop {
-                let asked = [known.into()];
-                tokio::select! {
-                    title = main.once::<String>("titled", &asked) => match title {
-                        Ok(title) => known = title,
-                        // It has no script, as a file has none, or it is gone.
-                        Err(_) => break,
-                    },
+                let title = tokio::select! {
+                    title = main.once::<String>("titled", &asked) => title,
                     _ = page.wait_for(|page| page.lost.is_some() || page.document != document) => break,
-                }
-                self.is_titled(document, &known);
+                };
+                // It has no script, as a file has none, or it is gone.
+                let Ok(title) = title else { break };
+                self.is_titled(document, &title);
+                asked = [title.into()];
             }
         }
     }
@@ -84,9 +83,14 @@ impl Tab {
     pub(crate) fn read_title(self: &Arc<Self>) {
         let tab = self.clone();
         tokio::spawn(async move {
-            let document = tab.page().document;
+            let (document, is_ready) = {
+                let page = tab.page();
+                (page.document, page.ready)
+            };
             let title: Result<String> = tab.main().call("get", &[json!("title")]).await;
-            title.into_iter().filter(|title| !title.is_empty()).for_each(|title| tab.is_titled(document, &title));
+            // One that is still read may have a title further down.
+            let title = title.into_iter().filter(|title| is_ready || !title.is_empty());
+            title.for_each(|title| tab.is_titled(document, &title));
         });
     }
 
@@ -205,7 +209,7 @@ impl Tab {
             drop(session.send("Runtime.runIfWaitingForDebugger", json!({})));
             return Ok(());
         }
-        prepare(&session);
+        prepare(&session, self.page().listed);
         self.apart.lock().insert(target_info["targetId"].as_str().unwrap_or_default().into(), session);
         tokio::spawn(self.clone().follow(events));
         Ok(())
@@ -226,6 +230,18 @@ impl Tab {
             self.goes_on(&request_id);
         }
         Ok(())
+    }
+
+    /// Begins or ends the list of what the page asks its servers for.
+    pub(crate) fn list_calls(&self, is_listed: bool) {
+        self.page.send_modify(|page| {
+            page.listed = is_listed;
+            if is_listed {
+                page.calls.forget();
+            }
+        });
+        keep_answers(&self.session, is_listed);
+        self.apart.lock().values().for_each(|session| keep_answers(session, is_listed));
     }
 
     /// Whether a frame is this page or one in it.
@@ -330,14 +346,19 @@ pub fn complaint(kind: &str, level: &str, text: &str, url: Option<String>) -> Co
 
 /// Has a document say what it asks its servers for and which frames have a process of their own, then lets it go on:
 /// its first script finds everything in place.
-pub fn prepare(session: &Session) {
-    // What it keeps of the answers, for whoever reads one again.
-    let kept = json!({ "maxTotalBufferSize": 8 << 20, "maxResourceBufferSize": 2 << 20, "maxPostDataSize": 64 << 10 });
-    drop(session.send("Network.enable", kept));
+pub fn prepare(session: &Session, is_listed: bool) {
+    keep_answers(session, is_listed);
     let frames = json!([{ "type": "iframe" }, { "type": "worker" }]);
     let attach = json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": frames });
     drop(session.send("Target.setAutoAttach", attach));
     drop(session.send("Runtime.runIfWaitingForDebugger", json!({})));
+}
+
+/// Has a document keep what its servers answer while somebody lists its calls, and nothing before.
+fn keep_answers(session: &Session, is_listed: bool) {
+    let (all, one) = if is_listed { (20 << 20, 4 << 20) } else { (0, 0) };
+    let kept = json!({ "maxTotalBufferSize": all, "maxResourceBufferSize": one, "maxPostDataSize": 64 << 10 });
+    drop(session.send("Network.enable", kept));
 }
 
 pub fn say(session: &Session, Identity { user_agent, metadata }: &Identity) {

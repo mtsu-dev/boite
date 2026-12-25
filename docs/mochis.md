@@ -407,8 +407,9 @@ model or effort, nor proposes changing them, unless you ask.
 Under Engine settings, Brain folder moves every mochi's brain to a folder you
 choose, a Git repository of your own for example. Each mochi gets a folder named
 after it. Account access, on the same page, chooses which mochis may use each
-account, their subagents included. Stop this core stops every mochi on this
-machine and disconnects its clients.
+account, their subagents included. A mochi that may no longer use its account
+says so in the list and on its page, and its routines wait until it may. Stop
+this core stops every mochi on this machine and disconnects its clients.
 
 ### A new conversation
 

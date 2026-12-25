@@ -22,6 +22,8 @@ const LOADING: [&str; 13] = [
 const ADDRESSES: [&str; 5] = ["src", "href", "xlink:href", "poster", "data"];
 const STYLES: [&str; 10] =
     ["style", "fill", "stroke", "mask", "clip-path", "filter", "marker-start", "marker-mid", "marker-end", "cursor"];
+/// The other attributes of a drawing that have a color or a font.
+const LOOKS: [&str; 4] = ["color", "stop-color", "flood-color", "font-family"];
 /// What has a color, a drawing's own attribute among it, and the names of the common ones.
 const COLORED: [&str; 9] =
     ["", "fill", "stroke", "color", "stop-color", "background", "background-color", "border", "border-color"];
@@ -41,9 +43,9 @@ pub struct Built {
 
 /// The page with every file it names in it. They are looked for from `folder`, and stay inside `cwd`.
 pub fn build(source: &str, folder: &Path, cwd: &Path) -> Built {
-    let mut page = Page { source, folder, cwd, room: HEAVIEST, problems: vec![], colors: vec![], fonts: vec![] };
+    let (problems, colors, fonts) = (vec![], vec![], vec![]);
+    let mut page = Page { source, folder, cwd, room: HEAVIEST, problems, colors, fonts, scheme: false };
     let mut edits: Vec<(Range<usize>, String)> = vec![];
-    let mut scheme = false;
     for tag in tags(source) {
         for (name, at) in &tag.attributes {
             let value = &source[at.clone()];
@@ -51,13 +53,16 @@ pub fn build(source: &str, folder: &Path, cwd: &Path) -> Built {
                 edits.push((at.clone(), page.style(value, folder, at.start, true)));
             } else if ADDRESSES.contains(&&**name) && LOADING.contains(&&*tag.name) {
                 edits.extend(page.embed(&tag, at, value.trim()));
+            } else if LOOKS.contains(&&**name) {
+                page.look(&format!("{name}:{value}"), false);
             }
-            scheme |= tag.name == "meta" && name == "name" && value.eq_ignore_ascii_case("color-scheme");
+            page.scheme |= tag.name == "meta" && name == "name" && value.eq_ignore_ascii_case("color-scheme");
         }
         if tag.name == "style" {
             let style = &source[tag.body.clone()];
-            scheme |= style.contains("color-scheme:");
             edits.push((tag.body.clone(), page.style(style, folder, tag.body.start, false)));
+        } else if tag.name == "script" {
+            page.look_in_script(&source[tag.body.clone()]);
         }
     }
     let (mut html, mut from) = (String::new(), 0);
@@ -70,7 +75,7 @@ pub fn build(source: &str, folder: &Path, cwd: &Path) -> Built {
         }
     }
     html += &source[from..];
-    let advice = page.advice(scheme);
+    let advice = page.advice();
     Built { html, problems: page.problems, advice }
 }
 
@@ -83,6 +88,8 @@ struct Page<'a> {
     problems: Vec<String>,
     colors: Vec<String>,
     fonts: Vec<String>,
+    /// It says itself whether it is light or dark.
+    scheme: bool,
 }
 
 impl Page<'_> {
@@ -204,22 +211,35 @@ impl Page<'_> {
                     self.fonts.push(value.into());
                 }
             }
-            for word in values(value) {
-                let hex = word.strip_prefix('#').is_some_and(|hex| {
-                    matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|letter| letter.is_ascii_hexdigit())
-                });
-                let function = ["rgb(", "rgba(", "hsl(", "hsla("].iter().any(|start| {
-                    word.strip_prefix(start).is_some_and(|rest| rest.starts_with(|first: char| first.is_ascii_digit()))
-                });
-                let named = COLORED.contains(&&*name) && NAMES.contains(&&*word);
-                if (hex || function || named) && !self.colors.contains(&word) {
-                    self.colors.push(word);
-                }
+            self.scheme |= name == "color-scheme";
+            self.look_for_colors(&name, value);
+        }
+    }
+
+    /// Notes the colors that a script draws with, on a canvas or in what it writes. A word like `red` may mean anything
+    /// there.
+    fn look_in_script(&mut self, script: &str) {
+        let ends = ['"', '\'', '`', ':', ';', '{', '}'];
+        without_comments(script).split(ends).for_each(|text| self.look_for_colors("script", text));
+    }
+
+    /// Notes the colors among the words of what `name` is set to.
+    fn look_for_colors(&mut self, name: &str, value: &str) {
+        for word in values(value) {
+            let hex = word.strip_prefix('#').is_some_and(|hex| {
+                matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|letter| letter.is_ascii_hexdigit())
+            });
+            let function = ["rgb(", "rgba(", "hsl(", "hsla("].iter().any(|start| {
+                word.strip_prefix(start).is_some_and(|rest| rest.starts_with(|first: char| first.is_ascii_digit()))
+            });
+            let named = COLORED.contains(&name) && NAMES.contains(&&*word);
+            if (hex || function || named) && !self.colors.contains(&word) {
+                self.colors.push(word);
             }
         }
     }
 
-    fn advice(&self, scheme: bool) -> Vec<String> {
+    fn advice(&self) -> Vec<String> {
         let mut advice = vec![];
         if !self.colors.is_empty() {
             let shown = self.colors.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
@@ -237,7 +257,7 @@ impl Page<'_> {
                  the page already has."
             ));
         }
-        if scheme {
+        if self.scheme {
             advice.push("Remove the page's color-scheme declaration. The view follows the app's theme.".into());
         }
         advice
@@ -305,6 +325,7 @@ mod tests {
             ("secret.txt", "no"),
             ("ui/a b.png", "png"),
             ("ui/css/look.css", "b{background:url('../a b.png')}"),
+            ("ui/css/dark.css", "html{color-scheme:dark}"),
             ("ui/run.js", "run('é</script></SCRIPT>')"),
         ] {
             fs::write(cwd.join(path), text).unwrap();
@@ -384,6 +405,16 @@ mod tests {
             ),
             ("<style>p{font-family:Arial, sans-serif}</style>", vec!["a font of its own (Arial, sans-serif)"]),
             ("<style>:root{color-scheme:dark}</style>", vec!["Remove the page's color-scheme"]),
+            ("<style>:root{Color-Scheme : dark}</style>", vec!["Remove the page's color-scheme"]),
+            ("<html style='color-scheme: dark'>", vec!["Remove the page's color-scheme"]),
+            ("<link rel=stylesheet href=css/dark.css>", vec!["Remove the page's color-scheme"]),
+            ("<style>/* color-scheme: */ @media (prefers-color-scheme:dark){p{margin:0}}</style>", vec![]),
+            ("<text font-family=\"Arial, sans-serif\"/>", vec!["a font of its own (Arial, sans-serif)"]),
+            ("<stop stop-color=\"#F00\"/><stop stop-color=blue>", vec!["2 fixed colors (#f00, blue) will"]),
+            (
+                "<script>/* #fff */ pen.fillStyle = '#0f0'; draw({color:\"rgb(1, 2, 3)\"}, 'red', x.#add)</script>",
+                vec!["2 fixed colors (#0f0, rgb(1,2,3)) will"],
+            ),
         ] {
             let advice = built(source).advice;
             assert_eq!(advice.len(), told.len(), "{source}: {advice:?}");

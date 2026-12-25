@@ -245,6 +245,10 @@ impl Acp {
     }
 
     pub(super) fn finish(&mut self, outcome: Outcome, out: &mut Out) {
+        if outcome == Outcome::Stopped {
+            // A failure that a stop comes across is no part of the answer.
+            self.output.finish(false, &LastStep::default(), out);
+        }
         self.release(out);
         self.output = Output::default();
         self.ending = Ending::None;

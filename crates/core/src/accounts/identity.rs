@@ -110,6 +110,8 @@ async fn ask(app: &'static App, id: AccountId, why: Why) -> Result<Account> {
         if !can {
             return if why == Why::Unasked { Ok(account) } else { app.write(|tx| look(tx, id, true)) };
         }
+        // Nothing is known of an account whose agent is not there to say it.
+        provider.installed()?;
         let said = match timeout(PATIENCE, answer(app, &account, &provider)).await {
             Ok(said) => said,
             Err(_) => Err(late(&provider)),

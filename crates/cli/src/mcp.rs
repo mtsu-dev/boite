@@ -68,7 +68,7 @@ pub async fn run(boite: Boite) -> Result<Said> {
     let mut lines = lines();
     let mut asked = HashMap::<String, JoinHandle<()>>::new();
     while let Some(line) = lines.recv().await {
-        let message: Value = match serde_json::from_str(&line?) {
+        let message: Value = match api::json::read(line?) {
             Ok(message) => message,
             Err(error) => {
                 say(

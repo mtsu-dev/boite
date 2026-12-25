@@ -129,7 +129,7 @@ fn repeat(told: &mut NetworkDetail, page: &str) {
             told.notes.push("BODY stands for the request body shown above".into());
         }
         // As the value it is, which reads better than a text in a text.
-        Some(body) => options.push(match serde_json::from_str::<Value>(body) {
+        Some(body) => options.push(match api::json::read::<Value>(body) {
             Ok(value) => format!("body: JSON.stringify({value})"),
             Err(_) => format!("body: {}", json!(body)),
         }),

@@ -133,18 +133,20 @@ pub fn engine(app: &'static App, profile: &str) -> Result<Engine> {
     })
 }
 
-/// Deletes the folders of the profiles that nobody has any more, once their browsers ended.
+/// Deletes the folders of the profiles that nobody has any more, once their browsers ended. A core that was killed
+/// leaves some, so this is done with its first browser too.
 pub async fn prune(app: &'static App) -> Result<()> {
+    // Read before the names: a folder made meanwhile is of a profile that is new.
+    let folders: Vec<_> = fs::read_dir(app.dir.join("browser")).into_iter().flatten().flatten().collect();
     let known = names(app);
     let gone: Vec<_> = {
-        let chromes = app.browsers.chromes.0.lock();
-        let gone = chromes.iter().filter(|(profile, _)| !known.contains_key(*profile));
-        gone.map(|(profile, chrome)| (profile.clone(), chrome.clone())).collect()
+        let mut chromes = app.browsers.chromes.0.lock();
+        chromes.extract_if(|profile, _| !known.contains_key(profile)).collect()
     };
     for (_, chrome) in gone {
         chrome.end().await;
     }
-    for entry in fs::read_dir(app.dir.join("browser")).into_iter().flatten().flatten() {
+    for entry in folders {
         let name = entry.file_name().to_string_lossy().into_owned();
         // An earlier version gave each private browser a folder of its own.
         let is_private = name.strip_prefix("private-").is_some_and(|rest| rest.len() == 36);

@@ -154,6 +154,21 @@ async fn it_says_why_it_does_not_start() {
     assert!(!url.0 && url.1.lines().any(|line| line.ends_with(why)), "{url:?}");
 }
 
+/// Every phone that was paired looks for it at the port it had.
+#[tokio::test]
+async fn it_says_that_its_port_was_taken() {
+    let folder = Folder::new();
+    let package = Package::new(&folder);
+    Core::start(&folder).await.stop().await;
+    let before = record(&folder)["port"].as_u64().unwrap() as u16;
+    let _other = std::net::TcpListener::bind(("127.0.0.1", before)).unwrap();
+    let core = Core::called(&package.program(), &folder, &["--channel", "dev"], []).await;
+    let told = format!("port {before} of the previous run is taken, listening on {}", record(&folder)["port"]);
+    let log = folder.data().join("logs/core.ndjson");
+    soon("the log says so", async || fs::read_to_string(&log).is_ok_and(|log| log.contains(&told))).await;
+    core.stop().await;
+}
+
 #[cfg_attr(target_os = "macos", ignore = "a Mac has no second address of its own")]
 #[tokio::test]
 async fn it_listens_at_the_address_it_was_told_and_nowhere_else() {

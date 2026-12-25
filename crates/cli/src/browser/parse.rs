@@ -248,9 +248,13 @@ fn scroll(words: &mut Words) -> Result<Action> {
         "right" => (1.0, 0.0),
         x => {
             // Two distances, as it was first typed.
-            let x = x.parse().with_context(|| format!("browser scroll takes up, down, left or right, not {x}"))?;
+            let x = x.parse().ok().with_context(|| format!("browser scroll takes up, down, left or right, not {x}"))?;
             let y = words.need("a y distance")?;
-            return Ok(Action::Scroll { x, y: y.parse().with_context(|| format!("{y:?} is no distance"))?, selector });
+            return Ok(Action::Scroll {
+                x,
+                y: y.parse().ok().with_context(|| format!("{y:?} is no distance"))?,
+                selector,
+            });
         }
     };
     let far = words.next().map_or(Ok(300), |far| words.whole::<i32>("distance", &far))?;

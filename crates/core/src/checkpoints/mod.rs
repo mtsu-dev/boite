@@ -15,7 +15,8 @@ use crate::{
     App,
     error::{Error, Result, log, refuse},
     git::Git,
-    snapshot::{Change, PATIENCE, Repository, Snapshot, drop_store, held},
+    incognito,
+    snapshot::{Change, PATIENCE, Repository, Snapshot, drop_store, held, refuse_vast},
     store::{Db, Row, Tx},
 };
 use api::{ThreadId, TurnId, threads::Thread};
@@ -79,15 +80,22 @@ impl Checkpoint {
     }
 }
 
-fn copies(app: &App) -> PathBuf {
-    app.dir.join("copies")
+/// Where the copies of a folder are that is in no repository. Those of an incognito conversation leave with its folder.
+fn copies(app: &App, folder: &Path) -> PathBuf {
+    let incognito = incognito::root(app);
+    if folder.starts_with(&incognito) { incognito } else { app.dir.clone() }.join("copies")
+}
+
+/// An incognito conversation leaves nothing in a folder of the person.
+fn has_none(app: &App, thread: &Thread) -> bool {
+    thread.is_private() && !Path::new(&thread.cwd).starts_with(incognito::root(app))
 }
 
 async fn repository_of(app: &App, folder: &Path, store: &Path) -> Result<Repository> {
     if !fs::try_exists(folder).await? {
         refuse!("The working directory {} is not there any more.", folder.display());
     }
-    let ours = copies(app);
+    let ours = copies(app, folder);
     let found =
         if store.starts_with(&ours) { Repository::own(folder, &ours).await? } else { Repository::open(folder).await? };
     if found.store != store {
@@ -100,27 +108,31 @@ async fn repository_of(app: &App, folder: &Path, store: &Path) -> Result<Reposit
 /// they will do.
 async fn repository_at(app: &App, folder: &Path, head: &Result<Option<Head>>) -> Result<Repository> {
     match head {
-        Ok(Some(_)) => Repository::open(folder).await,
-        Ok(None) | Err(_) => Repository::own(folder, &copies(app)).await,
+        Ok(Some(_)) => {
+            refuse_vast(folder, &copies(app, folder), true)?;
+            Repository::open(folder).await
+        }
+        Ok(None) | Err(_) => Repository::own(folder, &copies(app, folder)).await,
     }
 }
 
-/// The turns that work now on files of a folder. A repository inside another one has its own.
+/// The turns that work now on files of a folder. A repository inside another one has its own, but not one inside a folder
+/// that is in none.
 fn working(app: &App, db: &Db, root: &Path, store: &Path) -> Result<Vec<Checkpoint>> {
-    let ours = copies(app);
+    let ours = copies(app, root);
     let running = "WHERE data ->> 'after' IS NULL AND id IN (SELECT id FROM turns WHERE status = 'running')";
     let mut running = db.rows::<Checkpoint>(running, [])?;
     running.retain(|other| {
         let near = other.root.starts_with(root) || root.starts_with(&other.root);
-        near && (other.store == store || other.store.starts_with(&ours) && store.starts_with(&ours))
+        near && (other.store == store || other.store.starts_with(&ours) || store.starts_with(&ours))
     });
     Ok(running)
 }
 
-/// Notes the files a turn starts from. Of an incognito conversation there is nothing to keep.
+/// Notes the files a turn starts from.
 pub async fn before(app: &'static App, thread: &Thread, turn: TurnId) {
     let (root, started) = (PathBuf::from(&thread.cwd), Instant::now());
-    if thread.is_private() || app.disks.heavy.lock().contains(&root) {
+    if has_none(app, thread) || app.disks.heavy.lock().contains(&root) {
         return;
     }
     let noted = async {
@@ -296,11 +308,13 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
             for store in stores {
                 let _ = Git::at(store).run(["update-ref", "-d", &held(thread)]).await;
             }
-            let Ok(mut ours) = fs::read_dir(copies(app)).await else { return };
-            while let Ok(Some(store)) = ours.next_entry().await.map(|entry| entry.map(|entry| entry.path())) {
-                let used = "SELECT id FROM checkpoints WHERE store = ?1 LIMIT 1";
-                if let Ok(None::<String>) = app.read(|view| view.one(used, [store.to_string_lossy()])) {
-                    drop_store(&store).await;
+            for kept in [app.dir.clone(), incognito::root(app)] {
+                let Ok(mut ours) = fs::read_dir(kept.join("copies")).await else { continue };
+                while let Ok(Some(store)) = ours.next_entry().await.map(|entry| entry.map(|entry| entry.path())) {
+                    let used = "SELECT id FROM checkpoints WHERE store = ?1 LIMIT 1";
+                    if let Ok(None::<String>) = app.read(|view| view.one(used, [store.to_string_lossy()])) {
+                        drop_store(&store).await;
+                    }
                 }
             }
         });

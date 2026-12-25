@@ -1,15 +1,19 @@
 //! Workflows: plans whose steps are subagents, and what happens to a run on its way.
 
 mod items;
+mod pauses;
 mod states;
 mod terminal;
 
-use crate::core::{Core, Folder, shown, soon, words};
+use crate::{
+    core::{Core, Folder, shown, soon, words},
+    team::spawn,
+};
 use api::{
     ThreadId,
     messages::Role,
     questions::{self, Asked, Question},
-    team::{self, PauseOrigin},
+    team::{self, PauseOrigin, Settlement},
     threads::{self, BackgroundWait, Updated},
     turns::{self, Finished},
     workflows::{self, Changed, Run, RunStatus, StepStatus},
@@ -83,6 +87,21 @@ async fn conversations(core: &Core, thread: ThreadId) -> usize {
     assert!(core.ask::<team::Get>(json!({ "threadId": thread })).await.agents.is_empty());
     let threads = core.ask::<threads::List>(json!({ "includeArchived": true })).await.read().unwrap();
     threads.iter().filter(|one| one.parent_thread_id == Some(thread)).count()
+}
+
+/// Its question is on the row of its parent, for a person.
+#[tokio::test]
+async fn a_step_that_asks_wakes_nobody() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let run = run(&core, thread, json!([{ "id": "paint", "task": "/ask Which?" }])).await;
+    let asked = asks(&mut core, "Which?").await;
+    assert_eq!(core.row(thread).await.subagent_questions[0].thread_id, asked.thread_id);
+    assert!(core.ask::<team::Get>(json!({ "threadId": thread })).await.messages.is_empty());
+    assert!(core.messages(thread).await.is_empty());
+    core.reply(&asked, "Blue").await;
+    when(&mut core, &run, |run| run.delivered).await;
 }
 
 #[tokio::test]
@@ -279,6 +298,46 @@ async fn whoever_pauses_or_stops_it_decides_when_it_goes_on() {
     assert_eq!(told(&core, thread).await.len(), 1, "whoever stopped it knows");
 }
 
+/// Nobody writes to the conversation for a step, so there is no other result to put with that of a subagent.
+#[tokio::test]
+async fn a_subagent_does_not_wait_for_a_step_beside_it() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let run = run(&core, thread, json!([{ "id": "a", "task": "/ask a?" }])).await;
+    let a = asks(&mut core, "a?").await;
+    let child = spawn(&core, thread, "all is done").await;
+    let waited = core.ask::<team::Wait>(json!({ "threadId": thread, "timeoutMs": 60_000 })).await;
+    let agents = waited.agents.iter().map(|agent| agent.thread.read().unwrap().id).collect::<Vec<_>>();
+    assert_eq!((waited.state, waited.timed_out, agents), (Settlement::Settled, false, vec![child]));
+    core.hear::<Finished>(|event| event.0.thread_id == thread).await;
+    core.reply(&a, "yes").await;
+    when(&mut core, &run, |run| run.delivered).await;
+}
+
+#[tokio::test]
+async fn what_compacting_a_step_costs_is_of_its_run() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let steps = json!([{ "id": "a", "task": "one two" }, { "id": "b", "after": ["a"], "task": "/ask b?" }]);
+    let run = run(&core, thread, steps).await;
+    let b = asks(&mut core, "b?").await;
+    let used = |run: &Run| run.nodes[0].instances[0].usage.unwrap().input_tokens;
+    let before = when(&mut core, &run, |_| true).await;
+    let a = before.nodes[0].instances[0].thread_id.unwrap();
+    core.subscribe(a).await;
+    let compacted = core.ask::<threads::Compact>(json!({ "threadId": a })).await;
+    core.finished(compacted.id).await;
+    // This agent makes room for nothing, unlike the others.
+    let costs = "UPDATE turns SET data = json_set(data, '$.usage.inputTokens', 40) WHERE id = ?1";
+    folder.journal().execute(costs, [compacted.id.to_string()]).unwrap();
+    let after = when(&mut core, &run, |_| true).await;
+    assert_eq!(used(&after), used(&before) + 40);
+    core.reply(&b, "yes").await;
+    when(&mut core, &run, |run| run.delivered).await;
+}
+
 #[tokio::test]
 async fn a_step_whose_work_ended_without_waking_it_is_asked_for_its_result() {
     let folder = Folder::new();
@@ -320,7 +379,7 @@ async fn a_loop_runs_until_its_condition_holds() {
     let mut core = start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let steps = json!([
-        { "id": "fix", "task": "fix it" },
+        { "id": "fix", "task": "/told fix it" },
         { "id": "review", "after": ["fix"], "task": "/ask good?", "output": { "verdict": "string" },
           "repeat": { "from": "fix", "until": { "path": "review.verdict", "equals": "yes" }, "max": 2 } },
         { "id": "report", "task": "{{review.verdict}}" },
@@ -341,6 +400,11 @@ async fn a_loop_runs_until_its_condition_holds() {
     let fixer = failed.nodes[0].instances[0].thread_id.unwrap();
     let said = core.messages(fixer).await.iter().map(|message| words(&message.parts)).collect::<String>();
     assert!(said.contains("another round, round 2 of 2") && said.contains(r#"{"verdict":"no"}"#), "{said}");
+    // Its instructions say that too, which is all that is left of it once its conversation is compacted.
+    let mut answers = core.messages(fixer).await.into_iter().filter(|message| message.head.role == Role::Assistant);
+    let told = words(&answers.next().unwrap().parts);
+    let role = format!("Boite workflow step fix (run {}). Your final answer", run.id);
+    assert_eq!(told.matches(&role).count(), 2, "{told}");
 
     control(&core, &run, "retry", None).await;
     assert_ne!(answer(&mut core, "good?", &verdict("yes")).await, first, "a round more starts afresh");

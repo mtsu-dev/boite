@@ -68,8 +68,8 @@ to approve two requests, approve the other conversation first.
   the gateway says it takes none.
 - Some Codex models, GPT 6.3 Astra for instance, offer Persistent, a level
   that keeps working on a long task instead of stopping early. Boite puts no
-  time limit on a turn; an agent update or a restart pauses it and resumes it
-  ([updates](updates.md)).
+  time limit on a turn; an update of the agent pauses it and resumes it, and it
+  goes on through an update or a restart of Boite ([updates](updates.md)).
 - The lightning button goes through the speeds the model offers, such as Fast
   and Ultrafast, then back to Standard speed. Each speed shows once, in the
   app's language.
@@ -152,13 +152,14 @@ device. A conversation with no message yet shows nothing.
   After a compaction Boite made by asking for a summary, the summary goes
   first and the excerpts start after it. When a background copy replaces the
   session, the native summary stays with that agent. A fresh session, even on
-  the same account if the original session was lost, gets the exchanges
-  since the copy began and any interrupted request from that turn. Switching does not compact.
+  the same account if the original session was lost, gets the same excerpts as
+  without one, and any interrupted request. Switching does not compact.
   Private reasoning and past approvals do not carry over.
 - When the conversation holds more than 200,000 tokens, Boite asks before an
   account switch that starts a fresh session. It switches directly when the
   other account can resume its saved session.
-- An agent that cannot read images refuses a conversation that holds images.
+- An agent that cannot read images goes on with the names of the images of the
+  conversation, without their content.
 - The conversation, its folder and its worktree stay where they are.
 - After a change of account or agent, the line in the conversation says
   "context handed over". Select it to see how many messages went in full, how

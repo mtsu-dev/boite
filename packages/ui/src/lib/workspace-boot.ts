@@ -71,12 +71,34 @@ export function takePreview(workspace: Workspace, id: string): Machine | undefin
   return drawn;
 }
 
+/** The core an entry reaches, with the names its projects are drawn under (`projectKey`): as it said, or as the copy kept here does before any hello. */
+function reaches({ store }: Machine): string | null {
+  const said = store.core ?? store.startupProjectIdentity, coreId = store.core?.coreId ?? store.startupCoreId;
+  return said?.hostname && coreId ? JSON.stringify([coreId, said.hostname, said.dataDir, said.channel]) : null;
+}
+
+/**
+ * One core can be held at two addresses: paired by hand at one of them, brought by its group at the other, until one entry
+ * gives way. The lists draw it once, as it is on screen, else where it answers, else as it came first.
+ */
+function eachOnce(workspace: Workspace, held: Machine[]): Machine[] {
+  if (held.length < 2) return held;
+  const drawn = new Map<string, Machine>();
+  const rank = ({ store }: Machine) => (store === workspace.active ? 2 : store.connection === 'ready' ? 1 : 0);
+  for (const machine of held) {
+    const core = reaches(machine), other = core === null ? undefined : drawn.get(core);
+    if (core !== null && (other === undefined || rank(machine) > rank(other))) drawn.set(core, machine);
+  }
+  const once = held.filter((machine) => { const core = reaches(machine); return core === null || drawn.get(core) === machine; });
+  return once.length === held.length ? held : once;
+}
+
 /** Includes remembered previews while the workspace connects its machines. */
 export function visibleMachines(workspace: Workspace, fallback: Store): Machine[] {
   const { machines, previews } = workspace;
   const home = previews.some((m) => m.store === fallback) ? workspace.primary : fallback;
   const listed = machines.length ? machines : [{ id: home.endpointUrl ?? 'local', label: strings.machines.local, store: home }];
-  return previews.length ? [...listed, ...previews.filter((m) => !listed.some((l) => l.id === m.id))] : listed;
+  return eachOnce(workspace, previews.length ? [...listed, ...previews.filter((m) => !listed.some((l) => l.id === m.id))] : listed);
 }
 
 /** Lets go of the drawn machines `add` will not take. One the owner went to gives the window back to the machine it opened on. */

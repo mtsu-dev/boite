@@ -177,9 +177,7 @@ pub fn asker(db: &Db, app: &App, thread: ThreadId) -> Result<Correspondent> {
     if !config.remote {
         refuse!("threadId: cross-machine coordination is disabled for this thread");
     }
-    if config.paused {
-        refuse!("coordination paused by the owner");
-    }
+    talk::check_free(db, thread.id)?;
     tier::check_sender(db, None, &thread)?;
     mail::card(db, app, &thread)
 }

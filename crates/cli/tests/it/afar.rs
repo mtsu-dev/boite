@@ -9,6 +9,7 @@ use crate::{
     core::{Core, soon, words},
     group::AsItIs,
     mochis::{born, count, snapshot, until},
+    mochis_passes::{apart, run},
     moves::Machine,
 };
 use api::{
@@ -18,7 +19,7 @@ use api::{
     mochis::{Origin, PutOnDesk, Snapshot, Watch, WatchState},
     projects, questions,
     residents::{self, Act, Answer, List, Read, Row, View},
-    settings, threads,
+    routines, settings, threads, turns,
 };
 use serde_json::{Value, json};
 
@@ -230,6 +231,25 @@ async fn a_mochi_is_not_woken_by_what_it_only_wrote_to() {
     pair.put(pair.other, true).await.unwrap();
     pair.far.core.prompt(pair.other, "/say The paper is torn.").await;
     heard(true).await;
+}
+
+/// Its person has some time to answer a permission there, and its routines apart read what it follows.
+#[tokio::test]
+async fn a_permission_there_waits_and_a_pass_reads_there() {
+    let mut pair = Pair::new(false, false).await.unwrap();
+    pair.lets(true).await;
+    pair.put(pair.other, true).await.unwrap();
+    let read = format!("/run boite thread show {}/{}", pair.far.id, pair.other);
+    let look = apart(&pair.near.core, pair.mochi, &read).await;
+    let turn = pair.near.core.ask::<routines::Run>(run(&look, "one")).await.turn_id;
+    let ended = pair.near.core.hear::<turns::Finished>(|ended| ended.0.id == turn).await.0;
+    let said = pair.near.core.last_words(ended.thread_id).await;
+    assert!(said.contains(&pair.other.to_string()) && !said.contains("expected the conversation"), "{said}");
+
+    let began = api::Time::now().0;
+    pair.far.core.prompt(pair.other, "/permit").await;
+    let waits = format!("SELECT count(*) FROM facts WHERE key LIKE 'remote:%:permission:%' AND at >= {began} + 150000");
+    soon("it hears of it later", async || count(&pair.near.folder, &waits) == 1).await;
 }
 
 /// A machine that is off is said to be, wherever a mochi needs it, and all goes on once it is back.

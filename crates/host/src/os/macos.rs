@@ -15,7 +15,9 @@ pub use fence::fence;
 pub use processes::*;
 pub use sandbox::Walls;
 
-use std::{future::pending, io, path::PathBuf};
+use super::unix::family::Process;
+use rustix::process::Pid;
+use std::{fs, future::pending, io, path::PathBuf};
 
 /// What counts the bytes of the disks and of the network for an agent, in the words of the contract.
 pub const METERS: [&str; 2] = ["macos-rusage", "unavailable"];
@@ -38,6 +40,10 @@ pub fn launcher() -> Option<&'static str> {
     None
 }
 
+pub fn handed(_leader: Pid, _born: u64, _all: &[Process]) -> Option<Process> {
+    None
+}
+
 /// Every program finds them by itself.
 pub fn certificates() -> Option<String> {
     None
@@ -47,6 +53,9 @@ pub fn certificates() -> Option<String> {
 pub fn documents() -> Option<PathBuf> {
     None
 }
+
+/// Only Linux is told that a file is not read again.
+pub fn read_once(_: &fs::File) {}
 
 /// The system does that well by itself.
 pub fn share_memory() {}

@@ -7,6 +7,7 @@ use crate::{
     files,
     git::{Git, records},
     projects,
+    store::Db,
 };
 use api::{ThreadId, Time, projects::Project, worktrees::Worktree};
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -14,7 +15,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
-use tokio::fs;
+use tokio::{fs, task::spawn_blocking};
 
 /// Reads that decide nothing see the commits as they were made, and fetch none.
 const AS_MADE: [&str; 2] = ["--no-replace-objects", "--no-lazy-fetch"];
@@ -114,28 +115,37 @@ fn parse(output: &[u8]) -> Vec<Listed> {
 }
 
 /// Every conversation there is or was until it is gone for good, by its folder.
-pub(super) fn holders(app: &'static App) -> Result<Vec<Holder>> {
+pub(super) async fn holders(app: &'static App) -> Result<Vec<Holder>> {
+    // A folder may be on a machine that is away, which takes long to tell. Neither a request nor the journal waits.
+    spawn_blocking(move || {
+        let cwds = "SELECT data ->> 'cwd' FROM threads UNION SELECT data ->> 'cwd' FROM trash";
+        let cwds = app.read(|view| view.all(cwds, [], |row| row.get::<_, String>(0)))?;
+        let folders = cwds.into_iter().map(|cwd| (cwd.clone(), key(cwd))).collect();
+        app.read(|view| standing(view, folders))
+    })
+    .await?
+}
+
+/// The same, given where the folders lie.
+fn standing(db: &Db, mut folders: HashMap<String, PathBuf>) -> Result<Vec<Holder>> {
     let sql = "SELECT id, data ->> 'title', data ->> 'cwd', data ->> 'archived', data ->> 'updatedAt',
                       coalesce(at, iif(data ->> 'archived', coalesce(data ->> 'archivedAt', data ->> 'updatedAt'), NULL)),
                       coalesce(data ->> 'parentThreadId', '') <> '', at IS NOT NULL,
                       data ->> 'status' NOT IN ('idle', 'error')
                FROM (SELECT id, data, NULL AS at FROM threads UNION ALL SELECT id, data, at FROM trash)";
-    let mut folders = HashMap::<String, PathBuf>::new();
-    app.read(|view| {
-        view.all(sql, [], |row| {
-            let cwd = row.get::<_, String>(2)?;
-            let folder = folders.entry(cwd).or_insert_with_key(|cwd| key(cwd)).clone();
-            Ok(Holder {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                folder,
-                archived: row.get::<_, Option<bool>>(3)?.unwrap_or_default(),
-                updated: row.get(4)?,
-                settled: row.get(5)?,
-                is_child: row.get(6)?,
-                is_deleted: row.get(7)?,
-                is_busy: row.get(8)?,
-            })
+    db.all(sql, [], |row| {
+        let cwd = row.get::<_, String>(2)?;
+        let folder = folders.entry(cwd).or_insert_with_key(|cwd| key(cwd)).clone();
+        Ok(Holder {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            folder,
+            archived: row.get::<_, Option<bool>>(3)?.unwrap_or_default(),
+            updated: row.get(4)?,
+            settled: row.get(5)?,
+            is_child: row.get(6)?,
+            is_deleted: row.get(7)?,
+            is_busy: row.get(8)?,
         })
     })
 }
@@ -143,7 +153,7 @@ pub(super) fn holders(app: &'static App) -> Result<Vec<Holder>> {
 /// The worktrees of a project for a person, and never the one it is itself.
 pub(super) async fn shown(app: &'static App, project: &Project) -> Result<Vec<Worktree>> {
     let all = listed(app, project).await?;
-    let (own, holders) = (key(&project.path), holders(app)?);
+    let (own, holders) = (key(&project.path), holders(app).await?);
     let bases = defaults(&Git::at(&project.path)).await.unwrap_or_default();
     let others = all.iter().filter(|one| !one.is_main && one.key != own);
     let looks = others.map(|one| describe(app, project, one, &holders, Some(&bases)));

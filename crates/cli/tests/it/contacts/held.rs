@@ -91,6 +91,10 @@ async fn what_a_contact_wrote_waits_for_the_owner() {
     let waits = |text: &'static str| move |state: &Value| state["mail"][0]["text"] == text;
     let state = ada.until(waits("Another note")).await;
     assert_eq!(held(&at_rest(&mut ada).await), (&Value::Null, &json!(false)));
+    // Her agent can look at it all the same, so the next turn does without her tools.
+    let look = [format!("threads log {}/{}", bob.id, bob.thread), "browser status".into()];
+    let told = said(&mut ada.person.core, thread, &commands(look)).await;
+    holds(&told, &["Another note", "browser.command: this conversation is handling contact instructions"]);
     // One of her own agents does not wait behind it.
     let near = ada.person.core.thread(&ada.person.folder).await.id;
     let to = json!({ "coreId": "local", "threadId": ada.thread });

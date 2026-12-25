@@ -96,7 +96,7 @@ pub fn tell(tx: &mut Tx, mochi: MochiId, fact: Fact) -> Result<()> {
 }
 
 /// Whether it was not one too many.
-fn is_told(tx: &mut Tx, mochi: MochiId, fact: Fact) -> Result<bool> {
+pub fn is_told(tx: &mut Tx, mochi: MochiId, fact: Fact) -> Result<bool> {
     if !has_room(tx, mochi, &fact)? {
         return Ok(false);
     }
@@ -255,7 +255,7 @@ fn outside(tx: &mut Tx, asked: TellParams) -> Result<(Option<Told>, String)> {
         quoted(&text, LONGEST - ABOUT, "cut")
     );
     let key = format!("external:{key}");
-    let is_told = is_told(tx, mochi.profile.id, Fact { key: key.clone(), text, ..Fact::default() })?;
+    let is_told = is_told(tx, mochi.profile.id, Fact { key: key.clone(), text, after: BATCH, ..Fact::default() })?;
     let told = is_told.then_some(Told { agent_id: mochi.profile.id, key });
     Ok((told, mochi.name().into()))
 }

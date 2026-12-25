@@ -15,7 +15,11 @@ use api::{
 };
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 /// The index of what the old Boite packed, with one conversation.
 const PACKED: &str = "
@@ -123,10 +127,15 @@ async fn what_went_on_in_both_is_told_in_its_order() {
     let said = async |core: &Core| core.messages(thread).await.iter().map(|one| words(&one.parts)).collect::<Vec<_>>();
     let mut core = Core::start(&folder).await;
     all_here(&folder).await;
-    for (number, there) in [(2000, "said there"), (3000, "and there again")] {
+    for (number, there) in [(2000, "said there"), (3000, "and there again"), (4000, "and once more")] {
         core.turn(thread, "said here").await;
         let mut all = said(&core).await;
         core.stop().await;
+        if number == 4000 {
+            // As one that was just taken out of the trash, whose core ended before what was kept beside it had come.
+            let marked = "UPDATE documents SET data = '2' WHERE id = ?1";
+            assert_eq!(folder.journal().execute(marked, [format!("imported:{thread}")]).unwrap(), 1);
+        }
         let before = Before::again(&folder);
         before.turn(thread, number, "done", there);
         before.set(thread, &format!("updated_at = {number}"));
@@ -207,6 +216,39 @@ async fn what_was_packed_is_not_copied_and_not_lost() {
     let packed = packed().await.into_iter().map(|one| one.title).collect::<Vec<_>>();
     assert_eq!(packed, ["Later"], "what was erased does not come back");
     core.stop().await;
+}
+
+/// On a trial, that Boite goes on from what the agents keep beside their usual login.
+#[tokio::test]
+async fn the_usual_login_of_an_agent_is_left_alone_on_a_trial() {
+    for is_trial in [true, false] {
+        let folder = Folder::new();
+        let before = if is_trial { Before::new(&folder) } else { Before::in_place(&folder) };
+        let thread = before.thread(1, 1);
+        let usual = "INSERT INTO accounts VALUES ('acc_00000000000000000002', 'claude', 'Usual', NULL, 'ok', NULL, 1)";
+        before.db.execute(usual, []).unwrap();
+        let agent = "provider_id = 'claude', account_id = 'acc_00000000000000000002', session_id = 'said'";
+        before.set(thread, &format!("{agent}, status = 'idle'"));
+        let file = folder.home().join(".claude/projects/here/said.jsonl");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "{}\n").unwrap();
+        let long_ago = SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60);
+        fs::File::options().append(true).open(&file).unwrap().set_modified(long_ago).unwrap();
+
+        let mut core = if is_trial {
+            before.taken_over(&folder, thread).await
+        } else {
+            before.left();
+            Core::start(&folder).await
+        };
+        if !is_trial {
+            all_here(&folder).await;
+        }
+        core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "storage" } })).await;
+        core.hear::<transcripts::Progress>(|progress| !progress.running).await;
+        assert_eq!(file.exists(), is_trial);
+        core.stop().await;
+    }
 }
 
 /// The files that the Boite before this one has in its folder, and what is in each.

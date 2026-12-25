@@ -133,7 +133,10 @@ fn issue(tickets: &mut Tickets, ticket: Ticket) -> String {
 /// Somebody was sent away: no address they had opens anything, from the moment they are told so.
 pub fn forget_all(tx: &mut Tx) {
     let app = tx.app;
-    tx.live(move |_| app.tickets.lock().clear());
+    tx.live(move |_| {
+        app.tickets.lock().clear();
+        app.blocks.lock().clear();
+    });
 }
 
 /// No address opens a file of this folder any more. What Boite keeps itself stays.

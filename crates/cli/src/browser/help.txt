@@ -79,7 +79,8 @@ Downloads: downloads lists them (state, size, kind, sha256, source); download sa
   download discard <id>
 
 Scripts, for loops and conditions: run <script.js|-> [--tab <id>] [args...] runs the body of an
-async function with page, args, console and sleep(ms) in scope, in one call:
+async function with page, args, console and sleep(ms) in scope, in one call. It has nothing of Node
+or Bun: read files and start programs from your shell, and pass what it needs as args:
   boite browser run - <<'EOF'
   await page.open('https://example.com/login')
   await page.fill('#email', 'ada@example.com')

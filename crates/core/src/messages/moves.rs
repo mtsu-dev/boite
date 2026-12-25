@@ -43,6 +43,7 @@ pub fn remove_former(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 /// Says again in another conversation all that was said in one up to `seq`, that message included.
 pub fn copy_through(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Result<()> {
     let mut turns = HashMap::<TurnId, TurnId>::new();
+    let mut copies = HashMap::<MessageId, MessageId>::new();
     let said =
         tx.all("SELECT seq, data FROM messages WHERE thread = ?1 AND seq <= ?2 ORDER BY seq", (from, seq), |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
@@ -51,12 +52,23 @@ pub fn copy_through(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Resu
         let head = serde_json::from_str::<Head>(&data)?;
         let state = if head.state == MessageState::Streaming { MessageState::Complete } else { head.state };
         let turn_id = *turns.entry(head.turn_id).or_insert_with(TurnId::new);
-        let head = Head { id: MessageId::new(), thread_id: to, turn_id, state, ..head };
-        let copy = place(tx, &head)?;
+        let id = *copies.entry(head.id).or_insert_with(MessageId::new);
+        let copy = place(tx, &Head { id, thread_id: to, turn_id, state, ..head })?;
         let parts =
             "INSERT INTO parts (message, idx, head, body) SELECT ?2, idx, head, body FROM parts WHERE message = ?1";
         tx.execute(parts, (seq, copy))?;
         attachments::hold_too(tx, seq, copy)?;
+    }
+    // What a proof quotes is in the copy too, and stays there once the other conversation is gone.
+    let proofs = r#"SELECT parts.seq, head ->> '$.proofSource.messageId' FROM parts JOIN messages ON messages.seq = message
+                    WHERE thread = ?1 AND head LIKE '%"proofSource"%'"#;
+    let quote = "UPDATE parts SET head = json_set(head, '$.proofSource.messageId', ?2) WHERE seq = ?1";
+    for (part, quoted) in
+        tx.all(proofs, [to], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<MessageId>>(1)?)))?
+    {
+        if let Some(copy) = quoted.and_then(|quoted| copies.get(&quoted)) {
+            tx.execute(quote, (part, copy))?;
+        }
     }
     for (old, new) in turns {
         let turn = tx.get::<Turn>(old)?;

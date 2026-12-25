@@ -306,6 +306,13 @@ fn checked(item: Item) -> Result<Item> {
     Ok(Item { text: field("text", &item.text, TEXT)?, due, blocked_by, see, ..item })
 }
 
+/// An item that nobody can be asked to make shorter, cut to those bounds.
+pub fn bounded(item: Item) -> Item {
+    let field = |given: &str, longest| start(&plain(given), longest);
+    let short = |given: Option<String>| given.map(|given| field(&given, FIELD));
+    Item { text: field(&item.text, TEXT), blocked_by: short(item.blocked_by), see: short(item.see), ..item }
+}
+
 fn is_day(day: &str) -> bool {
     day.len() == 10 && day.parse::<Date>().is_ok()
 }

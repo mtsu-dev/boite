@@ -20,7 +20,8 @@ echo "Part $part of $parts:" $mine
 
 code=0
 if grep -qx units <<< "$mine"; then
-  cargo test --locked --quiet --workspace --exclude boite-cli --no-fail-fast || code=1
+  # APART names what a release does not wait for.
+  cargo test --locked --quiet --workspace $(printf -- '--exclude %s ' boite-cli ${APART:-}) --no-fail-fast || code=1
   cargo test --locked --quiet --package boite-cli --bins --no-fail-fast || code=1
 fi
 modules=$(grep -vx units <<< "$mine" || true)

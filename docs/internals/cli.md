@@ -2,14 +2,15 @@
 
 `boite` lets an agent reach its thread's panel, tasks, project todos and Git
 state. Human-readable output uses key/value lines or rows; `--json` returns the
-RPC result for scripts. The command loads on demand and works with every driver,
+RPC result for scripts. It is the program that is also the core, so a call
+starts nothing else, and it works with every driver,
 including providers without an MCP client. The CLI also exposes a bounded set of thread-scoped tools through
 `boite mcp` for providers with an MCP client.
 
 The global flags (`--json`, `--thread`, `--data-dir`, `--core`, `--channel`)
-are read anywhere until a command's own text begins. The table `OWNED` in
-`packages/core/src/cli-args.ts` names the commands that parse their own flags
-and where their text starts: after `boite browser fill <target>`,
+are read anywhere until a command's own text begins. `crates/cli/src/args.rs`
+lists the flags every command takes (`EVERYWHERE`), those of one family or of
+some of its commands (`OF_SOME`), and says where a text starts (`is_in_text`): after `boite browser fill <target>`,
 `browser run <script>` (`-` for stdin), `browser recipe run <name>`,
 `browser recipe save <name> <file|->`, `browser eval` or `secret ... --`,
 every word is the command's, so `boite browser fill '#q' --json` types
@@ -35,9 +36,10 @@ It refuses owner credential fallback and owner/session tokens. Configure the
 host to launch command `boite` with argument `mcp` and inherit that agent
 environment. No global MCP configuration or provider setting is written.
 
-The official MCP TypeScript server SDK loads only for this subcommand. It owns
-stdio framing, initialization, JSON Schema argument validation and request
-cancellation. stdout contains protocol messages only; diagnostics use stderr.
+The command speaks JSON-RPC over stdio by itself: one message a line,
+initialization, argument validation against the schema of each tool, and
+request cancellation. stdout contains protocol messages only; diagnostics use
+stderr.
 Closing stdin or sending SIGINT/SIGTERM closes the MCP transport and its Boite
 connection. It never stops a delegated child as part of transport teardown or
 call cancellation. A submitted action may continue after cancellation; use the
@@ -78,12 +80,11 @@ an explicit preview instead of pretending the output is complete. Read smaller
 pages to recover transcript output. Do not repeat a mutation to recover a
 truncated response. The stdio input frame is limited to 64 KiB.
 
-Implementation: `packages/core/src/mcp/`, pinned
-`@modelcontextprotocol/server` 2.4.0 and Zod 4.6.7 in `packages/core/package.json`.
-The source CLI dispatch is included in the normal core build and sidecar, so
-no extra executable or staging path is required. See the official SDK
-[stdio guide](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/docs/serving/stdio.md)
-and [tool guide](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/docs/servers/tools.md).
+Implementation: `crates/cli/src/mcp.rs`, with the tools and their schemas in
+`mcp/tools.json` and the check of what a call gives in `mcp/schema.rs`. No SDK
+is involved. See the protocol's
+[stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+and [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 
 ## Test a page in the agent browser
 
@@ -459,15 +460,18 @@ At most 10 PRs per conversation.
 ## How an agent finds the core
 
 Every process a thread launches, the agent and whatever it spawns, carries
-three variables and one PATH entry, put there by
-`packages/core/src/threads/turn-context.ts` around the driver's spawn:
+three variables and one PATH entry, put there by `env` in
+`crates/core/src/agent/mod.rs` when the core starts it:
 
 | Variable           | Value                                            |
 | ------------------ | ------------------------------------------------ |
 | `BOITE_THREAD_ID`  | the thread                                       |
 | `BOITE_CORE_URL`   | the core's HTTP address                          |
 | `BOITE_AGENT_TOKEN`| a token minted for this thread, in memory only   |
-| `PATH`             | the directory holding `boite` and `boite.cmd` (and `boite.exe` in an installed Windows app), first |
+| `PATH`             | the directory holding `boite` (`boite.exe` on Windows), first |
+
+`BOITE_DATA_DIR` is taken out of it: a Boite that an agent starts, as when it
+works on Boite, must not open the folder of the core it runs in.
 
 `BOITE_DATA_DIR` is taken out of it: a Boite that an agent starts, as when it
 works on Boite, must not open the folder of the core it runs in.
@@ -478,9 +482,10 @@ calls and reasons. Each call is bound to that authenticated thread; delegation
 and coordination additionally check relationships and authorized contacts.
 An owner-only method such as `files.write`, `trace.get` or `core.logs` is refused;
 the anonymized `diagnostics.*` view is the agent's ([diagnostics](#diagnostics)). The
-token is forgotten when the thread is
-archived or removed, a socket an agent already opened with it is closed at the
-same moment, and the token is never written to disk.
+token lasts until the thread is archived or removed, so what an agent leaves
+running still reaches Boite; a socket opened with it is closed at the same
+moment. The token is never written to disk: the journal keeps its hash
+(`crates/core/src/agent/door.rs`).
 
 Events follow the same access boundary as calls. An agent can receive its own
 thread's activity and its project's task cards. Account login output, process
@@ -489,7 +494,7 @@ agent connection. New event types are denied until explicitly allowed in
 `access.ts`.
 
 Outside a thread, `boite --thread <id>` reads the owner token out of
-`core.json` like `boite-core pair` does (`--data-dir`, `--channel dev`) and
+the `core.json` of the data folder (`--data-dir`, `--channel dev`) and
 drives that thread as the owner. That is for a person at a terminal, not for an
 agent: inside a thread, `--thread` naming another thread is refused before any
 token is read. `--core <url>` reaches another machine's core with its token in
@@ -549,8 +554,7 @@ The old spellings still work and print nothing more: `boite agents <x>` is
 <x>`; `boite settings bot` and `boite settings agent` are `boite settings
 mochi`; `--bot <name>` and `--agent <name>` are `--mochi <name>`. Mochis'
 brains and the user's notes name them; `boite help` shows only the new ones
-(`canonicalCommand` in `cli-args.ts`, which keeps `bot` as the name the code
-runs).
+(`canonical` in `crates/cli/src/args.rs`).
 
 ## Commands
 
@@ -681,11 +685,14 @@ boite help
 Use `boite <command> help`, `boite <command> --help` or `boite help <command>`
 for help without a core connection. Add `--json` for a JSON object with a
 `help` field. Use `--` before a literal argument that looks like a flag or help.
-Two guesses agents make get the right command in a one-line error instead of
+`boite help visuals` is a subject, not a command: the blocks the chat draws,
+which the Boite guide only names.
+A first word that is neither Boite's nor fit to name a plugin's command is
+refused without a core. Two guesses agents make get the right command in a one-line error instead of
 the generic one: `boite council`, when no plugin provides that command, names
-`boite delegate council` (`GUESSED_COMMANDS`, `packages/core/src/cli-commands.ts`),
+`boite delegate council` (`GUESSED`, `crates/cli/src/help.rs`),
 and `boite thread show --full` names `boite threads read <thread>`
-(`packages/core/src/cli-args.ts`).
+(`crates/cli/src/args.rs`).
 
 A `<thread>` is `thr_x`, `<machine>/thr_x`, `<core-id>/thr_x` or a unique
 core-id prefix before the slash. A leading `@`, as the composer writes a
@@ -1406,10 +1413,10 @@ in `packages/ui/src/lib/setting-requests.ts`.
 `UPDATE_SETTING_HELP=1` rewrites the copy. Every core setting an agent reads
 has an entry (`settingHelp` lists each one, and the test checks the copy); an
 experiment its page explains only by its name has none. `boite settings <page>` takes a page name the same way, through
-the same read (`packages/core/src/cli-state.ts`).
+the same read (`crates/cli/src/state.rs`).
 
 Every other domain is one call to `agent.state`
-(`packages/core/src/state.ts`), which agents may call for their own thread.
+(`crates/core/src/agent/state.rs`), which agents may call for their own thread.
 The projections are in `packages/contracts/src/state.ts`, shared with the
 app's in-memory core. Limits read the cached rows only (`QuotaStore.cached`):
 no provider and no gateway is asked, even on a cold cache. Account labels
@@ -1475,11 +1482,13 @@ owns the record format, rotation, anonymization and query bounds.
 `boite journal-check` reads the journal for broken rows without changing
 anything (`journal.inspect`): a message or a turn whose thread is gone, a turn
 filed under another thread, a message still streaming after its turn ended,
-JSON that does not parse or is too large, and similar. It prints how many rows
-it checked and one line per issue, at most 100 rows a page (`--limit`, up to
-200). When rows remain it prints the command for the next page, `boite
-journal-check <table> <rowid>`. It is owner only: from the owner's terminal
-it needs no thread, and inside a thread's agent environment it is refused.
+JSON that does not parse or is too large, and similar. A thread in the trash or
+of a removed project is not gone, nor is what a rewind can still put back. It
+prints how many rows it checked and one line per issue, at most 100 rows a page
+(`--limit`, up to 200). When rows remain it prints the command for the next
+page, `boite journal-check <table> <rowid>`. It is owner only: from the owner's
+terminal it needs no thread, and inside a thread's agent environment it is
+refused.
 `--json` keeps the result.
 
 ## Transcripts
@@ -1502,20 +1511,22 @@ order, one JSON a line, and ends with the command for the next page.
 
 ## Where the command lives
 
-`boite` invokes `boite-core cli`, sharing the installed executable. Packaged
+`boite` and the core are one program (`crates/cli/src/main.rs`): `boite core`
+runs the core, and the same file named `boite-core` is the core unless its first
+word is `cli`. A new command is a function in the file of its family under
+`crates/cli/src/`, a line of `COMMANDS` in `commands.rs`, and what there is to
+say of it in `help/usage.txt`. Packaged
 runtime and resource paths are described in [releasing](releasing.md).
-`packages/core/shims/boite` and `boite.cmd` provide POSIX and Windows launchers;
-source runs use the equivalents under `packages/core/bin/` through Bun.
-An installed Windows app also has `boite.exe` (`apps/shell/launcher`), which
-Windows finds before `boite.cmd`. A `.cmd` runs through cmd.exe, which ends the
-command at an unquoted `&`: from PowerShell, `boite browser open
-'https://a.test/?a=1&b=2' --profile private` reached the core as
-`browser open https://a.test/?a=1`. The `.exe` hands each argument over as it came;
-`scripts/ci/installed-cli-windows.test.ts` checks it from PowerShell and cmd.
-The shell supplies `BOITE_CORE_EXECUTABLE` and a resource `BOITE_CLI_DIR` for
-packaged launches. Standalone cores resolve their executable beside the shim.
-Paths with spaces are quoted. An explicit `BOITE_CLI_DIR` overrides lookup;
-a directory without the expected shim refuses startup.
+An agent finds the program of its own core first on its `PATH`, whatever other
+`boite` the machine has: the folder of the running core, or `BOITE_CLI_DIR`
+where a package keeps the command elsewhere. `BOITE_CORE_EXECUTABLE` names the
+program itself.
+
+Git Bash gives a program of Windows each word that looks like a folder of its
+own as a folder of Windows: `/home/ada` arrives as
+`C:/Program Files/Git/home/ada`. That is right for a folder of this machine.
+With `--machine` or `--core` the folder is another machine's, so `boite` takes
+it back to what was typed (`msys.rs`).
 
 The `panel.open` request becomes a `panel.requested` event on every client
 subscribed to the thread, except a url, which opens a browser tab and sends no

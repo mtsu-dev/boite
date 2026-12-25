@@ -8,7 +8,7 @@ use super::{
     wire::{Allowed, Asked, GoesOn, Of, Page, Parent, Receipt, Route, Start, Started, Stop, Stopped, Stops, Words},
 };
 use crate::{
-    App,
+    App, accounts,
     error::{Error, Result, log, refuse},
     group::{self, Member, ask as operations},
     letters,
@@ -17,7 +17,7 @@ use crate::{
     store::{Db, Document, Tx, View},
     team::{
         asking::give,
-        chosen::Chosen,
+        chosen::{self, Chosen},
         ends::LONGEST,
         is_at_work, models,
         spawn::{self, For},
@@ -27,7 +27,7 @@ use crate::{
 };
 use api::{
     AccountId, ThreadId, Time,
-    accounts::{Account, AccountStatus},
+    accounts::Account,
     letters::{Correspondent, Letter, LetterStatus, Origin},
     messages::Text,
     projects::{Project, ProjectKind},
@@ -104,7 +104,7 @@ pub async fn start(app: &'static App, from: Member, asked: Asked) -> Result<Opti
         let by =
             json!({ "threadId": thread_id, "title": title, "projectId": project_id, "project": of, "machine": name });
         let more = [("displayText".to_string(), json!(start.task)), ("startedBy".to_string(), by)];
-        let text = spawn::brief(&stand_in, Some((name, &project.name)), &child, &start.task)?;
+        let text = spawn::brief(tx, &child, &start.task)?;
         turns::begin_with(tx, &child, Text { text, more: more.into_iter().collect(), ..Text::default() })?;
         Ok(child.id)
     })?;
@@ -185,23 +185,29 @@ fn project(db: &Db, from: &Member, start: &Start, here: &str) -> Result<Project>
 
 /// A conversation in the place of a parent that is not here, on the account that a child of it would have.
 pub fn stand_in(view: &View, provider: &str, cwd: String) -> Result<Thread> {
-    let first = "ORDER BY provider = ?1 DESC, data ->> 'status' = 'unauthenticated', rowid LIMIT 1";
-    let Some(account) = view.rows::<Account>(first, [provider])?.pop() else {
+    let all = view.rows::<Account>("ORDER BY rowid", [])?;
+    let own = accounts::first_choice(all.iter().filter(|account| account.provider_id == provider));
+    let Some(account) = own.or(all.first()) else {
         refuse!("{provider} is not signed in on {}; name a model of it with --model: none", group::own_name());
     };
-    let has_it = account.provider_id == provider && account.status != AccountStatus::Unauthenticated;
-    let account_id = if has_it { account.id } else { AccountId::new() };
-    Ok(Thread { provider_id: provider.into(), account_id, ..threads::blank(Time::now(), &account, cwd) })
+    let account_id = own.map_or_else(AccountId::new, |own| own.id);
+    Ok(Thread { provider_id: provider.into(), account_id, ..threads::blank(Time::now(), account, cwd) })
+}
+
+/// Whether this machine has the model that is asked.
+pub async fn has(app: &'static App, stand_in: &Thread, asked: &Route) -> Result<bool> {
+    Ok(is_known(&models::known(app, stand_in, |known| is_known(known, asked)).await?, asked))
+}
+
+fn is_known(known: &Models, Route { provider_id, model, .. }: &Route) -> bool {
+    model.as_deref().is_none_or(|model| chosen::listed(known, provider_id, model).is_some())
 }
 
 /// The account and the model of this machine that are what was asked. What an agent chose from the list of this machine
 /// is had as it was, or not at all; the choices of its parent are had as far as they are here.
 pub async fn route(app: &'static App, stand_in: &Thread, asked: &Route, here: &str) -> Result<Chosen> {
     let Route { provider_id, model, effort, speed, strict } = asked;
-    let is_it =
-        |choice: &&api::team::ModelChoice| choice.provider_id == *provider_id && Some(&choice.model) == model.as_ref();
-    let has = |known: &Models| model.is_none() || known.all().any(|choice| is_it(&choice));
-    let known = models::known(app, stand_in, has).await?;
+    let known = models::known(app, stand_in, |known| is_known(known, asked)).await?;
     let labels = || {
         let labels = known.choices.iter().map(models::label).collect::<Vec<_>>().join(", ");
         if labels.is_empty() { "none".into() } else { labels }
@@ -219,11 +225,12 @@ pub async fn route(app: &'static App, stand_in: &Thread, asked: &Route, here: &s
         speed: None,
     };
     let Some(model) = model else { return Ok(chosen) };
-    let Some(choice) = known.all().find(is_it) else {
+    // An older name of it may say how hard to think.
+    let Some((choice, own)) = chosen::listed(&known, provider_id, model) else {
         refuse!("{provider_id}/{model} is not a model of {here}; name one with --model: {}", labels());
     };
     let listed = |names: Vec<&str>| if names.is_empty() { "none".into() } else { names.join(", ") };
-    let level = effort.clone().filter(|effort| choice.efforts.contains(effort));
+    let level = effort.as_deref().or(own).filter(|effort| choice.efforts.iter().any(|known| known == effort));
     if let (true, Some(wanted), None) = (strict, effort, &level) {
         let levels = listed(choice.efforts.iter().map(|effort| &**effort).collect());
         refuse!("{provider_id}/{model} has no \"{wanted}\" level on {here}; expected {levels}");
@@ -234,8 +241,8 @@ pub async fn route(app: &'static App, stand_in: &Thread, asked: &Route, here: &s
             Error::Refused(format!("{provider_id}/{model} has no \"{wanted}\" tier on {here}; expected {tiers}"))
         })
     });
-    let effort = level.or_else(|| choice.default_effort.clone());
-    Ok(Chosen { effort, speed: tier.transpose()?, ..chosen })
+    let effort = level.map(Into::into).or_else(|| choice.default_effort.clone());
+    Ok(Chosen { model: Some(choice.model.clone()), effort, speed: tier.transpose()?, ..chosen })
 }
 
 /// What could run here for a conversation of another machine.
@@ -264,7 +271,7 @@ fn halt(tx: &mut Tx, child: ThreadId, seq: i64, silent: bool, step: bool) -> Res
     }
     let works = is_at_work(&tx.get(child)?) || !turns::active(tx, child)?.is_empty();
     let silent = if silent { Some(tx.now) } else { guest.silent };
-    let last = if step { turns::last(tx, child)? } else { None };
+    let last = if step { turns::last_work(tx, child)? } else { None };
     let ended = last.map(|turn| (seq, turn.id)).or(guest.ended);
     tx.put(&Guest { stop: seq, silent, ended, ..guest })?;
     unread(tx, child)?;

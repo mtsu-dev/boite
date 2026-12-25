@@ -246,6 +246,10 @@ pub fn refuse_around(app: &'static App, thread: ThreadId) -> Result<()> {
 fn holder(db: &Db, thread: ThreadId) -> Result<Option<(ThreadId, String)>> {
     let last = "SELECT id FROM letters WHERE reader = ?1 AND status IN ('delivered', 'uncertain')
                 AND data -> '$.contact' IS NOT NULL ORDER BY seq DESC LIMIT 1";
+    // One that waits is there for an agent that looks at what was written to it, until a turn went by without it.
+    let new = "SELECT id FROM letters WHERE reader = ?1 AND status = 'received' AND data -> '$.contact' IS NOT NULL
+                 AND data ->> 'expiresAt' > ?2 AND data ->> 'createdAt' >=
+                   (SELECT coalesce(max(data ->> 'finishedAt'), 0) FROM turns WHERE thread = ?1) LIMIT 1";
     for id in story(db, thread)? {
         let read = Read::of(db, id)?;
         if is_operator(db, id)? {
@@ -257,6 +261,9 @@ fn holder(db: &Db, thread: ThreadId) -> Result<Option<(ThreadId, String)>> {
         if read.any {
             let letter: Option<String> = db.one(last, [id])?;
             return Ok(Some((id, format!("read {}", letter.as_deref().unwrap_or("a letter that is gone")))));
+        }
+        if let Some(letter) = db.one::<String>(new, (id, Time::now()))? {
+            return Ok(Some((id, format!("was sent {letter} since its last turn"))));
         }
     }
     Ok(None)

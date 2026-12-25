@@ -13,7 +13,7 @@ use http_body_util::{BodyExt, Either, Full, StreamBody};
 use hyper::{
     Method, Request, Response,
     body::{Frame, Incoming},
-    header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue},
+    header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER},
     server::conn::http1,
     service::service_fn,
 };
@@ -75,6 +75,8 @@ struct Play {
     aside: Option<&'static str>,
     asked: Vec<Value>,
     given: HashMap<&'static str, (u16, Value)>,
+    /// The models that it refuses, and when it says to come back.
+    refused: HashMap<&'static str, (u16, Option<&'static str>)>,
     calls: Vec<Call>,
     /// Of how many requests the answers are held no more.
     open: watch::Sender<usize>,
@@ -189,6 +191,16 @@ impl Stage {
         self.play.lock().unwrap().given.insert(path, (status, answer));
     }
 
+    /// Refuses a model from now on, whoever asks, and may say after how many seconds to come back.
+    pub fn refuses(&self, model: &'static str, status: u16, later: Option<&'static str>) {
+        self.play.lock().unwrap().refused.insert(model, (status, later));
+    }
+
+    /// Serves a model again.
+    pub fn serves(&self, model: &str) {
+        self.play.lock().unwrap().refused.remove(model);
+    }
+
     /// Every request since the last time this was asked.
     pub fn calls(&self) -> Vec<Call> {
         take(&mut self.play.lock().unwrap().calls)
@@ -230,17 +242,25 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     }
     let known = dialect(path).filter(|_| head.method == Method::POST);
     let Some(Dialect { answer, refusal, limit, aside }) = known else { return Ok(whole(404, "{}".into())) };
+    let model = request["model"].as_str().unwrap_or_default();
+    let refused = play.lock().unwrap().refused.get(model).copied();
+    if let Some((status, later)) = refused {
+        let mut response = whole(status, refusal(status, "not now").to_string());
+        response.headers_mut().extend(later.map(|later| (RETRY_AFTER, HeaderValue::from_static(later))));
+        return Ok(response);
+    }
     if let Some(aside) = aside.filter(|_| request["stream"] != true) {
         return Ok(whole(200, aside(&request).to_string()));
     }
     // An agent also asks for a title, a summary or a suggestion on the side. Those bring no tools, or the one with which
-    // Codex asks the person, or say what they are, and are not in the script.
+    // Codex asks the person or Grok gets a title, or say what they are, and are not in the script.
     let suggests = request["messages"]
         .as_array()
         // An effort may stand at the end, in a message that says nothing.
         .and_then(|said| said.iter().rfind(|said| said["content"].as_array().is_none_or(|parts| !parts.is_empty())))
         .is_some_and(|last| last["content"].to_string().contains("[SUGGESTION MODE:"));
-    let acts = |tools: &Vec<Value>| tools.iter().any(|tool| tool["name"] != "message_user") && !sums_up(&request);
+    let is_aside = |tool: &Value| tool["name"] == "message_user" || tool["function"]["name"] == "session_title";
+    let acts = |tools: &Vec<Value>| !tools.iter().all(is_aside) && !sums_up(&request);
     let held = play.lock().unwrap().open.subscribe();
     let mut number = 0;
     let line = if request["tools"].as_array().is_some_and(acts) && !suggests {

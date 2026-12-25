@@ -62,7 +62,7 @@ pub fn event(fact: &Fact, mode: Mode, version: &str) -> Option<Value> {
         "name": name,
         "uuid": Uuid::new(),
         "app_version": version.unwrap_or("other"),
-        "os": consts::OS,
+        "os": host::OS,
         "os_version": *SYSTEM,
         "arch": match consts::ARCH {
             "x86_64" => "x64",

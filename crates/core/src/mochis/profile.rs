@@ -35,8 +35,9 @@ const ROUTES: usize = 32;
 const GRANTS: usize = 200;
 /// The lines of a list of rights.
 pub const RIGHTS: usize = 8;
-/// The dollars a day that a budget may be.
+/// The dollars a day that a budget may be, and the least of them.
 pub const BUDGET: f64 = 10_000.0;
+const LEAST: f64 = 0.01;
 
 pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Profile> {
     let Some(id) = asked.id else {
@@ -108,6 +109,14 @@ pub fn first_rights() -> Rights {
     }
 }
 
+pub fn is_budget(dollars: f64) -> bool {
+    (LEAST..=BUDGET).contains(&dollars)
+}
+
+pub fn is_watch(minutes: u32) -> bool {
+    (5..=1440).contains(&minutes)
+}
+
 pub fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
     let before = before.map(|mochi| &mochi.profile.own);
     let avatar = text("avatar", &draft.avatar, 40, false)?;
@@ -118,7 +127,7 @@ pub fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
         let why = format!("avatar: {avatar} is no picture this machine holds; import it with agents.picture.put first");
         return Err(Error::Because(why, json!({ "field": "avatar" })));
     }
-    if draft.watch_minutes.is_some_and(|minutes| !(5..=1440).contains(&minutes)) {
+    if draft.watch_minutes.is_some_and(|minutes| !is_watch(minutes)) {
         refuse!("watchMinutes: expected 5 to 1440 minutes, or null");
     }
     Ok(Draft {
@@ -154,10 +163,12 @@ fn rights(rights: Option<Rights>) -> Result<Option<Rights>> {
     Ok(Some(rights).filter(|rights| *rights != Rights::default()))
 }
 
-/// A model its account offers. One that a mochi already runs on is kept, whatever became of it.
+/// A model its account offers. One that a mochi already runs on is kept, whatever became of it, without its level too.
 fn runnable(tx: &Tx, wanted: Selection, before: Option<&Selection>) -> Result<Selection> {
-    let is_kept =
-        |before: &Selection| *before == Selection { permission_mode: before.permission_mode, ..wanted.clone() };
+    let is_kept = |before: &Selection| {
+        let Selection { permission_mode, effort, .. } = wanted.clone();
+        wanted == Selection { permission_mode, effort: effort.and(before.effort.clone()), ..before.clone() }
+    };
     if before.is_some_and(is_kept) {
         return Ok(wanted);
     }
@@ -327,7 +338,6 @@ pub fn configure(tx: &mut Tx, asked: ConfigureParams) -> Result<Profile> {
 
 /// What a person said of what one runs on and may spend, if it can be.
 pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Config> {
-    const LEAST: f64 = 0.01;
     let before = mochi.config();
     config.default_route = runnable(tx, config.default_route, Some(&before.default_route))?;
     if config.allowed_routes.len() > ROUTES {
@@ -337,28 +347,26 @@ pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Conf
     if ids.len() != config.allowed_routes.len() {
         refuse!("allowedRoutes: route ids must be unique");
     }
+    let on = |route: &Route| Selection {
+        provider_id: route.provider_id.clone(),
+        account_id: route.account_id,
+        model: Some(route.model.clone()),
+        effort: route.effort.clone(),
+        permission_mode: config.default_route.permission_mode,
+    };
     for route in &mut config.allowed_routes {
         route.name = text("route.name", &route.name, 100, true)?;
-        let selection = Selection {
-            provider_id: route.provider_id.clone(),
-            account_id: route.account_id,
-            model: Some(route.model.clone()),
-            effort: route.effort.clone(),
-            permission_mode: config.default_route.permission_mode,
-        };
-        if !is_granted(tx, mochi.profile.id, selection.account_id)? {
+        if !is_granted(tx, mochi.profile.id, route.account_id)? {
             refuse!("route.accountId: account is not granted to this mochi");
         }
-        let is_kept = |kept: &Route| *kept == Route { name: kept.name.clone(), ..route.clone() };
-        if !before.allowed_routes.iter().any(is_kept) {
-            let Selection { model, effort, .. } = runnable(tx, selection, None)?;
-            (route.model, route.effort) = (model.unwrap_or_default(), effort);
-        }
+        let kept = before.allowed_routes.iter().find(|kept| kept.id == route.id).map(on);
+        let Selection { model, effort, .. } = runnable(tx, on(route), kept.as_ref())?;
+        (route.model, route.effort) = (model.unwrap_or_default(), effort);
     }
     if !allows(tx, mochi, &config, &config.default_route)? {
         refuse!("defaultRoute: default model must be in allowedRoutes");
     }
-    if config.daily_budget_usd.is_some_and(|budget| !(LEAST..=BUDGET).contains(&budget)) {
+    if config.daily_budget_usd.is_some_and(|budget| !is_budget(budget)) {
         refuse!("dailyBudgetUsd: expected dollars a day from {LEAST} to {BUDGET}, or null for no cap");
     }
     config.daily_budget_usd = config.daily_budget_usd.map(|budget| (budget * 100.0).round() / 100.0);

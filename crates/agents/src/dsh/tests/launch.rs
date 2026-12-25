@@ -19,6 +19,7 @@ fn it_starts_with_one_model_and_nothing_that_goes_around_the_gateway() {
     };
     let given = Session {
         args: vec!["bin.js".into()],
+        model: Some("mistral/deepseek-v4-1-flash-1017".into()),
         permission_mode: PermissionMode::DontAsk,
         context: Some(light),
         servers: vec![Server { name: "mcp".into(), url: "http://127.0.0.1:1/mcp".into(), edition: 1 }],
@@ -36,12 +37,21 @@ fn it_starts_with_one_model_and_nothing_that_goes_around_the_gateway() {
     let value = |name: &str| env.iter().rfind(|(known, _)| known == name).map(|(_, value)| value.clone().unwrap());
     assert_eq!(value("HOME"), value("DSH_HOME"));
     assert_eq!(value("DSH_PERMISSION_MODE").unwrap(), "workspace-write");
+    // What its shell keeps, it finds under this name.
+    assert_eq!(value("BOITE_AGENT_PASS").as_deref(), Some(crate::TOKEN));
     assert!(value("BOITE_COMPACTION").unwrap().contains(r#""instructions":"Keep the names.""#));
     let rows: Vec<Value> = serde_json::from_str(&files[0].1).unwrap();
     let row = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap_or_else(|| panic!("no {id}"));
     assert_eq!(row("tool-registry-native")["config"]["allow"], json!(["bash"]));
     assert!(["llm-deepseek", "tool-subagent", "agent-instructions"].iter().all(|id| row(id)["disabled"] == true));
-    assert_eq!(row("llm-pi-ai")["config"]["providers"]["douane"]["baseURL"], json!(given.relay));
+    let served = &row("llm-pi-ai")["config"]["providers"]["douane"];
+    assert_eq!((&served["baseURL"], &served["displayName"]), (&json!(given.relay), &json!("DeepSeek via Douane")));
+    // Only the core knows who serves its conversation: one that moves goes on under the same name.
+    assert_eq!(
+        (&served["models"][0]["id"], &row("agent-default-model")["config"]["model"]),
+        (&json!(ROUTE), &json!(ROUTE))
+    );
+    assert_eq!((&served["models"][0]["name"], files[0].1.contains("mistral")), (&json!("DeepSeek V4.1 Flash"), false));
     assert_eq!(row("approval")["config"]["policy"], "never");
     let bearer = &row("mcp-manager")["config"]["servers"]["mcp"]["headers"]["Authorization"];
     assert_eq!(*bearer, json!(format!("Bearer ${{credential:{}}}", api::agent::env::TOKEN)));
@@ -58,6 +68,15 @@ fn it_starts_with_one_model_and_nothing_that_goes_around_the_gateway() {
         !rows.iter().any(|row| row["id"] == "tool-skill") && !env.iter().any(|(name, _)| name == "BOITE_COMPACTION")
     );
     assert_eq!(rows.last().unwrap()["insert"][1]["config"]["thresholdRatio"], json!(0.8));
+}
+
+#[test]
+fn a_private_conversation_has_no_copy_beside_it() {
+    let copies = |private: bool| {
+        let rows: Vec<Value> = serde_json::from_str(&launch(&Session { private, ..session() }).files[0].1).unwrap();
+        !rows.iter().any(|row| row["id"] == "session-projection-cache" && row["disabled"] == true)
+    };
+    assert_eq!((copies(false), copies(true)), (true, false));
 }
 
 #[test]

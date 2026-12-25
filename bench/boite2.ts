@@ -9,6 +9,7 @@ import {
   killProcessTree,
   PACKED_CORE,
   removeDirectory,
+  RUST_CORE,
   startCore,
   type RunningCore,
 } from '../tests/e2e/lib/core.ts';
@@ -22,7 +23,6 @@ import {
   tree,
   workingSet,
 } from './lib/proc.ts';
-import { RUST_CORE } from '../scripts/ci/core-kind.ts';
 
 const CLIENT = { name: 'bench', version: '2.0.0-beta.1' };
 const ROOT = join(import.meta.dir, '..');
@@ -31,7 +31,7 @@ const CORE_BUNDLE = join(ROOT, 'packages', 'core', 'dist', 'main.js');
 const HEALTH_TIMEOUT_MS = 30_000;
 
 /** What the core rows measure: the Rust core that packages hold, or the bundle of the TypeScript one, and its sources without a bundle. */
-const [BUILT, COMMAND] = RUST_CORE ? [PACKED_CORE, [PACKED_CORE]]
+const [BUILT, COMMAND] = RUST_CORE ? [RUST_CORE, [RUST_CORE, 'core']]
   : existsSync(CORE_BUNDLE) ? [CORE_BUNDLE, ['bun', 'run', CORE_BUNDLE]] : [join(ROOT, 'packages/core/src/main.ts'), CORE_SOURCE_COMMAND];
 export const CORE_COMMAND: readonly string[] = COMMAND;
 export const CORE_ENTRY = relative(ROOT, BUILT).replaceAll('\\', '/');

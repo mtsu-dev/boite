@@ -49,6 +49,7 @@ pub fn consider(tx: &mut Tx, id: MochiId) -> Result<()> {
     remote::forget_closed(tx, id)?;
     triggers::let_go(tx, id)?;
     let mochi = tx.get::<Mochi>(id)?;
+    routines::let_go(tx, &mochi)?;
     let still_waits = held::release(tx, &mochi)?;
     if tx.find::<Thread>(mochi.thread())?.is_some_and(|thread| thread.retry.is_none()) {
         facts::left(tx, mochi.thread())?;

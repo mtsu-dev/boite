@@ -58,6 +58,15 @@ async fn in_a_tab(
     action: &Action,
     running: &Running,
 ) -> Result<Reply> {
+    if tab.is_none()
+        && let Ok(held) = app.browsers.held(thread, None)
+    {
+        // A window that its page just opened is the tab that is meant.
+        let chrome = app.browsers.chromes.0.lock().get(&held.profile).cloned();
+        if let Some(chrome) = chrome {
+            chrome.joined().await;
+        }
+    }
     if let Action::Open { profile, reuse, .. } = action {
         let wanted = profile.as_deref().map(|profile| profiles::find(app, profile)).transpose()?;
         if *reuse

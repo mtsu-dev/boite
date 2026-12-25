@@ -27,23 +27,25 @@ use serde_json::json;
 use std::{collections::BTreeMap, time::Duration};
 
 /// A person who is there answers a question before a mochi hears of it.
-const GRACE: Duration = Duration::from_secs(3 * 60);
+pub const GRACE: Duration = Duration::from_secs(3 * 60);
 /// How long a conversation whose news was nothing waits before the next, by how often in a row.
 const PACE: [Duration; 4] =
     [BATCH, Duration::from_secs(5 * 60), Duration::from_secs(15 * 60), Duration::from_secs(30 * 60)];
 /// The characters of an answer that a fact holds, and of one that only waits for the next turn.
 const TOLD: usize = 2_000;
 const WAITING: usize = 300;
+/// The same of what a tool is about to do.
+const DESCRIBED: usize = 600;
 
 /// An active mochi that follows a conversation, whether it only wrote to it, and how often in a row it had nothing to say
 /// of it.
-struct Follower {
-    mochi: MochiId,
-    waits: bool,
+pub(super) struct Follower {
+    pub mochi: MochiId,
+    pub waits: bool,
     quiet: u32,
 }
 
-fn followers(db: &Db, thread: ThreadId) -> Result<Vec<Follower>> {
+pub(super) fn followers(db: &Db, thread: ThreadId) -> Result<Vec<Follower>> {
     let sql = format!(
         "SELECT mochis.id, origin = 'touched' AND NOT lasting, quiet FROM desk JOIN mochis ON mochis.id = mochi
          JOIN threads ON threads.id = desk.thread
@@ -158,8 +160,10 @@ pub fn asked(tx: &mut Tx, asked: &Question) -> Result<()> {
 pub fn wants_permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
     afar::wants_permission(tx, &thread, asked)?;
+    let why = asked.description.as_deref().filter(|why| !why.is_empty());
+    let why = why.map(|why| format!(", described as {}", json!(cut(why, DESCRIBED)))).unwrap_or_default();
     let text = format!(
-        "Thread {}, titled {}, waits on the user's permission for the tool {}. Only the user can allow it.",
+        "Thread {}, titled {}, waits on the user's permission for the tool {}{why}. Only the user can allow it.",
         thread.id,
         json!(thread.title),
         json!(asked.tool_name)
@@ -169,11 +173,16 @@ pub fn wants_permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
 }
 
 /// When the agent of a turn that runs and waits for nobody last did something.
-pub fn last_heard(db: &Db, thread: &Thread) -> Result<Option<Time>> {
+fn last_heard(db: &Db, thread: &Thread) -> Result<Option<Time>> {
     if thread.status != ThreadStatus::Running || thread.open_questions > 0 {
         return Ok(None);
     }
     db.one::<Time>("SELECT data ->> 'seen' FROM runs WHERE id = ?1 AND data ->> 'turn' IS NOT NULL", [thread.id])
+}
+
+/// Since when it says nothing, once that is long.
+pub fn stalled(db: &Db, thread: &Thread, now: Time) -> Result<Option<Time>> {
+    Ok(last_heard(db, thread)?.filter(|last| *last + SILENT <= now))
 }
 
 /// Has the mochis of a conversation told, once for each turn, that it says nothing. One that waits for a person is

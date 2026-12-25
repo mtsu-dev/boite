@@ -3,7 +3,7 @@
 
 use super::{
     Old,
-    marks::{ASLEEP, came, mark, moved},
+    marks::{WORDS, came, mark, moved},
 };
 use crate::error::Result;
 use api::{Time, threads::Thread, turns::TurnStatus};
@@ -13,7 +13,8 @@ impl Old {
     pub(super) fn both(&self, there: &Thread) -> Result<()> {
         let id = there.id;
         let (came, here) = self.app.read(|view| Ok((came(view, id)?, moved(view, id)?)))?;
-        let Some(since) = came.filter(|came| *came > ASLEEP && *came < there.updated_at && here.is_some()) else {
+        // One with [`WORDS`] was put back on the list just before: what is not here of it was said since.
+        let Some(since) = came.filter(|came| *came >= WORDS && *came < there.updated_at && here.is_some()) else {
             return Ok(());
         };
         let said = self.all_said(id, Some(since))?;
@@ -32,7 +33,8 @@ impl Old {
                     here.updated_at = Time(there.updated_at.0 + 1);
                 })?;
             }
-            tx.put_document(&mark(id), &there.updated_at)
+            // What was kept beside that one is still to come, and says so by its mark.
+            if since > WORDS { tx.put_document(&mark(id), &there.updated_at) } else { Ok(()) }
         })
     }
 }

@@ -105,8 +105,8 @@ fn is_at_work(app: &'static App, thread: ThreadId) -> bool {
 }
 
 /// Refuses a worktree in which anybody still works, except those that are `giving` it up.
-fn vacant(app: &'static App, project: &Project, one: &Listed, giving: &[ThreadId]) -> Result<()> {
-    for holder in listed::holders(app)?.into_iter().filter(|holder| holder.folder.starts_with(&one.key)) {
+async fn vacant(app: &'static App, project: &Project, one: &Listed, giving: &[ThreadId]) -> Result<()> {
+    for holder in listed::holders(app).await?.into_iter().filter(|holder| holder.folder.starts_with(&one.key)) {
         let gives = giving.contains(&holder.id);
         let works = holder.settled.is_none() && !gives;
         let runs = if gives {
@@ -151,7 +151,7 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
         return Err(Error::Because(why, not("a linked worktree, not the main checkout")));
     }
     let _leaving = removal::Leaving::new(app, &one.key);
-    vacant(app, &project, one, &[])?;
+    vacant(app, &project, one, &[]).await?;
     let git = Git::at(&project.path).of_person().within(CHECKOUT);
     let missing = !Path::new(&one.path).is_dir();
     let dirty = !missing && Git::at(&one.path).is_dirty().await?;

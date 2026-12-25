@@ -97,7 +97,7 @@ impl Cover {
 
     /// What JSON says is covered as it reads, for a value may be written in more than one way.
     pub fn wire(&self, text: &str) -> String {
-        let Ok(mut message) = serde_json::from_str::<Value>(text) else { return self.text(text) };
+        let Ok(mut message) = api::json::read::<Value>(text) else { return self.text(text) };
         if self.message(&mut message) { message.to_string() } else { text.into() }
     }
 

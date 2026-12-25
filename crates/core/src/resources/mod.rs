@@ -1,6 +1,7 @@
 //! What agents cost. The host measures, and only when somebody asks or watches an agent work.
 
 mod machine;
+pub mod whole;
 
 use crate::{
     App,
@@ -74,10 +75,11 @@ pub fn routes(routes: &mut Routes) {
         let Some(run) = app.read(|view| view.find::<Run>(asked.thread_id))? else {
             return Ok(KillTreeAnswer { killed: 0 });
         };
-        let measures = app.host.measure(vec![]).await;
+        let (agent, runs) = (run.child, [run]);
+        let measures = whole::measure(app, &runs, vec![]).await;
         // One that is only starting is not measured yet. The turn it works on ends with it, as when it ends by itself.
-        app.host.kill(run.child, Duration::ZERO);
-        let killed = measures.iter().find(|measure| measure.child == run.child).map_or(1, |it| it.load.processes);
+        whole::servers(app, &runs).into_keys().chain([agent]).for_each(|child| app.host.kill(child, Duration::ZERO));
+        let killed = measures.iter().find(|measure| measure.child == agent).map_or(1, |it| it.load.processes);
         Ok(KillTreeAnswer { killed })
     });
 }
@@ -100,7 +102,7 @@ impl Agent {
 /// Every agent there is with its processes, the busiest first.
 async fn everything(app: &'static App) -> Result<Vec<Agent>> {
     let runs = app.read(|view| view.rows::<Run>("", []))?;
-    agents(app, app.host.measure(runs.into_iter().map(|run| run.child).collect()).await)
+    agents(app, whole::measure(app, &runs, runs.iter().map(|run| run.child).collect()).await)
 }
 
 /// The agents that were measured, the busiest first.
@@ -169,7 +171,7 @@ async fn look(app: &'static App, guard: &mut Guard, followed: &mut Vec<ChildId>)
     };
     let before = replace(followed, watched.clone());
     let inside = before.into_iter().filter(|child| !watched.contains(child)).chain(watched.iter().copied()).collect();
-    let measures = app.host.measure(inside).await;
+    let measures = whole::measure(app, &runs, inside).await;
     for measure in measures.iter().filter(|measure| !measure.inside.is_empty()) {
         let Some(run) = runs.iter().find(|run| run.child == measure.child) else { continue };
         // On a full disk nothing is written down, and the memory is still looked after.
@@ -198,7 +200,8 @@ fn tell(app: &'static App, runs: &[Run], measures: &[Measure]) {
 }
 
 fn shown(load: host::Load) -> Load {
-    Load { processes: load.processes, cpu_percent: load.cpu_percent, memory_bytes: load.memory }
+    let memory_bytes = load.resident.unwrap_or(load.memory);
+    Load { processes: load.processes, cpu_percent: load.cpu_percent, memory_bytes }
 }
 
 fn is_news(before: Load, now: Load) -> bool {
@@ -233,8 +236,9 @@ fn live(app: &App, thread: ThreadId, program: String, agent: &Measure) -> Vec<Pr
 }
 
 async fn usage(app: &'static App, UsageParams { watch }: UsageParams) -> Result<Snapshot> {
-    let host = &app.host;
-    let measures = if app.watched.counts(watch) { host.watch().await } else { host.measure(vec![]).await };
+    let runs = app.read(|view| view.rows::<Run>("", []))?;
+    let is_watched = app.watched.counts(watch);
+    let measures = if is_watched { whole::watch(app, &runs).await } else { whole::measure(app, &runs, vec![]).await };
     let mut sign_ins = HashMap::new();
     let row = |agent: Agent| {
         let (load, Measure { disk, network, .. }) = (agent.load(), agent.measure);
@@ -286,7 +290,8 @@ fn bytes(seen: Traffic, source: &str, note: &str) -> Bytes {
 }
 
 async fn memory(app: &'static App) -> Result<MemoryStatus> {
-    let agents = agents(app, app.host.measure(vec![]).await)?;
+    let runs = app.read(|view| view.rows::<Run>("", []))?;
+    let agents = agents(app, whole::measure(app, &runs, vec![]).await)?;
     let used = agents.iter().filter(|agent| agent.thread.is_some()).map(|agent| agent.measure.load.memory);
     let (limits, available_bytes) = memory::now(&app.read(|view| settings(view))?);
     let state = memory::state(&limits, used.clone(), available_bytes);

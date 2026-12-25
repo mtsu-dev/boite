@@ -9,6 +9,7 @@ mod kept;
 
 pub use blind::{To, blind, refuse_pictures};
 pub use hold::hold;
+pub use kept::take_over;
 
 use super::{Provider, origin::origin, pi};
 use crate::{
@@ -79,7 +80,7 @@ fn named(provider: &Provider) -> impl Iterator<Item = &Model> {
 
 /// Whether the file of a provider is the whole list: that of an agent which lists nothing itself.
 pub fn are_fixed(provider: &Provider) -> bool {
-    matches!(provider.protocol, None | Some(Protocol::Dsh | Protocol::Echo)) && named(provider).next().is_some()
+    matches!(provider.protocol, None | Some(Protocol::Echo)) && named(provider).next().is_some()
 }
 
 /// Refuses what the account of a conversation does not have, once its agent listed what it has.
@@ -133,10 +134,9 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
         refuse!("The account {} is not one of {}.", account.label, provider.name);
     }
     provider.is_on()?;
+    app.read(|view| gateway::check(view, &provider))?;
     // The gateway that serves an agent says its models without it.
-    if gateway::is_needed(&provider) {
-        gateway::check(app, &provider, asked.refresh).await?;
-    } else if !app.read(|view| gateway::of(view, &provider))?.is_some_and(|gateway| gateway.lists()) {
+    if !app.read(|view| gateway::of(view, &provider))?.is_some_and(|gateway| gateway.lists()) {
         provider.runnable()?;
     }
     if are_fixed(&provider) {
@@ -236,6 +236,11 @@ async fn list(app: &'static App, provider: &Provider, account: &Account, agent: 
         gateway.list(app, provider).await?;
     }
     let route = served.as_ref().map(|gateway| gateway.route());
+    // This one would only say what the core told it.
+    if gateway::is_needed(provider) {
+        app.read(|view| gateway::check(view, provider))?;
+        return Ok(Listed { models: Some(vec![]), route });
+    }
     let patience = patience(&provider.quirks);
     let late = || Error::Refused(format!("{} did not list its models within {} s.", provider.name, patience.as_secs()));
     let is_free = pi::is_free(app, provider, account);

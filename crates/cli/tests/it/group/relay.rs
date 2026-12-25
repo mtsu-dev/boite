@@ -4,10 +4,11 @@ use super::{dial, join, let_in, through};
 use crate::{
     core::{Core, Folder, soon},
     devices::Phone,
-    workspace::fetch,
+    workspace::{answered, fetch},
 };
 use api::{
     ById, Time, close, code,
+    files::{self, Content, FileContent},
     group::{MachineParams, Remove, RevokeDevice},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -59,4 +60,23 @@ async fn a_way_through_a_machine_lasts_as_long_as_what_it_stands_on() {
     let (_, mut line) = go(&near, &phones[1]).await;
     near.call::<Remove>(MachineParams { core_id: far_id.clone() }).await;
     assert!(ended(&mut line).await.is_some(), "it left the group");
+}
+
+#[tokio::test]
+async fn a_page_of_the_owner_copies_a_picture_through_a_machine() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut near, mut far) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let (_, far_id) = join(&mut near, &mut far).await;
+    let thread = far.thread(&folders[1]).await.id;
+    std::fs::write(folders[1].path().join("project/shot.png"), b"\x89PNG").unwrap();
+    let read = far.ask::<files::Read>(json!({ "threadId": thread, "path": "shot.png" })).await;
+    let FileContent { content: Content::Image(shot), .. } = read else { panic!() };
+    for (core, path) in [(&far, shot.url.clone()), (&near, format!("/group/relay/{far_id}{}", shot.url))] {
+        for (page, may) in [("tauri://localhost", true), ("https://example.com", false)] {
+            let (head, _) = answered(&core.url, &path, &format!("Origin: {page}\r\n"));
+            let head = head.to_lowercase();
+            assert!(head.starts_with("http/1.1 200") && head.contains("vary: origin"), "{head}");
+            assert_eq!(head.contains(&format!("access-control-allow-origin: {page}")), may, "{head}");
+        }
+    }
 }

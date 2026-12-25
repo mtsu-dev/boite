@@ -1,7 +1,8 @@
 //! The script that reads a page (`page.js`) and acts in it (`act.js`), called in a frame: in a world of its own, which the page cannot see.
 
-use crate::wire::Session;
+use crate::wire::{PATIENCE, Session};
 use anyhow::{Context, Result, anyhow, bail};
+use api::rules::some;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -10,6 +11,8 @@ use tokio::time::timeout;
 const KIT: &str = concat!(include_str!("page.js"), include_str!("act.js"));
 /// A document between two pages holds a question: whoever asks learns soon that nothing is there yet.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(8);
+/// A page that is not busy says so within this.
+const IDLES_WITHIN: Duration = Duration::from_secs(1);
 const WORLD: &str = "boite";
 
 /// A document the script reads by itself: the page, or a frame in it of another site.
@@ -35,6 +38,8 @@ pub struct Evaluated {
 #[serde(rename_all = "camelCase", default)]
 pub struct Remote {
     pub object_id: Option<String>,
+    /// None for `undefined`, which `null` is not.
+    #[serde(deserialize_with = "some")]
     value: Option<Value>,
     description: Option<String>,
 }
@@ -57,8 +62,13 @@ impl Evaluated {
 
 impl Remote {
     pub fn value(self) -> Value {
+        self.given().unwrap_or_default()
+    }
+
+    /// The same, but none for `undefined`.
+    pub fn given(self) -> Option<Value> {
         // A number such as `NaN` has no value, only what it is written as.
-        self.value.or(self.description.map(Value::from)).unwrap_or_default()
+        self.value.or(self.description.map(Value::from))
     }
 }
 
@@ -75,7 +85,8 @@ impl Frame {
         let world: World = self.session.ask("Page.createIsolatedWorld", world).await?;
         let mut asked = json!({
             "expression": expression, "contextId": world.execution_context_id, "awaitPromise": true,
-            "returnByValue": by_value,
+            // What the page does at once when it is acted in can last for ever.
+            "returnByValue": by_value, "timeout": ANSWERS_WITHIN.as_secs() * 1000,
         });
         let told: Evaluated = self.session.wait("Runtime.evaluate", asked.clone()).await?;
         let told = told.read();
@@ -114,8 +125,23 @@ impl Frame {
     }
 }
 
-async fn soon<T>(asked: impl Future<Output = Result<T>>) -> Result<T> {
-    timeout(ANSWERS_WITHIN, asked).await.with_context(|| {
+/// What a script gives. One that never ends holds its page, which would answer nobody any more, not even an address.
+pub async fn given(session: &Session, asked: Value) -> Result<Evaluated> {
+    if let Ok(answer) = timeout(PATIENCE, session.wait("Runtime.evaluate", asked)).await {
+        return answer;
+    }
+    let within = PATIENCE.as_secs();
+    let idles = session.wait::<Value>("Runtime.evaluate", json!({ "expression": "0" }));
+    if timeout(IDLES_WITHIN, idles).await.is_ok() {
+        bail!("the script gave nothing within {within} s");
+    }
+    // Only then: it ends whatever runs, which can be a script of the page.
+    drop(session.send("Runtime.terminateExecution", json!({})));
+    bail!("the script kept its page busy for {within} s and was stopped")
+}
+
+pub async fn soon<T>(asked: impl Future<Output = Result<T>>) -> Result<T> {
+    timeout(ANSWERS_WITHIN, asked).await.ok().with_context(|| {
         let within = ANSWERS_WITHIN.as_secs();
         format!(
             "the page did not answer within {within} s; it may still be loading: wait --load domcontentloaded, then \
@@ -129,4 +155,38 @@ pub fn moved(error: &anyhow::Error) -> bool {
     let said = format!("{error:#}");
     let gone = ["context was destroyed", "Cannot find context", "navigated or closed", "No frame for given id"];
     gone.iter().any(|gone| said.contains(gone))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::Wire;
+    use std::iter::from_fn;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_script_is_stopped_when_its_page_answers_nobody() {
+        for (idles, said) in
+            [(true, "gave nothing within 30 s"), (false, "kept its page busy for 30 s and was stopped")]
+        {
+            let (orders, mut ordered) = unbounded_channel::<String>();
+            let (session, _events) = Wire::new(orders).session("view");
+            let page = async {
+                while let Some(order) = ordered.recv().await {
+                    let order: Value = serde_json::from_str(&order).unwrap();
+                    if idles && order["params"]["expression"] == "0" {
+                        session.hear(&json!({ "id": order["id"], "result": {} }).to_string());
+                    }
+                }
+            };
+            let refused = tokio::select! {
+                given = given(&session, json!({ "expression": "for(;;){}" })) => given.err().unwrap().to_string(),
+                () = page => panic!("the browser is gone"),
+            };
+            assert_eq!(refused, format!("the script {said}"));
+            let is_stopped =
+                from_fn(|| ordered.try_recv().ok()).any(|order| order.contains("Runtime.terminateExecution"));
+            assert_eq!(is_stopped, !idles);
+        }
+    }
 }

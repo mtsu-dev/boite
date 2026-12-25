@@ -43,7 +43,7 @@ pub fn open(mut command: Command, size: Size) -> io::Result<Started> {
     command.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
     // SAFETY: between fork and exec a child may only make system calls, and this is one. Its input is open.
     unsafe { lead(command.as_std_mut()).pre_exec(|| Ok(ioctl_tiocsctty(BorrowedFd::borrow_raw(0))?)) };
-    let (mut child, family) = Family::spawn(&mut command)?;
+    let (mut child, family) = Family::spawn(&mut command, false)?;
     Ok(Started {
         pid: child.id().unwrap_or_default(),
         // A shell at its prompt does not mind being told to end. It does when its terminal goes.

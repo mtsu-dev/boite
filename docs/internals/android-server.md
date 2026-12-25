@@ -65,7 +65,7 @@ Everything lives in `~/.boite-server`: `config.json`, the supervisor's
 | Command | What it does |
 | --- | --- |
 | `install [--channel stable\|nightly] [--bundle <zip>] [--no-claude]` | First install, also run by `install.sh`. |
-| `start`, `stop`, `restart` | `stop` asks the core to end and kills it after 60 s. |
+| `start`, `stop`, `restart` | `stop` asks the core to end with its agents (`SIGQUIT`) and kills it after 60 s. `restart` and `update` ask with `SIGTERM`, which agents outlive. |
 | `status [--quick]` | `--quick` leaves out the agents' versions, which take seconds to read. |
 | `pair [--owner]` | A one-time link for a phone or browser, or with `--owner` for a desktop app. |
 | `update [--check] [--force] [--bundle <zip>]` | The newest release of the channel. |
@@ -137,7 +137,8 @@ controller detaches a worker with a private copy of itself and its signed
 `managed-update.ts` companion, so stopping the core and its supervisor leaves
 the update running. It downloads, verifies and unpacks the exact offered
 version before signalling readiness. The core can cancel before admission;
-a running agent updater holds admission, and active turns use the normal restart handoff.
+a running agent updater holds admission, and active turns go on in the host
+([closing and restart](architecture.md#closing-and-restart)).
 Only admission lets the worker stop the server and activate the prepared
 release, using the same rollback and health checks as the Termux command.
 An offer or channel that changed since the check is refused.

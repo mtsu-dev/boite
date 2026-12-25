@@ -3,14 +3,16 @@
 use crate::{
     core::{Core, soon},
     group::join,
-    mochis::{born, routine, snapshot},
+    mochis::{born, born_beside, count, routine, snapshot},
     moves::Machine,
 };
 use api::{
     MochiId, ThreadId,
     mails::ProposePlan,
     mochis::{Changed, GetBrain, Status},
-    moves, routines, threads, turns,
+    moves,
+    notebooks::ListTidies,
+    routines, threads, turns,
 };
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
@@ -193,6 +195,12 @@ async fn a_mochi_at_work_goes_once_it_rests() {
         assert!(why.contains("linked is a link"), "{why}");
         fs::remove_file(link).unwrap();
     }
+    // A picture too large to go is said to stay.
+    let face = near.folder.path().join("face.png");
+    fs::write(&face, [&b"\x89PNG\r\n\x1a\n"[..], &[7; 200_000]].concat()).unwrap();
+    near.core.turn(thread, &format!("/run boite settings mochi picture {}", face.display())).await;
+    let shown = near.core.ask::<moves::PreviewMochi>(there.clone()).await;
+    assert_eq!((shown.left.picture, shown.problem), (true, None));
     let busy = near.core.prompt(thread, "/ask Which paper?").await.id;
     let why = near.core.refused::<moves::MoveMochi>(there.clone()).await;
     assert!(why.message.contains("Ada has a turn running"), "{}", why.message);
@@ -212,7 +220,10 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     let mailboxes = [snapshot(&near.core).await.mailboxes, snapshot(&far.core).await.mailboxes].concat();
     assert!(mailboxes.is_empty(), "its person agrees anew there: {mailboxes:?}");
     let told = told(&mut far, moved["thread"]["threadId"].as_str().unwrap().parse().unwrap()).await;
-    assert!(told.contains("1 mailbox and 1 decision card") && told.contains("Set up again here"), "{told}");
+    assert!(
+        told.contains("1 mailbox, 1 decision card and your picture") && told.contains("Set up again here"),
+        "{told}"
+    );
 }
 
 /// The machine it is to go to is off once it rests: it says so once, and goes as soon as that one is back.
@@ -233,6 +244,44 @@ async fn a_mochi_waits_for_a_machine_that_is_off() {
     far.stop().await;
 }
 
+/// It is off longer than its files are held elsewhere, which says nothing of where it goes: they are sent again.
+#[tokio::test]
+async fn a_mochi_that_took_long_on_its_way_still_arrives() {
+    let (mut near, mut far, id, thread) = pair(false, false).await.unwrap();
+    let request = "mov_slow";
+    let known = format!("{}/bot/{request}", near.id);
+    let row = json!({ "id": known, "stage": { "is": "receiving" } }).to_string();
+    let journal = far.folder.journal();
+    let began = || {
+        journal.execute("INSERT INTO arrivals (id, data) VALUES (?1, ?2)", (&known, row)).unwrap();
+        let timer = json!({ "Arrival": known }).to_string();
+        journal.execute("INSERT INTO timers (what, at) VALUES (?1, 0)", [timer]).unwrap();
+    };
+    far = far.crash_while(began).await;
+    let left = "SELECT count(*) FROM timers WHERE what LIKE '{\"Arrival%'";
+    soon("nothing more is awaited", async || count(&far.folder, left) == 0).await;
+    let there = json!({ "agentId": id, "machine": far.id, "requestId": request });
+    near.core.ask::<moves::QueueMochi>(there).await;
+    assert_eq!(near.settled(thread).await["status"], "moved");
+    assert!(has(&far, id).await);
+}
+
+/// Its files were asked for once more after it came, by a machine that then said nothing: it lives here all the same.
+#[tokio::test]
+async fn a_mochi_that_arrived_is_not_forgotten() {
+    let (mut near, mut far, id, thread) = pair(false, false).await.unwrap();
+    go(&mut near, &mut far, id, thread).await;
+    let journal = far.folder.journal();
+    let late = r#"INSERT INTO arrivals (id, data) VALUES
+            ('core/bot/mov_late', '{"id":"core/bot/mov_late","stage":{"is":"receiving"}}');
+        INSERT INTO timers (what, at) SELECT json_object('Arrival', id), id = 'core/bot/mov_late' FROM arrivals"#;
+    far = far.crash_while(|| journal.execute_batch(late).unwrap()).await;
+    let left = "SELECT count(*) FROM arrivals WHERE id = 'core/bot/mov_late'";
+    soon("the one that never came is forgotten", async || count(&far.folder, left) == 0).await;
+    let lives = "SELECT count(*) FROM arrivals WHERE data ->> '$.stage.is' = 'lives'";
+    assert_eq!((count(&far.folder, lives), has(&far, id).await), (1, true));
+}
+
 /// What was being asked when a core ended can be asked of it again, and the interface knows that by a word.
 #[tokio::test]
 async fn a_mochi_on_its_way_goes_nowhere_else_meanwhile() {
@@ -245,4 +294,27 @@ async fn a_mochi_on_its_way_goes_nowhere_else_meanwhile() {
     let why = near.core.refused::<moves::MoveMochi>(json!({ "agentId": id, "machine": far.id })).await;
     assert!(why.message.contains("is moving to attic"), "{}", why.message);
     assert_eq!(why.data.unwrap()["reason"], "moving");
+}
+
+/// Its night would change the files that go with it.
+#[tokio::test]
+async fn a_mochi_on_its_way_has_no_night() {
+    let (mut near, far, ada, thread) = pair(false, false).await.unwrap();
+    near.core.turn(thread, "Hello.").await;
+    far.core.stop().await;
+    near.core.ask::<moves::QueueMochi>(json!({ "agentId": ada, "machine": far.id })).await;
+    soon("it waits", async || near.core.last_words(thread).await.starts_with("Not moved yet: ")).await;
+    let other = near.core.thread(&near.folder).await;
+    let (bea, thread) = born_beside(&mut near.core, &other, "Bea").await;
+    near.core.turn(thread, "Hello.").await;
+
+    let journal = near.folder.journal();
+    let night = "UPDATE messages SET data = json_set(data, '$.createdAt', (data ->> 'createdAt') - 86400000);
+        DELETE FROM documents WHERE id LIKE 'nights/%'; UPDATE timers SET at = 0 WHERE what LIKE '%ight%'";
+    let mut near = near.crash_while(|| journal.execute_batch(night).unwrap()).await;
+    while near.core.ask::<ListTidies>(json!({ "agentId": bea })).await.notes.is_empty() {
+        near.core.hear::<Changed>(|_| true).await;
+    }
+    let of_ada = format!("SELECT count(*) FROM documents WHERE id = 'nights/{ada}'");
+    assert_eq!(count(&near.folder, &of_ada), 0);
 }

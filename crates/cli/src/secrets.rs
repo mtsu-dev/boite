@@ -91,10 +91,11 @@ pub async fn ask(boite: Boite) -> Result<Said> {
 }
 
 pub async fn write(boite: Boite) -> Result<Said> {
-    let r#ref = one(&boite, &boite.args.words)?;
+    let typed = alone(&boite, &boite.args.words)?;
     let (Some(path), Some(key)) = (boite.args.text("--env-file"), boite.args.text("--key")) else {
         usage!("boite secret write needs --env-file <path> and --key <VAR>")
     };
+    let r#ref = parsed(typed)?;
     let asked = WriteUse {
         path: absolute(path)?.to_string_lossy().into_owned(),
         key: key.into(),
@@ -126,7 +127,15 @@ async fn r#use(boite: &Boite, r#ref: SecretRef, door: Door) -> Result<Used> {
 }
 
 fn one(boite: &Boite, words: &[String]) -> Result<SecretRef> {
+    parsed(alone(boite, words)?)
+}
+
+fn alone<'a>(boite: &Boite, words: &'a [String]) -> Result<&'a str> {
     let [r#ref] = words else { usage!("boite {} needs one ref", boite.called) };
+    Ok(r#ref)
+}
+
+fn parsed(r#ref: &str) -> Result<SecretRef> {
     r#ref.parse().map_err(|error| Error::msg(format!("ref: {error}")))
 }
 

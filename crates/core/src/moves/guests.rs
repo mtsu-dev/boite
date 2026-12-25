@@ -117,9 +117,9 @@ async fn answer(app: &'static App, from: Member, asked: Asked) -> Result<Answer>
     }
 }
 
-/// The projects here that are the one another machine names.
+/// The projects here that are the one another machine names. One that was put away comes back with the conversation.
 async fn find(app: &'static App, identity: &Identity, candidates: &[Commit]) -> Result<Vec<Match>> {
-    let all = "WHERE NOT coalesce(data ->> 'archived', 0) AND data ->> 'kind' IS NULL ORDER BY rowid";
+    let all = "WHERE data ->> 'kind' IS NULL ORDER BY coalesce(data ->> 'archived', 0), rowid";
     let looked = app.read(|view| view.rows::<Project>(all, []))?.into_iter().map(|project| async move {
         // One whose folder is gone or cannot be read takes no conversation.
         let (_, head) = work::identity(project.path.as_ref()).await.ok().filter(|(own, _)| own.is(identity))?;

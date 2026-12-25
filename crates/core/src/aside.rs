@@ -86,13 +86,12 @@ fn question(tx: &mut Tx, AskAsideParams { thread_id, question, request_id }: Ask
     if tx.app.asides.lock().get(&thread_id).is_some_and(|aside| aside.said.is_none()) {
         refuse!({ "threadId": thread_id }, "A side question is already being answered in this conversation.");
     }
-    let last = "SELECT seq, id, (SELECT count(*) FROM parts WHERE message = messages.seq) FROM messages
+    let last = "SELECT id, (SELECT count(*) FROM parts WHERE message = messages.seq) FROM messages
                 WHERE thread = ?1
                 ORDER BY seq DESC LIMIT 1";
-    let last = tx.all(last, [thread_id], |row| Ok((row.get::<_, i64>(0)?, row.get(1)?, row.get(2)?)))?.pop();
-    let Some((seq, last, parts)) = last else { refuse!("Nothing was said here yet.") };
-    let before = messages::so_far(tx, thread_id, None, seq + 1)?.unwrap_or_default().0;
-    let prompt = Prompt { text: words(&before, &question), ..Prompt::default() };
+    let last = tx.all(last, [thread_id], |row| Ok((row.get(0)?, row.get(1)?)))?.pop();
+    let Some((last, parts)) = last else { refuse!("Nothing was said here yet.") };
+    let prompt = Prompt { text: words(&messages::beside(tx, thread_id)?, &question), ..Prompt::default() };
     let asked =
         Question { account: thread.account_id, model: thread.model, effort: thread.effort, prompt, limit: LIMIT };
     let (seen, answer) = (Seen { last, parts }, AsideAsked { request_id: request_id.clone() });

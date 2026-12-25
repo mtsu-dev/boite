@@ -1,6 +1,6 @@
 //! What a child asks, brought to its parent, and what the two write to each other.
 
-use super::{Given, Parent, changed, ends::LONGEST, far, over, post};
+use super::{Given, Parent, changed, ends::LONGEST, far, over, post, spawn::is_open};
 use crate::{
     asks,
     error::{Error, Result, refuse},
@@ -15,7 +15,7 @@ use api::{
     RequestId, ThreadId,
     letters::{Letter, LetterStatus, Origin},
     questions::{Question, QuestionAnswer},
-    team::{Config, Need, SendParams, answer_form},
+    team::{Need, SendParams, answer_form},
     threads::{Asking, Thread},
 };
 use rusqlite::Row;
@@ -35,8 +35,8 @@ fn letter_id(asked: impl std::fmt::Display) -> String {
 pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
     let Some((child, parent)) = pair(tx, question.thread_id)? else { return Ok(()) };
     let id = child.id;
-    // Who works for somebody else asks the person here, and costs no turn of theirs.
-    if Given::of(tx, id)?.job {
+    // Who works for somebody else asks the person here, and costs no turn of theirs. So does the step of a workflow.
+    if !Given::of(tx, id)?.is_member() {
         return parent.sees(tx, id);
     }
     let form = form(question);
@@ -72,7 +72,7 @@ pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
 pub fn permission_waits(tx: &mut Tx, id: RequestId) -> Result<()> {
     let Some(asked) = asks::permission(tx, id)? else { return Ok(()) };
     let Some((child, parent)) = pair(tx, asked.thread_id)? else { return Ok(()) };
-    if Given::of(tx, child.id)?.job {
+    if !Given::of(tx, child.id)?.is_member() {
         return Ok(());
     }
     let about = asked.description.map(|about| format!(": {}", start(&about, 1500))).unwrap_or_default();
@@ -146,22 +146,14 @@ pub fn made(db: &Db, key: &str, text: &str, to: ThreadId) -> Result<Option<Lette
     words::text("text", text, LONGEST, true)?;
     let Some(made) = turns::made::<String>(db, Some(key))? else { return Ok(None) };
     match letters::find(db, &made)? {
-        Some(letter) if letter.text == text && letter.to.thread_id == to => Ok(Some(letter)),
+        Some(letter) if letter.text == text && letter.to.thread_id == to => letters::sent(db, letter).map(Some),
         _ => refuse!("requestId already used for different content"),
     }
 }
 
-/// Refuses what the agents of a team may not write while its owner has turned it off.
-pub fn is_open(tx: &Tx, root: ThreadId) -> Result<()> {
-    if !Config::of(tx, root)?.enabled {
-        refuse!("{}", super::spawn::OFF);
-    }
-    Ok(())
-}
-
-/// The same between conversations of this machine, which may not write to each other without end.
+/// Refuses what the agents of a team may not write now. Those of this machine may not write to each other without end.
 fn may_write(tx: &Tx, root: ThreadId) -> Result<()> {
-    is_open(tx, root)?;
+    is_open(tx, tx.caller, root)?;
     let hour = tx.now - Duration::from_secs(60 * 60);
     let sql = "SELECT count(*) FROM letters WHERE (sender = ?1 OR reader = ?1) AND data ->> 'createdAt' > ?2
                 AND data ->> 'origin' IN ('user', 'agent')";
@@ -214,7 +206,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
         give(tx, to.id, letter)?
     } else {
         post(tx, &letter)?;
-        letters::find(tx, &letter.id)?.unwrap_or(letter)
+        letters::sent(tx, letter)?
     };
     changed(tx, root);
     Ok(letter)
@@ -230,7 +222,7 @@ pub fn give(tx: &mut Tx, child: ThreadId, mut letter: Letter) -> Result<Letter> 
     // Its other letters wake it again too, unless a person chose otherwise.
     talk::resumed(tx, child)?;
     post(tx, &letter)?;
-    Ok(letters::find(tx, &letter.id)?.unwrap_or(letter))
+    letters::sent(tx, letter)
 }
 
 /// What the words of a parent do to the questions of its child. One that blocks takes them as its answer, or refuses

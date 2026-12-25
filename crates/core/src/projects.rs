@@ -159,7 +159,14 @@ pub fn updated(db: &Db, id: ProjectId) -> Result<Option<Updated>> {
 }
 
 pub fn edit(tx: &mut Tx, id: ProjectId, change: impl FnOnce(&mut Project)) -> Result<Project> {
-    tx.edit(id, change)?;
+    let mut was_archived = false;
+    let row = tx.edit(id, |project: &mut Project| {
+        was_archived = project.archived.is_some();
+        change(project);
+    })?;
+    if was_archived && row.archived.is_none() {
+        unsent::back(tx, id)?;
+    }
     one(tx, id)?.ok_or_else(|| Error::missing(Project::NAME, id))
 }
 
@@ -204,11 +211,7 @@ fn archive(tx: &mut Tx, ArchiveParams { project_id, archived }: ArchiveParams) -
     if project.archived == archived {
         return shown(tx, project);
     }
-    let row = edit(tx, project_id, |project| project.archived = archived)?;
-    if archived.is_none() {
-        unsent::back(tx, project_id)?;
-    }
-    Ok(row)
+    edit(tx, project_id, |project| project.archived = archived)
 }
 
 fn set_worktree_default(ctx: Ctx, SwitchParams { project_id, enabled }: SwitchParams) -> Result<Project> {

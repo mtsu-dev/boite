@@ -47,6 +47,7 @@ use api::{
     projects::Project,
     threads::Thread,
 };
+use host::ChildId;
 use kept::Kept;
 use parking_lot::Mutex;
 use safe::{Grant, Own, Safe};
@@ -60,6 +61,8 @@ const PRESETS: &str = include_str!("presets.json");
 pub struct Mcp {
     pub safe: Safe,
     sessions: session::Sessions,
+    /// The programs that run for an agent, and in which conversation.
+    pub servers: Mutex<HashMap<ChildId, ThreadId>>,
     visits: pass::Visits,
     files: own::Files,
     mails: gmail::Mails,

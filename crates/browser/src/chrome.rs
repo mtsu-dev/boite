@@ -34,6 +34,8 @@ pub const NOWHERE: &str = "about:blank";
 pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(60);
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
 const QUITS_WITHIN: Duration = Duration::from_millis(500);
+/// How long a window that a page opened has to become a tab.
+const JOINS_WITHIN: Duration = Duration::from_secs(5);
 
 /// What happens to a browser that nobody asked for.
 pub enum Told {
@@ -41,6 +43,7 @@ pub enum Told {
     Opened {
         by: Arc<Tab>,
         tab: Arc<Tab>,
+        joins: Joins,
     },
     /// The title, the address or the health of a tab.
     Changed(Arc<Tab>),
@@ -82,6 +85,15 @@ fn whole<'a, D: serde::Deserializer<'a>>(from: D) -> Result<u64, D::Error> {
     f64::deserialize(from).map(|number| number as u64)
 }
 
+/// A window on its way to be a tab, until whoever is told of it lets go of this.
+pub struct Joins(watch::Sender<usize>);
+
+impl Drop for Joins {
+    fn drop(&mut self) {
+        self.0.send_modify(|windows| *windows -= 1);
+    }
+}
+
 pub struct Chrome {
     pub(crate) root: Session,
     /// None when the desktop app shows its tabs.
@@ -91,6 +103,8 @@ pub struct Chrome {
     identity: Mutex<Option<Identity>>,
     /// Who waits for a page that is no tab, by what its cookies are apart in.
     rooms: Mutex<HashMap<String, oneshot::Sender<Session>>>,
+    /// How many windows are on their way to be tabs.
+    joining: watch::Sender<usize>,
 }
 
 #[derive(Deserialize)]
@@ -171,8 +185,18 @@ impl Chrome {
     }
 
     pub(crate) fn of(root: Session, driven: Option<tokio::sync::Mutex<Driven>>, told: UnboundedSender<Told>) -> Self {
-        let (tabs, identity, rooms) = Default::default();
-        Self { root, driven, tabs, told, identity, rooms }
+        let (tabs, identity, rooms, joining) = Default::default();
+        Self { root, driven, tabs, told, identity, rooms, joining }
+    }
+
+    pub(crate) fn joins(&self) -> Joins {
+        self.joining.send_modify(|windows| *windows += 1);
+        Joins(self.joining.clone())
+    }
+
+    /// Returns once every window that a page opened is a tab.
+    pub async fn joined(&self) {
+        let _ = timeout(JOINS_WITHIN, self.joining.subscribe().wait_for(|windows| *windows == 0)).await;
     }
 
     /// Asks to be told of each page, and reads what the browser is in the first. That one stays and is no tab: a Chrome
@@ -361,7 +385,7 @@ impl Chrome {
             // Chrome says no address before the site answers.
             let leads_to = by.opens.lock().take();
             tab.page.send_if_modified(|page| page.url.is_empty() && leads_to.map(|url| page.url = url).is_some());
-            self.told.send(Told::Opened { by, tab }).ok();
+            self.told.send(Told::Opened { by, tab, joins: self.joins() }).ok();
         }
     }
 }

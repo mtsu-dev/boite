@@ -82,7 +82,8 @@ fn settings(folder: &Path, model: &str) {
 #[tokio::test]
 async fn a_picture_is_refused_before_it_is_sent_where_the_model_of_pi_sees_none() {
     let folder = Folder::new();
-    let core = Core::start_with(&folder, [install(&folder, &sighted())]).await;
+    install(&folder, &sighted());
+    let core = Core::start(&folder).await;
     let thread = core.thread_with(&folder, "pi").await;
     let about = json!({ "providerId": "pi", "accountId": thread.account_id });
     let mut talk = Talk { core, thread: thread.id, about, project: json!(thread.project_id) };
@@ -162,4 +163,40 @@ async fn a_picture_is_refused_before_it_is_sent_where_the_model_of_pi_sees_none(
     assert!(talk.core.ask::<Steer>(more).await.accepted);
     talk.core.stop_turn(&turn).await;
     talk.core.stop().await;
+}
+
+#[tokio::test]
+async fn nothing_goes_where_the_files_that_come_back_name_a_model_of_pi_that_sees_none() {
+    let folder = Folder::new();
+    // It looks at the whole line: before the first words are those of the core, with quotes.
+    let repaints = r#"
+            case "$line" in *repaint\"*)
+                printf '{"defaultProvider":"a","defaultModel":"c"}' > .pi/settings.json
+                did '{}'; says painted; echo '{"type":"agent_settled"}'
+                continue ;;
+            esac
+            case "$prompt" in"#;
+    let program = sighted().replacen("\n            case \"$prompt\" in", repaints, 1);
+    assert!(program.contains("repaint"));
+    install(&folder, &program);
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread_with(&folder, "pi").await;
+    let here = Path::new(&thread.cwd).join(".pi");
+    let trust = json!({ folder.path().to_str().unwrap(): true }).to_string();
+    write(&folder.home().join(".pi/agent"), "trust.json", trust);
+    settings(&here, "b");
+    core.ask::<Probe>(json!({ "providerId": "pi", "accountId": thread.account_id, "refresh": true })).await;
+
+    core.subscribe(thread.id).await;
+    assert_eq!(core.answer(thread.id, "repaint").await, "painted");
+    let kept = || fs::read_to_string(here.join("settings.json")).unwrap();
+    let (prompts, now) = (core.said_by(Role::User, thread.id).await, kept());
+    assert!(now.contains(r#""c""#) && core.ask::<Get>(json!({ "threadId": thread.id })).await.images.supported);
+    let again = |images: bool| json!({ "threadId": thread.id, "messageId": prompts[0], "images": images });
+    let problem = core.refused::<Rewind>(again(true)).await;
+    assert_eq!(problem.message, "A / The b takes no images: send the prompt without them");
+    assert_eq!((core.said_by(Role::User, thread.id).await, kept()), (prompts.clone(), now));
+    core.ask::<Rewind>(again(false)).await;
+    assert!(core.said_by(Role::User, thread.id).await.is_empty() && kept().contains(r#""b""#));
+    core.stop().await;
 }

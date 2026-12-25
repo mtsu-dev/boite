@@ -16,8 +16,8 @@ use std::{
 };
 
 const ID: &str = "<id>, the id of an app (boite app list has them)";
-/// More than the core takes, whatever the letters of a page weigh.
-const LARGEST: u64 = 3 * (1 << 20) + 3;
+/// More than the core takes, whatever the letters of a page weigh, and with a mark before them.
+const LARGEST: u64 = 3 * (1 << 20) + 4;
 
 /// Its owner alone says yes, where they read what it asks for.
 pub async fn allow(_: Boite) -> Result<Said> {

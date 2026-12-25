@@ -86,11 +86,29 @@ fn slow_branches(project: &Path, which: &str) -> [PathBuf; 2] {
     files
 }
 
-/// Ends Boite while git holds on to a branch, which it lets go once Boite has ended.
-async fn ends_meanwhile(core: Core, end: impl AsyncFnOnce(Core), folder: &Folder, [holds, goes_on]: [PathBuf; 2]) {
+/// What becomes of a git that holds on to a branch as Boite ends.
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    /// It goes on as Boite waits for it, and is over by then. A busy machine can take longer, and it is cut.
+    GoesOn,
+    /// It holds on for longer than Boite waits, and is cut.
+    IsCut,
+    /// Boite was killed, and leaves it alone.
+    IsAlone,
+}
+
+/// Ends Boite while git holds on to a branch.
+async fn ends_meanwhile(
+    core: Core,
+    end: impl AsyncFnOnce(Core),
+    folder: &Folder,
+    [holds, goes_on]: [PathBuf; 2],
+    held: Held,
+) {
     soon("git holds a branch", async || holds.exists()).await;
     let (pid, log) = (core.pid(), folder.data().join("logs/core.ndjson"));
-    let has_ended = || fs::read_to_string(&log).unwrap().contains("ended: ") || !runs(pid);
+    let is_told = || held == Held::GoesOn && fs::read_to_string(&log).unwrap().contains("ended: ");
+    let has_ended = || is_told() || !runs(pid);
     let go_on = async {
         soon("Boite ended", async || has_ended()).await;
         fs::write(goes_on, "").unwrap();
@@ -104,17 +122,19 @@ fn is_made(project: &Path) -> bool {
     known.flatten().any(|one| one.path().join("index").exists() && !one.path().join("locked").exists())
 }
 
-/// A child whose worktree git had begun to make.
-async fn has_its_worktree(end: impl AsyncFnOnce(Core)) {
+/// A child whose worktree git had begun to make. The next core makes one that was cut anew.
+async fn has_its_worktree(end: impl AsyncFnOnce(Core), held: Held) {
     let folder = Folder::new();
     let project = repository(&folder);
-    let held = slow_branches(&project, ANY);
+    let files = slow_branches(&project, ANY);
     let core = alone(&folder).await;
     let parent = core.thread(&folder).await.id;
     let task = "/shell echo mind the tests > notes.txt";
     let child = spawn_with(&core, parent, task, json!({ "worktree": true })).await;
-    ends_meanwhile(core, end, &folder, held).await;
-    soon("git made the rest", async || is_made(&project)).await;
+    ends_meanwhile(core, end, &folder, files, held).await;
+    if held == Held::IsAlone {
+        soon("git made the rest", async || is_made(&project)).await;
+    }
 
     let core = Core::start(&folder).await;
     // After a stop it waits for a person.
@@ -131,44 +151,51 @@ async fn has_its_worktree(end: impl AsyncFnOnce(Core)) {
 
 #[tokio::test]
 async fn a_worktree_that_boite_was_closed_on_is_there_for_its_agent() {
-    has_its_worktree(Core::stop).await;
+    has_its_worktree(Core::stop, Held::IsCut).await;
 }
 
 #[tokio::test]
 async fn a_worktree_that_an_update_of_boite_met_is_there_for_its_agent() {
-    has_its_worktree(Core::hand_over).await;
+    has_its_worktree(Core::hand_over, Held::GoesOn).await;
 }
 
 #[tokio::test]
 async fn a_worktree_whose_core_was_killed_is_there_for_its_agent() {
-    has_its_worktree(Core::crash).await;
+    has_its_worktree(Core::crash, Held::IsAlone).await;
 }
 
 /// Ends Boite as git takes the worktree of a child away that left nothing. Gives the parent, the worktree and its branch.
-async fn ends_as_one_goes(end: &impl AsyncFn(Core)) -> (Folder, ThreadId, PathBuf, String) {
-    loop {
+async fn ends_as_one_goes(end: &impl AsyncFn(Core), held: Held) -> (Folder, ThreadId, PathBuf, String) {
+    for _ in 0..20 {
         let folder = Folder::new();
-        let held = slow_branches(&repository(&folder), GOES);
+        let project = repository(&folder);
+        let files = slow_branches(&project, GOES);
         let core = alone(&folder).await;
         let parent = core.thread(&folder).await.id;
         let child = spawn_with(&core, parent, "nothing to do", json!({ "worktree": true })).await;
         let row = core.row(child).await;
-        ends_meanwhile(core, end, &folder, held).await;
+        let branch = row.branch.unwrap();
+        ends_meanwhile(core, end, &folder, files, held).await;
         // Windows keeps a folder that another program looks into. It goes later then, and the parent has heard before.
-        if count(&folder, "SELECT count(*) FROM letters") == 0 {
-            return (folder, parent, PathBuf::from(row.cwd), row.branch.unwrap());
+        let is_told = count(&folder, "SELECT count(*) FROM letters") > 0;
+        let was_cut = held == Held::GoesOn && !git(&project, &["branch", "--list", &branch]).is_empty();
+        if !is_told && !was_cut {
+            return (folder, parent, PathBuf::from(row.cwd), branch);
         }
     }
+    panic!("Boite never ended as git took it away");
 }
 
-async fn has_no_worktree(end: impl AsyncFn(Core), was_aside: bool) {
-    let (folder, parent, path, branch) = ends_as_one_goes(&end).await;
+async fn has_no_worktree(end: impl AsyncFn(Core), held: Held) {
+    let (folder, parent, path, branch) = ends_as_one_goes(&end, held).await;
     let project = folder.path().join("project");
     let branches = || git(&project, &["branch", "--list", &branch]);
-    soon("git took it away", async || branches().is_empty()).await;
+    if held == Held::IsAlone {
+        soon("git took it away", async || branches().is_empty()).await;
+    }
     let name = path.file_name().unwrap().to_str().unwrap();
     let aside = path.with_file_name(format!(".boite-removing-{name}"));
-    if was_aside {
+    if held == Held::GoesOn {
         // As it is a moment earlier.
         git(&project, &["worktree", "add", "-q", "-b", &branch, aside.join("checkout").to_str().unwrap()]);
     }
@@ -186,15 +213,15 @@ async fn has_no_worktree(end: impl AsyncFn(Core), was_aside: bool) {
 
 #[tokio::test]
 async fn a_worktree_that_was_going_as_boite_was_closed_is_gone() {
-    has_no_worktree(Core::stop, false).await;
+    has_no_worktree(Core::stop, Held::IsCut).await;
 }
 
 #[tokio::test]
 async fn a_worktree_that_was_going_as_boite_was_updated_is_gone() {
-    has_no_worktree(Core::hand_over, true).await;
+    has_no_worktree(Core::hand_over, Held::GoesOn).await;
 }
 
 #[tokio::test]
 async fn a_worktree_that_was_going_as_its_core_was_killed_is_gone() {
-    has_no_worktree(Core::crash, false).await;
+    has_no_worktree(Core::crash, Held::IsAlone).await;
 }

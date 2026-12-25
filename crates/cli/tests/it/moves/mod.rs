@@ -341,6 +341,20 @@ async fn a_conversation_leaves_once_its_turn_is_over() {
     near.core.ask::<threads::Archive>(json!({ "threadId": thread.id })).await;
 }
 
+#[tokio::test]
+async fn a_conversation_goes_to_a_project_that_was_put_away() {
+    let (mut near, far, thread) = pair(false, false).await.unwrap();
+    let target = near.core.call::<moves::Machines>(threads::ThreadParams { thread_id: thread.id }).await.remove(0);
+    let project = json!({ "projectId": target.project_id });
+    assert_eq!(far.core.ask::<api::projects::Archive>(project).await.archived, Some(true));
+    leave(&near, &far, thread.id).await;
+    let moved = near.settled(thread.id).await;
+    assert_eq!(moved["status"], "moved", "{moved}");
+    let all = far.core.call::<api::projects::List>(api::Empty {}).await;
+    let its = all.iter().find(|project| project.id.to_string() == target.project_id).unwrap();
+    assert_eq!(its.archived, None);
+}
+
 /// Its agent works somewhere else now, whatever ends or gets lost here.
 #[tokio::test]
 async fn nothing_goes_on_where_a_conversation_left() {

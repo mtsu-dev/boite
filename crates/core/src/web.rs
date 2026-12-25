@@ -14,7 +14,7 @@ use hyper::{
     Request, Response, StatusCode, Uri,
     body::Incoming,
     client::conn::http1,
-    header::{CONTENT_LENGTH, HOST, HeaderValue, PROXY_AUTHORIZATION},
+    header::{ACCEPT, CONTENT_LENGTH, HOST, HeaderValue, PROXY_AUTHORIZATION, USER_AGENT},
 };
 use hyper_util::rt::TokioIo;
 use proxy::Proxy;
@@ -126,9 +126,11 @@ async fn by(proxy: Proxy, to: &Uri, mut request: Request<Vec<u8>>) -> Result<Res
 fn bare(mut request: Request<Vec<u8>>) -> Result<(Request<Vec<u8>>, Uri)> {
     let to = request.uri().clone();
     let host = to.host().context("an address has a host")?;
-    request
-        .headers_mut()
-        .insert(HOST, HeaderValue::from_str(to.authority().map_or(host, |authority| authority.as_str()))?);
+    let headers = request.headers_mut();
+    headers.insert(HOST, HeaderValue::from_str(to.authority().map_or(host, |authority| authority.as_str()))?);
+    // GitHub, Meta and many firewalls answer nobody who does not say what asks.
+    headers.entry(USER_AGENT).or_insert(HeaderValue::from_static("Boite"));
+    headers.entry(ACCEPT).or_insert(HeaderValue::from_static("*/*"));
     *request.uri_mut() = to.path_and_query().map_or_else(|| Ok(Uri::from_static("/")), |path| path.as_str().parse())?;
     Ok((request, to))
 }
@@ -225,12 +227,13 @@ async fn ask(
     Ok(server.send_request(request.map(Full::<Bytes>::from)).await?)
 }
 
-/// The authorities this machine trusts, read from its disk the first time.
+/// Mozilla's authorities, and those this machine trusts, read from its disk the first time. A new Windows has few: it
+/// fetches one when a program has it check a server that needs it, and this one checks them itself.
 #[expect(deprecated, reason = "it lacks post-quantum keys, and the other one takes a C toolchain")]
 async fn trust() -> Result<Arc<ClientConfig>> {
     static TRUST: OnceCell<Arc<ClientConfig>> = OnceCell::const_new();
     let read = || async {
-        let mut roots = RootCertStore::empty();
+        let mut roots: RootCertStore = webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
         roots.add_parsable_certificates(spawn_blocking(rustls_native_certs::load_native_certs).await?.certs);
         roots.add_parsable_certificates(proxy::added(env::var_os("NODE_EXTRA_CA_CERTS").as_deref()));
         let config = ClientConfig::builder_with_provider(ring::default_provider().into())

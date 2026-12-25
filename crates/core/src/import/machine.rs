@@ -68,6 +68,13 @@ const PROGRAMS: &str =
     "SELECT json_array(project_id, json_object('path', path, 'process', process, 'addedAt', added_at))
     FROM window_allowlist ORDER BY added_at";
 const TEMPLATES: &str = "SELECT data FROM workflow_templates ORDER BY rowid";
+/// What the agent of each account listed, and that part of it alone where a gateway added more. The key is
+/// `model-catalog:["claude","acc_..."]`.
+const MODELS: &str = "
+    SELECT json_object('accountId', substr(list.key, 15) ->> 1, 'models', list.value -> 'models',
+      'probedAt', list.value -> 'probedAt', 'own', own.value -> 'models')
+    FROM settings AS list LEFT JOIN settings AS own ON own.key = 'model-catalog:native:' || substr(list.key, 15)
+    WHERE list.key GLOB 'model-catalog:[[]*'";
 /// How long a person can go back to that Boite without losing the end of what an agent remembers.
 const RETURN: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -178,6 +185,7 @@ impl Old {
             let skips = fs::read(self.folder.join("harness-updates.json"));
             let skips = skips.map(|text| serde_json::from_slice(&text).unwrap_or_default());
             providers::updates::take_over(tx, skips.unwrap_or_else(|_| Skips::default()).skipped)?;
+            providers::models::take_over(tx, self.beside("a list of models", MODELS, [])?)?;
         }
         Ok(())
     }
@@ -253,6 +261,15 @@ impl Old {
         // From before that was a setting: agents did both.
         chosen.entry("agentBotCreation").or_insert(json!("free"));
         chosen.entry("coordinationReach").or_insert(json!("group"));
+        // From before a whole User-Agent was refused after that of the browser: it was read as one in its place.
+        let profiles = chosen.get_mut("browserProfiles").and_then(Value::as_array_mut).into_iter().flatten();
+        for agent in profiles.filter_map(|profile| profile.get_mut("userAgent")) {
+            let is_whole =
+                agent["value"].as_str().is_some_and(|text| text.trim().to_lowercase().starts_with("mozilla/"));
+            if is_whole && agent["mode"] == "suffix" {
+                agent["mode"] = json!("replace");
+            }
+        }
         let mut held = vec![];
         for name in HELD.into_iter().filter(|_| !self.goes_on()) {
             let value = chosen.remove(name).unwrap_or_default();

@@ -37,6 +37,10 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
         )
     };
 
+    let empty = thread.session_id.is_none().then_some(Reason::NoSession);
+    // As one of the Boite before this one, whose agent did not start here yet: a client sends its prompt as it is.
+    let unlisted = turns::needs_list(view.app, view, &thread)?.then_some(Reason::Unsupported);
+
     let known = protocol.is_some();
     let sees = match (&provider, &account) {
         (Some(provider), Some(account)) => {
@@ -58,7 +62,7 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
             provider.as_ref().is_some_and(|provider| provider.steers()),
             ready.or((!running).then_some(Reason::NotRunning)),
         ),
-        compaction: capability(known, idle.or(thread.session_id.is_none().then_some(Reason::NoSession))),
+        compaction: capability(known, idle.or(empty).or(unlisted)),
         images: capability(sees, if running { ready } else { idle }),
         plan: capability(can("planMode"), idle),
         approvals: capability(can("approvals"), request("permissions")?),

@@ -253,10 +253,14 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let now = tx.now;
     let thread = tx.edit(thread, |thread: &mut Thread| {
         thread.open_questions = questions;
+        let old = thread.status;
         if waits {
             thread.status = ThreadStatus::Waiting;
-        } else if thread.status == ThreadStatus::Waiting {
+        } else if old == ThreadStatus::Waiting {
             thread.status = ThreadStatus::Running;
+        }
+        if thread.status != old {
+            thread.updated_at = now;
         }
         turns::stand(thread, waits, now);
     })?;

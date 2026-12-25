@@ -24,7 +24,7 @@ impl Gateway {
                 vec![(KEY_VARIABLE, self.key())]
             }
             Way::OpenCode | Way::OpenCode2 => {
-                self.configure(&folder, self.offers(db)?, session, env)?;
+                self.configure(self.offers(db)?, session, env);
                 vec![(KEY_VARIABLE, self.key())]
             }
             Way::Grok => self.lead_grok(&folder),

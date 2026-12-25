@@ -15,7 +15,7 @@ use crate::{
     turns::execution,
 };
 use agents::{Codec, Env, Out, Protocol, Session, TOKEN};
-use api::{ThreadId, threads::Thread};
+use api::{ThreadId, Time, threads::Thread};
 use bytes::BytesMut;
 use host::{Child, ChildId, Host, Output, Spec};
 use std::{
@@ -50,6 +50,8 @@ pub struct Begun {
     pub out: Out,
     /// What it was told already.
     pub told: String,
+    /// When it first said something.
+    pub spoke: Option<Time>,
     /// How much of what it wrote the codec had, and the line it is in the middle of.
     pub read: u64,
     pub line: BytesMut,
@@ -91,6 +93,7 @@ impl Begun {
             codec,
             out,
             told: String::new(),
+            spoke: None,
             read: 0,
             line: BytesMut::new(),
             said: vec![],
@@ -101,6 +104,7 @@ impl Begun {
     /// first prompt is there.
     fn hear(&mut self, app: &App, said: Output) {
         let Output::Wrote { bytes, .. } = said else { return self.said.push(said) };
+        self.spoke.get_or_insert_with(Time::now);
         self.line.extend_from_slice(&bytes);
         let Some(end) = self.line.iter().rposition(|byte| *byte == b'\n') else { return };
         let lines = self.line.split_to(end + 1).freeze();

@@ -3,9 +3,11 @@ import { join } from 'node:path';
 import type { Sources } from './graph.ts';
 import { lineCount } from './size.ts';
 
-/** Where production sources live. The packages, then the native and Android code around them. */
+/** Where production sources live. The packages, the core, then the native and Android code around them. */
 export const ROOTS = [
   'packages/contracts/src', 'packages/core/src', 'packages/ui/src',
+  'crates/agents/src', 'crates/api/src', 'crates/app/src', 'crates/browser/src',
+  'crates/cli/src', 'crates/client/src', 'crates/core/src', 'crates/host/src',
   'apps/android-server/termux', 'apps/android-server/app/src/main',
   'apps/shell/src-tauri/src', 'apps/shell/launcher/src',
 ];

@@ -324,9 +324,9 @@ impl State {
                 .any(|client| matches!(client.caller, Caller::Paired(session, _) if session == device))
     }
 
-    /// How many connections the owner has, whatever they are made from.
+    /// How many connections the owner has, whatever they are made from. A plugin of theirs has no window.
     pub fn owners(&self) -> usize {
-        self.clients.values().filter(|client| client.caller.may(api::OWNER)).count()
+        self.clients.values().filter(|client| client.caller.may(api::OWNER) && !client.is_plugin).count()
     }
 
     pub fn look(&mut self, client: ClientId, look: Option<(ThreadId, Time)>) {

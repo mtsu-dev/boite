@@ -18,9 +18,11 @@ use crate::{
 };
 use api::{
     MochiId, ThreadId,
+    designs::Number,
     mochi_settings::{ApplyParams, Ask, Key, ReadParams, Reading, RequestParams, Requested, Setting},
     mochis::{Choice, Config, Draft, Notify, Profile, Selection, Standing},
     questions::{QuestionAnswer, QuestionOption},
+    team::ModelChoice,
     threads::Thread,
 };
 use serde::de::DeserializeOwned;
@@ -76,8 +78,11 @@ pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Reading> {
     let choices = |key| match key {
         Key::Status => Some(["active", "paused", "archived"].map(|status| choice(status, status)).into()),
         Key::Model => {
-            let own = models.choices.iter().filter(|it| is_granted(it.account_id));
-            Some(own.map(|it| choice(&format!("{}/{}", it.provider_id, it.model), &it.name)).collect())
+            // Those of its own agent come first, the older ones too: it may run on one.
+            let is_own = |it: &&ModelChoice| it.provider_id == thread.provider_id;
+            let others = models.choices.iter().filter(|it| !is_own(it));
+            let all = models.all().filter(is_own).chain(others).filter(|it| is_granted(it.account_id));
+            Some(all.map(|it| choice(&format!("{}/{}", it.provider_id, it.model), &it.name)).collect())
         }
         Key::Effort => Some(levels.iter().map(|level| choice(&level.id, &level.label)).collect())
             .filter(|all: &Vec<_>| !all.is_empty()),
@@ -108,7 +113,7 @@ impl State {
             Key::NightlyTidy => json!(config.nightly_tidy != Some(false)),
             Key::AddProjects => json!(config.add_projects == Some(true)),
             Key::Subagents => json!(config.subagents.enabled),
-            Key::DailyBudget => json!(config.daily_budget_usd),
+            Key::DailyBudget => json!(config.daily_budget_usd.map(Number)),
             Key::Notify => json!(own.notify.unwrap_or(Notify::WhenNeeded)),
             Key::Watch => json!(own.watch_minutes),
             Key::MorningBrief => json!(self.morning),
@@ -127,7 +132,7 @@ impl State {
             Key::Avatar => Draft { avatar: pictures::checked(tx.app, &read_as::<String>(key, wanted)?, &own)?, ..own },
             Key::Status => Draft { status: read_as(key, wanted)?, ..own },
             Key::Notify => Draft { notify: read_as(key, wanted)?, ..own },
-            Key::Watch => Draft { watch_minutes: read_as(key, wanted)?, ..own },
+            Key::Watch => Draft { watch_minutes: within(key, wanted, profile::is_watch)?, ..own },
             Key::Alone => alone::with(own, &read_as::<String>(key, wanted)?)?,
             Key::Model => return self.on(tx, route.unwrap_or(own.selection)),
             Key::Effort => Draft { selection: route.unwrap_or(own.selection.clone()), ..own },
@@ -142,7 +147,9 @@ impl State {
                 refuse!("addProjects: a built-in mochi adds no projects")
             }
             Key::AddProjects => return self.set(tx, Config { add_projects: read_as(key, wanted)?, ..config }),
-            Key::DailyBudget => return self.set(tx, Config { daily_budget_usd: read_as(key, wanted)?, ..config }),
+            Key::DailyBudget => {
+                return self.set(tx, Config { daily_budget_usd: within(key, wanted, profile::is_budget)?, ..config });
+            }
             Key::Subagents => {
                 let subagents = api::team::Config { enabled: read_as(key, wanted)?, ..config.subagents.clone() };
                 return self.set(tx, Config { subagents, ..config });
@@ -203,6 +210,17 @@ fn word(key: Key) -> String {
 }
 
 fn read_as<T: DeserializeOwned>(key: Key, wanted: Value) -> Result<T> {
+    serde_json::from_value(wanted).map_err(|_| unfit(key))
+}
+
+/// A number that a person could give, or null. The refusal names the setting that was asked for, which the check of the
+/// whole mochi calls otherwise.
+fn within<T: DeserializeOwned + Copy>(key: Key, wanted: Value, is_fit: fn(T) -> bool) -> Result<Option<T>> {
+    let wanted = read_as::<Option<T>>(key, wanted)?;
+    if wanted.is_none_or(is_fit) { Ok(wanted) } else { Err(unfit(key)) }
+}
+
+fn unfit(key: Key) -> Error {
     let expected = match key {
         Key::AutoMemory | Key::NightlyTidy | Key::AddProjects | Key::Subagents => "true or false",
         Key::Status => "active, paused, archived",
@@ -217,7 +235,7 @@ fn read_as<T: DeserializeOwned>(key: Key, wanted: Value) -> Result<T> {
         Key::Name | Key::Domain | Key::Instructions | Key::Alone => "a text",
         Key::MorningBrief | Key::Projects | Key::EventWakes => "another value",
     };
-    serde_json::from_value(wanted).map_err(|_| Error::Invalid(format!("{}: expected {expected}", word(key))))
+    Error::Invalid(format!("{}: expected {expected}", word(key)))
 }
 
 fn brief_time(wanted: &Value) -> Result<Option<String>> {
@@ -247,10 +265,16 @@ async fn route(app: &'static App, mochi: &Mochi, key: Key, wanted: &Value) -> Re
         (_, false) => (None, Some(wanted)),
     };
     let thread = app.read(|view| view.get::<Thread>(mochi.thread()))?;
-    let chosen = profile::on(team::choose_for(app, &thread, model, effort, None).await?, own.permission_mode);
-    // A level that another model does not have is left when the choice is checked.
-    let effort = if key == Key::Model { own.effort } else { chosen.effort };
-    Ok(Some(Selection { effort, ..chosen }))
+    let chosen = team::choose_for(app, &thread, model.clone(), effort, None).await?;
+    let effort = match own.effort {
+        // A level that the other model does not have is left: it thinks as hard as it does by itself.
+        Some(level) if key == Key::Model => {
+            team::choose_for(app, &thread, model, Some(level), None).await.ok().and_then(|kept| kept.effort)
+        }
+        None if key == Key::Model => None,
+        _ => chosen.effort.clone(),
+    };
+    Ok(Some(Selection { effort, ..profile::on(chosen, own.permission_mode) }))
 }
 
 pub async fn request(ctx: Ctx, asked: RequestParams) -> Result<Requested> {

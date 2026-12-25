@@ -41,6 +41,8 @@ const LISTED: usize = 2000;
 const SHOWN: u64 = 2 << 20;
 /// A PDF up to this size comes with its bytes, for its preview.
 const PDF: u64 = 8 << 20;
+/// What programs of Windows put in front of a text. Nobody is shown it, and a file that has it keeps it.
+const MARK: &[u8] = "\u{feff}".as_bytes();
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(|ctx, ListParams { thread_id, path }| {
@@ -156,7 +158,8 @@ fn read(ctx: Ctx, reader: &Reader, cwd: &Path, path: &str) -> Result<FileContent
                 let truncated = bytes > SHOWN;
                 cut(&mut start, SHOWN as usize);
                 let language = language(&extension).map(Into::into);
-                Content::Text { text: String::from_utf8_lossy(&start).into(), truncated, language }
+                let text = String::from_utf8_lossy(start.strip_prefix(MARK).unwrap_or(&start)).into();
+                Content::Text { text, truncated, language }
             }
         }
     };
@@ -172,8 +175,17 @@ fn write(cwd: &Path, path: &str, text: &str) -> Result<Written> {
         if !found.absolute.exists() {
             return Err(asked.refused("is a link to nothing"));
         }
-        let file = a_file(cwd, asked)?.0.open(asked, true)?;
+        let found = a_file(cwd, asked)?.0;
+        let mut start = vec![];
+        // One that may be written and not read is saved without.
+        if let Ok(file) = found.open(asked, false) {
+            file.take(MARK.len() as u64).read_to_end(&mut start)?;
+        }
+        let mut file = found.open(asked, true)?;
         file.set_len(0)?;
+        if start == MARK && !text.starts_with('\u{feff}') {
+            file.write_all(MARK)?;
+        }
         file
     } else {
         let (parent, name) = found.relative.rsplit_once('/').unwrap_or((".", &found.relative));
@@ -182,5 +194,6 @@ fn write(cwd: &Path, path: &str, text: &str) -> Result<Written> {
     if let Err(error) = file.write_all(text.as_bytes()) {
         refuse!({ "what": asked.what, "path": path }, "files.write path could not be saved: {path}: {error}");
     }
-    Ok(Written { bytes: text.len() as u64, modified_at: modified(&file.metadata()?) })
+    let metadata = file.metadata()?;
+    Ok(Written { bytes: metadata.len(), modified_at: modified(&metadata) })
 }

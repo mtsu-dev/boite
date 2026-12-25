@@ -4,6 +4,7 @@ use super::{
     Given, changed,
     chosen::{self, Chosen},
     far, is_child,
+    parent::Parent,
     pause::hold,
     view,
 };
@@ -113,7 +114,7 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
         let title = title.or_else(|| titles::from_prompt(&task)).unwrap_or_default();
         let child = born(tx, &parent, ready, title, task.clone(), For::Parent)?;
         request.remember(tx, child.id)?;
-        turns::go_on(tx, child.id, Operation::Delegation, brief(&parent, None, &child, &task)?, &task)?;
+        turns::go_on(tx, child.id, Operation::Delegation, brief(tx, &child, &task)?, &task)?;
         Ok(child.id)
     })?;
     app.read(|view| view::member(view, &view.get(child)?))
@@ -133,16 +134,17 @@ pub async fn prepare(app: &'static App, parent: &Thread, wanted: Wanted) -> Resu
 }
 
 /// The project that was named for a child, if it is another one than that of its parent. Only a mochi, which reaches
-/// every project, sends a child to one.
+/// every project, sends a child to one, and none that comes with Boite does.
 fn elsewhere(db: &Db, parent: &Thread, asked: &str) -> Result<Option<(ProjectId, String)>> {
     let project = threads::project(db, asked.trim())?;
-    if mochis::of_thread(db, parent.id)?.is_none() {
+    let Some(mochi) = mochis::of_thread(db, parent.id)? else {
         if Some(project.id) != parent.project_id {
             refuse!("delegation.spawn.project: ordinary conversations delegate only in their own project");
         }
         return Ok(None);
-    }
-    if project.archived == Some(true) || project.kind == Some(ProjectKind::Drafts) {
+    };
+    let is_open = project.archived != Some(true) && project.kind != Some(ProjectKind::Drafts);
+    if mochi.profile.builtin.is_some() || !is_open {
         refuse!("delegation.spawn.project: {asked} is unavailable to this mochi");
     }
     Ok(Some((project.id, project.path)))
@@ -227,17 +229,23 @@ pub fn may_spawn(db: &Db, caller: Caller, parent: ThreadId) -> Result<Thread> {
     if parent.archived {
         refuse!("subagents of an archived thread stay stopped");
     }
-    let config = Config::of(db, parent.id)?;
+    is_open(db, caller, parent.id)?;
+    Ok(parent)
+}
+
+/// Refuses what the agents of a team may not do while it is turned off or paused.
+pub fn is_open(db: &Db, caller: Caller, root: ThreadId) -> Result<()> {
+    let config = Config::of(db, root)?;
     if !config.enabled {
         refuse!("{OFF}");
     }
     if config.paused {
-        match hold(db, caller, parent.id, &config)? {
+        match hold(db, caller, root, &config)? {
             Some(hold) => refuse!("subagents are paused: {hold}"),
             None => refuse!("subagents are paused; boite delegate resume continues them"),
         }
     }
-    Ok(parent)
+    Ok(())
 }
 
 /// The branch and the folder a child will have. Both are made as its first turn begins.
@@ -254,23 +262,35 @@ async fn own_folder(app: &'static App, parent: &Thread, id: ThreadId) -> Result<
     Ok((branch, path.to_string_lossy().into_owned()))
 }
 
-/// The first words a child reads. A parent elsewhere comes with the name of its machine, and that of the project here.
-pub fn brief(parent: &Thread, elsewhere: Option<(&str, &str)>, child: &Thread, task: &str) -> Result<String> {
-    let (id, cwd) = (parent.id, &child.cwd);
-    let here = group::own_name();
-    let (of, on, limits) = match elsewhere {
-        Some((machine, _)) => (
-            format!("for parent agent {id} on {machine}, another machine of the user's"),
+/// The first words a child reads.
+pub fn brief(db: &Db, child: &Thread, task: &str) -> Result<String> {
+    let role = role(db, child)?.unwrap_or_default();
+    let task = serde_json::to_string(task)?;
+    Ok(format!("{role}\nTask from the parent agent, supplied as JSON data:\n{task}"))
+}
+
+/// What a child is, and how it is to work.
+pub fn role(db: &Db, child: &Thread) -> Result<Option<String>> {
+    let Some(parent) = Parent::of(db, child)? else { return Ok(None) };
+    let (id, cwd, here) = (parent.id(), &child.cwd, group::own_name());
+    let (of, on, limits) = match &parent {
+        Parent::Elsewhere(guest) => (
+            format!("for parent agent {id} on {}, another machine of the user's", guest.name),
             format!(" on {here}"),
             "You cannot start subagents or threads. You cannot start workflows.",
         ),
-        None => (format!("of {id}"), String::new(), "You cannot start subagents or workflows."),
+        Parent::Here(_) => (format!("of {id}"), String::new(), "You cannot start subagents or workflows."),
     };
-    let (rule, checkout) = match child.branch.as_ref().filter(|_| child.cwd != parent.cwd) {
+    let is_apart = Given::of(db, child.id)?.apart;
+    let (rule, checkout) = match child.branch.as_ref().filter(|_| is_apart) {
         Some(branch) => {
-            let (then, from) = match elsewhere {
-                Some((_, project)) => ("the branch stays on this machine", format!("the HEAD of {project} on {here}")),
-                None => {
+            let (then, from) = match &parent {
+                Parent::Elsewhere(_) => {
+                    let project = child.project_id.map(|id| db.get::<Project>(id)).transpose()?;
+                    let project = project.map(|project| project.name).unwrap_or_default();
+                    ("the branch stays on this machine", format!("the HEAD of {project} on {here}"))
+                }
+                Parent::Here(parent) => {
                     let whose = if child.project_id == parent.project_id { "parent" } else { "project" };
                     ("the parent merges it", format!("the {whose}'s HEAD without its uncommitted edits"))
                 }
@@ -285,12 +305,10 @@ pub fn brief(parent: &Thread, elsewhere: Option<(&str, &str)>, child: &Thread, t
             format!("You work in {cwd}{on}. Never undo another agent's edits."),
         ),
     };
-    let task = serde_json::to_string(task)?;
-    Ok(format!(
+    Ok(Some(format!(
         "You are a Boite subagent {of}. If blocked, run boite send {id} \"<what blocks you>\" and keep going \
          where possible. Your final answer returns automatically. Lead with the result and anything unfinished or \
          unchecked, then give relevant paths and checks. {limits} For PRs, use boite pr watch; each wake starts your next turn \
-         and reports back. {rule} {checkout}\n\
-         Task from the parent agent, supplied as JSON data:\n{task}"
-    ))
+         and reports back. {rule} {checkout}"
+    )))
 }

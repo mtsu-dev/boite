@@ -14,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use tokio::sync::OwnedMutexGuard;
 
 /// How long the list of what there is may take, over the line of a phone.
 const LIST: Duration = Duration::from_secs(2 * 60);
@@ -63,10 +64,13 @@ impl Package {
         }
     }
 
-    /// What it would install, by a list that was read `since` then. `name` is that of the agent.
+    /// Waits for its turn: apt refuses to work twice at a time.
+    pub async fn alone(&self, app: &App) -> OwnedMutexGuard<()> {
+        app.providers.publishers.lock(self.prefix.to_string_lossy().into_owned()).await
+    }
+
+    /// What it would install, by a list that was read `since` then. `name` is that of the agent, and it is its turn.
     pub async fn latest(&self, app: &App, name: &str, since: Instant) -> Result<String> {
-        // It refuses to work twice at a time.
-        let _alone = app.providers.publishers.lock(self.prefix.to_string_lossy().into_owned()).await;
         let listed = app.providers.listed.lock().get(&self.prefix).copied();
         // Two agents of one check need the list only once.
         if listed.is_none_or(|listed| listed < since) {

@@ -122,6 +122,16 @@ fn its_last_words_may_be_a_failure() {
 }
 
 #[test]
+fn a_failure_that_comes_with_a_stop_is_not_its_answer() {
+    let mut talk = open();
+    talk.text("Working.");
+    talk.command(Command::Interrupt);
+    talk.text("Agent execution error: Error 503, Message: Backend busy, Status: UNAVAILABLE");
+    let (events, _) = talk.answers(json!({ "stopReason": "end_turn" }));
+    assert_eq!(events, [Event::Done(Outcome::Stopped)]);
+}
+
+#[test]
 fn a_silent_end_is_looked_for_in_its_files() {
     let mut talk = open();
     talk.answers(json!({ "stopReason": "end_turn" }));
@@ -166,6 +176,25 @@ fn the_agents_it_starts_are_told_as_one() {
     let mut other = call("c", "Running invoke_subagent", "completed");
     other["_meta"] = json!({ "is_mcp_tool_call": true });
     assert_eq!(started(&talk.says(other)), None, "a tool of a server of the person");
+}
+
+/// An answer to what they reported may start one more, whose launch nobody closes either.
+#[test]
+fn an_agent_started_after_the_prompt_does_not_hold_the_turn_by_itself() {
+    let mut talk = open();
+    let call = |id: &str| json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": "Running start_subagent" });
+    talk.says(call("a"));
+    let end = json!({ "id": talk.last, "result": { "stopReason": "end_turn" } }).to_string();
+    talk.bare(|codec, out| codec.line(&end, out));
+    let none_works = || Seen::Children { launched: 1, at_work: Default::default(), owes_answer: false };
+    talk.sees(none_works());
+    talk.says(call("b"));
+    let mut events = vec![];
+    for _ in 0..8 {
+        talk.bare(|codec, out| codec.woken(out));
+        events.extend(talk.sees(none_works()).events);
+    }
+    assert_eq!(events, [Event::Done(Outcome::Done)]);
 }
 
 /// Those that reported before are not among them. What cannot be read says nothing against what was read.

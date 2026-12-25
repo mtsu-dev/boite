@@ -155,7 +155,7 @@ pub async fn go(boite: Boite) -> Result<Said> {
         return thread::go(&boite).await;
     }
     let project = boite.text(0, "thread move needs a project name, id or folder")?;
-    let Some(thread_id) = boite.agent else { usage!("thread move needs a project, then a thread id") };
+    let Some(thread_id) = boite.thread else { usage!("thread move needs a project, then a thread id") };
     let moved = boite.call::<AgentMove>(AgentMoveParams { thread_id, project }).await?;
     let place = format!("{} ({})", moved.project, moved.project_path);
     let folder = moved.cwd.clone().unwrap_or_else(|| format!("a new folder of {}", moved.project_path));

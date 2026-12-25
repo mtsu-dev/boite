@@ -54,14 +54,21 @@ pub fn weight<'a>(files: impl IntoIterator<Item = &'a Seen>) -> u64 {
     files.into_iter().map(|file| file.bytes).sum()
 }
 
+/// What is said in a file. Codex packs the old ones itself.
+pub fn open(path: &Path) -> io::Result<Box<dyn Read>> {
+    let file = File::open(path)?;
+    let is_packed = path.extension().is_some_and(|kind| kind == "zst");
+    Ok(if is_packed { Box::new(zstd::Decoder::new(file)?) } else { Box::new(file) })
+}
+
 /// Packs a file. This fails unless the pack gives back every byte of it, and nobody wrote to it meanwhile. Gives the
 /// weight of the pack.
 pub fn pack(file: &Seen, to: &Path) -> Result<u64> {
     let bytes = write(
         to,
-        |pack| Ok(io::copy(&mut File::open(&file.path)?, pack).map(drop)?),
+        |pack| Ok(io::copy(&mut open(&file.path)?, pack).map(drop)?),
         |part| {
-            let whole = hash(File::open(&file.path)?)?;
+            let whole = hash(open(&file.path)?)?;
             ensure!(
                 hash(zstd::Decoder::new(File::open(part)?)?)? == whole,
                 "{} was not packed whole",

@@ -6,7 +6,10 @@ use crate::{
     error::{Result, log, refuse},
     words,
 };
-use api::mobiles::{Kind, Mobile, MobileId, Platform, Running};
+use api::{
+    ThreadId,
+    mobiles::{Kind, Mobile, MobileId, Platform, Running},
+};
 use host::{Child, Host, Output, Spec};
 use sdk::{Found, LATE, LIMIT, run, serial_of};
 use std::{collections::hash_map::Entry, future::pending, path::Path, time::Duration};
@@ -35,9 +38,9 @@ pub enum Boot {
 }
 
 /// Starts a device, or makes sure that it is up. Every conversation that shows it waits for the same.
-pub fn start(app: &'static App, all: &mut All, Found { mobile, serial }: Found) {
+pub fn start(app: &'static App, thread: ThreadId, all: &mut All, Found { mobile, serial }: Found) {
     // The one who waits for the lock of `all` finds this task in it.
-    let task = tokio::spawn(settle(app, mobile.clone(), serial.clone())).abort_handle();
+    let task = tokio::spawn(settle(app, thread, mobile.clone(), serial.clone())).abort_handle();
     let boot = Boot::Going { serial, task };
     match all.known.entry(mobile.id.clone()) {
         Entry::Occupied(mut known) => {
@@ -49,9 +52,9 @@ pub fn start(app: &'static App, all: &mut All, Found { mobile, serial }: Found) 
     }
 }
 
-async fn settle(app: &'static App, mobile: Mobile, serial: Option<String>) {
+async fn settle(app: &'static App, thread: ThreadId, mobile: Mobile, serial: Option<String>) {
     let started = match mobile.platform {
-        Platform::Android => android(app, &mobile, serial).await,
+        Platform::Android => android(app, thread, &mobile, serial).await,
         Platform::Ios => ios(&mobile).await,
     };
     let done = app.write(|tx| {
@@ -79,11 +82,11 @@ async fn settle(app: &'static App, mobile: Mobile, serial: Option<String>) {
 }
 
 /// Gives the serial number it answers to.
-async fn android(app: &'static App, mobile: &Mobile, mut serial: Option<String>) -> Result<String> {
+async fn android(app: &'static App, thread: ThreadId, mobile: &Mobile, mut serial: Option<String>) -> Result<String> {
     let adb = sdk::driver(Platform::Android)?;
     let ended = match serial {
         Some(_) => None,
-        None => Some(launch(app, &mobile.id)?),
+        None => Some(launch(app, thread, &mobile.id)?),
     };
     let look = async {
         loop {
@@ -143,14 +146,16 @@ impl Device {
 }
 
 /// Starts an emulator. What comes back is why it ended, if it does.
-fn launch(app: &'static App, id: &MobileId) -> Result<oneshot::Receiver<String>> {
+fn launch(app: &'static App, thread: ThreadId, id: &MobileId) -> Result<oneshot::Receiver<String>> {
     let (support, tools) = sdk::android();
     let Some(emulator) = tools.and_then(|tools| tools.emulator) else {
         refuse!("{}", support.reason.unwrap_or_default());
     };
     let args = ["-avd", id.as_str(), "-no-boot-anim"].map(String::from).to_vec();
     let path = |path: &Path| path.to_string_lossy().into_owned();
-    let spec = Spec { program: path(&emulator), args, cwd: path(&app.dir), ..Spec::default() };
+    // It is looked at in Boite: its own window stays behind, and is not heard.
+    let agent = Some(thread.to_string());
+    let spec = Spec { program: path(&emulator), args, cwd: path(&app.dir), agent, ..Spec::default() };
     let child = Host::new_child()?;
     if let Some(device) = app.mobiles.all.lock().known.get_mut(id) {
         device.child = Some(child);
@@ -219,11 +224,18 @@ pub async fn shut_down(app: &App, id: &MobileId) -> Result<()> {
     Ok(())
 }
 
-/// Lets go of a device that is off.
-pub fn end(app: &App, mut device: Device) {
+/// Lets go of a device that is off. An emulator that heard so leaves by itself, once it has saved itself.
+pub fn end(app: &'static App, mut device: Device) {
     device.stop_film();
     if let Boot::Going { task, .. } = &device.boot {
         task.abort();
     }
-    device.child.into_iter().for_each(|child| app.host.kill(child, GRACE));
+    let has_heard = device.serial().is_some();
+    let Some(child) = device.child else { return };
+    tokio::spawn(async move {
+        if has_heard {
+            sleep(GRACE).await;
+        }
+        app.host.kill(child, GRACE);
+    });
 }
