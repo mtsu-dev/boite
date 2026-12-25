@@ -388,7 +388,7 @@ async fn each_agent_is_told_of_the_skills_for_it() {
     core.call::<Configure>(Config { boite_guide: Some(false), ..config(&root) }).await;
     core.turn(thread, "One").await;
     let said = told(&folder, thread);
-    assert!(said.contains(&format!("boite-finding ({})", path.display())) && !said.contains(&line), "{said}");
+    assert!(said.contains(&format!("boite-finding ({})", path.display())) && !said.contains(line), "{said}");
     assert!(said.contains("[quiet]") && !said.contains("boite logs problems"), "{said}");
     assert_eq!(fs::read_to_string(&path).unwrap(), skill);
     core.stop().await;
