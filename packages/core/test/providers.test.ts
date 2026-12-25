@@ -2,7 +2,7 @@ import { currentOs, homePath } from '../src/paths.ts';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ProviderRegistry } from '../src/providers/loader.ts';
-import { DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE, type Account } from '@boite/contracts';
+import { DSH_GATEWAY_ROUTE, type Account } from '@boite/contracts';
 import { assertDriverRunnable } from '../src/drivers/index.ts';
 import { resolveCommand } from '../src/providers/resolve.ts';
 import { BOITEOS_AGENT_SHIM } from '../src/providers/opencode.ts';
@@ -927,11 +927,11 @@ describe('providers', () => {
   test('native providers ship no named model catalog and echo retains its static effort scale', async () => {
     const client = await harness.connect();
     const { loaded } = await client.call('providers.list', {});
-    // DeepSeek Harness names the two choices it offers before the gateway's list is read.
+    // DeepSeek Harness names the one choice it offers before the gateway's list is read.
     for (const provider of loaded.filter(provider => provider.protocol !== 'echo' && provider.protocol !== 'dsh')) {
       expect(provider.models.every(model => model.id === 'default')).toBe(true);
     }
-    expect(loaded.find(provider => provider.id === 'dsh')?.models.map(model => model.id)).toEqual([DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE]);
+    expect(loaded.find(provider => provider.id === 'dsh')?.models.map(model => model.id)).toEqual([DSH_GATEWAY_ROUTE]);
 
     const echo = loaded.find((provider) => provider.id === 'echo')?.models[0];
     expect(echo?.effort).toEqual({

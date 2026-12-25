@@ -60,7 +60,7 @@ export function gatewayFixture(chat: (request: Request) => Promise<Response>) {
   return Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 0,
     fetch(req) {
       switch (new URL(req.url).pathname) {
-        case '/v1/models': return Response.json({ data: [{ id: DSH_GATEWAY_ROUTE }] });
+        case '/v1/models': return Response.json({ data: [{ id: DSH_AUTO_MODEL }, { id: DSH_GATEWAY_ROUTE }] });
         case '/v1/chat/completions': return chat(req);
         default: return new Response(null, { status: 404 });
       }

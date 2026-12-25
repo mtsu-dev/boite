@@ -2,6 +2,7 @@ import { defaultTitleModel, type Account, type ProviderDescriptor, type ThreadSu
 import type { Core } from '../core.ts';
 import { probedModelsOf, writesTitles } from '../drivers/index.ts';
 import { ownAccount } from './account-fallback.ts';
+import { knownModels } from './selection.ts';
 
 interface TitleWriter {
   provider: ProviderDescriptor;
@@ -29,7 +30,7 @@ export function titleWriter(core: Core, thread?: ThreadSummary): TitleWriter | n
       : core.accounts.list().find(a => a.providerId === provider.id && a.status === 'ok'));
     if (!account) return null;
     return { provider, account, model: model ?? defaultTitleModel(provider,
-      probedModelsOf(provider.protocol, provider.id, account.id) ?? provider.models) };
+      probedModelsOf(provider.protocol, provider.id, account.id) ?? knownModels(core, provider, account.id) ?? provider.models) };
   }
 
   if (chosen) {

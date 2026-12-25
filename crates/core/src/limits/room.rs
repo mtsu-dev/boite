@@ -5,6 +5,7 @@ use crate::{
     App,
     error::Result,
     gateway::{self, dsh::sources, quotas},
+    providers::Provider,
     store::{Db, Document},
     turns,
 };
@@ -43,10 +44,16 @@ fn is_pooled(db: &Db, app: &App, thread: &Thread) -> Result<bool> {
 }
 
 /// The model that would answer. Where nobody chose one, Codex takes the one of its own settings, and said which it was.
-fn model(db: &Db, thread: &Thread, speaks: &str) -> Result<String> {
+/// DeepSeek Harness takes the first of its list.
+fn model(db: &Db, thread: &Thread, provider: &Provider) -> Result<String> {
     let chosen = thread.model.clone().unwrap_or_default();
-    if speaks != "codex-appserver" || !matches!(&*chosen, "" | "default") {
+    if !matches!(&*chosen, "" | "default") {
         return Ok(chosen);
+    }
+    match &*provider.speaks {
+        "codex-appserver" => {}
+        "dsh" => return gateway::dsh::first(db, provider, thread.account_id),
+        _ => return Ok(chosen),
     }
     let ran = turns::last(db, thread.id)?.map(|turn| turn.execution);
     let ran = ran.filter(|ran| ran.provider_id == thread.provider_id && ran.model == thread.model);
@@ -55,7 +62,7 @@ fn model(db: &Db, thread: &Thread, speaks: &str) -> Result<String> {
 
 pub fn known(db: &Db, app: &App, thread: &Thread) -> Result<Room> {
     let provider = app.providers.get(&thread.provider_id)?;
-    let model = &*model(db, thread, &provider.speaks)?;
+    let model = &*model(db, thread, &provider)?;
     if is_pooled(db, app, thread)? {
         let pools = quotas::kept(db)?.providers;
         let Some(pool) = pool_of(&pools, &provider.id, &provider.speaks, model) else { return Ok(Room::Unknown) };
@@ -88,7 +95,7 @@ pub fn first_back(db: &Db, app: &App, thread: &Thread) -> Result<Option<Time>> {
         return Ok(None);
     }
     let provider = app.providers.get(&thread.provider_id)?;
-    let model = &*model(db, thread, &provider.speaks)?;
+    let model = &*model(db, thread, &provider)?;
     let pools = quotas::kept(db)?.providers;
     Ok(pool_of(&pools, &provider.id, &provider.speaks, model).and_then(|pool| pool_room(&pool, model, Time::now()).1))
 }
@@ -314,7 +321,7 @@ mod tests {
         assert_eq!(room(&pools, "opencode_go/deepseek-v4.1-flash"), Some(spent));
         assert_eq!(room(&pools, "nexus/deepseek-v4p1-flash"), Some(Room::Open));
         assert_eq!(room(&pools, "opendesign/deepseek-v4.1-flash"), None, "nobody said a word of it");
-        assert_eq!([room(&pools, ""), room(&pools, sources::AUTO)], [Some(Room::Open); 2]);
+        assert_eq!(room(&pools, sources::AUTO), Some(Room::Open));
         let pools = [used("opencode_go", 100.0), used("nexus", 100.0), used("openrouter", 0.0)];
         assert_eq!(room(&pools, sources::AUTO), Some(spent), "what is paid by the token is no way out");
     }

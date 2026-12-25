@@ -8,7 +8,7 @@ import type { AgentProfile, MessagePart, ThreadSummary, Turn } from '@boite/cont
 import type { Core } from '../core.ts';
 import type { ChildRoute } from '../delegation/routes.ts';
 import { assertDriverRunnable } from '../drivers/index.ts';
-import { modelsFor } from '../threads/selection.ts';
+import { knownModels } from '../threads/selection.ts';
 import type { AgentStore } from './store.ts';
 
 /** What a pass aims under: room for the next exchanges before the file meets `AGENT_MEMORY_MAX`. */
@@ -35,7 +35,7 @@ export function passRoute(core: Core, store: AgentStore, agent: AgentProfile, id
   const provider = core.providers.get(agent.selection.providerId);
   // Not installed: the agent could not run either, and its status says so.
   if (provider === undefined) return null;
-  const small = defaultTitleModel(provider, modelsFor(provider, agent.selection.accountId));
+  const small = defaultTitleModel(provider, knownModels(core, provider, agent.selection.accountId) ?? provider.models);
   const base = { id, name, providerId: provider.id, accountId: agent.selection.accountId, effort: null };
   for (const model of [small, agent.selection.model]) {
     if (model && store.resident.allowed(agent.id, { ...agent.selection, model, effort: null }, true)) return { ...base, model };

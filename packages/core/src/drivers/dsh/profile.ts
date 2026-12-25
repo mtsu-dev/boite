@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
-import { AGENT_ENV, DSH_AUTO_MODEL, DSH_CONTEXT_WINDOW, DSH_DEFAULT_EFFORT, DSH_EFFORT_LEVELS, DSH_GATEWAY_ROUTE, type PermissionMode } from '@boite/contracts';
+import { AGENT_ENV, DSH_CONTEXT_WINDOW, DSH_DEFAULT_EFFORT, DSH_EFFORT_LEVELS, DSH_GATEWAY_ROUTE, type PermissionMode } from '@boite/contracts';
 import { removeDir } from '../../fs-retry.ts';
 import type { ProbeContext, SessionContext } from '../types.ts';
 import { sessionMcp } from '../mcp.ts';
@@ -80,7 +80,7 @@ export function profile(ctx: LaunchContext, executable: string, refuse: (message
     void removeDir(dir);
   };
   try {
-    server = relay(ctx.accountEnv, 'dsh-' + (session?.thread.id ?? crypto.randomUUID()), session?.thread.model ?? DSH_AUTO_MODEL, {
+    server = relay(ctx.accountEnv, 'dsh-' + (session?.thread.id ?? crypto.randomUUID()), session?.thread.model ?? DSH_GATEWAY_ROUTE, {
       billed: source => {
         ctx.log('info', 'dsh: billing_source=' + source);
         if (source !== 'go') refuse('dsh: Douane did not confirm OpenCode Go billing');

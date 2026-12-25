@@ -5,7 +5,7 @@ use super::Provider;
 use crate::{
     App,
     error::{Result, refuse},
-    gateway::dsh::{door, forget, gateway, sources::is_deepseek},
+    gateway::dsh::{door, gateway, sources::is_deepseek},
     projects,
     settings::{compaction, limit, settings},
     store::Db,
@@ -122,9 +122,8 @@ pub fn enclose(app: &App, db: &Db, thread: &Thread, session: &Session, spec: Spe
 }
 
 /// Its process is over: so is what it had for that time.
-pub fn clear(app: &App, run: &Run) {
+pub fn clear(run: &Run) {
     if run.protocol == Protocol::Dsh {
-        forget(app, run.thread);
         let _ = fs::remove_dir_all(&run.session.additions);
     }
 }

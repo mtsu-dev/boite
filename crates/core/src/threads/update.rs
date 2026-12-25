@@ -7,7 +7,7 @@ use crate::{
     context,
     error::{Error, Result},
     moves,
-    providers::Provider,
+    providers::{Provider, models},
     store::{Db, Document, Tx},
     turns,
 };
@@ -124,7 +124,7 @@ fn go_to(tx: &mut Tx, thread: &mut Thread, account: &Account, provider: &Provide
         thread.context_mode = context::on(provider, thread.context_mode.take(), &from)?;
     }
     let is_other = account.provider_id != thread.provider_id;
-    let model = if is_other { provider.default_model() } else { thread.model.clone() };
+    let model = if is_other { models::start(tx, provider, account.id)? } else { thread.model.clone() };
     hand_over(tx, thread, account, model)
 }
 

@@ -13,7 +13,7 @@ use http_body_util::{BodyExt, Either, Full, StreamBody};
 use hyper::{
     Method, Request, Response,
     body::{Frame, Incoming},
-    header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER},
+    header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
     server::conn::http1,
     service::service_fn,
 };
@@ -58,6 +58,9 @@ pub enum Say {
     Fail(u16, &'static str),
 }
 
+/// Where Douane says which source answered.
+const SOURCE: HeaderName = HeaderName::from_static("x-douane-source");
+
 /// What the model answers to one request.
 pub type Line = Vec<Say>;
 
@@ -75,8 +78,10 @@ struct Play {
     aside: Option<&'static str>,
     asked: Vec<Value>,
     given: HashMap<&'static str, (u16, Value)>,
-    /// The models that it refuses, and when it says to come back.
-    refused: HashMap<&'static str, (u16, Option<&'static str>)>,
+    /// The models that it refuses.
+    refused: HashMap<&'static str, u16>,
+    /// Which source answers for a model that stands for several.
+    sources: HashMap<&'static str, &'static str>,
     calls: Vec<Call>,
     /// Of how many requests the answers are held no more.
     open: watch::Sender<usize>,
@@ -191,14 +196,14 @@ impl Stage {
         self.play.lock().unwrap().given.insert(path, (status, answer));
     }
 
-    /// Refuses a model from now on, whoever asks, and may say after how many seconds to come back.
-    pub fn refuses(&self, model: &'static str, status: u16, later: Option<&'static str>) {
-        self.play.lock().unwrap().refused.insert(model, (status, later));
+    /// Refuses a model from now on, whoever asks.
+    pub fn refuses(&self, model: &'static str, status: u16) {
+        self.play.lock().unwrap().refused.insert(model, status);
     }
 
-    /// Serves a model again.
-    pub fn serves(&self, model: &str) {
-        self.play.lock().unwrap().refused.remove(model);
+    /// Says from now on which source answers for a model that stands for several, as Douane does.
+    pub fn sends(&self, model: &'static str, source: &'static str) {
+        self.play.lock().unwrap().sources.insert(model, source);
     }
 
     /// Every request since the last time this was asked.
@@ -244,13 +249,14 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     let Some(Dialect { answer, refusal, limit, aside }) = known else { return Ok(whole(404, "{}".into())) };
     let model = request["model"].as_str().unwrap_or_default();
     let refused = play.lock().unwrap().refused.get(model).copied();
-    if let Some((status, later)) = refused {
-        let mut response = whole(status, refusal(status, "not now").to_string());
-        response.headers_mut().extend(later.map(|later| (RETRY_AFTER, HeaderValue::from_static(later))));
-        return Ok(response);
+    if let Some(status) = refused {
+        return Ok(whole(status, refusal(status, "not now").to_string()));
     }
+    let source = play.lock().unwrap().sources.get(model).map(|source| (SOURCE, HeaderValue::from_static(source)));
     if let Some(aside) = aside.filter(|_| request["stream"] != true) {
-        return Ok(whole(200, aside(&request).to_string()));
+        let mut response = whole(200, aside(&request).to_string());
+        response.headers_mut().extend(source);
+        return Ok(response);
     }
     // An agent also asks for a title, a summary or a suggestion on the side. Those bring no tools, or the one with which
     // Codex asks the person or Grok gets a title, or say what they are, and are not in the script.
@@ -293,7 +299,9 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
         Some((Ok(Frame::data(piece.into())), (pieces, held)))
     });
     let body = Either::Right(StreamBody::new(Box::pin(pieces) as BoxStream<_>));
-    Ok(Response::builder().header(CONTENT_TYPE, "text/event-stream").body(body).unwrap())
+    let mut response = Response::builder().header(CONTENT_TYPE, "text/event-stream").body(body).unwrap();
+    response.headers_mut().extend(source);
+    Ok(response)
 }
 
 /// Whether dsh wants the summary of a conversation, with the tools it always brings.

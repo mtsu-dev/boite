@@ -211,11 +211,10 @@ path. Only the images of the current request are sent.
 The picker lists the DeepSeek models from V4 on that Douane serves, the newest
 version of each, under the name of the subscription or service behind it:
 
-- **Auto** uses a subscription that still has quota: OpenDesign, then
-  Fireworks Nexus, OpenCode Go and Mistral. When one is out of quota or down,
-  the same request goes to the next. Auto never uses a service you pay per
-  token, such as OpenRouter. For Mistral, it uses the budget of the key you
-  gave Douane.
+- **Auto** uses a subscription that still has quota. When one is out of quota
+  or down, the same request goes to the next. You choose the subscriptions
+  and their order in Douane, under `[auto_models.deepseek-flash]` in its
+  configuration. The row is missing when your Douane has no such model.
 - Any other row stays on its own source, and stops when that source has no
   quota left.
 

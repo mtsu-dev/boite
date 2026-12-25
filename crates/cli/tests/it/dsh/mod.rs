@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
 pub const ROUTE: &str = "opencode_go/deepseek-v4.1-flash";
-const AUTO: &str = "auto/deepseek-flash";
+pub const AUTO: &str = "auto/deepseek-flash";
 pub const MISTRAL: &str = "mistral/deepseek-v4-1-flash-1017";
 const KEY: &str = "the-key-of-the-gateway";
 
@@ -151,7 +151,7 @@ fn why(turn: &Turn) -> &str {
 #[tokio::test]
 async fn dsh_is_there_only_with_the_gateway_that_serves_its_models() {
     let set = Set::open([]).await;
-    let served = [ROUTE, MISTRAL, "opencode_go/kimi-k3", "codex/gpt-6.2-sol", "xai/grok-5"];
+    let served = [AUTO, ROUTE, MISTRAL, "opencode_go/kimi-k3", "codex/gpt-6.2-sol", "xai/grok-5"];
     set.gateway.give("/v1/models", 200, rows(&served));
     set.write("exit 1");
     let core = set.core().await;
@@ -162,7 +162,7 @@ async fn dsh_is_there_only_with_the_gateway_that_serves_its_models() {
     let loaded = core.call::<List>(Empty {}).await.loaded;
     let shipped = loaded.iter().map(|one| one.read().unwrap()).find(|provider| provider.id == "dsh").unwrap();
     let shipped: Vec<_> = shipped.models.iter().map(|model| (&*model.id, model.default)).collect();
-    assert_eq!(shipped, [(AUTO, true), (ROUTE, false)], "what it offers before anybody read a list");
+    assert_eq!(shipped, [(ROUTE, true)], "what it offers before anybody read a list");
     let (status, asked) = probe().await;
     assert_eq!(status, AccountStatus::Unauthenticated);
     let refused = core.refused::<Probe>(asked).await;

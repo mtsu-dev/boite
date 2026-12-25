@@ -2368,15 +2368,15 @@ row's own among off, low, high and max, or all four when the row lists none;
 the highest is the default. The quota rows are those of the route's pool
 (`dshPools`); for Auto, room in any of its pools counts as room.
 
-`auto/deepseek-flash` is not a route. The relay tries one Flash model of each
-pool in `DSH_AUTO_POOLS`, subscriptions only. A 401, 402, 403, 404, 429 or 5xx
-moves the same request to the next pool before anything reaches the agent, and
-the refused one is tried last until its `retry-after`, 5 minutes at most. That
-memory is shared by every conversation of the core. A relay stays on the pool
-that last answered, whose prompt cache holds the conversation. Each move is
-logged as `dsh: source=<route>`. The row is always the default: when none of
-these pools serves a Flash model the relay refuses and says so, so a source
-billed per token is never picked for the user.
+`auto/deepseek-flash` is a model of Douane, set there as
+`[auto_models.deepseek-flash]` with the sources to try in order. Boite lists
+Auto only when `GET /v1/models` has that row, and otherwise makes the first
+Flash of the list the default. Before that list is read, the default is
+OpenCode Go. Douane moves a refused request to the next
+source and keeps a conversation on the one that answered. The relay sends one
+request, reads the source from the `x-douane-source` response header and logs
+it as `dsh: source=<source>`. `DSH_AUTO_POOLS` names the pools of
+the quota rows of Auto and sorts the list. It does not route anything.
 
 The built-in DeepSeek adapters, DeepSeek session logging and telemetry are
 disabled. The core runs a private loopback relay per process. It accepts POST
@@ -2384,17 +2384,18 @@ to one random chat completions path, builds its own authorization and
 `x-opencode-session` headers, and refuses redirects. The real key stays in the
 core. The agent always sees the same model id, and the relay replaces it with
 the thread's route, so a session resumes and forks across a change of source.
-Titles use Auto and side questions the thread's model. The relay drops
-`thinking` and `store`, which Mistral and Fireworks refuse, and sends
-`reasoning_effort` alone (`none` for off). Mistral also refuses earlier
-`reasoning_content`, which the relay removes for it.
+Titles use Auto, or a subscription's Flash when Douane has no Auto, and side
+questions use the thread's model. The relay drops `thinking` and `store`, which Mistral
+and Fireworks refuse, and sends `reasoning_effort` alone (`none` for off).
+Mistral also refuses earlier `reasoning_content`, which the relay removes for
+it.
 
 On an OpenCode Go route the relay checks `usage.opencode.billing_source` on
 streamed and JSON responses. Missing or non-Go billing at completion stops the
-session, blocks retries on that relay and makes Auto try Go last for 5
-minutes. The relay removes historical image blocks.
-It keeps the SDK's paths to normalized copies for later `read_image` calls.
-Images after the last assistant message keep their order.
+session and blocks retries on that relay, on Auto too when Go answered. The
+relay removes historical image blocks. It keeps the SDK's paths to normalized
+copies for later `read_image` calls. Images after the last assistant message
+keep their order.
 
 Each account has a private `DSH_HOME`. Boite builds a temporary SDK patch
 and two JS modules outside the project. It starts the CLI with an environment

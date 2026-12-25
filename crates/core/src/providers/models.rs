@@ -122,6 +122,15 @@ pub fn known(db: &Db, provider: &Provider, account: AccountId) -> Result<Vec<Mod
     Ok(offered(db, provider, account)?.unwrap_or_else(|| named(provider).cloned().collect()))
 }
 
+/// What a conversation of an account starts on that names no model. The file of an agent that only a gateway serves
+/// cannot tell what that one has.
+pub fn start(db: &Db, provider: &Provider, account: AccountId) -> Result<Option<String>> {
+    if gateway::is_needed(provider) {
+        return gateway::dsh::first(db, provider, account).map(Some);
+    }
+    Ok(provider.default_model())
+}
+
 pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     let app = ctx.app;
     if asked.model.as_deref() == Some("") {

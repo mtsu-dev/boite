@@ -65,7 +65,7 @@ pub struct Source {
 }
 
 impl Provider {
-    /// What a conversation runs on that names no model. `None` while its agent has not said which there are.
+    /// The model that its file starts with. `None` while its agent has not said which there are.
     pub fn default_model(&self) -> Option<String> {
         let model = self.models.iter().find(|model| model.default).or(self.models.first())?;
         Some(model.id.clone())
