@@ -60,6 +60,17 @@ To use a specific browser, set `BOITE_BROWSER` to its executable in the
 environment Boite starts with. On Windows it applies to the profiles whose
 Engine is Chrome.
 
+### On BoiteOS
+
+Each agent there has its own network, so a server it starts is not on the
+machine's own `localhost`. When the agent opens `http://localhost:5173/`,
+Boite opens that server for it, and the address bar shows a longer address
+ending in `.localhost:8070`. An address you type in the same conversation's
+browser follows once the agent has used the browser or the panel there, and
+after Boite restarts, once it has used them again. From then on, `localhost`
+in that browser means the agent's servers, not the machine's own. A link you
+click in the chat opens outside Boite and is left as it is.
+
 ## Watch the agent's pages
 
 While the agent has tabs open, its name and the active site's hostname

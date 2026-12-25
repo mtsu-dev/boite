@@ -10,6 +10,7 @@ import { ShortUsage } from './cli-args.ts';
 import { runVersion } from './version.ts';
 
 export { controlCommand, ownerThreadNew, spawnedLines } from './control-cli.ts';
+export { boiteosParams } from './boiteos/thread-address.ts';
 export { BROWSER_HELP, browserCommand } from './browser-cli.ts';
 export { browserRun } from './browser-run.ts';
 export { browserRecipe } from './browser-recipe.ts';

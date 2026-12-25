@@ -11,6 +11,7 @@
 
 import { delimiter } from 'node:path';
 import { callerAction } from './browser/user-hold.ts';
+import { ThreadAddresses } from './boiteos/thread-address.ts';
 import { AGENT_ENV, browserTabFor, PANEL_SURFACE_KINDS, validDesignId, validDesignSlug, agentTaskLimitProblem, applyAgentTaskChange, experimentRefusal } from '@boite/contracts';
 import type { AgentTask, AgentWhere, PanelSurface, RpcParams, ThreadActivity, ThreadId, ThreadSummary } from '@boite/contracts';
 import type { Core } from './core.ts';
@@ -252,7 +253,8 @@ export function setTasks(core: Core, params: RpcParams<'threads.tasks.set'>): Th
 export function registerAgentMethods(core: Core): void {
   core.router.register('browser.remoteFrame', (params, { connection }) => core.browser.remoteFrame(params, connection));
   core.router.register('browser.remoteStream', (params, { connection }) => core.browser.remoteStream(params, connection));
-  core.router.register('browser.remoteInput', (params, { connection }) => core.browser.remoteInput(params, connection));
+  const addresses = new ThreadAddresses(port => port === core.boundEndpoint().port || core.artifactPreviews.serves(port));
+  core.router.register('browser.remoteInput', (params, { connection }) => core.browser.remoteInput({ ...params, input: addresses.resolved(params.threadId, params.input) }, connection));
   core.router.register('browser.remoteSelection', (params, { connection }) => core.browser.remoteSelection(params, connection));
   core.router.register('browser.remotePasskeyCancel', (params, { connection }) => core.browser.remotePasskeyCancel(params, connection));
   core.router.register('devices.list', (params, { connection }) => core.devices.list(params, connection));
@@ -283,7 +285,10 @@ export function registerAgentMethods(core: Core): void {
   core.router.register('windows.revoke', params => core.windows.revoke(params));
   core.router.register('browser.remoteWatch', (params, { connection }) => core.browser.remoteWatch(params, connection));
   core.router.register('browser.remoteStatus', (params, { connection }) => core.browser.remoteStatus(params, connection));
-  core.router.register('browser.command', (params, { connection, signal }) => core.browser.command({ ...params, action: callerAction(params.action, connection.identity.principal) }, signal));
+  core.router.register('browser.command', ({ boiteos, ...params }, { connection, signal }) => {
+    addresses.learn(params.threadId, connection.identity.principal, boiteos);
+    return core.browser.command({ ...params, action: addresses.resolved(params.threadId, callerAction(params.action, connection.identity.principal)) }, signal);
+  });
   core.router.register('browser.importCookies', params => core.browser.importCookies(params));
   core.router.register('browser.hostAttach', (_params, { connection }) => core.browser.hostAttach(connection));
   core.router.register('browser.hostDetach', (_params, { connection }) => core.browser.hostDetach(connection));
@@ -321,9 +326,10 @@ export function registerAgentMethods(core: Core): void {
       };
     });
   });
-  core.router.register('panel.open', async (params) => {
+  core.router.register('panel.open', async (params, { connection }) => {
     const thread = core.threads.require(params.threadId);
-    const surface = checkSurface(thread.cwd, params.surface, core.version);
+    addresses.learn(thread.id, connection.identity.principal, params.boiteos);
+    const surface = addresses.resolved(thread.id, checkSurface(thread.cwd, params.surface, core.version));
     // One browser per conversation: a page opens as a new tab of the browser
     // its agent drives, and every client brings that tab forward on its own.
     if (surface.kind === 'browser') {
@@ -345,7 +351,7 @@ export function registerAgentMethods(core: Core): void {
     // A decision card's Review: a page opens as a tab like `open`, a file or the changes on the conversation's panel.
     const target = question?.open !== undefined ? { kind: 'browser' as const, url: question.open.url } : question?.decision?.review;
     if (target === undefined) throw refused(`questions.openPage: ${params.questionId} is not a pending question with a page`, { questionId: params.questionId });
-    const surface = checkSurface(thread.cwd, target, core.version);
+    const surface = addresses.resolved(thread.id, checkSurface(thread.cwd, target, core.version));
     if (surface.kind !== 'browser') {
       core.bus.emit('panel.requested', { threadId: thread.id, surface, at: Date.now() });
       return { ok: true } as const;
@@ -391,6 +397,7 @@ export function registerAgentMethods(core: Core): void {
   // panels on a thread the user had put away.
   const shut = (threadId: ThreadId, removed = false): void => {
     core.browser.release(threadId);
+    addresses.forget(threadId);
     core.devices.release(threadId);
     core.windows.release(threadId);
     core.desktops.release(threadId);
