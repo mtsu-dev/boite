@@ -191,6 +191,11 @@ test('the catalog names each source, keeps its newest checkpoint, and has Auto o
   expect(dshCatalog([row('constructor/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash')])[0]!.name).toBe('DeepSeek V4.1 Flash · Constructor');
   expect(dshCatalog(router).map(model => [model.id, model.default])).toEqual([
     ['openrouter/deepseek/deepseek-v4-pro-0813', false], ['openrouter/deepseek/deepseek-v4.1-flash-1214', true]]);
+  // Without Auto, the default is a Flash of the first source that has one, its plain one if listed, and never a Pro.
+  const start = (...ids: string[]) => dshCatalog([...router, ...ids.map(id => row(id))]).find(model => model.default)?.id;
+  expect(start('nexus/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast')).toBe('nexus/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast');
+  expect(start('opencode_go/deepseek-v4.1-flash-fast', DSH_GATEWAY_ROUTE)).toBe(DSH_GATEWAY_ROUTE);
+  expect(dshCatalog([row('opencode_go/deepseek-v4-pro')]).some(model => model.default)).toBe(false);
 
   // Titles follow: Auto, else the Flash of a subscription, never one billed per token.
   const title = (listed: readonly { id: string }[]) => defaultTitleModel({ id: 'dsh', protocol: 'dsh' }, listed);

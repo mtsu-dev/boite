@@ -50,7 +50,8 @@ function label({ id, name }: Source): string {
 
 /**
  * The model list of DeepSeek Harness: Auto when this Douane serves it, then every
- * source by name, subscriptions first. The default is Auto, else the first Flash.
+ * source by name, subscriptions first. The default is Auto, else a Flash of
+ * the first source that has one.
  */
 export function dshCatalog(rows: readonly GatewayRow[]): ModelInfo[] {
   const listed = sources(rows);
@@ -60,6 +61,7 @@ export function dshCatalog(rows: readonly GatewayRow[]): ModelInfo[] {
     return dshModel(source.id, label(source), levels?.length ? ['off', ...levels] : undefined);
   });
   if (rows.some(row => row.id === DSH_AUTO_MODEL)) return [{ ...dshModel(DSH_AUTO_MODEL, 'DeepSeek Flash'), default: true }, ...models];
-  const first = Math.max(0, listed.findIndex(source => source.line === 'flash'));
-  return models.map((model, index) => ({ ...model, default: index === first }));
+  const flash = listed.filter(source => source.line.startsWith('flash'));
+  const first = flash.find(source => source.pool === flash[0]!.pool && source.line === 'flash') ?? flash[0];
+  return models.map(model => ({ ...model, default: model.id === first?.id }));
 }
