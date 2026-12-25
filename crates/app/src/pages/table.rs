@@ -90,7 +90,8 @@ impl Card {
         let title = self.title.map_or("", |title| words.say(title));
         if let Tips::Title(about) = self.tips {
             form.explain(about.map(|about| ("", words.say(about))));
-            let lines = self.lines.iter().filter(|line| !line.is_written);
+            let store = form.view.store;
+            let lines = self.lines.iter().filter(|line| !line.is_written && line.is_there(store));
             form.explain(lines.filter_map(|line| Some((words.say(line.name), words.say(line.about?)))));
         }
         form.card(title, |form| {

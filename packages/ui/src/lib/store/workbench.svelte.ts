@@ -165,13 +165,15 @@ export class Workbench {
     }
   }
 
-  /** Apart from the processes: they stay in sight when this fails, and no later event is lost to a slower read. */
+  /** Apart from the processes: they stay in sight when this fails. */
   async #readBuilds(client: NonNullable<StoreContext['client']>, threadId: ThreadId, current: () => boolean): Promise<void> {
     // An older core, or a machine without a fleet, has none.
     if (!this.ctx.store.core?.features?.fleet) return;
+    const before = untrack(() => this.builds);
     try {
       const runs = await client.call('builds.runs', { threadId });
-      if (current()) this.builds = runs;
+      // An event that came during the read replaced them, and is newer.
+      if (current() && this.builds === before) this.builds = runs;
     } catch (error) {
       if (current()) this.ctx.fail(error);
     }

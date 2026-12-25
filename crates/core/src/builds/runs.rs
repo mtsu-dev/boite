@@ -145,7 +145,7 @@ async fn follow(app: &'static App, spec: Spec) {
                 }
                 Err(error) => log!("builds: a line of fleet watch: {error}"),
             },
-            Said::Complaint(_) => {}
+            Said::Complaint(line) => log!("builds: fleet watch: {line}"),
             Said::Ended { .. } => {
                 heard(app, vec![]);
                 sleep(mem::replace(&mut wait, LATER)).await;

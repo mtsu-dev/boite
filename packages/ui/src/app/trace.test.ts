@@ -71,6 +71,31 @@ test('what the fleet runs is a row of its own, and the processes stay when it ca
   } finally { requests.mockRestore(); }
 });
 
+test('what the fleet said while its builds were being read stays ahead of that read', async ({ app: _app }) => {
+  await waitFor(() => document.querySelector('[data-thread-id="t-trace"]') !== null);
+  query<HTMLButtonElement>('[data-thread-id="t-trace"]').click();
+  await waitFor(() => store.openThread?.id === 't-trace');
+  store.panel.open('trace');
+  await waitFor(() => store.builds.length === 3);
+  const client = store.client!;
+  const call = client.call.bind(client);
+  const older = await call('builds.runs', { threadId: store.openThread!.id });
+  let answer = (_runs: typeof older): void => {};
+  const requests = vi.spyOn(client, 'call').mockImplementation((method, params) =>
+    method === 'builds.runs' ? new Promise(resolve => { answer = resolve as typeof answer; }) : call(method, params));
+  try {
+    await store.refreshTrace();
+    const newer = older.map(run => ({ ...run, state: 'ok' as const }));
+    store.builds = newer;
+    answer(older);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(store.builds.map(run => run.state)).toEqual(['ok', 'ok', 'ok']);
+    await store.refreshTrace();
+    answer(older);
+    await waitFor(() => store.builds.some(run => run.state === 'waits'));
+  } finally { requests.mockRestore(); }
+});
+
 test('hiding the trace card takes it off the launcher and leaves an open trace tab alone', async ({ app: _app }) => {
   await waitFor(() => document.querySelector('[data-thread-id="t-trace"]') !== null);
   query<HTMLButtonElement>('[data-thread-id="t-trace"]').click();

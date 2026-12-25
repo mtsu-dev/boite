@@ -22,6 +22,7 @@ fn sockets() -> Vec<PathBuf> {
     if let Some(named) = named() {
         return vec![named];
     }
+    // The fleet adds its own name to both, so without the first it is `~/.cache/fleet/fleet`.
     let own = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     let own = own.or_else(|| Some(env::home_dir()?.join(".cache/fleet")));
     [Some(OF_SYSTEM.into()), own.map(|own| own.join("fleet/link.sock"))].into_iter().flatten().collect()
@@ -86,7 +87,10 @@ async fn start(app: &App, program: PathBuf) -> Result<(), Fault> {
                 let last = said.lines().rfind(|line| !line.trim().is_empty()).unwrap_or("it said nothing");
                 return if exit.code == Some(0) { Ok(()) } else { Err(failed(last.trim().into())) };
             }
-            Output::Lost(why) => return Err(failed(why)),
+            Output::Lost(why) => {
+                child.forget();
+                return Err(failed(why));
+            }
             Output::Started { .. } | Output::Wrote { .. } => {}
         }
     }

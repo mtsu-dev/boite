@@ -58,8 +58,11 @@ pub async fn list(boite: Boite) -> Result<Said> {
 fn read(words: &[String]) -> Result<(&str, Option<&Path>)> {
     let machine = words.first().filter(|word| !word.is_empty() && !word.starts_with('-'));
     let machine = machine.context("boite builds link needs a machine (boite builds lists them)")?;
-    let folder = words.iter().position(|word| word == "--data-dir").and_then(|at| words.get(at + 1));
-    Ok((machine, folder.map(Path::new)))
+    let folder = match words.iter().position(|word| word == "--data-dir") {
+        Some(at) => Some(Path::new(words.get(at + 1).context("--data-dir needs a folder")?)),
+        None => None,
+    };
+    Ok((machine, folder))
 }
 
 /// `boite builds link <machine>`: joins what this program reads and writes to the fleet there. Its last word on the error
@@ -160,5 +163,6 @@ mod tests {
         assert_eq!(read(&typed).unwrap(), ("core_1", Some(Path::new("/data"))));
         assert_eq!(read(&words(&["m3", "fleet link"])).unwrap(), ("m3", None));
         assert!(read(&[]).is_err() && read(&words(&["--data-dir", "/data"])).is_err());
+        assert!(read(&words(&["core_1", "--data-dir"])).is_err());
     }
 }
