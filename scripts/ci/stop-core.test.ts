@@ -82,8 +82,9 @@ describe.skipIf(process.platform !== 'win32')('manual installer admission', () =
   test('no request draws a progress bar, which takes minutes beside busy processes', async () => {
     await withCore('legacy-idle', async (directory) => {
       const seen = join(directory, 'progress');
-      const watched = `function Invoke-WebRequest { Add-Content -LiteralPath '${seen}' $ProgressPreference; Microsoft.PowerShell.Utility\\Invoke-WebRequest @args }`;
-      expect(await stop(directory, true, true, ['-Command', `${watched}; & '${script}'; exit $LASTEXITCODE`])).toBe(0);
+      const quoted = (path: string) => path.replaceAll("'", "''");
+      const watched = `function Invoke-WebRequest { Add-Content -LiteralPath '${quoted(seen)}' $ProgressPreference; Microsoft.PowerShell.Utility\\Invoke-WebRequest @args }`;
+      expect(await stop(directory, true, true, ['-Command', `${watched}; & '${quoted(script)}'; exit $LASTEXITCODE`])).toBe(0);
       expect(readFileSync(seen, 'utf8').trim().split(/\r?\n/)).toEqual(['SilentlyContinue', 'SilentlyContinue']);
     });
   }, 60_000);

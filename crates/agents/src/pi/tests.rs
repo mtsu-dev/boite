@@ -377,13 +377,13 @@ fn a_summary_says_how_much_is_left() {
 
 #[test]
 fn a_summary_of_the_last_process_is_measured_by_the_first_answer() {
-    for pending in [None, Some(true)] {
+    for pending in [None, Some(false), Some(true)] {
         let measured = Some(threads::Context { pending, ..threads::Context::default() });
         let mut talk = Talk::running(&Session { measured, ..session() });
         let answer = json!({ "role": "assistant", "usage": { "input": 80, "output": 5 }, "stopReason": "toolUse" });
         let (events, _) = talk.hear(json!({ "type": "message_end", "message": answer }));
         let measures = events.contains(&Event::Context { tokens: 85, window: Some(1000), breakdown: None });
-        assert_eq!(measures, pending.is_some(), "{events:?}");
+        assert_eq!(measures, pending == Some(true), "{events:?}");
     }
 }
 

@@ -38,6 +38,8 @@ assert(folder && existsSync(join(folder, 'journal.db')) && binaries.length > 0, 
 const MB = 1 << 20;
 const FILE = 2048 * MB;
 const GROUP = '/sys/fs/cgroup/boite-first-hour';
+/** Where a core says how it is, in its folder. */
+const LOGS = ['said.log', 'logs/core.ndjson'];
 const now = (): number => performance.timeOrigin + performance.now();
 const read = (file: string): string => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
 function root(command: string): string {
@@ -69,7 +71,9 @@ for name in sys.argv[1:]:
     except OSError: pass
     print(told[0] * 4096)`;
 async function held(files: string[]): Promise<number[]> {
-  const told = await new Response(Bun.spawn(['python3', '-I', '-c', COUNT, ...files]).stdout).text();
+  const count = Bun.spawn(['python3', '-I', '-c', COUNT, ...files], { stderr: 'inherit' });
+  const told = await new Response(count.stdout).text();
+  assert.equal(await count.exited, 0, 'nothing says what is in memory of the files');
   return told.trim().split('\n').map(Number);
 }
 
@@ -180,20 +184,51 @@ async function ask(side: Side, client: CoreClient, threadId: string, timed: (wha
   });
 }
 
-/** Has a core take over, and everybody at work until all is in and for a while after. */
+/** What was taken of the machine and has to be given back, the last one first. */
+type Taken = (() => unknown)[];
+
+/** Has a core take over. What was taken of the machine is given back when it ends, however it ends. */
 async function measure(label: string, binary: string): Promise<Side> {
+  const taken: Taken = [];
+  const { promise: broken, reject: breaks } = Promise.withResolvers<never>();
+  const stop = (signal: string): void => breaks(new Error(signal));
+  process.on('SIGINT', stop).on('SIGTERM', stop);
+  try {
+    return await Promise.race([takeover(label, binary, taken, breaks), broken]);
+  } catch (error) {
+    // Its folder goes, and with it what the core said last.
+    for (const name of LOGS) console.error(read(join(`${folder}.${label}`, name)).slice(-4000));
+    throw error;
+  } finally {
+    process.off('SIGINT', stop).off('SIGTERM', stop);
+    for (const give of taken.reverse()) {
+      // What cannot be given back keeps nothing else.
+      try { await give(); } catch (error) { console.error(error); }
+    }
+  }
+}
+
+/** Everybody is at work until all is in and for a while after. `breaks`: a look that fails ends it all. */
+async function takeover(label: string, binary: string, taken: Taken, breaks: (error: unknown) => void): Promise<Side> {
   const dir = `${folder}.${label}`;
+  taken.push(() => rmSync(dir, { recursive: true, force: true }));
   cpSync(folder!, dir, { recursive: true, filter: (path) => !/journal\.db(-wal|-shm)?$|[/\\]logs$/.test(path) });
   linkSync(join(folder!, 'journal.db'), join(dir, 'journal.db'));
   const starter = join(dir, 'start.sh');
   writeFileSync(starter, `#!/bin/sh\necho $$ | sudo -n tee ${GROUP}/cgroup.procs > /dev/null\nexec '${binary}' "$@"\n`, { mode: 0o755 });
   const side: Side = { label, dir, looks: [], waits: new Map(), began: 0, ended: 0, restEnds: 0, said: '', memory: 0 };
+  taken.push(() => root(`sleep 0.5; rmdir ${GROUP}`));
   root(`mkdir -p ${GROUP}; echo '+io +memory +cpu' > /sys/fs/cgroup/cgroup.subtree_control; echo '${number} ${options.disk ? `rbps=${Number(options.disk) * 1e6} wbps=${Number(options.disk) * 1e6}` : 'rbps=max wbps=max'}' > ${GROUP}/io.max`);
+  const swaps = read('/proc/swaps').trim().split('\n').slice(1).map((line) => line.split(/\s/)[0]!);
+  if (swaps.length > 0) taken.push(() => root(`swapon ${swaps.join(' ')}`));
   root('swapoff -a; sync; echo 3 > /proc/sys/vm/drop_caches');
   if (options.memory) {
     // Pages that nobody else can have. The system finds room for so many large ones only after a few tries.
+    const large = '/proc/sys/vm/nr_hugepages';
+    const before = read(large).trim();
+    taken.push(() => root(`echo ${before} > ${large}`));
     const spare = figure(read('/proc/meminfo'), 'MemAvailable') / 1024 - Number(options.memory) * 1024;
-    root(`for time in 1 2 3 4 5 6; do echo 1 > /proc/sys/vm/compact_memory; echo ${Math.max(0, Math.floor(spare / 2))} > /proc/sys/vm/nr_hugepages; done`);
+    root(`for time in 1 2 3 4 5 6; do echo 1 > /proc/sys/vm/compact_memory; echo ${Math.max(0, Math.floor(spare / 2))} > ${large}; done`);
     console.log(`${label}: ${(figure(read('/proc/meminfo'), 'MemAvailable') / 1e6).toFixed(1)} GB of memory left to begin with`);
   }
   const [writes, reads] = ['neighbour.written', 'neighbour.read'].map((name) => join(dirname(folder!), name)) as [string, string];
@@ -201,12 +236,15 @@ async function measure(label: string, binary: string): Promise<Side> {
   // Twice, so that the system takes it for something in use.
   for (let time = 0; time < 2; time += 1) assert.equal(await Bun.spawn(['cat', reads], { stdout: 'ignore' }).exited, 0);
   const others = await Promise.all([Other.start('another program: has the disk keep 4 KB', 'company', { work: 'writes', file: writes, bytes: 0 }), Other.start('another program: reads 1 MB it had in memory', 'company', { work: 'reads', file: reads, bytes: FILE })]);
+  taken.push(() => others.forEach(({ worker }) => worker.terminate()));
   const from = now();
   const core = await startRustCore(starter, dir);
+  taken.push(() => core.stop());
   side.began = now();
   console.log(`${label}: serves after ${((side.began - from) / 1000).toFixed(1)} s`);
   await look(side);
-  const watch = setInterval(() => void look(side), 2000);
+  const watch = setInterval(() => void look(side).catch(breaks), 2000);
+  taken.push(() => clearInterval(watch));
   let goes = true;
   let work = Promise.resolve();
   if (!options.alone) {
@@ -220,7 +258,7 @@ async function measure(label: string, binary: string): Promise<Side> {
     work = person(side, core, () => goes);
   }
   const over = /import: (\d+ conversations with \d+ messages in [\d.]+\w+, \d+ things could not be read)/;
-  const said = (): string => ['said.log', 'logs/core.ndjson'].map((name) => read(join(dir, name))).join('\n');
+  const said = (): string => LOGS.map((name) => read(join(dir, name))).join('\n');
   while (!over.test(said()) && now() - side.began < Number(options.limit) * 1000) await Promise.race([Bun.sleep(options.alone ? 200 : 1000), work.then(() => Bun.sleep(1000))]);
   side.said = over.exec(said())?.[1] ?? 'not all of it came in the time given';
   side.ended = now();
@@ -234,10 +272,8 @@ async function measure(label: string, binary: string): Promise<Side> {
   side.memory = figure(root(`cat ${GROUP}/memory.stat`), 'anon');
   for (const other of others) await other.end(side.waits);
   await core.stop();
-  root(`echo 0 > /proc/sys/vm/nr_hugepages; sleep 0.5; rmdir ${GROUP}`);
   // What the core said of itself is worth as much as what was measured.
   if (options.json) cpSync(join(dir, 'logs/core.ndjson'), `${options.json}.${label}.ndjson`);
-  rmSync(dir, { recursive: true, force: true });
   return side;
 }
 
@@ -250,7 +286,7 @@ const during = (side: Side, waits: Wait[], isRest: boolean): number[] =>
 function row(times: number[]): string {
   if (times.length === 0) return ' | | | | | ';
   const over = [20, 50, 200].map((limit) => times.filter((ms) => ms > limit).length);
-  return `${times.length} | ${show(median(times))} | ${show(percentile(times, 0.99))} | ${show(Math.max(...times))} | ${over.join(', ')}`;
+  return `${times.length} | ${show(median(times))} | ${show(percentile(times, 0.99))} | ${show(times.reduce((most, ms) => Math.max(most, ms)))} | ${over.join(', ')}`;
 }
 console.log(`\n${options.disk ? `The core held to ${options.disk} MB/s. ` : ''}${options.memory ? `${options.memory} GB of memory left. ` : ''}${options.alone ? 'Nobody connected. ' : ''}Milliseconds.\n`);
 console.log('| core | who waits | when | times | median | 99 % | longest | over 20, 50, 200 ms |\n|---|---|---|--:|--:|--:|--:|--:|');

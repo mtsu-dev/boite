@@ -208,8 +208,10 @@ async fn a_panel_comes_again_to_a_page_whose_process_was_killed() {
     let thread = core.thread(&folder).await.id;
     act(&core, thread, json!({ "kind": "open", "url": format!("{}/second", serve()) })).await.unwrap();
     let mut panel = Panel::open(&core, thread, 640).await;
-    let pages = format!("type=renderer.*user-data-dir={}/", folder.data().display());
-    assert!(std::process::Command::new("pkill").args(["-9", "-f", &pages]).status().unwrap().success());
+    let pages: Vec<_> = super::programs(&folder, "--type=renderer").iter().map(ToString::to_string).collect();
+    assert!(!pages.is_empty(), "a page has a process");
+    // A spare one may have ended by itself since.
+    std::process::Command::new("kill").arg("-9").args(pages).status().unwrap();
     let ends = async {
         loop {
             let frame = panel.socket.next().await.expect("it says why it ends");

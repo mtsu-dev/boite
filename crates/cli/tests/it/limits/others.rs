@@ -10,6 +10,7 @@ use api::{
     accounts::{self, Period, QuotaStatus},
     devices::{Pair, PairParams},
     gateway, installs, push,
+    questions::Asked,
 };
 use client::Client;
 use rusqlite::Connection;
@@ -252,11 +253,14 @@ async fn an_alert_says_how_many_conversations_wait() {
     machine.web.url = format!("http://{}", service.local_addr().unwrap());
     // Nobody answers for it there.
     fs::remove_file(machine.folder.path().join("home/.claude/.credentials.json")).unwrap();
-    let core = machine.core().await;
+    let mut core = machine.core().await;
     look(&core).await;
     let account_id = core.account("codex").await.unwrap().id.to_string();
     let params = accounts::SetAlertParams { account_id, period: Period::Weekly, thresholds: vec![20] };
     core.call::<accounts::SetAlert>(params).await;
+    let waits = core.thread(&machine.folder).await.id;
+    core.prompt(waits, "/ask Which one?").await;
+    core.hear::<Asked>(|_| true).await;
     let link = core.call::<Pair>(PairParams::default()).await;
     let (phone, _, _events) = Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap();
     let browser = Browser::new();
@@ -266,6 +270,6 @@ async fn an_alert_says_how_many_conversations_wait() {
     write(&machine.folder.path().join("home/.codex/limits.json"), &json!({ "rateLimits": { "secondary": window } }));
     machine.is_time(&core).await;
     let told = browser.open(&delivery(&service, 201).await.1);
-    assert_eq!((told.kind, told.badge), (Some(push::Kind::Limits), Some(0)), "{}", told.body);
+    assert_eq!((told.kind, told.badge), (Some(push::Kind::Limits), Some(1)), "{}", told.body);
     core.stop().await;
 }
