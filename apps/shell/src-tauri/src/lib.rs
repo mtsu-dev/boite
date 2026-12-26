@@ -12,6 +12,7 @@ mod autostart;
 mod browser;
 mod browser_control;
 mod channel;
+mod choices;
 mod closing;
 mod dropped;
 mod failure;
@@ -183,6 +184,7 @@ pub fn run() {
     }));
     let failures = directory.clone();
     let preferences_path = directory.join("shell-settings.json");
+    let kept_choices = choices::Choices::in_directory(&directory);
     let close_to_tray = close_to_tray_or_default(&preferences_path);
     let login_item = platform::login::login_program().map(|program| platform::login::LoginItem {
         name: context.package_info().name.clone(),
@@ -212,6 +214,7 @@ pub fn run() {
         notify,
         notify_supported,
         presence::user_presence,
+        choices::remember_choices,
         closing::close_behavior,
         autostart::launch_at_login,
         updater::app_update_status,
@@ -254,6 +257,7 @@ pub fn run() {
         .manage(dropped::Dropped::default())
         .manage(whip::WhipState::default())
         .manage(quota_window::HoverState::default())
+        .manage(kept_choices)
         .manage(CloseBehavior { enabled: AtomicBool::new(close_to_tray), path: preferences_path })
         .invoke_handler(move |invoke| {
             // A synchronous command runs inside this call, on the main thread.

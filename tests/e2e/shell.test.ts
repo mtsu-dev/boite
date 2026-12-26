@@ -621,6 +621,12 @@ shellTest(
     await page?.click(testid('accent-295'));
     expect(await page?.evaluate(`document.documentElement.style.getPropertyValue('--accent-hue')`)).toBe('295');
     await page?.screenshot(join(import.meta.dir, '.artifacts', 'shell-accent.png'));
+    // Leaving the window copies the choice to the file that a window without a web view reads.
+    await page?.evaluate(`window.dispatchEvent(new Event('blur'))`);
+    const copy = join(dataDir, 'app-choices.json');
+    const copied = () => { try { return JSON.parse(readFileSync(copy, 'utf8')).choices['boite.accent-hue']; } catch { return undefined; } };
+    for (const deadline = Date.now() + 10_000; copied() !== '295' && Date.now() < deadline;) await Bun.sleep(50);
+    expect(copied()).toBe('295');
     await page?.click(testid('settings-back'));
   },
   TIMEOUT,
