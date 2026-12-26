@@ -386,6 +386,8 @@ async fn an_agent_says_how_its_account_is_doing() {
     assert_eq!((quota.status, quota.limits.windows[0].used_percent), (QuotaStatus::Ready, 42.0));
 
     assert_eq!(core.call::<accounts::Threads>(of(thread.account_id)).await.count, 1);
+    // The limits are told while the turn still runs.
+    core.rests(thread.id).await;
     let turn = core.prompt(thread.id, "/slow 300\none two three").await;
     let refused = core.client.call::<accounts::Remove>(&of(thread.account_id)).await.unwrap_err();
     assert!(refused.message.contains("is running a turn"), "{}", refused.message);
