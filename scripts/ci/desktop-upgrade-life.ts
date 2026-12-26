@@ -256,13 +256,17 @@ export class Life {
     }
   }
 
-  /** The conversation whose turn was cut and had nothing behind it: one more turn takes it up, by itself. */
-  async takenUp(threadId: ThreadId): Promise<string> {
+  /**
+   * The conversation at work with nothing behind it. A core that takes the agents of the one before goes on with its
+   * turn; one that cannot has it cut, and one more turn takes it up, by itself.
+   */
+  async takenUp(threadId: ThreadId, isCut: boolean): Promise<string> {
+    const wanted = isCut ? ['a prompt stopped', 'resume done'] : ['a prompt done'];
     for (const deadline = Date.now() + 60_000; ; await Bun.sleep(200)) {
       const { status, turns } = await this.client.call('threads.get', { threadId });
-      const found = turns.map(turn => `${turn.execution?.operation ?? 'a prompt'} ${turn.status}`).join(', ');
-      if (status === 'idle' && turns.length === 2 && turns.some(turn => turn.execution?.operation === 'resume' && turn.status === 'done')) return found;
-      must(Date.now() < deadline, `after a minute it is ${status}, its turns: ${found}`);
+      const found = turns.map(turn => `${turn.execution?.operation ?? 'a prompt'} ${turn.status}`);
+      if (status === 'idle' && found.toSorted().join() === wanted.join()) return found.join(', ');
+      must(Date.now() < deadline, `after a minute it is ${status}, its turns: ${found.join(', ')}`);
     }
   }
 }

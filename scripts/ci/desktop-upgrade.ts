@@ -40,6 +40,8 @@ if (existsSync(place.program) || existsSync(app.data)) throw new Error('This mac
 
 interface Running { shell: Shell | null; shellPid: number; core: CoreEndpoint; version: string }
 let failed = 0;
+/** Whether the app of today has this core too, whose agents go on under the next one: else theirs are cut. */
+let isSame = false;
 /** The journal of the TypeScript core each time that no core ran. */
 const journals: string[] = [];
 let step = '';
@@ -69,12 +71,13 @@ async function family({ shellPid, core }: Running): Promise<Map<number, string>>
   return new Map(rows.map(({ pid, command }) => [pid, command]));
 }
 
-/** What the shells wrote under this name. */
-function logged(event: string): Record<string, unknown>[] {
+/** What the shells wrote under this name, a line each. */
+function lines(event: string): { message: string; data: Record<string, unknown> }[] {
   const log = join(app.data, 'logs', 'shell.0.ndjson');
-  const lines = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(line => line.includes(`"${event}"`) && line.endsWith('}')) : [];
-  return lines.map(line => (JSON.parse(line) as { data: Record<string, unknown> }).data);
+  const all = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(line => line.includes(`"${event}"`) && line.endsWith('}')) : [];
+  return all.map(line => JSON.parse(line) as { message: string; data: Record<string, unknown> });
 }
+const logged = (event: string): Record<string, unknown>[] => lines(event).map(({ data }) => data);
 
 /** The shells that started here so far, by pid. */
 const shells = (): number[] => logged('shell.start').map(({ pid }) => Number(pid));
@@ -209,14 +212,19 @@ async function environmentOfUser(set: boolean): Promise<void> {
   }
 }
 
-/** What the updater of the app that runs found: this folder follows Release, whose journal the new core has left. */
-async function offered(currentVersion: string): Promise<string> {
-  for (const deadline = Date.now() + 60_000; Date.now() < deadline; await Bun.sleep(200)) {
+/** What the updater of the app that runs found. No release of a core whose journal the new one has left may be offered: one of the same core may. */
+async function offered(currentVersion: string, refusals: number): Promise<string> {
+  const began = Date.now(), fine = ['blocked', 'current', ...(isSame ? ['available'] : [])];
+  // It asks GitHub several things in a row, each of which may take 45 seconds before it gives up.
+  for (const deadline = Date.now() + 240_000; Date.now() < deadline; await Bun.sleep(200)) {
     const found = logged('shell.update.phase').findLast(data => data.currentVersion === currentVersion && data.phase !== 'checking');
-    if (found?.phase === 'blocked' || found?.phase === 'current') return `${found.phase} ${String(found.version)}`;
+    if (found && fine.includes(String(found.phase))) return `${String(found.phase)} ${String(found.version)}, after ${Math.round((Date.now() - began) / 1000)} s`;
     if (found) throw new Error(`It is ${String(found.phase)}: ${String(found.version)}`);
+    // It asks again after six hours only.
+    const refused = lines('shell.update.failed').slice(refusals).at(-1);
+    if (refused) throw new Error(`Its feed did not answer, which says nothing of the app: ${String(refused.message)}`);
   }
-  throw new Error('It did not look for one in a minute');
+  throw new Error(`It found no answer in four minutes: ${JSON.stringify(logged('shell.update.phase'))}`);
 }
 
 interface First { running: Running; work: ThreadId; alone: ThreadId; keeper: Map<number, string> }
@@ -224,16 +232,22 @@ interface First { running: Running; work: ThreadId; alone: ThreadId; keeper: Map
 async function theNewOne(life: Life, before: Running): Promise<First> {
   const door = join(app.directory, 'first'), alone = await life.busy(door, false), work = await life.busy(door), words = life.words;
   step = 'the new one over the one of today';
+  const refusals = lines('shell.update.failed').length;
   const [old, keeper] = parted(await family(before)), running = await update(before, to);
   await check('another core took over', async () => {
     if (!existsSync(join(app.data, 'boite.db'))) throw new Error('It has no journal of its own');
+    if (running.version === before.version) throw new Error(`It is ${before.version} as before: the package replaced nothing, or the two have one version`);
     return `${(await family(running)).get(running.core.pid)}, version ${running.version} after ${before.version}`;
   });
-  if (shown) await check('no release of the old core is offered to it', () => offered(running.version));
+  if (shown) await check(isSame ? 'its updater has an answer' : 'no release of the old core is offered to it', () => offered(running.version, refusals));
   await life.goesOn(check, running.core, words);
   writeFileSync(door, '');
-  await check('the turn that was cut, and the prompt behind it', () => life.settles(work));
-  await check('a turn that was cut with nothing behind it', () => life.takenUp(alone));
+  await check(`the turn that was ${isSame ? 'at work' : 'cut'}, and the prompt behind it`, () => life.settles(work));
+  await check('a turn that had nothing behind it', () => life.takenUp(alone, !isSame));
+  if (isSame) await check('the agents went on', async () => {
+    if (life.began(door) !== 2) throw new Error(`The two began ${life.began(door)} times`);
+    return 'each began once';
+  });
   await check('the processes of before', () => gone(old!));
   return { running, work, alone, keeper: keeper! };
 }
@@ -252,7 +266,9 @@ async function overItself(life: Life, { running: before, keeper }: First): Promi
   writeFileSync(door, '');
   await check('it ends, and the prompt behind it goes', () => life.settles(work));
   await check('the processes of before', () => gone(old!));
-  if (keeper.size > 0) await check('what held the agents of the old core, a minute after it', () => gone(keeper, 70));
+  // The host of a core of this kind is the next one's too. What it ran ends.
+  const held = new Map([...keeper].filter(([, command]) => !isSame || !/boite-(core|host).* host\b/.test(command)));
+  if (held.size > 0) await check('what held the agents of the old core, a minute after it', () => gone(held, 70));
   return running;
 }
 
@@ -261,12 +277,13 @@ async function theOldOne(life: Life, before: Running, today: Life['words'], { wo
   const old = await family(before), running = await update(before, from);
   await check('the old core runs', async () => {
     if (running.version !== version) throw new Error(`It is ${running.version}`);
+    if (isSame) return `${version}, on the journal of the new one`;
     if (new Set(journals).size !== 1) throw new Error(`Its journal was changed meanwhile: ${journals.join(', then ')}`);
     return `${version}, on the journal it left: ${journals[0]}`;
   });
-  await life.goesOn(check, running.core, today);
-  await check('the turn that was cut there, and the prompt behind it', () => life.settles(work));
-  await check('a turn that was cut there with nothing behind it', () => life.takenUp(alone));
+  await life.goesOn(check, running.core, isSame ? life.words : today);
+  await check(isSame ? 'the turns of before, each once' : 'the turn that was cut there, and the prompt behind it', () => life.settles(work));
+  await check('a turn that had nothing behind it there', () => life.takenUp(alone, !isSame));
   await check('the processes of before', () => gone(old));
   return running;
 }
@@ -279,6 +296,7 @@ try {
   const launched = performance.now();
   running = await answers(app.launch(place.program, changes));
   const { version } = running;
+  isSame = existsSync(join(app.data, 'boite.db'));
   say('ok', 'it is installed', `${version} answers after ${seconds(launched)}`);
   const life = await Life.begin(app.directory, running.core), today = life.words;
   const first = await theNewOne(life, running);
