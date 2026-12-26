@@ -53,7 +53,7 @@ fn write(path: &Path, choices: &BTreeMap<String, String>) -> Result<(), String> 
 pub(crate) fn remember_choices(webview: Webview, state: State<'_, Choices>, choices: BTreeMap<String, String>) -> Result<(), String> {
     browser::only_main(&webview)?;
     let path = state.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    write(&path, &choices)
+    write(&path, &choices).inspect_err(|error| crate::shell_log::warn("startup", "shell.choices", error.clone(), serde_json::json!({})))
 }
 
 #[cfg(test)]

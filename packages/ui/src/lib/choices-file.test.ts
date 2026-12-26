@@ -6,6 +6,7 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 const focus = vi.hoisted(() => ({ tell: (_focused: boolean) => {} }));
 vi.mock('./attention', () => ({ watchShellFocus: (tell: (focused: boolean) => void) => { focus.tell = tell; return () => { focus.tell = () => {}; }; } }));
+import { setDropped } from './endpoint-dropped';
 import { isChoice, keepChoicesFile, writeChoices, writeChoicesBeforeEnd } from './choices-file';
 
 beforeEach(() => {
@@ -36,6 +37,15 @@ test('the copy has the choices, never what opens a machine nor a cache', async (
     'boite.theme': 'light', 'boite.unsent.v1:["local","here","/data"]': '{"t1":"not sent"}', 'boite:file-draft:v1:a': 'text \ufffd',
     'boite:terminal-layout:/data:t1': '{"open":true}'
   }]]);
+});
+
+test('a machine that its group removed is not in the copy', async () => {
+  const machines = ['https://far', 'https://gone'].map((url) => ({ url, label: url }));
+  window.localStorage.setItem('boite.envs', JSON.stringify(machines));
+  window.localStorage.setItem('boite.core', JSON.stringify(machines[1]));
+  setDropped('https://gone', 3);
+  await writeChoices();
+  expect(sent()).toEqual([['remember_choices', { 'boite.envs': JSON.stringify(machines.slice(0, 1)) }]]);
 });
 
 test('written when the person leaves, only after a change, and again after a refusal', async () => {

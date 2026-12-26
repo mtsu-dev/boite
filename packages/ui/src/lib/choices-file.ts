@@ -5,6 +5,7 @@
  * not taken yet stays in IndexedDB: its text is here with the id of the picture.
  */
 import { watchShellFocus } from './attention';
+import { isDropped } from './endpoint-dropped';
 
 const DOTTED = [
   'theme', 'theme-colors.v1', 'accent-hue', 'font', 'font-mono', 'glass', 'zoom', 'backdrop', 'locale', 'clock',
@@ -41,9 +42,12 @@ export function isChoice(key: string): boolean {
 
 function withoutKeys(raw: string): string | null {
   const which = (machine: unknown) => Object.fromEntries(Object.entries(machine ?? {}).filter(([name]) => OF_A_MACHINE.has(name)));
+  // One that its group removed stays in the storage, marked, until the list is saved again.
+  const isKept = (machine: unknown) => { const { url } = which(machine); return typeof url === 'string' && !isDropped(url); };
   try {
     const all: unknown = JSON.parse(raw);
-    return JSON.stringify(Array.isArray(all) ? all.map(which) : which(all));
+    if (Array.isArray(all)) return JSON.stringify(all.filter(isKept).map(which));
+    return isKept(all) ? JSON.stringify(which(all)) : null;
   } catch {
     return null;
   }
