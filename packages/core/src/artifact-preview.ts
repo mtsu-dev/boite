@@ -121,6 +121,12 @@ export class ArtifactPreviews {
     this.#previews.delete(key);
   }
 
+  /** Whether a preview answers on `port` of this machine. */
+  serves(port: number): boolean {
+    for (const preview of this.#previews.values()) if (preview.port === port) return true;
+    return false;
+  }
+
   stop(): void {
     this.#unlisten?.(); this.#unlisten = null;
     for (const preview of this.#previews.values()) preview.server.stop(true);

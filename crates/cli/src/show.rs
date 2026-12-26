@@ -2,6 +2,7 @@
 
 use crate::{
     boite::{Boite, Said, refused},
+    reach::boiteos,
     usage, view,
 };
 use anyhow::Result;
@@ -20,7 +21,7 @@ pub fn from_here(path: &str) -> Result<String> {
 }
 
 pub async fn reveal(boite: &Boite, surface: Surface) -> Result<Shown> {
-    boite.call::<Open>(OpenParams { thread_id: boite.thread()?, surface }).await
+    boite.call::<Open>(OpenParams { thread_id: boite.thread()?, surface, boiteos: boiteos() }).await
 }
 
 pub async fn panel(boite: &Boite, surface: Surface) -> Result<Said> {

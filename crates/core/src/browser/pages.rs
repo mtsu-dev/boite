@@ -1,7 +1,7 @@
 //! What a question has a person look at. A page, such as a sign-in, opens in the browser of its conversation, and a file
 //! or the changes on its panel.
 
-use super::command;
+use super::{boiteos, command};
 use crate::{
     asks,
     error::{Result, refuse},
@@ -24,7 +24,7 @@ pub async fn open(ctx: Ctx, SkipParams { thread_id, question_id }: SkipParams) -
         refuse!("subscribe to the active conversation before opening its page");
     }
     let url = match app.read(|view| asks::shown_by(view, thread_id, question_id))? {
-        Surface::Browser { url, .. } => url,
+        Surface::Browser { url, .. } => boiteos::meant(app, thread_id, url),
         other => {
             panel::show(app, thread_id, other);
             return Ok(Opened { done: DONE, tab_id: None });
@@ -42,7 +42,8 @@ pub async fn open(ctx: Ctx, SkipParams { thread_id, question_id }: SkipParams) -
     } else {
         Action::Open { url, profile: None, reuse: false, manual: false }
     };
-    let tab_id = command(ctx, CommandParams { thread_id, tab_id, script: None, action }).await?.tab_id;
+    let asked = CommandParams { thread_id, tab_id, script: None, action, boiteos: None };
+    let tab_id = command(ctx, asked).await?.tab_id;
     if let Some(of) = app.browsers.of.lock().get_mut(&thread_id) {
         let shown = of.tabs.iter_mut().find(|held| Some(&held.name) == tab_id.as_ref());
         shown.into_iter().for_each(|held| held.question = Some(question_id));
