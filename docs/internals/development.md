@@ -1603,11 +1603,13 @@ minute while visible and exposes the exact date and time on hover.
 A turn reads as its answer. The calls, the reasoning, the compactions and the
 short sentences between them wait behind "Worked for 51s" on the line under it
 (`TurnFolds` in `lib/agent-turns.ts`), which opens them in place. A text of 400
-characters or more, or one that lays something out, stays, and so do cards, a
-call that made a page or a picture and, with `groupChanges` off, each edit. A
-running turn shows the sentence it is on and the calls made since; in a mochi's
-own thread the sentence alone, and nothing of a turn it began by itself until
-it ends. A drawn message then holds fewer parts than the core's: `wholePart`
+characters or more, or one that lays something out, stays, and so do cards.
+Outside a mochi's own thread, so do a call that made a page or a picture and,
+with `groupChanges` off, each edit. A running turn shows the sentence it is on
+and the calls made since; in a mochi's own thread the sentence alone, and
+nothing of a turn it began by itself until it ends. While the agent waits for
+an answer, compacts or runs on a machine that is away, the line has no time to
+say and reads "Show the steps". A drawn message then holds fewer parts than the core's: `wholePart`
 and `drawnPart` map the indexes, and `revealPart` opens the fold for a search
 or a link.
 

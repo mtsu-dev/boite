@@ -32,8 +32,8 @@
     /** Bumped by each Ctrl+F: a second one while open selects the query again. */
     request: number;
     jump: (messageId: string, part: number, offset: number) => void;
-    /** The row of the timeline that draws a part of a message at `offset` of its text, the first part it draws, and where its slice of that text starts. `folded`: no row does until the jump opens what hides it. */
-    rowOf: (messageId: string, part: number, offset: number) => { id: string; from: number; text?: { start: number }; folded?: boolean };
+    /** The row of the timeline that draws a part of a message at `offset` of its text. `folded`: no row does until the jump opens what hides it. */
+    rowOf: (messageId: string, part: number, offset: number) => { id: string; folded?: boolean };
     /** Called once as the bar opens: reads where the reader is and returns what puts them back there. */
     reading?: () => () => void;
     onclose: () => void;
@@ -132,11 +132,16 @@
       clearFind();
       return;
     }
-    // A long message is cut in rows, a long answer in slices: the match is the nth of its own row, past the ones the rows above hold.
     const row = rowOf(hit.messageId, hit.part, hit.at);
-    const start = row.text?.start ?? 0;
-    const above = hits.filter(other => other.messageId === hit.messageId && (other.part < row.from || (other.part === row.from && other.at < start))).length;
-    void show(row.folded ? null : row.id, hit.messageId, hit.part, hit.at, hit.nth - above, q);
+    // A long message is cut in rows, a long answer in slices, and a fold leaves parts out: the match is the nth its own row draws.
+    let nth = 0;
+    for (let at = hits.indexOf(hit) - 1; !row.folded && hits[at]?.messageId === hit.messageId; at -= 1) {
+      const before = rowOf(hit.messageId, hits[at]!.part, hits[at]!.at);
+      if (before.folded) continue;
+      if (before.id !== row.id) break;
+      nth += 1;
+    }
+    void show(row.folded ? null : row.id, hit.messageId, hit.part, hit.at, nth, q);
   });
 
   $effect(() => () => clearFind());
@@ -147,7 +152,7 @@
     if (!box) return;
     const call = ++shown;
     // The fold it opens moves every row: the new ones bring this back with the row that holds the match.
-    if (rowId === null) { jump(messageId, part, offset); return; }
+    if (rowId === null) { paintFind(findRanges(box, q), null); jump(messageId, part, offset); return; }
     let article = box.querySelector<HTMLElement>(`[data-mid="${CSS.escape(rowId)}"]`);
     if (!article) {
       jump(messageId, part, offset);

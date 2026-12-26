@@ -170,6 +170,12 @@
 {#snippet metric(id: string, text: string | null, title?: string)}
   <span class="metric"><span class="dot ui-label" aria-hidden="true">·</span><span class="ui-label" data-testid={id} {title}>{text}</span></span>
 {/snippet}
+<!-- The one sign that it worked: how long, and the way to what it did. With no time to say, the button names itself: what waits on the user may be about a step out of sight. -->
+{#snippet opener(steps: SummarySteps, said: string)}
+  <button type="button" class="mark steps" aria-expanded={steps.open} title={stepsTitle} onclick={steps.toggle} data-testid="turn-steps">
+    <span class="ui-label" data-testid={said ? 'turn-elapsed' : undefined}>{said || (steps.open ? fold.hideSteps : fold.showSteps)}</span><span class="fold-caret" class:open={steps.open} aria-hidden="true"><ChevronRight size={11} /></span>
+  </button>
+{/snippet}
 {#snippet memoryMark()}
   {#if memory}
     <span class="metric">
@@ -180,7 +186,7 @@
     </span>
   {/if}
 {/snippet}
-{#if turn.status !== 'queued' && !(held && !still) && !(running && activeTool && !steps && !waiting && !stale && background.length === 0 && !observed && !compacting) && !(tucked && settled && !marked)}
+{#if turn.status !== 'queued' && !(held && !still && !steps) && !(running && activeTool && !steps && !waiting && !stale && background.length === 0 && !observed && !compacting) && !(tucked && settled && !marked)}
   <div class="summary" class:compacting class:stale class:settled class:pointed class:marked class:resting class:paused={hidden || waiting} data-testid="turn-summary" data-status={turn.status} data-tucked={tucked ? '' : undefined} data-reveal={`turn:${turn.id}`} role="status" aria-label={label} title={label}>
     {#if compacting}
       <span class="compaction-icon"><Spinner size={16} paused={hidden || waiting} /></span>
@@ -190,20 +196,13 @@
           <span class="compaction-elapsed ui-label" data-testid="compaction-elapsed">{fill(strings.chat.compactionElapsed, { time: elapsed(compactionSpent) })}</span>
         {/if}
       </div>
+      {#if steps}{@render opener(steps, '')}{/if}
     {:else}
     <!-- A finished turn needs no tick: its time and the answer above already say it ended; only a failure or a stop is marked. -->
     {#if turn.status === 'error'}{#if !carded}<CircleAlert size={14} />{/if}{:else if turn.status === 'stopped'}<Square size={12} />{:else if turn.status !== 'done' && !activeContent && !activeTool && !stale && !held}<Spinner size={12} paused={hidden || waiting} />{/if}
-    {#if stale || starting || (spent !== null && !held)}
-      {@const said = stale ? lastUpdate : starting ? label + (own === null ? '' : ` · ${elapsed(own)}`) : fill(elapsedLabel, { time: elapsed(spent!) })}
-      {#if steps && !stale}
-        <!-- The one sign that it worked: how long, and the way to what it did. -->
-        <button type="button" class="mark steps" aria-expanded={steps.open} title={stepsTitle} onclick={steps.toggle} data-testid="turn-steps">
-          <span class="ui-label" data-testid="turn-elapsed">{said}</span><span class="fold-caret" class:open={steps.open} aria-hidden="true"><ChevronRight size={11} /></span>
-        </button>
-      {:else}
-        <span class="ui-label" data-testid={stale ? 'turn-last-update' : 'turn-elapsed'} title={stale ? exactTime(heard!) : ownLabel}>{said}</span>
-      {/if}
-    {/if}
+    {@const said = stale ? lastUpdate : starting ? label + (own === null ? '' : ` · ${elapsed(own)}`) : spent === null || held ? '' : fill(elapsedLabel, { time: elapsed(spent) })}
+    {#if said && (stale || !steps)}<span class="ui-label" data-testid={stale ? 'turn-last-update' : 'turn-elapsed'} title={stale ? exactTime(heard!) : ownLabel}>{said}</span>{/if}
+    {#if steps}{@render opener(steps, stale ? '' : said)}{/if}
     {#if running && waitedLabel}{@render metric('turn-waited', waitedLabel)}{/if}
     {#if compactOperation && (turn.status === 'error' || turn.status === 'stopped')}
       {@render metric('compaction-result', label)}

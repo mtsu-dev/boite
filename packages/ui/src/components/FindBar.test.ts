@@ -23,10 +23,10 @@ async function settle(): Promise<void> {
 }
 
 /** The bar alone, over a viewport that draws every message, with the reading point and the close watched. */
-async function bar(messages: Message[]) {
+async function bar(messages: Message[], rowOf: (id: string, part: number) => { id: string; folded?: boolean } = id => ({ id }), drawn = messages) {
   Range.prototype.getBoundingClientRect ??= () => new DOMRect(0, 0, 0, 0);
   const viewport = document.createElement('div');
-  for (const entry of messages) {
+  for (const entry of drawn) {
     const article = document.createElement('article');
     article.dataset.mid = entry.id;
     article.textContent = entry.parts.map((part) => (part.type === 'text' ? part.text : '')).join(' ');
@@ -37,10 +37,10 @@ async function bar(messages: Message[]) {
   const reading = vi.fn(() => back);
   const onclose = vi.fn();
   const jump = vi.fn();
-  running = mount(FindBar, { target: document.body, props: { messages, viewport, request: 0, jump, rowOf: (id: string) => ({ id, from: 0 }), reading, onclose } });
+  running = mount(FindBar, { target: document.body, props: { messages, viewport, request: 0, jump, rowOf, reading, onclose } });
   await settle();
   const input = document.querySelector<HTMLInputElement>('[data-testid=find-input]')!;
-  return { input, back, reading, onclose, type: async (text: string) => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); await settle(); } };
+  return { input, back, reading, onclose, jump, type: async (text: string) => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); await settle(); } };
 }
 
 const THREAD = [
@@ -121,4 +121,27 @@ test('Escape on the match count closes the list first, then restores the reading
   escape();
   expect(onclose).toHaveBeenCalledTimes(1);
   expect(back).toHaveBeenCalledTimes(1);
+});
+
+test('a match is the nth its own row draws: those a fold leaves out count for nothing', async () => {
+  const highlights = new Map<string, Range[]>();
+  vi.stubGlobal('CSS', { highlights, escape: (id: string) => id });
+  vi.stubGlobal('Highlight', class extends Array<Range> {});
+  const answer = (texts: string[]): Message => ({ ...message(0, ''), parts: texts.map(text => ({ type: 'text', text })) });
+  const { type, jump } = await bar([answer(['foo in a step', 'foo one', 'foo in another step', 'foo two, foo three'])],
+    (id, part) => ({ id, folded: part % 2 === 0 }), [answer(['foo one', 'foo two, foo three'])]);
+  await type('foo');
+  /** Where the current match stands in "foo one foo two, foo three". */
+  const at = () => highlights.get('boite-find-current')?.[0]?.startOffset;
+  const previous = async () => { document.querySelector<HTMLButtonElement>('[data-testid=find-previous]')!.click(); await settle(); };
+  expect(at()).toBe(17);
+  await previous();
+  expect(at()).toBe(8);
+  await previous();
+  // Out of sight: the jump opens its fold, and nothing drawn passes for it meanwhile.
+  expect(at()).toBeUndefined();
+  expect(jump).toHaveBeenLastCalledWith('m-0', 2, 0);
+  await previous();
+  expect(at()).toBe(0);
+  vi.unstubAllGlobals();
 });

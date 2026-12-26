@@ -1,6 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { beganByItself, isMessageOnTheWay, queueOrder, wakeAnswer, type AgentStatus, type Message, type MessagePart, type Turn } from '@boite/contracts';
 import { pairPermissions, runSummary, standsAlone, thinkingShown, type CompactionPart, type ToolPart } from './tool-groups';
+import { marksQuiet } from './answer-text';
 import { drawnPart, placeParts } from './drawn-parts';
 import { planOf } from './plan';
 import { userRunOf } from './user-run';
@@ -13,9 +14,9 @@ import type { Store } from './store.svelte';
  * How a thread reads like a message app: a turn shows what the agent says, and
  * its steps (the calls, the reasoning, what it wrote between them) wait behind
  * the line under the answer ("Worked for 51s"), which opens them in place. A
- * call that made a page or a picture stays: what it made is the point. A
- * running turn shows the sentence it is on and the calls made since; a
- * persistent agent's shows the sentence alone, and nothing until it ends when
+ * call that made a page or a picture stays in an ordinary thread: what it made
+ * is the point. A running turn shows the sentence it is on and the calls made
+ * since; a persistent agent's the sentence alone, and nothing until it ends when
  * nobody asked for that turn, since it may have nothing to say. Such a turn
  * then folds whole to one "Checked: <what it checked>" line, and those that
  * follow one another share one line with their count.
@@ -163,6 +164,7 @@ export class TurnFolds {
     for (const turn of turns) {
       const messages = byTurn.get(turn.id);
       const operation = turn.execution?.operation;
+      if (mochi) marksQuiet(turn.id);
       if (!messages || turn.status === 'queued' || operation === 'compact' || operation === 'keepalive') continue;
       const shape = this.#shape(turn, messages, mochi, groupChanges);
       if (shape.reason === null && shape.hidden.size === 0) continue;
@@ -251,10 +253,9 @@ export class TurnFolds {
     if (indices.length === 0 && !empty) return null;
     const parts = indices.map(index => message.parts[index]!);
     const known = this.#trimmed.get(message);
-    if (known && same(known.parts, parts) && known.message.state === message.state) return known.message;
-    const trimmed = { ...message, parts };
-    this.#trimmed.set(message, { parts, message: trimmed });
-    placeParts(trimmed, indices);
+    const trimmed = known && same(known.parts, parts) && known.message.state === message.state ? known.message : { ...message, parts };
+    if (trimmed !== known?.message) this.#trimmed.set(message, { parts, message: trimmed });
+    placeParts(trimmed, indices, message.parts.length);
     return trimmed;
   }
 }
@@ -411,6 +412,12 @@ export function toggleTurn(turnId: string, series?: TurnFold['series']): void {
     closed = true;
   }
   if (!closed) for (const key of keys) openedTurns.set(key, keys);
+}
+
+/** Folds again, when called, the turns opened since: a search opens those that hide what it finds. */
+export function foldsAsNow(): () => void {
+  const before = new Set(openedTurns.keys());
+  return () => { for (const key of [...openedTurns.keys()]) if (!before.has(key)) openedTurns.delete(key); };
 }
 
 /** Opens the fold that leaves part `index` of a message out, or the whole message, so a search or a link can bring it up. False when it is drawn already. */

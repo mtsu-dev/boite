@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import type { Message, MessagePart, Turn } from '@boite/contracts';
-import { AgentTimeline, FOLD_PREFIX, SERIES_PREFIX, TurnFolds, foldText, memoryTurn, revealPart, toggleTurn } from './agent-turns';
-import { drawnPart, wholePart } from './drawn-parts';
+import { AgentTimeline, FOLD_PREFIX, SERIES_PREFIX, TurnFolds, foldText, foldsAsNow, memoryTurn, revealPart, toggleTurn } from './agent-turns';
+import { visibleAnswer } from './answer-text';
+import { drawnPart, endsWhole, wholePart } from './drawn-parts';
 
 const turn = (id: string, extra: Partial<Turn> = {}): Turn => ({ id, threadId: 't', status: 'done', queuedAt: 0, startedAt: 0, finishedAt: 180_000, usage: null, error: null, ...extra });
 const message = (id: string, turnId: string, role: Message['role'], parts: MessagePart[], createdAt = 0): Message => ({ id, threadId: 't', turnId, role, state: 'complete', createdAt, parts });
@@ -256,9 +257,12 @@ test('what a search or a link looks for in a folded step, or in a quiet wake of 
   const turns = [turn('w'), routine('1'), routine('2')];
   const build = () => agentTimeline.build([work, ...wakes], turns, null);
   expect(revealPart(build(), work, 2)).toBe(false);
+  const refold = foldsAsNow();
   expect(revealPart(build(), work, 0)).toBe(true);
   expect(build().timeline.find(m => m.id === 'a')).toBe(work);
-  toggleTurn('w');
+  // The search given up, what it opened folds again.
+  refold();
+  expect(build().timeline[0]!.parts).toEqual([text('Fixed.')]);
   expect(revealPart(build(), wakes[1]!)).toBe(true);
   expect(build().timeline).toContain(wakes[1]);
   toggleTurn('2');
@@ -332,4 +336,28 @@ test('a folded series of quiet wakes carries their compactions on its line', () 
   const quiet = (id: string, at: number) => [message(`w${id}`, id, 'user', [text('Check.')], at), message(`a${id}`, id, 'assistant', [{ type: 'compaction', trigger: 'auto', preTokens: 9, postTokens: 3 }, text('[quiet] same')], at + 1)];
   const shaped = new AgentTimeline().build([...quiet('1', 10), ...quiet('2', 20)], [routine('1', { quiet: true }), routine('2', { quiet: true })], null);
   expect(shaped.compactions.get(`${SERIES_PREFIX}1`)).toHaveLength(2);
+});
+
+test('[quiet] is a mark in a mochi\'s own thread, and a word like any other elsewhere', () => {
+  const said = [message('m', 'mochi-turn', 'assistant', [text('Hi.')]), message('o', 'other-turn', 'assistant', [text('Hi.')])];
+  new TurnFolds().build([said[0]!], [turn('mochi-turn')], new Set(), true);
+  new TurnFolds().build([said[1]!], [turn('other-turn')], new Set(), false);
+  for (const [whole, marked] of [['[quiet] CI green', 'CI green'], ['The release is out.\n\n[quiet] CI green', 'The release is out.\n\nCI green'], ['`[quiet]` marks a wake with no news', 'marks a wake with no news']] as const) {
+    expect(visibleAnswer(whole, 'mochi-turn')).toBe(marked);
+    expect(visibleAnswer(whole, 'other-turn')).toBe(whole);
+  }
+});
+
+test('a drawn message knows that the agent went on to a call its fold leaves out', () => {
+  const work = message('a', 'w', 'assistant', [text('Looking.')]);
+  const folds = new TurnFolds();
+  const drawn = () => folds.build([work], [live('w')], new Set(), true)[0]!;
+  expect(endsWhole(drawn())).toBe(true);
+  work.parts.push(call('c0'));
+  expect(endsWhole(drawn())).toBe(false);
+  // The same message is drawn, though the agent went on to another call.
+  const before = drawn();
+  work.parts.push(call('c1'));
+  expect(drawn()).toBe(before);
+  expect(endsWhole(before)).toBe(false);
 });

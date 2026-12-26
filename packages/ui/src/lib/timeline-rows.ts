@@ -232,7 +232,7 @@ export function rowEstimate(row: TimelineRow, whole: number): number {
 /** The text an assistant or system message shows for a part: what `AssistantMessage` draws. */
 export function shownText(message: Message, part: Extract<MessagePart, { type: 'text' }>): string {
   if (message.role === 'system') return promptText(part);
-  const shown = visibleAnswer(part.text);
+  const shown = visibleAnswer(part.text, message.turnId);
   // A settled answer's choices are its note, under the whole message (`lib/unasked-choices.ts`);
   // the cut alone keeps their grammar out of the boot (`lib/decisions-fence.ts`).
   return settledText(message, part) ? partCut(part, shown).text : shown;

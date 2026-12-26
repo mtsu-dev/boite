@@ -433,14 +433,17 @@ lays something out, is a message it sent, and the turn shows
 (`isMessageOnTheWay`, `quiet::is_message`). `[spotted]`, an
 error, a card, a question, an artifact, background work lost or a message the
 user wrote during the turn keep it visible (`wakeAlert`, `quiet::alerts`). The
-core also compares the ids waiting for the user at the start and the end.
+core also compares the ids waiting for the user at the start and the end, and a
+turn told that the check of a routine failed is never quiet: the same failure
+wakes nobody a second time (`routines::is_blind`).
 
 `Turn.quiet` says what the core found. `true` leaves existing unread messages
 alone, sends no notification, skips the memory pass and sets the routine
-outcome to `quiet`. `false`: the mochi said so, but something new waits for the
-user, so the turn shows. Absent: it did not say so, or it ended before the core
-recorded this for its kind of turn; clients then read its words
-(`wakeAnswer`), so older history folds by the same rule. Quiet turns in a row
+outcome to `quiet`. `false`: its last words said so, but the turn is not quiet
+for one of the reasons above, so it shows, even in a client that holds only its
+end. Absent: they did not say so, or the turn ended before the core recorded
+this for its kind; clients then read its words (`wakeAnswer`), so older history
+folds by the same rule. Quiet turns in a row
 share one row, whatever woke each, with their count and the last reason.
 Expanding it restores the individual checks and their details.
 

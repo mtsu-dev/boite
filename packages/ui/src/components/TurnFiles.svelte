@@ -173,7 +173,7 @@
 
 {#snippet allChanges()}
   <!-- The working tree against its last commit, in the side panel, on this answer's first file. -->
-  <button type="button" class="ghost small" data-testid="turn-all-changes" title={strings.chat.allChanges}
+  <button type="button" class="ghost small whole" data-testid="turn-all-changes" title={strings.chat.allChanges}
     onclick={() => store.panel.openChanges(files.find(openable)?.relative ?? undefined)}>
     <PanelRightOpen size={14} /><span class="ui-label">{strings.chat.allChanges}</span>
   </button>
@@ -307,7 +307,9 @@
   .turn-files.inline header { font-weight: inherit; }
   .turn-files.inline .fold, .fold.inline { margin-left: 0; }
   /* Its own line on a phone, under the run's words rather than its glyph. */
-  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .turn-files.inline .fold, .fold.inline { margin-left: calc(var(--activity-glyph) + var(--activity-gap)); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .turn-files.inline .fold, .fold.inline { margin-left: calc(var(--activity-glyph) + var(--activity-gap)); }
+    /* Its words alone would take a second line there. */
+    .tools.inline .whole .ui-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
   .turn-files.inline .tree, .turn-files.inline .diffs { flex: 1 0 100%; min-width: 0; }
   .turn-files.inline .tree { padding: 0 0 6px; }
   .turn-files.inline .diffs { padding: 4px 0 8px; }

@@ -4,7 +4,7 @@ mod again;
 mod due;
 
 pub use again::{again, changed};
-pub use due::{due, ended, let_go, looked, missed, run, start};
+pub use due::{due, ended, is_blind, let_go, looked, missed, run, start};
 
 use super::{Mochi, apart, called, facts, schedule, settings, words::text};
 use crate::{

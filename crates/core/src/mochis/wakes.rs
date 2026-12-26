@@ -324,9 +324,11 @@ pub fn ended(tx: &mut Tx, mochi: &Mochi, turn: &Turn) -> Result<bool> {
     let waits_for_more = quiet::waits_for_more(tx, turn.thread_id, &mochi.brain)?;
     quiet::over(tx, turn.thread_id, &mochi.brain)?;
     // It was told what needed it, and answers that nothing needs its person: a thread that asks them does so by itself.
-    let says_so = done && said == Said::Quiet && quiet::is_its_own(turn);
-    let quiet = says_so && !waits_for_more;
-    if says_so {
+    // A check that failed is told once: kept quiet, nobody would ever hear that its routine looks at nothing.
+    let quiet =
+        done && said == Said::Quiet && quiet::is_its_own(turn) && !waits_for_more && !routines::is_blind(tx, turn.id)?;
+    // Clients that hold a part of the turn cannot tell why it is not quiet: the mark in it would have them fold it.
+    if quiet || quiet::says_so(tx, turn)? {
         tx.edit(turn.id, |turn: &mut Turn| turn.quiet = Some(quiet))?;
     }
     if !matches!(turn.execution.operation, Some(Operation::Routine | Operation::Event)) {

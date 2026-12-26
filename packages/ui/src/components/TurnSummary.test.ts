@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import type { BackgroundTask, Message, Turn } from '@boite/contracts';
+import type { BackgroundTask, Message, ThreadProgress, Turn } from '@boite/contracts';
 import TurnSummary from './TurnSummary.svelte';
 import MessageTurnSummary from './MessageTurnSummary.svelte';
 import type { Store } from '../lib/store.svelte';
@@ -115,6 +115,22 @@ test('while an approval or a question waits on the user, the turn says no "Worki
   // Answered, the turn works again and says so with its time.
   show('running');
   expect(text('turn-elapsed')).toMatch(/^Working for /);
+});
+
+test('the steps open while the turn waits on the user, compacts its context or runs on a machine out of reach', () => {
+  const live = turn({ status: 'running', finishedAt: null, usage: null });
+  const progress = { turnId: 'turn-1', phase: 'compacting', detail: null, at: STARTED, since: STARTED } as unknown as ThreadProgress;
+  for (const [open, name] of [[false, 'Show the steps'], [true, 'Hide the steps']] as const) for (const state of [{ waiting: true }, { progress }, { heard: STARTED }]) {
+    const toggle = vi.fn();
+    running = mount(TurnSummary, { target: document.body, props: { turn: live, ...state, steps: { words: '', open, toggle } } });
+    flushSync();
+    expect(text('turn-steps')).toBe(name);
+    expect(document.querySelector('[data-testid=turn-elapsed]')).toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-testid=turn-steps]')!.click();
+    expect(toggle).toHaveBeenCalledOnce();
+    unmount(running, { outro: false });
+    running = null;
+  }
 });
 
 test('a running turn on a machine out of reach says how old its last update is, with no spinner, no running clock and no Stop', () => {

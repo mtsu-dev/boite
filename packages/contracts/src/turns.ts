@@ -209,9 +209,9 @@ export interface Turn {
    * nothing for the user: its last words said so, `[quiet] <what it checked>`,
    * and nothing in it failed, asked or was found (`wakeAnswer`). It leaves the
    * thread read, sends no notification and starts no memory pass; clients fold
-   * it to one line. False: it said so, and something new waits for the user, so
-   * it shows. Absent: it did not say so, or it ended before this was recorded
-   * for its kind of turn, and clients read its words.
+   * it to one line. False: its last words said so, but the core found something
+   * in it for the user, so it shows. Absent: they did not say so, or it ended
+   * before this was recorded for its kind of turn, and clients read its words.
    */
   quiet?: boolean;
   /** The selection changed before this turn: the divider above it (`TurnSwitch`). */

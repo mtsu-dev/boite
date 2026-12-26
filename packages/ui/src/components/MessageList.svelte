@@ -19,7 +19,7 @@
   import DayDivider from './DayDivider.svelte';
   import { dayBreaks } from '../lib/day-breaks';
   import { chatPrefs } from '../lib/chat-prefs.svelte';
-  import { AgentTimeline, memoryPassOf, revealPart, summaryMarks } from '../lib/agent-turns';
+  import { AgentTimeline, foldsAsNow, memoryPassOf, revealPart, summaryMarks } from '../lib/agent-turns';
   import { wholePart } from '../lib/drawn-parts';
   import { groupTimeline } from '../lib/timeline-group';
   import { agentMailFor } from '../lib/agent-mail';
@@ -710,7 +710,7 @@
 <div class="timeline-wrap" data-region="conversation">
   {#if store.findOpen && FindBar}
     <FindBar {messages} {viewport} request={store.findRequest} jump={(id, part, offset) => jumpToMessage(id, part, offset)}
-      rowOf={(id, part, offset) => { const row = rows[rowIndexOf(rows, id, part, offset)]; return row?.failures ? { id: `failure:${id}`, from: 0 } : row ?? { id, from: 0, folded: true }; }} reading={readingPoint} onclose={() => (store.findOpen = false)} />
+      rowOf={(id, part, offset) => { const row = rows[rowIndexOf(rows, id, part, offset)]; return row?.failures ? { id: `failure:${id}` } : row ?? { id, folded: true }; }} reading={() => { const refold = foldsAsNow(), back = readingPoint(); return () => { refold(); back(); }; }} onclose={() => (store.findOpen = false)} />
   {/if}
   {#if !narrow.current}<MessageOutline {messages} active={activePrompt} jump={id => void jumpToMessage(id)}
     hasOlder={store.messagesBefore !== null} loading={store.loadingOlder} loadOlder={() => { if (viewport) { releaseNavigation(); viewport.scrollTop = rows[0]?.gap ? Math.max(0, (totals(rows)[1] ?? 0) - viewport.clientHeight) : 0; pinned = false; loadAbove(viewport); } }} />{/if}
@@ -777,7 +777,7 @@
             {#snippet onLine(between?: Snippet, after?: Snippet)}{@render changes(true, between, after)}{/snippet}
             {#if !host && !merged}{@render changes(false)}{/if}
             {@const carded = failureCarded(turn, messages)}<!-- A failure's card holds its cause and its one Retry: the line keeps copy, fork and the background stop; a question at the composer's top is a running turn's status. -->
-            {#if !(asking && turn.status === 'running')}
+            {#if !(asking && turn.status === 'running' && !marks.steps)}
             <MessageTurnSummary {store} {threadId} {turn} {carded} turns={shownTurns} message={source ?? message} messages={timeline} pointed={pointed === turn.id || focused === turn.id} tucked={!(reveal.showsTurn(turn.id) || reveal.shows(message) || (store.openThread?.turns.at(-1)?.id === turn.id && (turn.status === 'stopped' || (turn.status === 'error' && !carded))))} resting={restingShown === turn.id}
               {...marks} changes={merged ? onLine : undefined}>
               {#snippet actions()}
@@ -808,9 +808,10 @@
   /* Chrome on demand: under a pointer, the fold chevrons of the tool rows and
      the transcript blocks and the turn's "i" show on the row's hover or
      keyboard focus; the rows stay buttons and the "i" stays in the tab
-     order, so nothing is out of reach. A finger always sees them. */
+     order, so nothing is out of reach. A finger always sees them. The chevron
+     of a turn's steps stays: it alone says that they are there. */
   @media (hover: hover) {
-    .timeline :global(:is(.fold-caret, .summary .info-tip:not(.worded))) { opacity: 0; transition: opacity var(--dur-2) var(--ease-out-quint); }
+    .timeline :global(:is(.fold-caret:not(.steps > *), .summary .info-tip:not(.worded))) { opacity: 0; transition: opacity var(--dur-2) var(--ease-out-quint); }
     .timeline :global(:is(button, summary):is(:hover, :focus-visible) .fold-caret),
     .timeline :global(.summary:is(:hover, :has(:focus-visible)) .info-tip),
     .timeline :global(.info-tip[aria-expanded='true']) { opacity: 1; }

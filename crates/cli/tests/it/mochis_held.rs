@@ -292,13 +292,12 @@ async fn its_last_words_say_whether_a_turn_of_its_own_is_quiet() {
     };
     for (prompt, quiet) in [
         ("/tool look\n/say [quiet] The tray.", Some(true)),
-        ("I look at the tray.\n/tool look\n[quiet] The tray.", Some(true)),
+        ("/shell echo I look at the tray.\n/tool look\n/say [quiet] The tray.", Some(true)),
         ("/say [quiet]", Some(true)),
-        ("/tool look\nThe tray is empty.\n[quiet] The tray.", None),
-        ("- The blue tray is empty.\n/tool look\n[quiet] The tray.", None),
-        ("[quiet] The tray.\n/tool look\nThe tray is full.", None),
+        ("/shell echo - The blue tray is empty.\n/tool look\n/say [quiet] The tray.", Some(false)),
+        ("/shell echo [quiet] The tray.\n/tool look\n/say The tray is full.", None),
         ("/say [quiet] [spotted] An empty tray.", None),
-        ("/ask Which tray?\n/say [quiet] The tray.", None),
+        ("/ask Which tray?\n/say [quiet] The tray.", Some(false)),
     ] {
         let due = routine(&core, id, hourly.clone(), prompt).await;
         let turn = core.runs(&due).await;
@@ -324,7 +323,7 @@ async fn its_last_words_say_whether_a_turn_of_its_own_is_quiet() {
     let turn = core.runs(&due).await;
     let asked = json!({ "threadId": own, "turnId": turn, "prompt": "And the toner?", "clientRequestId": "toner" });
     assert!(core.ask::<api::turns::Steer>(asked).await.accepted);
-    assert_eq!(core.hear::<Finished>(|ended| ended.0.id == turn).await.0.quiet, None);
+    assert_eq!(core.hear::<Finished>(|ended| ended.0.id == turn).await.0.quiet, Some(false));
 
     // What it found is told once a day, until its person says something.
     let find = routine(&core, id, hourly.clone(), "/say [spotted] An empty tray.").await;

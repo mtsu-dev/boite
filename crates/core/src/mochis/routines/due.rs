@@ -231,6 +231,12 @@ pub fn looked(tx: &mut Tx, id: RoutineId, found: Option<&checks::Found>) -> Resu
     wake(tx, &routine, text, found.failed)
 }
 
+/// Whether a turn was told that the check of a routine, run apart or not, failed.
+pub fn is_blind(db: &Db, turn: TurnId) -> Result<bool> {
+    let told = "turn = ?1 AND needs AND (key LIKE 'routine:%' OR key LIKE 'apart-check:%')";
+    Ok(!facts::of(db, told, turn)?.is_empty())
+}
+
 pub fn ended(tx: &mut Tx, mochi: MochiId, turn: TurnId, outcome: Outcome) -> Result<()> {
     let Some(routine) = of(tx, mochi)?.into_iter().find(|routine| routine.last_turn_id == Some(turn)) else {
         return Ok(());

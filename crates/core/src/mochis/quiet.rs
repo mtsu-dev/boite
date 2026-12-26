@@ -14,7 +14,7 @@ use crate::{
 use api::{
     ThreadId, Time, TurnId,
     messages::{MessageState, Part, Role, Text},
-    turns::{Operation, Turn},
+    turns::{Operation, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -86,6 +86,12 @@ pub fn of(db: &Db, turn: TurnId) -> Result<Said> {
         Some(last) if is_marked(&last) && !said.iter().any(|said| is_message(said)) => Said::Quiet,
         Some(_) => Said::News,
     })
+}
+
+/// Whether the last words of a turn of its own are the [line](is_marked), whatever else is in it.
+pub fn says_so(db: &Db, turn: &Turn) -> Result<bool> {
+    let is_over = turn.status == TurnStatus::Done && is_its_own(turn);
+    Ok(is_over && messages::texts(db, turn.id)?.last().is_some_and(|last| is_marked(last)))
 }
 
 /// Whether a turn failed, or anything in it asked, was found or was said by a person, whatever its answer says.

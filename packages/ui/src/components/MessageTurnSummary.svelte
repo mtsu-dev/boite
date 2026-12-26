@@ -3,6 +3,7 @@
   import type { Snippet } from 'svelte';
   import type { Store } from '../lib/store.svelte';
   import TurnSummary, { type SummaryMemory, type SummarySteps } from './TurnSummary.svelte';
+  import { endsWhole } from '../lib/drawn-parts';
   import { lastHeard, machineAway } from '../lib/machine-away';
   import type { CompactionPart } from '../lib/tool-groups';
 
@@ -39,7 +40,7 @@
   // Only the last assistant message can be writing visible answer text.
   const activeContent = $derived(active.some(current => {
     const tail = current.parts.at(-1);
-    return current.state === 'streaming' && (tail?.type === 'thinking' && tail.finishedAt == null ||
+    return current.state === 'streaming' && endsWhole(current) && (tail?.type === 'thinking' && tail.finishedAt == null ||
       current.id === message.id && tail?.type === 'text' && tail.complete !== true && tail.text.trim().length > 0);
   }));
   const workedBefore = $derived(requestWork(turns).get(turn.id) ?? 0);
