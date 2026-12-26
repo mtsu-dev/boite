@@ -95,6 +95,9 @@ pub struct Run {
     /// The effort and the speed of the conversation when it last looked, in this turn.
     #[serde(default)]
     pub tuned: Option<(Option<String>, Option<String>)>,
+    /// It gave back something that was added to this turn, which waits for the next one with all that comes after it.
+    #[serde(default)]
+    pub is_deaf: bool,
     /// What it left running, which keeps it open.
     #[serde(default)]
     pub background: Vec<BackgroundRecord>,
@@ -198,6 +201,7 @@ impl Run {
             starts_over: false,
             swaps: false,
             tuned: None,
+            is_deaf: false,
             background: vec![],
             jobs: vec![],
             unwanted: false,
@@ -383,11 +387,16 @@ impl Run {
         self.account.map_or(Ok(None), |account| tx.find(account))
     }
 
-    fn untold(&self, tx: &mut Tx, message: i64) -> Result<()> {
+    fn untold(&mut self, tx: &mut Tx, message: i64) -> Result<()> {
         let thread = tx.get::<Thread>(self.thread)?;
         // Nobody is left to say it to, or another agent was told already.
         let is_over = thread.archived || thread.session_generation != self.generation;
-        if is_over { Ok(()) } else { give_back(tx, self.thread, message) }
+        if is_over {
+            return Ok(());
+        }
+        // Told again at once, it would give it back again and again, and nothing else would have its turn in the core.
+        self.is_deaf = self.turn.is_some();
+        give_back(tx, self.thread, message)
     }
 
     /// It wants to change a file, which it may where the conversation is.

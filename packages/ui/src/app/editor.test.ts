@@ -171,6 +171,23 @@ test('a file that is not UTF-8 only reads, says why, and downloads its own bytes
   }
 });
 
+test('a text cut by a core that names no address for it is not offered as the whole file', async () => {
+  await openWorkbench();
+  const client = store.client!;
+  const call = client.call.bind(client) as (method: string, params: unknown) => Promise<object>;
+  const cut = vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    const answer = await call(method, params);
+    return method === 'files.read' ? { ...answer, truncated: true, url: undefined } : answer;
+  }) as typeof client.call);
+  try {
+    store.panel.openFile('src/lib/strings.ts');
+    await waitFor(() => document.querySelector('[data-testid=file-truncated]') !== null);
+    expect(document.querySelector('[data-testid=file-download-text]')).toBeNull();
+  } finally {
+    cut.mockRestore();
+  }
+});
+
 test('an unsaved edit survives a tab switch, and closing its tab asks before it is lost', async () => {
   await openWorkbench();
   const file = store.panel.openFile('README.md');

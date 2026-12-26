@@ -237,7 +237,8 @@ impl Core {
     }
 
     async fn send<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
-        let answer = self.client.call::<M>(params).await?;
+        let answer = timeout(PATIENCE, self.client.call::<M>(params)).await;
+        let answer = answer.unwrap_or_else(|_| panic!("{} has no answer", M::NAME))?;
         self.record("result", M::NAME, &serde_json::to_string(&answer).unwrap());
         Ok(answer)
     }

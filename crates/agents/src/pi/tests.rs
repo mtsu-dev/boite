@@ -206,7 +206,7 @@ fn a_stop_waits_until_pi_has_left_the_run() {
     talk.does("steer", json!({}));
     assert_eq!(talk.tell(Command::Interrupt).1, ["clear_queue"]);
     assert_eq!(talk.does("clear_queue", json!({})).1, ["abort"]);
-    assert_eq!(talk.tell(more).1, [""; 0], "nothing is added to a run that ends");
+    assert_eq!((talk.pi.steers(), talk.tell(more).1), (false, vec![]), "nothing is added to a run that ends");
     assert_eq!(talk.hear(settled()).0.last(), Some(&Event::Done(Outcome::Stopped)));
 
     // Nothing was said to pi yet.

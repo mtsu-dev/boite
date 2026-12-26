@@ -221,7 +221,9 @@ fn what_is_added_is_answered_before_the_turn_ends() {
     assert_eq!(talk.tell(added(1)).1, ["boite/steer"]);
     talk.does("boite/steer", json!({ "accepted": true }));
     talk.tell(added(2));
+    assert!(talk.dsh.steers());
     talk.completes(&id);
+    assert!(!talk.dsh.steers(), "the turn is over");
     // It is over for dsh, which still has to say so of what came last.
     assert_eq!(talk.does("session/wait", json!({ "entry": "3" })).0, []);
     let (events, _) = talk.does("boite/steer", json!({ "accepted": false }));
@@ -231,7 +233,7 @@ fn what_is_added_is_answered_before_the_turn_ends() {
 #[test]
 fn a_turn_stops_or_says_why_it_fails() {
     let (mut talk, id) = Talk::running(&session());
-    assert_eq!(talk.tell(Command::Interrupt).1, ["boite/stop"]);
+    assert_eq!((talk.tell(Command::Interrupt).1, talk.dsh.steers()), (vec!["boite/stop".into()], false));
     talk.event(&id, "turn/end", json!({ "reason": { "kind": "cancelled" } }));
     assert_eq!(talk.does("session/wait", json!({})).0, [Event::Done(Outcome::Stopped)]);
     assert!(!talk.dsh.is_spent());

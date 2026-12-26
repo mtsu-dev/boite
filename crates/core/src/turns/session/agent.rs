@@ -285,6 +285,7 @@ impl Agent {
                     }
                     // It stays, for the turn or for the next, or for the copy where the turn goes on.
                     Command::Steer(_) if run.turn.is_none() || run.swaps || !codec.steers() => continue,
+                    Command::Steer(prompt) if run.is_deaf && prompt.added.is_some() => continue,
                     Command::Steer(_) | Command::Answer { .. } => {}
                 }
                 if let Command::Prompt(prompt) | Command::Steer(prompt) = &mut command {

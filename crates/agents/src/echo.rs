@@ -240,11 +240,7 @@ impl Codec for Echo {
 
     fn command(&mut self, command: Command, out: &mut Out) {
         let input = match command {
-            Command::Steer(prompt) if self.deaf => {
-                // The core would give it again and again.
-                self.hears = false;
-                return out.untold(&prompt);
-            }
+            Command::Steer(prompt) if self.deaf => return out.untold(&prompt),
             Command::Steer(prompt) => {
                 let seen: String = prompt.attachments.iter().filter_map(|file| seen(file, false)).collect();
                 Input::Add { message: prompt.added, text: seen + &prompt.split().0 }

@@ -511,8 +511,8 @@
       </button>
     {/if}
 
-    <!-- A core that names no address for a file that is not UTF-8 leaves nothing true to download, but an edit over it. -->
-    {#if content?.kind === 'text' && (content.url || !content.lossy || dirty)}
+    <!-- A core that names no address for a text that is cut or not UTF-8 leaves nothing true to download, but an edit over it. -->
+    {#if content?.kind === 'text' && (content.url || !(content.lossy || content.truncated) || dirty)}
       <button
         type="button"
         class="ghost small icon"
