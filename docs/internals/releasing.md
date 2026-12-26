@@ -532,7 +532,10 @@ Core lookup order:
 ## Installed-shell diagnostics
 
 Close exits the shell by default; General settings can keep it in the tray.
-`<dataDir>/shell-settings.json` stores that choice. On Linux the tray icon
+`<dataDir>/shell-settings.json` stores that choice. `<dataDir>/app-choices.json`
+is a copy of what the person chose in the interface and of the texts not sent
+yet, for a window that cannot read the web view's storage
+(`packages/ui/src/lib/choices-file.ts` lists the keys). On Linux the tray icon
 counts only when something draws it: a StatusNotifier host registered with the
 session bus's watcher, or an XEmbed system tray (`src/platform/tray_host.rs`).
 With neither, Close quits and a login start shows the window. Tray Quit always exits; Show

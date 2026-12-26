@@ -2,9 +2,12 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { ThreadSummary } from '@boite/contracts';
 import { Store } from './store.svelte';
 import { confirm } from './confirm.svelte';
-import { closingStores, confirmedQuitHold, QUIT_CHECK_TIMEOUT_MS, QUIT_RECOUNT_MS, shellQuit } from './shell-quit';
+import { closingStores, confirmedQuitHold, desktopQuit, QUIT_CHECK_TIMEOUT_MS, QUIT_RECOUNT_MS, shellQuit } from './shell-quit';
 import type { Machine } from './workspace.svelte';
 import { strings } from './strings';
+
+const invoke = vi.hoisted(() => vi.fn(async (_command: string) => {}));
+vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 afterEach(() => { confirm.answer(false); vi.restoreAllMocks(); vi.useRealTimers(); });
 
@@ -174,4 +177,13 @@ test('the close question stops saying an agent works once its turn ends while it
   confirm.answer(true);
   await request;
   expect(quit).toHaveBeenCalledTimes(1);
+});
+
+test('the copy of the choices is written before the app closes', async () => {
+  window.localStorage.setItem('boite.zoom', '1.1');
+  const closed = vi.fn();
+  await desktopQuit(() => [], closed)();
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['remember_choices', 'quit_shell']);
+  expect(closed).toHaveBeenCalledTimes(1);
+  window.localStorage.removeItem('boite.zoom');
 });

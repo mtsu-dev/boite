@@ -1,3 +1,4 @@
+import { writeChoicesBeforeEnd } from './choices-file';
 import { threadActive } from '@boite/contracts';
 import { confirm } from './confirm.svelte';
 import type { Store } from './store.svelte';
@@ -52,6 +53,7 @@ export function closingStores(machines: Machine[], opening: Store): Store[] | nu
 
 export function desktopQuit(stores: () => Store[] | null, closed: () => void): (options?: { reveal?: boolean }) => Promise<void> {
   return shellQuit(stores, async () => {
+    await writeChoicesBeforeEnd();
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('quit_shell');
     closed();
