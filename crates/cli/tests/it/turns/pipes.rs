@@ -1,5 +1,5 @@
-//! An agent that closes one of its pipes and stays, or writes a line that nothing can hold. It speaks each of the three
-//! ways that agents have.
+//! An agent that closes one of its pipes and stays, writes a line that nothing can hold, or dies of a stop. It speaks
+//! each of the three ways that agents have.
 
 use crate::{
     core::{Core, Folder, script, soon},
@@ -24,6 +24,7 @@ while read -r line; do
         case "$line" in
             *'closes its output'*) exec >&-; continue ;;
             *'closes its errors'*) exec 2>&- ;;
+            *'says nothing'*) continue ;;
             *'a long line'*) letters 40000000; echo ;;
             *'half a line'*)
                 letters 20000000
@@ -32,6 +33,7 @@ while read -r line; do
         esac ;;
     esac
     case "$line" in
+        *'"session/cancel"'*) exit 1 ;;
         *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{}}' ;;
         *'"session/new"'*) answer '{"sessionId":"s"}' ;;
         *'"session/prompt"'*)
