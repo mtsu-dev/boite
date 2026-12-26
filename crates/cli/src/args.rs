@@ -3,6 +3,7 @@
 
 use crate::{browser, commands::is_plugins, desktop, only};
 use anyhow::Result;
+use api::ThreadId;
 use std::{fmt, str::FromStr};
 
 /// A command that was typed wrong: it ends with 2, and its message is followed by how the command is written.
@@ -161,6 +162,7 @@ impl Args {
                 read = args.take(word, &mut typed);
             }
         }
+        args.end_a_text();
         args.words = canonical(args.words);
         (args, read)
     }
@@ -173,6 +175,17 @@ impl Args {
             // It is gone: whatever is asked of it, the answer is what took its place.
             "delegate" => self.words.get(1).is_some_and(|action| action == "debate"),
             family => is_plugins(family),
+        }
+    }
+
+    /// `browser fill @e1 hello --thread thr_x`: whoever adds the conversation last does not mean to type it. After `--`,
+    /// it is text all the same.
+    fn end_a_text(&mut self) {
+        let [family, text @ .., option, id] = &self.words[..] else { return };
+        let is_last = self.before_text.is_none() && text.iter().all(|word| word != "--");
+        if family == "browser" && option == "--thread" && is_last && id.parse::<ThreadId>().is_ok() {
+            self.options.push((option.clone(), id.clone()));
+            self.words.truncate(self.words.len() - 2);
         }
     }
 
@@ -415,6 +428,21 @@ mod tests {
         ] {
             let args = read(typed);
             assert_eq!((args.words.len(), args.has("--json"), args.asks_help), (words, false, false), "{typed}");
+        }
+    }
+
+    #[test]
+    fn the_conversation_may_be_named_after_a_text() {
+        let id = api::ThreadId::new();
+        for (typed, words, is_named) in [
+            (format!("browser fill @e1 two words --thread {id}"), 5, true),
+            (format!("browser run - --thread {id}"), 3, true),
+            (format!("browser fill @e1 -- --thread {id}"), 6, false),
+            ("browser fill @e1 the option --thread".into(), 6, false),
+            ("browser fill @e1 say --thread twice".into(), 6, false),
+        ] {
+            let args = read(&typed);
+            assert_eq!((args.words.len(), args.text("--thread").is_some()), (words, is_named), "{typed}");
         }
     }
 

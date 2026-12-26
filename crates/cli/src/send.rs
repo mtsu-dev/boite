@@ -6,13 +6,13 @@
 //! - any other: an ordinary letter.
 
 use crate::{
-    boite::{Boite, Said},
+    boite::{Boite, Said, refused},
     delegate::told::receipt,
     talk::{self, goes_by},
     thread::{self, Target},
     usage,
 };
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use api::{
     Problem, ThreadId, code,
     letters::{Letter, NEVER},
@@ -55,7 +55,7 @@ pub async fn send(boite: Boite) -> Result<Said> {
         match boite.ask::<Send>(&params).await {
             Err(problem) if is_no_relative(&problem, target) => {}
             sent => {
-                let letter = sent.map_err(|problem| anyhow!(problem.message))?;
+                let letter = sent.map_err(refused)?;
                 return Said::new(receipt(&letter), &letter);
             }
         }

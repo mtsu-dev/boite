@@ -7,6 +7,7 @@ import { fill, strings } from '../lib/strings';
 import { closedFailure } from '../lib/rpc-error';
 import { confirm } from '../lib/confirm.svelte';
 import { setDropped } from '../lib/endpoint';
+import { lose } from '../test/lost';
 import MachinesPage from './MachinesPage.svelte';
 import { RpcErrorCode } from '@boite/contracts';
 
@@ -276,7 +277,7 @@ test('a machine that does not answer is grey and offers only its name, its icon 
   expect([has('machine-group-threads-switch'), has('machine-group-bots-switch')]).toEqual([true, true]);
   // The screenshot's case: the first attempt timed out and the client keeps retrying behind the card.
   target.store.threads = target.store.threads.map(thread => ({ ...thread, status: 'idle' }));
-  target.store.connection = 'connecting';
+  lose(target.store);
   target.store.booted = true;
   target.store.error = 'connection did not answer within 10 seconds';
   flushSync();
@@ -313,7 +314,7 @@ test('Reconnect on a machine joined to the group at an address its roster does n
   // Saved at its bare name, the roster giving https://target.test: the migration's key is for an address nobody gives.
   const { target } = await setup();
   expect(workspace.machines.find((machine) => machine.id === 'target')).toMatchObject({ coreId: 'target' });
-  target.store.connection = 'connecting';
+  lose(target.store);
   target.store.booted = true;
   flushSync();
   const connect = vi.spyOn(target.store, 'connect').mockResolvedValue(), retry = vi.spyOn(workspace.groups, 'retry');
@@ -327,7 +328,7 @@ test.each([false, true])('Reconnect on a key the group brought, with no witness 
   const entry = workspace.machines.find((machine) => machine.id === target.id)!;
   Object.assign(entry, { coreId: 'far-member', groupId: 'far', epoch: 1 });
   if (marked) setDropped(target.id, 1);
-  target.store.connection = 'connecting';
+  lose(target.store);
   target.store.booted = true;
   flushSync();
   const connect = vi.spyOn(target.store, 'connect').mockResolvedValue(), retry = vi.spyOn(workspace.groups, 'retry');

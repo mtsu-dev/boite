@@ -81,10 +81,11 @@ pub async fn begin(ctx: Ctx, asked: BeginParams) -> Result<Sent> {
     // Those on their way have yet to take the room they need.
     let coming = incoming.values().map(|other| other.bytes - other.received).sum::<u64>();
     if room.is_some_and(|room| room.saturating_sub(coming) < bytes) {
-        refuse!("{}: not enough free space on this machine", limits::label(&file, 0));
+        let name = limits::label(&file, 0);
+        refuse!({ "says": "file-room", "name": name }, "{name}: not enough free space on this machine");
     }
     if incoming.values().filter(|other| other.client == ctx.client && other.is_due()).count() >= MOST {
-        refuse!("Cannot start another upload now.");
+        refuse!({ "says": "uploads-full" }, "Cannot start another upload now.");
     }
     File::create_new(&draft)?;
     let item = Incoming { client: ctx.client, file, bytes, received: 0, is_written: false, draft };
@@ -157,7 +158,8 @@ fn write(
     };
     match File::options().append(true).open(draft).and_then(|mut draft| draft.write_all(&piece)) {
         Err(error) if error.kind() == io::ErrorKind::StorageFull => {
-            refuse!("{}: not enough free space on this machine", limits::label(file, 0))
+            let name = limits::label(file, 0);
+            refuse!({ "says": "file-room", "name": name }, "{name}: not enough free space on this machine")
         }
         written => written?,
     }

@@ -2,6 +2,7 @@
 
 use super::wide;
 use crate::machine::{Card, Gpus};
+use crate::task::spawn_blocking;
 use anyhow::{Result, ensure};
 use libloading::os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library};
 use std::{
@@ -12,7 +13,6 @@ use std::{
     thread::sleep,
     time::Duration,
 };
-use tokio::task::spawn_blocking;
 use windows::Win32::Graphics::Dxgi::{DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
 use windows_core::{GUID, HRESULT, Interface, PCWSTR};
 use windows_sys::Win32::System::Performance::{

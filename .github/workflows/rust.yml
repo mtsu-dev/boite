@@ -54,7 +54,7 @@ jobs:
           components: clippy, rustfmt
           targets: aarch64-linux-android
       - name: Install what the window links
-        run: bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libfontconfig1-dev libwayland-dev
+        run: bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libasound2-dev libfontconfig1-dev libwayland-dev
       - name: Format
         run: cargo fmt --all --check
       # Each check says its own even when the one before failed.

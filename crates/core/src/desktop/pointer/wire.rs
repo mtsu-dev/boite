@@ -3,8 +3,10 @@
 //! Derived from Dexter by Steelman Labs (<https://github.com/Steelman-Labs/dexter>, commit 959f53a5), licensed under
 //! the Apache License, Version 2.0; see THIRD_PARTY_NOTICES.md. Modified for Boite.
 
+use crate::reading::{self, Misread};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize, Serializer, de::DeserializeOwned};
+use serde_json::Value;
 use std::num::NonZeroU32;
 
 const VERSION: i64 = 106;
@@ -208,10 +210,10 @@ pub fn read(message: &[u8], session: &str) -> Result<Option<Heard>> {
     struct NoView {
         reason: String,
     }
-    fn whole<T: DeserializeOwned>(message: &[u8]) -> Result<T> {
-        serde_path_to_error::deserialize(&mut rmp_serde::Deserializer::new(message))
-            .map_err(|error| anyhow::anyhow!("{}: {}", error.path(), error.inner()))
+    fn whole<T: DeserializeOwned>(message: &str) -> Result<T> {
+        reading::read(message).map_err(|Misread { path, reason }| anyhow::anyhow!("{path}: {reason}"))
     }
+    let message = &*rmp_serde::from_slice::<Value>(message)?.to_string();
     let kind = whole::<Kind>(message)?.r#type;
     let heard = || {
         Ok(Some(match kind.as_str() {
@@ -247,7 +249,7 @@ pub fn read(message: &[u8], session: &str) -> Result<Option<Heard>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn heard(message: &Value) -> Result<Option<Heard>, String> {
         read(&rmp_serde::to_vec_named(message).unwrap(), "here").map_err(|error| format!("{error:#}"))

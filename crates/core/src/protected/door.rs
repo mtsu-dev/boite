@@ -60,8 +60,7 @@ fn refuse_all(why: &str) -> Result<(String, bool)> {
 /// Runs a command in the room, and brings what it made into the project. Says how it ended, and whether that is an
 /// error.
 async fn run(app: &'static App, thread: ThreadId, given: Value) -> Result<(String, bool)> {
-    let Some(asked) = serde_json::from_value::<Asked>(given.clone()).ok().filter(|asked| !asked.command.is_empty())
-    else {
+    let Some(asked) = api::from_value::<Asked>(&given).ok().filter(|asked| !asked.command.is_empty()) else {
         refuse!(
             "execution.tool: expected command, string args and optional checkout cwd; no environment, elevation or \
              descriptors"
@@ -85,7 +84,7 @@ async fn run(app: &'static App, thread: ThreadId, given: Value) -> Result<(Strin
     };
     still(app, thread, &at)?;
     // Whoever hangs up now does not leave half of it in the project.
-    tokio::task::spawn_blocking(move || {
+    host::task::spawn_blocking(move || {
         let Some(room) = room.as_mut() else { return Ok(()) };
         let brought = room.copy.publish().inspect_err(|_| {
             if let Some((kind, by_name)) = room.copy.caught.take()
@@ -103,7 +102,7 @@ async fn run(app: &'static App, thread: ThreadId, given: Value) -> Result<(Strin
 async fn keep(app: &'static App, thread: ThreadId, given: Value) -> Result<String> {
     let at = app.read(|view| at_work(view, thread))?;
     let Some(branch) = &at.0.branch else { refuse!("execution.commit: requires a captured shared job branch") };
-    let message = serde_json::from_value::<Message>(given.clone()).map(|given| given.message).unwrap_or_default();
+    let message = api::from_value::<Message>(&given).map(|given| given.message).unwrap_or_default();
     if message.trim().is_empty() || message.encode_utf16().count() > 500 {
         refuse!("execution.commit.message: expected a nonempty commit message up to 500 characters");
     }

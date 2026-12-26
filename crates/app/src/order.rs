@@ -23,6 +23,8 @@ pub struct Display {
     pub done: bool,
     /// The projects stand as the person ordered them, not by what goes on in them.
     pub own_order: bool,
+    /// The one project whose conversations are shown when they are listed without their projects.
+    pub only: Option<ProjectId>,
     /// They stand in the categories the person put them in. The list says so: this is not what a person chose.
     #[serde(skip)]
     pub categories: bool,
@@ -61,6 +63,8 @@ pub enum Awaited {
 pub struct Row {
     pub thread: ThreadId,
     pub state: State,
+    /// Something came since the person last looked.
+    pub unread: bool,
     /// Since when, for what counts its time.
     pub since: Option<Time>,
     /// How many of its subagents are at work, and how many of them wait for the person.
@@ -68,10 +72,29 @@ pub struct Row {
     pub asking: usize,
 }
 
+/// A part of the list that one line folds, at its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    /// The conversations at work, when they are listed without their projects.
+    Working,
+    /// Those that were put off.
+    Asleep,
+    /// Those that were archived, when they are listed without their projects.
+    Archived,
+    /// The projects where nothing goes on.
+    Idle,
+    /// The projects that were archived.
+    Shelf,
+}
+
 /// A project and its conversations, or what comes from all of them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Card {
     pub project: Option<ProjectId>,
+    /// The part of the list that it is, when it is no project.
+    pub part: Option<Part>,
+    /// Where another day begins among the rows, with a time of it, when they are listed by day.
+    pub days: Vec<(usize, Time)>,
     /// The category it is in, among those there are.
     pub category: Option<String>,
     pub rows: Vec<Row>,
@@ -85,6 +108,9 @@ pub struct Listing {
     pub cards: Vec<Card>,
     /// Those where nothing goes on, when they are one line.
     pub idle: Vec<Card>,
+    /// The parts that are conversations of any project.
+    pub parts: Vec<Card>,
+    pub shelf: Vec<ProjectId>,
     /// The subagents of each conversation, those at work first.
     pub crews: HashMap<ThreadId, Vec<Row>>,
 }
@@ -107,6 +133,22 @@ pub fn state(thread: &Thread) -> (State, Option<Time>) {
         ThreadStatus::Error => (State::Failed, None),
         ThreadStatus::Idle => idle(thread),
     }
+}
+
+/// The one rule of what waits for the person, for every count of the window: what asks them something, and a failure
+/// until they read it.
+fn waits(state: State, unread: bool) -> bool {
+    state == State::Waits || (state == State::Failed && unread)
+}
+
+/// The same for a conversation by itself.
+pub fn needs(thread: &Thread) -> bool {
+    waits(state(thread).0, thread.unread)
+}
+
+/// Whether the title of the window counts it: it waits for the person, or ended and nobody looked.
+pub fn calls(thread: &Thread) -> bool {
+    !thread.archived && (thread.unread || needs(thread))
 }
 
 fn idle(thread: &Thread) -> (State, Option<Time>) {
@@ -149,13 +191,23 @@ impl Row {
             }
             own => own,
         };
-        Self { thread: thread.id, state, since, crew: at_work.len(), asking }
+        Self { thread: thread.id, state, unread: thread.unread, since, crew: at_work.len(), asking }
     }
 
     /// The same for a conversation alone, outside of the list.
     pub fn one(store: &Store, thread: &Thread) -> Self {
         let own = store.threads.iter().filter(|other| other.parent_thread_id == Some(thread.id) && !other.archived);
         Self::of(thread, &own.map(|other| Self::of(other, &[])).collect::<Vec<_>>())
+    }
+
+    /// Whether it waits for the person.
+    pub fn needs(&self) -> bool {
+        waits(self.state, self.unread)
+    }
+
+    /// Whether it is news of what ended, which goes once it is read.
+    pub fn is_news(&self) -> bool {
+        self.unread && matches!(self.state, State::Failed | State::Stopped | State::New)
     }
 
     /// Whether it says more than its name and how it stands, on a second line.
@@ -179,8 +231,8 @@ impl State {
         self.rank() == 2
     }
 
-    /// Whether the person is to look at it before anything else goes on.
-    pub fn needs(self) -> bool {
+    /// Whether it stands out from the rest, read or not.
+    pub fn stands_out(self) -> bool {
         matches!(self, Self::Waits | Self::Failed)
     }
 }
@@ -193,7 +245,9 @@ impl Listing {
         let mut threads: Vec<_> = store
             .threads
             .iter()
-            .filter(|thread| thread.parent_thread_id.is_none() && !thread.incognito && !is_asleep(thread, now))
+            .filter(|thread| {
+                thread.parent_thread_id.is_none() && !thread.incognito && asleep_until(thread, now).is_none()
+            })
             .map(|thread| (thread, row(thread)))
             .collect();
         threads.sort_by_cached_key(|(thread, row)| {
@@ -207,10 +261,20 @@ impl Listing {
             rows.extend(away.into_iter().filter(|(thread, _)| display.done && thread.done_at.is_some()));
             rows.into_iter().map(|(_, row)| *row).collect()
         };
+        let asleep = Card { part: Some(Part::Asleep), rows: asleep(store, display, now), ..Card::default() };
+        let shelf = shelf(store);
         if display.recent {
-            let known = |thread: &Thread| thread.project_id.is_some_and(|id| store.project(id).is_some());
-            let cards = vec![Card { rows: listed(&known), ..Card::default() }];
-            return Self { cards, idle: Vec::new(), crews };
+            let known = |thread: &Thread| is_known(store, display, thread);
+            let mut card = Card { rows: listed(&known), ..Card::default() };
+            let works = |row: &mut Row| display.group_working && row.state.is_busy();
+            let working = card.rows.extract_if(.., works).collect();
+            let away = |(thread, _): &&(&Thread, Row)| thread.archived && thread.done_at.is_none() && known(thread);
+            let mut away: Vec<_> = threads.iter().filter(away).collect();
+            away.sort_by_key(|(thread, _)| Reverse(thread.archived_at));
+            let part = |part, rows| Card { part: Some(part), rows, ..Card::default() };
+            let away = away.into_iter().map(|(_, row)| *row).collect();
+            let parts = vec![part(Part::Working, working), asleep, part(Part::Archived, away)];
+            return Self { cards: vec![card], idle: Vec::new(), parts, shelf, crews };
         }
         let mut projects: Vec<_> = store.projects.iter().filter(|project| project.archived != Some(true)).collect();
         projects.sort_by_cached_key(|project| Reverse(lively(project, &threads)));
@@ -222,11 +286,12 @@ impl Listing {
             let rows = |list: Vec<&(&Thread, Row)>| list.into_iter().map(|(_, row)| *row).collect();
             let known = |id: &String| store.categories.iter().any(|category| category.id == *id);
             let category = project.category.clone().filter(|id| display.categories && known(id));
-            Card { project: Some(project.id), category, rows: listed(&own), done: rows(done), archived: rows(archived) }
+            let (done, archived) = (rows(done), rows(archived));
+            Card { project: Some(project.id), category, rows: listed(&own), done, archived, ..Card::default() }
         });
         let is_idle = |card: &Card| card.rows.iter().all(|row| matches!(row.state, State::Rests));
         let (idle, cards) = cards.partition(|card| display.group_idle && is_idle(card));
-        Self { cards, idle, crews }
+        Self { cards, idle, parts: vec![asleep], shelf, crews }
     }
 
     /// The projects in this order, by category when they are in some. One that is not in it comes last.
@@ -265,7 +330,7 @@ fn crews(store: &Store) -> HashMap<ThreadId, Vec<Row>> {
             continue;
         };
         let row = Row::of(thread, &[]);
-        if row.state.is_busy() || row.state.needs() || thread.created_at >= spoken(parent) {
+        if row.state.is_busy() || row.state.stands_out() || thread.created_at >= spoken(parent) {
             crews.entry(parent.id).or_default().push(row);
         }
     }
@@ -273,8 +338,33 @@ fn crews(store: &Store) -> HashMap<ThreadId, Vec<Row>> {
     crews
 }
 
-fn is_asleep(thread: &Thread, now: Time) -> bool {
-    thread.snoozed_until.is_some_and(|until| until.0 > now.0)
+/// When it comes back, for one that was put off until later than this.
+pub fn asleep_until(thread: &Thread, now: Time) -> Option<Time> {
+    thread.snoozed_until.filter(|until| until.0 > now.0 && !thread.archived)
+}
+
+/// Whether it is of a project that the list without projects shows.
+fn is_known(store: &Store, display: Display, thread: &Thread) -> bool {
+    let project = thread.project_id.filter(|id| display.only.is_none_or(|only| only == *id));
+    project.is_some_and(|id| store.project(id).is_some())
+}
+
+/// The conversations that were put off, the first to come back first.
+fn asleep(store: &Store, display: Display, now: Time) -> Vec<Row> {
+    let is_one = |thread: &&Thread| {
+        let shown = !display.recent || is_known(store, display, thread);
+        thread.parent_thread_id.is_none() && !thread.incognito && asleep_until(thread, now).is_some() && shown
+    };
+    let mut asleep: Vec<_> = store.threads.iter().filter(is_one).collect();
+    asleep.sort_by_key(|thread| thread.snoozed_until);
+    asleep.into_iter().map(|thread| Row::of(thread, &[])).collect()
+}
+
+/// The projects that were archived, the last to be spoken in first.
+fn shelf(store: &Store) -> Vec<ProjectId> {
+    let mut shelf: Vec<_> = store.projects.iter().filter(|project| project.archived == Some(true)).collect();
+    shelf.sort_by_key(|project| Reverse(project.archived_activity_at.unwrap_or(project.created_at)));
+    shelf.into_iter().map(|project| project.id).collect()
 }
 
 /// When something last went on in a project, then when it was added.

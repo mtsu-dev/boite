@@ -566,7 +566,7 @@
       {:else if page === 'voice'}
         <VoiceSettings store={target} />
       {:else if page === 'general'}
-        <GeneralSettings store={target} here={store} />
+        <GeneralSettings store={target} here={store} whole={picked !== null} />
       {:else if page === 'machines'}
         <MachinesPage {onopenthread} {store} showTitle={false} />
       {:else if page === 'advanced'}
@@ -747,7 +747,7 @@
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
-    animation: fade var(--dur-2) var(--ease-out-quint);
+    animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   /* Up to the window's top, like the thread list (App.svelte's bar starts right of it). */

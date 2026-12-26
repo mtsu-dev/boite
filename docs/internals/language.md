@@ -93,7 +93,9 @@ imports `lib/i18n.svelte` for `pickLocaleSetting` and the list of locales.
 ## Adding a sentence
 
 Authored UI copy must not contain em dashes (U+2014). Use a comma, colon or
-separate sentence. `bun run check:copy` enforces `no-em-dash-copy` on the
+separate sentence. Every language writes the apostrophe as `'`: two shapes of it
+in one screen read as a mistake, and a search for one misses the other.
+`bun run check:copy` enforces `no-em-dash-copy` and `one-apostrophe-copy` on the
 English catalogue and every translation, including lists, imported parts and
 the source of copy-producing functions (without invoking them).
 It also runs in `bun run check` and on every pull request. Chat messages,
@@ -131,6 +133,44 @@ refuse all three.
 Reading a sentence once at module initialization keeps that language after a
 switch. In a component, read `strings.x.y` in the markup or in a
 `$derived`; in a plain module, read it inside the function that uses it.
+
+## A sentence of the core
+
+The core writes English: agents, the command line and an older client read it as
+it is. A sentence that a person reads on a screen carries a code beside it, and
+the interface has words of its own for that code. In the data of a refusal the
+code is `says`, with what the sentence names:
+
+```rust
+refuse!({ "says": "import-large", "max": LARGEST >> 20 }, "The file is over {} MB.", LARGEST >> 20);
+```
+
+What the core keeps beside a sentence, such as why the limits of an account are
+unknown (`AccountQuota.said`), has the same shape (`Said` in
+`packages/contracts/src/wire.ts`). The interface shows both through
+`errorText` and `saidText` (`packages/ui/src/lib/errors.ts`), which fill the
+sentence of that code in `strings/<language>/said.ts`. A code this build has no
+words for shows the sentence of the core.
+
+`src/lib/said.test.ts` reads the sources of the core: every code has words, no
+words are left without a code, and a sentence names only what the core gives.
+A slot holds a name, a number, a path or what another program answered, never a
+piece of English: two sentences that differ get two codes.
+
+A sentence that stays in the database, or that one machine gives another, has no
+code: why a turn failed, why a prompt waits, why a goal is held, what a plugin or
+a mochi lacks, a line of Boite's own in a conversation, why a group is full.
+Agents read it again, and so do machines on an older Boite, where it was written
+before there were codes. `strings/en/kept.ts` holds each word for word as the core writes it,
+with a name for what stands in it, and `keptText` (`src/lib/kept-words.ts`) knows
+it by those words. `src/lib/kept-words.test.ts` fails when the core changes one
+of them. What an agent or another program said for itself is not one of them and
+stays as it came, behind such a sentence too. A text is read through once, however
+long the trace of a program is.
+
+A refusal with a code is an `Error::Because`, one without is an `Error::Refused`.
+Where the core tells the two apart, as it does for the answers of a contact or of
+the machine a conversation moves to, the sentence is a kept one too.
 
 ## Adding a language
 

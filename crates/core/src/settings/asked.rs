@@ -143,7 +143,7 @@ fn askable() -> impl Iterator<Item = &'static (&'static str, &'static str, &'sta
 }
 
 fn values(settings: &impl Serialize) -> Result<Map<String, Value>> {
-    let Value::Object(values) = serde_json::to_value(settings)? else { unreachable!("settings are an object") };
+    let Value::Object(values) = api::to_value(&settings)? else { unreachable!("settings are an object") };
     Ok(values)
 }
 

@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import VoiceInputSettings from './VoiceInputSettings.svelte';
 import { VOICE_STORAGE_KEY, voice } from '../lib/voice-prefs.svelte';
+import { strings } from '../lib/strings';
 import { setExperiment } from '../lib/experiments';
 
 const shell = vi.hoisted(() => ({ linux: false }));
@@ -43,4 +44,12 @@ test('Raw audio is on by default and its switch keeps the choice on this device'
   expect(voice.current.rawAudio).toBe(false);
   expect(JSON.parse(localStorage.getItem(VOICE_STORAGE_KEY)!).rawAudio).toBe(false);
   voice.setRawAudio(true);
+});
+
+test('a chosen microphone that no page can list here says it is unavailable', async () => {
+  voice.setMicrophone('gone');
+  mounted = mount(VoiceInputSettings, { target: document.body });
+  const named = () => document.querySelector('[data-testid="voice-microphone"]')!.textContent;
+  await vi.waitFor(() => expect(named()).toContain(strings.speech.microphoneUnavailable), 3_000);
+  voice.setMicrophone('');
 });

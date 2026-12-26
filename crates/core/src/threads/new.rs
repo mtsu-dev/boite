@@ -7,10 +7,12 @@ use crate::{
     error::{Error, Result},
     plugins, projects,
     providers::{Provider, models},
-    router::Ctx,
+    router::{Caller, Ctx, Rest},
     store::{Db, Tx, View},
     talk,
     telemetry::Fact,
+    turns,
+    worktrees::{self, Hurry},
 };
 use api::{
     Audience::Watchers,
@@ -20,6 +22,7 @@ use api::{
     projects::Project,
     threads::{CreateParams, Created, PermissionMode, Thread, ThreadStatus, TitleSource},
 };
+use futures_util::{FutureExt, future};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -44,10 +47,12 @@ pub async fn create(
         return Ok(made);
     }
     let project = check(ctx, &asked, like).await?;
+    let is_person = matches!(ctx.caller, Caller::Owner | Caller::Paired(..));
+    let hurry: Hurry = is_person.then(|| future::ready(()).boxed());
     let (place, _sending) = match ready::claim(ctx, &asked).await? {
         Claim::Sent(id) => return ctx.app.read(|view| again(view, id)),
         Claim::Ready(place, sending) => (place, Some(sending)),
-        Claim::Nothing => (Place::make(ctx.app, &project, &asked).await?, None),
+        Claim::Nothing => (Place::make(ctx.app, &project, &asked, hurry).await?, None),
     };
     let made = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
         let thread = add(tx, (asked, like), &place)?;
@@ -58,10 +63,23 @@ pub async fn create(
         place.taken(tx)?;
         Ok(thread)
     });
-    if made.is_err() {
-        ready::give_up(ctx.app, place).await;
+    match (&made, place.made()) {
+        (Err(_), _) => ready::give_up(ctx.app, place).await,
+        (Ok(_), Some(own)) => worktrees::confirm(ctx.app, project, place.thread, &own.start),
+        (Ok(_), _) => {}
     }
     made
+}
+
+/// The same for a client. Its first prompt starts once it has the conversation, as if it had asked for that next.
+pub async fn create_for(ctx: Ctx, mut asked: CreateParams) -> Result<(Json<Thread>, Rest)> {
+    let (first, mut rest) = (asked.first.take(), None);
+    let made = create(ctx, asked, None, |_, thread| {
+        rest = first.map(|first| turns::start_first(ctx, first.of(thread)).boxed());
+        Ok(())
+    })
+    .await?;
+    Ok((made, rest))
 }
 
 /// The project of a new conversation, once all that was chosen for it fits.
@@ -91,7 +109,7 @@ fn request(asked: &CreateParams) -> Result<Option<Request>> {
 /// The conversation that a request made the time before.
 fn again(view: &View, id: ThreadId) -> Result<Json<Thread>> {
     one(view, id).map_err(|_| {
-        let data = json!({ "field": "clientRequestId", "threadId": id, "reason": "deleted" });
+        let data = json!({ "says": "thread-deleted", "field": "clientRequestId", "threadId": id, "reason": "deleted" });
         Error::Because("The conversation of this request was deleted since.".into(), data)
     })
 }
@@ -102,7 +120,13 @@ fn choice(db: &Db, app: &App, asked: &CreateParams, like: Option<&Thread>) -> Re
     let provider = app.providers.get(&asked.provider_id)?;
     if account.provider_id != asked.provider_id {
         let message = format!("The account {} is not one of {}.", account.label, provider.name);
-        return Err(Error::Because(message, json!({ "accountId": account.id, "providerId": provider.id })));
+        return Err(Error::Because(
+            message,
+            json!({
+                "says": "account-provider", "account": account.label, "name": provider.name,
+                "accountId": account.id, "providerId": provider.id
+            }),
+        ));
     }
     let model = match &asked.model {
         Some(model) => Some(model.clone()),

@@ -155,7 +155,7 @@ fn said(view: &View, ask: &Ask, value: &Value) -> String {
             .say(match status.as_str() {
                 "active" => Text("Active", "Actif"),
                 "paused" => PAUSED,
-                _ => super::head::ARCHIVED,
+                _ => crate::texts::ARCHIVED,
             })
             .into(),
         (Key::Notify, mode) => super::sheet::notifies(words, mode),

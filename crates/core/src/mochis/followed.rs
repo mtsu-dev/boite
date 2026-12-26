@@ -8,7 +8,7 @@ use super::{
     quotes::Checked,
     words::start,
 };
-use crate::error::Result;
+use crate::{error::Result, order};
 use api::notebooks::{Item, ItemState};
 use serde_json::json;
 use std::time::Duration;
@@ -75,7 +75,7 @@ pub struct Settled {
 pub fn settle(mochi: &Mochi, mut changes: Vec<Change>, words: &mut Checked, tidies: bool) -> Result<Settled> {
     let (mut list, mut settled) = (List::of(mochi)?, Settled::default());
     // A list that is full first loses what is closed.
-    changes.sort_by_key(|change| match change {
+    order::by_key(&mut changes, |change| match change {
         Change::Close { .. } => 0,
         Change::Update(_) => 1,
         Change::Add(_) => 2,

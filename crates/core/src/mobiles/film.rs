@@ -114,7 +114,10 @@ fn current(app: &'static App, thread: ThreadId, target: &Target, side: u32) -> R
     let is_shown = all.shows(thread, id);
     let All { known, .. } = &mut *all;
     let Some(device) = known.get_mut(id).filter(|_| is_shown) else {
-        refuse!({ "deviceId": id }, "{id} is not open in this conversation; open it first");
+        refuse!(
+            { "says": "device-closed", "id": id, "deviceId": id },
+            "{id} is not open in this conversation; open it first"
+        );
     };
     if let Some(film) = &device.film {
         let reel = film.reel.borrow();
@@ -137,7 +140,7 @@ fn current(app: &'static App, thread: ThreadId, target: &Target, side: u32) -> R
         asked: Mutex::new(Instant::now()),
     });
     device.film = Some(film.clone());
-    tokio::spawn(film.clone().keep(app, target.serial.clone(), told));
+    host::task::spawn(film.clone().keep(app, target.serial.clone(), told));
     Ok(film)
 }
 

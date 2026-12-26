@@ -104,7 +104,7 @@ mod tests {
     async fn told(answers: fn(&[u8]) -> Vec<Vec<u8>>) -> Option<String> {
         let resolver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let address = resolver.local_addr().unwrap();
-        let serving = tokio::spawn(async move {
+        let serving = host::task::spawn(async move {
             let mut question = [0; 512];
             let (length, from) = resolver.recv_from(&mut question).await.unwrap();
             for answer in answers(&question[..length]) {

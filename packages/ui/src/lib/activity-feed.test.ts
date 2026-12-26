@@ -80,7 +80,7 @@ test('a sub-agent that failed under a parent still at work, or put away, is the 
   const feed = activityFeed(threads.map(t => ({ machine, thread: t, project: undefined })), entry => entry.thread.id === 'bot' ? 'Scout' : null);
   expect(feed.map(row => [row.thread.id, row.reason, row.place])).toEqual([['bot', 'Scout', 'Scout']]);
   // A project's head counts the same row, and knows it is a failure, so it wears the failure's mark.
-  expect(storeNeeds(machine.store, threads)).toEqual({ count: 1, failed: 1 });
+  expect(storeNeeds(machine.store, threads.map(row => ({ row })))).toEqual({ count: 1, failed: 1 });
   expect(stateInbox(threads, [], [], () => null).map(row => row.threadId)).toEqual(['bot']);
 });
 

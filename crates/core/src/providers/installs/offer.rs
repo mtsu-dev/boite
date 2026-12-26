@@ -73,7 +73,7 @@ pub fn refresh(app: &'static App) {
     if stale.is_empty() {
         return;
     }
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let asked = stale.into_iter().map(|provider| async move { fresh(app, &provider, LISTED).await });
         asked.collect::<JoinSet<_>>().join_all().await;
         if let Err(error) = app.write(tell) {

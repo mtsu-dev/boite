@@ -8,6 +8,7 @@
   import { clockTime, count as figure, exactTime, providerName } from '../lib/format';
   import { formatLocale } from '../lib/i18n.svelte';
   import type { Store } from '../lib/store.svelte';
+  import { recall } from '../lib/page-memory';
   import { fill, strings } from '../lib/strings';
   import InfoTip from './InfoTip.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
@@ -23,7 +24,7 @@
   /** Newest runs shown open; the rest fold under one row. */
   const SHOWN = 5;
 
-  let status = $state.raw<HooksStatus | null>(null);
+  let status: HooksStatus | null = $state.raw(recall(() => store, 'hooks', () => status));
   let missing = $state(false);
   let error = $state('');
   let loading = $state(false);

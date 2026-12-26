@@ -9,16 +9,16 @@ use crate::{
     order::{Row, State},
     panel::{Surface, Wish},
     portraits::Stand,
-    sheet::{Look, meta, press},
+    sheet::{Look, Setter, meta, press},
     sidebar::Sidebar,
     state,
-    texts::{ACTIONS_OF, ARCHIVE, PAUSE, PAUSED, RENAME, RESTORE, RESUME, SETTINGS, SETTINGS_OF, Text},
+    texts::{ACTIONS_OF, ARCHIVE, ARCHIVED, PAUSE, PAUSED, RENAME, RESTORE, RESUME, SETTINGS, SETTINGS_OF, Text},
     theme::{Face, RADIUS_MD, TEXT_META, TITLEBAR, Theme, icon},
     times::elapsed,
 };
 use api::{
     MochiId, Time,
-    mochis::{NewSession, NewSessionParams, Save, SaveParams, Standing, Who},
+    mochis::{NewSession, NewSessionParams, Profile, Save, SaveParams, Standing, Who},
 };
 use egui::{FontId, Id, Rect, Role, Sense, Ui, WidgetInfo, containers::menu::SubMenu, pos2, vec2};
 use serde_json::{Map, Value, json};
@@ -32,7 +32,6 @@ const SESSION: Text = Text(
     "It starts afresh, without rereading the earlier messages. Its memory, routines and settings stay.",
     "Il repart d'une session neuve, sans relire les messages précédents. Sa mémoire, ses routines et ses réglages restent.",
 );
-pub const ARCHIVED: Text = Text("Archived", "Archivé");
 const FAILED: Text = Text("Its last turn failed", "Son dernier tour a échoué");
 const WAITS: Text = Text("Waiting for you: {}", "Vous attend\u{a0}: {}");
 const RESTS: Text = Text("Idle", "Au repos");
@@ -199,17 +198,24 @@ fn choices(ui: &mut Ui, view: &View, here: &Here, orders: &mut Vec<Order>) {
         return;
     }
     afresh(ui, view, here, orders);
-    let (mark, does, status) =
-        if here.is_up() { (icon::MOON, words.say(PAUSE), "paused") } else { (icon::PLAY, words.say(RESUME), "active") };
-    if menu::item(ui, set, mark, does) {
-        orders.push(put(here, json!({ "status": status })));
+    stand(ui, set, profile, orders);
+}
+
+/// Whether it wakes by itself, and the way to have it out of the list.
+pub fn stand(ui: &mut Ui, set: &Setter, profile: &Profile, orders: &mut Vec<Order>) {
+    let words = set.words;
+    let put = |status| change(profile.id, profile.revision, json!({ "status": status }));
+    let up = profile.own.status == Standing::Active;
+    let (mark, does, status) = if up { (icon::MOON, PAUSE, "paused") } else { (icon::PLAY, RESUME, "active") };
+    if menu::item(ui, set, mark, words.say(does)) {
+        orders.push(put(status));
     }
     menu::rule(ui, set);
     // It stops all it does: it is asked for twice.
     let away = menu::more(ui, set, icon::ARCHIVE, words.say(ARCHIVE));
     SubMenu::new().show(ui, &away, |ui| {
         if menu::item(ui, set, icon::ARCHIVE, &format!("{} {}", words.say(ARCHIVE), profile.own.name)) {
-            orders.push(put(here, json!({ "status": "archived" })));
+            orders.push(put("archived"));
         }
     });
 }

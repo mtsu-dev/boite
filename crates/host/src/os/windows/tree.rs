@@ -1,6 +1,6 @@
 //! What changes in a folder and in all that are in it.
 
-use super::{checked, is_at};
+use super::{Changes, checked, is_at};
 use crate::os::{Enters, came::add};
 use std::{
     fs::{File, OpenOptions},
@@ -11,7 +11,7 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::Path,
-    ptr::null,
+    ptr::{null, null_mut},
     sync::Arc,
     thread,
 };
@@ -29,9 +29,13 @@ use windows_sys::Win32::{
     },
 };
 
-/// How often to look whether the folder is still there, in milliseconds: when it gets another name, or when one above it
-/// does, the system says nothing.
-const LOOK: u32 = 1000;
+/// When to look whether the folder is still there though nobody said a thing, in milliseconds. The folder above it says
+/// when it gets another name, and Windows gives none to one further up while a folder below is held open. A disk of
+/// another machine may.
+const LOOK: u32 = 300_000;
+
+/// The folder above has something to say, the third that is waited for.
+const NAMES: u32 = WAIT_OBJECT_0 + 2;
 
 /// Tells which files of a folder change, by their paths in it. A thread listens for as long as this lives.
 pub struct Tree {
@@ -93,6 +97,8 @@ fn listen(
     let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME;
     let what = what | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
     let (ready, handle) = (event()?, folder.as_raw_handle());
+    // A disk has nothing above it, and gets no other name.
+    let above = root.parent().and_then(|folder| Changes::of_folders(folder).ok());
     // As many words as fit in the answer of a folder on another machine.
     let mut space = vec![0u32; 16 * 1024];
     loop {
@@ -102,16 +108,19 @@ fn listen(
             let mut reading: OVERLAPPED = zeroed();
             reading.hEvent = ready.as_raw_handle();
             let (at, size) = (space.as_mut_ptr().cast(), (space.len() * 4) as u32);
-            checked(ReadDirectoryChangesW(handle, at, size, 1, what, std::ptr::null_mut(), &mut reading, None))?;
+            checked(ReadDirectoryChangesW(handle, at, size, 1, what, null_mut(), &mut reading, None))?;
             let _ = began.send(());
-            let either = [ready.as_raw_handle(), stop.as_raw_handle()];
-            let mut told = WAIT_TIMEOUT;
+            let any = [ready.as_raw_handle(), stop.as_raw_handle(), above.as_ref().map_or(null_mut(), Changes::handle)];
+            let mut told = NAMES;
             let mut is_there = true;
-            while told == WAIT_TIMEOUT && is_there {
-                told = WaitForMultipleObjects(2, either.as_ptr(), 0, LOOK);
+            while matches!(told, NAMES | WAIT_TIMEOUT) && is_there {
+                told = WaitForMultipleObjects(2 + u32::from(above.is_some()), any.as_ptr(), 0, LOOK);
+                if let Some(above) = above.as_ref().filter(|_| told == NAMES) {
+                    above.again()?;
+                }
                 is_there = is_at(folder, root);
             }
-            let is_stopped = !matches!(told, WAIT_OBJECT_0 | WAIT_TIMEOUT);
+            let is_stopped = !matches!(told, WAIT_OBJECT_0 | NAMES | WAIT_TIMEOUT);
             if told != WAIT_OBJECT_0 {
                 CancelIoEx(handle, &reading);
             }

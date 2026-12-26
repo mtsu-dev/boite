@@ -16,7 +16,7 @@
   let current = $derived(tabOnScreen());
   let tabs = $derived.by(() => threadTabs.tabs.flatMap(tab => {
     const store = storeOfTab(tab);
-    const row = store?.threads.find(thread => thread.id === tab.thread);
+    const row = store?.rowOf(tab.thread);
     return store && row && tabbable(store, row) ? [{ tab, store, row }] : [];
   }));
   let several = $derived(workspace.machines.length > 1);
@@ -34,7 +34,7 @@
       const store = storeOfTab(tab);
       if (!store) return workspace.settled;
       if (store.connection !== 'ready' || !store.booted || store.threadListIssue) return false;
-      const row = store.threads.find(thread => thread.id === tab.thread);
+      const row = store.rowOf(tab.thread);
       return !row || !tabbable(store, row);
     });
     if (gone.length) untrack(() => threadTabs.prune(tab => gone.some(entry => sameTab(entry, tab))));

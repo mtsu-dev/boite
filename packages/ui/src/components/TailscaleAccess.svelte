@@ -7,6 +7,7 @@
   import PolicyLock from './PolicyLock.svelte';
   import { confirm } from '../lib/confirm.svelte';
   import type { Store } from '../lib/store.svelte';
+  import { recall } from '../lib/page-memory';
   import { workspace } from '../lib/workspace.svelte';
   import { fill, strings } from '../lib/strings';
 
@@ -19,7 +20,7 @@
   const locked = $derived(lockedBy(store.policy, 'network.tailscaleServe') !== null);
   const text = strings.phone.tailscale;
 
-  let status = $state<TailscaleStatus | null>(null);
+  let status: TailscaleStatus | null = $state.raw(recall(() => store, 'tailscale', () => status));
   let busy = $state(false);
   let failure = $state('');
 

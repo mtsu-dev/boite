@@ -66,15 +66,21 @@ function nonce(): string {
   return hex(crypto.getRandomValues(new Uint8Array(16)));
 }
 
-function readSecret(): Uint8Array | null {
+function readStored(): { secret: Uint8Array; id?: string } | null {
   try {
-    const stored = JSON.parse(localStorage.getItem(DEVICE_STORAGE_KEY) ?? 'null') as { secret?: unknown } | null;
+    const stored = JSON.parse(localStorage.getItem(DEVICE_STORAGE_KEY) ?? 'null') as { secret?: unknown; id?: unknown } | null;
     if (typeof stored?.secret !== 'string') return null;
     const secret = fromB64url(stored.secret);
-    return secret.length === 32 ? secret : null;
+    if (secret.length !== 32) return null;
+    return { secret, ...(typeof stored.id === 'string' && /^[0-9a-f]{64}$/.test(stored.id) ? { id: stored.id } : {}) };
   } catch {
     return null;
   }
+}
+
+/** The key as it is kept: its id beside it, which names this device's copies before any signing code is there. */
+function keep(secret: Uint8Array, id: string): void {
+  localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ secret: b64url(secret), id }));
 }
 
 function build(ed: Noble, secret: Uint8Array): DeviceKey {
@@ -103,9 +109,22 @@ let current: DeviceKey | null = null;
 /** The key this device already holds, or null. Synchronous once `loadSigner` resolved. */
 export function heldDeviceKey(): DeviceKey | null {
   if (current !== null || noble === null) return current;
-  const secret = readSecret();
-  current = secret === null ? null : build(noble, secret);
+  const stored = readStored();
+  if (stored === null) return null;
+  current = build(noble, stored.secret);
+  // A key kept without its id gets it now, for the next launch.
+  if (stored.id === undefined) try { keep(stored.secret, current.id); } catch { /* storage refused */ }
   return current;
+}
+
+/** The id of the key this device holds, or null. Its storage says it at once; a key kept without it takes the signing code. */
+export async function heldDeviceId(): Promise<string | null> {
+  if (current !== null) return current.id;
+  const stored = readStored();
+  if (stored === null) return null;
+  if (stored.id !== undefined) return stored.id;
+  await loadSigner();
+  return heldDeviceKey()?.id ?? null;
 }
 
 let making: Promise<DeviceKey> | null = null;
@@ -119,9 +138,10 @@ export function deviceKey(): Promise<DeviceKey> {
     const held = heldDeviceKey();
     if (held !== null) return held;
     const secret = ed.utils.randomSecretKey();
-    localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ secret: b64url(secret) }));
-    current = build(ed, secret);
-    return current;
+    const made = build(ed, secret);
+    keep(secret, made.id);
+    current = made;
+    return made;
   }).finally(() => { making = null; });
   return making;
 }

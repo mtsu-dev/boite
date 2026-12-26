@@ -1,11 +1,13 @@
-//! What a browser leaves behind: recipes of an agent, videos of a tab. And what a machine without one says.
+//! What a browser leaves behind: recipes of an agent, videos of a tab, half a download. And what a machine without one
+//! says.
 
 use super::{Typed, pages::serve, start, start_with};
-use crate::core::{Core, Folder, soon};
+use crate::core::{Core, Folder, PATIENCE, soon};
 use api::{browser::Status, threads::ThreadParams};
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::Value;
 use std::time::{Duration, Instant};
+use tokio::time::timeout;
 
 const STOCK: &str = "await page.open(args[0] + '/' + args[1])\nconst said = await page.get('text', 'h1')\n\
                      if (said !== 'Second') throw new Error('no stock line: ' + said)\nreturn said";
@@ -174,4 +176,35 @@ async fn a_screenshot_of_a_sharp_screen_is_as_large_as_the_page_and_true() {
     );
     assert_eq!(typed.say(&["eval", &read]).await, "2,300,240,true,true");
     core.stop().await;
+}
+
+/// Chrome asks whether to leave a download, on macOS in a window of its own.
+#[tokio::test]
+async fn it_ends_by_itself_with_a_download_under_way() {
+    let folder = Folder::new();
+    // The one of a person asks. One made for tests never does.
+    let Some(program) = ::browser::find().ok().or_else(|| ::host::locate("chrome-headless-shell")) else {
+        return println!("skipped: no Chrome on this machine");
+    };
+    let (told, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let profile = folder.path().join("profile");
+    let chrome = ::browser::Chrome::start(&program, &profile, folder.path(), |agent| agent, told).await.unwrap();
+    let tab = chrome.open().await.unwrap();
+    tab.go(&format!("{}/second", serve())).await.unwrap();
+    tab.evaluate::<String>("location.href = '/endless'").await.unwrap();
+    let begun = async {
+        while !matches!(heard.recv().await, Some(::browser::Told::Moved(progress)) if progress.state == "inProgress") {}
+    };
+    timeout(PATIENCE, begun).await.expect("the download begins");
+    let asked = Instant::now();
+    chrome.end().await;
+    // It is killed after that long.
+    assert!(asked.elapsed() < Duration::from_secs(5), "{:?}", asked.elapsed());
+    let mut last = String::new();
+    while let Ok(told) = heard.try_recv() {
+        if let ::browser::Told::Moved(progress) = told {
+            last = progress.state;
+        }
+    }
+    assert_eq!(last, "canceled");
 }

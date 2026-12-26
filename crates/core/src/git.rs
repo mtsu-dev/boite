@@ -58,7 +58,7 @@ const NOTHING: [&str; 2] =
 /// Has none begin any more, and lets those at work come to their end: one that is cut leaves its lock in the repository,
 /// and nobody gets past that. One that takes longer is cut all the same.
 pub async fn close() {
-    let all = tokio::spawn(async { WORK.acquire_many(ALL).await.map(SemaphorePermit::forget) });
+    let all = host::task::spawn(async { WORK.acquire_many(ALL).await.map(SemaphorePermit::forget) });
     let _ = timeout(LAST, all).await;
 }
 
@@ -195,7 +195,13 @@ impl Git {
                 refuse!("git {} did not answer within {} s", subcommand(&args), self.limit.as_secs())
             }
             Err(error) if self.cwd.is_dir() => match error.downcast_ref::<io::Error>().map(io::Error::kind) {
-                Some(ErrorKind::NotFound) => refuse!("git did not start ({error:#}): install it, or put it on PATH"),
+                Some(ErrorKind::NotFound) => {
+                    let why = format!("{error:#}");
+                    refuse!(
+                        { "says": "git-none", "why": why },
+                        "git did not start ({why}): install it, or put it on PATH"
+                    )
+                }
                 _ => Err(error.into()),
             },
             // A program that starts in a folder that is gone fails as one that is not installed.

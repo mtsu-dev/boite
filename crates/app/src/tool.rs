@@ -185,7 +185,7 @@ impl Card<'_> {
             match document {
                 Document::Diff { path, old_text, new_text } => {
                     self.head(path);
-                    self.change(old_text, new_text);
+                    self.change(path, old_text, new_text);
                 }
                 Document::Markdown { title, text } => {
                     self.head(title.as_deref().unwrap_or_default());
@@ -223,10 +223,10 @@ impl Card<'_> {
         if self.sheet.size.y > 0.0 { self.sheet.size.y + 6.0 } else { 0.0 }
     }
 
-    fn change(&mut self, old: &str, new: &str) {
+    fn change(&mut self, path: &str, old: &str, new: &str) {
         let lines = diff::lines(old, new);
         let top = self.top();
-        let shown = diff::sheet(self.set, &lines[..lines.len().min(self.most)], self.width, 7);
+        let shown = diff::sheet(self.set, path, &lines[..lines.len().min(self.most)], self.width, 7);
         self.sheet.place(&shown, vec2(0.0, top));
         if lines.len() > self.most {
             self.more();

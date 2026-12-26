@@ -66,21 +66,19 @@ pub fn lines(action: &Action, reply: &Reply) -> Result<Vec<String>> {
         Action::Get { .. } | Action::Evaluate { .. } => vec![text(&value)],
         Action::Dialog { decision: Decision::Status, .. } => vec![text(&value)],
         Action::Diagnostics { .. } | Action::RecordingStart { .. } | Action::RecordingStop => vec![text(&json!(reply))],
-        Action::Network { .. } => {
-            network(value["started"] == true, &serde_json::from_value::<Vec<_>>(value["calls"].clone())?)
-        }
-        Action::NetworkDetail { .. } => detail(&serde_json::from_value(value)?),
+        Action::Network { .. } => network(value["started"] == true, &api::from_value::<Vec<_>>(&value["calls"])?),
+        Action::NetworkDetail { .. } => detail(&api::from_value(&value)?),
         Action::NetworkStop => vec!["✓ Stopped capturing; the calls are forgotten".into()],
         Action::Downloads => {
-            let all: Vec<Download> = serde_json::from_value(value["downloads"].clone())?;
+            let all: Vec<Download> = api::from_value(&value["downloads"])?;
             match all.is_empty() {
                 true => vec!["no download in this conversation".into()],
                 false => all.iter().flat_map(download).chain([format!("  {KEPT_AWAY}")]).collect(),
             }
         }
-        Action::DownloadWait { .. } => download(&serde_json::from_value(value)?),
+        Action::DownloadWait { .. } => download(&api::from_value(&value)?),
         Action::DownloadDiscard { download_id } => vec![format!("✓ Discarded {download_id}")],
-        action => acted(action, reply, &serde_json::from_value(value).unwrap_or_default()),
+        action => acted(action, reply, &api::from_value(&value).unwrap_or_default()),
     })
 }
 
@@ -94,7 +92,7 @@ pub fn titled(title: Option<&str>) -> &str {
 }
 
 fn status(value: &Value) -> Result<Vec<String>> {
-    let tabs: Vec<Tab> = serde_json::from_value(value["tabs"].clone())?;
+    let tabs: Vec<Tab> = api::from_value(&value["tabs"])?;
     let line = |tab: Tab| {
         let mark = if tab.active { '*' } else { ' ' };
         let profile = tab.profile_name.map(|name| format!("  [{name}]")).unwrap_or_default();
@@ -114,9 +112,7 @@ fn status(value: &Value) -> Result<Vec<String>> {
     if lines.is_empty() {
         lines.push("no browser tab; open one with boite browser open <url>".into());
     }
-    if let Some(Blocking { action, tab_id, step, started_at, step_started_at }) =
-        serde_json::from_value(value["blocking"].clone())?
-    {
+    if let Some(Blocking { action, tab_id, step, started_at, step_started_at }) = api::from_value(&value["blocking"])? {
         let tab = tab_id.map(|tab| format!(" on {tab}")).unwrap_or_default();
         lines.push(format!(
             "running: {action}{tab} since {}, at its {} step since {}; later commands except reads wait for it",

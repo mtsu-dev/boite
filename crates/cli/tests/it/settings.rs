@@ -49,6 +49,7 @@ async fn a_choice_is_checked_kept_and_told() {
 
     for (change, field) in [
         (json!({ "muteAgents": "yes" }), "muteAgents must be a boolean"),
+        (json!({ "coordinationReach": 5 }), "coordinationReach must be string or map"),
         (
             json!({ "agentMemoryBudgetPercent": 95 }),
             "agentMemoryBudgetPercent: expected a whole number between 10 and 90",

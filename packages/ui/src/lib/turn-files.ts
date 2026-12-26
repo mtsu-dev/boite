@@ -23,7 +23,8 @@ export interface TurnFile {
 }
 
 type ToolPart = Extract<MessagePart, { type: 'tool' }>;
-type FileSource = { messageId: string; part: ToolPart };
+/** A finished call that changed a file (`changesFiles`), and the message it is in. */
+export interface FileCall { messageId: string; part: ToolPart }
 export interface TurnFilesData {
   files: TurnFile[];
   diffs: TurnDiff[];
@@ -51,7 +52,7 @@ export function answersByTurn(messages: readonly Message[]): Map<string, Message
 }
 
 /** What a finished call's files and diffs are read from. */
-function snapshotOf({ messageId, part }: FileSource): unknown[] {
+function snapshotOf({ messageId, part }: FileCall): unknown[] {
   return [messageId, part.toolId, part.name, part.input, part.inputText, part.inputDeferred, part.documents, part.documentsDeferred];
 }
 
@@ -59,18 +60,10 @@ function sameRow(row: readonly unknown[], before: readonly unknown[] | undefined
   return before !== undefined && row.every((value, field) => value === before[field]);
 }
 
-interface TurnFileEntry {
-  cwd: string;
-  /** The turn's answers and every part of them, in order, by identity. */
-  messages: readonly Message[];
-  parts: MessagePart[];
-  sources: FileSource[];
-  snapshots: unknown[][];
-  data: TurnFilesData;
-}
+interface TurnFileEntry { cwd: string; snapshots: unknown[][]; data: TurnFilesData }
 
 /**
- * Each turn's files and diffs, kept stable across text deltas so line counts
+ * Each turn's files and diffs, kept stable while its calls are, so line counts
  * and trees do not rebuild. Least recently read first out, so a turn end that
  * scrolls out of the window and back finds its entry.
  */
@@ -82,69 +75,37 @@ export class TurnFileCache {
   #readers = new WeakMap<TurnFilesData, TurnFileEntry>();
 
   /**
-   * The files of one turn, from its assistant messages in order. A running
-   * turn compares every finished call field by field, since its calls are
-   * still written. Finished calls also change in place when disclosures
-   * hydrate or restore them, so both directions compare their source fields.
+   * The files of one turn, from its calls that changed one, in order. They are
+   * compared field by field: a call changes in place when a disclosure
+   * hydrates or restores it, and while its turn runs.
    */
-  read(id: string, messages: readonly Message[], cwd: string, running: boolean): TurnFilesData {
+  read(id: string, calls: readonly FileCall[], cwd: string): TurnFilesData {
     const before = this.#entries.get(id)?.deref();
-    if (before?.cwd === cwd && (running ? this.#sameCalls(before, messages) : this.#sameParts(before, messages))) {
-      this.#entries.delete(id);
-      this.#entries.set(id, new WeakRef(before));
-      return before.data;
-    }
-    const parts: MessagePart[] = [];
-    const sources: FileSource[] = [];
-    for (const message of messages) {
-      for (const part of message.parts) {
-        parts.push(part);
-        if (part.type === 'tool' && part.status === 'done') sources.push({ messageId: message.id, part });
-      }
-    }
-    const tools = sources.map(source => source.part);
-    const deferredAt = sources.flatMap(({ part }, at) => part.inputDeferred || part.documentsDeferred ? [at] : []);
-    const deferred = deferredAt.map(at => sources[at]!).filter(({ part }) => touched(part).length > 0)
-      .map(({ messageId, part }) => ({ messageId, toolId: part.toolId }));
-    const data = { files: turnFiles(tools, cwd), diffs: turnDiffs(tools), cwd, deferred,
-      sources: sources.filter(({ part }) => touched(part).length > 0).map(({ messageId, part }) => ({ messageId, toolId: part.toolId })) };
+    const snapshots = calls.map(snapshotOf);
+    const same = before?.cwd === cwd && before.snapshots.length === snapshots.length && snapshots.every((row, at) => sameRow(row, before.snapshots[at]));
+    const entry = same ? before : { cwd, snapshots, data: this.#data(calls, cwd) };
+    this.#readers.set(entry.data, entry);
     this.#entries.delete(id);
-    const entry = { cwd, messages: [...messages], parts, sources, snapshots: sources.map(snapshotOf), data };
-    this.#readers.set(data, entry);
     this.#entries.set(id, new WeakRef(entry));
+    this.#trim();
+    return entry.data;
+  }
+
+  #data(calls: readonly FileCall[], cwd: string): TurnFilesData {
+    const tools = calls.map(call => call.part);
+    const named = ({ messageId, part }: FileCall) => ({ messageId, toolId: part.toolId });
+    return { files: turnFiles(tools, cwd), diffs: turnDiffs(tools), cwd,
+      deferred: calls.filter(({ part }) => part.inputDeferred || part.documentsDeferred).map(named), sources: calls.map(named) };
+  }
+
+  #trim(): void {
     if (this.#entries.size > TurnFileCache.SIZE) {
-      for (const [key, ref] of this.#entries) {
-        if (ref.deref() === undefined) this.#entries.delete(key);
-      }
+      for (const [key, ref] of this.#entries) if (ref.deref() === undefined) this.#entries.delete(key);
     }
     for (const oldest of this.#entries.keys()) {
       if (this.#entries.size <= TurnFileCache.SIZE) break;
       this.#entries.delete(oldest);
     }
-    return data;
-  }
-
-  #sameCalls(before: TurnFileEntry, messages: readonly Message[]): boolean {
-    let at = 0;
-    for (const message of messages) {
-      for (const part of message.parts) {
-        if (part.type !== 'tool' || part.status !== 'done') continue;
-        if (!sameRow(snapshotOf({ messageId: message.id, part }), before.snapshots[at])) return false;
-        at += 1;
-      }
-    }
-    return at === before.snapshots.length;
-  }
-
-  #sameParts(before: TurnFileEntry, messages: readonly Message[]): boolean {
-    if (messages.length !== before.messages.length) return false;
-    let at = 0;
-    for (const [index, message] of messages.entries()) {
-      if (message !== before.messages[index]) return false;
-      const parts = message.parts;
-      for (let part = 0; part < parts.length; part += 1) if (parts[part] !== before.parts[at++]) return false;
-    }
-    return at === before.parts.length && before.sources.every((source, index) => sameRow(snapshotOf(source), before.snapshots[index]));
   }
 }
 
@@ -219,7 +180,7 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 /** Every `(path, change)` one tool call reports, in the order it reports them. */
-function touched(part: Extract<MessagePart, { type: 'tool' }>): { path: string; change: TurnFile['change'] }[] {
+function touched(part: ToolPart): { path: string; change: TurnFile['change'] }[] {
   const diffs = (part.documents ?? []).flatMap((document) =>
     document.kind === 'diff' ? [{ path: document.path, change: !part.documentsDeferred && document.oldText === '' ? ('created' as const) : ('changed' as const) }] : []
   );
@@ -242,19 +203,9 @@ function touched(part: Extract<MessagePart, { type: 'tool' }>): { path: string; 
   return [];
 }
 
-/**
- * The tool line a turn's change count sits on: its last call that changed a
- * file, as the message and the part's place in it. Null when no drawn call
- * did, and the count stands at the turn's end instead.
- */
-export function changeHost(messages: readonly Message[]): { messageId: string; index: number } | null {
-  for (let at = messages.length - 1; at >= 0; at -= 1) {
-    const message = messages[at]!;
-    if (message.role !== 'assistant') continue;
-    const index = message.parts.findLastIndex(part => part.type === 'tool' && part.status === 'done' && touched(part).length > 0);
-    if (index >= 0) return { messageId: message.id, index };
-  }
-  return null;
+/** Whether a part is a finished call that made, changed or deleted a file. */
+export function changesFiles(part: MessagePart): part is ToolPart {
+  return part.type === 'tool' && part.status === 'done' && touched(part).length > 0;
 }
 
 /** One file's identity in an answer: relative to the thread's directory when inside it, else its absolute form. */

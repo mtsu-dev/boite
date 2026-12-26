@@ -64,7 +64,7 @@ impl Aside {
         let asked = set.text(&*self.question, Theme::text(Face::Text, TEXT_META, theme.muted), width);
         let said = match &self.answer {
             Some(Ok(answer)) => markdown::prose(set, answer, width, theme.foreground, &mut self.laid),
-            Some(Err(why)) => markdown::prose(set, why, width, theme.danger, &mut self.laid),
+            Some(Err(why)) => markdown::prose(set, &words.kept(why), width, theme.danger, &mut self.laid),
             None => crate::sheet::Sheet::default(),
         };
         let shown = if self.answer.is_none() { 22.0 } else { said.size.y.min(set.ctx.content_rect().height() * MOST) };

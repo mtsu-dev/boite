@@ -36,7 +36,7 @@ pub fn read(files: Vec<(String, Vec<u8>)>) -> Result<Drawn> {
         }
     }
     if pages.is_empty() {
-        refuse!("The archive has no .html page to import.");
+        refuse!({ "says": "import-archive-page" }, "The archive has no .html page to import.");
     }
     let mut sheets = style.clone();
     for (name, page) in pages {

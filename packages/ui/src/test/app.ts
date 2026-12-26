@@ -1,5 +1,5 @@
 // Shared by the app suite under src/app: the fake-core mount, its cleanup and the DOM helpers its tests drive.
-import { afterEach, vi } from 'vitest';
+import { afterEach, beforeAll, vi } from 'vitest';
 import { test as fixtureTest } from './fake-client';
 import { mount, unmount } from 'svelte';
 import App from '../App.svelte';
@@ -16,6 +16,12 @@ let running: Record<string, unknown> | null = null;
 
 // The settings page scrolls to the card it was opened on; jsdom draws nothing to scroll.
 Element.prototype.scrollIntoView ??= vi.fn();
+
+// What the first picture waits for, and Settings, which the app fetches at idle: a cold worker compiles them for longer
+// than a test waits.
+beforeAll(async () => {
+  await Promise.all([import('../components/Sidebar.svelte'), import('../components/ChatView.svelte'), import('../components/SettingsShell.svelte')]);
+}, 120_000);
 
 export const test = fixtureTest.extend<{ app: void; viewport: ReturnType<typeof mockPhoneViewport> }>({
   // oxlint-disable-next-line no-empty-pattern -- Vitest reads fixture dependencies from this pattern
@@ -57,10 +63,9 @@ export function unmountApp(): void {
   running = null;
 }
 
-// The first settings mount waits on the dynamic import of the whole settings
-// subtree: on a CI worker that one wait already took 1.2 s. The wait stops at
-// a deadline well inside the test timeout (vitest.config.ts), so a slow wait
-// fails here with the page's text rather than as a bare "Test timed out".
+// The wait stops at a deadline well inside the test timeout (vitest.config.ts),
+// so a slow wait fails here with the page's text rather than as a bare "Test
+// timed out".
 export async function waitFor(check: () => boolean, timeoutMs = 8_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -169,10 +174,11 @@ export async function mountOnFake(search = '/?fake=1'): Promise<void> {
   running = mount(App, { target });
   // Connection and the phone header can be ready before the conversation views load.
   await waitFor(() => {
-    const chat = target.querySelector('.thread-chat');
+    const body = target.querySelector('.app.ready > .body');
     return store.booted && (store.openThread !== null || store.draft !== null)
-      && target.querySelector('.app.ready [data-testid=sidebar]') !== null
-      && chat !== null && chat.querySelector(':scope > [data-testid^="deferred-"]') === null;
+      && body !== null && body.querySelector('.thread-chat') !== null
+      // The list beside the chat, which a phone has not, and the chat itself.
+      && body.querySelector(':scope > [data-testid^="deferred-"], .thread-chat > [data-testid^="deferred-"]') === null;
   });
 }
 

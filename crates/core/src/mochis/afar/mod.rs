@@ -106,7 +106,7 @@ pub async fn heard(app: &'static App, from: Member, told: wire::Events) -> Resul
     reached(app, &from.card.core_id, None)?;
     for event in told.events {
         // One that makes no sense does not keep the others from being heard.
-        let heard = serde_json::from_value(event).map_err(Error::from);
+        let heard = api::from_value(&event).map_err(Error::from);
         let heard = heard.and_then(|event| app.write(|tx| desk::heard(tx, &from, event, told.revision)));
         if let Err(error) = heard {
             log!("group: what {} says of a mochi: {error:?}", from.card.name);

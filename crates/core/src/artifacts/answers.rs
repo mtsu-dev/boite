@@ -17,6 +17,7 @@ use api::{
     messages::{Artifact, File, Part, Text},
     threads::Thread,
 };
+use host::task::spawn_blocking;
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event as Mark, LinkType, Parser, Tag};
 use std::{
@@ -24,7 +25,6 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-use tokio::task::spawn_blocking;
 
 /// How many paths of an answer are looked at, how many pictures come of them, and what they weigh together.
 const TRIED: usize = 32;

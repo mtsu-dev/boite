@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     error::{Result, refuse},
+    order,
     store::{Tx, View},
     token,
 };
@@ -131,7 +132,7 @@ fn rank(item: &Item, today: &str) -> (u8, Option<String>) {
 }
 
 fn shown(mut items: Vec<Item>, today: &str, most: usize) -> String {
-    items.sort_by_key(|item| rank(item, today));
+    order::by_key(&mut items, |item| rank(item, today));
     let lines: Vec<_> = items.iter().map(|item| in_context(item, today)).collect();
     words::list(&lines, most, "more: boite mochi open")
 }
@@ -245,7 +246,7 @@ impl List {
             0 => String::new(),
             stale => format!(" {stale} marked stale: ask the user whether they still hold."),
         };
-        oldest.sort_by(|a, b| touched(a).cmp(touched(b)).then(b.id.cmp(&a.id)));
+        order::by(&mut oldest, |a, b| touched(a).cmp(touched(b)).then(b.id.cmp(&a.id)));
         let cited = oldest.iter().take(CITED).map(|item| {
             let since =
                 if item.changed.is_empty() { String::new() } else { format!(", unchanged since {}", item.changed) };

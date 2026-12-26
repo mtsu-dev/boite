@@ -1,5 +1,6 @@
-import { RpcErrorCode, type ProjectBrowseRefusedData } from '@boite/contracts';
+import { RpcErrorCode, type ProjectBrowseRefusedData, type Said } from '@boite/contracts';
 import { RpcFailure } from './client';
+import { keptText } from './kept-words';
 import { wasClosed, wasDropped } from './rpc-error';
 import { fill, strings } from './strings';
 
@@ -58,7 +59,13 @@ export function errorText(error: unknown, machine?: string): string {
   const browse = browseRefusal(error);
   if (browse) return strings.connection.folderRefused[browse];
   const message = error instanceof Error ? error.message : String(error);
-  return knownRefusal(error, message) ?? message;
+  return knownRefusal(error, message) ?? saidText(message, error instanceof RpcFailure ? error.data as Partial<Said> | undefined : undefined);
+}
+
+/** A sentence of the core in the app's language, by the code beside it (`Said`) or by its own words (`keptText`); as the core wrote it when this build knows neither. */
+export function saidText(sentence: string, said?: Partial<Said> | null): string {
+  const words = (strings.said as Record<string, string>)[String(said?.says)];
+  return words === undefined ? keptText(sentence) : fill(words, said as Record<string, string>).trim();
 }
 
 /**
@@ -77,6 +84,8 @@ function knownRefusal(error: unknown, message: string): string | null {
   // A file this user may not save or read (`openChecked`): its permissions, said without the method's name.
   const denied = /^files\.(read|write) path cannot be (?:read|written) by this user: /.exec(message);
   if (denied) return denied[1] === 'write' ? strings.files.writeDenied : strings.files.readDenied;
+  if (/^files\.(?:read|write) path leaves the thread's working directory: /.test(message)) return strings.files.outside;
+  if (/^files\.(?:read|write) path(?: directory)? changed while it was opened: /.test(message)) return strings.files.changed;
   const policy = /blocked by your organization's policy, key ([\w.]+) in (.+)$/.exec(message);
   if (policy) return fill(strings.policy.lockedHint, { key: policy[1]!, file: policy[2]! });
   const data = error instanceof RpcFailure ? error.data as { disabled?: unknown; policy?: unknown; providerName?: unknown } | undefined : undefined;

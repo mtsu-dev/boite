@@ -7,6 +7,7 @@ use crate::{
     frame::{self, ChildId, Exit, Load, Measure, News, Order, Process, Spec, Status, VERSION},
     os::{self, Group, Moved, Started, Table, Usage},
     remove_folder,
+    task::{Task, spawn_blocking},
 };
 use anyhow::{Result, ensure};
 use bytes::Bytes;
@@ -22,7 +23,6 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::Command,
     sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
-    task::{JoinHandle, spawn_blocking},
     time::sleep_until,
 };
 pub use traffic::Counts;
@@ -136,7 +136,7 @@ struct Host {
     /// What those that are forgotten left running.
     left: Vec<Arc<Group>>,
     /// What ends all that is there, once the host was told to stop.
-    ends: Vec<JoinHandle<()>>,
+    ends: Vec<Task<()>>,
     /// The folders that hold those of the programs that unpack, once nothing old is left in them.
     swept: HashSet<PathBuf>,
     core: Option<mpsc::UnboundedSender<Letter>>,
@@ -166,7 +166,7 @@ impl Host {
     fn connect(&mut self, stream: impl AsyncRead + AsyncWrite + Send + 'static) {
         let (mut from, mut to) = tokio::io::split(stream);
         let (news, mut outbox) = mpsc::unbounded_channel::<Letter>();
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             while let Some((news, body, _room)) = outbox.recv().await {
                 if frame::write(&mut to, &news, &body).await.is_err() {
                     return;
@@ -175,7 +175,7 @@ impl Host {
         });
         self.cores += 1;
         let (number, events) = (self.cores, self.events.clone());
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             while let Ok(Some((order, body))) = frame::read(&mut from).await {
                 if events.send(Event::Order(order, body)).await.is_err() {
                     return;
@@ -304,16 +304,17 @@ impl Host {
         let group = Arc::new(group);
 
         let (input, pending) = mpsc::unbounded_channel();
-        tokio::spawn(feed(pipe, pending));
+        crate::task::spawn(feed(pipe, pending));
         let room = Arc::new(Semaphore::new(AHEAD));
         let (over, is_over) = watch::channel(false);
-        let output = tokio::spawn(hear(output, self.events.clone(), room.clone(), is_over.clone(), id));
+        let output = crate::task::spawn(hear(output, self.events.clone(), room.clone(), is_over.clone(), id));
         let failed = move |bytes, room| Event::Errors(id, bytes, room);
         let aside = Arc::new(Semaphore::new(ASIDE));
-        let errors = errors.map(|errors| tokio::spawn(follow(errors, self.events.clone(), aside, is_over, failed)));
+        let errors =
+            errors.map(|errors| crate::task::spawn(follow(errors, self.events.clone(), aside, is_over, failed)));
         let ending = watch::Sender::new(false);
         let (events, left, told) = (self.events.clone(), (group.clone(), spec.left), ending.subscribe());
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             let read = async {
                 let _ = output.await;
                 if let Some(errors) = errors {

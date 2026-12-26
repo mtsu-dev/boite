@@ -36,7 +36,7 @@
 
   function configure(patch: Partial<CoordinationConfig>): void {
     if (!store.owner || !view) return;
-    void store.configureCoordination({ ...config, ...patch });
+    void store.configureCoordination(patch);
   }
 
   function modeLabel(mode: CoordinationMode): string {
@@ -82,7 +82,7 @@
           class:chosen={(choice === 'on') === on}
           role="radio"
           aria-checked={(choice === 'on') === on}
-          disabled={!store.owner || store.coordinationSaving}
+          disabled={!store.owner}
           tabindex={(choice === 'on') === on ? 0 : -1}
           onkeydown={(event) => modeKey(event, choice)}
           data-testid="coordination-mode-{choice}"
@@ -101,7 +101,7 @@
           maxlength="500"
           value={resources ?? config.resources}
           placeholder={strings.coordination.resourcesPlaceholder}
-          readonly={!store.owner || store.coordinationSaving}
+          readonly={!store.owner}
           data-testid="coordination-resources"
           oninput={(event) => { resources = event.currentTarget.value; }}
           onblur={saveResources}
@@ -114,7 +114,7 @@
           type="checkbox"
           role="switch"
           checked={config.remote}
-          disabled={!store.owner || store.coordinationSaving}
+          disabled={!store.owner}
           data-testid="coordination-remote"
           onchange={(event) => configure({ remote: event.currentTarget.checked })}
         />
@@ -133,7 +133,7 @@
       </div>
 
       {#if store.owner}
-        <button class="quiet pause" disabled={store.coordinationSaving} data-testid="coordination-pause" onclick={() => configure({ paused: !config.paused })}>
+        <button class="quiet pause" data-testid="coordination-pause" onclick={() => configure({ paused: !config.paused })}>
           {#if config.paused}<CirclePlay size={14} /><span class="ui-label">{strings.coordination.resume}</span>{:else}<CirclePause size={14} /><span class="ui-label">{strings.coordination.pause}</span>{/if}
         </button>
         <p class="pause-hint" data-testid="coordination-pause-hint">{strings.coordination.pauseHint}</p>

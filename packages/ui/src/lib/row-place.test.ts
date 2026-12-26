@@ -25,7 +25,7 @@ test('a flat list names the project when it spans several, the machine when it s
 test('the machine is named only while two are connected, and an unreachable one always says so', () => {
   const orbit = project('o', 'orbit');
   const site = project('s', 'site');
-  const at = (id: string, connection: string) => ({ id, label: id, store: { connection } });
+  const at = (id: string, connectionShown: string) => ({ id, label: id, store: { connectionShown } });
   // Two machines listed, one of them asleep: the one connected is not worth a name on every row ("This computer ·").
   const asleep = [
     { machine: at('m1', 'ready'), project: orbit, thread: { id: 'a', title: 'Fix CI' } },
@@ -42,8 +42,8 @@ test('the machine is named only while two are connected, and an unreachable one 
 test('the machine is a place apart from its state: "m2", then Offline as its own mark', () => {
   const orbit = project('o', 'orbit');
   const rows = [
-    { machine: { id: 'm1', label: 'm1', store: { connection: 'ready' } }, project: orbit, thread: { id: 'a', title: 'Fix CI' } },
-    { machine: { id: 'm2', label: 'm2', store: { connection: 'closed' } }, project: orbit, thread: { id: 'b', title: 'Docs' } }
+    { machine: { id: 'm1', label: 'm1', store: { connectionShown: 'ready' } }, project: orbit, thread: { id: 'a', title: 'Fix CI' } },
+    { machine: { id: 'm2', label: 'm2', store: { connectionShown: 'closed' } }, project: orbit, thread: { id: 'b', title: 'Docs' } }
   ];
   const place = rowPlaces(rows, 'm1')(rows[1]!);
   expect(place?.project).toBe('orbit');

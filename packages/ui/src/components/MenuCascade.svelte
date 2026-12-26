@@ -96,7 +96,7 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    animation: pop var(--motion-duration) var(--motion-curve);
+    animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead);
     transform-origin: top left;
     outline: none;
   }

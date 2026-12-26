@@ -236,7 +236,7 @@ pub struct PartEvent(pub Part);
 
 impl PartialEq for PartEvent {
     fn eq(&self, other: &Self) -> bool {
-        serde_json::to_value(&self.0).ok() == serde_json::to_value(&other.0).ok()
+        api::to_value(&self.0).ok() == api::to_value(&other.0).ok()
     }
 }
 

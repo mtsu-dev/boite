@@ -14,7 +14,7 @@ mod page;
 pub mod reset;
 pub mod room;
 
-pub use alerts::{due, title};
+pub use alerts::due;
 
 use crate::{
     App,
@@ -39,7 +39,7 @@ use api::{
 };
 use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
     env,
@@ -115,6 +115,7 @@ struct Reading {
     /// When its provider was last asked, and what went wrong.
     asked: Option<Time>,
     error: Option<String>,
+    said: Option<Value>,
 }
 
 impl Document for Reading {
@@ -254,12 +255,18 @@ pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<
         let ask = async {
             let found = source.ask(app, account).await?;
             if !is_something(&found.0) {
-                refuse!("No subscription usage limits were returned. Retrying in five minutes.");
+                refuse!(
+                    { "says": "limits-none", "name": provider.name },
+                    "No subscription usage limits were returned. Retrying in five minutes."
+                );
             }
             Ok(found)
         };
-        let late =
-            || Error::Refused(format!("{} did not say its limits within {} s.", provider.name, PATIENCE.as_secs()));
+        let late = || {
+            let seconds = PATIENCE.as_secs();
+            let said = json!({ "says": "limits-late", "name": provider.name, "seconds": seconds });
+            Error::Because(format!("{} did not say its limits within {seconds} s.", provider.name), said)
+        };
         let found = timeout(PATIENCE, ask).await.map_err(|_| late()).flatten();
         app.write(|tx| keep(tx, account, found))
     };
@@ -285,7 +292,8 @@ fn keep(tx: &mut Tx, account: &Account, found: Result<(Limits, Option<Error>)>) 
             let message = format!("Reading the limits of account {} failed: {error:?}", account.id);
             let data = json!({ "accountId": account.id, "providerId": account.provider_id });
             story::told(Level::Warn, "quotas", "quota.read-failed", message, data);
-            Reading { asked, error: Some(error.problem().message), ..before }
+            let said = error.said();
+            Reading { asked, error: Some(error.problem().message), said, ..before }
         }
     };
     reading.put(tx, account.id)?;
@@ -312,7 +320,7 @@ pub fn heard(tx: &mut Tx, account: AccountId, limits: Limits) -> Result<()> {
     merge(&mut reading.limits.windows, limits.windows);
     // It says so with every answer, and it is worth a line of the journal only when it moved.
     if reading.limits != before || reading.error.is_some() {
-        (reading.at, reading.heard, reading.error) = (Some(tx.now), true, None);
+        (reading.at, reading.heard, reading.error, reading.said) = (Some(tx.now), true, None, None);
         reading.put(tx, account)?;
         tell(tx)?;
     }
@@ -391,7 +399,7 @@ fn quota(db: &Db, app: &App, account: Account) -> Result<Quota> {
     let forbidden = policy::check(Rule::QuotaReads).err().filter(|_| tells && !is_unwanted);
     let kept = match &forbidden {
         _ if is_served || !tells => Reading::default(),
-        Some(error) => Reading { error: Some(error.problem().message), ..Reading::default() },
+        Some(error) => Reading { error: Some(error.problem().message), said: error.said(), ..Reading::default() },
         None => kept,
     };
     let status = match &kept {
@@ -415,6 +423,7 @@ fn quota(db: &Db, app: &App, account: Account) -> Result<Quota> {
         source: (status == QuotaStatus::Ready && kept.heard).then_some(Observation::Observation),
         checked_at: kept.at,
         error: kept.error,
+        said: kept.said,
         limits: kept.limits,
         gateway: None,
         alerts: None,

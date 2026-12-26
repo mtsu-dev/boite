@@ -1,6 +1,6 @@
 //! Where a tab goes: to an address, back and forward, or to the page of a tab it takes the place of.
 
-use crate::{console::is_near, tab::Tab};
+use crate::{console::is_near, kit::IDLES_WITHIN, tab::Tab};
 use anyhow::{Context, Result, bail};
 use api::browser::{ColorScheme, Direction, Reply, Sizing};
 use serde::Deserialize;
@@ -30,6 +30,7 @@ pub(crate) struct Gone {
 
 impl Tab {
     pub(crate) async fn leave_for(&self, url: &str) -> Result<Gone> {
+        self.lets_go().await;
         // Its events come once it answered: of a page that left before, nobody hears that it is there.
         if self.is_nowhere() {
             self.session.order("Page.enable", json!({})).await?;
@@ -49,6 +50,12 @@ impl Tab {
             self.turns_to(stays, None);
         }
         gone
+    }
+
+    /// Stops a script that holds the page: nobody leaves such a page, and what it does counts no more.
+    /// Before the order to leave: once the server answered, Chrome keeps every other one until the page is gone.
+    pub async fn lets_go(&self) {
+        self.main().frees(IDLES_WITHIN).await;
     }
 
     /// Stays where it is: while an address is waited for, the page before it does nothing that it is asked.
@@ -209,6 +216,7 @@ impl Tab {
             let page = self.page();
             (page.document, page.moves)
         };
+        self.lets_go().await;
         if direction == Direction::Reload {
             self.session.order("Page.reload", json!({})).await?;
         } else {

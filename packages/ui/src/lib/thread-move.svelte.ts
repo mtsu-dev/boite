@@ -110,7 +110,7 @@ export function startThreadDrag(event: PointerEvent, store: Store, drag: ThreadD
 }
 
 function find(store: Store, threadId: ThreadId): ThreadSummary | null {
-  return store.threads.find((t) => t.id === threadId) ?? (store.openThread?.id === threadId ? store.openThread : null);
+  return store.rowOf(threadId) ?? (store.openThread?.id === threadId ? store.openThread : null);
 }
 
 /** The threads a move takes, the core's rule: an ordinary, kept conversation inside a project, not a sub-thread. */

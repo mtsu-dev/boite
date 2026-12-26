@@ -39,10 +39,10 @@ impl Internet {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let internet = Self { address: listener.local_addr().unwrap().to_string(), ..Self::default() };
         let server = internet.clone();
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let server = server.clone();
-                tokio::spawn(async move { server.answer(stream).await });
+                host::task::spawn(async move { server.answer(stream).await });
             }
         });
         internet

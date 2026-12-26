@@ -1,16 +1,22 @@
 //! The conversation on screen: what was said in it, and what the core tells of it while it is.
 
 use super::{Said, changes::put, page, readable};
-use crate::team::Team;
+use crate::{
+    shown::{Held, Which},
+    team::Team,
+};
 use api::{
     MessageId, ThreadId, TurnId,
-    activity::Activity,
+    activity::{Activity, ActivityKind, Course, Suggestion},
     messages::{self, Head, MessageState, Part, Role},
     pulls::LinkedPullRequest,
     threads::{BackgroundRecord, BackgroundTask, Command, Snapshot},
     turns::{Turn, TurnStatus},
 };
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+};
 
 pub struct Conversation {
     pub thread: ThreadId,
@@ -24,11 +30,17 @@ pub struct Conversation {
     pub(super) waits: bool,
     /// From which message on the person took back what was said. It comes back until something else is.
     pub taken: Option<MessageId>,
+    /// What its agent thinks the person says next.
+    pub suggestion: Option<Suggestion>,
     /// The pull requests it is about.
     pub pulls: Vec<LinkedPullRequest>,
     /// The subagents it gave work to.
     pub team: Option<Team>,
+    /// They are paused: none begins until a person lets them go on.
+    pub paused: bool,
     pub doing: Doing,
+    /// Those of its files that a person asked for.
+    pub files: HashMap<Which, Held>,
 }
 
 /// What its agent set itself to do, and what it left running in the background.
@@ -39,6 +51,15 @@ pub struct Doing {
     pub ended: Vec<BackgroundRecord>,
     /// Another number at each change.
     pub revision: u64,
+}
+
+impl Doing {
+    pub fn course(&self, kind: ActivityKind) -> Option<&Course> {
+        match kind {
+            ActivityKind::Goal => self.activity.goal.as_ref().map(|goal| &goal.course),
+            ActivityKind::Loop => self.activity.r#loop.as_ref().map(|again| &again.course),
+        }
+    }
 }
 
 pub struct Message {
@@ -65,19 +86,41 @@ impl From<Snapshot> for Conversation {
             commands: shown.commands,
             waits: false,
             taken: None,
+            suggestion: shown.suggestion,
             pulls: Vec::new(),
             team: None,
+            paused: false,
             doing: Doing {
                 activity: shown.activity,
                 running: shown.background,
                 ended: shown.background_history,
                 revision: revision(),
             },
+            files: HashMap::new(),
         }
     }
 }
 
 impl Conversation {
+    #[cfg(test)]
+    pub fn holding(thread: ThreadId, messages: Vec<Message>, turns: Vec<Turn>) -> Self {
+        Self {
+            thread,
+            messages,
+            before: None,
+            turns,
+            commands: Vec::new(),
+            waits: false,
+            taken: None,
+            suggestion: None,
+            pulls: Vec::new(),
+            team: None,
+            paused: false,
+            doing: Doing::default(),
+            files: HashMap::new(),
+        }
+    }
+
     /// Whether the agent waits for the person.
     pub fn waits(&self) -> bool {
         self.waits
@@ -129,10 +172,19 @@ impl Conversation {
                 its.for_each(|message| (message.revision, message.done) = (now, now));
                 put(&mut self.turns, *turn, |turn| turn.id);
             }
+            Said::Switched(now) => {
+                if let Some(turn) = self.turns.iter_mut().find(|turn| turn.id == now.turn_id) {
+                    turn.switched = now.switched;
+                    turn.execution.effort = now.effort.unwrap_or(turn.execution.effort.take());
+                    let turn = turn.clone();
+                    self.hear(Said::Turn(Box::new(turn)));
+                }
+            }
             Said::Commands(changed) => self.commands = changed.commands,
             Said::Activity(changed) => {
                 (self.doing.activity, self.doing.revision) = (changed.activity, revision());
             }
+            Said::Suggested(suggestion) => self.suggestion = suggestion,
             Said::Background(changed) => {
                 (self.doing.running, self.doing.ended) = (changed.tasks, changed.history);
                 self.doing.revision = revision();
@@ -142,8 +194,17 @@ impl Conversation {
                 self.touch();
             }
             Said::Team(team) => {
+                let config = &team.config;
+                self.paused = team.root_thread_id == self.thread && config.enabled && config.paused;
                 let before = self.team.take();
                 self.team = Team::of(self, &team, before);
+            }
+            Said::File(which, held) => {
+                match held {
+                    Some(held) => drop(self.files.insert(which, held)),
+                    None => drop(self.files.remove(&which)),
+                }
+                self.change(which.0, |_| false);
             }
             Said::Worked(works) => {
                 if let Some(team) = &mut self.team {
@@ -193,6 +254,11 @@ impl Conversation {
         self.messages.iter().rev().find_map(said)
     }
 
+    /// The place of a message among those that are known.
+    pub fn item(&self, id: MessageId) -> Option<usize> {
+        self.messages.iter().position(|message| message.head.id == id)
+    }
+
     pub fn running(&self) -> Option<&Turn> {
         self.turns.iter().find(|turn| turn.status == TurnStatus::Running)
     }
@@ -232,18 +298,7 @@ mod tests {
 
     fn open(messages: Vec<Message>) -> (ThreadId, Store) {
         let thread = ThreadId::new();
-        let open = Conversation {
-            thread,
-            messages,
-            before: None,
-            turns: Vec::new(),
-            commands: Vec::new(),
-            waits: false,
-            taken: None,
-            pulls: Vec::new(),
-            team: None,
-            doing: Doing::default(),
-        };
+        let open = Conversation::holding(thread, messages, Vec::new());
         (thread, Store { open: Some(open), ..Store::default() })
     }
 

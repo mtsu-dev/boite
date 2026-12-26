@@ -4,10 +4,11 @@
 use super::Here;
 use crate::{
     app::Order,
-    facts::Facts,
+    facts::{Fact, Facts, Mark},
     form::{Field, Form},
     sheet::Look,
-    texts::{COPY, REMOVE, Text},
+    store::News,
+    texts::{self, COPY, REMOVE, SAVE, Text},
     words::Words,
 };
 use api::remote::{Access, AccessParams, Draft, Outcome, Remove, Rotate, Save, SaveParams, Try, Went};
@@ -60,18 +61,20 @@ pub fn show(form: &mut Form, here: &Here) {
         for access in &all {
             form.part(access.id, true, |form| one(form, access));
         }
-        let problems = [facts.of::<Save>().and_then(Result::err), facts.of::<Rotate>().and_then(Result::err)];
-        for problem in problems.into_iter().flatten() {
+        if let Some(Err(problem)) = facts.of::<Rotate>() {
             form.note(problem, theme.danger);
         }
         if all.len() >= MOST {
             return;
         }
         let look = Field { hint: words.say(ADD_HINT), wide: 380.0, ..Field::default() };
-        if let Some(name) = form.field(words.say(ADD), "", "", look).filter(|name| !name.trim().is_empty()) {
+        if let Some(name) = form.sends(words.say(ADD), "", "", look, words.say(texts::ADD)) {
             let agent_id = here.profile.id;
             let value = Draft { agent_id, name, enabled: true, notify_url: None, notify_header: None, on_reply: true };
-            form.orders.push(Order::learn::<Save>(SaveParams { id: None, expected_revision: None, value }));
+            let (mark, params) =
+                (form.entrust(words.say(ADD)), SaveParams { id: None, expected_revision: None, value });
+            // The answer has its key, which shows until it is hidden.
+            form.orders.push(Order::hands::<Save>(mark, params, |made| News::Learned(Fact::of::<Save>(Ok(made)))));
         }
     });
 }
@@ -94,13 +97,14 @@ fn one(form: &mut Form, access: &Access) {
         notify_header: None,
         on_reply: access.notify.on_reply,
     };
-    let save = |value: Draft| {
-        Order::tell::<Save>(SaveParams { id: Some(access.id), expected_revision: Some(access.revision), value })
+    let save = |mark: Mark, value: Draft| {
+        let params = SaveParams { id: Some(access.id), expected_revision: Some(access.revision), value };
+        Order::hands::<Save>(mark, params, |_| News::Done)
     };
     let rect = form.told(&access.name, "", &went(words, access), 48.0);
     let flips =
         crate::form::switch(form.ui, form.view.set, rect.center(), &words.fill(ON, &access.name), access.enabled);
-    form.orders.extend(flips.then(|| save(Draft { enabled: !access.enabled, ..same.clone() })));
+    form.orders.extend(flips.then(|| save(Mark::next(), Draft { enabled: !access.enabled, ..same.clone() })));
     if form.button(&access.endpoint_path, words.say(PATH), words.say(COPY), Look::Bare) {
         form.orders.push(Order::Copy(access.endpoint_path.clone()));
     }
@@ -109,9 +113,9 @@ fn one(form: &mut Form, access: &Access) {
     }
     let url = access.notify.url.as_deref().unwrap_or_default();
     let look = Field { wide: 380.0, hint: "https://", ..Field::default() };
-    if let Some(url) = form.field(words.say(URL), words.say(URL_HINT), url, look) {
-        let notify_url = Some(url.trim().to_string()).filter(|url| !url.is_empty());
-        form.orders.push(save(Draft { notify_url, ..same.clone() }));
+    if let Some(url) = form.sends(words.say(URL), words.say(URL_HINT), url, look, words.say(SAVE)) {
+        let (mark, notify_url) = (form.entrust(words.say(URL)), Some(url).filter(|url| !url.is_empty()));
+        form.orders.push(save(mark, Draft { notify_url, ..same.clone() }));
     }
     if access.notify.url.is_some() {
         notice(form, access, &same, save);
@@ -141,18 +145,19 @@ fn once(form: &mut Form, token: &str) {
 }
 
 /// How Boite calls the outside agent back.
-fn notice(form: &mut Form, access: &Access, same: &Draft, save: impl Fn(Draft) -> Order) {
+fn notice(form: &mut Form, access: &Access, same: &Draft, save: impl Fn(Mark, Draft) -> Order) {
     let words = form.view.set.words;
     let hint = if access.notify.has_header { words.say(KNOWN) } else { "" };
     let look = Field { wide: 380.0, hint, secret: true, ..Field::default() };
-    if let Some(header) = form.field(words.say(HEADER), words.say(HEADER_HINT), "", look) {
-        form.orders.push(save(Draft { notify_header: Some(Some(header)), ..same.clone() }));
+    if let Some(header) = form.sends(words.say(HEADER), words.say(HEADER_HINT), "", look, words.say(SAVE)) {
+        let mark = form.entrust(words.say(HEADER));
+        form.orders.push(save(mark, Draft { notify_header: Some(Some(header)), ..same.clone() }));
     }
-    if access.notify.has_header && form.button("", "", words.say(CLEAR), Look::Bare) {
-        form.orders.push(save(Draft { notify_header: Some(None), ..same.clone() }));
+    if access.notify.has_header && form.sure("", words.say(CLEAR)) {
+        form.orders.push(save(Mark::next(), Draft { notify_header: Some(None), ..same.clone() }));
     }
     if form.switch(words.say(ON_REPLY), "", access.notify.on_reply) {
-        form.orders.push(save(Draft { on_reply: !access.notify.on_reply, ..same.clone() }));
+        form.orders.push(save(Mark::next(), Draft { on_reply: !access.notify.on_reply, ..same.clone() }));
     }
     if form.button("", "", words.say(TEST), Look::Outline) {
         form.orders.push(Order::tell::<Try>(AccessParams { access_id: access.id }));

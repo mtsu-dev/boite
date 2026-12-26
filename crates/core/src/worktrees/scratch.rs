@@ -17,13 +17,13 @@ use api::{
     projects::Project,
     worktrees::{Action, Item, ItemKind},
 };
+use host::task::spawn_blocking;
 use std::{
     collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
-use tokio::task::spawn_blocking;
 
 /// When the core looks: after its start, and from then on.
 const FIRST: Duration = Duration::from_secs(10 * 60);
@@ -56,7 +56,7 @@ pub(super) fn start(tx: &mut Tx) -> Result<()> {
 
 pub fn due(tx: &mut Tx) -> Result<()> {
     tx.then(|app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             if let Err(error) = all(app, true).await {
                 log!("the cleanup of scratch folders failed: {error:?}");
             }

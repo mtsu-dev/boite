@@ -61,10 +61,10 @@ pub fn check_again(tx: &Tx, thread: &Thread, turn: &Turn, asked: &ResumeParams) 
     let named = asked.model.clone().unwrap_or_else(|| ran.0.clone());
     let (model, effort) = plain(&listed, (named, asked.effort.clone().flatten()));
     if model != ran.0 {
-        refuse!("this turn already resumed on another model");
+        refuse!({ "says": "resumed-model" }, "this turn already resumed on another model");
     }
     if effort != ran.1 && (asked.effort.is_some() || effort.is_some()) {
-        refuse!("this turn already resumed with another reasoning effort");
+        refuse!({ "says": "resumed-effort" }, "this turn already resumed with another reasoning effort");
     }
     Ok(())
 }

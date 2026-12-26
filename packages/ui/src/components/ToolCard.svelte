@@ -48,6 +48,7 @@
   import ChangeCount from './ChangeCount.svelte';
   import Spinner from './Spinner.svelte';
   import { chatPrefs } from '../lib/chat-prefs.svelte';
+  import { writtenText } from '../lib/written-text';
   import type { Store } from '../lib/store.svelte';
   import { lastHeard, machineAway } from '../lib/machine-away';
 
@@ -251,7 +252,7 @@
 
 {#snippet outputBody()}
   {@const chunks = status === 'running' || streaming || output === null ? null : chunksOf(output)}
-  <pre class="mono" data-testid="tool-output">{#if chunks}{#each chunks as chunk}<span class="chunk" style:contain-intrinsic-block-size="auto {chunk.lines}lh">{chunk.text}</span>{/each}{:else}{output ?? strings.chat.noOutput}{/if}</pre>
+  <pre class="mono" data-testid="tool-output">{#if chunks}{#each chunks as chunk}<span class="chunk" style:contain-intrinsic-block-size="auto {chunk.lines}lh">{chunk.text}</span>{/each}{:else}<span use:writtenText={[output ?? strings.chat.noOutput]}></span>{/if}</pre>
 {/snippet}
 
 <div class="tool" data-testid="tool-card" data-status={status} data-streaming={streaming} data-family={family}>
@@ -329,7 +330,7 @@
             {#if streaming}
               <pre
                 class="mono"
-                data-testid="tool-input">{inputText}<span class="cursor" aria-label={strings.chat.streaming}></span></pre>
+                data-testid="tool-input"><span use:writtenText={[inputText ?? '']}></span><span class="cursor" aria-label={strings.chat.streaming}></span></pre>
             {:else if !inputDeferred}
               <pre class="mono" class:clamped data-testid="tool-input">{inputJson}</pre>
               {#if clamped}

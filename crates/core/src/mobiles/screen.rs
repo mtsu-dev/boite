@@ -111,7 +111,11 @@ async fn look(app: &'static App, target: &Target) -> Result<Arc<Picture>> {
             }
             _ => {
                 let why = if ran.ok || ran.why.is_empty() { "not a PNG" } else { &ran.why };
-                refuse!({ "deviceId": id }, "the screen of {} could not be captured: {why}", target.mobile.name)
+                refuse!(
+                    { "says": "device-screen", "name": target.mobile.name, "why": why, "deviceId": id },
+                    "the screen of {} could not be captured: {why}",
+                    target.mobile.name
+                )
             }
         }
     };
@@ -137,7 +141,10 @@ pub async fn input(ctx: Ctx, asked: InputParams) -> Result<Sent> {
     let target = ready(ctx, asked.thread_id, &id)?;
     if target.mobile.platform == Platform::Ios {
         let how = "drive them with xcrun simctl from the agent";
-        refuse!({ "deviceId": id }, "iOS Simulators are view-only in the Device panel; {how}");
+        refuse!(
+            { "says": "device-ios", "how": how, "deviceId": id },
+            "iOS Simulators are view-only in the Device panel; {how}"
+        );
     }
     let via = if let Some(film) = film::playing(app, &id) {
         film.act(&act).await?;
@@ -145,7 +152,9 @@ pub async fn input(ctx: Ctx, asked: InputParams) -> Result<Sent> {
     } else {
         let words = match words(&act, target.mobile.kind == Kind::Emulator) {
             Ok(words) => words,
-            Err(Cannot::Turn) => refuse!("without the live stream, only an emulator rotates from the panel"),
+            Err(Cannot::Turn) => {
+                refuse!({ "says": "device-turn" }, "without the live stream, only an emulator rotates from the panel")
+            }
             Err(Cannot::Send(what)) => {
                 let how = films(app)?.err().unwrap_or_else(|| "show the device in the Device panel to start it".into());
                 refuse!({ "deviceId": id }, "{what} needs the device's live stream (adb input cannot send it): {how}")

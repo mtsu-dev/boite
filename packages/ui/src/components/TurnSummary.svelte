@@ -84,17 +84,20 @@
   const hidden = $derived(page.hidden);
   const running = $derived(turn.status === 'running');
   const stale = $derived(running && heard !== null);
+  /** The person clicked Stop: the line says so from then on, for as long as the agent takes to end. */
+  const stopping = $derived(running && !stale && store?.stopping === turn.id);
   /** A running turn held on the user (a permission or a question): the card that asks says so, so the line says no time and no "Working". */
-  const held = $derived(running && waiting && !stale);
+  const held = $derived(running && waiting && !stale && !stopping);
   /** The second clock ticks while the turn runs and the page is on screen; a settled turn keeps the time it stopped at. */
   const now = $derived((running ? secondClock.now : Date.now()) + clockOffset);
   const compactOperation = $derived(turn.execution?.operation === 'compact');
   const observed = $derived(running && !waiting && !stale && progress?.turnId === turn.id ? progress : null);
-  const compacting = $derived(running && !waiting && !stale && (compactOperation || observed?.phase === 'compacting'));
+  const compacting = $derived(running && !waiting && !stale && !stopping && (compactOperation || observed?.phase === 'compacting'));
   const starting = $derived(observed?.phase === 'starting');
   const lastUpdate = $derived(!stale ? '' : now - heard! < 60_000 ? strings.chat.lastUpdateNow : fill(strings.chat.lastUpdate, { time: relativeTime(heard!, now) }));
   const label = $derived.by(() => {
     if (stale) return lastUpdate;
+    if (stopping) return strings.terminal.run.stopping;
     if (compacting) return strings.chat.compacting;
     if (starting) return strings.chat.progress.starting;
     if (turn.status === 'done') return compactOperation ? strings.chat.compactionUnknown : strings.notify.done;
@@ -165,7 +168,7 @@
 {#snippet metric(id: string, text: string | null, title?: string, quiet = false, meta = false)}
   <span class="metric" class:meta><span class="dot ui-label" aria-hidden="true">·</span><span class="ui-label" class:quiet data-testid={id} {title}>{text}</span></span>
 {/snippet}
-{#if turn.status !== 'queued' && !(held && !still) && !(running && activeTool && !waiting && !stale && background.length === 0 && !observed && !compacting) && !(tucked && settled && !marked)}
+{#if turn.status !== 'queued' && !(held && !still) && !(running && activeTool && !waiting && !stale && background.length === 0 && !observed && !compacting && !stopping) && !(tucked && settled && !marked)}
   <div class="summary" class:compacting class:stale class:settled class:pointed class:marked class:resting class:paused={hidden || waiting} data-testid="turn-summary" data-status={turn.status} data-tucked={tucked ? '' : undefined} data-reveal={`turn:${turn.id}`} role="status" aria-label={label} title={label}>
     {#if compacting}
       <span class="compaction-icon"><Spinner size={16} paused={hidden || waiting} /></span>
@@ -178,16 +181,16 @@
     {:else}
     <!-- A finished turn needs no tick: its time and the answer above already say it ended; only a failure or a stop is marked. -->
     {#if turn.status === 'error'}{#if !carded}<CircleAlert size={14} />{/if}{:else if turn.status === 'stopped'}<Square size={12} />{:else if turn.status !== 'done' && !activeContent && !activeTool && !stale && !held}<Spinner size={12} paused={hidden || waiting} />{/if}
-    {#if stale || starting || (spent !== null && !held)}
+    {#if stale || starting || stopping || (spent !== null && !held)}
       <span class="ui-label meta"
         data-testid={stale ? 'turn-last-update' : 'turn-elapsed'}
         title={stale ? exactTime(heard!) : ownLabel}
-      >{stale ? lastUpdate : starting ? label + (own === null ? '' : ` · ${elapsed(own)}`) : fill(elapsedLabel, { time: elapsed(spent!) })}</span>
+      >{stale ? lastUpdate : starting || stopping ? label + (own === null ? '' : ` · ${elapsed(own)}`) : fill(elapsedLabel, { time: elapsed(spent!) })}</span>
     {/if}
     {#if wait >= 1000 && !held && !stale && !compactOperation}
       {@render metric('turn-waited', fill(strings.chat.waitedForYou, { time: elapsed(wait) }))}
     {/if}
-    {#if ownLabel && own !== null && !stale && !starting && !held}
+    {#if ownLabel && own !== null && !stale && !starting && !stopping && !held}
       <!-- This reply's own share, beside the total it is part of; where there is no pointer, the "i" says it too. -->
       {@render metric('turn-own-time', fill(strings.chat.turnOwnShare, { time: elapsed(own) }), ownLabel, false, true)}
     {/if}
@@ -205,19 +208,23 @@
       {@render metric('turn-finished-at', finishedLabel, exactTime(turn.finishedAt), false, true)}
     {/if}
     {#if (steps || memory) && !running}
-      <!-- The count and the memory mark wrap as one, so the mark never starts a line alone. -->
+      <!-- The count and the memory mark wrap as one, so the mark never starts a line alone; a phone gives the mark its own line, under the buttons. -->
       <span class="metric marks">
         {#if steps}
-          <span class="dot ui-label" aria-hidden="true">·</span>
-          <button type="button" class="mark steps" aria-expanded={steps.open} title={steps.open ? fold.hideSteps : fold.showSteps} onclick={steps.toggle} data-testid="turn-steps">
-            <span class="ui-label">{steps.words}</span><span class="fold-caret" class:open={steps.open} aria-hidden="true"><ChevronRight size={11} /></span>
-          </button>
+          <span class="metric">
+            <span class="dot ui-label" aria-hidden="true">·</span>
+            <button type="button" class="mark steps" aria-expanded={steps.open} title={steps.open ? fold.hideSteps : fold.showSteps} onclick={steps.toggle} data-testid="turn-steps">
+              <span class="ui-label">{steps.words}</span><span class="fold-caret" class:open={steps.open} aria-hidden="true"><ChevronRight size={11} /></span>
+            </button>
+          </span>
         {/if}
         {#if memory}
-          <span class="dot ui-label" aria-hidden="true">·</span>
-          <button type="button" class="mark memory" data-status={memory.pass.status} title={memoryTitle} aria-label={memoryTitle} disabled={!memory.open} onclick={memory.open} data-testid="memory-pass">
-            <span class="ui-label">{fold.memory[memory.pass.status]}</span>
-          </button>
+          <span class="metric memory-line">
+            <span class="dot ui-label" aria-hidden="true">·</span>
+            <button type="button" class="mark memory" data-status={memory.pass.status} title={memoryTitle} aria-label={memoryTitle} disabled={!memory.open} onclick={memory.open} data-testid="memory-pass">
+              <span class="ui-label">{fold.memory[memory.pass.status]}</span>
+            </button>
+          </span>
         {/if}
       </span>
     {/if}
@@ -263,9 +270,11 @@
   .metric { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
   .tail { display: inline-flex; }
   .summary[data-status='running'] { color: var(--color-muted-foreground); }
-  /* The machine is away: how old the turn's last known state is comes before it, at the top of its message (a
-     flex column), and what it said follows as history (AssistantMessage's `stale`). */
-  .summary.stale { order: -1; margin-top: 0; margin-bottom: var(--chat-block-gap); color: var(--color-foreground); }
+  /* The machine is away: how old the turn's last known state is, where its clock ran, so a link that drops for a second
+     moves nothing under the eye. Past `--dur-away` it goes first in its message (a flex column), and what the turn said
+     follows as history (AssistantMessage's `stale`). */
+  .summary.stale { color: var(--color-foreground); animation: away-first 0s var(--dur-away) forwards; }
+  @keyframes away-first { to { order: -1; margin-top: 0; margin-bottom: var(--chat-block-gap); } }
   /* Read on demand: the message under the pointer or the keyboard shows it, a finger always does. */
   .summary.settled { opacity: 0; transition: opacity var(--dur-2); }
   :global(.message:hover) .summary.settled, .summary.settled.pointed, .summary.settled:has(:focus-visible), .summary.settled:not(:has(.tail)) { opacity: 1; }
@@ -297,19 +306,28 @@
   .details { display: none; }
   /* The count's dot hides but keeps its room: taken out, the count opened the line under the clip and lost its number. */
   .summary.settled.marked .meta { display: none; }
-  .summary.settled.marked .marks > .dot:first-child { visibility: hidden; }
-  :global(.message:hover) .summary.settled.marked .meta, .summary.settled.marked.pointed .meta, .summary.settled.marked:has(:focus-visible) .meta { display: inline-flex; }
-  :global(.message:hover) .summary.settled.marked .marks > .dot:first-child, .summary.settled.marked.pointed .marks > .dot:first-child, .summary.settled.marked:has(:focus-visible) .marks > .dot:first-child { visibility: visible; }
+  .summary.settled.marked .marks > :first-child > .dot { visibility: hidden; }
+  :global(.message:hover) .summary.settled.marked .metric.meta, .summary.settled.marked.pointed .metric.meta, .summary.settled.marked:has(:focus-visible) .metric.meta { display: inline-flex; }
+  /* A block: a flex box takes no `text-box`, and the line grew by 9 px. */
+  :global(.message:hover) .summary.settled.marked .meta:not(.metric), .summary.settled.marked.pointed .meta:not(.metric), .summary.settled.marked:has(:focus-visible) .meta:not(.metric) { display: block; }
+  :global(.message:hover) .summary.settled.marked .marks > :first-child > .dot, .summary.settled.marked.pointed .marks > :first-child > .dot, .summary.settled.marked:has(:focus-visible) .marks > :first-child > .dot { visibility: visible; }
   /* The thread's last line says how long at rest even when it counts steps. */
-  .summary.settled.marked.resting .meta:not(.metric) { display: inline-flex; }
-  .summary.settled.marked.resting .marks > .dot:first-child { visibility: visible; }
+  .summary.settled.marked.resting .meta:not(.metric) { display: block; }
+  .summary.settled.marked.resting .marks > :first-child > .dot { visibility: visible; }
   @media (hover: none) {
     .summary.settled .metric.meta { display: none; }
-    .summary.settled.marked .meta:not(.metric) { display: inline-flex; }
-    .summary.settled.marked .marks > .dot:first-child { visibility: visible; }
+    .summary.settled.marked .meta:not(.metric) { display: block; }
+    .summary.settled.marked .marks > :first-child > .dot { visibility: visible; }
     .details { display: inline-flex; }
     /* The row starts where the answer's text does. */
     .summary.settled:not(.compacting) { margin-left: calc(-1 * var(--lead)); }
+  }
+  /* On a phone the memory mark, which comes and changes its words after the turn, stands on a line of its own under the
+     buttons, whose places it leaves alone. Under the thread's last answer it stands in the room below, so nothing moves. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .marks { display: contents; }
+    .memory-line { order: 1; flex-basis: 100%; height: 18px; margin-top: -6px; }
+    .summary.settled.resting:has(.memory-line) { margin-bottom: -16px; }
   }
   /* The turn's changes on the line: the count right after the steps, its diff button at the line's end, the list
      and the diff under the line at its text's start (the clip hides what starts further left). */
@@ -320,6 +338,7 @@
   /* The line stays 18 px; the target reaches 28 px, a pointer's least, over the gap around it. */
   .mark::after, .stop-background::after { content: ''; position: absolute; inset: -5px; }
   .mark::after { inset-inline: 0; }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .mark.memory::after { bottom: 0; } }
   .mark:hover:not(:disabled), .mark:focus-visible { color: var(--color-foreground); background: none; }
   .mark:disabled { cursor: default; }
   .mark.memory[data-status='running'] { animation: pulse 1.6s var(--loop-ease-in-out-48) infinite var(--loops); }

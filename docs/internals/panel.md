@@ -75,8 +75,9 @@ approved source ids to their current values. Subscribe to redraw on changes.
 An app can have twelve sources, including pending requests. Only approved
 sources refresh without a model or open client. Data events skip the launcher.
 A read with a matching `knownVersion` reuses the client's HTML and returns
-an empty HTML field. File reads use the project root every five seconds,
-returning JSON for a .json file and text otherwise. The thread source follows
+an empty HTML field. A file of the project is read when the system says that it changed, and every
+minute; where the system cannot tell, every five seconds. It comes as JSON for a
+.json file and as text otherwise. The thread source follows
 status and timestamps. Public HTTPS JSON uses a fresh connection to a checked
 public address every minute, subject to [admin policy](enterprise.md).
 File and HTTPS responses are limited to 128 KiB. Revoke removes a grant and

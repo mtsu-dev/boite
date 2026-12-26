@@ -4,18 +4,20 @@ use super::{App, PAGE, PAGE_BYTES, Shown};
 use crate::{
     ask::Ask,
     experiments::Experiment,
+    incidents,
     mochis::{Here, Sheet},
-    pages::mcp::signs,
+    pages::{Page, mcp::signs, sights},
+    secret,
     store::{Change, Conversation, News, Said, page, readable},
     work::Source,
 };
 use api::{
-    ById, Empty, MessageId, Method, ProjectId, ThreadId, accounts,
+    ById, Empty, MessageId, Method, ProjectId, ThreadId, accounts, announcements,
     composer::{Key, ListPage, PageParams},
     installs, keybindings,
     mcp::{Listed, Standing},
     messages::{self, Light, Part},
-    mochis, permissions, projects, providers, pulls, questions,
+    mochis, permissions, policy, projects, providers, pulls, questions,
     rules::SomeId,
     settings,
     steps::{Steps, StepsParams},
@@ -37,6 +39,8 @@ impl App {
             Ask::learn::<accounts::Quotas>(accounts::QuotasParams { refresh: false, request_id: None }),
             Ask::learn::<update::Get>(api::Refresh { refresh: false }),
             Ask::learn::<installs::Updates>(api::Refresh { refresh: false }),
+            Ask::learn::<policy::Get>(Empty {}),
+            Ask::learn::<announcements::List>(Empty {}),
         ] {
             errand.run(&self.link);
         }
@@ -56,6 +60,7 @@ impl App {
     pub(super) fn requests(&self) {
         self.link.keep::<permissions::List>(threads::AboutParams::default(), Change::Permissions);
         self.link.keep::<questions::List>(threads::AboutParams::default(), Change::Questions);
+        secret::ask(&self.link);
     }
 
     /// What is written and not sent in every conversation, a page at a time: the list marks them.
@@ -70,8 +75,19 @@ impl App {
     pub(super) fn ask_page(&self) {
         if let Shown::Settings(page) = self.shown {
             page.asks().iter().for_each(|ask| ask.run(&self.link));
+            if page == Page::Machines {
+                sights::asks(&self.store).iter().for_each(|ask| ask.run(&self.link));
+            }
         }
+        self.ask_incidents(self.store.projects.iter().map(|project| project.id).collect());
         self.ask_sheet();
+    }
+
+    /// The incidents of these projects, while the page shows them.
+    pub(super) fn ask_incidents(&self, projects: Vec<ProjectId>) {
+        if self.shown == Shown::Incidents {
+            incidents::ask(&projects, &self.link);
+        }
     }
 
     /// Where the sign-in of each server stands, which has a question of its own.
@@ -98,11 +114,14 @@ impl App {
     pub(super) fn list(&self) {
         let params = threads::ListParams { include_archived: self.sidebar.kept.display.done, ..Default::default() };
         self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::Threads));
-        self.sidebar.put_away().into_iter().for_each(|project| self.put_away(project));
+        self.sidebar.put_away().into_iter().for_each(|project| self.put_away(Some(project)));
+        if self.sidebar.shows_archived() {
+            self.put_away(None);
+        }
     }
 
-    pub(super) fn put_away(&self, project: ProjectId) {
-        let params = threads::ListParams { project_id: Some(project), include_archived: true };
+    pub(super) fn put_away(&self, project_id: Option<ProjectId>) {
+        let params = threads::ListParams { project_id, include_archived: true };
         self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::PutAway));
     }
 
@@ -173,6 +192,17 @@ impl App {
             messages::ListParams { thread_id, before: Some(before), after: None, from: None, limit, max_bytes, light };
         self.link
             .ask::<messages::List>(params, move |older| News::Older(thread_id, page(&older.messages), older.before));
+    }
+
+    /// Fetches the plans of a page, which are read without being opened.
+    pub(super) fn plans(&self) {
+        let messages = self.store.open.iter().flat_map(|open| &open.messages);
+        for message in messages {
+            let parts = message.parts.iter().enumerate().filter(|(_, part)| crate::plan::comes(part));
+            for (index, _) in parts {
+                self.complete((message.head.id, index));
+            }
+        }
     }
 
     /// Fetches all of a part that a person opened, when the page only had a light copy of it.

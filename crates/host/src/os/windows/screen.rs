@@ -5,6 +5,7 @@ use super::{
     checked, wide,
 };
 use crate::frame::{Exit, Size};
+use crate::task::spawn_blocking;
 use std::{
     collections::BTreeMap,
     env,
@@ -19,7 +20,7 @@ use std::{
     sync::{Arc, Mutex},
     thread,
 };
-use tokio::{process::Command, task::spawn_blocking};
+use tokio::process::Command;
 use windows_sys::{
     Wdk::System::SystemServices::RtlGetVersion,
     Win32::System::{

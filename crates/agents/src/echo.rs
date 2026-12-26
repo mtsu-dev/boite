@@ -42,7 +42,7 @@ pub use agent::run;
 
 use crate::{
     About, Ask, Attachment, Background, Cached, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session,
-    cache, read::string,
+    cache, read::string, written,
 };
 use api::{
     accounts::{Limits, Window},
@@ -52,7 +52,7 @@ use api::{
 };
 use lines::{Input, Output};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::value::RawValue;
 use std::{env, mem::take, path::Path};
 
 /// Set for a session that only answers.
@@ -296,8 +296,8 @@ impl Codec for Echo {
         self.hears
     }
 
-    fn save(&self) -> Value {
-        json!(self)
+    fn save(&self) -> Box<RawValue> {
+        written(self)
     }
 }
 

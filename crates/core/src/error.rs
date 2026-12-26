@@ -12,6 +12,8 @@ pub enum Error {
     /// takes, `limit: expected 1 to 200` or `enabled must be a boolean`, reaches the client as [`Error::Invalid`].
     Refused(String),
     /// The same, for a client that acts on it: the JSON says which refusal it is, so it stays one whatever its words.
+    /// One that a person reads on a screen has a code there, `says`, and what the text names: the interface has its
+    /// own words for it, in the language of that person.
     Because(String, Value),
     NotFound(String),
     /// The same, for a client that acts on it.
@@ -77,6 +79,11 @@ impl Error {
     pub fn as_refusal(&self) -> Option<Self> {
         let Problem { code: code::INVALID_PARAMS, message, data } = self.problem() else { return None };
         Some(Self::Because(message, data.unwrap_or_default()))
+    }
+
+    /// What a client says it with in the language of its person, for what is kept beside its text.
+    pub fn said(&self) -> Option<Value> {
+        self.problem().data.filter(|data| data["says"].is_string())
     }
 
     /// For the few places that end the process on an error.

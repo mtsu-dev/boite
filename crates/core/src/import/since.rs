@@ -320,7 +320,7 @@ impl Old {
     /// was cut counts as well.
     pub(super) fn look(&self) -> Result<Since> {
         let before = self.app.read(|view| view.document::<Value>(&mark(SEEN)))?;
-        let mut before = serde_json::from_value::<Option<Seen>>(before).ok().flatten();
+        let mut before = api::from_value::<Option<Seen>>(&before).ok().flatten();
         let (is_first, at) = (before.is_none(), self.at()?);
         if before.as_ref().is_some_and(|before| before.at[0].as_i64() > at[0].as_i64()) {
             log!("import: that journal is an older one than the last time: what is not in it stays here");

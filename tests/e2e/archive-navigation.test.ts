@@ -35,7 +35,7 @@ test('the filter and settings search open the same archive and its rows open rea
       await page!.waitFor(screensSettled);
       await page!.click('[data-testid=mobile-settings-archived]');
       await page!.waitFor(screensSettled);
-      await page!.waitFor(`document.querySelector('.settings-screen:not([inert]) [data-testid=mobile-settings-header] h1')?.textContent.includes('Archived conversations')`);
+      await page!.waitFor(`document.querySelector('[data-testid=mobile-settings-header]:not([inert]) h1')?.textContent.includes('Archived conversations')`);
     };
     await openPhoneArchive();
     expect(await page.text('[data-testid=mobile-settings-page-scope]')).toContain('Conversations archived on');

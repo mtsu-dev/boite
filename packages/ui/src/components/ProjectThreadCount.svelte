@@ -4,7 +4,7 @@
   import { fill, strings } from '../lib/strings';
 
   let { entry }: { entry: ProjectEntry } = $props();
-  const total = $derived(entry.machine.store.threadsOf(entry.project.id).length);
+  const total = $derived(entry.machine.store.glancesOf(entry.project.id).length);
   const label = $derived(fill(total === 1 ? strings.sidebar.threadCountOne : strings.sidebar.threadCountMany, { count: count(total) }));
 </script>
 

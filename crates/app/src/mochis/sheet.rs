@@ -1,12 +1,14 @@
 //! What covers the conversation of a mochi: its settings, its brain, or the form of a new one.
 
 mod brain;
+mod engine;
 mod new;
 mod remote;
 pub mod routines;
 mod rules;
 pub mod runs;
 
+pub use engine::ENGINE;
 pub use new::NEW;
 pub use rules::{MORNING, notifies};
 
@@ -17,7 +19,7 @@ use crate::{
     form::{self, Form, Written},
     models::Picker,
     sheet::icon_button,
-    texts::{PAUSED, SETTINGS_OF, Text},
+    texts::{PAUSED, SETTINGS_OF, STATUS, Text},
     theme::{Face, Theme, icon},
 };
 use api::{
@@ -35,7 +37,6 @@ const KEPT: Text = Text(
     "The identity and memory stay when you change its model.",
     "Changer de modèle conserve son identité et sa mémoire.",
 );
-const STATUS: Text = Text("Status", "État");
 /// How tall the bar over the page is.
 const BAR: f32 = 56.0;
 const ACTIVE: Text = Text("Active", "Actif");
@@ -47,6 +48,8 @@ pub enum What {
     /// Only its routines, with the form of one of them or of a new one.
     Routine(MochiId, Option<RoutineId>),
     New,
+    /// What holds for them all.
+    Engine,
 }
 
 pub struct Sheet {
@@ -79,13 +82,13 @@ impl Sheet {
     pub const fn about(&self) -> Option<MochiId> {
         match self.what {
             What::Settings(id) | What::Brain(id) | What::Routine(id, _) => Some(id),
-            What::New => None,
+            What::New | What::Engine => None,
         }
     }
 
     pub fn asks(&self) -> Vec<Ask> {
         match self.what {
-            What::New | What::Routine(..) => Vec::new(),
+            What::New | What::Engine | What::Routine(..) => Vec::new(),
             What::Settings(id) => vec![Ask::about::<GetConfig>(id, MochiParams { agent_id: id })],
             What::Brain(id) => {
                 let who = Who { agent_id: Some(id), thread_id: None };
@@ -105,6 +108,7 @@ impl Sheet {
         let name = view.mochi().map(|here| here.profile.own.name.clone()).unwrap_or_default();
         let title = match *what {
             What::New => words.say(NEW).into(),
+            What::Engine => words.say(ENGINE).into(),
             What::Brain(_) => words.fill(BRAIN_OF, name),
             What::Routine(..) => name,
             What::Settings(_) => words.fill(SETTINGS_OF, name),
@@ -113,6 +117,7 @@ impl Sheet {
         bar(ui, view, top, &title, orders);
         form::page(ui, *view, (place, form::WIDE, ("mochi", *what)), (written, orders), |form| match *what {
             What::New => made.show(form, &mut pickers[0]),
+            What::Engine => engine::show(form),
             What::Brain(_) => {
                 let Some(here) = view.mochi() else {
                     return form.wait();

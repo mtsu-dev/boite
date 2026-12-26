@@ -15,6 +15,7 @@ use crate::{
 };
 use api::ThreadId;
 use endings::endings;
+use host::task::spawn_blocking;
 use listed::listed;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -25,9 +26,9 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
-use tokio::{fs, task::spawn_blocking};
+use tokio::{fs, join, try_join};
 
-/// A prompt waits for its copy this long at most.
+/// A prompt waits for its copy this long at most, and as long before it for what others still do there.
 pub const PATIENCE: Duration = Duration::from_secs(10);
 /// A file larger than this is not kept.
 pub const LARGE: u64 = 16 << 20;
@@ -108,7 +109,11 @@ pub fn refuse_vast(folder: &Path, copies: &Path, in_git: bool) -> Result<()> {
     let is_around_us = copies.starts_with(folder);
     let is_vast = || folder.parent().is_none() || env::home_dir().is_none_or(|home| home.starts_with(folder));
     if is_around_us || !in_git && is_vast() {
-        refuse!("{} holds too much to keep a copy.", folder.display());
+        refuse!(
+            { "says": "files-vast", "folder": folder.display().to_string() },
+            "{} holds too much to keep a copy.",
+            folder.display()
+        );
     }
     Ok(())
 }
@@ -117,7 +122,8 @@ pub fn refuse_vast(folder: &Path, copies: &Path, in_git: bool) -> Result<()> {
 impl Repository {
     pub async fn open(folder: &Path) -> Result<Self> {
         let git = Git::at(folder);
-        let known = git.run(["rev-parse", "--absolute-git-dir", "--show-prefix"]).await?;
+        let known = git.run(["rev-parse", "--absolute-git-dir", "--show-prefix"]);
+        let (known, git) = try_join!(known, git.clone().within(PATIENCE).unfiltered())?;
         let known = String::from_utf8_lossy(&known).replace('\r', "");
         // A name may begin or end with a space.
         let (store, prefix) = known.split_once('\n').unwrap_or_default();
@@ -139,10 +145,17 @@ impl Repository {
             fs::create_dir_all(store.join("info")).await?;
             fs::write(store.join("info").join("exclude"), "node_modules\n.boite\n.env*\n").await?;
         }
+        let git = git.within(PATIENCE).unfiltered().await?;
         Self::with_index(git, folder.into(), store, String::new(), true).await
     }
 
-    async fn with_index(git: Git, root: PathBuf, store: PathBuf, prefix: String, ours: bool) -> Result<Self> {
+    async fn with_index(
+        (git, has_filters): (Git, bool),
+        root: PathBuf,
+        store: PathBuf,
+        prefix: String,
+        ours: bool,
+    ) -> Result<Self> {
         let index = store.join("boite").join("index");
         let is_new = !fs::try_exists(&index).await?;
         if is_new {
@@ -150,7 +163,7 @@ impl Repository {
             // One without any commit or file has none.
             let _ = fs::copy(store.join("index"), &index).await;
         }
-        let (git, has_filters) = git.with_index(index).within(PATIENCE).unfiltered().await?;
+        let git = git.with_index(index);
         if is_new && !ours {
             // The person may have git look away from a file: it changes all the same.
             let listed = git.run(["ls-files", "-v", "-z"]).await?;
@@ -172,7 +185,15 @@ impl Repository {
     pub async fn snapshot(&self) -> Result<Snapshot> {
         // Left by a git that was killed.
         let _ = fs::remove_file(self.store.join("boite").join("index.lock")).await;
-        let changed = listed(&self.git, self.ours).await?;
+        // Most often nothing changed since the last one, and this is the tree already. A list of ours may write to the
+        // index, which one git does at a time.
+        let (changed, same) = if self.ours {
+            (listed(&self.git, true).await, None)
+        } else {
+            let (changed, same) = join!(listed(&self.git, false), self.git.line(["write-tree"]));
+            (changed, Some(same))
+        };
+        let changed = changed?;
         let converted = self.converted(&changed).await?;
         let (mut folders, mut files, mut large, mut bytes) = (vec![], vec![], BTreeMap::new(), 0);
         // A name with a slash at the end is another repository.
@@ -192,16 +213,21 @@ impl Repository {
                 }
             }
             if count == MOST_FILES || bytes > MOST_BYTES {
-                refuse!("Too much changed at once in {} to keep a copy.", self.root.display());
+                refuse!(
+                    { "says": "files-flood", "folder": self.root.display().to_string() },
+                    "Too much changed at once in {} to keep a copy.",
+                    self.root.display()
+                );
             }
             input.extend_from_slice(path);
             input.push(0);
         }
         let input = [folders, files].concat();
-        let endings = endings(&self.git, &input).await?;
-        if !input.is_empty() {
-            self.git.feed(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], &input).await?;
+        if let (true, Some(same)) = (input.is_empty(), same) {
+            return Ok(Snapshot { tree: same?, large, endings: BTreeSet::new() });
         }
+        let endings = endings(&self.git, &input).await?;
+        self.git.feed(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], &input).await?;
         Ok(Snapshot { tree: self.git.line(["write-tree"]).await?, large, endings })
     }
 

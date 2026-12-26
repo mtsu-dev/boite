@@ -62,7 +62,12 @@ says so. Anything slower is a `call`.
 
 An answer longer than `PIECE` leaves in pieces for a client that asks for them
 (`progress`). It shows how much has come, and knows a link that says nothing for
-a dead one.
+a dead one. The answers that no event makes old, those of `APART` in `router.rs`,
+have no place among the events: whatever else is said goes between their pieces, and
+two of them take turns (`hub/outbox.rs`). A client that says when it has a piece
+(`answer.paced`) has as many on the way as its road holds and no more
+(`server/pieces.rs`): they never wait in line there, and an event or another answer
+overtakes them. A long request comes the same way, two at a time.
 
 Who may call a method stands beside its name: the owner always, a paired device
 (`DEVICE`), an agent (`AGENT`). An agent speaks for its own conversation: the
@@ -372,7 +377,7 @@ the document (`schema.sql`).
 - A message is a row, its parts are others. A part is stored twice when it is
   large: `head` as a page shows it, `body` whole and compressed, read only when
   someone opens it.
-- No step of `STEPS` (`store/mod.rs`) changes once a build has published it:
+- No step of `STEPS` (`store/steps.rs`) changes once a build has published it:
   another column, table or index is one more file of SQL at the end of the list,
   an `include_str!` each. A release says how many it has, plus a thousand, and
   a core refuses to be replaced by one that has fewer
@@ -382,6 +387,43 @@ the document (`schema.sql`).
 - Another program may hold the file: a backup, a database viewer. A request gives
   up after a few seconds and says so (`UNAVAILABLE`). What the core writes by
   itself waits, for as long as it takes: a turn loses nothing of what was said.
+- A change is over within 10 ms, for every other one waits for it. The log names
+  one that takes longer, with its place in the code (`store/tx.rs`). What no one
+  waits for goes a piece at a time, and leaves the journal to others for as long
+  as each piece took (`App::write_aside`).
+- A command the core waits for, like `git status`, starts without a copy of the
+  core (`Group::brief`, `crates/host/src/os/unix/family.rs`). A child that begins
+  a session of its own is started by `fork`: nothing of the core writes to memory
+  while its pages are listed for the child, and each of them is asked for again
+  after. With sixteen agents at work, 75 changes took over 10 ms; without the
+  copy, 1 did, and took 10.5 ms (`bun bench/answers.ts <folder> <before> <after>
+  --runs 5 --only load,writes`, 24 December 2026, a shared Linux runner, 4
+  processors). A core started in a terminal goes on with the copy: a session is
+  what keeps a command from asking for a password there.
+- What was put away for long goes that way, looked for every hour
+  (`threads/tidy.rs`): one conversation a change. Its row goes first, and its
+  words after it, which can be hundreds of megabytes. The document
+  `leaving/<id>` says so until the last of them is gone, for the core after one
+  that stops in between.
+- Somebody who uses Boite all day has 14,500 conversations and 250,000 parts. So
+  nothing opens each row to count, to search or to find what a start goes on
+  with: an index has the answer (`indexes.sql`). Where SQLite would take another
+  way, the statement names the index (`INDEXED BY`) or has the small table come
+  first (`CROSS JOIN`). `store/plan.rs` tells a test which rows a statement
+  opens.
+- One connection hears its answers in the order it asked, and they are not
+  compressed. The list of conversations is the longest thing a client asks as it
+  starts, so it begins with a page of 256 rows (`threads/listed.rs`): the
+  settings and the open questions arrive right after it, and the longer pages
+  after them.
+- `bun bench/heavy-journal.ts <boite> <folder>` makes such a journal, and
+  `bun bench/answers.ts <folder> <boite> [<another boite>]` asks it all that the
+  clients ask and does what a person does. On 2026-12-24, on a shared Linux
+  runner with 4 processors, medians of five runs with the file out of memory,
+  before and after the rules above: from the start of the core to the first
+  connection 1,963 ms and 74 ms, a search for two words 8,343 and 326, the usage
+  of a year 1,270 and 171, the conversations of one project 563 and 28. With the
+  file in memory, putting a conversation away took 146 ms and takes 3.4.
 - What is erased leaves room in the file, which the next records take. Past 16 MB
   of it the file gives the rest back to the disk, a piece at a time, on the
   thread that empties the log.
@@ -616,7 +658,30 @@ The prompt of a turn is held in `commands` until its folder is ready
 (`turns::prepare`): a worktree that went is checked out again from its branch,
 and `checkpoints` notes the files as they are. Sessions read the `ready` view,
 where nothing passes a held command, so a warm agent never works before the
-copy is made.
+copy is made. One that is not there yet starts meanwhile (`ahead::expect`).
+
+The agent of a conversation on a screen is ready before its prompt
+(`turns/ahead.rs`), and takes it only if it was started with what that prompt
+wants. So nothing that a prompt changes by itself may be in its instructions:
+the pause of a stop, which ends as the person writes, is not
+(`talk::told_config`). After a stop, whoever writes has another one ready, and
+the first word came after 84 ms instead of 205 with Claude, 176 instead of 371
+with Codex (2026-12-24, `bench/first-word.ts --cases stop,again --runs 5`, a
+shared Linux runner, 4 processors, a scripted model).
+
+Each turn leaves one line in the log, `turn.pace` (`logs/pace.rs`): whether its
+agent was there, was ready or is new, and after how many milliseconds each step
+was over. `bench/first-word.ts` reads it.
+
+The first try of anything waits for nothing, and a pause is for a try that
+failed. What something can tell is heard and not looked at again after a while.
+Medians of seven runs before and after these rules, on 2026-12-24 with
+`bun bench/waits.ts <before> <after> --runs 7` on a shared Linux runner, 4
+processors: a prompt in a new worktree whose remote takes a second to answer has
+its first word after 1,104 ms and 89; a linked machine knows that its letter was
+read after 1,619 ms and 1; a turn whose host died goes on after 3,030 ms and 19;
+a turn in a repository of 30,000 files is over 77 ms after the last word of its
+agent and 3.
 
 The row in `runs` says how much of the agent's output the journal has and what
 the codec needs to go on. A core that starts again asks the host which agents
@@ -637,6 +702,13 @@ the row is written every two seconds while an answer grows.
   one that lost it, starts one again that could not open its own database
   (`Protocol::starts_again`), and leaves the rest to `turns/resume.rs` or to a
   person.
+- Nobody waits for the copy of the files a turn left (`checkpoints::after`): the last
+  words, the end and the next prompt go first. The journal has such a turn as one that
+  is over with no files after it. Whoever works in the folder next has it noted before
+  (`checkpoints::settle`): another turn there, a rewind, the removal of the worktree.
+  So does the next core when this one was killed in between (`checkpoints::recover`). A
+  file somebody wrote after the end of the turn is not its work: a rewind leaves it, and
+  names it.
 - What a person adds to a turn goes to its agent (`Command::Steer`) when the
   agent takes it (`Codec::steers`). If not, or if it gives it back
   (`Event::Untold`), it becomes the next turn: nothing a person said is lost.
@@ -687,14 +759,18 @@ the row is written every two seconds while an answer grows.
 - A prompt keeps the app it was written in (`origin.rs`), and its agent is told
   when that changes. A turn keeps what it runs on that the one before did not
   (`turns/switched.rs`), and no agent reads that.
-- A host that dies takes its agents with it: their turns end with the reason,
-  and the next agent brings another host.
+- A host that dies takes its agents with it. Another one is brought at once, and
+  their turns go on by themselves without a word of failure (`Again::AfterCrash`);
+  the log keeps the reason.
 - An agent that closes its output is ended a second later, if it goes on: what
   waits for its word would wait for ever. A line of over 16 MB is left out, with
   a word in the log, and the turn goes on.
 - A host whose core never comes back ends its agents an hour after their last
   word (`BOITE_HOST_ALONE`, in seconds). With `BOITE_KEEPER=0` they end as soon
   as the core leaves.
+- What an accident cut goes on by itself with the next core, and so does what
+  waited, up to an hour later (`ABSENCE`, `turns/restart.rs`). Later than that, or
+  after somebody closed Boite, a person says so.
 - A fault in one conversation ends that conversation's turn, never the core.
 
 A client draws what an agent did without reading it: `turns.steps` gives the
@@ -769,13 +845,27 @@ a process apart that has one thread and no journal.
 - A core that a user service of systemd started asks for its host as a unit of
   its own, with the limits of that service: a service that stops ends all that
   is in it.
-- Agents run below the priority of what a person does. On Windows the job
-  object limits their processors and memory as well, their windows stay behind
-  the one a person works in, and what they play is muted
-  (`host/src/os/windows/{group,keeper,sound}.rs`). So is what Boite starts for
-  one: its MCP servers, the programs of its hidden desktop, an emulator.
-  `core/src/bounds.rs` hands the settings to the host and writes down what came
-  of it.
+- Agents, and all that they start, come after what a person does: when both want
+  every processor, most of the machine is the person's, except on a Mac
+  ([numbers](performance.md#beside-the-persons-own-work)). Terminals and the
+  commands a person asks for do not.
+  - Windows: the job object says "below normal". It limits their processors and
+    memory as well, their windows stay behind the one a person works in, and what
+    they play is muted (`host/src/os/windows/{group,keeper,sound}.rs`). So is
+    what Boite starts for one: its MCP servers, the programs of its hidden
+    desktop, an emulator.
+    `core/src/bounds.rs` hands the settings to the host and writes down what came
+    of it.
+  - Linux (`host/src/os/linux/behind.rs`): a niceness of 10, which the disks
+    follow where their scheduler has priorities, and with a systemd of the person
+    the scope `boite-agents-<pid>` in `background.slice`, since the niceness of a
+    program counts only against those of its own control group. A service of Boite
+    that a person gave limits of its own keeps its agents, which those limits are
+    for. An agent whose tools begin sessions of their own has only the niceness on
+    a machine without systemd.
+  - macOS (`host/src/os/macos/behind.rs`): the disk policy `IOPOL_UTILITY`, and
+    nothing at the processors, where what macOS offers takes either nothing from
+    an agent or all but one hundredth.
 - On every system the core looks at the memory (`core/src/memory.rs`) and ends
   what takes too much before the system does.
 - A command that somebody waits for goes through `host::capture`: at its limit
@@ -1124,9 +1214,10 @@ signature of the archive makes any of it true (`sign.rs`).
 - The person may use the login that an agent has by itself (`~/.claude`,
   `~/.codex`) in a terminal too. What is beside it goes only by that choice, and
   only for sessions that a conversation here names: never with a conversation
-  that is forgotten, and never as a session that no conversation uses. A file of
-  an open conversation also stays until nobody wrote to it for as long. On a
-  trial beside another Boite nothing of it is touched.
+  that is forgotten, and as a session that no conversation uses only with
+  `unlinked`, which the person turns on by itself. A file of an open conversation
+  also stays until nobody wrote to it for as long. On a trial beside another
+  Boite nothing of it is touched.
 - A pack is a folder, `packed/<conversation>/`, with the lines as the agent wrote
   them. `about.json` says what it is about and which sessions it has,
   `failures.json` what went wrong in them, so there is no index to keep right.
@@ -1201,8 +1292,8 @@ How a plugin is written is in [plugins](plugins.md). What the core does for one 
 - A plugin is a caller of its own, `Caller::Plugin`. `access.rs` gives each a token for as long as it is on, and says
   which methods and events its permissions open (`api::plugins::permissions`, held against the contract by a test).
   A changed permission takes the token back and closes what it opened.
-- `programs.rs` runs a service or a desktop app, `gateway.rs` a gateway. A program that fails comes back after 2, 10
-  and 30 seconds, and the fourth time in five minutes it stays down. A gateway outlives the core as an agent does, and
+- `programs.rs` runs a service or a desktop app, `gateway.rs` a gateway. A program that fails comes back at
+  once, then after 10 and 30 seconds, and the fourth time in five minutes it stays down. A gateway outlives the core as an agent does, and
   the next core adopts it.
 - A plugin written for Bun runs on the release of `packageManager` in `package.json`. `runtime.rs` holds its checksum
   for each platform, downloads it once for whoever has such a plugin, and nobody else. On a phone it is the Bun of the
@@ -1219,6 +1310,29 @@ minute, conversations as they change. No source is read before a person allowed 
 
 What the tests of plugins put in place of the world: `BOITE_WEB`, `BOITE_BUN=<file>`, and in a debug build
 `BOITE_RECOMMENDED=<file>` for the recommended list and `BOITE_GIT=<folder>` for the repositories.
+
+The window is a program of its computer (`app/src/desk/`):
+
+- It finds the core of its data folder by `core.json` and `core.lock`, or starts
+  the `boite` beside it (`finder.rs`, `BOITE_CORE` names another). A core of
+  another release is replaced once, so the two programs are built with the same
+  `BOITE_VERSION`. Closing the window never ends the core.
+- One window for each folder: `instance.rs` keeps the files of the desktop app,
+  `shell.lock` and `shell-wake`, so the two never open on one folder.
+- A panic, or a frame of more than five seconds, is written to
+  `shell-error.log`, and the next window says so (`failure.rs`).
+- `bar.rs` draws the bar with its buttons. Closing hides the window only while
+  something shows its icon beside the clock (`tray.rs`): on Linux that is asked
+  of the desktop over D-Bus, without GTK.
+- Whether it starts at sign-in is what the system says, read at each start
+  (`login.rs`).
+
+The window records by itself (`app/src/voice/`): `microphone.rs` alone knows how
+a device is read, and opens none before a person asks. A test names a WAV file in
+`BOITE_MICROPHONE` to have it heard instead. `asks.rs` has the core listen: to a
+piece at a time when its model streams, else to the last seconds for a preview and to
+the whole at the end, which is also what is left when a stream fails. No event says
+how far the download of a model is: the page asks once a second, while one runs.
 
 ## What it cost and what went wrong
 
@@ -1538,6 +1652,40 @@ one file at a time. It should look like one person wrote it on a good day.
   channel stands where a call would do.
 - Work is proportional to what changed, never to what exists.
 - A number in a pull request comes with its command and its date.
+
+**Compile it once**
+
+- What is generic is compiled again for each type that it meets, and hundreds of
+  types make megabytes. So it is a thin shell, which hands over to one body
+  through a `dyn`: `call` and `open` in `router.rs`, `write_for` above `transact`
+  in `store/tx.rs`. A method costs the program its reader, its writer and its own
+  function, and nothing around them.
+- A closure has a type of its own in each instance of the generic function that
+  it is written in, and so has all that takes it. `App::read` therefore asks
+  `App::view` for its view, which hands over no closure of `read`.
+- A task starts with `host::task::spawn` or `spawn_blocking`, which box it and
+  its answer. Clippy refuses those of tokio: they compile all that runs a task,
+  4 KB, for each future.
+- Records are put in order by `order::by_key` or `order::by`. The sort of the
+  standard library is 8 KB for each type that it moves.
+- A `Value` becomes a record with `api::from_value`, and a record one with
+  `api::to_value`, by way of its text: the program holds one reader and one
+  writer of each type. `json!` writes what it is given with a second one, so a
+  large record is handed to it as `api::to_value(&record)?`.
+- Under `flatten`, or in an enum that is `untagged` or has a `tag`, serde keeps a
+  second reader of a type, and of all that is in it. A part that is large and
+  seldom read has `deserialize_with = "api::apart"`, which goes by its text too.
+- A picture is read from its bytes, by `attachments::reader`. One that is read
+  from a file, or out of another kind of list, has a copy of every decoder of its
+  own, 60 KB. What draws one goes to `DynamicImage` to write it.
+- What a client sent is read by `reading::read`. It looks for the place of a
+  mistake once there is one, with the same reader and less and less of the text.
+  A `deserialize_with` that reads a list or an object therefore takes the whole
+  of it first and hands on that error (`Value::deserialize(from)?`), and only
+  then says what is wrong in its own words. One that calls every error its own is
+  blamed for a field that is missing after it.
+- `cargo build --release --timings`, then `nm -S -C` over the program, say what
+  weighs. The numbers are in [CI](ci.md#the-rust-core).
 
 **Test what a person would notice**
 

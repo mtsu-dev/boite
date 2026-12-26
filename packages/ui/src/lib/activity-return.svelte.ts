@@ -61,7 +61,7 @@ export function followActivityReturn(phone?: PhoneScreens): void {
       return;
     }
     away.arrived = true;
-    const thread = store.threads.find(entry => entry.id === threadId);
+    const thread = store.rowOf(threadId);
     if (thread && needsYou(threadState(thread, rowAsks(store, threadId)))) return;
     activityReturn.away = null;
     activityReturn.back = { scroll: away.scroll, index: away.index };

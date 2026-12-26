@@ -9,12 +9,15 @@ use crate::{
     store::{Db, Tx},
 };
 use api::ThreadId;
+use host::task::{spawn, spawn_blocking};
 use rusqlite::Params;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use tokio::{
     sync::Mutex,
-    task::spawn_blocking,
-    time::{Duration, Instant, sleep},
+    time::{Instant, sleep},
 };
 
 /// How long what an ended agent held may take to be free, before this core ends without it.
@@ -52,6 +55,12 @@ pub fn owned(db: &Db) -> Result<HashMap<ThreadId, Vec<Owned>>> {
     Ok(owned)
 }
 
+/// These conversations are gone. What no other one goes on from is taken away, and what they had for themselves.
+pub fn gone(app: &'static App, threads: &[ThreadId], sessions: &HashSet<Owned>) -> Result<()> {
+    let (sessions, databases) = (remove(app, sessions), opencode::forget(app, threads));
+    sessions.and(databases)
+}
+
 /// What agents have of conversations that are gone, until it is erased.
 pub struct Gone {
     /// Their agents have left by then.
@@ -72,16 +81,18 @@ impl Gone {
     }
 }
 
-/// These conversations are about to be forgotten. What no other one goes on from is taken away, once they are and their
-/// agents left it: Windows erases nothing that one holds, and elsewhere one at work writes it again.
-pub fn gone(tx: &mut Tx, threads: &[ThreadId]) -> Result<()> {
+/// The same for some that are about to be forgotten at once, as nobody looks later for what is left of them. It goes once
+/// their agents left it: Windows erases nothing that one holds, and elsewhere one at work writes it again.
+pub fn at_once(tx: &mut Tx, threads: Vec<ThreadId>) -> Result<()> {
     let sessions = threads.iter().map(|thread| named(tx, "thread = ?1", [thread])).collect::<Result<Vec<_>>>()?;
-    let (threads, sessions) = (threads.to_vec(), sessions.into_iter().flatten().collect());
-    tx.then(move |app| {
-        app.gone.lock().push(Gone { due: Instant::now() + LEAVE, threads, sessions });
-        tokio::spawn(async move {
+    let sessions = sessions.into_iter().flatten().collect();
+    let app = tx.app;
+    // A core that is told to end right after its answer knows of them too.
+    tx.live(move |_| app.gone.lock().push(Gone { due: Instant::now() + LEAVE, threads, sessions }));
+    tx.then(|app| {
+        spawn(async move {
             sleep(LEAVE).await;
-            erase_due(app, Instant::now(), true).await;
+            erase(app, Instant::now(), true).await;
         });
     });
     Ok(())
@@ -90,35 +101,34 @@ pub fn gone(tx: &mut Tx, threads: &[ThreadId]) -> Result<()> {
 pub fn leave(app: &'static App, sessions: HashSet<Owned>) {
     let now = Instant::now();
     app.gone.lock().push(Gone { due: now, threads: vec![], sessions });
-    tokio::spawn(erase_due(app, now, true));
+    spawn(erase(app, now, true));
 }
 
-/// Erases all that waits for it, as this core ends and its agents with it: nobody knows of it afterwards. Windows lets go
-/// of what a program held only a moment after the end of that program.
-pub async fn erase(app: &'static App) {
-    let start = Instant::now();
-    while !erase_due(app, Instant::now() + LEAVE, start.elapsed() > LET_GO).await {
+/// Erases the rest as this core ends and its agents with it, after which nobody knows of it. Windows lets go of what a
+/// program held only a moment after the end of that program.
+pub async fn erase_last(app: &'static App) {
+    let end = Instant::now() + LET_GO;
+    while !erase(app, end, Instant::now() >= end).await {
         sleep(Duration::from_millis(50)).await;
     }
 }
 
-/// What an agent holds even now waits for the next one, or for the end of this core. Says whether nothing more is to be
-/// done: all of it is gone, or the rest `stays` and the log has it.
-async fn erase_due(app: &'static App, by: Instant, stays: bool) -> bool {
+/// Erases what is due `by` then. What an agent holds even now waits for the next one, or for the [end](erase_last) of this
+/// core. Says whether nothing more is to be done: all of it is gone, or it `stays` for now and the log has it.
+async fn erase(app: &'static App, by: Instant, stays: bool) -> bool {
     // Or the end would not hear of what another one could not erase.
     static ONE: Mutex<()> = Mutex::const_new(());
     let _turn = ONE.lock().await;
-    let gone = Gone::take(&mut app.gone.lock(), by);
-    if gone.threads.is_empty() && gone.sessions.is_empty() {
+    let left = Gone::take(&mut app.gone.lock(), by);
+    if left.threads.is_empty() && left.sessions.is_empty() {
         return true;
     }
     let erased = spawn_blocking(move || {
-        let (sessions, databases) = (remove(app, &gone.sessions), opencode::forget(app, &gone.threads));
-        let Err(error) = sessions.and(databases) else { return true };
+        let Err(error) = gone(app, &left.threads, &left.sessions) else { return true };
         if stays {
             log!("transcripts: what an agent kept of a conversation that is gone stays: {error:?}");
         }
-        app.gone.lock().push(gone);
+        app.gone.lock().push(left);
         stays
     });
     erased.await.unwrap_or(true)

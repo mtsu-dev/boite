@@ -12,6 +12,7 @@
 //! - [`sandbox`] is a closed room for the commands of somebody who is not at this machine.
 //! - [`speech`] is what listens to a dictation, a process that lives as long as its model is wanted.
 //! - [`command`] runs a short command such as `git status`, directly, with no host involved.
+//! - [`task`] starts what runs beside the rest, in this process.
 //! - [`hand`] gives a secret to a program where the system keeps each conversation in a box.
 //! - `os` is the only place that differs from one system to another.
 
@@ -29,6 +30,7 @@ mod removal;
 pub mod sandbox;
 pub mod server;
 pub mod speech;
+pub mod task;
 pub mod windows;
 
 pub use client::{Child, Host, Output};
@@ -42,10 +44,11 @@ pub use os::NO_BROWSER;
 pub use os::{
     Awake, Changes, Driven, FOLLOWS, Fence, Fenced, Firewall, Kind, Look, METERS, SIMULATORS, Stream, Tree, Wish,
     android_sdk, begin, browsers, can_write, certificates, chat_apps, compared, conpty, dial, documents, drive, fence,
-    git, graphics, hold, hostname, identity, identity_of, is_at, is_only_name, is_private_file, is_script,
-    is_worked_in, keepers, launcher, link_file, link_folder, look, look_at, make_file, make_program, name_locale,
-    new_file, open_file, open_itself, path_of, place, private_file, private_folder, read_once, real, room,
-    sandbox_path, share_memory, shell, stamp, start_key, take_output, told_to_end, trade, turn_into,
+    git, give_back_memory, graphics, hold, hostname, identity, identity_of, is_at, is_only_name, is_private_file,
+    is_script, is_told, is_worked_in, keepers, launcher, link_file, link_folder, look, look_at, make_file,
+    make_program, name_locale, new_file, open_file, open_itself, path_of, place, private_file, private_folder,
+    read_once, real, room, sandbox_path, share_memory, shell, stamp, start_key, take_output, told_to_end, trade,
+    turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

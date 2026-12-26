@@ -189,7 +189,7 @@
     letter-spacing: normal;
     text-transform: none;
     white-space: normal;
-    animation: pop var(--motion-duration) var(--motion-curve);
+    animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
 
   /* A section's tip: its rows' tips one after another, each led by the row it explains. */
@@ -203,7 +203,7 @@
   .info-bubble.lines { white-space: pre-line; }
 
   .info-bubble.closing {
-    animation: pop-out var(--motion-duration) var(--motion-curve);
+    animation: pop-out var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
 
   /* A phone gets it as a sheet, where there is room to read. */

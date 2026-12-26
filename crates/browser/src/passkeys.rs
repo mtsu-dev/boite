@@ -221,7 +221,7 @@ impl Tab {
             }
         };
         let went = timeout(GOES_WITHIN, self.on(&asks.channel, "answer", vec![asks.number.into(), true.into()])).await;
-        let settled = went.ok().and_then(Result::ok).and_then(|said| serde_json::from_value::<Settled>(said).ok());
+        let settled = went.ok().and_then(Result::ok).and_then(|said| api::from_value::<Settled>(&said).ok());
         let settled = settled.unwrap_or(Settled { ok: false, error: None, id: None });
         if !settled.ok {
             let what = if lent.is_some() { "sign-in" } else { "registration" };

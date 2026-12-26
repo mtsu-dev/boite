@@ -300,7 +300,7 @@ async fn begin(app: &'static App, id: &str, work: NewWork) -> Result<Request> {
 }
 
 fn start_later(app: &'static App, id: String, work: NewWork) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         if let Err(error) = begin(app, &id, work).await {
             log!("contacts: request {id}: {}", why(&error));
         }

@@ -9,7 +9,7 @@ use crate::{
     App, accounts,
     attachments::{in_background, settle},
     error::{Error, Result, refuse},
-    files, messages,
+    files, messages, order,
     router::{Ctx, Routes},
     settings::experiments,
     store::{Db, Tx},
@@ -108,6 +108,11 @@ pub fn kept(protocol: Protocol, home: &Path, folders: Option<[&Path; 2]>) -> Vec
     kept.collect()
 }
 
+/// The session whose agent began this one of Codex.
+pub fn parent(said: impl Read) -> Option<String> {
+    read(Protocol::Codex, said.take(HEAD), |past| past.id.is_some()).ok()?.parent
+}
+
 fn inside(folder: &Path) -> Vec<PathBuf> {
     fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect()
 }
@@ -160,7 +165,7 @@ async fn list(ctx: Ctx, ProjectParams { project_id }: ProjectParams) -> Result<V
             }
         }
         let mut found: Vec<_> = found.into_values().flatten().collect();
-        found.sort_by_key(|found| Reverse(found.updated_at));
+        order::by_key(&mut found, |found| Reverse(found.updated_at));
         app.read(|view| {
             found.iter_mut().try_for_each(|found| already(view, &found.session_id).map(|id| found.thread_id = id))
         })?;
@@ -229,7 +234,7 @@ async fn run(ctx: Ctx, asked: RunParams) -> Result<Json<Thread>> {
             Ok((view.get::<Project>(asked.project_id)?, view.get::<Account>(asked.account_id)?))
         })?;
         let Some(protocol) = protocol(app, &account)? else {
-            refuse!("only a Claude or Codex account keeps sessions Boite can import");
+            refuse!({ "says": "import-account" }, "only a Claude or Codex account keeps sessions Boite can import");
         };
         let (home, folder) = (accounts::home(app, &account)?, Folder::of(&project));
         let files = kept(protocol, &home, Some([&folder.path, &folder.real]));
@@ -244,7 +249,9 @@ async fn run(ctx: Ctx, asked: RunParams) -> Result<Json<Thread>> {
         };
         let session = asked.session_id;
         let title = codex_titles(&home).remove(&session).or(past.title.clone());
-        let Some(subject) = past.subject() else { refuse!("this transcript has no prompt to import") };
+        let Some(subject) = past.subject() else {
+            refuse!({ "says": "import-no-prompt" }, "this transcript has no prompt to import")
+        };
         let mut thread = threads::blank(Time::now(), &account, project.path.clone());
         thread.project_id = Some(project.id);
         thread.title_source = if title.is_some() { TitleSource::Agent } else { TitleSource::Prompt };
@@ -303,7 +310,10 @@ fn free(db: &Db, session: &str) -> Result<()> {
 
 fn allowed() -> Result<()> {
     if !experiments::has("session-import") {
-        refuse!("This version of Boite does not bring in conversations yet: only the Nightly does.");
+        refuse!(
+            { "says": "import-nightly" },
+            "This version of Boite does not bring in conversations yet: only the Nightly does."
+        );
     }
     Ok(())
 }

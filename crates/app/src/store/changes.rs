@@ -1,7 +1,7 @@
 //! How the store changes: nothing else writes in it what the core says.
 
 use super::{Change, Conversation, Request, Said, Store};
-use crate::{choices, chords::Chords, facts::Fact, mochis};
+use crate::{choices, chords::Chords, desk::away::Away, facts::Fact, mochis};
 use api::{
     ThreadId,
     core::CoreInfo,
@@ -16,16 +16,25 @@ use std::{cmp::Reverse, collections::HashSet};
 impl Store {
     /// The core is there. What was asked about its conversations is asked again.
     pub fn connected(&mut self, core: CoreInfo) {
-        (self.connected, self.problem) = (true, None);
-        (self.machine, self.features) = (core.hostname, core.features);
+        (self.connected, self.away) = (true, Away::Looking);
+        self.broke.take().into_iter().for_each(|broke| self.problems.say(broke));
+        self.core = core.core_id;
+        (self.machine, self.os, self.features) = (core.hostname, core.os, core.features);
+        self.tracking = core.trace;
+        self.endpoint = Some(core.endpoint);
         self.pulls.clear();
         self.steps.clear();
         self.asked.clear();
+        self.archive = false;
         self.listed();
     }
 
     /// Puts a conversation on screen.
-    pub fn open(&mut self, conversation: Conversation) {
+    pub fn open(&mut self, mut conversation: Conversation) {
+        // Read again where a prompt was taken back, it can still be put back there.
+        let ends = |open: &Conversation| (open.thread, open.messages.last().map(|message| message.head.id));
+        let before = self.open.take().filter(|open| ends(open) == ends(&conversation));
+        conversation.taken = conversation.taken.or(before.and_then(|open| open.taken));
         self.open = Some(conversation);
         self.looks();
         self.listed();
@@ -52,18 +61,21 @@ impl Store {
                 let known = self.providers.iter_mut().find(|known| known.id == agent);
                 return known.into_iter().for_each(|known| known.install = Some(state.clone()));
             }
+            Change::Incidents(project, incidents) => return self.incidents.read(project, incidents),
+            Change::Incident(incident) => return self.incidents.put(*incident),
             Change::Steps(turns) => return self.did(turns),
             Change::Stepped(stepped) => return self.step(stepped),
 
             Change::Lost => self.connected = false,
+            Change::Away(away) => return self.away = away,
             Change::Projects(projects) => (self.projects, self.listed) = (projects, true),
             Change::Categories(categories) => self.categories = categories,
             Change::Project(project) => put(&mut self.projects, project, |project| project.id),
             Change::ProjectGone(id) => self.projects.retain(|project| project.id != id),
-            Change::Accounts(accounts) => self.accounts = accounts,
+            Change::Accounts(accounts) => (self.accounts, self.heard[0]) = (accounts, true),
             Change::Account(account) => put(&mut self.accounts, account, |account| account.id),
             Change::AccountGone(id) => self.accounts.retain(|account| account.id != id),
-            Change::Providers(providers) => self.providers = providers,
+            Change::Providers(providers) => (self.providers, self.heard[1]) = (providers, true),
             Change::Models(agent, models) => {
                 let known = self.providers.iter_mut().find(|known| known.id == agent);
                 known.into_iter().for_each(|known| known.models.clone_from(&models));
@@ -77,7 +89,11 @@ impl Store {
                 self.mochis = mochis::of(&known);
                 self.facts.keep(Fact::of::<api::mochis::Get>(Ok(*known)));
             }
-            Change::Threads(threads) => self.threads = threads.into(),
+            Change::Threads(threads) => (self.threads, self.heard[2]) = (threads.into(), true),
+            Change::Archive(threads) => {
+                self.archive = true;
+                return self.apply(Change::PutAway(threads));
+            }
             Change::PutAway(threads) => {
                 let known: HashSet<_> = threads.iter().map(|thread| thread.id).collect();
                 self.threads.retain(|thread| !known.contains(&thread.id));
@@ -145,7 +161,7 @@ impl Store {
             *left -= usize::from(*thread == id);
             *left > 0
         });
-        self.problem = problem.or(self.problem.take());
+        problem.into_iter().for_each(|why| self.problems.say(why));
         self.listed();
     }
 

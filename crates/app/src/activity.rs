@@ -1,5 +1,7 @@
 //! What happened while the person was elsewhere: what waits on them, answered where it is listed, then what ended.
 
+pub mod news;
+
 use crate::{
     app::{Order, Shown, View},
     asks::{self, Verdict},
@@ -57,19 +59,19 @@ pub fn show<'a>(
     rows: impl Iterator<Item = &'a Row>,
     orders: &mut Vec<Order>,
 ) {
-    let known = rows.filter(|row| row.state.needs() || matches!(row.state, State::New | State::Stopped));
+    let known = rows.filter(|row| row.needs() || row.is_news());
     let entries = known.filter_map(|row| {
         let asks = view.store.request(row.thread).filter(|_| row.state == State::Waits);
         Some(Entry { thread: view.store.thread(row.thread)?, row, asks })
     });
-    let (mut needs, mut ended): (Vec<_>, Vec<_>) = entries.partition(|entry| entry.row.state.needs());
+    let (mut needs, mut ended): (Vec<_>, Vec<_>) = entries.partition(|entry| entry.row.needs());
     for part in [&mut needs, &mut ended] {
         part.sort_by_key(|entry| Reverse(entry.thread.updated_at));
     }
     let mut written = form::Written::new();
     form::page(ui, *view, (page, COLUMN, "activity"), (&mut written, orders), |form| {
         let (set, words) = (view.set, view.set.words);
-        if needs.is_empty() && ended.is_empty() {
+        if needs.is_empty() && ended.is_empty() && !news::has(view.store) {
             return empty(form, page);
         }
         head(form, needs.len(), needs.iter().chain(&ended));
@@ -82,7 +84,16 @@ pub fn show<'a>(
             form.ui.painter().galley(place.left_bottom() + vec2(10.0, -30.0), title, set.theme.foreground);
         }
         ended.iter().for_each(|entry| entry.show(form));
+        if kind.is_none() {
+            news::show(form);
+        }
     });
+}
+
+/// Puts away the news of what ended or failed.
+pub fn clear<'a>(rows: impl Iterator<Item = &'a Row>) -> impl Iterator<Item = Order> {
+    let read = rows.filter(|row| row.is_news() && row.state != State::Stopped);
+    read.map(|row| Order::tell::<threads::MarkRead>(MarkReadParams { thread_id: row.thread, interruption_at: None }))
 }
 
 /// How many need the person, and the button that puts away the news of what ended.
@@ -105,7 +116,7 @@ fn head<'a>(form: &mut Form, needs: usize, entries: impl Iterator<Item = &'a Ent
         sheet.mark(Align2::LEFT_CENTER, pos2(left, middle), said);
     }
     sheet.draw(form.ui, Id::unique("activity head"), pos2(0.0, 0.0), form.orders);
-    let read: Vec<_> = entries.filter(|entry| matches!(entry.row.state, State::New | State::Failed)).collect();
+    let read: Vec<_> = clear(entries.map(|entry| entry.row)).collect();
     if read.is_empty() {
         return;
     }
@@ -113,14 +124,13 @@ fn head<'a>(form: &mut Form, needs: usize, entries: impl Iterator<Item = &'a Ent
     let wide = form::button_wide(set, &name);
     let button = Rect::from_min_max(pos2(place.right() - wide, middle - 15.0), pos2(place.right(), middle + 15.0));
     if form::button(form.ui, set, button, ("", &name), Look::Bare) {
-        let params = |entry: &&Entry| MarkReadParams { thread_id: entry.thread.id, interruption_at: None };
-        form.orders.extend(read.iter().map(|entry| Order::tell::<threads::MarkRead>(params(entry))));
+        form.orders.extend(read);
     }
 }
 
 /// What needs the person by its kind, once there is more than one: the one that is picked is alone in the list.
 fn kinds(form: &mut Form, needs: &[Entry]) -> Option<Wants> {
-    let (set, theme, id) = (form.view.set, form.view.set.theme, Id::unique("activity kind"));
+    let id = Id::unique("activity kind");
     let count =
         |kind: Option<Wants>| needs.iter().filter(|entry| kind.is_none_or(|kind| entry.wants() == kind)).count();
     let known =
@@ -131,29 +141,20 @@ fn kinds(form: &mut Form, needs: &[Entry]) -> Option<Wants> {
     }
     let picked =
         form.ui.data(|data| data.get_temp::<Option<Wants>>(id)).flatten().filter(|kind| known.contains(&Some(*kind)));
-    let place = form.ui.allocate_space(vec2(form.ui.available_width(), 38.0)).1;
-    let mut left = place.left();
-    for kind in [None].into_iter().chain(known) {
-        let name = set.words.say(match kind {
-            None => ALL,
-            Some(Wants::Answer) => Text("Questions", "Questions"),
-            Some(Wants::Leave) => Text("Permissions", "Permissions"),
-            Some(Wants::Review) => Text("Failures", "Échecs"),
-        });
-        let name = format!("{name}  {}", count(kind));
-        let text = set.line(&*name, Theme::text(Face::Text, TEXT_META, theme.foreground), COLUMN);
-        let pill = Rect::from_min_size(pos2(left, place.top()), vec2(text.size().x + 20.0, 26.0));
-        left = pill.right() + 6.0;
-        let on = picked == kind;
-        let pressed = press(form.ui, id.with(&name), pill, &name, Look::Drawn, theme);
-        pressed.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
-        let ground = if on || pressed.hovered() { theme.surface_3 } else { theme.card };
-        form.ui.painter().rect_filled(pill, 13, ground);
-        form.ui.painter().galley(pill.center() - text.size() / 2.0, text, theme.foreground);
-        if pressed.clicked() {
-            form.ui.data_mut(|data| data.insert_temp(id, kind));
+    form.row(|form| {
+        for kind in [None].into_iter().chain(known) {
+            let name = form.view.set.words.say(match kind {
+                None => ALL,
+                Some(Wants::Answer) => Text("Questions", "Questions"),
+                Some(Wants::Leave) => Text("Permissions", "Permissions"),
+                Some(Wants::Review) => Text("Failures", "Échecs"),
+            });
+            if form.pill(&format!("{name}  {}", count(kind)), picked == kind).clicked() {
+                form.ui.data_mut(|data| data.insert_temp(id, kind));
+            }
         }
-    }
+    });
+    form.ui.add_space(12.0);
     picked
 }
 
@@ -225,7 +226,7 @@ impl Entry<'_> {
 
     fn sheet(&self, view: &View, wide: f32) -> Sheet {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let (needs, mut sheet) = (self.row.state.needs(), Sheet::default());
+        let (needs, mut sheet) = (self.row.needs(), Sheet::default());
         let meta = |text: String, ink| set.line(text, Theme::text(Face::Text, TEXT_META, ink), wide - 120.0);
         let (sign, ink, kind) = self.kind(view);
         let ago = words.ago(self.asks.map_or(self.thread.updated_at, Request::since));
@@ -293,11 +294,13 @@ impl Entry<'_> {
     /// The buttons that settle it here, or the one that opens it. Gives where they begin.
     fn answers(&self, view: &View, sheet: &mut Sheet, wide: f32, middle: f32) -> f32 {
         let (set, words, mut right) = (view.set, view.set.words, wide - PAD);
-        let mut button = |name, look, order| right = sheet.button(set, right, middle, name, look, order) - 8.0;
+        let mut button = |name: &str, look, order| right = sheet.button(set, right, middle, name, look, order) - 8.0;
         let open = |thread| Order::Show(Shown::Thread(thread));
         match self.asks {
             Some(Request::Permission(asked)) if asked.thread_id == self.thread.id && is_whole(asked) => {
-                Verdict::all(asked).for_each(|(name, look, order)| button(words.say(name), look, order));
+                for choice in Verdict::all(asked).map(|verdict| verdict.choice(words, asked)) {
+                    button(&choice.name, choice.look, choice.order);
+                }
             }
             Some(Request::Question(asked)) => {
                 button(words.say(ANSWER), Look::Primary, open(asked.thread_id));
@@ -324,6 +327,5 @@ fn is_whole(asked: &Permission) -> bool {
 
 /// All of the command that is to be allowed, or the call in a line.
 fn whole(asked: &Permission) -> String {
-    let command = ["command", "cmd"].iter().find_map(|key| asked.input.get(key)?.as_str());
-    command.map_or_else(|| asks::call(asked), |command| command.trim().into())
+    asks::command(&asked.input).unwrap_or_else(|| asks::call(asked))
 }

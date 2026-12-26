@@ -9,7 +9,7 @@ use crate::{
     app::{Order, Shown, View},
     order::State,
     sheet::{Act, Sign},
-    texts::{STOP, Text},
+    texts::{STOP, Text, YOU},
     theme::icon,
 };
 use api::{
@@ -95,7 +95,6 @@ impl Pane for Councils {
 }
 
 const WRITE: Text = Text("Write to the members", "Écrire aux membres");
-const YOU: Text = Text("You", "Vous");
 const ROUND: Text = Text("Round {}", "Tour {}");
 
 const fn is_sitting(council: &Council) -> bool {

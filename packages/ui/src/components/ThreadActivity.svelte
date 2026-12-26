@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { errorText } from '../lib/errors';
+  import { intervalChip } from '../lib/schedule';
+  import { keptText } from '../lib/kept-words';
   import { Check, ChevronDown, Circle, CircleCheck, CircleDot, Hand, ListTodo, Pause, Play, Repeat, Reply, Square, Target, X } from '@lucide/svelte';
   import { focusComposer } from '../lib/focus';
   import type { Store } from '../lib/store.svelte';
@@ -33,9 +35,7 @@
   const detailsId = $props.id();
 
   function interval(ms: number) {
-    if (ms % 3_600_000 === 0) return `${ms / 3_600_000}h`;
-    if (ms % 60_000 === 0) return `${ms / 60_000}m`;
-    return `${ms / 1000}s`;
+    return ms % 60_000 === 0 ? intervalChip(ms / 60_000) : fill(strings.units.elapsed.seconds, { s: String(ms / 1000) });
   }
 
   function iteration(count: number, total?: number | null) {
@@ -161,7 +161,7 @@
             <p><span class="ask">{strings.activity.blocked}</span> <span class="hint">{strings.activity.blockedHint}</span></p>
             <button type="button" class="small reply" onclick={() => focusComposer({ typing: true })}><Reply size={14} />{strings.activity.reply}</button>
           </div>
-        {:else if entry.error}<p class="error">{entry.error}</p>{/if}
+        {:else if entry.error}<p class="error">{keptText(entry.error)}</p>{/if}
         </div>
       {/if}
     {/each}

@@ -7,7 +7,7 @@ export const fr: Translation = {
     manualDownload: 'Télécharger manuellement',
     heading: "Mises à jour de l'application",
     intro: 'Choisissez les versions suivies par cette application de bureau. Boite et Boite Nightly partagent cette installation, vos conversations et vos réglages.',
-    unsupported: 'Les mises à jour automatiques sont disponibles dans les versions installées : l’installateur Windows x64, l’app macOS et le .deb ou l’AppImage Linux.',
+    unsupported: 'Les mises à jour automatiques sont disponibles dans les versions installées : l\'installateur Windows x64, l\'app macOS et le .deb ou l\'AppImage Linux.',
     channel: 'Canal de publication',
     nightlyShort: 'Nightly', releaseShort: 'Release',
     blocked: 'Boite {version} ne sait pas encore lire les données de cette version. La première version qui le peut vous sera proposée.',

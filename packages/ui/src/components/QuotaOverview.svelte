@@ -6,8 +6,9 @@
   import ProviderLogo from './ProviderLogo.svelte';
   import QuotaExtras from './QuotaExtras.svelte';
   import QuotaWindow from './QuotaWindow.svelte';
+  import { saidText } from '../lib/errors';
   import { fill, strings } from '../lib/strings';
-  import { creditBalance, exactTime, quotaResetTime, quotaWindowName, tenth } from '../lib/format';
+  import { creditBalance, exactTime, percent as share, quotaResetTime, quotaWindowName, tenth } from '../lib/format';
   import { headlineCredits, quotaAccountName, quotaTone, remainingPercent } from '../lib/quota-reader.svelte';
   import { shownWindows } from '../lib/quota-display';
   import { QuotaReorder } from '../lib/quota-reorder.svelte';
@@ -73,7 +74,7 @@
             {#if credits}
               <span class="paid" data-testid="quota-credits">
                 <span class="paid-label ui-label">{credits.enabled === true ? strings.quotas.usingCredits : strings.quotas.creditRemaining}</span>
-                <strong class="paid-amount ui-label">{credits.kind === 'balance' ? fill(strings.quotas.creditBalance, { count: creditBalance(credits.remaining!) }) : percent! < 0.1 ? `<${tenth(0.1)}%` : `${tenth(percent!)}%`}</strong>
+                <strong class="paid-amount ui-label">{credits.kind === 'balance' ? fill(strings.quotas.creditBalance, { count: creditBalance(credits.remaining!) }) : percent! < 0.1 ? `<${share(0.1, true)}` : share(percent!, true)}</strong>
                 {#if percent !== null}<span class="track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-busy={loading && !completed.includes(row.accountId)} aria-label={strings.quotas.budgetRemaining}><span class="fill" style:width="{percent}%"></span></span>{/if}
               </span>
             {:else if windows.length && expanded !== row.accountId}
@@ -91,7 +92,7 @@
       {#if outsideMost && expanded !== row.accountId}{@render outsideLine(outsideMost)}{/if}
       {#if row.source === 'observation' && row.checkedAt !== null}<p class="caption">{fill(strings.quotas.observed, { time: exactTime(row.checkedAt) })}</p>{/if}
       {#if !credits}<div class="extras"><QuotaExtras {row} compact /></div>{/if}
-      {#if row.error}<p class="error" role="status">{row.error}</p>{/if}
+      {#if row.error}<p class="error" role="status">{saidText(row.error, row.said)}</p>{/if}
       {#if expanded === row.accountId}
         <div class="details" id={`usage-${row.accountId}`}>
           {#each windows as limit (limit.id)}
@@ -147,7 +148,7 @@
   .outside { display: flex; align-items: center; gap: 2px; margin: 2px 4px 0 32px; color: var(--color-danger); font-size: var(--text-xs); font-weight: 500; overflow-wrap: anywhere; }
   .outside > :global(.info-tip) { flex: none; }
   .details > .outside { margin: -6px 0 0; }
-  .details { --quota-bar: 7px; margin: 6px 4px 0 32px; display: grid; gap: 10px; animation: rise var(--dur-2) var(--ease-out-quint); }
+  .details { --quota-bar: 7px; margin: 6px 4px 0 32px; display: grid; gap: 10px; animation: rise var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   .empty { display: grid; justify-items: start; gap: 10px; padding: 16px 4px; }
   .empty p { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   /* The reading on screen is the previous one until the new one lands: grey, breathing. */

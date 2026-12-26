@@ -18,7 +18,7 @@ use super::{
 use crate::{
     disk,
     error::{Error, Result, log, refuse},
-    moves,
+    moves, order,
     store::{Db, Tx, View},
     token::hash,
 };
@@ -104,7 +104,7 @@ fn found(db: &Db, mochi: &Mochi) -> Result<Option<List>> {
         let is_part =
             |heading: &&Heading| heading.from == from && heading.part > 1 && heading.notebook.starts_with(&start);
         let mut parts: Vec<_> = headings.iter().filter(is_part).collect();
-        parts.sort_by_key(|heading| (heading.part, &heading.notebook));
+        order::by_key(&mut parts, |heading| (heading.part, &heading.notebook));
         let old = known.iter().flat_map(|known| &known.from).find(|old| old.name == from);
         let old = old.map(|old| db.find::<Mochi>(old.agent_id)).transpose()?.flatten();
         Ok(Entry {

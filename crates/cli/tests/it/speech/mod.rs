@@ -193,7 +193,7 @@ async fn a_dictation_ends_with_its_own_connection_only() {
     let status = configure(&core, json!({ "engine": "api", "groqKey": KEY })).await.unwrap();
     let (other, events) = core.another().await;
     let speaks = dictation(&status, "one");
-    let asks = tokio::spawn(async move { other.call::<Transcribe>(&speaks).await.map(|heard| heard.text) });
+    let asks = host::task::spawn(async move { other.call::<Transcribe>(&speaks).await.map(|heard| heard.text) });
     let (_, _, mut to) = asked(&service).await;
     // The same name on another connection is another dictation.
     core.call::<Cancel>(CancelParams { request_id: "one".into() }).await;

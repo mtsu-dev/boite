@@ -1,13 +1,13 @@
+import type { Store } from './store.svelte';
+
 /**
  * What waits on the user: the threads of every connected machine that ask a
  * question or finished unread. The document title and the installed app's
  * icon badge both show this count; the core counts the same way when a push
  * sets the badge with no window open (push.ts `badge`).
  */
-interface AttentionThread { archived?: boolean; unread?: boolean; status?: string; openQuestions?: number }
-
-export function attentionCount(stores: readonly { threads: readonly AttentionThread[] }[]): number {
-  return stores.reduce((sum, owner) => sum + owner.threads.filter((t) => !t.archived && (t.unread || t.status === 'waiting' || (t.openQuestions ?? 0) > 0)).length, 0);
+export function attentionCount(stores: readonly Pick<Store, 'glances'>[]): number {
+  return stores.reduce((sum, { glances }) => sum + glances.all.filter(({ archived, unread, state }) => !archived && (unread || state === 'waiting')).length, 0);
 }
 
 type BadgeNavigator = { setAppBadge?: (count?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };

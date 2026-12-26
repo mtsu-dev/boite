@@ -1,12 +1,13 @@
 //! The commands of the window, by the names of `keybindings.json`: what each is called, its keys, and those a person
 //! chose in their place.
 
-use crate::{texts::Text, theme::icon};
-use api::keybindings::{self, Keybindings};
-use egui::{Event, Key, Modifiers, Ui};
+mod chord;
+mod table;
 
-/// What the key is called that is held for most of them.
-const COMMAND: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+pub use chord::{Chord, Reserved, held};
+pub use table::{Bound, Chords, Place, entry, meet};
+
+use crate::{texts::Text, theme::icon, words::Words};
 
 pub struct Command {
     pub id: &'static str,
@@ -19,20 +20,23 @@ pub struct Command {
 
 /// Each on a line: its name, its keys, its icon, what it is called, and whether it is about the conversation on screen.
 macro_rules! commands {
-    ($($id:literal $key:literal $mark:ident $english:literal $french:literal $here:literal;)*) => {
-        pub const ALL: &[Command] = &[$(Command {
+    ($all:ident $($id:literal $key:literal $mark:ident $english:literal $french:literal $here:literal;)*) => {
+        pub const $all: &[Command] = &[$(Command {
             id: $id, name: Text($english, $french), key: $key, mark: icon::$mark, here: $here,
         }),*];
     };
 }
 
-commands! {
+commands! { ALL
     "new-thread" "mod+n" PLUS "New conversation" "Nouvelle conversation" false;
     "palette" "mod+k" SEARCH "Search" "Rechercher" false;
     "add-project" "" FOLDER_PLUS "Add a project" "Ajouter un projet" false;
+    "import-session" "" DOWNLOAD "Import a session" "Importer une session" false;
+    "pair" "" PHONE "Add a device" "Ajouter un appareil" false;
     "sidebar" "mod+s" PANEL_CLOSE "Show or hide the sidebar" "Afficher ou masquer la barre latérale" false;
     "settings" "mod+comma" GEAR "Open settings" "Ouvrir les réglages" false;
     "appearance" "" PALETTE "Appearance settings" "Réglages d'apparence" false;
+    "tour" "" BOOK "Show the tour again" "Revoir la prise en main" false;
     "providers" "" PLUG "Providers and accounts" "Fournisseurs et comptes" false;
     "theme-dark" "" PALETTE "Dark theme" "Thème sombre" false;
     "theme-light" "" PALETTE "Light theme" "Thème clair" false;
@@ -59,6 +63,8 @@ commands! {
     "composer-mode" "" HAND "Choose the permissions" "Choisir les permissions" false;
     "composer-attach" "" PAPERCLIP "Attach files" "Joindre des fichiers" false;
     "focus-composer" "mod+l" PENCIL "Go to the message box" "Aller au champ de message" false;
+    "region-next" "f6" ARROW_RIGHT "Next area of the window" "Zone suivante de la fenêtre" false;
+    "region-previous" "shift+f6" ARROW_LEFT "Previous area of the window" "Zone précédente de la fenêtre" false;
     "thread-previous" "alt+up" ARROW_UP "Previous conversation" "Conversation précédente" false;
     "thread-next" "alt+down" ARROW_DOWN "Next conversation" "Conversation suivante" false;
     "waiting-previous" "alt+shift+up" ARROW_UP "Previous conversation that needs you" "Conversation précédente qui vous attend" false;
@@ -68,157 +74,34 @@ commands! {
     "thread-1" "alt+1" ARROW_RIGHT "First conversation of the list" "Première conversation de la liste" false;
 }
 
-/// They work in a terminal too, which has the other keys.
-const EVERYWHERE: [&str; 6] = ["panel", "changes", "files", "browser", "tasks", "terminal"];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Chord {
-    modifiers: Modifiers,
-    key: Key,
+// Those that take no keys: a person finds them by their names.
+commands! { KEYLESS
+    "export-thread" "" DOWNLOAD "Export this conversation" "Exporter cette conversation" true;
+    "subagents" "" BOT "Show the subagents" "Afficher les sous-agents" true;
+    "keyboard" "" KEYBOARD "Keyboard shortcuts" "Raccourcis clavier" false;
+    "task-manager" "" CPU "Task manager" "Gestionnaire des tâches" false;
+    "archived" "" ARCHIVE "Archived conversations" "Conversations archivées" false;
 }
 
-/// The keys of each command, as they are now.
-pub struct Chords(Vec<(String, Chord)>);
-
-impl Default for Chords {
-    fn default() -> Self {
-        Self::of(None)
-    }
+// The commands of a terminal, whose keys count only while it has the keyboard.
+commands! { SHELL
+    "terminal-new" "mod+n" PLUS "New terminal" "Nouveau terminal" true;
+    "terminal-split" "mod+d" COLUMNS "Split the terminal right" "Diviser le terminal à droite" true;
+    "terminal-split-vertical" "mod+shift+d" ROWS "Split the terminal down" "Diviser le terminal en bas" true;
+    "terminal-close" "mod+w" CLOSE "Close the terminal" "Fermer le terminal" true;
+    "terminal-find" "mod+shift+f" SEARCH "Find in the terminal" "Chercher dans le terminal" true;
+    "terminal-history" "mod+shift+h" HISTORY "Recent commands of the shell" "Commandes récentes du shell" true;
+    "terminal-next-tab" "mod+pagedown" ARROW_RIGHT "Next terminal tab" "Onglet de terminal suivant" true;
+    "terminal-previous-tab" "mod+pageup" ARROW_LEFT "Previous terminal tab" "Onglet de terminal précédent" true;
 }
 
-impl Chords {
-    /// Those of the window, with those a person chose.
-    pub fn of(chosen: Option<&Keybindings>) -> Self {
-        let digits = (2..10).map(|digit| (format!("thread-{digit}"), format!("alt+{digit}")));
-        let all = ALL.iter().map(|command| (command.id.to_string(), command.key.to_string())).chain(digits);
-        let mut chords = Vec::new();
-        for (id, key) in all {
-            let own = match chosen.and_then(|chosen| chosen.bindings.get(&id)) {
-                None => vec![key],
-                Some(None) => Vec::new(),
-                Some(Some(keybindings::Keys::One(key))) => vec![key.clone()],
-                Some(Some(keybindings::Keys::Several(keys))) => keys.iter().filter_map(outside).collect(),
-            };
-            chords.extend(own.iter().filter_map(|key| Some((id.clone(), Chord::parse(key)?))));
-        }
-        Self(chords)
-    }
+const NTH: Text = Text("Go to conversation {}", "Aller à la conversation {}");
 
-    /// How the first keys of a command are written.
-    pub fn label(&self, id: &str, french: bool) -> Option<String> {
-        self.0.iter().find(|(known, _)| known == id).map(|(_, chord)| chord.label(french))
+/// What a command is called, for one that the window has.
+pub fn title(words: &Words, id: &str) -> Option<String> {
+    if let Some(nth) = id.strip_prefix("thread-").filter(|nth| nth.parse::<u8>().is_ok()) {
+        return Some(words.fill(NTH, nth));
     }
-
-    /// The command whose keys were pressed. In a terminal, only a few are.
-    pub fn pressed(&self, ui: &Ui, terminal: bool) -> Option<&str> {
-        ui.input_mut(|input| {
-            let held = input.modifiers;
-            let taken = input.events.iter().enumerate().find_map(|(at, event)| {
-                let chord = Chord::of(event, held)?;
-                let known =
-                    |(id, known): &&(String, Chord)| *known == chord && (!terminal || EVERYWHERE.contains(&&**id));
-                Some((at, self.0.iter().find(known)?))
-            });
-            let (at, (id, _)) = taken?;
-            input.events.remove(at);
-            Some(&**id)
-        })
-    }
-}
-
-fn outside(key: &keybindings::Key) -> Option<String> {
-    match key {
-        keybindings::Key::Somewhere { when, .. } if when == "terminal" => None,
-        keybindings::Key::Anywhere(key) | keybindings::Key::Somewhere { key, .. } => Some(key.clone()),
-    }
-}
-
-impl Chord {
-    /// `mod+shift+k`.
-    fn parse(text: &str) -> Option<Self> {
-        let mut parts: Vec<_> = text.split('+').collect();
-        let name = parts.pop()?;
-        let mut modifiers = Modifiers::NONE;
-        for part in parts {
-            match part {
-                "mod" | "ctrl" | "cmd" => modifiers.command = true,
-                "alt" => modifiers.alt = true,
-                "shift" => modifiers.shift = true,
-                _ => return None,
-            }
-        }
-        let name = match name {
-            "up" | "down" | "left" | "right" => {
-                format!("Arrow{}{}", name[..1].to_uppercase(), &name[1..])
-            }
-            "pageup" => "PageUp".into(),
-            "pagedown" => "PageDown".into(),
-            "equal" => "Equals".into(),
-            "backquote" => "Backtick".into(),
-            "bracketleft" => "OpenBracket".into(),
-            "bracketright" => "CloseBracket".into(),
-            "" => return None,
-            name => format!("{}{}", name[..1].to_uppercase(), &name[1..]),
-        };
-        Some(Self { modifiers, key: Key::from_name(&name)? })
-    }
-
-    /// The keys that an event tells of. The system says a copy, a cut or a paste in the place of its keys.
-    fn of(event: &Event, held: Modifiers) -> Option<Self> {
-        let (key, held) = match event {
-            Event::Key { key, pressed: true, modifiers, .. } => (*key, *modifiers),
-            Event::Copy if held.shift || held.alt => (Key::C, held),
-            Event::Cut if held.shift || held.alt => (Key::X, held),
-            _ => return None,
-        };
-        let command = held.command || matches!(event, Event::Copy | Event::Cut);
-        let modifiers = Modifiers { command, alt: held.alt, shift: held.shift, ..Modifiers::NONE };
-        Some(Self { modifiers, key })
-    }
-
-    fn label(self, french: bool) -> String {
-        let shift = if french { "Maj" } else { "Shift" };
-        let held = [(self.modifiers.command, COMMAND), (self.modifiers.alt, "Alt"), (self.modifiers.shift, shift)];
-        let held = held.into_iter().filter(|(is, _)| *is).map(|(_, name)| name);
-        let key = match self.key {
-            Key::ArrowUp => "\u{2191}",
-            Key::ArrowDown => "\u{2193}",
-            Key::ArrowLeft => "\u{2190}",
-            Key::ArrowRight => "\u{2192}",
-            Key::Enter if french => "Entrée",
-            key => key.symbol_or_name(),
-        };
-        held.chain([key]).collect::<Vec<_>>().join(" ")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn a_person_moves_a_key_and_takes_one_away() {
-        let chosen = |bindings| Keybindings { path: String::new(), bindings, errors: Vec::new() };
-        let bindings = BTreeMap::from([
-            ("sidebar".to_string(), Some(keybindings::Keys::One("mod+b".into()))),
-            ("settings".to_string(), None),
-        ]);
-        let chords = Chords::of(Some(&chosen(bindings)));
-        let label = |id| chords.label(id, true);
-        assert_eq!(label("sidebar"), Some(format!("{COMMAND} B")));
-        assert_eq!(label("settings"), None);
-        assert_eq!(label("browser"), Some(format!("{COMMAND} Maj J")), "the others stay");
-    }
-
-    #[test]
-    fn every_command_has_keys_that_are_read_and_no_two_the_same() {
-        let written = ALL.iter().filter(|command| !command.key.is_empty()).count() + 8;
-        let chords = Chords::default().0;
-        assert_eq!(chords.len(), written);
-        for (nth, (id, chord)) in chords.iter().enumerate() {
-            let other = chords[..nth].iter().find(|(_, known)| known == chord);
-            assert!(other.is_none(), "{id} has the keys of {other:?}");
-        }
-    }
+    let known = ALL.iter().chain(SHELL).find(|command| command.id == id)?;
+    Some(words.say(known.name).into())
 }

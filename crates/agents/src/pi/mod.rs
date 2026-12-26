@@ -15,6 +15,7 @@ mod turns;
 use crate::{
     Codec, Command, Event, Out, Prompt, Session,
     read::{list, string, text, words},
+    written,
 };
 use api::{
     threads::{self, PermissionMode},
@@ -26,7 +27,7 @@ pub use launch::launch;
 pub use models::lacks_model;
 use models::{Pair, UNLISTED};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use std::{collections::BTreeMap, time::Duration};
 use turns::failed;
 
@@ -380,8 +381,8 @@ impl Codec for Pi {
         self.turn.calls.values().filter_map(Call::beside).collect()
     }
 
-    fn save(&self) -> Value {
-        json!(self)
+    fn save(&self) -> Box<RawValue> {
+        written(self)
     }
 }
 

@@ -79,7 +79,7 @@ pub fn visit(tx: &mut Tx, id: String) -> Result<()> {
     // It stands for a visit that the end of the core cuts short.
     timers::set(tx, &Timer::Visit(id.clone()), tx.now + AT_MOST.min(AGAIN * (1 << (missed - 1).min(8))))?;
     tx.then(move |app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let turn = app.group.peers.lock().entry(id.clone()).or_default().turn.clone();
             let _turn = turn.lock().await;
             match tell(app, &member).await {

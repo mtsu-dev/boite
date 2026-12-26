@@ -72,7 +72,7 @@ pub struct Live {
     input: usize,
     /// Another one each time something changes.
     pub version: u64,
-    pub theme: Option<&'static Theme>,
+    pub theme: Option<Theme>,
 }
 
 impl Live {
@@ -203,7 +203,7 @@ impl Live {
     pub fn answers(&self) -> String {
         let answer = |event| match event {
             Event::PtyWrite(text) => Some(text),
-            Event::ColorRequest(index, write) => Some(write(colours::rgb(colours::of(self.theme?, index)))),
+            Event::ColorRequest(index, write) => Some(write(colours::rgb(colours::of(&self.theme?, index)))),
             _ => None,
         };
         self.asked.try_iter().filter_map(answer).collect()

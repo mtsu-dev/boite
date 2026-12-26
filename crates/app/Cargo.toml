@@ -17,23 +17,57 @@ api.workspace = true
 base64.workspace = true
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 client.workspace = true
+# The microphone, read in `src/voice/microphone.rs` alone.
+cpal = "0.18"
 egui = { version = "0.38", default-features = false }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "links", "system_fonts", "wayland", "x11"] }
 iana-time-zone = "0.1"
 image.workspace = true
 pulldown-cmark.workspace = true
 qrcode = { version = "0.15", default-features = false }
+# The formulas of an answer, in `src/markdown/math` alone: read, laid out and set in the fonts of KaTeX.
+ratex-katex-fonts = "0.1.16"
+ratex-layout = { version = "0.1.16", default-features = false }
+ratex-parser = { version = "0.1.16", default-features = false }
+ratex-types = "0.1.16"
+regex.workspace = true
 rfd = "0.18"
 serde.workspace = true
 serde_json.workspace = true
+# Reads the sounds of a conversation, in `src/shown/sound.rs` alone.
+symphonia = { version = "0.6", default-features = false, features = ["aac", "flac", "id3v2", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 sys-locale = "0.3.2"
 tokio.workspace = true
+# The icon beside the clock. On Linux it speaks to the desktop itself, without GTK.
+tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 unicode-normalization.workspace = true
 # What egui draws its letters with.
 vello_cpu = { version = "0.4", default-features = false, features = ["std", "u8_pipeline"] }
+# What eframe opens the window with, to place it on its screen.
+winit = { version = "0.30", default-features = false }
+zeroize = { workspace = true, features = ["serde"] }
 
-[lints]
-workspace = true
+# The notifications of each system, in `src/notices/system` alone. On Linux, also whether the desktop shows the icon.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
+windows-registry = "0.6"
+
+# The spelling: the checker of the system, or the dictionaries that Linux has in files, which `spellbook` reads.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+spellkit = "0.5.1"
+
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+encoding_rs = "0.8"
+spellbook = "0.4.2"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }
+
+[lints]
+workspace = true

@@ -4,11 +4,12 @@
 use crate::{
     app::{Order, Shown, View},
     chip,
-    store::{Conversation, Message},
+    store::{Conversation, Message, Store},
     texts::{EFFORT, MODEL, PERMISSION, Text},
     words::Words,
 };
 use api::{
+    ThreadId,
     messages::Role,
     terminals::{Run, RunParams},
 };
@@ -39,6 +40,10 @@ const UNDO: Text = Text(
     "Take back the last exchange and the file changes it made; its message returns to the box",
     "Annule le dernier échange et ses modifications de fichiers ; son message revient dans la zone de message",
 );
+const REDO: Text = Text(
+    "Put back the exchange /undo took back, with the file changes it made",
+    "Rétablit l'échange retiré par /undo, avec les modifications de fichiers qu'il a faites",
+);
 const RUN: Text = Text("Run a shell command here, without the agent", "Lancer une commande shell ici, sans l'agent");
 const GOAL: Text = Text("Keep working toward an objective", "Continuer à travailler vers un objectif");
 const LOOP: Text = Text(
@@ -55,6 +60,10 @@ const NOTHING: Text = Text(
     "Nothing to undo: wait for the agent to finish, and send or remove the queued messages first.",
     "Rien à annuler : attendez que l’agent ait fini, et envoyez ou retirez d’abord les messages en attente.",
 );
+const NOTHING_BACK: Text = Text(
+    "Nothing to put back: /redo works after /undo, until you send another message.",
+    "Rien à rétablir : /redo fonctionne après /undo, tant que vous n'envoyez pas d'autre message.",
+);
 const NO_THREAD: Text = Text(
     "Send a first message in this conversation first.",
     "Envoyez d'abord un premier message dans cette conversation.",
@@ -66,8 +75,11 @@ pub fn own(view: &View, queued: bool) -> Vec<Own> {
     let mut list = Vec::new();
     let mut add = |name, takes, about, does| list.push(Own { name, takes, about, does });
     if let Some(open) = here(view) {
-        if asides(view) {
+        if view.shown.thread().is_some_and(|thread| asides(view.store, thread)) {
             add("/btw", Some(QUESTION), ASIDE, Does::Writes("/btw ".into()));
+        }
+        if let Some(taken) = open.taken {
+            add("/redo", None, REDO, Does::Orders(Order::PutBack(taken)));
         }
         if let Some(order) = undo(open, queued) {
             add("/undo", None, UNDO, Does::Orders(order));
@@ -89,11 +101,8 @@ fn here<'a>(view: &View<'a>) -> Option<&'a Conversation> {
 }
 
 /// Whether the agent answers a question beside its turn.
-fn asides(view: &View) -> bool {
-    let Shown::Thread(thread) = view.shown else {
-        return false;
-    };
-    let agent = view.store.thread(thread).and_then(|thread| view.store.provider(&thread.provider_id));
+fn asides(store: &Store, thread: ThreadId) -> bool {
+    let agent = store.thread(thread).and_then(|thread| store.provider(&thread.provider_id));
     agent.is_some_and(|agent| matches!(&*agent.protocol, "claude-sdk" | "echo" | "pi" | "dsh"))
 }
 
@@ -119,11 +128,21 @@ pub fn read(view: &View, text: &str, queued: bool) -> Option<Result<Order, Text>
     if text == "/undo" && !offered("undo") {
         return Some(open.and_then(|open| undo(open, queued)).ok_or(NOTHING));
     }
-    let question = text.strip_prefix("/btw").filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))?;
-    if !asides(view) {
-        return None;
+    if text == "/redo" && !offered("redo") {
+        return Some(open.and_then(|open| open.taken).map(Order::PutBack).ok_or(NOTHING_BACK));
     }
-    let question = question.trim();
+    beside(view.store, view.shown.thread()?, text)
+}
+
+/// What is asked beside the turn, when a text begins so.
+pub fn question(text: &str) -> Option<&str> {
+    let rest = text.trim().strip_prefix("/btw")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
+}
+
+/// What comes of it in a conversation whose agent answers one.
+pub fn beside(store: &Store, thread: ThreadId, text: &str) -> Option<Result<Order, Text>> {
+    let question = question(text).filter(|_| asides(store, thread))?;
     Some(if question.is_empty() { Err(NO_QUESTION) } else { Ok(Order::Aside(question.into())) })
 }
 
