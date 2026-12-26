@@ -133,6 +133,44 @@ test('the editor shows the file, writes two spaces for a tab and saves what was 
   expect(answer.kind === 'text' ? answer.text : '').toBe(edited);
 });
 
+test('a file that is not UTF-8 only reads, says why, and downloads its own bytes', async () => {
+  await openWorkbench();
+  const path = 'src/lib/strings.ts';
+  await store.client!.call('files.write', { threadId: 't-trace', path, text: 'caf\u{fffd}\n' });
+  const file = store.panel.openFile(path);
+  await waitFor(() => document.querySelector('[data-testid=file-text]') !== null);
+  const area = query<HTMLTextAreaElement>('[data-testid=file-text]');
+  await waitFor(() => area.value === 'caf\u{fffd}\n');
+  expect(area.readOnly).toBe(true);
+  expect(document.querySelector('[data-testid=file-save]')).toBeNull();
+  expect(query('[data-testid=file-lossy]').textContent).toBe('This file is not in UTF-8: it can only be read here.');
+  expect(document.querySelector('[data-testid=file-readonly]')).toBeNull();
+
+  const left: string[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { left.push(this.href); });
+  const made = vi.spyOn(URL, 'createObjectURL');
+  const download = async (nth: number) => {
+    query<HTMLButtonElement>('[data-testid=file-download-text]').click();
+    await waitFor(() => left.length === nth);
+    return left[nth - 1];
+  };
+  try {
+    expect(await download(1)).toBe('data:application/octet-stream,caf%E9%0A');
+    // It changed since it was opened, as a log does: the address is the one of now.
+    await store.client!.call('files.write', { threadId: 't-trace', path, text: 'caf\u{fffd} noir\n' });
+    expect(await download(2)).toBe('data:application/octet-stream,caf%E9%20noir%0A');
+    // An edit from before the file was so can no longer be saved: it leaves as it was typed.
+    store.panel.keepDraft(file.id, 'caf\u{e9} noir\n');
+    await waitFor(() => document.querySelector('[data-testid=file-dirty]') !== null);
+    await download(3);
+    expect(await (made.mock.calls[0]![0] as Blob).text()).toBe('caf\u{e9} noir\n');
+  } finally {
+    click.mockRestore();
+    made.mockRestore();
+    store.panel.keepDraft(file.id, null);
+  }
+});
+
 test('an unsaved edit survives a tab switch, and closing its tab asks before it is lost', async () => {
   await openWorkbench();
   const file = store.panel.openFile('README.md');

@@ -74,6 +74,34 @@ test('an agent that needs no account is ready to use at once, its sign-in only a
   expect(store.defaultChoice()).toMatchObject({ providerId: 'opencode-v2', accountId: 'a-opencode-v2' });
 });
 
+test('the code of a sign-in stays in its field until the core took it, and leaves once', async ({ ready }) => {
+  const { store } = await ready();
+  mounted = mount(ConnectFlow, { target: document.body, props: { store } });
+  store.openConnect('claude', 'a-claude-side');
+  await store.loginAccount('a-claude-side');
+  const field = () => document.querySelector<HTMLInputElement>('[data-testid=connect-login-input]');
+  await expect.poll(field).not.toBeNull();
+  const call = store.client!.call.bind(store.client);
+  const answers: { take: () => void; refuse: (reason: Error) => void }[] = [];
+  vi.spyOn(store.client!, 'call').mockImplementation(((method: string, params: never) => method === 'accounts.loginInput'
+    ? new Promise<unknown>((resolve, reject) => { answers.push({ take: () => resolve({ ok: true }), refuse: reject }); })
+    : call(method as never, params)) as never);
+  const send = () => field()!.closest('form')!.requestSubmit();
+  field()!.value = 'pasted-code';
+  field()!.dispatchEvent(new Event('input', { bubbles: true }));
+  send();
+  send();
+  flushSync();
+  expect(answers).toHaveLength(1);
+  expect(field()!.value).toBe('pasted-code');
+  answers[0]!.refuse(new Error('connection lost'));
+  await expect.poll(() => store.error).not.toBeNull();
+  expect(field()!.value).toBe('pasted-code');
+  await expect.poll(() => { if (answers.length < 2) send(); return answers.length; }).toBe(2);
+  answers[1]!.take();
+  await expect.poll(() => field()!.value).toBe('');
+});
+
 test('the sign-in for more models opens the agent\'s own sign-in on its account', async ({ createStore }) => {
   localStorage.clear();
   const { store, client } = createStore({ delayMs: 0, uninstalled: true, freeAgent: true });

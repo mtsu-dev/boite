@@ -109,6 +109,45 @@ test('account lifecycle removal asks first and cancellation keeps the account', 
   await waitFor(() => !store.accounts.some((a) => a.id === 'a-claude-side'));
 });
 
+test('a sign-in code stays in its field until the core took it, and leaves once', async ({ app: _app }) => {
+  store.showSettings('accounts');
+  await openProviderDetails('claude');
+  query<HTMLButtonElement>('[data-testid=account-login]').click();
+  await waitFor(() => document.querySelector('[data-testid=account-login-input]') !== null);
+  const field = () => query<HTMLInputElement>('[data-testid=account-login-input]');
+  const press = () => query<HTMLButtonElement>('[data-testid=account-login-send]').click();
+  const client = store.client!, call = client.call.bind(client);
+  const answers: { take: () => void; refuse: (reason: Error) => void }[] = [];
+  const spy = vi.spyOn(client, 'call').mockImplementation(((method: string, params: never) => method === 'accounts.loginInput'
+    ? new Promise<unknown>((resolve, reject) => { answers.push({ take: () => resolve({ ok: true }), refuse: reject }); })
+    : call(method as never, params)) as never);
+  try {
+    await type(field(), 'pasted-code');
+    press();
+    press();
+    await waitFor(() => answers.length > 0);
+    expect(answers).toHaveLength(1);
+    expect(field().value).toBe('pasted-code');
+    // The connection fell: the code is still there to be sent again.
+    answers[0]!.refuse(new Error('connection lost'));
+    await waitFor(() => store.error !== null);
+    expect(field().value).toBe('pasted-code');
+
+    await waitFor(() => { if (answers.length < 2) press(); return answers.length === 2; });
+    await type(field(), 'another-code');
+    answers[1]!.take();
+    await new Promise((done) => setTimeout(done));
+    expect(field().value).toBe('another-code');
+
+    await waitFor(() => { if (answers.length < 3) press(); return answers.length === 3; });
+    answers[2]!.take();
+    await waitFor(() => field().value === '');
+  } finally {
+    spy.mockRestore();
+    store.error = null;
+  }
+});
+
 test('account lifecycle cancel button stops login and restores retry', async ({ app: _app }) => {
   store.showSettings('accounts');
   await openProviderDetails('claude');

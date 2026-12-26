@@ -166,6 +166,16 @@
     if (yes) await manage('speech.uninstall', { model: model.id });
   }
 
+  /** A key may be shown once by its provider: removing it asks first, and says what no longer works without it. */
+  async function removeSavedKey(id: SpeechConfig['apiProvider']) {
+    const stops = fill(strings.speech.removeKeyBody, { provider: provider(id) });
+    const yes = await confirm.ask({
+      title: fill(strings.speech.removeKeyTitle, { provider: provider(id) }), body: config?.fallback ? `${stops} ${strings.speech.removeKeyFallback}` : stops,
+      confirmLabel: strings.speech.removeKey, cancelLabel: strings.common.cancel, danger: true,
+    });
+    if (yes) await apply({ fallback: false }, id === 'groq' ? { groqKey: '' } : { openrouterKey: '' });
+  }
+
   async function addLink(event: SubmitEvent) {
     event.preventDefault();
     if (off) return;
@@ -405,7 +415,7 @@
               {:else}
                 <input type="password" autocomplete="new-password" data-testid="voice-openrouter-key" disabled={dictation !== null} aria-labelledby="voice-openrouter-label" bind:value={openrouterKey} oninput={() => { keyError = ''; }} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
               {/if}
-              {#if set}<button type="button" class="quiet small" data-testid="voice-{id}-remove" disabled={busy || dictation !== null} onclick={() => void apply({ fallback: false }, id === 'groq' ? { groqKey: '' } : { openrouterKey: '' })}><span class="ui-label">{strings.speech.removeKey}</span></button>{/if}
+              {#if set}<button type="button" class="quiet small" data-testid="voice-{id}-remove" disabled={busy || dictation !== null} onclick={() => void removeSavedKey(id)}><span class="ui-label">{strings.speech.removeKey}</span></button>{/if}
             </div>
           </div>
         {/each}

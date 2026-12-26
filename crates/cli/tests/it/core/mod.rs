@@ -22,7 +22,7 @@ use std::{
     net::TcpStream,
     path::{Path, PathBuf},
     process::Stdio,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines},
@@ -153,6 +153,8 @@ impl Core {
             // The builds of a developer are none of theirs either, nor is the list of who takes them.
             .env("BOITE_FLEET_LINK", "")
             .env_remove("XDG_CONFIG_HOME")
+            // It is no hour at which a mochi begins something by itself.
+            .env("TZ", afternoon())
             // What a test leaves as it fails is gone soon after, and not in an hour.
             .env("BOITE_HOST_ALONE", "30")
             // How much of the disk is free here says nothing.
@@ -352,6 +354,16 @@ impl Drop for Core {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+    }
+}
+
+/// Where it is between one and two in the afternoon. What is due at eight or nine is hours away there.
+fn afternoon() -> String {
+    let hours = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 3600;
+    // West of Greenwich has a plus in these names.
+    match (hours % 24) as i64 - 13 {
+        0 => "UTC".into(),
+        behind => format!("Etc/GMT{behind:+}"),
     }
 }
 

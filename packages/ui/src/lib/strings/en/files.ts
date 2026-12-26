@@ -31,6 +31,7 @@ export const strings = {
     readingFile: 'Reading this file',
     noFile: 'This tab carries no path',
     truncated: 'This file was cut short at its size limit, so what is below is not the whole file and cannot be saved.',
+    notUtf8: 'This file is not in UTF-8: it can only be read here.',
     readOnly: "Saving a file is the owner's, so this one opens read only.",
     saving: 'Saving',
     unsaved: 'Unsaved changes',

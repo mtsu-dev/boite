@@ -259,6 +259,27 @@ describe('files.read', () => {
     expect(content.bytes).toBe(FILE_MAX_BYTES + 11);
     // The cut falls before the two-byte character it would split.
     expect(content.text).toBe('x'.repeat(FILE_MAX_BYTES - 1));
+    expect(content).not.toHaveProperty('lossy');
+    const whole = await fetch(`${harness.url}${content.url}`);
+    expect((await whole.arrayBuffer()).byteLength).toBe(FILE_MAX_BYTES + 11);
+  });
+
+  test('a text that is not all UTF-8 says so, and its url gives the bytes the text lost', async () => {
+    const path = join(harness.dataDir, 'menu.txt');
+    writeFileSync(path, Buffer.from('caf\u{e9}\n', 'latin1'));
+    const content = await client.call('files.read', { threadId, path: 'menu.txt' });
+    expect(content).toMatchObject({ kind: 'text', text: 'caf\u{fffd}\n', truncated: false, lossy: true });
+    const whole = await fetch(`${harness.url}${content.url}`);
+    expect(Buffer.from(await whole.arrayBuffer()).toString('latin1')).toBe('caf\u{e9}\n');
+    // The same with nothing after it, where it looks like a letter that was cut.
+    writeFileSync(path, Buffer.from('caf\u{e9}', 'latin1'));
+    expect(await client.call('files.read', { threadId, path: 'menu.txt' })).toMatchObject({ text: 'caf\u{fffd}', lossy: true });
+    // The sign itself is a letter like another: a file that holds it is read whole.
+    writeFileSync(path, 'caf\u{e9} \u{fffd}\n');
+    const readable = await client.call('files.read', { threadId, path: 'menu.txt' });
+    expect(readable).toMatchObject({ kind: 'text', text: 'caf\u{e9} \u{fffd}\n' });
+    expect(readable).not.toHaveProperty('lossy');
+    expect(readable).not.toHaveProperty('url');
   });
 
   test('a binary file over the cap takes a ticket', async () => {

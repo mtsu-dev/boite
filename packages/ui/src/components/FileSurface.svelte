@@ -6,7 +6,7 @@
   // anything else. Everything reaches the disk through the core, never through
   // the browser's own file system.
   import { tick, untrack } from 'svelte';
-  import { AtSign, Download, Maximize2, Minus, Plus, Save, Scan, CircleAlert, FileX } from '@lucide/svelte';
+  import { AtSign, Check, Download, Maximize2, Minus, Plus, Save, Scan, CircleAlert, FileX } from '@lucide/svelte';
   import type { FileContent } from '@boite/contracts';
   import { bytes } from '../lib/format';
   import { baseName } from '../lib/right-panel.svelte';
@@ -15,7 +15,7 @@
   import type { Store } from '../lib/store.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
   import { panelTools } from '../lib/panel-tools.svelte';
-  import { decodeBase64, saveAttachmentUrl } from '../lib/attachment-save';
+  import { browserDownload, decodeBase64, saveAttachmentUrl } from '../lib/attachment-save';
   import { fileKind } from '../lib/file-links';
   import { desktopShell } from '../lib/shell-platform';
   import { errorText } from '../lib/errors';
@@ -99,7 +99,7 @@
   let dirty = $derived(content?.kind === 'text' && draft !== stored);
   /** This very text is leaving: another edit can be saved behind it. */
   let saving = $derived(dirty && path !== null && panel.outgoing(path) === draft);
-  let readOnly = $derived(content?.kind === 'text' && (content.truncated || !store.owner));
+  let readOnly = $derived(content?.kind === 'text' && (content.truncated || content.lossy || !store.owner));
   let lines = $derived(content?.kind === 'text' ? draft.split('\n') : []);
   let lineCount = $derived(lines.length);
   /** A line the file does not have draws no band: an agent can name one past the end. */
@@ -171,13 +171,31 @@
   /** Where the app saved the file shown: the binary's Download then says so. */
   let saved = $state<{ path: string; at: string } | null>(null);
 
-  /** A text file leaves as what the editor shows, unsaved edits included, through the browser's own download. */
-  function downloadText(): void {
-    if (content?.kind !== 'text') return;
-    const url = URL.createObjectURL(new Blob([draft], { type: 'text/plain;charset=utf-8' }));
+  /**
+   * A text file leaves as what the editor shows, unsaved edits included, through the browser's own download.
+   * One the core could not send as it is (cut, or not UTF-8) has an address, which gives its bytes. An edit over
+   * it, from before it was so, can only leave as typed.
+   */
+  async function downloadText(): Promise<void> {
+    const file = content, id = threadId;
+    if (file?.kind !== 'text') return;
+    let text = draft;
+    if (file.url && !dirty && id !== null) {
+      // An address is good for the file as it was read, and a log grows: this one is asked for now.
+      const answer = await store.readFile(id, file.path);
+      if (!answer.ok) { store.error = answer.error; return; }
+      const now = answer.value;
+      if (now.url) {
+        if (desktopShell()) await saveFile({ path: file.path, url: now.url });
+        else browserDownload(now.url, baseName(file.path));
+        return;
+      }
+      if (now.kind === 'text') text = now.text;
+    }
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = baseName(content.path);
+    link.download = baseName(file.path);
     link.click();
     // Firefox and Safari start the download after this task, so the URL lives a second.
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -191,6 +209,10 @@
   async function downloadBinary(event: MouseEvent, file: { path: string; url: string }): Promise<void> {
     if (!desktopShell()) return;
     event.preventDefault();
+    await saveFile(file);
+  }
+
+  async function saveFile(file: { path: string; url: string }): Promise<void> {
     try {
       const result = await saveAttachmentUrl(baseName(file.path), file.url, false);
       if (result) saved = { path: result.path, at: file.path };
@@ -489,16 +511,17 @@
       </button>
     {/if}
 
-    {#if content?.kind === 'text'}
+    <!-- A core that names no address for a file that is not UTF-8 leaves nothing true to download, but an edit over it. -->
+    {#if content?.kind === 'text' && (content.url || !content.lossy || dirty)}
       <button
         type="button"
         class="ghost small icon"
         data-testid="file-download-text"
-        title={strings.files.download}
-        aria-label={strings.files.download}
-        onclick={downloadText}
+        title={saved?.at === content.path ? saved.path : strings.files.download}
+        aria-label={saved?.at === content.path ? strings.artifacts.saved : strings.files.download}
+        onclick={() => void downloadText()}
       >
-        <Download size={13} strokeWidth={1.75} />
+        {#if saved?.at === content.path}<Check size={13} strokeWidth={1.75} />{:else}<Download size={13} strokeWidth={1.75} />{/if}
       </button>
     {/if}
 
@@ -529,7 +552,10 @@
   {:else if content.kind === 'text'}
     {#if content.truncated}
       <p class="notice" data-testid="file-truncated">{strings.files.truncated}</p>
-    {:else if readOnly}
+    {/if}
+    {#if content.lossy}
+      <p class="notice" data-testid="file-lossy">{strings.files.notUtf8}</p>
+    {:else if readOnly && !content.truncated}
       <p class="notice" data-testid="file-readonly">{strings.files.readOnly}</p>
     {/if}
     {#if markdown}<MarkdownFile {tab} text={draft} {store} threadId={threadId ?? undefined} {source} />{:else}{@render source()}{/if}
