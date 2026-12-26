@@ -345,10 +345,13 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
     Ok(())
 }
 
-/// Whether another agent waits for what comes of this turn: that of a subagent, whose cards close with it, or the first
-/// one of a conversation that an agent started. An answer that came later would be too late for it.
+/// Whether another agent waits for what comes of this turn: that of a subagent, whose cards close with it, the first
+/// one of a conversation that an agent started, or one that an outside agent asked of a mochi. An answer that came later
+/// would be too late for it.
 fn is_for_another(db: &Db, thread: ThreadId) -> Result<bool> {
-    Ok(team::is_child(db, &db.get(thread)?)? || agent::is_awaited(db, thread)?)
+    Ok(team::is_child(db, &db.get(thread)?)?
+        || agent::is_awaited(db, thread)?
+        || mochis::remote::is_awaited(db, thread)?)
 }
 
 pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) -> Result<Done> {

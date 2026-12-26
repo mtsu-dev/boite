@@ -35,6 +35,8 @@ const BRACKETS: &[(&str, With, &str)] = &[
     ("notice", With::Nothing, "/notice echo notice requested"),
     ("capacity", With::Number, "/crowded"),
     ("usage-limit", With::Number, "/limit"),
+    // For a prompt that comes as a JSON string. That core has no such word.
+    ("wonder", With::Words, "/wonder"),
 ];
 /// The one it also knows without its brackets.
 const QUESTION: &str = "question";

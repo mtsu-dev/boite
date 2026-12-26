@@ -7,6 +7,7 @@ use crate::{
     error::{Result, log, refuse},
     hub::ClientId,
     router::Ctx,
+    turns,
 };
 use api::{
     QuestionId,
@@ -66,8 +67,12 @@ pub fn give(app: &'static App, question: QuestionId, came: Came) {
 fn tell(app: &'static App, came: Came) {
     let Came::Answer(said) = came else { return };
     let thread = said.thread_id;
-    if let Err(error) = app.write(|tx| say(tx, said)) {
-        log!("the answer to {thread}: {error:?}");
+    let Err(error) = app.write(|tx| say(tx, said)) else { return };
+    log!("the answer to {thread}: {error:?}");
+    // Its card looks answered.
+    let line = format!("Your answer did not reach the agent: {}", error.problem().message);
+    if let Err(error) = app.write(|tx| turns::note(tx, thread, line.into())) {
+        log!("the note of it: {error:?}");
     }
 }
 

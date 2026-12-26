@@ -226,9 +226,11 @@ pub fn give(tx: &mut Tx, child: ThreadId, mut letter: Letter) -> Result<Letter> 
 }
 
 /// What the words of a parent do to the questions of its child. One that blocks takes them as its answer, or refuses
-/// them; one that does not takes only its own options, as the child goes on and may be told anything.
+/// them; one that does not takes only its own options, as the child goes on and may be told anything. What its own tool
+/// asks comes before a command that waits, which may be in the background by then.
 fn reply(questions: &[Question], text: &str) -> Result<Option<(api::QuestionId, QuestionAnswer)>> {
-    if let Some(question) = questions.iter().find(|question| question.is_pressing()) {
+    let holds = questions.iter().find(|question| question.r#async != Some(true));
+    if let Some(question) = holds.or_else(|| questions.iter().find(|question| question.is_pressing())) {
         let Some(answer) = answer(question, text) else {
             let labels = question.options.iter().map(|option| json!(option.label).to_string());
             refuse!(
@@ -299,5 +301,10 @@ mod tests {
             );
         }
         assert!(reply(&question(false, true, false), "carry on").unwrap().is_none());
+        let [mut open, holding] = [false, true].map(|blocks| question(blocks, true, false).remove(0));
+        open.pressing = Some(true);
+        let (first, last) = (open.id, holding.id);
+        let answered = |open: &[Question]| reply(open, "carry on").unwrap().map(|(id, _)| id);
+        assert_eq!((answered(&[open.clone()]), answered(&[open, holding])), (Some(first), Some(last)));
     }
 }

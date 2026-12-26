@@ -229,7 +229,8 @@ impl Acp {
             options: list(&params["options"]).map(option).collect(),
             allow_text: params["allowText"] == true,
             multiple: params["multiple"] == true,
-            waits: params["waits"] == true,
+            // The bridge of an older Boite, which outlives the update, says nothing of it and waits.
+            waits: params["waits"] != false,
         };
         let ask = id.to_string();
         self.asks.insert(ask.clone(), Asking { id, options: Value::Null, call: String::new(), is_question: true });

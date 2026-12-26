@@ -194,8 +194,8 @@ fn opencode_2_tells_when_it_compacts_and_tries_again() {
 fn a_question_of_opencode_that_does_not_wait_is_answered_at_once() {
     let info = json!({ "name": "opencode", "version": "2.0.0" });
     let (mut talk, _) = Talk::answering(&session("opencode2", &["acp"]), info, json!({ "sessionId": "s" }));
-    for waits in [true, false] {
-        let params = json!({ "sessionId": "s", "text": "Which?", "options": [], "allowText": true, "waits": waits });
+    for (told, waits) in [(json!(true), true), (json!(false), false), (Value::Null, true)] {
+        let params = json!({ "sessionId": "s", "text": "Which?", "options": [], "allowText": true, "waits": told });
         let line = json!({ "id": 7, "method": "_boite/question", "params": params });
         let (events, _) = talk.line(&line.to_string());
         let [Event::Ask(ask)] = &events[..] else { panic!("{events:?}") };

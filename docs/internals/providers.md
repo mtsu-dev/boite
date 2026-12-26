@@ -1871,7 +1871,7 @@ the "Asynchronous questions" setting off, every question holds the turn.
 | Codex | `item/tool/requestUserInput` | `isSecret`; the approval of an MCP tool and the install a skill needs, which use the same request; another thread than its own |
 | dsh | `user-question/ask`, as `custom` | a question with an `intent`: an approval or a plan to review |
 | Muse | `userInput/requested`, as `freeText`, 500 characters at most | another `toolName` than `request_user_input`, or another turn |
-| OpenCode 2 | a form whose `metadata.kind` is `question` | an MCP elicitation, a provider choice, a field that takes no text, a subagent |
+| OpenCode 2 | a form whose `metadata.kind` is `question` | an MCP elicitation, a provider choice, a field that takes no text, a subagent, and a bridge that says nothing of it, as one started before an update does |
 | Antigravity | nothing: its questions take one of their options and no word | all |
 | pi | nothing: it has no question tool, and its dialogs are those of extensions | all |
 
@@ -1879,7 +1879,9 @@ A subagent of a harness waits because a message reaches only the conversation
 it works for. A subagent of Boite waits too, whatever its driver says: its
 [cards close with its turn](delegation.md#questions-from-a-child). So does the
 first turn of a conversation that another agent started, which hears of that turn
-alone. Permissions, plans and sign-ins never come as such a question. A goal goes
+alone, and a mochi's turn that answers a request through
+[Remote access](mochis.md#remote-access), whose last message is the reply.
+Permissions, plans and sign-ins never come as such a question. A goal goes
 on to its next turn with such a question open; its agent says
 `[BOITE_GOAL_BLOCKED]` where nothing else is left.
 

@@ -2,13 +2,15 @@
 //! which does.
 
 use crate::{
-    core::{Core, Folder, commands, words},
+    core::{Core, Folder, commands, soon, words},
+    talk::said,
     team::{alone, spawn},
 };
 use api::{
+    ThreadId,
     messages::Role,
     questions::{self, Asked, Question, WaitState},
-    team,
+    talk, team,
     threads::{Thread, ThreadStatus},
     turns::{Finished, TurnStatus},
 };
@@ -110,14 +112,20 @@ async fn a_question_holds_the_turn_of_a_subagent() {
 async fn a_question_holds_the_first_turn_of_a_conversation_that_an_agent_started() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
-    let thread = core.thread(&folder).await;
-    core.prompt(thread.id, "/run boite thread new project /wonder Which shape --title Helper").await;
-    let question = asked(&mut core).await;
-    assert_ne!(question.thread_id, thread.id);
-    assert_eq!(question.r#async, None);
+    let from = core.thread(&folder).await.id;
+    let told = said(&mut core, from, &commands(["thread new project /wonder Which shape --title Helper"])).await;
+    let made: ThreadId = told.lines().find_map(|line| line.strip_prefix("thread: ")).unwrap().parse().unwrap();
+    // Nobody opened that conversation, so its question is told to no client here.
+    let open = async || core.ask::<questions::List>(json!({ "threadId": made })).await;
+    soon("it asks", async || !open().await.is_empty()).await;
+    let question = open().await.remove(0);
+    assert_eq!((question.r#async, core.row(made).await.status), (None, ThreadStatus::Waiting));
+    let letters = async |core: &Core| core.ask::<talk::Get>(json!({ "threadId": from })).await.messages;
+    assert!(letters(&core).await.is_empty(), "nothing is told before the person answers");
     answer(&core, &question).await;
-    core.hear::<Finished>(|event| event.0.thread_id == question.thread_id).await;
-    assert_eq!(core.last_words(question.thread_id).await.trim(), "Round");
+    core.hear::<Finished>(|event| event.0.thread_id == from).await;
+    let heard = letters(&core).await;
+    assert!(heard.len() == 1 && heard[0].letter.text.contains("Round"), "one letter, with the answer");
     core.stop().await;
 }
 

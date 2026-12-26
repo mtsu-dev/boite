@@ -284,9 +284,9 @@ export function drawAsync(
       countOpenQuestions(ctx, thread);
       if (ownerDecision) { ownerDecision(answer); return; }
       if (asked.modelSwitch) { ctx.agentModels.answer(questionId, answer?.optionIds[0]); return; }
+      if (answer === null) { awaited.get(request)?.(null); return; }
       // A command can outlive its turn, and nobody reads what it prints then.
       const waits = thread.turns.some((entry) => entry.id === request.turnId && entry.status === 'running') ? awaited.get(request) : undefined;
-      if (answer === null) { waits?.(null); return; }
       settledDecision(ctx, request, answer);
       // The command that waits for it has it, and no message as well.
       const tell = waits ?? ((words: string) => holdAnswer(ctx, thread, `> ${text}\n\n${words}`));
