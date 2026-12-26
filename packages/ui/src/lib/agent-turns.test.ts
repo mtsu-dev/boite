@@ -361,3 +361,50 @@ test('a drawn message knows that the agent went on to a call its fold leaves out
   expect(drawn()).toBe(before);
   expect(endsWhole(before)).toBe(false);
 });
+
+test('a line the core files under a quiet wake that is over stays in sight, and parts the wakes around it', () => {
+  const quiet = (id: string, at: number) => [message(`w${id}`, id, 'user', [text('Check.')], at), message(`a${id}`, id, 'assistant', [text('[quiet] same')], at + 1)];
+  const turns = ['1', '2'].map((id, at) => routine(id, { quiet: true, finishedAt: at * 10 + 12 }));
+  const skipped = message('s', '1', 'system', [text('Skipped "Inbox": today\'s turns cost $5.')], 12);
+  const timeline = [...quiet('1', 10), skipped, ...quiet('2', 20)];
+  const ids = (list: readonly Message[], opened: string[] = []) => new TurnFolds().build(list, turns, new Set(opened)).map(m => m.id);
+  expect(ids(timeline)).toEqual([`${FOLD_PREFIX}1`, 's', `${FOLD_PREFIX}2`]);
+  expect(ids(timeline, ['1'])).toEqual([`${FOLD_PREFIX}1`, 'w1', 'a1', 's', `${FOLD_PREFIX}2`]);
+  // What the core wrote while the wake ran is one of its steps, and a new conversation is no news.
+  expect(ids([...quiet('1', 10), { ...skipped, createdAt: 11 }])).toEqual([`${FOLD_PREFIX}1`]);
+  expect(ids([...quiet('1', 10), { ...skipped, parts: [{ type: 'text', text: '', newConversation: true } as MessagePart] }])).toEqual([`${FOLD_PREFIX}1`]);
+});
+
+test('a wake answers the user who wrote to it, though the page starts on what they wrote', () => {
+  const wake = live('r', { execution: exec('routine'), startedAt: 10 });
+  const answer = message('a', 'r', 'assistant', [text('The toner is in.')], 30);
+  expect(shown([message('w', 'r', 'user', [text('Check.')], 10), answer], [wake], true).flat()).toEqual(['Check.']);
+  expect(shown([message('u', 'r', 'user', [text('And the toner?')], 20), answer], [wake], true).flat()).toEqual(['And the toner?', 'The toner is in.']);
+});
+
+test('closing a search folds the turns it opened, and none the user opened meanwhile', () => {
+  const turns = [turn('f1'), turn('f2')];
+  const timeline = turns.map(({ id }) => message(id, id, 'assistant', [text('Looking.'), call(id), text('Fixed.')]));
+  const shaped = () => new AgentTimeline().build(timeline, turns, undefined);
+  const open = () => [...shaped().folds.values()].filter(fold => fold.open).map(fold => fold.turnId);
+  const refold = foldsAsNow();
+  expect(revealPart(shaped(), timeline[0], 0)).toBe(true);
+  toggleTurn('f2');
+  try {
+    expect(open()).toEqual(['f1', 'f2']);
+    refold();
+    expect(open()).toEqual(['f2']);
+  } finally { toggleTurn('f2'); }
+});
+
+test('the note under an answer is drawn with it: a search finds it there and opens nothing', () => {
+  const work = message('n', 'n', 'assistant', [text('Looking.'), call('c'), text('Fixed.')]);
+  const shaped = new AgentTimeline().build([work], [turn('n')], undefined);
+  expect(drawnPart(shaped.timeline[0]!, work.parts.length)).toBe(1);
+  expect(revealPart(shaped, work, work.parts.length)).toBe(false);
+});
+
+test('an answer that is the mark alone still reads', () => {
+  new TurnFolds().build([message('b', 'bare', 'assistant', [text('[quiet]')])], [turn('bare')], new Set(), true);
+  expect(visibleAnswer('[quiet]', 'bare')).toBe('[quiet]');
+});

@@ -136,11 +136,12 @@ test(
     expect(await permissionInput()).toContain('echo');
 
     await page.click(testid('permission-allow'));
-    await page.waitFor(
-      `document.querySelector('${testid('permission-card')}').dataset.decision === 'allow'`,
-      30_000,
-    );
     await page.waitFor(`document.querySelector('${testid('thread-header')}[data-status]').dataset.status === 'idle'`, 30_000);
+    // Answered, the card is one of the turn's steps.
+    await page.waitFor(`!document.querySelector('${testid('permission-card')}')`);
+    await openSteps(page);
+    await page.waitFor(`document.querySelector('${testid('permission-card')}')?.dataset.decision === 'allow'`, 30_000);
+    await page.click(testid('turn-steps'));
 
     const assistant = await page.evaluate<string>(ASSISTANT_TEXT);
     expect(assistant).toContain('browser thread');

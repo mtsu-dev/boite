@@ -19,7 +19,8 @@ export function wholePart(drawn: Message, index: number): number {
   return places.get(drawn)?.indices[index] ?? index;
 }
 
-/** Where a drawn message draws part `index` of the message the core holds, -1 when a fold leaves it out. */
+/** Where a drawn message draws part `index` of the message the core holds, -1 when a fold leaves it out. The place past the last part, where a note under the answer stands, is always drawn. */
 export function drawnPart(drawn: Message, index: number): number {
-  return places.get(drawn)?.indices.indexOf(index) ?? index;
+  const place = places.get(drawn);
+  return !place ? index : index === place.count ? place.indices.length : place.indices.indexOf(index);
 }

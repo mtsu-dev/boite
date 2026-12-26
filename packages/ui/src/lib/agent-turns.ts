@@ -75,8 +75,15 @@ function quietReason(turn: Turn, messages: readonly Message[]): string | null {
   return answer.kind === 'quiet' ? answer.reason : null;
 }
 
-/** What a turn's closed fold leaves out: by message, the parts by index. */
-interface Shape { reason: string | null; hidden: ReadonlyMap<Message, ReadonlySet<number>>; words: () => string }
+/**
+ * A line the core filed under a turn that was over: a wake it skipped, an event it dropped, a move. It is news of its
+ * own, and a quiet wake hides none of it. The new conversation that follows a wake is not: the wake's row opens on it.
+ */
+const cameAfter = (turn: Turn, message: Message) => message.role === 'system' && turn.finishedAt !== null && message.createdAt >= turn.finishedAt
+  && !message.parts.some(part => part.type === 'text' && part.newConversation);
+
+/** What a turn's closed fold leaves out: by message, the parts by index. `notices`: what no quiet row hides. */
+interface Shape { reason: string | null; hidden: ReadonlyMap<Message, ReadonlySet<number>>; notices: readonly Message[]; words: () => string }
 
 /** What the parts a turn's fold leaves out are read from: nothing else changes once it ended. */
 interface Seen { turn: readonly unknown[]; messages: readonly Message[]; parts: readonly (readonly MessagePart[])[]; counts: readonly number[]; shape: Shape }
@@ -99,8 +106,9 @@ function hiddenParts(turn: Turn, messages: readonly Message[], mochi: boolean, a
   // Until the agent goes on, what it was on when the user wrote is still where the turn stands.
   if (stretches.length > 1 && !stretches.at(-1)!.length) stretches.pop();
   const live = !settled(turn);
-  // A user who writes to it meanwhile waits for its words.
-  const silent = live && mochi && beganByItself(turn) && messages.findLastIndex(message => message.role === 'user') <= 0;
+  // A user who writes to it meanwhile waits for its words. A page can start on what they wrote, past what woke it.
+  const silent = live && mochi && beganByItself(turn)
+    && !messages.some((message, at) => message.role === 'user' && (at > 0 || message.createdAt > (turn.startedAt ?? Infinity)));
   const hidden = new Map<Message, Set<number>>();
   stretches.forEach((places, at) => {
     const last = at === stretches.length - 1;
@@ -156,6 +164,7 @@ export class TurnFolds {
   build(timeline: readonly Message[], turns: readonly Turn[], opened: Opened, mochi = true, groupChanges = true): Message[] {
     const folds = new Map<string, TurnFold>();
     const shapes = new Map<string, Shape>();
+    const notices = new Set<Message>();
     const byTurn = new Map<string, Message[]>();
     for (const message of timeline) {
       const list = byTurn.get(message.turnId);
@@ -169,10 +178,11 @@ export class TurnFolds {
       const shape = this.#shape(turn, messages, mochi, groupChanges);
       if (shape.reason === null && shape.hidden.size === 0) continue;
       shapes.set(turn.id, shape);
+      for (const notice of shape.notices) notices.add(notice);
       folds.set(FOLD_PREFIX + turn.id, { turnId: turn.id, kind: shape.reason === null ? 'worked' : 'quiet', get words() { return shape.words(); }, reason: shape.reason ?? '', open: opened.has(turn.id) });
     }
     for (const id of this.#seen.keys()) if (!byTurn.has(id)) this.#seen.delete(id);
-    const seriesOf = mochi && folds.size > 1 ? quietSeries(timeline, folds, opened) : null;
+    const seriesOf = mochi && folds.size > 1 ? quietSeries(timeline, folds, opened, notices) : null;
     this.folds = folds;
     const left = new Map<string, CompactionPart[]>();
     this.compactions = left;
@@ -188,7 +198,7 @@ export class TurnFolds {
     for (const message of timeline) {
       const fold = folds.get(FOLD_PREFIX + message.turnId);
       // A command the user ran is theirs, not one of the turn's steps: no fold hides it.
-      if (!fold || userRunOf(message)) { drawn.add(message.turnId); out.push(message); continue; }
+      if (!fold || userRunOf(message) || notices.has(message)) { drawn.add(message.turnId); out.push(message); continue; }
       const series = seriesOf?.get(fold.turnId);
       if (series) {
         const seriesId = FOLD_PREFIX + series.turnId;
@@ -228,6 +238,7 @@ export class TurnFolds {
     let words: string | undefined;
     const shape: Shape = {
       reason, hidden: opens || reason !== null ? hidden : new Map(),
+      notices: reason === null ? [] : messages.filter(message => cameAfter(turn, message)),
       words: () => live ? '' : words ??= runSummary(messages.flatMap(message => message.role === 'assistant' ? message.parts.filter(isCall) : [])),
     };
     if (live) this.#seen.delete(turn.id);
@@ -268,13 +279,13 @@ const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.le
  * member turn. Any message of another turn between them, or a command the user
  * ran, ends the run.
  */
-function quietSeries(timeline: readonly Message[], folds: Map<string, TurnFold>, opened: Opened): Map<string, TurnFold> {
+function quietSeries(timeline: readonly Message[], folds: Map<string, TurnFold>, opened: Opened, notices: ReadonlySet<Message>): Map<string, TurnFold> {
   const startedAt = new Map<string, number>();
   const runs: TurnFold[][] = [];
   let run: TurnFold[] | null = null;
   for (const message of timeline) {
     const fold = folds.get(FOLD_PREFIX + message.turnId);
-    if (fold?.kind !== 'quiet' || userRunOf(message)) { run = null; continue; }
+    if (fold?.kind !== 'quiet' || userRunOf(message) || notices.has(message)) { run = null; continue; }
     if (run?.at(-1) === fold) continue;
     if (startedAt.has(fold.turnId)) { run = null; continue; }
     startedAt.set(fold.turnId, message.createdAt);
@@ -414,10 +425,13 @@ export function toggleTurn(turnId: string, series?: TurnFold['series']): void {
   if (!closed) for (const key of keys) openedTurns.set(key, keys);
 }
 
-/** Folds again, when called, the turns opened since: a search opens those that hide what it finds. */
+/** The folds `revealPart` opened since the last `foldsAsNow`. */
+let revealed = new Set<string>();
+
+/** Folds again, when called, the turns opened since to show what a search found. Those the user opened stay. */
 export function foldsAsNow(): () => void {
-  const before = new Set(openedTurns.keys());
-  return () => { for (const key of [...openedTurns.keys()]) if (!before.has(key)) openedTurns.delete(key); };
+  const own = revealed = new Set<string>();
+  return () => { for (const key of own) openedTurns.delete(key); };
 }
 
 /** Opens the fold that leaves part `index` of a message out, or the whole message, so a search or a link can bring it up. False when it is drawn already. */
@@ -426,8 +440,10 @@ export function revealPart(shaped: ShapedTimeline, message: Message | undefined,
   if (!fold) return false;
   const drawn = shaped.timeline.find(other => other.id === message.id);
   if (drawn && (index === undefined || drawnPart(drawn, index) >= 0)) return false;
+  const before = new Set(openedTurns.keys());
   for (const entry of shaped.folds.values()) if (entry.series?.turnIds.includes(message.turnId) && !entry.open) toggleTurn(entry.turnId, entry.series);
   if (!fold.open) toggleTurn(message.turnId);
+  for (const key of openedTurns.keys()) if (!before.has(key)) revealed.add(key);
   return true;
 }
 

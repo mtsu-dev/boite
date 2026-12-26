@@ -120,7 +120,7 @@
   let viewport = $state<HTMLDivElement | undefined>(undefined);
   let pinned = $state(savedReading?.pinned ?? true);
   let behind = $state(false);
-  const unread = new UnreadMessages(() => timeline, () => behind, savedReading);
+  const unread = new UnreadMessages(() => timeline, () => behind, savedReading, () => messages);
   function markSeen() {
     // The preview's tail predates the unread reply. Only count arrivals from
     // the page that actually contains the opening divider.
