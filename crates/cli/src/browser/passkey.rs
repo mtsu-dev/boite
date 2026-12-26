@@ -234,7 +234,7 @@ async fn create(boite: &Boite, id: &str, file: &str) -> Result<Said> {
     })?;
     let made = async {
         let value = boite.answer(PasskeyDecision::Create, id, None).await?;
-        anyhow::Ok(for_a_vault(&serde_json::from_value(value["passkey"].clone())?, Time::now()))
+        anyhow::Ok(for_a_vault(&api::from_value(&value["passkey"])?, Time::now()))
     };
     let mut made = match made.await {
         Ok(made) => made,
@@ -264,7 +264,7 @@ impl Boite {
     async fn requests(&self) -> Result<Vec<PasskeyRequest>> {
         let status = Action::Passkey { decision: PasskeyDecision::Status, request_id: None, passkeys: None };
         let listed = self.act(None, status).await?.value.unwrap_or_default();
-        Ok(serde_json::from_value(listed["requests"].clone())?)
+        Ok(api::from_value(&listed["requests"])?)
     }
 
     async fn answer(&self, decision: PasskeyDecision, id: &str, passkeys: Option<Vec<Passkey>>) -> Result<Value> {

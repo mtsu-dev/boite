@@ -13,23 +13,26 @@ use crate::{
     threads::{self, Place},
     token,
     turns::prepared,
+    worktrees::{self, Hurry},
 };
 use api::{
     DONE, Done, ThreadId, Time,
     composer::{Prepared, ReleaseParams},
+    projects::{Project, ProjectParams},
     threads::{CreateParams, Thread},
 };
-use futures_util::future::join_all;
+use futures_util::{FutureExt, future::join_all};
 use parking_lot::Mutex;
 use serde_json::json;
 use std::{
     collections::{HashMap, VecDeque},
     mem::take,
     path::Path,
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
-    sync::OwnedMutexGuard,
+    sync::{Notify, OwnedMutexGuard},
     time::{sleep, timeout},
 };
 
@@ -49,6 +52,10 @@ pub struct Ready(Mutex<HashMap<ClientId, Desk>>);
 #[derive(Default)]
 struct Desk {
     now: Option<One>,
+    /// The one being made, and what to tell it once somebody waits for it.
+    making: Option<(String, Arc<Notify>)>,
+    /// The one somebody waits for already, though it is not being made yet.
+    awaited: Option<String>,
     /// Names it took back, perhaps before what they stand for was made.
     released: VecDeque<String>,
     /// The last that was sent, for who asks twice.
@@ -79,6 +86,15 @@ pub async fn prepare(ctx: Ctx, asked: CreateParams) -> Result<Prepared> {
     if let Some(thread_id) = app.ready.desk(app, client, |desk| desk.known(&id, &choice))? {
         return Ok(Prepared { preparation_id: id, thread_id });
     }
+    // Before anything that takes time: the message may be sent meanwhile.
+    let sent = Arc::<Notify>::default();
+    app.ready.desk(app, client, |desk| {
+        desk.making = Some((id.clone(), sent.clone()));
+        if desk.awaited.take().is_some_and(|awaited| awaited == id) {
+            sent.notify_one();
+        }
+        Ok(())
+    })?;
     let project = threads::check(ctx, &asked, None).await?;
     if app.read(|view| threads::waiting(view))? >= MOST {
         refuse!(
@@ -87,12 +103,13 @@ pub async fn prepare(ctx: Ctx, asked: CreateParams) -> Result<Prepared> {
         );
     }
     if let Some(before) = app.ready.desk(app, client, |desk| Ok(desk.now.take()))? {
-        tokio::spawn(give_up(app, before.place));
+        host::task::spawn(give_up(app, before.place));
     }
+    let hurry: Hurry = Some(async move { sent.notified().await }.boxed());
     // A folder a person browses has a name of its own until the message gives the conversation a title.
     let title = asked.worktree.is_none().then(|| format!("Draft-{}", token::id::<6>("")));
     let asked = CreateParams { title, ..asked };
-    let place = Place::make(app, &project, &asked).await?;
+    let place = Place::make(app, &project, &asked, hurry).await?;
     let thread_id = place.thread;
     let thread = app.read(|view| threads::as_asked(view, app, Time::now(), (&asked, None), &place));
     if let Err(error) = thread.and_then(|thread| prepared::start(app, &thread)) {
@@ -110,13 +127,20 @@ pub async fn prepare(ctx: Ctx, asked: CreateParams) -> Result<Prepared> {
     }
     kept?;
     let name = id.clone();
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         sleep(LIFETIME).await;
         take_back(app, client, name).await;
         // It was sent, and nothing was said in it since.
         prepared::discard(app, thread_id).await;
     });
     Ok(Prepared { preparation_id: id, thread_id })
+}
+
+/// A new conversation in a worktree of a project is on somebody's screen. Its remote is asked now, before a word is
+/// written, for who pastes and sends at once.
+pub async fn expect(Ctx { app, .. }: Ctx, ProjectParams { project_id }: ProjectParams) -> Result<Done> {
+    let project = app.read(|view| view.get::<Project>(project_id))?;
+    worktrees::expect(app, &project).await.map(|()| DONE)
 }
 
 pub async fn release(Ctx { app, client, .. }: Ctx, asked: ReleaseParams) -> Result<Done> {
@@ -130,7 +154,14 @@ pub async fn claim(Ctx { app, client, .. }: Ctx, asked: &CreateParams) -> Result
         return Ok(Claim::Nothing);
     }
     let (id, choice) = (named(asked.preparation_id.as_deref())?, choice(asked)?);
-    // It may still be being made.
+    // It may still be being made, or come after another one that is. Neither waits for its remote any more.
+    if let Some(desk) =
+        app.ready.0.lock().get_mut(&client).filter(|desk| desk.now.as_ref().is_none_or(|one| one.id != id))
+        && let Some((made, sent)) = &desk.making
+    {
+        sent.notify_one();
+        desk.awaited = (*made != id).then(|| id.clone());
+    }
     let turn = app.creating.lock(turn(client)).await;
     let mut sent = None;
     let found = {
@@ -193,7 +224,7 @@ pub async fn give_up(app: &'static App, place: Place) {
 pub fn forget(app: &'static App, client: ClientId) {
     let desk = app.ready.0.lock().remove(&client);
     if let Some(One { place, .. }) = desk.and_then(|desk| desk.now) {
-        tokio::spawn(give_up(app, place));
+        host::task::spawn(give_up(app, place));
     }
 }
 

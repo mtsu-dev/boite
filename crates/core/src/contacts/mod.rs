@@ -141,7 +141,7 @@ const UNKNOWN: &str = "coreId: expected the core id of one of this core's contac
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Known {
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "api::apart")]
     shown: Contact,
     public_key: String,
     #[serde(rename = "box")]

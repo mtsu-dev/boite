@@ -38,7 +38,8 @@ pub fn refuse_pictures(app: &App, db: &Db, thread: &Thread) -> Result<()> {
     let to = To { model: thread.model.as_deref(), cwd: Some(&thread.cwd), thread: Some(thread) };
     let Some(Blind { name, model }) = blind(app, db, &provider, &account, &to)? else { return Ok(()) };
     let mut data = json!({
-        "threadId": thread.id, "field": "images", "providerId": provider.id, "expected": "a prompt without images",
+        "says": "images-none", "name": name, "threadId": thread.id, "field": "images",
+        "providerId": provider.id, "expected": "a prompt without images",
     });
     if let Some(model) = model {
         data["model"] = Value::from(model);

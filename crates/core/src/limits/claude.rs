@@ -60,7 +60,7 @@ pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
     let said = match login(app, account)? {
         Some(login) => match login["claudeAiOauth"]["accessToken"].as_str().filter(|token| !token.is_empty()) {
             Some(token) => read(app, account, token).await?.map(|said| limits(&said)),
-            None => refuse!("{NO_LOGIN}"),
+            None => refuse!({ "says": "limits-signed-out", "name": "Claude" }, "{NO_LOGIN}"),
         },
         None => None,
     };
@@ -73,15 +73,27 @@ pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
 async fn read(app: &App, account: &Account, token: &str) -> Result<Option<Value>> {
     let request = sign(app, account, token, Request::get(format!("{API}/oauth/usage?{PROGRAM}=1")));
     let Some(answer) = page::send(request.body(vec![])?).await else {
-        refuse!("Claude quota request failed. Check the connection and retry.");
+        refuse!(
+            { "says": "limits-offline", "name": "Claude" },
+            "Claude quota request failed. Check the connection and retry."
+        );
     };
     match answer.status() {
         StatusCode::UNAUTHORIZED => Ok(None),
-        StatusCode::TOO_MANY_REQUESTS => refuse!("Claude quota requests are rate limited. Retrying in five minutes."),
-        status if !status.is_success() => refuse!("Claude quota request returned HTTP {}.", status.as_u16()),
+        StatusCode::TOO_MANY_REQUESTS => refuse!(
+            { "says": "limits-busy", "name": "Claude" },
+            "Claude quota requests are rate limited. Retrying in five minutes."
+        ),
+        status if !status.is_success() => refuse!(
+            { "says": "limits-http", "name": "Claude", "status": status.as_u16() },
+            "Claude quota request returned HTTP {}.",
+            status.as_u16()
+        ),
         _ => match serde_json::from_slice(answer.body()) {
             Ok(said) => Ok(Some(said)),
-            Err(_) => refuse!("Claude returned an invalid quota response."),
+            Err(_) => {
+                refuse!({ "says": "limits-unreadable", "name": "Claude" }, "Claude returned an invalid quota response.")
+            }
         },
     }
 }
@@ -106,16 +118,23 @@ async fn from_program(app: &'static App, account: &Account) -> Result<Value> {
                     }
                 }
                 Said::Complaint(line) => complaint = line,
-                Said::Ended { .. } => refuse!("Claude ended before it said its limits. {complaint}"),
+                Said::Ended { .. } => refuse!(
+                    { "says": "limits-ended", "name": "Claude", "why": complaint },
+                    "Claude ended before it said its limits. {complaint}"
+                ),
             }
         }
     };
     let said = match timeout(PATIENCE, answer).await {
         Ok(said) => said?,
-        Err(_) => refuse!("Claude quota timed out after {} seconds", PATIENCE.as_secs()),
+        Err(_) => refuse!(
+            { "says": "limits-late", "name": "Claude", "seconds": PATIENCE.as_secs() },
+            "Claude quota timed out after {} seconds",
+            PATIENCE.as_secs()
+        ),
     };
     if said["rate_limits_available"] != true {
-        refuse!("{NO_LOGIN}");
+        refuse!({ "says": "limits-signed-out", "name": "Claude" }, "{NO_LOGIN}");
     }
     Ok(said)
 }

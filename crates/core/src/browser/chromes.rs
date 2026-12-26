@@ -15,6 +15,7 @@ use crate::{
 use ::browser::{Chrome, Tab, Told};
 use api::{ThreadId, browser::Step, logs::Level, settings::Engine};
 use futures_util::future::join_all;
+use host::task::spawn_blocking;
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::{
@@ -26,7 +27,6 @@ use std::{
 };
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-    task::spawn_blocking,
     time::{Instant, sleep_until},
 };
 
@@ -125,7 +125,7 @@ impl App {
             let schedule = self.read(|view| crate::turns::schedule(view));
             schedule.is_ok_and(|schedule| schedule.running.iter().any(|turn| turn.thread_id == thread))
         };
-        tokio::spawn(async move { tab.doze(|| if works() { AT_WORK } else { NAP }).await });
+        host::task::spawn(async move { tab.doze(|| if works() { AT_WORK } else { NAP }).await });
     }
 
     fn profile_folder(&self, profile: &str) -> PathBuf {
@@ -163,7 +163,7 @@ impl App {
         if !self.browsers.is_pruned.load(Relaxed) {
             super::prune(self);
         }
-        tokio::spawn(self.follow(profile.into(), chrome.clone(), heard));
+        host::task::spawn(self.follow(profile.into(), chrome.clone(), heard));
         Ok(chrome)
     }
 
@@ -292,16 +292,21 @@ impl App {
                 let conversation = thread.and_then(|thread| of.get_mut(&thread));
                 match conversation.filter(|of| of.tabs.len() < TABS && !is_full) {
                     Some(conversation) => {
-                        let family = conversation.tabs.iter().find(|held| held.tab.id == by.id);
-                        let family = family.map(|held| held.family.clone());
-                        conversation.add(profile, tab.clone());
+                        let from = conversation.tabs.iter().find(|held| held.tab.id == by.id).cloned();
+                        let name = conversation.add(profile, tab.clone()).name;
+                        let family = from.map(|from| {
+                            let scripts = conversation.scripts.values_mut();
+                            let at_work = scripts.filter(|script| script.is_at(&from.name));
+                            at_work.for_each(|script| script.tab = Some(name.clone()));
+                            from.family
+                        });
                         if let (Some(family), Some(held)) = (family, conversation.tabs.last_mut()) {
                             held.family = family;
                         }
                         thread.into_iter().for_each(|thread| self.lull(thread, tab.clone()));
                     }
                     // One too many.
-                    None => drop(tokio::spawn(async move { tab.close().await })),
+                    None => drop(host::task::spawn(async move { tab.close().await })),
                 }
                 thread
             }

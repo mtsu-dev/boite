@@ -196,6 +196,11 @@ export function projectMessage(message: Message, options: TransportOptions, prev
   return strictBytes < max ? strict : cutTexts(strict, strictBytes, max);
 }
 
+/** One message as a page carries it for these options, without the wire's bound on its size: for a copy the client keeps. */
+export function lightMessage(message: Message, options: TransportOptions): Message {
+  return compacts(options) ? project(message, options, false) : message;
+}
+
 /** The messages a client receives for these options; `previews` gives a deferred picture its blur. */
 export function forTransport(messages: Message[], options: TransportOptions, previews?: ImagePreviews): Message[] {
   if (!compacts(options)) return messages;

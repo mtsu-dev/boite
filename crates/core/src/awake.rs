@@ -44,7 +44,7 @@ pub fn start(app: &'static App) {
     if !vigil.borrow().available {
         return;
     }
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let mut is_refused = false;
         while wanted.wait_for(|wanted| *wanted).await.is_ok() {
             let Some(mut awake) = Awake::hold().await else {

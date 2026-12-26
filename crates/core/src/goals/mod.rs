@@ -252,7 +252,8 @@ fn pause_for(tx: &mut Tx, id: ThreadId, why: Option<&str>) -> Result<()> {
 
 /// A core starts: they go on as prompts do, unless somebody closed the last one or it was long ago.
 pub fn recover(tx: &mut Tx, closed: bool, old: Time) -> Result<()> {
-    let going = "SELECT id FROM threads WHERE data ->> 'activityControls' LIKE '%\"active\"%'";
+    let going = "SELECT id FROM threads INDEXED BY threads_unsettled
+                 WHERE instr(data ->> 'activityControls', '\"active\"')";
     for id in tx.all(going, [], |row| row.get::<_, ThreadId>(0))? {
         let recent = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'seen' > ?2
                       UNION ALL SELECT 1 FROM turns WHERE thread = ?1 AND queued > ?2 LIMIT 1";

@@ -51,11 +51,15 @@ fn features() -> Map<String, serde_json::Value> {
         "loadEvents",
         "listChanges",
         "threadListPages",
+        "archivedThreads",
+        "unlinkedSessions",
         "attachmentUploads",
+        "sharedUploads",
         "browserStream",
         "catalogDrops",
         "chunkedUploads",
         "chunkedAnswers",
+        "chunkedRequests",
         "composerPersistence",
         "composerPages",
         "deviceKeys",
@@ -121,14 +125,18 @@ mod tests {
     use super::*;
     use std::{collections::BTreeSet, fs};
 
+    /// What the TypeScript core never learned to do.
+    const ONLY_HERE: [&str; 3] = ["chunkedRequests", "sharedUploads", "unlinkedSessions"];
+
     /// The clients show a part of the interface only to a core that says it has it, so nothing fails without the word.
     #[test]
     fn what_it_can_do_is_what_the_typescript_core_says() {
         let theirs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/core/src/core.ts");
         let theirs = fs::read_to_string(theirs).unwrap();
         let line = theirs.lines().find_map(|line| line.trim().strip_prefix("features: { ")).unwrap();
-        let theirs: BTreeSet<_> = line.split(", ").filter_map(|one| Some(one.split_once(": true")?.0)).collect();
+        let theirs = line.split(", ").filter_map(|one| Some(one.split_once(": true")?.0));
+        let expected: BTreeSet<_> = theirs.chain(ONLY_HERE).collect();
         let ours = features();
-        assert_eq!(ours.keys().map(String::as_str).collect::<BTreeSet<_>>(), theirs);
+        assert_eq!(ours.keys().map(String::as_str).collect::<BTreeSet<_>>(), expected);
     }
 }

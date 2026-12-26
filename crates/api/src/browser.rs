@@ -66,6 +66,9 @@ pub struct CommandParams {
     /// The active one when it is absent.
     #[serde(default, skip_serializing_if = "none")]
     pub tab_id: Option<String>,
+    /// The script whose step this is, which goes on in the tab of its last one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub script: Option<String>,
     pub action: Action,
     #[serde(default, skip_serializing_if = "none")]
     pub boiteos: Option<BoiteosThread>,

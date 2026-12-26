@@ -21,6 +21,7 @@ mod work;
 use crate::{
     Codec, Command, Event, Failure, Launch, Look, Out, Outcome, Prompt, Seen, Session,
     rpc::{Fault, Message, Rpc, notify, refuse},
+    written,
 };
 use agent::Agent;
 use antigravity::output::Output;
@@ -31,7 +32,7 @@ use controls::{Control, Controls, Set};
 use meter::Meter;
 use prompting::Ending;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use std::{
     collections::{BTreeMap, BTreeSet},
     mem::take,
@@ -377,7 +378,7 @@ impl Codec for Acp {
         self.work.beside().chain(self.ending.at_work()).map(Into::into).collect()
     }
 
-    fn save(&self) -> Value {
-        json!(self)
+    fn save(&self) -> Box<RawValue> {
+        written(self)
     }
 }

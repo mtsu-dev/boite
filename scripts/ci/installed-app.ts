@@ -39,8 +39,9 @@ export class InstalledApp {
       BOITE_TERMINAL_SHELL: windows ? process.env.ComSpec : '/bin/sh' };
   }
 
-  launch(executable: string, changes: Record<string, string | undefined> = {}): Shell {
-    const shell = Bun.spawn([executable], {
+  /** `command` is the shell, or what starts it for a check that drives its page. */
+  launch(command: string | string[], changes: Record<string, string | undefined> = {}): Shell {
+    const shell = Bun.spawn([command].flat(), {
       cwd: this.directory, env: { ...this.environment(), ...changes },
       stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', windowsHide: true, detached: process.platform !== 'win32',
     });

@@ -194,7 +194,7 @@ impl Old {
         let mochi = thread.agent_session_id.filter(|_| !self.goes_on());
         Ok(Beside {
             why,
-            old: Time::now() - turns::ABSENCE,
+            old: self.left.told,
             talk,
             watches,
             mochi: mochi.map(|session| self.mochi(session)).transpose()?.flatten(),
@@ -245,7 +245,7 @@ impl Old {
         {
             goal.insert("retired".into(), true.into());
         }
-        Ok(serde_json::from_value(kept)?)
+        Ok(api::from_value(&kept)?)
     }
 
     /// Those that wait for the first turn of a goal or a loop.

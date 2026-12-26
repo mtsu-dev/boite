@@ -137,7 +137,7 @@ pub fn recover(tx: &mut Tx, run: &Run) {
     }
     for one in advance::executions(run).filter(|one| one.machine.is_some() && one.status == StepStatus::Running) {
         let step = StepOf { run: run.id, key: one.key.clone() };
-        tx.then(move |app| drop(tokio::spawn(launch(app, step, true))));
+        tx.then(move |app| drop(host::task::spawn(launch(app, step, true))));
     }
 }
 
@@ -233,7 +233,7 @@ pub fn heard(tx: &mut Tx, away: &Away) -> Result<()> {
                         work.reading = Some((turn, early));
                     }
                     tx.put(&away)?;
-                    tx.then(move |app| drop(tokio::spawn(fetch(app, away, turn, early))));
+                    tx.then(move |app| drop(host::task::spawn(fetch(app, away, turn, early))));
                     Ok(())
                 }
             }
@@ -296,7 +296,7 @@ fn read(tx: &mut Tx, asked: &Away, turn: TurnId, early: bool, answer: String) ->
 fn correct(tx: &mut Tx, step: &StepOf, request: &str) {
     let (step, request) = (step.clone(), request.to_string());
     tx.then(move |app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             if let Err(error) = send(app, &step, &request).await {
                 log!("step {} of {}: {error:?}", step.key, step.run);
             }

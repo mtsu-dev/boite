@@ -552,6 +552,7 @@ dependencies = [
  "boite-api",
  "boite-host",
  "bytes",
+ "futures-util",
  "parking_lot",
  "serde",
  "serde_json",
@@ -620,7 +621,6 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "if-watch",
  "image",
  "jiff",
  "parking_lot",
@@ -633,13 +633,13 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
- "serde_path_to_error",
  "sha2",
  "tokio",
  "tokio-rustls",
  "unicode-normalization",
  "unicode-segmentation",
  "url",
+ "webp",
  "webpki-roots",
  "x25519-dalek",
  "yawc",
@@ -654,8 +654,10 @@ dependencies = [
  "anyhow",
  "base64",
  "bytes",
+ "futures-util",
  "getrandom 0.4.4",
  "if-addrs",
+ "if-watch",
  "libc",
  "libloading",
  "objc2-core-foundation",
@@ -1666,6 +1668,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glob"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
 name = "glow"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2328,6 +2336,16 @@ dependencies = [
  "pkg-config",
  "sqlite-wasm-rs",
  "vcpkg",
+]
+
+[[package]]
+name = "libwebp-sys"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54cd30df7c7165ce74a456e4ca9732c603e8dc5e60784558c1c6dc047f876733"
+dependencies = [
+ "cc",
+ "glob",
 ]
 
 [[package]]
@@ -3735,17 +3753,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_path_to_error"
-version = "0.1.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
-dependencies = [
- "itoa",
- "serde",
- "serde_core",
-]
-
-[[package]]
 name = "serde_repr"
 version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4688,6 +4695,15 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "url",
  "web-sys",
+]
+
+[[package]]
+name = "webp"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c071456adef4aca59bf6a583c46b90ff5eb0b4f758fc347cea81290288f37ce1"
+dependencies = [
+ "libwebp-sys",
 ]
 
 [[package]]

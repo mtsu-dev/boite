@@ -2,14 +2,16 @@
 
 use crate::core::{Core, Folder};
 use api::{
-    MessageId, ThreadId,
+    MessageId, Problem, ThreadId, TurnId,
     branches::Rewind,
     code,
     messages::List,
+    moves::MoveCancel,
     plugins, providers,
     settings::Request,
-    threads::{Archive, Get, ListChanges, Snooze},
-    turns::Start,
+    team::ResumeTeam,
+    threads::{Archive, Compact, Get, ListChanges, Snooze},
+    turns::{Resume, Start, Stop},
 };
 use serde_json::json;
 
@@ -130,5 +132,36 @@ async fn a_card_about_a_plugin_says_what_is_wrong_with_it() {
         assert_eq!((refused.code, &data["field"]), (code::REFUSED, &json!(field)), "{}", refused.message);
         assert!(!data["expected"].is_null(), "{data}");
     }
+    core.stop().await;
+}
+
+/// A person reads these after they pressed a button: each has a code, which the interface has words for.
+#[tokio::test]
+async fn what_a_button_meets_has_a_code() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let says = |refused: Problem| {
+        assert_eq!(refused.code, code::REFUSED, "{}", refused.message);
+        refused.data.unwrap_or_default()["says"].take()
+    };
+    let thread = json!({ "threadId": id });
+    assert_eq!(says(core.refused::<Compact>(thread.clone()).await), "compact-empty");
+    assert_eq!(says(core.refused::<MoveCancel>(thread.clone()).await), "move-none");
+    let late = json!({ "threadId": id, "turnId": TurnId::new() });
+    assert_eq!(says(core.refused::<Resume>(late).await), "resume-late");
+
+    let turn = core.prompt(id, "/ask ready?").await;
+    core.hear::<api::questions::Asked>(|_| true).await;
+    let busy = core.refused::<Archive>(json!({ "threadId": id, "onlyIfIdle": true })).await;
+    let data = busy.data.unwrap();
+    assert_eq!((&data["says"], &data["name"]), (&json!("work-turn"), &json!(core.row(id).await.title)));
+    core.ask::<Stop>(thread.clone()).await;
+    core.finished(turn.id).await;
+
+    core.ask::<Archive>(thread.clone()).await;
+    let until = json!({ "threadId": id, "until": api::Time::now().0 + 60_000 });
+    assert_eq!(says(core.refused::<Snooze>(until).await), "archived-snooze");
+    assert_eq!(says(core.refused::<ResumeTeam>(thread).await), "archived-team");
     core.stop().await;
 }

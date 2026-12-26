@@ -1,5 +1,9 @@
 //! What each turn changed: a copy of the files before it and after it, for the person who takes it back.
 //!
+//! The one after it is made once the turn is over, and nobody waits for it but [who works there next](settle). The journal
+//! has a turn whose files are not noted yet as one that is over with nothing after it. What somebody [wrote since](since)
+//! is not its work, however late the copy comes: a core that was killed makes it as it [starts again](recover).
+//!
 //! What [git itself](heads) did meanwhile stays, and so does everything when nobody can tell whose a change was: two
 //! turns at once in a folder, or one that is no longer there.
 
@@ -19,18 +23,23 @@ use crate::{
     snapshot::{Change, PATIENCE, Repository, Snapshot, drop_store, held, refuse_vast},
     store::{Db, Row, Tx},
 };
-use api::{ThreadId, TurnId, threads::Thread};
+use api::{ThreadId, Time, TurnId, threads::Thread, turns::Turn};
 use heads::{Brought, Head, brought};
+use host::task::{spawn, spawn_blocking};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use tokio::{fs, task::spawn_blocking, time::timeout};
+use tokio::{fs, join, time::timeout};
 
 /// How many turns of a conversation keep theirs.
 const KEPT: usize = 50;
+/// The turns that are over and whose files nobody noted yet: of the last that began, for the others were noted long ago.
+const LEFT: &str = "WHERE rowid > (SELECT max(rowid) FROM checkpoints) - 200
+                      AND data ->> 'after' IS NULL AND data ->> 'reason' IS NULL
+                      AND id NOT IN (SELECT id FROM turns WHERE status = 'running')";
 /// How often the end of a turn is looked at while git moves.
 const LOOKS: usize = 3;
 /// Whose changes are they, when two agents work at once?
@@ -93,27 +102,34 @@ fn has_none(app: &App, thread: &Thread) -> bool {
 
 async fn repository_of(app: &App, folder: &Path, store: &Path) -> Result<Repository> {
     if !fs::try_exists(folder).await? {
-        refuse!("The working directory {} is not there any more.", folder.display());
+        refuse!(
+            { "says": "files-folder-gone", "folder": folder.display().to_string() },
+            "The working directory {} is not there any more.",
+            folder.display()
+        );
     }
     let ours = copies(app, folder);
     let found =
         if store.starts_with(&ours) { Repository::own(folder, &ours).await? } else { Repository::open(folder).await? };
     if found.store != store {
-        refuse!("The folder is in another repository now.");
+        refuse!({ "says": "files-repository-changed" }, "The folder is in another repository now.");
     }
     Ok(found)
 }
 
-/// Where the copies of a folder go. One that git cannot read has some all the same, and the end of a turn says whether
-/// they will do.
-async fn repository_at(app: &App, folder: &Path, head: &Result<Option<Head>>) -> Result<Repository> {
-    match head {
-        Ok(Some(_)) => {
-            refuse_vast(folder, &copies(app, folder), true)?;
-            Repository::open(folder).await
-        }
-        Ok(None) | Err(_) => Repository::own(folder, &copies(app, folder)).await,
+/// Where git stands in a folder, and where the copies of its files go. One that git cannot read has some all the same,
+/// and the end of a turn says whether they will do.
+async fn place(app: &App, folder: &Path) -> (Result<Option<Head>>, Result<Repository>) {
+    let copies = copies(app, folder);
+    if let Err(refused) = refuse_vast(folder, &copies, true) {
+        return (Head::read(folder).await, Err(refused));
     }
+    let (head, theirs) = join!(Head::read(folder), Repository::open(folder));
+    let repository = match head {
+        Ok(Some(_)) => theirs,
+        Ok(None) | Err(_) => Repository::own(folder, &copies).await,
+    };
+    (head, repository)
 }
 
 /// The turns that work now on files of a folder. A repository inside another one has its own, but not one inside a folder
@@ -131,21 +147,30 @@ fn working(app: &App, db: &Db, root: &Path, store: &Path) -> Result<Vec<Checkpoi
 
 /// Notes the files a turn starts from.
 pub async fn before(app: &'static App, thread: &Thread, turn: TurnId) {
-    let (root, started) = (PathBuf::from(&thread.cwd), Instant::now());
+    let root = PathBuf::from(&thread.cwd);
     if has_none(app, thread) || app.disks.heavy.lock().contains(&root) {
         return;
     }
+    // What others still do there has its own time, and says nothing of how long this one takes.
+    let came = Instant::now();
+    match timeout(PATIENCE, settle(app, &root)).await {
+        Ok(settled) => settled.unwrap_or_else(|error| log!("checkpoint: {error:?}")),
+        Err(_) => return log!("checkpoint: none of this turn: those before it are not done"),
+    }
+    let (patience, mut spent) = (PATIENCE.saturating_sub(came.elapsed()), Duration::ZERO);
     let noted = async {
-        // One that was cut may not have been noted yet.
-        let open =
-            "SELECT id FROM checkpoints WHERE thread = ?1 AND data ->> 'after' IS NULL AND data ->> 'reason' IS NULL";
-        for last in app.read(|view| view.all(open, [thread.id], |row| row.get::<_, TurnId>(0)))? {
-            after(app, last).await;
-        }
-        let head = Head::read(&root).await;
-        let repository = repository_at(app, &root, &head).await?;
-        let _alone = app.repositories.lock(repository.store.clone()).await;
-        let before = repository.snapshot().await?;
+        let started = Instant::now();
+        let placed = timeout(PATIENCE, place(app, &root)).await;
+        spent = started.elapsed();
+        let (head, repository) = placed?;
+        let repository = repository?;
+        // Another folder of the same repository may be copied now.
+        let alone = timeout(patience, app.repositories.lock(repository.store.clone())).await;
+        let _alone = alone.inspect_err(|_| spent = Duration::ZERO)?;
+        let started = Instant::now();
+        let before = timeout(PATIENCE.saturating_sub(spent), repository.snapshot()).await;
+        spent += started.elapsed();
+        let before = before??;
         let (root, store) = (root.clone(), repository.store);
         app.write(|tx| {
             let mut reason = None;
@@ -158,22 +183,45 @@ pub async fn before(app: &'static App, thread: &Thread, turn: TurnId) {
             tx.put(&Checkpoint { turn, thread, root, store, before, after: None, head, is_blind, brought, reason })
         })
     };
-    let noted = timeout(PATIENCE, noted).await.unwrap_or_else(|late| Err(late.into()));
+    let noted: Result<()> = noted.await;
     if let Err(error) = noted {
         log!("checkpoint: {error:?}");
-        if started.elapsed() > TEDIOUS {
+        if spent > TEDIOUS {
             app.disks.heavy.lock().insert(root);
         }
     }
 }
 
-/// Notes the files a turn ends with, before anybody hears of its end: what the person does next is not its work.
+/// Notes what the turns that are over left in a folder, before somebody else works there or it goes.
+pub async fn settle(app: &'static App, folder: &Path) -> Result<()> {
+    let is_near = |left: &Checkpoint| left.root.starts_with(folder) || folder.starts_with(&left.root);
+    for left in app.read(|view| view.rows::<Checkpoint>(LEFT, []))?.into_iter().filter(is_near) {
+        after(app, left.turn).await;
+    }
+    Ok(())
+}
+
+/// Notes what the core before this one had no time to.
+pub fn recover(app: &'static App) -> Result<()> {
+    for left in app.read(|view| view.rows::<Checkpoint>(LEFT, []))? {
+        spawn(after(app, left.turn));
+    }
+    Ok(())
+}
+
+/// Notes the files that a turn left, once it is over.
 pub async fn after(app: &'static App, turn: TurnId) {
+    let left = |db: &Db| {
+        let over =
+            db.find::<Turn>(turn)?.and_then(|turn| Some((turn.started_at.unwrap_or(Time(0)), turn.finished_at?)));
+        Ok(db.find::<Checkpoint>(turn)?.filter(Checkpoint::is_open).zip(over))
+    };
     let noted = async {
-        let Some(open) = app.read(|view| view.find::<Checkpoint>(turn))?.filter(Checkpoint::is_open) else {
-            return Ok(());
-        };
-        let ended = timeout(PATIENCE, end_of(app, &open)).await.unwrap_or_else(|late| Err(late.into()));
+        let Some((open, _)) = app.read(|view| left(view))? else { return Ok(()) };
+        let _alone = app.repositories.lock(open.store).await;
+        // Whoever was here before may have done it.
+        let Some((open, over)) = app.read(|view| left(view))? else { return Ok(()) };
+        let ended = timeout(PATIENCE, end_of(app, &open, over)).await.unwrap_or_else(|late| Err(late.into()));
         app.write(|tx| {
             // The conversation may be gone.
             let Some(open) = tx.find::<Checkpoint>(turn)?.filter(Checkpoint::is_open) else { return Ok(()) };
@@ -185,59 +233,81 @@ pub async fn after(app: &'static App, turn: TurnId) {
                 }
             })
         })?;
-        tokio::spawn(async move { tidy(app, &open).await.unwrap_or_else(|error| log!("checkpoint: {error:?}")) });
+        spawn(async move { tidy(app, &open).await.unwrap_or_else(|error| log!("checkpoint: {error:?}")) });
         Ok(())
     };
     noted.await.unwrap_or_else(|error: Error| log!("checkpoint: {error:?}"));
 }
 
-/// A turn that seemed over goes on: it has another end.
-pub fn reopen(tx: &mut Tx, turn: TurnId) -> Result<()> {
-    if let Some(noted) = tx.find::<Checkpoint>(turn)?.filter(|noted| noted.after.is_some()) {
-        tx.put(&Checkpoint { after: None, brought: Brought::default(), ..noted })?;
-    }
-    Ok(())
-}
-
-async fn end_of(app: &App, open: &Checkpoint) -> Result<(Snapshot, Brought)> {
-    let repository = open.repository(app).await?;
-    let _alone = app.repositories.lock(repository.store.clone()).await;
-    end_in(&repository, Head::read(&open.root).await, open).await
+async fn end_of(app: &App, open: &Checkpoint, turn: (Time, Time)) -> Result<(Snapshot, Brought)> {
+    let (repository, head) = join!(open.repository(app), Head::read(&open.root));
+    end_in(&repository?, head, open, turn).await
 }
 
 async fn end_in(
     repository: &Repository,
     mut head: Result<Option<Head>>,
     open: &Checkpoint,
+    (began, over): (Time, Time),
 ) -> Result<(Snapshot, Brought)> {
     let mut looks = 0;
-    let after = loop {
+    let (after, changed) = loop {
         let after = repository.snapshot().await?;
-        let Ok(known) = &head else { break after };
-        let now = Head::read(&open.root).await?;
+        let (now, changed) = join!(Head::read(&open.root), changed(repository, &open.before, &after));
+        let Ok(known) = &head else { break (after, changed) };
+        let now = now?;
         if now == *known {
-            break after;
+            break (after, changed);
         }
         // The branch gets its name from the first message at any moment, and something that was left to run may pull.
         looks += 1;
         if looks == LOOKS {
-            refuse!("Git moved while the files of the turn were read.");
+            refuse!({ "says": "git-moved" }, "Git moved while the files of the turn were read.");
         }
         head = Ok(now);
     };
+    let changed = changed?;
+    let since = since(&open.root, (began, over), changed.keys().cloned().collect()).await?;
     let (before, head) = match (&open.head, head) {
-        (None, Ok(None)) => return Ok((after, Brought::default())),
-        (None, Err(_)) if open.is_blind => return Ok((after, Brought::default())),
-        (None, Ok(Some(_))) if open.is_blind => refuse!("Git did not say where this folder stood as the turn began."),
+        (None, Ok(None)) => return Ok((after, Brought::default().and(since))),
+        (None, Err(_)) if open.is_blind => return Ok((after, Brought::default().and(since))),
+        (None, Ok(Some(_))) if open.is_blind => refuse!(
+            { "says": "git-start" },
+            "Git did not say where this folder stood as the turn began."
+        ),
         // Made during the turn.
         (None, Ok(Some(head))) => (head.before_any(), head),
         (Some(before), Ok(Some(head))) => (before.clone(), head),
-        (Some(_), Ok(None)) => refuse!("The folder is in no repository any more."),
+        (Some(_), Ok(None)) => refuse!({ "says": "files-no-repository" }, "The folder is in no repository any more."),
         (_, Err(error)) => return Err(error),
     };
-    let changed = changed(repository, &open.before, &after).await?;
     let brought = brought(repository, (&before, &head), &after.tree, &changed).await?;
-    Ok((after, brought))
+    Ok((after, brought.and(since)))
+}
+
+/// Which files of a folder somebody wrote or moved there since a turn was over. One that is gone went when what held it
+/// was written.
+async fn since(root: &Path, (began, over): (Time, Time), names: Vec<String>) -> Result<HashSet<String>> {
+    let root = root.to_owned();
+    let since = move || {
+        let now = Time::now();
+        let is_since = |name: &String| {
+            let name = root.join(name);
+            let mut there = name.ancestors().filter_map(|path| Some((path, host::look(path).ok()?)));
+            let Some((_, it)) = there.next() else { return false };
+            // What is moved or copied there keeps the time it was written at. One from later than now has the time of
+            // another machine, which says nothing.
+            let is_since = |at: i128| (i128::from(over.0) + 1..=i128::from(now.0)).contains(&(at / 1_000_000));
+            if is_since(it.written) || is_since(it.changed) {
+                return true;
+            }
+            // Nothing was done to it since before the turn, so it came with a folder, which alone says when.
+            let mut folders = there.take_while(|(path, _)| path.starts_with(&root) && *path != root);
+            it.changed / 1_000_000 < i128::from(began.0) && folders.any(|(_, folder)| is_since(folder.changed))
+        };
+        names.into_iter().filter(is_since).collect()
+    };
+    Ok(spawn_blocking(since).await?)
 }
 
 /// What changed between two moments, by name. Nothing can be done to a file that has no copy.
@@ -302,7 +372,7 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let stores = tx.all(sql, [thread], |row| row.get::<_, String>(0))?;
     tx.execute("DELETE FROM checkpoints WHERE thread = ?1", [thread])?;
     tx.then(move |app| {
-        tokio::spawn(async move {
+        spawn(async move {
             // Most have nothing there.
             let _ = spawn_blocking(move || old::forget(&app.dir, thread)).await;
             for store in stores {

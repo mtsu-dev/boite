@@ -141,6 +141,7 @@ export function resourceMethods(ctx: FakeContext) {
       if (thread) {
         thread.load = null;
         ctx.touch(thread);
+        await ctx.stopTurn(thread.id);
       }
       return { killed };
     },

@@ -113,9 +113,9 @@ pub use id::{
     AccountId, CouncilId, MailboxId, MessageId, MochiId, MochiSessionId, PanelAppId, PanelSourceId, ProjectId,
     QuestionId, RemoteId, RequestId, RoutineId, RunId, SessionId, ThreadId, TriggerId, TurnId, random,
 };
-pub use json::{Json, is_false, merge, none};
+pub use json::{Json, apart, from_text, from_value, is_false, merge, none, to_value};
 pub use time::Time;
-pub use wire::{Incoming, PIECE, PIECE_MARK, Problem, Request, close, code};
+pub use wire::{Bit, Incoming, LARGEST, PACED, PACED_PIECE, PIECE, PIECE_MARK, Problem, Request, close, code};
 
 /// The version of the conversation between a client and a core.
 pub const PROTOCOL: u32 = 2;

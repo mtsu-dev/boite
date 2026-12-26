@@ -150,7 +150,7 @@ fn look(tx: &mut Tx, kept: Kept) -> Result<()> {
     tx.put_document(KEPT, &kept)?;
     wait(tx, &kept)?;
     tx.then(|app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let source = env::var("BOITE_ANNOUNCEMENTS_URL").ok().filter(|url| !url.is_empty());
             let source = source.unwrap_or_else(|| SOURCE.into());
             let found = fetch(&source).await;
@@ -247,9 +247,6 @@ pub fn take_over(tx: &mut Tx, folder: &Path) -> Result<()> {
         (kept.fetched, kept.looked) = (old.fetched_at, old.attempted_at.unwrap_or_default());
     }
     kept.read.extend(old.read);
-    note::add(
-        &mut kept.versions,
-        old.versions.into_iter().filter_map(|note| serde_json::from_value(note).ok()).collect(),
-    );
+    note::add(&mut kept.versions, old.versions.into_iter().filter_map(|note| api::from_value(&note).ok()).collect());
     tx.put_document(KEPT, &kept)
 }

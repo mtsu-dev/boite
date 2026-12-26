@@ -246,7 +246,7 @@ pub fn due(tx: &mut Tx) -> Result<()> {
         return Ok(());
     }
     tx.then(|app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             if let Err(error) = watch(app, alerts).await {
                 log!("limits: {error:?}");
             }

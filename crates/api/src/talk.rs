@@ -184,7 +184,7 @@ pub struct Talk {
 /// A letter, and what its other end is to the conversation that looks at it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Seen {
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "crate::apart")]
     pub letter: Letter,
     /// None where another machine said it.
     #[serde(default, skip_serializing_if = "none")]
@@ -302,7 +302,7 @@ pub struct Matches {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Match {
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "crate::apart")]
     pub contact: Contact,
     /// Where the words were found: `title`, `project`, `branch`, `agent`, `resources` or `chat`.
     pub matched: Vec<String>,

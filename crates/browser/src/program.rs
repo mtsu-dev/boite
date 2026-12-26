@@ -2,7 +2,7 @@
 
 use crate::chrome::NOWHERE;
 use anyhow::{Context, Result};
-use host::{browsers, graphics, locate};
+use host::{browsers, graphics, locate, task::Task};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::Value;
@@ -14,7 +14,6 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, BufReader},
-    task::JoinHandle,
     time::timeout,
 };
 
@@ -67,7 +66,7 @@ impl Identity {
             version: String,
         }
         let list = self.metadata["fullVersionList"].clone();
-        let mut brands: Vec<Brand> = serde_json::from_value(list).ok()?;
+        let mut brands: Vec<Brand> = api::from_value(&list).ok()?;
         // Among them is one that means nothing, so that no site relies on their order: `Not.A/Brand`.
         brands.retain(|brand| !(brand.brand.starts_with("Not") && brand.brand.ends_with("Brand")));
         brands.sort_by_key(|brand| brand.brand == "Chromium");
@@ -156,7 +155,7 @@ pub fn address(path: &Path) -> String {
 /// The end of what a browser writes of itself, which says why one does not start.
 pub struct LastWords {
     said: Arc<Mutex<String>>,
-    reads: JoinHandle<()>,
+    reads: Task<()>,
 }
 
 impl LastWords {
@@ -164,7 +163,7 @@ impl LastWords {
     pub fn of(errors: impl AsyncRead + Send + Unpin + 'static) -> Self {
         let said = Arc::<Mutex<String>>::default();
         let (kept, mut lines) = (said.clone(), BufReader::new(errors).lines());
-        let reads = tokio::spawn(async move {
+        let reads = host::task::spawn(async move {
             while let Ok(Some(line)) = lines.next_line().await {
                 let mut kept = kept.lock();
                 line.split_whitespace().for_each(|word| kept.extend([word, " "]));

@@ -327,7 +327,7 @@ fn begin(tx: &mut Tx, thread: &Thread, of: Source, from: Point) -> bool {
         let (wanted, unwanted) = oneshot::channel();
         let copy = Copy { of: of.clone(), from: from.clone(), made: None, taken: None, _wanted: wanted };
         app.copies.known.lock().entry(id).or_default().copy = Some(copy);
-        drop(tokio::spawn(make(app, id, of, from, unwanted)));
+        drop(host::task::spawn(make(app, id, of, from, unwanted)));
     });
     true
 }

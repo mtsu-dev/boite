@@ -9,6 +9,7 @@ pub use files::{Heard, begin, download, fetch, follow, onward};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bytes::Bytes;
 use files::rest;
+use host::task::spawn_blocking;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
     Request, Response, StatusCode, Uri,
@@ -28,7 +29,6 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpStream, lookup_host},
     sync::OnceCell,
-    task::spawn_blocking,
     time::timeout,
 };
 use tokio_rustls::{
@@ -223,7 +223,7 @@ async fn ask(
     request: Request<Vec<u8>>,
 ) -> Result<Response<Incoming>> {
     let (mut server, connection) = http1::handshake(TokioIo::new(stream)).await?;
-    tokio::spawn(connection);
+    host::task::spawn(connection);
     Ok(server.send_request(request.map(Full::<Bytes>::from)).await?)
 }
 
@@ -234,7 +234,7 @@ pub async fn become_stream(request: Request<Vec<u8>>, limit: Duration) -> Result
         let (request, to) = bare(request)?;
         let stream = connect(&to, None).await?;
         let (mut server, connection) = http1::handshake(TokioIo::new(stream)).await?;
-        tokio::spawn(connection.with_upgrades());
+        host::task::spawn(connection.with_upgrades());
         let mut answer = server.send_request(request.map(Full::<Bytes>::from)).await?;
         if answer.status() == StatusCode::SWITCHING_PROTOCOLS {
             return Ok(Box::new(TokioIo::new(hyper::upgrade::on(&mut answer).await?)) as Stream);

@@ -3,15 +3,19 @@
 use crate::{
     input::{bits, name_of},
     kit::Frame,
+    snapshot::FRAMES,
     tab::Tab,
 };
 use anyhow::{Context, Result, bail};
 use api::browser::{Button, Click};
+use futures_util::future::join_all;
 use serde::Deserialize;
 use serde_json::json;
 use std::time::{Duration, Instant};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
+/// A page can hold many that are busy or half gone, and a target is in none of those.
+pub(crate) const FRAME_ANSWERS: Duration = Duration::from_secs(1);
 /// A frame that was only just drawn does not get the pointer yet.
 const DRAWN_WITHIN: Duration = Duration::from_secs(2);
 const A_FRAME: Duration = Duration::from_millis(16);
@@ -53,21 +57,79 @@ struct Choices {
     picks: Vec<Option<Pick>>,
 }
 
+/// The number of a ref, as `@e12`.
+fn number_of(target: &str) -> Option<u32> {
+    target.trim().trim_start_matches('@').strip_prefix('e')?.parse().ok()
+}
+
+pub(crate) fn is_ref(target: &str) -> bool {
+    number_of(target).is_some()
+}
+
 impl Tab {
     pub(crate) fn main(&self) -> Frame {
         self.frames.lock()[0].clone()
     }
 
-    /// The document that has a target: the page, or the frame that the ref names.
-    pub(crate) fn frame_of(&self, target: &str) -> Result<Frame> {
-        let named =
-            target.trim().trim_start_matches('@').strip_prefix('e').and_then(|number| number.parse::<u32>().ok());
+    /// The document that has a target: the one that a ref names, else the page, else a frame in it.
+    pub(crate) async fn frame_of(&self, target: &str) -> Result<Frame> {
+        if let Some(number) = number_of(target) {
+            return self.frame_named(target, number);
+        }
+        let mut holders = if target.is_empty() { vec![] } else { self.holders(target).await? };
+        if holders.len() > 1 && !target.starts_with("text=") {
+            let matched: usize = holders.iter().map(|(_, count)| count).sum();
+            bail!(
+                "selector must match exactly one element; matched {matched} in {} frames. Use @eN from snapshot",
+                holders.len()
+            );
+        }
+        // What nobody has, the page says is not there.
+        Ok(if holders.is_empty() { self.main() } else { holders.swap_remove(0).0 })
+    }
+
+    /// The documents where a target is, and how many of it each has. The page comes first, and alone where it has it.
+    pub(crate) async fn holders(&self, target: &str) -> Result<Vec<(Frame, usize)>> {
+        let main = self.main();
+        let count: usize = main.call("holds", &[target.into(), 0.into()]).await?;
+        if count > 0 {
+            return Ok(vec![(main, count)]);
+        }
+        let holds = |frame: Frame| async move {
+            let asked = [target.into(), frame.number.into()];
+            // One that does not answer has nothing for anybody.
+            let count = timeout(FRAME_ANSWERS, frame.call::<usize>("holds", &asked)).await.ok()?.ok()?;
+            (count > 0).then_some((frame, count))
+        };
+        Ok(join_all(self.others().await.into_iter().map(holds)).await.into_iter().flatten().collect())
+    }
+
+    /// The frames that have to be asked each on its own, those of the page first. Those beside one another are asked at
+    /// the same time, so the ones that hang take no more time than one does.
+    pub(crate) async fn others(&self) -> Vec<Frame> {
+        let shown = |frame: Frame| async move {
+            let shows = timeout(FRAME_ANSWERS, frame.call::<Vec<String>>("closed", &[frame.number.into()])).await;
+            let shows = shows.into_iter().flatten().flatten().collect::<Vec<_>>();
+            let inner = shows.iter().map(|shows| timeout(FRAME_ANSWERS, self.shown_by(&frame, shows)));
+            // One that left meanwhile hides no other.
+            join_all(inner).await.into_iter().flatten().flatten().collect::<Vec<_>>()
+        };
+        let (mut frames, mut last) = (vec![], vec![self.main()]);
+        while !last.is_empty() {
+            last = join_all(last.into_iter().map(&shown)).await.into_iter().flatten().collect();
+            last.truncate(FRAMES as usize - frames.len());
+            frames.extend(last.iter().cloned());
+        }
+        frames
+    }
+
+    fn frame_named(&self, target: &str, named: u32) -> Result<Frame> {
         // As `page.js` numbers them.
-        let number = named.map_or(0, |number| match number / 10_000_000 {
-            0 => number / 10_000,
+        let number = match named / 10_000_000 {
+            0 => named / 10_000,
             far => far - 1,
-        });
-        if named.is_some() && number == 0 {
+        };
+        if number == 0 {
             self.of_this_page(target)?;
         }
         let frames = self.frames.lock();
@@ -142,7 +204,7 @@ impl Tab {
     pub(crate) async fn click_on(&self, click: &Click, command: &str) -> Result<Option<String>> {
         let (target, button) = (&click.selector, click.button.unwrap_or_default());
         let (count, held) = (click.count.unwrap_or(1), bits(&click.modifiers));
-        let frame = self.frame_of(target)?;
+        let frame = self.frame_of(target).await?;
         let spot = self.spot(&frame, target, "clicked", click.force).await?;
         let Some(over) = &spot.over else {
             self.meet(&frame, target, &spot, held).await?;
@@ -174,7 +236,7 @@ impl Tab {
     }
 
     pub(crate) async fn hover(&self, target: &str) -> Result<()> {
-        let frame = self.frame_of(target)?;
+        let frame = self.frame_of(target).await?;
         let spot = self.spot(&frame, target, "hovered", false).await?;
         if spot.over.is_some() {
             return frame.call("hover", &[target.into()]).await;
@@ -184,7 +246,7 @@ impl Tab {
     }
 
     pub(crate) async fn tick(&self, target: &str, force: bool, wanted: bool) -> Result<Option<String>> {
-        let frame = self.frame_of(target)?;
+        let frame = self.frame_of(target).await?;
         let is_set = async || Ok::<_, anyhow::Error>(frame.call::<bool>("ticked", &[target.into()]).await? == wanted);
         if is_set().await? {
             return Ok(None);
@@ -204,7 +266,7 @@ impl Tab {
     }
 
     pub(crate) async fn write(&self, target: &str, text: &str, all: bool) -> Result<Option<String>> {
-        let frame = self.frame_of(target)?;
+        let frame = self.frame_of(target).await?;
         let takes_keys: bool = frame.call("enter", &[target.into(), text.into(), all.into()]).await?;
         match text {
             _ if !takes_keys => {}
@@ -219,7 +281,7 @@ impl Tab {
     /// Picks in a list. What it cannot pick leaves the list as it was.
     pub(crate) async fn select(&self, target: &str, values: &[String]) -> Result<(Vec<String>, Option<String>)> {
         let asked = [json!(target), json!(values)];
-        let frame = self.frame_of(target)?;
+        let frame = self.frame_of(target).await?;
         let mut list: Choices = frame.call("choices", &asked).await?;
         if list.is == "native" {
             return Ok((frame.call("select", &asked).await?, None));
@@ -309,5 +371,81 @@ impl Choices {
             bail!("option {} is disabled", json!(pick.name));
         }
         Ok(pick)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::{Session, Wire};
+    use api::browser::Wait;
+    use serde_json::Value;
+    use tokio::{
+        sync::mpsc::{UnboundedReceiver, unbounded_channel},
+        time::Instant,
+    };
+
+    /// The first frame of the page has left, three never say what they are, three hang, and the last one has what is
+    /// looked for.
+    async fn browser(root: &Session, mut ordered: UnboundedReceiver<String>) {
+        const NAMES: [&str; 8] = ["left", "mute-1", "mute-2", "mute-3", "hangs-1", "hangs-2", "hangs-3", "has"];
+        while let Some(order) = ordered.recv().await {
+            let order: Value = serde_json::from_str(&order).unwrap();
+            let params = &order["params"];
+            let asked = params["expression"].as_str().unwrap_or_default();
+            let (frame, object) = (params["frameId"].as_str(), params["objectId"].as_str());
+            let is_page = params["contextId"] == 1;
+            let result = match order["method"].as_str().unwrap() {
+                "Page.createIsolatedWorld" if frame.unwrap().starts_with("hangs") => continue,
+                "Page.createIsolatedWorld" => {
+                    json!({ "executionContextId": if frame == Some("page") { 1 } else { 2 } })
+                }
+                "Runtime.evaluate" if asked.starts_with("boite.element") => {
+                    let name = NAMES.into_iter().find(|name| asked.contains(name)).unwrap();
+                    if name.starts_with("mute") {
+                        continue;
+                    }
+                    json!({ "result": { "objectId": name } })
+                }
+                // The page itself goes on waiting.
+                "Runtime.evaluate" if asked.starts_with("boite.until") && is_page => continue,
+                "Runtime.evaluate" if asked.starts_with("boite.until") => json!({ "result": { "value": true } }),
+                "Runtime.evaluate" if asked.starts_with("boite.holds") => {
+                    json!({ "result": { "value": if is_page { 0 } else { 1 } } })
+                }
+                "Runtime.evaluate" if is_page => json!({ "result": { "value": NAMES } }),
+                "Runtime.evaluate" => json!({ "result": { "value": [] } }),
+                "DOM.describeNode" if object == Some("left") => json!({ "node": {} }),
+                "DOM.describeNode" => json!({ "node": { "frameId": object } }),
+                _ => json!({}),
+            };
+            root.hear(&json!({ "id": order["id"], "result": result }).to_string());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn frames_that_leave_or_hang_hide_no_other() {
+        let (orders, ordered) = unbounded_channel::<String>();
+        let (root, _events) = Wire::new(orders).session("");
+        let tab = Tab::attach(&root, "view", "page", None, None, unbounded_channel().0);
+        let since = Instant::now();
+        let holders = tokio::select! {
+            holders = tab.holders("#wanted") => holders.unwrap(),
+            () = browser(&root, ordered) => panic!("the browser is gone"),
+        };
+        assert_eq!(holders.iter().map(|(frame, count)| (&*frame.id, *count)).collect::<Vec<_>>(), [("has", 1)]);
+        assert!(since.elapsed() < Duration::from_secs(4), "{:?}", since.elapsed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn frames_that_hang_keep_nobody_waiting_for_another() {
+        let (orders, ordered) = unbounded_channel::<String>();
+        let (root, _events) = Wire::new(orders).session("");
+        let tab = Tab::attach(&root, "view", "page", None, None, unbounded_channel().0);
+        let wait = Wait { text: Some("wanted".into()), timeout_ms: Some(4_000), ..Wait::default() };
+        tokio::select! {
+            met = tab.wait(&wait) => met.unwrap(),
+            () = browser(&root, ordered) => panic!("the browser is gone"),
+        }
     }
 }

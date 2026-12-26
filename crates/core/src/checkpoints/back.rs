@@ -4,7 +4,7 @@ use super::{
     Checkpoint, KEPT, after, changed, copies, has_none,
     heads::{Brought, Head},
     old::{self, Old},
-    repository_at, repository_of, working,
+    place, repository_of, working,
 };
 use crate::{
     App,
@@ -42,7 +42,7 @@ pub async fn rewind(
     }
     let taken = async {
         if inside {
-            refuse!("There is no copy of the files from the middle of a turn.");
+            refuse!({ "says": "files-middle" }, "There is no copy of the files from the middle of a turn.");
         }
         take_back(app, thread, turns).await
     };
@@ -73,7 +73,11 @@ pub(super) type Taken = (Option<Undo>, Option<GitFiles>);
 async fn take_back(app: &'static App, thread: &Thread, turns: &[TurnId]) -> Result<Taken> {
     let folder = Path::new(&thread.cwd);
     if !fs::try_exists(folder).await? {
-        refuse!("The working directory {} is not there any more.", folder.display());
+        refuse!(
+            { "says": "files-folder-gone", "folder": folder.display().to_string() },
+            "The working directory {} is not there any more.",
+            folder.display()
+        );
     }
     let Some(last) = turns.last() else { return Ok((None, None)) };
     // One that was cut this very moment is still being noted.
@@ -85,12 +89,18 @@ async fn take_back(app: &'static App, thread: &Thread, turns: &[TurnId]) -> Resu
     let old = Old::read(old::folder(&app.dir, thread.id), folder, older).await?;
     let (Some(mut noted), Some(old)) = (noted, old) else {
         refuse_vast(folder, &copies(app, folder), matches!(Head::read(folder).await, Ok(Some(_))))?;
-        refuse!("These turns have no copy of the files they started from: the last {KEPT} of a conversation keep one.");
+        refuse!(
+            { "says": "files-no-copy", "max": KEPT },
+            "These turns have no copy of the files they started from: the last {KEPT} of a conversation keep one."
+        );
     };
     let repository = match noted.first() {
-        Some(first) if first.root != folder => refuse!("The conversation works in another folder since these turns."),
+        Some(first) if first.root != folder => refuse!(
+            { "says": "files-other-folder" },
+            "The conversation works in another folder since these turns."
+        ),
         Some(first) => first.repository(app).await?,
-        None => repository_at(app, folder, &Head::read(folder).await).await?,
+        None => place(app, folder).await.1?,
     };
     // Whatever begins to work here from now on waits for its own copy, so for this.
     let _alone = app.repositories.lock(repository.store.clone()).await;
@@ -110,7 +120,10 @@ fn refuse_busy(app: &'static App, repository: &Repository) -> Result<()> {
         Ok(is_here || !working(app, view, root, store)?.is_empty())
     })?;
     if busy {
-        return Err(Error::Because("An agent is working in this folder.".into(), json!({ "reason": BUSY })));
+        return Err(Error::Because(
+            "An agent is working in this folder.".into(),
+            json!({ "says": "files-busy", "reason": BUSY }),
+        ));
     }
     Ok(())
 }
@@ -146,9 +159,11 @@ pub(super) async fn taken_back(repository: &Repository, noted: &[Checkpoint]) ->
         if let Some(reason) = reason {
             refuse!("{reason}");
         }
-        let Some(after) = after else { refuse!("Nobody noted the files the last turn ended with.") };
+        let Some(after) = after else {
+            refuse!({ "says": "files-unnoted" }, "Nobody noted the files the last turn ended with.")
+        };
         if *store != repository.store {
-            refuse!("The folder became another repository during these turns.");
+            refuse!({ "says": "files-other-repository" }, "The folder became another repository during these turns.");
         }
         if let Some(last) = last {
             let between = changed(repository, last, before).await?;
@@ -183,9 +198,16 @@ pub(super) async fn taken_back(repository: &Repository, noted: &[Checkpoint]) ->
             (By::Turn, None) => {
                 let sizes = noted.iter().flat_map(|noted| [Some(&noted.before), noted.after.as_ref()]).flatten();
                 if sizes.filter_map(|snapshot| snapshot.large.get(&name)).any(|(size, _)| *size > LARGE) {
-                    refuse!("{name} had a version over the {} MiB checkpoint limit, which has no copy.", LARGE >> 20);
+                    refuse!(
+                        { "says": "files-large", "name": name, "max": LARGE >> 20 },
+                        "{name} had a version over the {} MiB checkpoint limit, which has no copy.",
+                        LARGE >> 20
+                    );
                 }
-                refuse!("{name} is converted by a filter of git, and has no copy.");
+                refuse!(
+                    { "says": "files-filtered", "name": name },
+                    "{name} is converted by a filter of git, and has no copy."
+                );
             }
         }
     }

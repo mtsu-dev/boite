@@ -103,6 +103,7 @@ impl Client {
     }
 
     /// The same on a way that is already open, such as an encrypted one.
+    #[expect(clippy::disallowed_methods, reason = "it knows nothing of the host, and starts two")]
     pub async fn over<S>(stream: S, url: &str, hello: &Hello) -> Result<(Self, Welcome, Events)>
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
@@ -142,19 +143,21 @@ impl Client {
 
     /// Asks the core for something. The connection may close first: that is a [`Problem`] of its own.
     pub async fn call<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
-        let (answer, answered) = oneshot::channel();
-        self.send(M::NAME, to_raw_value(params), Asker::Call(answer))?;
-        let Incoming { result, error, .. } = answered.await.map_err(|_| gone())?;
-        read::<M>(error.map_or(Ok(result.unwrap_or_default()), Err))
+        read::<M>(self.answer(M::NAME, to_raw_value(params)).await)
     }
 
     /// The same by the name of a method, for a caller that reads only a part of the answer.
     pub async fn raw(&self, method: &str, params: &Value) -> Result<Value, Problem> {
-        let (answer, answered) = oneshot::channel();
-        self.send(method, to_raw_value(params), Asker::Call(answer))?;
-        let Incoming { result, error, .. } = answered.await.map_err(|_| gone())?;
-        let answer = error.map_or(Ok(result.unwrap_or_default()), Err)?;
+        let answer = self.answer(method, to_raw_value(params)).await?;
         serde_json::from_str(answer.get()).map_err(|error| strange(method, &error))
+    }
+
+    /// What is the same for every method, so that a program holds it once.
+    async fn answer(&self, method: &str, params: serde_json::Result<Box<RawValue>>) -> Result<Box<RawValue>, Problem> {
+        let (answer, answered) = oneshot::channel();
+        self.send(method, params, Asker::Call(answer))?;
+        let Incoming { result, error, .. } = answered.await.map_err(|_| gone())?;
+        error.map_or(Ok(result.unwrap_or_default()), Err)
     }
 
     /// Asks without waiting: the answer comes among the events, after what it already tells and before what it does

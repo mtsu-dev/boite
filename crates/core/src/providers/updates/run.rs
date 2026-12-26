@@ -23,7 +23,7 @@ use crate::{
     turns::{self, Update},
 };
 use api::{Time, installs::Phase, policy::Rule};
-use host::{ChildId, Host, Status};
+use host::{ChildId, Host, Status, task::spawn_blocking};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -31,7 +31,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::task::spawn_blocking;
 
 /// How long nobody may have been there for an update that a core left waiting.
 const OLD: Duration = Duration::from_secs(3 * 60 * 60);
@@ -109,7 +108,7 @@ pub fn begin(app: &'static App, provider: &Arc<Provider>, automatic: bool) -> Re
 }
 
 fn go(app: &'static App, id: String, held: bool) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let before = app.providers.get(&id).ok().and_then(|provider| provider.version().map(String::from));
         let done = async {
             if !until_free(app, &id, held).await? {
@@ -154,7 +153,7 @@ pub fn recover(app: &'static App, mut survivors: Vec<Status>) -> Result<Vec<Stat
         let at = survivors.iter().position(|status| status.child == job.child);
         let child = at.map(|at| app.host.adopt(job.child, 0, survivors.swap_remove(at).received));
         app.providers.doing.lock().insert(id.clone(), Doing::Held);
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let done = follow(app, &id, &job, child).await;
             finish(app, &id, job.before.as_deref(), done.map(|()| End::Done));
         });

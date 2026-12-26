@@ -315,7 +315,7 @@ fn follow_letters(tx: &mut Tx, way: &Way, old_name: &str) -> Result<()> {
 /// The machine before hears on its own link that this one follows, and then the link ends.
 fn leave(app: &'static App, id: String) {
     app.contacts.peers.lock().entry(id.clone()).or_default().leaves = true;
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         sleep(FAREWELL).await;
         if let Some(peer) = app.contacts.peers.lock().get_mut(&id) {
             peer.leaves = false;

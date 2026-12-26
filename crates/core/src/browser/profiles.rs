@@ -68,7 +68,10 @@ pub fn add(app: &'static App, name: &str) -> Result<Value> {
         }
         // An id is looked for before a name: this one would open the other.
         if find_in(&settings, name).is_some() {
-            refuse!("a browser profile already uses {name} as its id; pick another name");
+            refuse!(
+                { "says": "profile-id", "name": name },
+                "a browser profile already uses {name} as its id; pick another name"
+            );
         }
         let id = format!("p-{}", &token::hash(token::new())[..12]);
         keep(tx, &settings, &id, name)?;
@@ -78,7 +81,10 @@ pub fn add(app: &'static App, name: &str) -> Result<Value> {
 
 fn keep(tx: &mut Tx, settings: &Settings, id: &str, name: &str) -> Result<()> {
     if settings.browser_profiles.0.len() >= MOST {
-        refuse!("this machine already has {MOST} browser profiles; the owner removes one in Settings");
+        refuse!(
+            { "says": "profiles-full", "max": MOST },
+            "this machine already has {MOST} browser profiles; the owner removes one in Settings"
+        );
     }
     let mut profiles = json!(settings.browser_profiles);
     profiles.as_array_mut().expect("a list").push(json!({ "id": id, "name": name }));
@@ -91,7 +97,10 @@ pub async fn import(Ctx { app, .. }: Ctx, asked: ImportCookiesParams) -> Result<
     let ImportCookiesParams { profile: ImportedProfile { id, name }, cookies } = asked;
     limits::check_cookies(&cookies)?;
     if id == PRIVATE {
-        refuse!("a private tab keeps nothing: copy sign-ins into a named profile or the default one");
+        refuse!(
+            { "says": "profile-private" },
+            "a private tab keeps nothing: copy sign-ins into a named profile or the default one"
+        );
     }
     if id != DEFAULT {
         limits::check_profile(&id)?;

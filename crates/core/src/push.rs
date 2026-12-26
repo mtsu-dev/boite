@@ -47,6 +47,7 @@ use ring::{
     signature::KeyPair,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tokio::time::sleep;
 
 /// The services of the browsers there are. An address of a device is somewhere this core sends to, so it cannot be
@@ -82,7 +83,7 @@ pub fn routes(routes: &mut Routes) {
 }
 
 fn off() -> Error {
-    Error::Refused("Turn on the notifications of this device first.".into())
+    Error::Because("Turn on the notifications of this device first.".into(), json!({ "says": "push-off" }))
 }
 
 fn change(tx: &mut Tx, id: SessionId, push: Option<Subscription>) -> Result<Done> {
@@ -93,7 +94,10 @@ fn change(tx: &mut Tx, id: SessionId, push: Option<Subscription>) -> Result<Done
 fn subscribe(tx: &mut Tx, push: Subscription) -> Result<Done> {
     let paired = devices::own(tx, tx.caller)?;
     if let Some(home) = group::notified_by(tx, tx.app, &paired)? {
-        refuse!("notifications of this device come through {home}, the machine it was paired with: enable them there");
+        refuse!(
+            { "says": "push-home", "home": home },
+            "notifications of this device come through {home}, the machine it was paired with: enable them there"
+        );
     }
     let own = paired.session.id;
     let known = push.endpoint.parse::<Uri>().ok().filter(|to| {
@@ -269,7 +273,7 @@ fn tell(tx: &mut Tx, mut news: News) -> Result<()> {
 
 /// Hands over what is due, whenever there is news or a look at a conversation is over.
 pub fn start(app: &'static App) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         loop {
             let next = hand_over(app).unwrap_or_else(|error| {
                 log!("notifications: {error:?}");
@@ -325,10 +329,10 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
         Ok((due, through, next))
     })?;
     for (away, note, covered) in through {
-        tokio::spawn(group::forward(app, away, note, covered));
+        host::task::spawn(group::forward(app, away, note, covered));
     }
     for (paired, note) in due {
-        tokio::spawn(async move { send(app, &paired, &note).await });
+        host::task::spawn(async move { send(app, &paired, &note).await });
     }
     Ok(next)
 }
@@ -341,7 +345,7 @@ pub fn relayed(app: &'static App, from: &str, paired: Paired, note: Notification
         // It never takes the place of news of this machine.
         let tag = format!("{}:{}", &from[..16], note.tag);
         let note = Notification { tag, badge: Some(badge), core: Some(from.into()), ..note };
-        tokio::spawn(async move { send(app, &paired, &note).await });
+        host::task::spawn(async move { send(app, &paired, &note).await });
     }
     Ok(true)
 }
@@ -400,5 +404,5 @@ async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result
     let why = status.map_or_else(|| "it did not answer".into(), |status| status.as_u16().to_string());
     let message = format!("A notification for {id} by {service} failed: {why}");
     story::told(Level::Warn, "push", "push.failed", message, serde_json::Value::Null);
-    refuse!("The notification could not be delivered: {why}.")
+    refuse!({ "says": "push-failed", "why": why }, "The notification could not be delivered: {why}.")
 }

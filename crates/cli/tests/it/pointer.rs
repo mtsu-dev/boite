@@ -86,14 +86,16 @@ impl Dexter {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let dexter = Self { url: format!("ws://{}/ws", listener.local_addr().unwrap()), ..Self::default() };
         let own = dexter.clone();
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let own = own.clone();
                 let service = service_fn(move |request| {
                     let own = own.clone();
                     async move { Ok::<_, Infallible>(own.open(request)) }
                 });
-                tokio::spawn(http1::Builder::new().serve_connection(TokioIo::new(stream), service).with_upgrades());
+                host::task::spawn(
+                    http1::Builder::new().serve_connection(TokioIo::new(stream), service).with_upgrades(),
+                );
             }
         });
         dexter
@@ -106,7 +108,7 @@ impl Dexter {
         }
         let (answer, socket) = WebSocket::upgrade_with_options(&mut request, Options::default()).unwrap();
         let own = self.clone();
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let mut socket = socket.await.unwrap();
             while let Some(frame) = futures_util::StreamExt::next(&mut socket).await {
                 let Ok(said) = rmp_serde::from_slice::<Said>(frame.payload()) else { break };

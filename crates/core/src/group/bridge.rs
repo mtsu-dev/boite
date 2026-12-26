@@ -72,7 +72,7 @@ async fn register(Ctx { app, client, .. }: Ctx, RegisterParams { core_id, enable
     };
     if is_new {
         let gone = app.hub.lock().departure(client);
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             gone.await;
             app.group.carriers.end(|_, by| by == client, LEFT);
         });

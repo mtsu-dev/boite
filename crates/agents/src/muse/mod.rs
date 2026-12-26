@@ -19,6 +19,7 @@ use crate::{
     rpc::{self, Fault, Message, Rpc},
     uuid,
     writing::Writing,
+    written,
 };
 use api::{messages::Part, turns::Usage};
 use asks::Wait;
@@ -28,7 +29,7 @@ pub use launch::launch;
 use launch::posture;
 use orders::starts;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use std::{collections::BTreeMap, mem::take, time::Duration};
 
 /// The one version of its protocol that this speaks.
@@ -335,8 +336,8 @@ impl Codec for Muse {
         (self.state == State::Opening).then(|| (format!("the muse host did not answer {}", self.step), OPENS))
     }
 
-    fn save(&self) -> Value {
-        json!(self)
+    fn save(&self) -> Box<RawValue> {
+        written(self)
     }
 }
 

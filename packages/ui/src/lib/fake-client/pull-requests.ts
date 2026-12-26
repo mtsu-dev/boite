@@ -95,7 +95,11 @@ export function pullRequestMethods(ctx: FakeContext): Methods {
       if (ctx.thread(threadId).archived) throw refusal('linkPullRequest needs an active conversation');
       if (address.host !== 'github.com') throw refusal('pull request host must be github.com');
       if (list.some(pr => pr.url.toLowerCase() === address.url.toLowerCase())) return structuredClone(list);
-      if (list.length >= 20) throw refusal('a conversation can link at most 20 pull requests');
+      if (list.length >= 20) {
+        const over = list.findIndex(pr => pr.state !== 'OPEN');
+        if (over < 0) throw refusal('a conversation can link at most 20 open pull requests');
+        list.splice(over, 1);
+      }
       return save(threadId, [...list, { ...address, title: `Pull request ${address.number}`, state: 'OPEN', draft: false,
         head: `feature-${address.number}`, base: 'main', headRepository: address.repository, checkedAt: Date.now() }]);
     },

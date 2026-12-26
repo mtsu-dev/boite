@@ -37,7 +37,7 @@ impl Room {
     pub async fn open(bound: &Bound, edition: String, secrets: Vec<PathBuf>, place: &Path) -> Result<Self> {
         let (from, scratch) = (bound.checkout.clone(), place.join(RequestId::new().to_string()));
         let (reads, hidden) = (bound.reads.clone(), secrets.clone());
-        let copy = tokio::task::spawn_blocking(move || Copy::make(&from, &scratch, hidden, reads)).await??;
+        let copy = host::task::spawn_blocking(move || Copy::make(&from, &scratch, hidden, reads)).await??;
         let room = sandbox::Room {
             scratch: copy.scratch.clone(),
             folder: copy.root.clone(),

@@ -3,7 +3,7 @@
 //! What a copy leaves out is named by a `*Deferred` field, and fetched when the card opens. The journal keeps the
 //! lightest copy beside the whole: a client that asks for less than that is given one made for it.
 
-use crate::attachments;
+use crate::{attachments, order};
 use api::messages::{
     Document, File, Head, Image, Light, MessageState, Omit, Outline, Part, Role, Thinking, Tool, ToolStatus,
 };
@@ -214,7 +214,7 @@ pub fn cut_texts(parts: &mut [Part], mut excess: usize) {
             _ => None,
         })
         .collect();
-    texts.sort_by_key(|(text, _)| std::cmp::Reverse(text.len()));
+    order::by_key(&mut texts, |(text, _)| std::cmp::Reverse(text.len()));
     for (text, omitted) in texts {
         let kept = text.floor_char_boundary(text.len().saturating_sub(excess));
         excess -= text.len() - kept;
