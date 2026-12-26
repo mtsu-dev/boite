@@ -88,7 +88,11 @@ const GLASS: &str = "<title>Glass</title><style>body{margin:0;background:#0f0}
 
 /// Serves the pages of a test, and gives their address.
 pub fn serve() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    serve_at(TcpListener::bind("127.0.0.1:0").unwrap())
+}
+
+/// The same at a door that is open already.
+pub fn serve_at(listener: TcpListener) -> String {
     let address = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {

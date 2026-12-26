@@ -1,4 +1,5 @@
 import type { Principal } from './agent-door';
+import type { BoiteosThread } from './browser';
 import type { CoreInfo } from './core';
 import type { DeviceHello } from './group';
 import type { ThreadId, Timestamp } from './ids';
@@ -95,9 +96,9 @@ export interface PanelRpcMethods {
    * Show something in the thread's right panel. Every client subscribed to the
    * thread receives `panel.requested`; `shown` says whether one was. The core
    * checks a path exists inside the working directory and a url is http(s),
-   * and refuses by name otherwise.
+   * and refuses by name otherwise. `boiteos` is `browser.command`'s.
    */
-  'panel.open': { params: { threadId: ThreadId; surface: PanelSurface }; result: { shown: boolean } };
+  'panel.open': { params: { threadId: ThreadId; surface: PanelSurface; boiteos?: BoiteosThread }; result: { shown: boolean } };
 }
 
 export interface PanelRpcEvents {

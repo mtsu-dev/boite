@@ -1,6 +1,7 @@
 //! The browser of a conversation, with a real Chrome that has no window, on pages this test serves. What a person or an
 //! agent sees of it, not how it is driven.
 
+mod boiteos;
 mod frames;
 mod host;
 mod kept;
@@ -178,6 +179,7 @@ async fn a_question_shows_the_page_it_is_about() {
         tab_id: first.clone(),
         script: None,
         action: Action::Navigate { url: format!("{site}/around") },
+        boiteos: None,
     };
     core.call::<Act>(command).await;
     typed.say(&["open", "-q", &page]).await;

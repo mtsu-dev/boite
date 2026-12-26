@@ -146,6 +146,8 @@ impl Core {
             .env("BOITE_TAILNET", "0")
             // What the machine of a developer tells its agents is not for these.
             .env("BOITE_BOITEOS_GUIDE", "")
+            // Nor is where that developer's own agent runs.
+            .env_remove("BOITEOS_PROJECT")
             // And neither is a command that somebody else wants run as root.
             .env("BOITE_ROOT_REQUESTS", "0")
             // The builds of a developer are none of theirs either, nor is the list of who takes them.

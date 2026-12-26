@@ -4,6 +4,7 @@ use crate::{
     AGENT,
     Audience::{Everyone, Watchers},
     OWNER, ThreadId, Time,
+    browser::BoiteosThread,
     call::{events, methods},
     none,
 };
@@ -87,6 +88,9 @@ methods! {
 pub struct OpenParams {
     pub thread_id: ThreadId,
     pub surface: Surface,
+    /// The one of [`browser::CommandParams`](crate::browser::CommandParams).
+    #[serde(default, skip_serializing_if = "none")]
+    pub boiteos: Option<BoiteosThread>,
 }
 
 /// Whether anybody had the conversation open.

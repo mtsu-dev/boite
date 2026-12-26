@@ -64,6 +64,13 @@ pub struct Preview {
     serving: AbortHandle,
 }
 
+impl Preview {
+    /// Where it answers on this machine.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
 impl Drop for Preview {
     fn drop(&mut self) {
         self.serving.abort();

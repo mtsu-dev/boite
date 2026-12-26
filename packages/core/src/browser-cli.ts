@@ -5,6 +5,7 @@ import type { CoreClient } from './client.ts';
 import type { CliIo } from './cli.ts';
 import { BROWSER_HEADERS } from './browser/network.ts';
 import { vendorlessAdvice } from './browser/chromium.ts';
+import { boiteosParams } from './boiteos/thread-address.ts';
 import { browserPasskey, passkeyNotice } from './browser-passkey-cli.ts';
 
 export const BROWSER_HELP = `boite browser <command> [args] [-q] [--tab <id>] [--json]
@@ -630,7 +631,7 @@ export async function browserStep(action: BrowserAction, tabId: string | undefin
     const saved = await saveDownload(action.downloadId, io, client, threadId, output);
     return { lines: [`✓ Saved ${saved.name} to ${saved.path}`, ...downloadLines(saved).slice(1)], value: saved };
   }
-  const reply = await client.call('browser.command', { threadId, action, ...(tabId ? { tabId } : {}) });
+  const reply = await client.call('browser.command', { threadId, action, ...(tabId ? { tabId } : {}), ...boiteosParams(io.env) });
   const value = await save(reply, io, client, threadId, output);
   if (value !== reply) return { lines: reply.screenshot ? [(value as { path: string }).path] : [JSON.stringify(value, null, 2)], value };
   return { lines: browserLines(action, reply), value: reply };
