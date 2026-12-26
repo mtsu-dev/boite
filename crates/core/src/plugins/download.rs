@@ -22,10 +22,17 @@ const USUAL: u64 = 3_000_000;
 pub async fn download(id: &str, artifact: &Artifact, to: &Path, heard: impl Fn(f64)) -> Result<()> {
     let digest = match timeout(LIMIT, receive(id, artifact, to, heard)).await {
         Ok(digest) => digest?,
-        Err(_) => refuse!("{id} download did not finish within {} minutes.", LIMIT.as_secs() / 60),
+        Err(_) => refuse!(
+            { "says": "plugin-late", "id": id, "minutes": LIMIT.as_secs() / 60 },
+            "{id} download did not finish within {} minutes.",
+            LIMIT.as_secs() / 60
+        ),
     };
     if digest != artifact.sha256 {
-        refuse!("{id} download sha256 does not match the one its manifest publishes.");
+        refuse!(
+            { "says": "plugin-sha", "id": id },
+            "{id} download sha256 does not match the one its manifest publishes."
+        );
     }
     Ok(())
 }
@@ -33,27 +40,44 @@ pub async fn download(id: &str, artifact: &Artifact, to: &Path, heard: impl Fn(f
 async fn receive(id: &str, artifact: &Artifact, to: &Path, heard: impl Fn(f64)) -> Result<String> {
     let answer = match web::follow(&artifact.url, SILENCE).await {
         Ok(answer) => answer,
-        Err(error) => refuse!("{id} download failed: {error:#}."),
+        Err(error) => refuse!(
+            { "says": "plugin-failed", "id": id, "error": format!("{error:#}") },
+            "{id} download failed: {error:#}."
+        ),
     };
     if !answer.status().is_success() {
-        refuse!("{id} download returned HTTP {}.", answer.status().as_u16());
+        refuse!(
+            { "says": "plugin-http", "id": id, "status": answer.status().as_u16() },
+            "{id} download returned HTTP {}.",
+            answer.status().as_u16()
+        );
     }
     let announced = answer.headers().get(CONTENT_LENGTH).and_then(|size| size.to_str().ok()?.parse::<u64>().ok());
     if let Some(size) = announced.filter(|size| *size > LARGEST) {
-        refuse!("{id} download is {size} bytes, past the 64 MB a plugin may take.");
+        refuse!(
+            { "says": "plugin-large", "id": id, "size": size },
+            "{id} download is {size} bytes, past the 64 MB a plugin may take."
+        );
     }
     let (mut file, mut hash, mut size) = (File::create(to).await?, Sha256::new(), 0);
     let mut body = answer.into_body();
     loop {
         let bytes = match timeout(SILENCE, body.frame()).await {
-            Err(_) => refuse!("{id} download stalled: no data for {} seconds after {size} bytes.", SILENCE.as_secs()),
+            Err(_) => refuse!(
+                { "says": "plugin-stalled", "id": id, "seconds": SILENCE.as_secs(), "size": size },
+                "{id} download stalled: no data for {} seconds after {size} bytes.",
+                SILENCE.as_secs()
+            ),
             Ok(None) => break,
-            Ok(Some(Err(error))) => refuse!("{id} download broke after {size} bytes: {error}."),
+            Ok(Some(Err(error))) => refuse!(
+                { "says": "plugin-broke", "id": id, "size": size, "error": error.to_string() },
+                "{id} download broke after {size} bytes: {error}."
+            ),
             Ok(Some(Ok(frame))) => frame.into_data().unwrap_or_default(),
         };
         size += bytes.len() as u64;
         if size > LARGEST {
-            refuse!("{id} download exceeds the 64 MB a plugin may take.");
+            refuse!({ "says": "plugin-larger", "id": id }, "{id} download exceeds the 64 MB a plugin may take.");
         }
         hash.update(&bytes);
         file.write_all(&bytes).await?;

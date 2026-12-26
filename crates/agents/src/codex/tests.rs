@@ -28,7 +28,7 @@ impl Talk {
     /// The same, in its turn `u`.
     fn running(session: Session) -> Self {
         let mut talk = Self::open(session);
-        talk.tell(prompt("go"));
+        assert_eq!(talk.tell(prompt("go")).0, [Event::phase(Phase::Waiting)]);
         talk.hear([notice("turn/started", json!({ "turn": { "id": "u" } }))]);
         talk
     }
@@ -37,7 +37,7 @@ impl Talk {
     fn hear(&mut self, lines: impl IntoIterator<Item = Value>) -> (Vec<Event>, Vec<Value>) {
         let mut out = Out::default();
         for line in lines {
-            self.0 = serde_json::from_value(self.0.save()).unwrap();
+            self.0 = serde_json::from_str(self.0.save().get()).unwrap();
             self.0.line(&line.to_string(), &mut out);
         }
         said(out)

@@ -124,7 +124,7 @@ async fn what_an_agent_publishes_stays_as_it_was() {
     let mut small = json!(part);
     (small["previewMax"], small["ticket"]) = (320.into(), true.into());
     let small = core.call::<attachments::Read>(params(small)).await;
-    assert_eq!((small.mime_type.as_deref(), &*small.data), (Some("image/jpeg"), ""));
+    assert_eq!((small.mime_type.as_deref(), &*small.data), (Some("image/webp"), ""));
     assert!(small.url.is_some_and(|url| url.starts_with("/file/")) && small.bytes < outline.bytes);
     core.stop().await;
 }

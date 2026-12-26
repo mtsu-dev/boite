@@ -114,7 +114,7 @@ pub fn settle(tx: &mut Tx, turn: TurnId) -> Result<()> {
         let later = tx.now + LOOK;
         timers::set(tx, &Timer::Result(turn), later)?;
         tx.then(move |app| {
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 if let Err(error) = look(app, turn).await {
                     log!("result of {turn}: {error:?}");
                 }
@@ -198,7 +198,7 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
             String::new(),
         ),
         None => {
-            let status = serde_json::to_value(turn.status)?;
+            let status = api::to_value(&turn.status)?;
             let head = format!("{title}: {}", status.as_str().unwrap_or_default());
             let tail = |folder: OwnFolder| match &parent {
                 Parent::Elsewhere(_) if folder.state == FolderState::Kept => {

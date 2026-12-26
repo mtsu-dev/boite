@@ -7,7 +7,7 @@ export const fr: Translation = {
     show: 'Voir le compteur du fouet',
     hide: 'Retour à la consommation',
     total: { one: '{count} coup de fouet en {days} jours', many: '{count} coups de fouet en {days} jours' },
-    today: 'Aujourd’hui',
+    today: 'Aujourd\'hui',
     bestDay: 'Record',
     streak: 'Série',
     streakDays: { one: '{count} jour', many: '{count} jours' },

@@ -62,7 +62,9 @@ function takeFromQuery(): Endpoint | null {
   params.delete(PAIR_QUERY_PARAM);
   params.delete(GRANT_QUERY_PARAM);
   const query = params.toString();
-  const stripped = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
+  // The invitation beside a grant lets a machine into the group: it is for `group.join` to paste, never for the address bar.
+  const hash = window.location.hash.startsWith('#join=') ? '' : window.location.hash;
+  const stripped = `${window.location.pathname}${query ? `?${query}` : ''}${hash}`;
   window.history.replaceState(null, '', stripped);
 
   return endpoint;

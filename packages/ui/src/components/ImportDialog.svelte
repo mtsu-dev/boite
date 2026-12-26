@@ -113,7 +113,7 @@
       </div>
       <div class="list" bind:this={list}>
         {#if dialog.loading}
-          <p class="muted empty" data-testid="import-loading">{strings.imports.loading}</p>
+          <p class="muted empty loading-notice" data-testid="import-loading">{strings.imports.loading}</p>
         {:else if dialog.sessions.length === 0}
           <p class="muted empty" data-testid="import-empty">{strings.imports.empty}</p>
         {:else}
@@ -160,7 +160,7 @@
     justify-content: center;
     padding-top: min(14vh, 120px);
     background: var(--color-scrim);
-    animation: fade var(--dur-2) var(--ease-out-quint);
+    animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .scrim.closing {
@@ -178,7 +178,7 @@
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
     overflow: hidden;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .dialog.closing {

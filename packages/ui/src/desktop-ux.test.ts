@@ -1200,7 +1200,7 @@ test('a page says where it applies once: one line for most of its cards, a tag o
   const machine = workspace.machines[0]!;
   // General is mostly this device's switches: the line says "this device" once, each machine card names its machine.
   store.showSettings('general');
-  await waitFor(() => document.querySelector('#settings-agent-replies [data-testid=card-scope]') !== null);
+  await waitFor(() => document.querySelector('#settings-discord-presence [data-testid=card-scope]') !== null);
   expect(query('[data-testid=settings-scope]').textContent?.trim()).toBe(strings.settings.scopeDevice);
   expect([...document.querySelectorAll<HTMLElement>('[data-testid=card-scope]')].map((tag) => tag.dataset.kind)).toEqual(['machine', 'machine', 'machine', 'machine']);
   expect(query('#settings-agents-alone [data-testid=card-scope]').dataset.kind).toBe('machine');

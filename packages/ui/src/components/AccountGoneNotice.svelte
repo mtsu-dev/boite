@@ -12,7 +12,7 @@
   let { onpick }: { onpick: () => void } = $props();
 </script>
 
-<Notice icon={UserX} tone="caution" testid="composer-account-removed" title={strings.accounts.removed} info={strings.accounts.removedHint} docked replaces>
+<Notice icon={UserX} tone="caution" testid="composer-account-removed" title={strings.accounts.removed} info={strings.accounts.removedHint} docked strip>
   {#snippet actions()}
     <button type="button" class="small" data-testid="account-gone-pick" onclick={onpick}><span class="ui-label">{strings.agents.pickAccount}</span></button>
   {/snippet}

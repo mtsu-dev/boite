@@ -64,3 +64,20 @@ test('resizing a ready desktop keeps the composer mounted while phone navigation
   expect(alertWhileLoading).toBeNull();
   expect(document.querySelector('[data-testid=composer-input]')).toBe(composer);
 });
+
+test.for(['its drawer opens', 'the window is wide'])('a phone draws no column of the list beside its page until %s, then keeps it', async (why, { viewport }) => {
+  viewport.resize(true);
+  await mountOnFake('/?fake=1&open=recent');
+  await waitFor(() => document.querySelector('.body main') !== null);
+  expect(document.querySelector('.body')!.firstElementChild!.tagName).toBe('MAIN');
+  expect(document.querySelector('[data-testid=sidebar]')).toBeNull();
+
+  if (why === 'the window is wide') viewport.resize(false);
+  else store.sidebarOpen = true;
+  await waitFor(() => document.querySelector('.body [data-testid=sidebar]') !== null);
+  const column = document.querySelector('[data-testid=sidebar]');
+  if (why === 'the window is wide') viewport.resize(true);
+  else { expect(column!.classList.contains('open')).toBe(true); store.sidebarOpen = false; }
+  await waitFor(() => !column!.classList.contains('open'));
+  expect(document.querySelector('[data-testid=sidebar]')).toBe(column);
+});

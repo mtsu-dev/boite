@@ -595,6 +595,14 @@ the agents too: `SIGTERM` is all a service hears in both cases, so the core asks
 systemd which of the two it is (`systemctl --user list-jobs`). The next core takes
 the cut turns up again, for an hour.
 
+A service without limits of its own puts its agents in the scope
+`boite-agents-<pid>` of `background.slice`, so that a machine that is also somebody's
+desk serves the person first (`crates/host/src/os/linux/behind.rs`). The scope is
+bound to the unit of the host and ends right after it, so that a machine that goes
+down ends the core first, which then says that its turns were stopped. With a
+`MemoryHigh`, a `MemoryMax` or a `CPUWeight` in the service, the agents stay in
+the unit of the host, under those limits.
+
 In a unit of the system (`/etc/systemd/system`) or in a container the host stays in
 the group of the service and ends with it. The next core then takes the cut turns
 up again, for an hour. `KillMode=mixed` sends `SIGTERM` to the core alone, then ends

@@ -247,8 +247,14 @@ cancellation before spawning, and queue time counts against an explicit timeout.
 
 With `worktree: {}`, `threads.create` records the reservation and reserves the
 branch ref at the project's default branch commit before running `git worktree
-add` and writing the thread. Boite checks the remote's default branch with a
-short timeout. Offline it compares the cached remote tip to the local tip.
+add` and writing the thread. Boite asks the remote what its default branch has.
+An agent waits up to 2.5 s for the answer; a person never does
+(`crates/core/src/worktrees/remote.rs`). The client says so as soon as a draft
+with Worktree on is on screen (`drafts.expect`), and that answer serves for 10 s.
+Typing prepares the worktree, and Send ends the wait of that preparation. A
+question goes on when nobody waits any more, up to 60 s: if the remote then says
+it has the commit the worktree started from, the row drops its `fallback`.
+Without an answer Boite compares the cached remote tip to the local tip.
 It prefers the cached tip if the local branch is missing or strictly behind.
 Otherwise it keeps the local tip. The thread records the starting commit and
 any fallback branch and divergence in `worktreeStart`.
@@ -628,8 +634,8 @@ that list; Done toggles completed history and Archived the manual archives. All 
 includes running, queued and background work. Pins and unsent
 drafts stay visible while Working is folded and appear once when expanded;
 questions and failures stay in the main list. Done and Archived read only that project's
-archived summaries when expanded, with the same reading and restore actions as
-Recent. Inactive (section `paused`), below the open projects, holds the projects whose every
+archived summaries when expanded (`threads.archived`, which leaves out what the
+sidebar holds already), with the same reading and restore actions as Recent. Inactive (section `paused`), below the open projects, holds the projects whose every
 conversation rests: none at work, none with news, a question, a failure, a pin
 or unsent text, and no new draft, so folding it hides nothing that waits on the
 user. A project leaves it as soon as a conversation starts or needs the user.
@@ -1319,6 +1325,7 @@ Never terminate processes by executable name or a path pattern.
 | Header, sidebar, prompt navigation | `tests/e2e/header.test.ts` |
 | Import list naming each session's agent, desktop and phone | `tests/e2e/import-agents.test.ts` |
 | Scroll following and virtualized history | `tests/e2e/chat-scroll.test.ts` |
+| A selection, a link and a fold in an answer being written | `tests/e2e/answer-hold.test.ts` |
 | Context, compaction and turn receipts | `tests/e2e/chat-context.test.ts` |
 | Reasoning preview loaded on open, desktop and phone | `tests/e2e/reasoning-preview.test.ts` |
 | Readability, tools, answered questions, high contrast | `tests/e2e/readability.test.ts` |
@@ -1422,12 +1429,29 @@ the trusted HTTPS origin described in [phone](phone.md).
 bun run bench               # comparison report in bench/results/<date>.md
 bun run bench/idle-rss.ts    # bare Bun and core idle readings at 4.5 s and 75 s
 bun run bench/agent-startup.ts --offline --runs 7 --delay-ms 150 --output /tmp/agent-startup.json
+bun bench/heavy-journal.ts target/release/boite /tmp/heavy  # the data folder of a heavy user: 14,500 conversations, 10 GB, in a minute
+bun bench/answers.ts /tmp/heavy target/release/boite        # what a person waits on it: every question, every write, 16 agents at work
+bun bench/first-word.ts <boite> [<boite>]   # Enter to the first word, with the agents installed here and a scripted model
+bun bench/send.ts <boite>[,<ui folder>]     # what the page shows from Enter to the end of an answer, frame by frame
+bun bench/waits.ts <boite> [<boite>]        # what could go on without waiting: a remote, a letter, a crash, the copy of the files
 ```
 
 A bench that starts a core measures the one that packages hold. When that is the
 Rust core, `bun run stage:core` builds it first.
 
-All use fresh data. The agent-startup benchmark requires `--offline`, uses a
+`first-word.ts` takes one core or two, which then take turns, and times each
+step of a turn for a new conversation, the next message, a queued one, a stop
+and eight at once. `--files 30000` has a large folder and `--busy 2` a machine
+with no rest. `--data <folder>` starts from a copy of that data and `--skills 300`
+gives the person that many, which is what a full year leaves behind.
+
+`send.ts` has a real page and the test agent of the core, at a desk and on a
+phone. It says when the person's own words are on screen, whether they move
+after that, what the line under them says, and how long the page was held.
+`--cpu 4` slows the page, `--rtt 150` puts it behind a slow link, `--shots` and
+`--profile` keep what was on the screen and what the page's thread did.
+
+All use fresh data. The agent-startup benchmark drives the TypeScript core, requires `--offline`, uses a
 scripted native process and checks cleanup and attachment preservation. Its
 directory and sparse-worktree samples measure synthetic startup, not provider
 inference. See [performance](performance.md#preparing-the-first-prompt).
@@ -1575,9 +1599,12 @@ stay visible; message actions appear on hover or keyboard focus and stay
 available on touch screens. Phone bubbles use more of the conversation width.
 
 Silent running phases show the work status without an empty reply bubble.
-Streaming answers show completed Markdown blocks and the unfinished paragraph as
-plain text, preserving completed blocks across deltas. Dots accompany actual
-answer text; active reasoning and tools show their own activity. Queued turns, disconnected
+Streaming answers show completed Markdown blocks and the unfinished one as text,
+preserving completed blocks across deltas. In the unfinished one, a block of code
+is code from its first line, and a `code` span, bold or italics show as such once
+their line closes them, so the words do not move when the paragraph ends
+(`lib/draft-parts.ts`). Marks still open, and those only the whole block can tell,
+stay as typed. Dots accompany actual answer text; active reasoning and tools show their own activity. Queued turns, disconnected
 clients, blocking questions and finished turns do not show typing. The dots
 pause on hidden pages and become static under reduced motion.
 `tests/e2e/chat-context.test.ts` checks these transitions and phone layout.
@@ -1699,12 +1726,13 @@ thread again before allowing a reference. On a core advertising
 `attachments.upload`. Finished uploads replace the corresponding
 `turns.start` attachment bytes with empty data and an `attachmentIds` entry;
 the core resolves those connection-owned leases before validation and
-journalling (`attachment-uploads.ts`). Pending uploads never hold Send:
-their original base64 bytes travel inline, as on older cores. Expired upload
-IDs retry with the original bytes and the same input receipt. These uploads
-do not raise the per-file or per-turn caps, and the client still rejects a
-frame above the 16 MB RPC limit before send. The journal retains the original
-attachments; message reads remain subject to their page budget.
+journalling (`attachment-uploads.ts`). Send waits for one that is on its way:
+the same bytes sent again would only come behind it. One that was refused
+travels inline, as on older cores. Expired upload IDs retry with the original
+bytes and the same input receipt. These uploads do not raise the per-file or
+per-turn caps, and the client still rejects a frame above the 16 MB RPC limit
+before send. The journal retains the original attachments; message reads
+remain subject to their page budget.
 PNG, JPEG, GIF and WebP use native image input. Other
 files, including PDFs and archives, use `kind: 'file'` and host paths in the
 prompt, and so does an image the provider's agent takes no block of: a GIF for
@@ -1741,6 +1769,10 @@ turn. Measured on 2026-10-28 with Bun's encoders
 (`packages/ui/src/lib/turn-fit.test.ts`): 50 generated screenshots, 1170x2532
 and 2560x1440 PNGs of 3.0 to 4.9 MB, went in as one 9.0 MB turn of 154 to
 204 KB JPEGs, 1440 to 1600 px on their long edge.
+
+A pasted text of more than 50,000 characters is a file too, `Pasted text.txt`
+(`takeLongText`), as [a field that holds it](performance.md#a-long-prompt) answers
+each key late.
 
 None of this holds the box. A pasted, dropped or picked file shows at once as
 a loading tile, a picture with its `[Image N]` at the caret, and the box keeps
@@ -1840,6 +1872,15 @@ The composer's `@` menu ranks project-relative paths from `projects.files`.
 plain names from the root `.gitignore`. Globs, negations and nested patterns
 are not interpreted, so some Git-ignored files can appear. Responses contain
 at most 200 paths, defaulting to 50, and report whether the walk was capped.
+
+The Rust core (`crates/core/src/find.rs`) has the list from git, up to 200,000
+files, and walks only a folder that is in no repository. Before the first
+letter it gives a project's last answer, and makes the next one meanwhile with
+the list the letters are looked for in. In a repository of 50,000 files, on a
+shared Linux runner, 4 processors, 2026-12-24, seven openings of each core in
+turn, median (worst): the menu opens after 1 (1) ms, 67 (69) before, and the
+first name typed is answered after 81 (90) ms, 36 (36) before, when the opening
+had already waited for that list.
 
 ## README presentation
 

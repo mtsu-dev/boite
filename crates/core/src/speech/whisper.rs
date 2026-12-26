@@ -16,6 +16,7 @@ use api::speech::{Config, Heard, TranscribeParams};
 use host::{Captured, Child, Output, Spec, capture};
 use hyper::{Request, StatusCode, header::CONTENT_TYPE};
 use serde::Deserialize;
+use serde_json::json;
 use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener},
     path::Path,
@@ -95,10 +96,18 @@ pub async fn ask(address: &str, config: &Config, asked: &TranscribeParams, sound
     let (kind, body) = form(&fields, sound);
     let request = Request::post(format!("{address}/inference")).header(CONTENT_TYPE, kind).body(body);
     let answer = web::member(request.map_err(anyhow::Error::from)?, super::LIMIT, LARGEST).await;
-    let answer = answer.map_err(|_| Error::Refused("whisper-server ended before it was done. Try again.".into()))?;
+    let answer = answer.map_err(|_| {
+        Error::Because("whisper-server ended before it was done. Try again.".into(), json!({ "says": "voice-ended" }))
+    })?;
     match serde_json::from_slice::<Said>(answer.body()) {
         Ok(Said { text, language }) if answer.status() == StatusCode::OK => Ok(Heard { text, language }),
-        _ => refuse!("whisper-server answered {} and no text. See its model in the Voice settings.", answer.status()),
+        _ => {
+            refuse!(
+                { "says": "voice-mute", "status": answer.status().to_string() },
+                "whisper-server answered {} and no text. See its model in the Voice settings.",
+                answer.status()
+            )
+        }
     }
 }
 
@@ -130,7 +139,10 @@ pub async fn once(
     let status = status.ok_or_else(|| anyhow!("it was still running"))?;
     if !status.success() {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        refuse!("{name} failed ({status}). See it and its model in the Voice settings.");
+        refuse!(
+            { "says": "speech-status", "name": name, "status": status.to_string() },
+            "{name} failed ({status}). See it and its model in the Voice settings."
+        );
     }
     let said = String::from_utf8_lossy(&stderr);
     let language = said.split_once("auto-detected language: ").and_then(|(_, rest)| rest.split(' ').next());

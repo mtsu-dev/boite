@@ -1,7 +1,8 @@
 //! What Muse is told, each thing once it can take it.
 
 use super::{Added, Asked, MAKER, Muse, State, launch::posture};
-use crate::{Command, Out, Outcome, Prompt, uuid};
+use crate::{Command, Event, Out, Outcome, Prompt, uuid};
+use api::threads::Phase;
 use serde_json::{Value, json};
 use std::mem::replace;
 
@@ -96,6 +97,7 @@ impl Muse {
         }
         self.turn.order = uuid('7');
         self.named(self.turn.order.clone(), "turn/start", turn, Asked::Turn, out);
+        out.event(Event::phase(Phase::Waiting));
         self.state = State::Starting;
     }
 }

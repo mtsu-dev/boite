@@ -23,8 +23,8 @@ use api::{
     moves::{Contents, End, Notice},
     threads::Thread,
 };
+use host::task::spawn_blocking;
 use std::{fs, io, path::Path};
-use tokio::task::spawn_blocking;
 
 /// The most that one move may send. What changes on the way comes again.
 const MOST: u64 = 3 * brain::WHOLE;
@@ -95,7 +95,7 @@ fn keep(folder: &Path, asked: Files) -> Result<Held> {
 
 /// A mochi, all of it but its files. Whoever asks may stop waiting: what was begun still ends one way or the other.
 pub async fn hear(app: &'static App, from: Member, parcel: Parcel) -> Result<Answer> {
-    tokio::spawn(answer(app, from, parcel)).await?
+    host::task::spawn(answer(app, from, parcel)).await?
 }
 
 async fn answer(app: &'static App, from: Member, mut parcel: Parcel) -> Result<Answer> {

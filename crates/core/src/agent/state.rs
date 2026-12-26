@@ -2,7 +2,7 @@
 //! nobody is asked anything for it.
 
 use crate::{
-    asks, error::Result, gateway, group, limits, projects, providers::updates, resources, router::Ctx,
+    asks, error::Result, gateway, group, limits, order, projects, providers::updates, resources, router::Ctx,
     settings::settings, store::View, update,
 };
 use api::{
@@ -206,11 +206,13 @@ fn inbox(view: &View) -> Result<Vec<InboxRow>> {
         rows.entry((lead.id, kind)).or_default().push(thread);
     }
     let mut rows: Vec<_> = rows.into_iter().collect();
-    rows.sort_by_key(|((lead, kind), _)| (*kind.max(&News::Permission), Reverse(shown[lead].updated_at), *lead));
+    order::by_key(&mut rows, |((lead, kind), _)| {
+        (*kind.max(&News::Permission), Reverse(shown[lead].updated_at), *lead)
+    });
     let mut inbox = vec![];
     for ((lead, kind), mut below) in rows {
         below.retain(|thread| thread.id != lead);
-        below.sort_by_key(|thread| (Reverse(thread.updated_at), thread.id));
+        order::by_key(&mut below, |thread| (Reverse(thread.updated_at), thread.id));
         for (nth, thread) in [&shown[&lead]].into_iter().chain(below).enumerate() {
             inbox.push(InboxRow {
                 thread_id: thread.id,
@@ -239,7 +241,7 @@ fn tasks(all: Vec<api::resources::ThreadResources>) -> Vec<Task> {
             memory_bytes: row.load.memory_bytes,
         })
         .collect();
-    tasks.sort_by_key(|task| Reverse(task.memory_bytes));
+    order::by_key(&mut tasks, |task| Reverse(task.memory_bytes));
     tasks
 }
 

@@ -155,7 +155,10 @@ fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
     place_all(tx, &mut attachments)?;
     let made = match Typed::read(&first.text) {
         Some(Err(lacking)) => refuse!("{lacking}"),
-        Some(Ok(_)) if !references.is_empty() => refuse!("Activity commands do not accept page references."),
+        Some(Ok(_)) if !references.is_empty() => refuse!(
+            { "says": "activity-references" },
+            "Activity commands do not accept page references."
+        ),
         Some(Ok(typed)) => begin(tx, thread_id, typed, attachments, choice(first))?.to_string(),
         None => {
             let said = StartParams {
@@ -200,7 +203,7 @@ fn batch(tx: &Tx, first: &Queued, queued: &[Queued]) -> Result<Batch> {
         references::join(&mut references, references::kept(&item.more), prompt.encode_utf16().count());
         prompt += &item.text;
     }
-    let from = first.more.get("sentFrom").cloned().map(serde_json::from_value).transpose()?.flatten();
+    let from = first.more.get("sentFrom").map(api::from_value).transpose()?.flatten();
     Ok(Batch { count, prompt, attachments, references, from })
 }
 

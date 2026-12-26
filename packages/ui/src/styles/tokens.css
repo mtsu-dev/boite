@@ -404,10 +404,14 @@
   --dur-1: 90ms;
   --dur-2: 150ms;
   --dur-3: 220ms;
+  /* A machine out of reach this long is away; before, its link only dropped. */
+  --dur-away: 10s;
   /* A picture taking or leaving its colours (the list's mochis), and the wait before a foot button's name shows. */
   --dur-tint: 320ms;
   --tip-delay: 500ms;
   --dur-whip: 360ms;
+  /* How long a place that loads stays quiet before it says so (`.loading-notice`, motion.css). */
+  --dur-quiet: 200ms;
   --dur-typing: 1100ms;
   --dur-typing-step: 140ms;
   /* How long a Settings card a conversation pointed at stays ringed. */
@@ -420,12 +424,16 @@
      way in and the way out: it starts at speed and settles, so a short move
      still reads. Panes that make their room beside the chat (terminal, right
      panel, sidebar) use it too, in and out. Write `var(--motion-duration)
-     var(--motion-curve)` after an animation's name; `--motion` scales every
-     move in their keyframes.
+     var(--motion-curve) var(--motion-lead)` after an animation's name;
+     `--motion` scales every move in their keyframes.
      Reduced motion is a cut: every duration below drops to 0.01 ms (not 0, so
      `animationend` still fires for `lib/closing.svelte.ts`). */
   --motion-duration: 200ms;
   --motion-curve: cubic-bezier(0.2, 0, 0, 1);
+  /* A move plays from one frame in: its first picture is already on its way.
+     From 0 a menu or a page stayed invisible for the first two or three frames
+     after the click. The delay of every move that plays once, in and out. */
+  --motion-lead: -16ms;
   --motion: 1;
   /* A bot's picture at rest: grey, a touch under its lit tone (lib/avatar-lit.ts). */
   --avatar-rest: grayscale(1) brightness(0.92) contrast(0.95);

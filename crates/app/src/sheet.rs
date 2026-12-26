@@ -2,23 +2,29 @@
 //! drawing. A sheet is made by a [`Setter`] and placed in others.
 
 mod draw;
+mod press;
+
+pub use draw::{COPIED, IS_COPIED, meta, spinner};
+pub use press::{extent, icon_button, part, press, ring};
 
 use crate::{
     app::Order,
+    markdown::Target,
     order::State,
     pictures::Picture,
     portraits::Portrait,
-    theme::{self, Face, RADIUS_MD, TEXT_META, Theme},
+    shown::Which,
+    theme::{Face, Theme},
+    tint::{self, Code, Language, Marked},
     words::Words,
 };
 use api::Time;
 use egui::{
-    Align2, Color32, Context, CornerRadius, CursorIcon, Galley, Id, Pos2, Rect, Response, Role, Sense, Stroke,
-    StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
+    Align2, Color32, Context, CornerRadius, Galley, Id, Pos2, Rect, Shape, Vec2, pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
     vec2,
 };
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 #[derive(Clone, Default)]
 pub struct Sheet {
@@ -39,6 +45,11 @@ enum Piece {
         at: Pos2,
         galley: Arc<Galley>,
     },
+    /// The same, for a code.
+    Code {
+        at: Pos2,
+        code: Rc<Code>,
+    },
     /// An icon, or the name of a button.
     Mark {
         at: Pos2,
@@ -49,6 +60,17 @@ enum Piece {
         name: String,
         look: Look,
         order: Order,
+        /// What it does, in a sentence.
+        hint: String,
+        /// What is settled with it.
+        about: Option<Id>,
+    },
+    /// Words that lead somewhere, and what else can be done with that.
+    Link {
+        rect: Rect,
+        name: String,
+        target: Rc<Target>,
+        words: &'static Words,
     },
     /// A small button that is an icon.
     Tool {
@@ -79,6 +101,21 @@ enum Piece {
         words: &'static Words,
         turns: bool,
     },
+    /// A sound that can be heard here: a part of a message, by its name.
+    Sound {
+        rect: Rect,
+        of: Which,
+        name: String,
+        words: &'static Words,
+    },
+    /// What a drawing says, for who cannot see it. It `tells` it under the pointer too.
+    Told {
+        rect: Rect,
+        name: String,
+        tells: bool,
+    },
+    /// A line or a form of a drawing.
+    Shape(Shape),
     /// Something at work.
     Spin {
         at: Pos2,
@@ -87,6 +124,11 @@ enum Piece {
     Aside {
         over: Rect,
         sheet: Sheet,
+    },
+    /// Another sheet, kept as it is and drawn only where it is seen.
+    Part {
+        at: Pos2,
+        sheet: Rc<Sheet>,
     },
 }
 
@@ -126,11 +168,16 @@ pub enum Look {
 #[derive(Clone, Copy)]
 pub struct Setter<'a> {
     pub ctx: &'a Context,
-    pub theme: &'static Theme,
+    pub theme: &'a Theme,
     pub words: &'static Words,
 }
 
 impl Setter<'_> {
+    /// Another one for each palette and each language: what is laid out for one is laid out again for the next.
+    pub fn number(&self) -> (u64, usize) {
+        (self.theme.number(), std::ptr::from_ref(self.words).addr())
+    }
+
     pub fn job(&self, job: LayoutJob) -> Arc<Galley> {
         self.ctx.fonts_mut(|fonts| fonts.layout_job(job))
     }
@@ -164,6 +211,28 @@ impl Sheet {
         self.pieces.push(Piece::Text { at, galley });
     }
 
+    /// A code, with the language it is in if that is known. Returns its size.
+    pub fn code(
+        &mut self,
+        set: &Setter,
+        at: Pos2,
+        (text, marked): (String, Marked),
+        language: Option<&'static Language>,
+        of: (TextFormat, f32),
+    ) -> Vec2 {
+        let Some(language) = language else {
+            let galley = tint::plain(set, text, &marked, of);
+            let size = galley.size();
+            self.text(at, galley);
+            return size;
+        };
+        let code = Code::new(set, text, marked, language, of);
+        let size = code.plain.size();
+        self.reach(at + size);
+        self.pieces.push(Piece::Code { at, code: Rc::new(code) });
+        size
+    }
+
     pub fn mark(&mut self, anchor: Align2, at: Pos2, galley: Arc<Galley>) {
         let rect = anchor.anchor_size(at, galley.size());
         self.reach(rect.max);
@@ -171,8 +240,13 @@ impl Sheet {
     }
 
     pub fn press(&mut self, rect: Rect, name: impl Into<String>, look: Look, order: Order) {
-        self.pieces.push(Piece::Press { rect, name: name.into(), look, order });
+        self.pieces.push(Piece::Press { rect, name: name.into(), look, order, hint: String::new(), about: None });
         self.reach(rect.max);
+    }
+
+    /// Words that lead somewhere.
+    pub fn link(&mut self, set: &Setter, rect: Rect, name: impl Into<String>, target: Rc<Target>) {
+        self.pieces.push(Piece::Link { rect, name: name.into(), target, words: set.words });
     }
 
     /// A button named by its words, whose right end is at `right`. Returns its left one.
@@ -186,6 +260,52 @@ impl Sheet {
         rect.left()
     }
 
+    /// What the last button does, for who points at it.
+    pub fn hint(&mut self, says: &str) {
+        let last = self.pieces.iter_mut().rev().find_map(|piece| match piece {
+            Piece::Press { hint, .. } => Some(hint),
+            _ => None,
+        });
+        last.into_iter().for_each(|hint| *hint = says.into());
+    }
+
+    /// What its buttons are about. One that takes the place of another while it is pressed is not pressed.
+    pub fn about(&mut self, what: Id) {
+        for piece in &mut self.pieces {
+            if let Piece::Press { about, .. } = piece {
+                *about = Some(what);
+            }
+        }
+    }
+
+    /// The same button with what it does, whose name is cut when it is long. `whole` is all of it.
+    pub fn answer(
+        &mut self,
+        set: &Setter,
+        right: f32,
+        middle: f32,
+        (name, whole, hint): (&str, &str, &str),
+        look: Look,
+        order: Order,
+    ) -> f32 {
+        let ink = if look == Look::Primary { set.theme.accent_ink } else { set.theme.muted };
+        let said = set.line(name, Theme::text(Face::Text, 14.0, ink), 200.0);
+        let size = vec2(said.size().x + 26.0, 30.0);
+        let rect = Rect::from_min_size(pos2(right - size.x, middle - 15.0), size);
+        self.press(rect, whole, look, order);
+        self.hint(hint);
+        self.mark(Align2::CENTER_CENTER, rect.center(), said);
+        rect.left()
+    }
+
+    /// The texts that are read in it, and where.
+    pub fn texts(&self) -> impl Iterator<Item = (Pos2, &Arc<Galley>)> {
+        self.pieces.iter().filter_map(|piece| match piece {
+            Piece::Text { at, galley } => Some((*at, galley)),
+            _ => None,
+        })
+    }
+
     pub fn clock(&mut self, set: &Setter, anchor: Align2, at: Pos2, since: Time, turns: bool) {
         self.pieces.push(Piece::Clock { anchor, at, since, ink: set.theme.muted, words: set.words, turns });
         self.reach(at);
@@ -196,19 +316,30 @@ impl Sheet {
         self.reach(at);
     }
 
+    pub fn sound(&mut self, set: &Setter, rect: Rect, of: Which, name: &str) {
+        self.pieces.push(Piece::Sound { rect, of, name: name.into(), words: set.words });
+        self.reach(rect.max);
+    }
+
     /// Puts another sheet in this one.
     pub fn place(&mut self, sheet: &Self, by: Vec2) {
         self.pieces.extend(sheet.pieces.iter().cloned().map(|mut piece| {
             match &mut piece {
-                Piece::Fill { rect, .. } | Piece::Press { rect, .. } | Piece::Picture { rect, .. } => {
-                    *rect = rect.translate(by)
-                }
+                Piece::Fill { rect, .. }
+                | Piece::Press { rect, .. }
+                | Piece::Link { rect, .. }
+                | Piece::Sound { rect, .. }
+                | Piece::Told { rect, .. }
+                | Piece::Picture { rect, .. } => *rect = rect.translate(by),
                 Piece::Text { at, .. }
+                | Piece::Code { at, .. }
                 | Piece::Mark { at, .. }
                 | Piece::Clock { at, .. }
                 | Piece::Spin { at }
                 | Piece::Sign { at, .. }
+                | Piece::Part { at, .. }
                 | Piece::Tool { center: at, .. } => *at += by,
+                Piece::Shape(shape) => shape.translate(by),
                 Piece::Aside { over, sheet } => {
                     let mut moved = Self::default();
                     moved.place(sheet, by);
@@ -218,6 +349,17 @@ impl Sheet {
             piece
         }));
         self.reach((by + sheet.size).to_pos2());
+    }
+
+    /// The same for one that serves again: it is not copied, and costs nothing while it is out of sight.
+    pub fn part(&mut self, sheet: Rc<Self>, by: Vec2) {
+        self.reach((by + sheet.size).to_pos2());
+        self.pieces.push(Piece::Part { at: by.to_pos2(), sheet });
+    }
+
+    pub fn shape(&mut self, shape: Shape) {
+        self.reach(shape.visual_bounding_rect().max);
+        self.pieces.push(Piece::Shape(shape));
     }
 
     /// Another sheet that shows while the pointer is over a place of this one. Its own room is always kept.
@@ -248,68 +390,3 @@ impl Sheet {
 }
 
 const TOOL: Vec2 = vec2(28.0, 24.0);
-/// A place of the same layer that is hidden or cut apart from the rest.
-pub fn part(ui: &Ui, id: Id, shown: Rect) -> Ui {
-    let mut part = Ui::new(ui.ctx().clone(), id, UiBuilder::new().layer_id(ui.layer_id()).max_rect(shown));
-    part.set_clip_rect(ui.clip_rect().intersect(shown));
-    part
-}
-
-/// The ground of something that is pressed, with its name for who cannot see it.
-pub fn press(ui: &Ui, id: Id, rect: Rect, name: &str, look: Look, theme: &Theme) -> Response {
-    let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| {
-        let kind = if look == Look::Link { Role::Link } else { Role::Button };
-        WidgetInfo::labeled(kind, ui.is_enabled(), name)
-    });
-    let corners = CornerRadius::same(RADIUS_MD);
-    match look {
-        Look::Link | Look::Bare | Look::Drawn => {}
-        Look::Outline => {
-            ui.painter().rect(rect, corners, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
-        }
-        Look::Primary => drop(ui.painter().rect_filled(rect, corners, theme.accent)),
-    }
-    if response.hovered() {
-        ui.set_cursor_icon(CursorIcon::PointingHand);
-        if !matches!(look, Look::Link | Look::Drawn) {
-            let over = if response.is_pointer_button_down_on() { theme.active } else { theme.hover };
-            ui.painter().rect_filled(rect, corners, over);
-        }
-    }
-    if response.has_focus() {
-        ui.painter().rect_stroke(rect, corners, Stroke::new(2.0, theme.accent), StrokeKind::Outside);
-    }
-    response
-}
-
-/// A button that is only an icon.
-pub fn icon_button(ui: &Ui, set: &Setter, center: Pos2, icon: char, size: f32, name: &str, on: bool) -> bool {
-    let ink = if on { set.theme.muted } else { set.theme.faint };
-    let galley = set.icon(icon, size, ink);
-    let rect = Rect::from_center_size(center, Vec2::splat(theme::CONTROL_HEAD));
-    let pressed =
-        on && press(ui, ui.scope_id().with(name), rect, name, Look::Bare, set.theme).on_hover_text(name).clicked();
-    ui.painter().galley(center - galley.size() / 2.0, galley, ink);
-    pressed
-}
-
-/// The room a text takes: all of the width once it wraps, as in a browser.
-pub fn extent(galley: &Galley, width: f32) -> Vec2 {
-    let wraps = galley.rows.split_last().is_some_and(|(_, rows)| rows.iter().any(|row| !row.ends_with_newline));
-    Vec2::new(if wraps { width } else { galley.size().x }, galley.size().y)
-}
-
-/// The turning arc of something at work.
-pub fn spinner(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
-    let turn = (ui.input(|input| input.time) % 1.0) as f32 * std::f32::consts::TAU;
-    let points = (0..=16).map(|step| center + radius * Vec2::angled(turn + step as f32 / 16.0 * 4.7)).collect();
-    ui.painter().line(points, Stroke::new(1.5, color));
-    // Fast enough to look alive, slow enough to be free.
-    ui.ctx().request_repaint_after_secs(1.0 / 20.0);
-}
-
-/// Text of the size of times and counts.
-pub fn meta(set: &Setter, text: impl Into<String>, color: Color32) -> Arc<Galley> {
-    set.line(text, Theme::text(Face::Text, TEXT_META, color), f32::INFINITY)
-}

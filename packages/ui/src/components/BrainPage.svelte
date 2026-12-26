@@ -13,14 +13,15 @@
   import BoiteInstructionsCard from './BoiteInstructionsCard.svelte';
   import SyncMark from './SyncMark.svelte';
   import type { Store } from '../lib/store.svelte';
+  import { recall } from '../lib/page-memory';
   import { fill, strings } from '../lib/strings';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
 
   let { store }: { store: Store } = $props();
   const uid = $props.id();
   const syncState = `${uid}-sync-state`;
-  let status = $state.raw<BrainStatus | null>(null);
-  let path = $state('');
+  let status: BrainStatus | null = $state.raw(recall(() => store, 'brain', () => status));
+  let path = $state(untrack(() => status?.config.path ?? ''));
   let busy = $state(false);
   let error = $state('');
   /** Why Connect folder refused the typed path, under the field: the next edit of the field clears it. */
@@ -29,6 +30,8 @@
   let editing = $state(false);
   let selected = $state<'instructions' | 'skill' | 'plugin'>('instructions');
   let revision = 0;
+  /** The page's own first question, while it is out: a change made over what was kept waits for what the core holds now. Null once it failed. */
+  let reading: Promise<BrainStatus | null> | null = null;
   /** Folder reads started by changes made elsewhere: only the last one lands. */
   let folderRead = 0;
   const t = strings.brain;
@@ -42,6 +45,8 @@
     const text = `${entry.name} ${entry.path} ${entry.description}`.toLowerCase();
     return words.every(word => text.includes(word));
   }) : inKind);
+  /** The folder's first answer is on its way: the cards under its own wait out of sight, asking theirs, or it would push them down as they are read. A link to one of them shows it at once. */
+  let coming = $derived(!status && !error && !store.settingsSection && !!store.client && store.owner && store.connection === 'ready');
   let folderName = $derived(status?.config.path?.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '');
   let autoPull = $derived(status?.config.autoPull ?? { onStartup: false, intervalMinutes: 0 });
   /** The brain has no AGENTS.md to share: said once, with what to do, since trying again cannot help. */
@@ -51,18 +56,31 @@
   /** The user guide's page on the brain. */
   const GUIDE = 'https://github.com/mtsu-dev/boite/blob/main/docs/brain.md';
   let windowsPermission = $derived(status?.links?.some(link => link.remedy === 'windows-developer-mode') ?? false);
+  /** The machine's folder as last heard, which can be ahead of the status shown. */
+  let followed = untrack(() => path);
+  /** The field follows the machine's folder until something else is typed in it. */
+  function follow(config: BrainConfig) {
+    const typed = editing || path !== followed;
+    followed = config.path ?? '';
+    if (!typed) path = followed;
+  }
   const failure = (cause: unknown) => cause instanceof RpcFailure && cause.code === RpcErrorCode.MethodNotFound ? t.missing : errorText(cause);
 
   $effect(() => {
     const client = store.client;
     if (!client || !store.owner || store.connection !== 'ready') return;
     const current = ++revision;
-    status = null; error = ''; folders = null; editing = false; busy = true;
-    void client.call('brain.status', {}).then(next => {
-      if (current !== revision) return;
-      status = next; path = next.config.path ?? '';
-    }).catch(cause => { if (current === revision) error = failure(cause); })
-      .finally(() => { if (current === revision) busy = false; });
+    const known = untrack(() => status !== null);
+    error = ''; folders = null; editing = false; busy = !known;
+    const asked = client.call('brain.status', {}).then(next => {
+      if (current === revision) { follow(next.config); status = next; }
+      return next;
+    }).catch(cause => { if (current === revision) error = failure(cause); return null; })
+      .finally(() => {
+        if (reading === asked) reading = null;
+        if (current === revision && !known) busy = false;
+      });
+    reading = asked;
     return () => { ++revision; };
   });
 
@@ -73,7 +91,7 @@
     if (!client) return;
     return client.on('brain.configured', (config) => {
       if (!status) return;
-      if (!editing) path = config.path ?? '';
+      follow(config);
       // Another folder holds other entries, problems and history: read them, not only the switches.
       if (config.path !== status.config.path) {
         const current = revision, read = ++folderRead;
@@ -86,30 +104,36 @@
     });
   });
 
-  async function run(action: 'save' | 'refresh' | 'sync' | 'disconnect' | 'toggle' | 'auto' | 'global' | 'guide' | 'retry-links', policy?: BrainConfig['autoPull']) {
-    const client = store.client;
+  async function run(action: 'save' | 'refresh' | 'sync' | 'disconnect' | 'toggle' | 'auto' | 'global' | 'guide' | 'retry-links', policy?: Partial<BrainConfig['autoPull']>) {
+    const machine = store, client = machine.client;
     if (!client || busy) return;
     const current = revision;
+    // What the press asks for, read before the answer it waits for can change what is shown.
+    const typed = path.trim(), was = status?.config;
     busy = true; error = ''; pathError = '';
     try {
+      // The page may go meanwhile: the press is sent all the same, on what the read brought.
+      const asked = reading, held = asked ? await asked : status;
+      if ((asked && !held) || client !== machine.client) return;
       const next = action === 'save' || action === 'disconnect' || action === 'toggle' || action === 'auto' || action === 'global' || action === 'guide' || action === 'retry-links'
         ? await client.call('brain.configure', {
-          ...status?.config,
-          path: action === 'disconnect' ? null : action === 'save' ? path.trim() : status!.config.path,
-          enabled: action === 'disconnect' ? false : action === 'toggle' ? !status!.config.enabled : action === 'retry-links' ? status!.config.enabled : status?.config.path ? status.config.enabled : true,
-          ...(policy ? { autoPull: policy } : {}),
-          ...(action === 'global' ? { globalInstructions: !status!.config.globalInstructions } : {}),
-          ...(action === 'guide' ? { boiteGuide: status!.config.boiteGuide === false } : {}),
+          ...held?.config,
+          path: action === 'disconnect' ? null : action === 'save' ? typed : held!.config.path,
+          enabled: action === 'disconnect' ? false : action === 'toggle' ? !was!.enabled : action === 'retry-links' ? held!.config.enabled : held?.config.path ? held.config.enabled : true,
+          ...(policy ? { autoPull: { onStartup: false, intervalMinutes: 0, ...held?.config.autoPull, ...policy } } : {}),
+          ...(action === 'global' ? { globalInstructions: !was!.globalInstructions } : {}),
+          ...(action === 'guide' ? { boiteGuide: was!.boiteGuide === false } : {}),
         })
         : action === 'sync' ? await client.call('brain.sync', {}) : await client.call('brain.status', {});
-      if (current !== revision) return;
-      status = next;
+      if (current === revision) {
+        follow(next.config); status = next;
+        if (action === 'save' || action === 'disconnect' || action === 'toggle') {
+          path = followed; folders = null; editing = false;
+        }
+      }
       // A switch flipped on a machine that follows a home stays as it was flipped here.
       const kept = ({ toggle: 'brain:enabled', auto: 'brain:autoPull', global: 'brain:globalInstructions', guide: 'brain:boiteGuide' } as const)[action as 'toggle'];
-      if (kept) void store.keep([kept]);
-      if (action === 'save' || action === 'disconnect' || action === 'toggle') {
-        path = next.config.path ?? ''; folders = null; editing = false;
-      }
+      if (kept) void machine.keep([kept]);
     } catch (cause) {
       if (current !== revision) return;
       const refusal = action === 'save' ? pathRefusal(cause) : null;
@@ -126,6 +150,7 @@
     const current = revision;
     busy = true; error = '';
     try {
+      if (reading) await reading;
       const next = await client.call('brain.linkSkills', { harness });
       if (current === revision) status = next;
     } catch (cause) { if (current === revision) error = failure(cause); }
@@ -160,7 +185,7 @@
 
   /** Change folder opens the field in the card, focused with the path selected, so typing replaces it. */
   function toggleEditing() {
-    editing = !editing; path = status!.config.path!; folders = null;
+    editing = !editing; path = followed; folders = null;
     if (editing) void tick().then(() => { pathInput?.focus(); pathInput?.select(); });
   }
 
@@ -193,7 +218,7 @@
       error = t.intervalHint;
       return;
     }
-    void run('auto', { ...autoPull, intervalMinutes: minutes });
+    void run('auto', { intervalMinutes: minutes });
   }
 
   async function browse(target?: string) {
@@ -252,7 +277,8 @@
   {/if}
 {/snippet}
 
-<div class="page" data-testid="brain-page" aria-busy={busy}>
+<div class="page" class:coming data-testid="brain-page" aria-busy={busy}>
+  {#if coming}<p class="loading-notice" role="status">{strings.parts.loading}</p>{/if}
   {#if error}<p class="error" role="alert" data-testid="brain-error">{error}</p>{/if}
   {#if status && !status.config.path}
     {@render linkHelp()}
@@ -350,13 +376,13 @@
         <SettingField title={t.onStartup}>
           {#snippet control(attributes)}
             <SettingSwitch {...attributes} checked={autoPull.onStartup} disabled={busy} data-testid="brain-startup"
-              onchange={event => { event.currentTarget.checked = autoPull.onStartup; void run('auto', { ...autoPull, onStartup: !autoPull.onStartup }); }} />
+              onchange={event => { event.currentTarget.checked = autoPull.onStartup; void run('auto', { onStartup: !autoPull.onStartup }); }} />
           {/snippet}
         </SettingField>
         <SettingField title={t.periodic}>
           {#snippet control(attributes)}
             <SettingSwitch {...attributes} checked={autoPull.intervalMinutes > 0} disabled={busy} data-testid="brain-periodic"
-              onchange={event => { event.currentTarget.checked = autoPull.intervalMinutes > 0; void run('auto', { ...autoPull, intervalMinutes: autoPull.intervalMinutes ? 0 : 15 }); }} />
+              onchange={event => { event.currentTarget.checked = autoPull.intervalMinutes > 0; void run('auto', { intervalMinutes: autoPull.intervalMinutes ? 0 : 15 }); }} />
           {/snippet}
         </SettingField>
         {#if autoPull.intervalMinutes > 0}
@@ -409,6 +435,7 @@
   /* The padding is the settings page's own (app.css), so the title lines up with every other tab. */
   .page { width: 100%; }
   .page > :is(:global(section), form, details, .error) { max-width: var(--settings-width); }
+  .page.coming > :global(section) { display: none; }
   h2 { margin: 0; font-size: var(--text-md); font-weight: 600; }
   p { color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.5; }
   .page :global(#settings-brain-folder) { scroll-margin-top: 24px; }

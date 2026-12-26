@@ -1,69 +1,164 @@
-//! The browser of the agent: its page as the core draws it, in which a person clicks and writes too.
+//! The browser of the agent: its tabs, which a person opens and closes too, and the page as the core draws it, in which
+//! they click and write.
 
-use super::{
-    Asks, Pane,
-    page::{Page, field},
-};
+mod address;
+mod hands;
+mod over;
+mod stream;
+mod strip;
+mod view;
+
+use super::{Asks, Pane, Wish, page::Page};
 use crate::{
     app::{Order, View},
     pictures,
-    sheet::{Look, icon_button, press},
-    texts::{BACK, FORWARD, Text},
-    theme::{Face, TEXT_META, Theme, icon},
 };
 use api::{
     ThreadId,
     browser::{
-        self, Changed, Direction, Frame, FrameAnswer, FrameParams, Gesture, Input, InputParams, Point, Status, Tabs,
+        self, Action, Changed, Command, CommandParams, Frame, FrameAnswer, FrameParams, Gesture, Input, InputParams,
+        PasskeyCancel, PasskeyCancelParams, Selection, SelectionParams, Status, Stream, StreamParams, StreamPath, Tab,
+        Tabs,
     },
     threads::ThreadParams,
 };
 use client::Told;
-use egui::{
-    Color32, ColorImage, Event, EventFilter, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
+use egui::{ColorImage, TextureHandle, Ui, Vec2};
+use over::Choice;
+use std::{
+    rc::Rc,
+    thread,
+    time::{Duration, Instant},
 };
 
-const NO_BROWSER: Text = Text("The agent has no browser open", "L'agent n'a pas de navigateur ouvert");
-const ADDRESS: Text = Text("Address of the page", "Adresse de la page");
-const RELOAD: Text = Text("Reload", "Recharger");
-const UNTITLED: Text = Text("Untitled page", "Page sans titre");
-const BAR: f32 = 46.0;
-const TABS: f32 = 34.0;
 /// No picture is drawn from more points than this on its longest side.
 const LARGEST: u32 = 2048;
+/// For how long after they did something in a page an agent does not take a person to another one.
+const HOLD: Duration = Duration::from_secs(15);
+/// How long after a picture the next one is asked for, of a tab that has no stream: once it changed, and when it did not.
+const APART: Duration = Duration::from_millis(150);
+const STILL: Duration = Duration::from_millis(1500);
+/// The first wait after pictures that did not come.
+const AGAIN: Duration = Duration::from_millis(300);
+/// What the surface is told once there is something to ask the core, by a name no tab has.
+const DO: &str = "//do";
 
 #[derive(Default)]
 pub struct Browser {
     page: Page,
     revision: u64,
     thread: Option<ThreadId>,
-    tabs: Option<Result<Tabs, String>>,
+    tabs: Option<Result<Rc<Tabs>, String>>,
     /// The tab a person chose to look at. Without one, that of the agent.
     tab: Option<String>,
     /// Another number each time the pictures begin anew: an answer to an older question asks for no more.
     run: u64,
+    /// The pictures come, or will.
     asked: bool,
+    stream: Option<stream::Held>,
+    /// How many times in a row they did not come.
+    failures: u32,
     frame: Option<browser::Page>,
     came: Option<ColorImage>,
     shown: Option<TextureHandle>,
     address: String,
     /// The size the page was given to fill the panel.
     fits: Option<(u32, u32)>,
+    /// How much larger than its points the page shows. As large as the panel without one.
+    zoom: Option<f32>,
+    /// What of the page is in the middle, from 0 to 1, and whether to bring it there.
+    middle: (Vec2, bool),
+    draft: Draft,
+    /// What a person did since the core was last asked, in order.
+    deeds: Vec<Deed>,
+    /// When they last did something in the page.
+    drove: Option<Instant>,
+    /// Why the last thing was not done, and whether it was in the page, whose next picture says that it is past.
+    failed: Option<(String, bool)>,
+    /// The list that a click in the page opened.
+    choice: Option<Choice>,
+    /// What to put on the clipboard, and whether that is not all of it.
+    copied: Option<(String, bool)>,
+    /// The tab the strip was moved to last.
+    strip: Option<String>,
+}
+
+/// A tab that has no page yet.
+#[derive(Default)]
+struct Draft {
+    on: bool,
+    /// It came just now: its field takes the keyboard.
+    new: bool,
+    address: String,
+    opens: bool,
+}
+
+/// What a person asks of the browser.
+enum Deed {
+    Look(String),
+    Open(String),
+    Close(String),
+    /// The sign-ins of another profile for a tab.
+    Switch(String, String),
+    /// Refuses the passkey a page asks for.
+    Refuse(String),
+    Did(Gesture),
+    Copy {
+        cut: bool,
+    },
 }
 
 impl Browser {
-    /// Asks for the next picture: the core answers once the page changed, so nothing is asked while it does not.
-    fn next(&mut self, asks: &Asks) {
-        let live = matches!(&self.tabs, Some(Ok(tabs)) if tabs.live && !tabs.tabs.is_empty());
-        if self.asked || !live {
-            return;
+    fn does(&mut self, deed: Deed, orders: &mut Vec<Order>) {
+        self.deeds.push(deed);
+        orders.push(Order::Panel(Wish::Flip(DO.into())));
+    }
+
+    fn live(&self) -> &[Tab] {
+        match &self.tabs {
+            Some(Ok(tabs)) if tabs.live => &tabs.tabs,
+            _ => &[],
         }
+    }
+
+    /// The tab in view.
+    fn watched(&self) -> Option<&Tab> {
+        let tabs = self.live();
+        let chosen = tabs.iter().find(|tab| self.tab.as_ref() == Some(&tab.tab_id));
+        chosen.or_else(|| tabs.iter().find(|tab| tab.active)).or_else(|| tabs.first())
+    }
+
+    /// Whether a new tab shows: there is always one when there is no other.
+    fn drafts(&self) -> bool {
+        self.draft.on || self.live().is_empty()
+    }
+
+    /// Has the pictures of the tab in view come, each once the page changed.
+    fn next(&mut self, asks: &Asks) {
+        let Some(tab) = self.watched().filter(|_| !self.asked) else { return };
+        let (tab_id, run) = (Some(tab.tab_id.clone()), self.run);
         self.asked = true;
+        let params = StreamParams { thread_id: asks.thread, tab_id, max_width: None, quality: None };
+        asks.ask::<Self, Stream>(params, move |pane, answer, asks| {
+            if pane.run != run {
+                return;
+            }
+            match answer {
+                Ok(StreamPath::Open { path }) => pane.stream = stream::follow(path, run, asks),
+                Ok(StreamPath::Pull { .. }) => pane.pull(asks),
+                Err(problem) => {
+                    pane.failed = Some((problem, true));
+                    pane.again(asks);
+                }
+            }
+        });
+    }
+
+    /// Asks for one picture of a tab that has no stream, and for the next after a while.
+    fn pull(&mut self, asks: &Asks) {
+        let (tab_id, run) = (self.watched().map(|tab| tab.tab_id.clone()), self.run);
         let after = self.frame.as_ref().map(|page| page.id.clone());
-        let params =
-            FrameParams { thread_id: asks.thread, tab_id: self.tab.clone(), max_width: None, quality: None, after };
-        let run = self.run;
+        let params = FrameParams { thread_id: asks.thread, tab_id, max_width: None, quality: None, after };
         let read = |answer: Result<FrameAnswer, String>| match answer.ok()? {
             FrameAnswer::New(picture) => Some(Some((pictures::decode(&picture.base64, LARGEST)?, picture.page))),
             FrameAnswer::Same { .. } => Some(None),
@@ -72,124 +167,187 @@ impl Browser {
             if pane.run != run {
                 return;
             }
-            pane.asked = false;
-            // Without a picture, the next event asks again.
-            let Some(answer) = answer else {
-                return pane.frame = None;
-            };
+            let Some(answer) = answer else { return pane.again(asks) };
+            let wait = if answer.is_some() { APART } else { STILL };
             if let Some((image, page)) = answer {
-                if pane.frame.as_ref().is_none_or(|before| before.url != page.url) {
-                    pane.address.clone_from(&page.url);
-                }
-                (pane.came, pane.frame) = (Some(image), Some(page));
+                pane.frames(Some(image), page);
             }
+            pane.later(wait, asks, Self::pull);
+        });
+    }
+
+    /// Begins anew after what went wrong, a little later each time.
+    fn again(&mut self, asks: &Asks) {
+        let wait = AGAIN * 2_u32.pow(self.failures.min(5));
+        self.failures += 1;
+        self.later(wait, asks, |pane, asks| {
+            pane.asked = false;
             pane.next(asks);
         });
     }
 
-    fn put(&mut self, tabs: Result<Tabs, String>, asks: &Asks) {
-        let known = |tab: &String| tabs.iter().flat_map(|tabs| &tabs.tabs).any(|one| one.tab_id == *tab);
-        if !self.tab.as_ref().is_some_and(known) {
-            self.tab = None;
+    fn later(&self, wait: Duration, asks: &Asks, does: fn(&mut Self, &Asks)) {
+        let run = self.run;
+        asks.aside::<Self, _>(
+            move || thread::sleep(wait),
+            move |pane, (), asks| {
+                if pane.run == run {
+                    does(pane, asks);
+                }
+            },
+        );
+    }
+
+    /// What is seen from now on. Without a picture, the last one stays, on a page that has another title.
+    fn frames(&mut self, image: Option<ColorImage>, page: browser::Page) {
+        let before = self.frame.as_ref();
+        if before.is_none_or(|before| before.url != page.url) {
+            self.address.clone_from(&page.url);
         }
-        self.tabs = Some(tabs);
-        self.revision += 1;
+        // A list belongs to the page it was opened on.
+        if before.is_none_or(|before| (before.width, before.height) != (page.width, page.height)) {
+            self.choice = None;
+        }
+        self.failed.take_if(|(_, within)| *within);
+        self.failures = 0;
+        self.came = image.or(self.came.take());
+        self.frame = Some(page);
+    }
+
+    /// Begins with the pictures of the tab in view, if that is another one than `before`.
+    fn turns(&mut self, before: Option<String>, asks: &Asks) {
+        if before != self.watched().map(|tab| tab.tab_id.clone()) {
+            (self.frame, self.fits, self.choice) = (None, None, None);
+            self.anew();
+        }
         self.next(asks);
     }
 
-    fn input(&self, input: Gesture) -> Option<Order> {
-        let (thread_id, frame_id) = (self.thread?, self.frame.as_ref()?.id.clone());
-        Some(Order::tell::<Input>(InputParams { thread_id, frame_id, input }))
+    /// Lets go of the pictures that come.
+    fn anew(&mut self) {
+        (self.stream, self.asked, self.failures, self.run) = (None, false, 0, self.run + 1);
     }
 
-    /// Back, forward, again, and where the page is.
-    fn bar(&mut self, ui: &mut Ui, view: &View, bar: Rect, orders: &mut Vec<Order>) {
-        let (words, middle) = (view.set.words, bar.center().y);
-        let ways = [
-            (icon::ARROW_LEFT, words.say(BACK), Gesture::History { direction: Direction::Back }),
-            (icon::ARROW_RIGHT, words.say(FORWARD), Gesture::History { direction: Direction::Forward }),
-            (icon::REFRESH, words.say(RELOAD), Gesture::Reload),
-        ];
-        for (nth, (mark, name, gesture)) in ways.into_iter().enumerate() {
-            let at = pos2(bar.left() + 24.0 + nth as f32 * 32.0, middle);
-            if icon_button(ui, view.set, at, mark, 15.0, name, self.frame.is_some()) {
-                orders.extend(self.input(gesture));
-            }
+    fn look(&mut self, tab: Option<String>, asks: &Asks) {
+        let before = self.watched().map(|tab| tab.tab_id.clone());
+        (self.tab, self.draft.on) = (tab, false);
+        self.turns(before, asks);
+    }
+
+    fn put(&mut self, tabs: Result<Tabs, String>, asks: &Asks) {
+        let before = self.watched().map(|tab| tab.tab_id.clone());
+        let known = |tab: &String| tabs.iter().flat_map(|tabs| &tabs.tabs).any(|one| one.tab_id == *tab);
+        self.tab.take_if(|tab| !known(tab));
+        self.tabs = Some(tabs.map(Rc::new));
+        self.revision += 1;
+        self.turns(before, asks);
+    }
+
+    fn act(&mut self, deed: Deed, asks: &Asks) {
+        let thread_id = asks.thread;
+        let command = |tab_id, action| CommandParams { thread_id, tab_id, script: None, action, boiteos: None };
+        if !matches!(deed, Deed::Did(_) | Deed::Copy { .. }) {
+            self.failed = None;
         }
-        let place =
-            Rect::from_min_max(pos2(bar.left() + 108.0, middle - 16.0), pos2(bar.right() - 10.0, middle + 16.0));
-        if field(ui, view.set, place, (icon::GLOBE, words.say(ADDRESS)), &mut self.address) {
-            let url = self.address.trim();
-            let here = ["localhost", "127."].iter().any(|own| url.starts_with(own));
-            let scheme = if here { "http" } else { "https" };
-            let url = if url.contains("://") { url.into() } else { format!("{scheme}://{url}") };
-            orders.extend(self.input(Gesture::Navigate { url }));
+        match deed {
+            Deed::Look(tab) => self.look(Some(tab), asks),
+            Deed::Open(url) => {
+                self.draft.opens = true;
+                // One that is chosen while the page opens stays in view.
+                let before = self.tab.clone();
+                let open = Action::Open { url, profile: None, reuse: false, manual: true };
+                asks.ask::<Self, Command>(command(None, open), move |pane, answer, asks| {
+                    pane.draft.opens = false;
+                    match answer {
+                        Ok(reply) if pane.tab == before => pane.look(reply.tab_id, asks),
+                        Ok(_) => pane.draft.on = false,
+                        Err(problem) => pane.failed = Some((problem, false)),
+                    }
+                });
+            }
+            Deed::Close(tab) => {
+                let close = command(Some(tab.clone()), Action::Close { manual: true });
+                asks.ask::<Self, Command>(close, move |_, answer, asks| {
+                    if let Err(problem) = answer {
+                        still(tab, problem, asks);
+                    }
+                });
+            }
+            Deed::Switch(tab, profile) => {
+                let switch = command(Some(tab), Action::ProfileSwitch { profile });
+                asks.ask::<Self, Command>(switch, |pane, answer, asks| {
+                    pane.failed = answer.err().map(|problem| (problem, false));
+                    pane.frame = None;
+                    pane.anew();
+                    pane.next(asks);
+                });
+            }
+            Deed::Refuse(request_id) => {
+                asks.ask::<Self, PasskeyCancel>(PasskeyCancelParams { thread_id, request_id }, |pane, answer, _| {
+                    pane.failed = answer.err().map(|problem| (problem, false));
+                });
+            }
+            Deed::Did(input) => self.input(input, asks),
+            Deed::Copy { cut } => {
+                let Some(frame_id) = self.frame.as_ref().map(|page| page.id.clone()) else { return };
+                asks.ask::<Self, Selection>(SelectionParams { thread_id, frame_id }, move |pane, answer, asks| {
+                    match answer {
+                        Ok(answer) if answer.text.is_empty() => {}
+                        Ok(answer) => {
+                            pane.copied = Some((answer.text, answer.truncated));
+                            if cut {
+                                pane.input(Gesture::Press { keys: vec!["Backspace".into()] }, asks);
+                            }
+                        }
+                        Err(problem) => pane.failed = Some((problem, true)),
+                    }
+                });
+            }
         }
     }
 
-    /// The tabs, when there are several. Says which was pressed.
-    fn tabs(ui: &Ui, view: &View, place: Rect, tabs: &Tabs, chosen: Option<&String>) -> Option<String> {
-        let (set, theme) = (view.set, view.set.theme);
-        let wide = (place.width() / tabs.tabs.len() as f32).min(180.0);
-        let mut pressed = None;
-        for (nth, tab) in tabs.tabs.iter().enumerate() {
-            let at = pos2(place.left() + nth as f32 * wide, place.top());
-            let ground = Rect::from_min_size(at, vec2(wide - 4.0, place.height() - 6.0));
-            let on = chosen.map_or(tab.active, |chosen| *chosen == tab.tab_id);
-            let name = if tab.title.is_empty() { set.words.say(UNTITLED) } else { &tab.title };
-            if press(ui, Id::unique(("page", &tab.tab_id)), ground, name, Look::Bare, theme).clicked() {
-                pressed = Some(tab.tab_id.clone());
-            }
-            if on {
-                ui.painter().rect_filled(ground, 6, theme.active);
-            }
-            let ink = if on { theme.foreground } else { theme.muted };
-            let label = set.line(name, Theme::text(Face::Text, TEXT_META, ink), ground.width() - 16.0);
-            ui.painter().galley(pos2(ground.left() + 8.0, ground.center().y - label.size().y / 2.0), label, ink);
+    fn input(&mut self, input: Gesture, asks: &Asks) {
+        let Some(frame_id) = self.frame.as_ref().map(|page| page.id.clone()) else { return };
+        let fits = matches!(input, Gesture::Viewport { .. });
+        if !fits {
+            // The page is theirs for a while, in the tab they are in.
+            (self.tab, self.drove) = (self.watched().map(|tab| tab.tab_id.clone()), Some(Instant::now()));
         }
-        pressed
+        let tapped = if let Gesture::Tap { at, .. } = &input { Some(*at) } else { None };
+        let params = InputParams { thread_id: asks.thread, frame_id, input };
+        asks.ask::<Self, Input>(params, move |pane, answer, _| match answer {
+            Ok(answer) => {
+                pane.choice = answer.picker.zip(tapped).and_then(|(picker, at)| Choice::of(picker, at));
+            }
+            Err(problem) if !fits => pane.failed = Some((problem, true)),
+            Err(_) => {}
+        });
     }
+}
 
-    fn picture(&mut self, ui: &mut Ui, view: &View, room: Rect, orders: &mut Vec<Order>) {
-        if let Some(image) = self.came.take() {
-            match &mut self.shown {
-                Some(shown) => shown.set(image, TextureOptions::LINEAR),
-                None => self.shown = Some(ui.ctx().load_texture("browser", image, TextureOptions::LINEAR)),
-            }
-        }
-        let (Some(shown), Some(frame)) = (&self.shown, &self.frame) else {
-            return crate::sheet::spinner(ui, room.center(), 5.0, view.set.theme.accent_text);
-        };
-        let size = vec2(frame.width as f32, frame.height as f32);
-        let size = size * (room.size() / size).min_elem();
-        let place = Rect::from_min_size(pos2(room.center().x - size.x / 2.0, room.top()), size);
-        let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-        ui.painter().image(shown.id(), place, whole, Color32::WHITE);
-        let held = ui.interact(place, Id::unique("browser page"), Sense::click_and_drag());
-        held.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &frame.title));
-        if held.has_focus() {
-            ui.painter().rect_stroke(place, 0, Stroke::new(1.0, view.set.theme.accent), StrokeKind::Inside);
-        }
-        let done = gestures(ui, &held, place, (frame.width, frame.height));
-        orders.extend(done.into_iter().filter_map(|gesture| self.input(gesture)));
-        // The page is made as large as the panel, once that is still.
-        let fits = (room.width() as u32, room.height() as u32);
-        if self.fits != Some(fits) && !ui.input(|input| input.pointer.any_down()) {
-            self.fits = Some(fits);
-            orders.extend(self.input(Gesture::Viewport {
-                width: fits.0,
-                height: fits.1,
-                fit: Some(true),
-                follow: Some(true),
-            }));
-        }
-    }
+/// A tab that did not close may be gone already, which is what was wanted.
+fn still(tab: String, problem: String, asks: &Asks) {
+    asks.ask::<Browser, Status>(ThreadParams { thread_id: asks.thread }, move |pane, tabs, asks| match tabs {
+        Ok(tabs) if tabs.tabs.iter().all(|one| one.tab_id != tab) => pane.put(Ok(tabs), asks),
+        _ => pane.failed = Some((problem, false)),
+    });
 }
 
 impl Pane for Browser {
     fn ask(&mut self, asks: &Asks) {
-        (self.thread, self.asked, self.run) = (Some(asks.thread), false, self.run + 1);
+        self.thread = Some(asks.thread);
+        self.anew();
         asks.ask::<Self, Status>(ThreadParams { thread_id: asks.thread }, |pane, tabs, asks| pane.put(tabs, asks));
+    }
+
+    /// Opens the page that the core serves in a tab of its own.
+    fn aim(&mut self, url: &str, asks: &Asks) {
+        let action = Action::Open { url: url.into(), profile: None, reuse: false, manual: false };
+        let open = CommandParams { thread_id: asks.thread, tab_id: None, script: None, action, boiteos: None };
+        asks.ask::<Self, Command>(open, |pane, opened, asks| match opened {
+            Ok(opened) => pane.look(opened.tab_id, asks),
+            Err(problem) => pane.failed = Some((problem, false)),
+        });
     }
 
     fn told(&mut self, told: &Told, asks: &Asks) {
@@ -197,113 +355,30 @@ impl Pane for Browser {
             return;
         };
         if changed.thread_id == asks.thread {
-            let Changed { live, tabs, .. } = changed;
-            self.put(Ok(Tabs { live, tabs, available: true, reason: None }), asks);
+            let Changed { live, tabs, show, .. } = changed;
+            // The agent shows a page: it comes, unless a person is busy in another.
+            if show && live && self.drove.is_none_or(|at| at.elapsed() >= HOLD) {
+                self.look(None, asks);
+            }
+            let known = self.tabs.as_ref().and_then(|tabs| tabs.as_ref().ok());
+            let (available, reason) = known.map_or((true, None), |tabs| (tabs.available, tabs.reason.clone()));
+            self.put(Ok(Tabs { live, tabs, available, reason }), asks);
         }
     }
 
-    fn flip(&mut self, tab: &str, asks: &Asks) {
-        (self.tab, self.frame, self.asked, self.run) = (Some(tab.into()), None, false, self.run + 1);
-        self.next(asks);
+    fn flip(&mut self, _: &str, asks: &Asks) {
+        for deed in std::mem::take(&mut self.deeds) {
+            self.act(deed, asks);
+        }
     }
 
     fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
-        let words = view.set.words;
-        let whole = ui.max_rect();
-        let tabs = match &self.tabs {
-            Some(Ok(tabs)) if tabs.live && !tabs.tabs.is_empty() => tabs.clone(),
-            other => {
-                let said = match other {
-                    Some(Ok(tabs)) => Some(tabs.reason.clone().unwrap_or_else(|| words.say(NO_BROWSER).into())),
-                    Some(Err(problem)) => Some(problem.clone()),
-                    None => None,
-                };
-                return self.page.show(ui, view, self.revision, orders, |rows| rows.missing(said.as_ref()));
-            }
+        let said = match &self.tabs {
+            Some(Ok(tabs)) if tabs.available => return self.browse(ui, view, orders),
+            Some(Ok(tabs)) => Some(over::unavailable(view, tabs)),
+            Some(Err(problem)) => Some(problem.clone()),
+            None => None,
         };
-        self.bar(ui, view, whole.with_max_y(whole.top() + BAR), orders);
-        let mut top = whole.top() + BAR;
-        if tabs.tabs.len() > 1 {
-            let place = Rect::from_min_max(pos2(whole.left() + 10.0, top), pos2(whole.right() - 10.0, top + TABS));
-            let pressed = Self::tabs(ui, view, place, &tabs, self.tab.as_ref());
-            orders.extend(pressed.map(|tab| Order::Panel(super::Wish::Flip(tab))));
-            top += TABS;
-        }
-        let room = whole.with_min_y(top);
-        ui.scope_builder(UiBuilder::new().max_rect(room), |ui| self.picture(ui, view, room, orders));
-    }
-}
-
-/// What a person did in the page since the last frame.
-fn gestures(ui: &Ui, held: &Response, place: Rect, (width, height): (u32, u32)) -> Vec<Gesture> {
-    let point = |at: Pos2| {
-        let part = ((at - place.min) / place.size()).clamp(Vec2::ZERO, Vec2::splat(1.0));
-        Point { x: part.x.into(), y: part.y.into() }
-    };
-    let mut done = Vec::new();
-    if let Some(at) = held.interact_pointer_pos().filter(|_| held.clicked()) {
-        held.request_focus();
-        let count = if held.double_clicked() { 2 } else { 1 };
-        let shift = ui.input(|input| input.modifiers.shift);
-        done.push(Gesture::Tap { at: point(at), width, height, count: Some(count), shift });
-    }
-    let ends = ui.input(|input| input.pointer.press_origin().zip(input.pointer.latest_pos()));
-    if held.drag_stopped()
-        && let Some((from, to)) = ends
-    {
-        done.push(Gesture::Drag { from: point(from), to: point(to), width, height });
-    }
-    let by = ui.input(|input| input.smooth_scroll_delta());
-    if let Some(at) = held.hover_pos().filter(|_| by != Vec2::ZERO) {
-        let scale = width as f32 / place.width();
-        let by = (-by * scale).clamp(Vec2::splat(-2000.0), Vec2::splat(2000.0));
-        done.push(Gesture::Scroll { x: by.x.into(), y: by.y.into(), at: Some(point(at)) });
-    }
-    if held.has_focus() {
-        // Escape gives the keyboard back to the window.
-        let filter = EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false };
-        ui.memory_mut(|memory| memory.set_focus_lock_filter(held.id, filter));
-        done.extend(ui.input(|input| input.events.iter().filter_map(typed).collect::<Vec<_>>()));
-    }
-    done
-}
-
-fn typed(event: &Event) -> Option<Gesture> {
-    match event {
-        Event::Text(text) | Event::Paste(text) => Some(Gesture::Text { text: text.clone() }),
-        Event::Key { key, pressed: true, modifiers, .. } => pressed(*key, *modifiers).map(|key| Gesture::Key { key }),
-        _ => None,
-    }
-}
-
-/// A key by its name in a browser. What it writes comes as text.
-fn pressed(key: Key, held: Modifiers) -> Option<String> {
-    let name = match key {
-        Key::ArrowLeft => "ArrowLeft",
-        Key::ArrowRight => "ArrowRight",
-        Key::ArrowUp => "ArrowUp",
-        Key::ArrowDown => "ArrowDown",
-        Key::Enter | Key::Tab | Key::Backspace | Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown => {
-            key.name()
-        }
-        _ if held.command => key.name(),
-        _ => return None,
-    };
-    let held = [(held.command, "Control+"), (held.alt, "Alt+"), (held.shift, "Shift+")];
-    let held: String = held.into_iter().filter(|(on, _)| *on).map(|(_, name)| name).collect();
-    Some(held + if name.len() == 1 { name.to_lowercase() } else { name.to_string() }.as_str())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_key_has_the_name_a_browser_gives_it() {
-        let held = Modifiers::COMMAND | Modifiers::SHIFT;
-        assert_eq!(pressed(Key::A, Modifiers::COMMAND).as_deref(), Some("Control+a"));
-        assert_eq!(pressed(Key::ArrowDown, held).as_deref(), Some("Control+Shift+ArrowDown"));
-        assert_eq!(pressed(Key::PageUp, Modifiers::NONE).as_deref(), Some("PageUp"));
-        assert_eq!(pressed(Key::A, Modifiers::NONE), None, "a letter comes as text");
+        self.page.show(ui, view, self.revision, orders, |rows| rows.missing(said.as_ref()));
     }
 }

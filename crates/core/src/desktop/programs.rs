@@ -13,6 +13,7 @@ use api::{
 };
 use host::{Child, ChildId, Exit, Host, Left, Output, Spec};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{collections::BTreeMap, fs::File, io::Write as _, path::Path, slice::from_mut, time::Duration};
 use tokio::time::timeout;
 
@@ -131,7 +132,10 @@ pub async fn start(
     // Whether it could be started is the first thing it says.
     let mut pid = match followed.child.next().await {
         Output::Started { pid } => pid,
-        Output::Lost(why) => refuse!("{name} did not start: {why}."),
+        Output::Lost(why) => refuse!(
+            { "says": "program-refused", "name": name, "why": why },
+            "{name} did not start: {why}."
+        ),
         other => return Err(anyhow::anyhow!("{name} said {other:?} before it started").into()),
     };
     followed.child.close_input();
@@ -140,7 +144,10 @@ pub async fn start(
         let opened = ready(from_mut(&mut followed.child), &name, |line| line.parse().ok()).await;
         pid = opened.map_err(|error| {
             app.host.discard(child);
-            Error::Refused(format!("{name} did not start: {error:#}."))
+            Error::Because(
+                format!("{name} did not start: {error:#}."),
+                json!({ "says": "program-failed", "name": name, "error": format!("{error:#}") }),
+            )
         })?;
     }
     let exit_code = timeout(A_MOMENT, followed.end()).await.ok();
@@ -166,7 +173,7 @@ pub fn follow(app: &'static App, thread: ThreadId, desktop: &str, mut followed: 
     let (desktop, child) = (desktop.to_string(), followed.child.id);
     // Held, or it could end before it is on the list.
     let mut all = app.desktops.followed.lock();
-    let task = tokio::spawn(async move {
+    let task = host::task::spawn(async move {
         let code = followed.end().await;
         let ended = edit(app, thread, &desktop, |desktop| {
             let ended = desktop.programs.iter_mut().find(|program| program.child == child);
@@ -185,7 +192,7 @@ pub fn follow(app: &'static App, thread: ThreadId, desktop: &str, mut followed: 
 pub fn hold(app: &'static App, thread: ThreadId, desktop: &str, part: Child) {
     let (desktop, child) = (desktop.to_string(), part.id);
     let mut all = app.desktops.followed.lock();
-    let task = tokio::spawn(async move {
+    let task = host::task::spawn(async move {
         let mut part = Followed { child: part, log: None, left: 0 };
         part.end().await;
         part.child.forget();

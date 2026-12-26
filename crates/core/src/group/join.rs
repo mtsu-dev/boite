@@ -140,7 +140,10 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams
     let alone = |mine: Option<Roster>| match mine {
         Some(mine) if mine.members().any(|member| member.card.core_id != *own) => {
             let name = &mine.name;
-            refuse!({ "field": "invite" }, "This machine already belongs to the group {name}. Leave it before joining another.")
+            refuse!(
+                { "says": "group-other", "name": name, "field": "invite" },
+                "This machine already belongs to the group {name}. Leave it before joining another."
+            )
         }
         mine => Ok(mine),
     };
@@ -156,7 +159,11 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams
         refuse!({ "field": "invite" }, "this invitation was made on this machine; paste it on the machine that joins");
     }
     if let Some(before) = before.as_ref().filter(|before| before.id == invite.g) {
-        refuse!({ "field": "invite" }, "This machine already belongs to the group {}.", before.name);
+        refuse!(
+            { "says": "group-same", "name": before.name, "field": "invite" },
+            "This machine already belongs to the group {}.",
+            before.name
+        );
     }
     app.reach.opened().await;
     let card = app.read(|view| card(view, view.app))?;
@@ -169,7 +176,7 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams
             log!(Info, "group: no answer to the invitation: {error:#}");
             let at = invite.a.0.iter().map(|address| &*address.0).collect::<Vec<_>>().join(", ");
             refuse!(
-                { "field": "invite" },
+                { "says": "group-unreached", "at": at, "field": "invite" },
                 "No machine accepted the invitation at {at}. It is off or out of reach from here, or the invitation \
                  expired, was used, or is of another machine."
             );
@@ -177,12 +184,18 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams
     };
     theirs.check()?;
     if theirs.id != invite.g || theirs.member(own).is_none() || theirs.member(&invite.c.0).is_none() {
-        refuse!({ "field": "invite" }, "The machine that answered gave another group than that of the invitation.");
+        refuse!(
+            { "says": "group-mismatch", "field": "invite" },
+            "The machine that answered gave another group than that of the invitation."
+        );
     }
     app.write(|tx| {
         let now = alone(roster(tx)?)?;
         if now.as_ref().map(|now| &now.id) != before.as_ref().map(|before| &before.id) {
-            refuse!({ "field": "invite" }, "This machine entered another group in the meantime.");
+            refuse!(
+                { "says": "group-meanwhile", "field": "invite" },
+                "This machine entered another group in the meantime."
+            );
         }
         let roster = bring(app, theirs, now);
         keep(tx, Some(&roster))?;

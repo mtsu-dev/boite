@@ -17,7 +17,10 @@ use api::{
     },
 };
 use serde_json::{Value, json};
-use std::{env, fs};
+use std::{
+    env, fs,
+    io::{self, Read},
+};
 pub use told::row;
 use told::{brief, execution, head, lines, short, step};
 
@@ -41,7 +44,7 @@ pub async fn start(boite: Boite) -> Result<Said> {
     let is = |one: &&Template| one.id == name || one.name.to_lowercase() == name.to_lowercase();
     let template = all.iter().find(is);
     let template = template.with_context(|| format!("no template {name:?}; boite workflow templates lists them"))?;
-    begin(boite, json!(template.plan), Some(template.id.clone())).await
+    begin(boite, api::to_value(&template.plan)?, Some(template.id.clone())).await
 }
 
 async fn kept(boite: &Boite) -> Result<Vec<Template>> {
@@ -62,6 +65,7 @@ pub async fn save(boite: Boite) -> Result<Said> {
     let (thread_id, name) = (boite.thread()?, boite.word(0, "a name, then a plan or a run id")?.to_string());
     let plan = match boite.args.words.get(1) {
         Some(run_id) if run_id.starts_with("wfr_") => {
+            boite.no_more_than(2)?;
             json!(boite.call::<Get>(GetParams { thread_id, run_id: run_id.clone() }).await?.plan)
         }
         _ => plan(&boite, 1, "workflow save")?,
@@ -228,13 +232,17 @@ fn plan(boite: &Boite, from: usize, what: &str) -> Result<Value> {
         usage!("{what}: pass a JSON file or inline JSON");
     }
     let text = if typed.starts_with(['{', '[']) {
-        typed.to_string()
+        typed.as_bytes().to_vec()
+    } else if typed == "-" {
+        let mut piped = vec![];
+        io::stdin().read_to_end(&mut piped)?;
+        piped
     } else {
         let path = env::current_dir()?.join(typed);
         if !path.exists() {
             bail!("{what}: {} does not exist", path.display());
         }
-        fs::read_to_string(&path)?
+        fs::read(&path)?
     };
-    serde_json::from_str(&text).map_err(|error| anyhow::anyhow!("{what}: not JSON ({error})"))
+    api::json::read(&text).map_err(|error| anyhow::anyhow!("{what}: not JSON ({error})"))
 }

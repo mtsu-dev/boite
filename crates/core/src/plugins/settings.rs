@@ -65,7 +65,7 @@ fn check_one<'a>(place: Place<'a>, entry: &'a Map<String, Value>, at: &str) -> C
         let expected = "a value the setting can have";
         return place.refuse(&format!("{at}.default"), expected, None);
     }
-    let setting = serde_json::from_value::<Setting>(Value::Object(entry.clone()));
+    let setting = api::from_value::<Setting>(&Value::Object(entry.clone()));
     let setting = setting.map_err(|error| place.refusal(at, "a setting", &error.to_string()))?;
     match problem(&setting, &setting.default) {
         Some(expected) => place.refuse(&format!("{at}.default"), expected, Some(&entry["default"])),

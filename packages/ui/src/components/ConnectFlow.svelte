@@ -329,7 +329,7 @@
     justify-content: center;
     padding-top: min(14vh, 120px);
     background: var(--color-scrim);
-    animation: fade var(--dur-2) var(--ease-out-quint);
+    animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .scrim.closing { animation-name: fade-out; pointer-events: none; }
@@ -344,7 +344,7 @@
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
     overflow: hidden;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .dialog.closing { animation-name: pop-out; }

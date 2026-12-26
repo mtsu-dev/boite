@@ -18,6 +18,7 @@ use serde_json::value::RawValue;
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Asked {
+    #[serde(deserialize_with = "api::apart")]
     Start(Box<Start>),
     Lookup(Lookup),
 }

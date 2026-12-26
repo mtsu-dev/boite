@@ -3,7 +3,7 @@
 use super::{arm, forget, has_full_access, is_spent, key, of, of_key};
 use crate::{
     App,
-    error::{Error, Result, refuse},
+    error::{Result, refuse},
     mochis::{
         Mochi, apart, checks,
         facts::{self, Fact},
@@ -23,7 +23,6 @@ use api::{
     turns::{Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::time::Duration;
 
 /// The check of a routine runs. A core that ends first leaves it to the next one.
@@ -60,24 +59,26 @@ pub fn run(tx: &mut Tx, asked: RunParams) -> Result<Began> {
     let mochi = tx.get::<Mochi>(routine.agent_id)?;
     let name = mochi.name();
     if mochi.profile.own.status == Standing::Archived {
-        refuse!("routine: {name} is archived");
+        refuse!({ "says": "mochi-archived", "name": name }, "routine: {name} is archived");
     }
     if moves::leaving(tx, mochi.thread())?.is_some() {
-        let why = format!("{name} is moving to another machine; run it there once it arrives");
-        return Err(Error::Because(
-            why,
-            json!({ "threadId": mochi.thread(), "field": "routineId", "reason": "moving" }),
-        ));
+        refuse!(
+            { "says": "routine-moving", "name": name, "threadId": mochi.thread(), "field": "routineId", "reason": "moving" },
+            "{name} is moving to another machine; run it there once it arrives"
+        );
     }
     let turn_id = if routine.apart == Some(true) {
         if still_runs(tx, &routine)? {
-            refuse!("routine: a pass of {} still runs; run it again once it ends", routine.name);
+            refuse!(
+                { "says": "routine-running", "name": routine.name },
+                "routine: a pass of {} still runs; run it again once it ends", routine.name
+            );
         }
         let ready = pass::ready(tx, &mochi)?;
         apart::begin(tx, &mochi, &routine, None, ready)?.id
     } else {
         if threads::is_busy(tx, mochi.thread())? {
-            refuse!("{name} is at work; run the routine once it is free");
+            refuse!({ "says": "routine-busy", "name": name }, "{name} is at work; run the routine once it is free");
         }
         wakes::begin(tx, &mochi, Some(&routine))?
     };
@@ -124,7 +125,7 @@ pub fn due(tx: &mut Tx, id: RoutineId) -> Result<()> {
     }
     if routine.check.is_some() {
         Looks(true).put(tx, id)?;
-        tx.then(move |app| drop(tokio::spawn(checks::look(app, id))));
+        tx.then(move |app| drop(host::task::spawn(checks::look(app, id))));
         return Ok(());
     }
     if routine.apart == Some(true) {
@@ -196,7 +197,7 @@ fn came_to(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
 /// The core starts: the checks that the last one did not see the end of run again.
 pub fn start(app: &'static App) -> Result<()> {
     let cut = app.read(|view| Looks::ids(view))?;
-    cut.into_iter().for_each(|id| drop(tokio::spawn(checks::look(app, id))));
+    cut.into_iter().for_each(|id| drop(host::task::spawn(checks::look(app, id))));
     Ok(())
 }
 

@@ -6,25 +6,24 @@ mod step;
 pub use line::{Line, under};
 
 use crate::{
-    edits,
+    edits, plan,
     said::Scene,
     sheet::{Sheet, meta},
     store::Message,
-    texts::Text,
+    texts::THINKING,
     theme::{Face, TEXT_BODY, Theme, icon},
     tool::{self},
     words::Words,
     work::Source,
 };
 use api::{
-    Time, TurnId,
+    MessageId, Time, TurnId,
     messages::{Decision, Part, Thinking, ToolStatus},
     steps::Deed,
 };
 use egui::{Color32, Rect, pos2};
 use step::{Step, steps};
 
-const THINKING: Text = Text("Thinking", "Réflexion");
 pub const LINE: f32 = 30.0;
 pub const MIDDLE: f32 = LINE / 2.0;
 pub const GAP: f32 = 4.0;
@@ -47,6 +46,18 @@ pub enum Fold {
     File(Source),
     Diff(TurnId),
     Team(TurnId),
+    /// The code of a drawing, by its place in a text.
+    Drawn(Source, usize),
+    /// What an agent chose unasked, under its message.
+    Choices(MessageId),
+    /// What an agent read when something woke it, and what a new session was told.
+    Wake(MessageId),
+    Switch(TurnId),
+    /// A time that an agent woke for nothing, and those that say the same from one on.
+    Quiet(TurnId),
+    Series(TurnId),
+    /// The attempts that failed one after the other, by the first.
+    Failures(TurnId),
 }
 
 /// What a message is made of: something that was said, or steps without a word between them.
@@ -62,6 +73,7 @@ pub fn pieces(parts: &[Part]) -> Vec<Piece> {
         let step = match part {
             Part::Text(text) if text.text.trim().is_empty() => continue,
             Part::Thinking(thought) if !shows(thought) => continue,
+            Part::Tool(_) if plan::of(part).is_some() => false,
             Part::Thinking(_) | Part::Tool(_) | Part::Permission { .. } => true,
             _ => false,
         };
@@ -130,6 +142,13 @@ pub fn run(scene: &Scene, message: &Message, run: &[usize], width: f32) -> Sheet
         _ => {}
     }
     sheet
+}
+
+/// All that a message did, in words.
+pub fn did(words: &Words, message: &Message) -> Option<String> {
+    let calls = (0..).zip(&message.parts).filter(|(_, part)| matches!(part, Part::Tool(_))).map(|(index, _)| index);
+    let calls: Vec<_> = calls.collect();
+    (!calls.is_empty()).then(|| label(words, &steps(words, message, &calls, false)))
 }
 
 /// What a run says of all its steps.

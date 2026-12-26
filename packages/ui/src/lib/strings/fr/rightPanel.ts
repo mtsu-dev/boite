@@ -23,15 +23,15 @@ export const fr: Translation = {
     tasks: 'Objectif et tâches',
     incidents: 'Incidents',
     apps: {
-      heading: 'Applications du panneau', tab: 'Application', details: 'Détails de l’application',
+      heading: 'Applications du panneau', tab: 'Application', details: 'Détails de l\'application',
       maintained: 'Conversation responsable', pin: 'Épingler au projet', pinned: 'Épinglée au projet', unpin: 'Désépingler du projet',
-      sources: 'Sources de données', pending: 'En attente d’autorisation ({count})', errors: 'Erreurs de source ({count})',
+      sources: 'Sources de données', pending: 'En attente d\'autorisation ({count})', errors: 'Erreurs de source ({count})',
       unavailable: 'Données indisponibles',
       file: 'Fichier du projet', https: 'Adresse HTTPS', thread: 'État et horodatages de la conversation',
       allow: 'Autoriser', revoke: 'Révoquer', decline: 'Refuser',
       allowTitle: 'Autoriser {name} à lire cette source ?',
-      remove: 'Supprimer l’application', removeTitle: 'Supprimer {name} ?',
-      removeBody: 'Cette action supprime l’application, toutes ses versions, son état enregistré et ses sources de données pour tout le projet.'
+      remove: 'Supprimer l\'application', removeTitle: 'Supprimer {name} ?',
+      removeBody: 'Cette action supprime l\'application, toutes ses versions, son état enregistré et ses sources de données pour tout le projet.'
     },
     device: 'Appareil',
     window: 'Fenêtre',

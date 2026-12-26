@@ -35,8 +35,8 @@ macro_rules! permissions {
 permissions! {
     /// Every conversation of every project, and what waits in them.
     ThreadsRead = "threads.read",
-        "projects.list threads.list threads.listChanges threads.get threads.capabilities drafts.images threads.stats
-         threads.subscribe threads.unsubscribe threads.search threads.pullRequest threads.pullRequests
+        "projects.list threads.list threads.archived threads.listChanges threads.get threads.capabilities drafts.images
+         threads.stats threads.subscribe threads.unsubscribe threads.search threads.pullRequest threads.pullRequests
          threads.pullRequestReview threads.pullRequestFiles messages.list messages.toolOutput messages.toolPart
          messages.thinking messages.attachment artifacts.read artifacts.viewBlock composer.list composer.asset.get
          permissions.list questions.list",
@@ -50,8 +50,8 @@ permissions! {
          threads.snooze threads.markRead threads.move threads.moveCancel threads.recoverFolder threads.fork
          threads.rewind threads.unrewind threads.mergeBack threads.compact threads.btw threads.btw.cancel
          threads.btw.fork threads.activity.set threads.activity.control threads.unwatchPullRequest turns.start
-         turns.steer turns.stop turns.recover turns.resume turns.cancelRetry composer.asset.put drafts.prepare
-         drafts.release attachments.upload attachments.release",
+         turns.steer turns.stop turns.recover turns.resume turns.cancelRetry composer.asset.put drafts.expect
+         drafts.prepare drafts.release attachments.upload attachments.release",
         "";
     ProjectsRead = "projects.read",
         "projects.icon projects.files brain.commands projects.categories",

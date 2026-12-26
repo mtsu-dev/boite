@@ -169,14 +169,15 @@ impl Tab {
         let (session, events) = root.sibling(session);
         let is_hosted = frame.is_some();
         let id = frame.unwrap_or_else(|| target.into());
-        let main = Frame { session: session.clone(), id, number: 0, shown_in: None };
+        let page = watch::Sender::default();
+        let main = Frame { session: session.clone(), id, number: 0, shown_in: None, page: page.subscribe() };
         let (console, shown) = unbounded_channel();
         let tab = Arc::new(Self {
             id: target.into(),
             is_hosted,
             session,
             root: root.clone(),
-            page: watch::Sender::default(),
+            page,
             frames: Mutex::new(vec![main]),
             framed: AtomicU32::default(),
             apart: Mutex::default(),
@@ -208,11 +209,11 @@ impl Tab {
             holds_documents(&tab.session);
             hold(&tab.session, &tab.key);
             // The app says each title of its views.
-            tokio::spawn(tab.clone().titles());
+            host::task::spawn(tab.clone().titles());
         }
         prepare(&tab.session, false);
-        tokio::spawn(tab.clone().follow(events));
-        tokio::spawn(tab.clone().follow_console(shown));
+        host::task::spawn(tab.clone().follow(events));
+        host::task::spawn(tab.clone().follow_console(shown));
         tab
     }
 
@@ -256,7 +257,7 @@ impl Tab {
     /// Runs a script as one of the page's own.
     pub async fn evaluate<T: DeserializeOwned>(&self, expression: &str) -> Result<T> {
         let answer = self.given(expression).await?.unwrap_or_default();
-        serde_json::from_value(answer).context("the script gave something else")
+        api::from_value(&answer).context("the script gave something else")
     }
 
     /// What a script gives, none for `undefined`.
@@ -300,7 +301,8 @@ impl Tab {
             return Ok(known.clone());
         }
         let number = self.framed.fetch_add(1, Ordering::Relaxed) + 1;
-        let shown = Frame { session, id: id.into(), number, shown_in: Some((frame.number, target.into())) };
+        let (shown_in, page) = (Some((frame.number, target.into())), self.page.subscribe());
+        let shown = Frame { session, id: id.into(), number, shown_in, page };
         // The same frame, whose site is another now and so its process.
         frames.retain(|known| known.id != id);
         frames.push(shown.clone());

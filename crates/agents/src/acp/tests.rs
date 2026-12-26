@@ -55,7 +55,7 @@ impl Talk {
         while self.codec.looks().is_some() {
             self.codec.seen(Seen::Nothing, &mut out);
         }
-        self.codec = Protocol::Acp.resume(self.codec.save()).unwrap();
+        self.codec = Protocol::Acp.resume(&self.codec.save()).unwrap();
         let sent: Vec<Value> = out.stdin.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         let mut asked = sent.iter().filter(|sent| sent["method"].is_string()).filter_map(|sent| sent["id"].as_u64());
         self.last = asked.next_back().unwrap_or(self.last);

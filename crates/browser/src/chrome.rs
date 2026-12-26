@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::Path,
     process::{ExitStatus, Stdio},
@@ -103,6 +103,8 @@ pub struct Chrome {
     identity: Mutex<Option<Identity>>,
     /// Who waits for a page that is no tab, by what its cookies are apart in.
     rooms: Mutex<HashMap<String, oneshot::Sender<Session>>>,
+    /// The downloads under way.
+    downloads: Mutex<HashSet<String>>,
     /// How many windows are on their way to be tabs.
     joining: watch::Sender<usize>,
 }
@@ -159,7 +161,7 @@ impl Chrome {
         let (to, from) = driven.pipe.take().context("it has no pipe")?;
         let (root, events) = Wire::piped(to, from).session("");
         let chrome = Arc::new(Self::of(root, Some(driven.into()), told));
-        tokio::spawn(chrome.clone().follow(events));
+        host::task::spawn(chrome.clone().follow(events));
         if let Err(error) =
             timeout(STARTS_WITHIN, chrome.meet(folder, downloads, rename)).await.unwrap_or_else(|late| Err(late.into()))
         {
@@ -185,8 +187,8 @@ impl Chrome {
     }
 
     pub(crate) fn of(root: Session, driven: Option<tokio::sync::Mutex<Driven>>, told: UnboundedSender<Told>) -> Self {
-        let (tabs, identity, rooms, joining) = Default::default();
-        Self { root, driven, tabs, told, identity, rooms, joining }
+        let (tabs, identity, rooms, downloads, joining) = Default::default();
+        Self { root, driven, tabs, told, identity, rooms, downloads, joining }
     }
 
     pub(crate) fn joins(&self) -> Joins {
@@ -285,6 +287,8 @@ impl Chrome {
 
     /// Lets it write its profile down, then ends it.
     pub async fn end(&self) {
+        // It would ask a person whether to leave them, on macOS in a window of its own.
+        self.downloads.lock().drain().for_each(|guid| self.cancel(&guid));
         let _ = timeout(ENDS_WITHIN, self.root.send("Browser.close", json!({}))).await;
         // The app goes on, with none of the views.
         let Some(driven) = &self.driven else { return self.let_go() };
@@ -318,7 +322,7 @@ impl Chrome {
                 }
                 let target = event.read::<Detached>()?.target_id;
                 if let Some(tab) = target.and_then(|target| self.tab(&target)) {
-                    tokio::spawn(tab.refuse_passkeys());
+                    host::task::spawn(tab.refuse_passkeys());
                 }
             }
             "Target.targetInfoChanged" => {
@@ -347,10 +351,17 @@ impl Chrome {
             }
             "Browser.downloadWillBegin" => {
                 let begun: Begun = event.read()?;
+                self.downloads.lock().insert(begun.guid.clone());
                 let by = self.tabs.borrow().values().find(|tab| tab.has(&begun.frame_id)).cloned();
                 self.told.send(Told::Begun(by, begun)).ok();
             }
-            "Browser.downloadProgress" => drop(self.told.send(Told::Moved(event.read()?))),
+            "Browser.downloadProgress" => {
+                let progress: Progress = event.read()?;
+                if progress.state != "inProgress" {
+                    self.downloads.lock().remove(&progress.guid);
+                }
+                self.told.send(Told::Moved(progress)).ok();
+            }
             _ => {}
         }
         Ok(())

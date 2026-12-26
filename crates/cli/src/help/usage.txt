@@ -101,8 +101,8 @@ usage: boite <command> [args] [--json]
                                  show the user the draft before submit
   ask <question> [option ...]    ask while you work (--multiple). The answer
                                  arrives as a message. --open <url> adds a
-                                 button for sign-in in your browser.
-  ask list                      read this thread's pending questions
+                                 sign-in button.
+  ask list|show <id>             read your pending questions, or one of them
   ask <title> <line> ... --decide --not-done <text> [--review <what>]
                                  mochi only: a decision card with exactly what
                                  goes; only the user answers, Go or Not yet;

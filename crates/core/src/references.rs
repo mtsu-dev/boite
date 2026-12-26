@@ -52,7 +52,7 @@ pub fn checked(values: &[Value], prompt: &str) -> Result<Vec<Reference>, String>
     let mut ids = HashSet::new();
     let (letters, mut taken) = (prompt.encode_utf16().collect::<Vec<_>>(), vec![]);
     let one = |(at, value): (usize, &Value)| {
-        let reference = serde_json::from_value::<Reference>(value.clone()).map_err(|error| error.to_string());
+        let reference = api::from_value::<Reference>(value).map_err(|error| error.to_string());
         let wrong = reference.and_then(|reference| match wrong(&reference, &letters, &mut taken) {
             _ if !ids.insert(reference.id.clone()) => Err(".id must be unique".into()),
             Some(why) => Err(why),
@@ -172,7 +172,7 @@ pub fn attach(parts: &mut [Part], references: &[Reference]) -> Result<()> {
         return Ok(());
     };
     more.insert(SHOWN.into(), json!(text));
-    more.insert(FIELD.into(), serde_json::to_value(references)?);
+    more.insert(FIELD.into(), api::to_value(&references)?);
     *text = told(text, references)?;
     Ok(())
 }

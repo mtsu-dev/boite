@@ -108,7 +108,8 @@ pub fn start(app: &'static App) -> Result<()> {
         for it in tx.rows::<Move>("WHERE id IN (SELECT id FROM threads)", [])? {
             go_on(tx, &it)?;
         }
-        for thread in tx.rows::<Thread>("WHERE data ->> 'pendingMove' IS NOT NULL", [])? {
+        let bound = "INDEXED BY threads_unsettled WHERE data ->> 'pendingMove' IS NOT NULL";
+        for thread in tx.rows::<Thread>(bound, [])? {
             project::rested(tx, &thread)?;
         }
         arrivals::recover(tx)
@@ -196,7 +197,7 @@ pub fn begun(tx: &mut Tx, turn: &Turn) -> Result<()> {
     if messages::is_command(&messages::said(tx, message)?.0) {
         return Ok(());
     }
-    let notice = serde_json::to_value(notice)?;
+    let notice = api::to_value(&notice)?;
     messages::edit(tx, Place { message, index: 0 }, |part| {
         if let Part::Text(first) = part {
             first.more.insert(MOVED.into(), notice);
@@ -258,12 +259,12 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
     }
     let Some(to) = target(&before.state).cloned() else { return Ok(()) };
     match step {
-        Step::Send => tx.then(move |app| drop(tokio::spawn(send(app, now, false)))),
+        Step::Send => tx.then(move |app| drop(host::task::spawn(send(app, now, false)))),
         Step::Ask => group::call(tx, &to.core_id)?,
         // Its files alone make nothing there, and may be sent again.
         Step::Discard if before.mochi.is_some() => {}
         Step::Discard => tx.then(move |app| {
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 discard(app, to.core_id, before.request).await;
                 app.write(|tx| rested(tx, thread)).unwrap_or_else(|error| log!("{thread}: {error:?}"));
             });

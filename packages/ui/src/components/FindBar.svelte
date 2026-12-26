@@ -6,6 +6,7 @@
   import { dayLabel } from '../lib/day-breaks';
   import { dayClock, fullTime } from '../lib/format';
   import { menuRows, moveMenuFocus } from '../lib/menu';
+  import { focusComposer, focusWithin } from '../lib/focus';
   import { fill, strings } from '../lib/strings';
 
   /**
@@ -112,6 +113,19 @@
   let hits = $derived(findHits(messages, query));
   let current = $derived(hits.length === 0 ? null : hits[Math.min(index, hits.length - 1)]!);
 
+  let bar = $state<HTMLElement>();
+
+  // Closed from inside, the keys go back to what held them: left on the page, the next Escape would stop a running turn.
+  $effect(() => {
+    const from = document.activeElement;
+    const root = untrack(() => bar);
+    return () => {
+      if (!focusWithin(root) && document.activeElement !== document.body) return;
+      if (from instanceof HTMLElement && from !== document.body && from.isConnected) from.focus({ preventScroll: true });
+      else focusComposer();
+    };
+  });
+
   $effect(() => {
     void request;
     input?.focus();
@@ -206,7 +220,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape belongs to the whole search bar) -->
-<div class="find" role="search" data-testid="find-bar" onkeydown={escape}>
+<div class="find" role="search" bind:this={bar} data-testid="find-bar" onkeydown={escape}>
   <div class="bar">
     <input
       bind:this={input}
@@ -256,7 +270,7 @@
     border-radius: var(--radius-overlay);
     background: var(--overlay-surface);
     box-shadow: var(--shadow-overlay);
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
   .bar {
     display: flex;

@@ -1,6 +1,5 @@
 import type { AgentWatch, ThreadSummary } from '@boite/contracts';
 import { GroupLinks } from './group-links.svelte';
-import { rowAsks } from './status-order';
 import { projectRollup } from './thread-state';
 import type { Machine } from './workspace.svelte';
 
@@ -15,7 +14,7 @@ export type DeskThread = { machine: Machine; thread: ThreadSummary };
 export function deskThreads(machine: Machine, watches: readonly AgentWatch[], machines: readonly Machine[]): DeskThread[] {
   return watches.flatMap(watch => {
     const owner = watch.coreId === undefined ? machine : machines.find(entry => GroupLinks.coreOf(entry) === watch.coreId);
-    const thread = owner?.store.threads.find(entry => entry.id === watch.threadId);
+    const thread = owner?.store.rowOf(watch.threadId);
     return owner && thread ? [{ machine: owner, thread }] : [];
   });
 }
@@ -27,7 +26,6 @@ export function holdsOpen(threads: readonly DeskThread[], active: Machine['store
 
 /** What a folded card's line says of its threads, as a folded project's does (ProjectRollup.svelte): the most urgent state and its count, never Done. */
 export function deskRollup(threads: readonly DeskThread[]): ReturnType<typeof projectRollup> {
-  const owners = new Map(threads.map(({ machine, thread }) => [thread, machine.store]));
-  const rollup = projectRollup([...owners.keys()], thread => rowAsks(owners.get(thread)!, thread.id));
+  const rollup = projectRollup(threads.map(({ machine, thread }) => machine.store.stateOf(thread.id)));
   return rollup && rollup.kind !== 'done' ? rollup : null;
 }

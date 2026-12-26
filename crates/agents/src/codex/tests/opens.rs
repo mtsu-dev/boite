@@ -36,7 +36,7 @@ fn what_comes_too_early_waits() {
     let skills = json!({ "data": [{ "skills": listed }] });
     let (events, asked) = talk.hear([answer(4, skills)]);
     let menu = api::threads::Command { name: "hello".into(), description: Some("Says it.".into()), hint: None };
-    assert_eq!(events, [Event::Commands(vec![menu])]);
+    assert_eq!(events, [Event::Commands(vec![menu]), Event::phase(Phase::Waiting)]);
     let [said, named] = &asked[0]["params"]["input"].as_array().unwrap()[..] else { panic!("{asked:?}") };
     assert_eq!(
         (&said["text"], named),
@@ -82,18 +82,16 @@ fn a_prompt_waits_for_the_last_list_of_skills() {
     assert_eq!(talk.tell(prompt("/new go")), (vec![], vec![]));
     let answer = |to: &Value, name: &str| json!({ "id": to["id"], "result": list(name) });
     let (events, asked) = talk.hear([answer(newer, "new"), answer(older, "old")]);
-    let names = |event: &Event| match event {
-        Event::Commands(menu) => menu.iter().map(|command| command.name.clone()).collect::<Vec<_>>(),
-        event => panic!("{event:?}"),
-    };
-    assert_eq!(events.iter().map(names).collect::<Vec<_>>(), [["new"]]);
+    let [Event::Commands(menu), Event::Progress { .. }] = &events[..] else { panic!("{events:?}") };
+    assert_eq!(menu.iter().map(|command| &command.name).collect::<Vec<_>>(), ["new"]);
     let named = json!({ "type": "skill", "name": "new", "path": "/new.md" });
     assert_eq!(asked[0]["params"]["input"][1], named);
     talk.hear([notice("turn/started", json!({ "turn": { "id": "u" } })), over("completed", Value::Null)]);
     let (_, asked) = talk.hear([changed()]);
     talk.tell(prompt("/new again"));
     let (events, asked) = talk.hear([refusal(&asked[0]["id"], "not now")]);
-    assert_eq!((events, &asked[0]["params"]["input"][1]), (vec![], &named), "it could not read them again");
+    let now = (events, &asked[0]["params"]["input"][1]);
+    assert_eq!(now, (vec![Event::phase(Phase::Waiting)], &named), "it could not read them again");
 }
 
 #[test]
@@ -219,7 +217,7 @@ fn a_conversation_goes_without_what_the_person_left_out() {
     let light = |part: &str| {
         let mode = json!({ "label": "x", "guides": true, "mcp": part != "mcp", "instructions": part != "instructions",
             "hooks": part != "hooks", "tools": if part == "tools" { json!([]) } else { Value::Null } });
-        Session { context: Some(serde_json::from_value(mode).unwrap()), ..Session::default() }
+        Session { context: Some(api::from_value(&mode).unwrap()), ..Session::default() }
     };
     let args = |session: &Session| launch(session).args.join(" ");
     assert_eq!(args(&light("hooks")), "");

@@ -1,7 +1,12 @@
 //! The pictures of a conversation: asked of the core once they are in view, at the size they show, decoded away from the
 //! frame, and let go once nothing has drawn them for a while.
 
-use crate::{link::Link, store::Conversation, store::News, theme::Theme};
+mod view;
+mod viewer;
+
+pub use viewer::Viewer;
+
+use crate::{link::Link, shown, store::Conversation, store::News, theme::Theme};
 use api::{
     MessageId, Problem,
     artifacts::{self, CopyParams, SIZES},
@@ -11,18 +16,17 @@ use api::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use egui::{
-    Color32, ColorImage, CornerRadius, Id, Modal, Rect, Sense, TextureHandle, TextureOptions, Ui, epaint::RectShape,
-    pos2, vec2,
+    Color32, ColorImage, CornerRadius, Id, Rect, TextureHandle, TextureOptions, Ui, Vec2, epaint::RectShape, pos2, vec2,
 };
 use image::imageops::FilterType;
-use std::collections::HashMap;
+use std::{collections::HashMap, io, path::Path};
 
 /// So many frames after it was last drawn, a picture goes.
 const KEPT: u64 = 120;
 /// The longest side of the small one that comes with what an agent looked at.
 const SMALL: u32 = 320;
-/// Around one that is shown large.
-const MARGIN: f32 = 48.0;
+/// The longest side of one that is here as it was made.
+const LARGE: u32 = 4096;
 
 /// Which picture, and the longest side it is wanted at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,8 +38,18 @@ pub struct Picture {
     pub side: u32,
 }
 
-/// Those asked for: without a texture until it came, and for good when there is none to show.
-type Known = HashMap<Picture, (u64, Option<TextureHandle>)>;
+/// Where one that was asked for stands.
+#[derive(Clone)]
+enum Held {
+    Asked,
+    /// With the size it was made in, which can be larger than what is kept of it.
+    There(TextureHandle, Vec2),
+    /// There is none to show.
+    None,
+}
+
+/// Those asked for, and when they were last drawn.
+type Known = HashMap<Picture, (u64, Held)>;
 
 impl Picture {
     /// The same one at the size that fills so many points.
@@ -44,22 +58,30 @@ impl Picture {
         Self { side: side.unwrap_or(SIZES[SIZES.len() - 1]), ..self }
     }
 
+    /// The same one as it was made.
+    const fn whole(self) -> Self {
+        Self { side: LARGE, ..self }
+    }
+
+    /// Where it stands, now that something draws it: nothing when it has yet to be asked for.
+    fn held(self, ctx: &egui::Context) -> Option<Held> {
+        let now = ctx.cumulative_pass_nr();
+        ctx.data_mut(|data| {
+            let (seen, held) = data.get_temp_mut_or_default::<Known>(Id::NULL).get_mut(&self)?;
+            *seen = now;
+            Some(held.clone())
+        })
+    }
+
     /// Draws it whole in a place, or over all of it. Returns whether it has yet to be asked for.
     pub fn paint(self, ui: &Ui, place: Rect, corners: impl Into<CornerRadius>, fills: bool) -> bool {
         if !ui.is_rect_visible(place) {
             return false;
         }
-        let now = ui.ctx().cumulative_pass_nr();
-        let known = ui.ctx().data_mut(|data| {
-            let all = data.get_temp_mut_or_default::<Known>(Id::NULL);
-            let before = all.get(&self).map(|(_, texture)| texture.clone());
-            all.insert(self, (now, before.clone().flatten()));
-            before
-        });
-        let (asks, corners) = (known.is_none(), corners.into());
-        let Some(texture) = known.flatten() else {
+        let (held, corners) = (self.held(ui.ctx()), corners.into());
+        let Some(Held::There(texture, _)) = held else {
             ui.painter().rect_filled(place, corners, Theme::of(ui.ctx()).card);
-            return asks;
+            return held.is_none();
         };
         let by = place.size() / texture.resolution_vec2();
         let size = texture.resolution_vec2() * if fills { by.max_elem() } else { by.min_elem() };
@@ -71,10 +93,45 @@ impl Picture {
         false
     }
 
-    /// Asks the core for its bytes.
-    pub fn fetch(self, link: &Link, open: &Conversation) {
+    /// Asks the core for it, unless that is done.
+    pub fn fetch(self, ctx: &egui::Context, link: &Link, open: &Conversation) {
+        let asked = (ctx.cumulative_pass_nr(), Held::Asked);
+        let before = ctx.data_mut(|data| {
+            let known = data.get_temp_mut_or_default::<Known>(Id::NULL);
+            known.contains_key(&self) || known.insert(self, asked).is_some()
+        });
+        if before {
+            return;
+        }
+        self.ask(link, open, move |data| {
+            News::Picture(self, data.ok().and_then(|data| read(&bytes(&data)?, self.side)))
+        });
+    }
+
+    /// Asks for all of it, for the clipboard or for the downloads.
+    pub fn take(self, link: &Link, open: &Conversation, name: String, saves: bool) {
+        self.whole().ask(link, open, move |data| {
+            let taken = data.map_err(|problem| problem.message).and_then(|data| {
+                let bytes = bytes(&data).ok_or(io::ErrorKind::InvalidData.to_string())?;
+                if saves {
+                    return shown::put(&named(&name, &bytes), &bytes).map(|_| None).map_err(|error| error.to_string());
+                }
+                read(&bytes, LARGE).map(Some).ok_or(io::ErrorKind::InvalidData.to_string())
+            });
+            News::Taken(taken)
+        });
+    }
+
+    /// Asks the core for its bytes, in base64.
+    fn ask(
+        self,
+        link: &Link,
+        open: &Conversation,
+        then: impl FnOnce(Result<String, Problem>) -> News + Send + 'static,
+    ) {
         let (thread_id, message_id, part_index) = (open.thread, self.message, self.part);
-        let copy = CopyParams { preview_max: Some(self.side), ticket: Some(false) };
+        let side = (self.side < LARGE).then_some(self.side);
+        let copy = CopyParams { preview_max: side, ticket: Some(false) };
         let part = open.part(message_id, part_index);
         let artifact = match part {
             Some(Part::Artifact(artifact)) => Some(&artifact.id),
@@ -84,17 +141,17 @@ impl Picture {
         };
         if let Some(artifact_id) = artifact.cloned() {
             let asked = artifacts::ReadParams { thread_id, message_id, artifact_id, view: false, renew: None, copy };
-            return link.try_ask::<artifacts::Read>(asked, move |answer| self.came(answer.map(|file| file.url)));
+            return link.try_ask::<artifacts::Read>(asked, move |answer| then(answer.map(|file| file.url)));
         }
         match part {
-            Some(Part::Image(_)) => {
+            Some(Part::Image(_) | Part::File(_)) => {
                 let part = PartParams { thread_id, message_id, part_index };
                 let asked = attachments::ReadParams { copy, ..part.into() };
-                link.try_ask::<attachments::Read>(asked, move |answer| self.came(answer.map(|bytes| bytes.data)));
+                link.try_ask::<attachments::Read>(asked, move |answer| then(answer.map(|bytes| bytes.data)));
             }
             Some(Part::WindowCapture(Taken { thumbnail: Some(small), .. })) => {
                 let data = small.data.clone();
-                link.aside(move || self.came(Ok(data)));
+                link.aside(move || then(Ok(data)));
             }
             Some(Part::Tool(call)) => {
                 let asked = ToolParams { thread_id, message_id, tool_id: call.tool_id.clone(), diffs_only: false };
@@ -104,53 +161,53 @@ impl Picture {
                         _ => Vec::new(),
                     };
                     let document = documents.into_iter().nth(self.document.unwrap_or_default());
-                    self.came(Ok(if let Some(Document::Image { data, .. }) = document { data } else { String::new() }))
+                    then(Ok(if let Some(Document::Image { data, .. }) = document { data } else { String::new() }))
                 });
             }
             _ => {}
         }
     }
 
-    fn came(self, answer: Result<String, Problem>) -> News {
-        News::Picture(self, answer.ok().and_then(|data| decode(&data, self.side)))
-    }
-
     /// Keeps one that came, unless nothing shows it any more.
-    pub fn keep(self, ctx: &egui::Context, image: ColorImage) {
-        let texture = ctx.load_texture("picture", image, TextureOptions::LINEAR);
+    pub fn keep(self, ctx: &egui::Context, image: Option<ColorImage>) {
+        let held = image.map_or(Held::None, |image| {
+            let made = image.source_size();
+            Held::There(ctx.load_texture("picture", image, TextureOptions::LINEAR), made)
+        });
         ctx.data_mut(|data| {
             let known = data.get_temp_mut_or_default::<Known>(Id::NULL).get_mut(&self);
-            known.into_iter().for_each(|(_, shown)| *shown = Some(texture.clone()));
+            known.into_iter().for_each(|(_, before)| *before = held.clone());
         });
-    }
-
-    /// Shows it as large as the window lets it be, over everything. Returns whether it is still looked at, and whether it
-    /// has yet to be asked for.
-    pub fn look(self, ui: &Ui, name: &str) -> (bool, bool) {
-        let place = ui.ctx().content_rect().shrink(MARGIN);
-        let modal = Modal::new(Id::unique("picture")).frame(egui::Frame::NONE);
-        let shown = modal.show(ui.ctx(), |ui| {
-            let (place, said) = ui.allocate_exact_size(place.size(), Sense::click());
-            said.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, name));
-            (self.paint(ui, place, 0, false), said.clicked())
-        });
-        (!shown.should_close() && !shown.inner.1, shown.inner.0)
     }
 }
 
 /// Decodes what came, no larger than this: it runs on the thread that talks to the core.
 pub fn decode(data: &str, side: u32) -> Option<ColorImage> {
-    // An address has its bytes after a comma.
-    read(&BASE64_STANDARD.decode(data.rsplit(',').next()?).ok()?, side)
+    read(&bytes(data)?, side)
+}
+
+/// The bytes of what came: an address has them after a comma.
+fn bytes(data: &str) -> Option<Vec<u8>> {
+    BASE64_STANDARD.decode(data.rsplit(',').next()?).ok()
+}
+
+/// A name with the ending of what it is, for one that has none.
+fn named(name: &str, bytes: &[u8]) -> String {
+    let ending = image::guess_format(bytes).ok().and_then(|format| format.extensions_str().first().copied());
+    match ending {
+        Some(ending) if Path::new(name).extension().is_none() => format!("{name}.{ending}"),
+        _ => name.into(),
+    }
 }
 
 /// The same for the bytes of a file.
 pub fn read(bytes: &[u8], side: u32) -> Option<ColorImage> {
     let image = image::load_from_memory(bytes).ok()?;
+    let made = vec2(image.width() as f32, image.height() as f32);
     let large = image.width().max(image.height()) > side;
     let image = if large { image.resize(side, side, FilterType::Triangle) } else { image }.into_rgba8();
     let size = [image.width() as usize, image.height() as usize];
-    Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
+    Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()).with_source_size(made))
 }
 
 /// Lets go of what is no longer on screen.

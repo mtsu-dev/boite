@@ -15,7 +15,7 @@ import { contextMenu } from './context-menu.svelte';
 import type { CategoryChoice } from './project-menu';
 import { experimentOn } from './experiments.svelte';
 import { storeNeeds } from './activity-feed';
-import { workingThread } from './recent.svelte';
+import { workingIn } from './work-counts';
 import { fill, strings } from './strings';
 import { projectKey, projectView, type ProjectEntry } from './project-view.svelte';
 import type { Store } from './store.svelte';
@@ -87,11 +87,10 @@ export function categoryCounts(group: CategoryGroup): CategoryCounts | null {
   const counts: CategoryCounts = { waiting: 0, failed: 0, working: 0 };
   for (const { machine, project } of group.entries) {
     const store = machine.store;
-    const threads = store.threadsOf(project.id);
-    const needs = storeNeeds(store, threads);
+    const needs = storeNeeds(store, store.glances.awakeIn(project.id));
     counts.waiting += needs.count;
     counts.failed += needs.failed;
-    counts.working += threads.filter(thread => workingThread(store, thread)).length;
+    counts.working += workingIn(store, project.id).length;
   }
   return counts.waiting + counts.working > 0 ? counts : null;
 }

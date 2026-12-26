@@ -94,8 +94,8 @@ async fn a_picture_is_refused_before_it_is_sent_where_the_model_of_pi_sees_none(
     assert_eq!((talk.sees().await, talk.draft_sees(None, json!({})).await), (false, false));
     let problem = talk.refused().await;
     assert_eq!(problem.message, "pi default takes no images: send the prompt without them");
-    let expected = json!({ "threadId": thread.id, "field": "images", "providerId": "pi", "model": "default",
-        "expected": "a prompt without images" });
+    let expected = json!({ "says": "images-none", "name": "pi default", "threadId": thread.id, "field": "images",
+        "providerId": "pi", "model": "default", "expected": "a prompt without images" });
     assert_eq!(problem.data, Some(expected));
     let mut goal = talk.shown();
     goal["goal"] = json!({ "objective": goal.as_object_mut().unwrap().remove("prompt") });

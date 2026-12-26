@@ -30,7 +30,6 @@ use egui::{Rect, StrokeKind, Ui};
 
 /// The shell where an account signs in with the menu of its own agent, in this place. It opens when it is first drawn,
 /// and has the keyboard. Says whether it still runs: once it does not, the sign-in is over.
-#[allow(dead_code, reason = "the page of the accounts, which comes from another branch, calls it")]
 pub fn sign_in(ui: &mut Ui, view: &View, account: AccountId, place: Rect, orders: &mut Vec<Order>) -> bool {
     let (id, theme) = (TerminalId::SignIn(account), view.set.theme);
     let begins = view.store.shells.get(id).is_none();

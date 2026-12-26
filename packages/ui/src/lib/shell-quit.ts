@@ -23,6 +23,9 @@ export function confirmedQuitHold(request: () => Promise<void>, options: {
   return hold;
 }
 
+const working = (store: Store): number => store.threads.filter(t => threadActive(t.status)).length;
+
+/** How many conversations are at work, as the core has it: it answers with the turns alone, where a list has everything. */
 async function quitState(store: Store) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -30,10 +33,10 @@ async function quitState(store: Store) {
     const unavailable = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('quit state timed out')), QUIT_CHECK_TIMEOUT_MS);
     });
-    const threads = await Promise.race([store.client.call('threads.list', { includeArchived: true }), unavailable]);
-    return { threads, unknown: false };
+    const { running, queued } = await Promise.race([store.client.call('scheduler.get', {}), unavailable]);
+    return { working: new Set([...running, ...queued].map(turn => turn.threadId)).size, unknown: false };
   } catch {
-    return { threads: store.threads, unknown: true };
+    return { working: working(store), unknown: true };
   } finally { clearTimeout(timer); }
 }
 
@@ -92,7 +95,7 @@ export function shellQuit(
     const listed = stores();
     const owners = [...new Set(listed ?? [])];
     const snapshots = await Promise.all(owners.map(quitState));
-    let count = snapshots.reduce((n, s) => n + s.threads.filter(t => threadActive(t.status)).length, 0);
+    let count = snapshots.reduce((n, s) => n + s.working, 0);
     const unknown = listed === null || snapshots.some(s => s.unknown);
     if (count || unknown) {
       asking = true;
@@ -103,7 +106,7 @@ export function shellQuit(
       // The agents go on while the question waits: it counts them again from the list their events keep, never up.
       const shown = confirm.current;
       const recount = setInterval(() => {
-        const now = Math.min(count, owners.reduce((n, owner) => n + owner.threads.filter(t => threadActive(t.status)).length, 0));
+        const now = Math.min(count, owners.reduce((n, owner) => n + working(owner), 0));
         if (now === count || !shown || confirm.current !== shown) return;
         count = now;
         shown.body = body();

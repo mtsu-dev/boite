@@ -58,3 +58,33 @@ test("a phone whose navigation chunk did not load says so, and its retry brings 
     await page.close();
   }
 }, TIMEOUT);
+
+// The first Ctrl+K of a page asks for the palette's code. What stands in for it dims the app as the palette does, then
+// says it loads: an opaque cover painted the whole window for a moment. On a phone the palette is a card on the scrim too.
+test.each([['a wide window', 1280, 800], ['a phone', 390, 844]] as const)('the palette on its way dims %s', async (_what, width, height) => {
+  const page = await BrowserPage.launch({ url: 'about:blank', windowSize: { width, height } });
+  try {
+    // What the page's service worker answers never reaches the hold below.
+    await page.send('Network.setBypassServiceWorker', { bypass: true });
+    await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/assets/CommandPalette-*' }] });
+    await page.navigate(pairingUrlOf(core));
+    await page.waitFor(`document.querySelector('.app.ready') !== null`, 30_000);
+    const seen = await page.evaluate<{ cover: string; word: string }>(`new Promise((done) => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true, cancelable: true }));
+      requestAnimationFrame(() => {
+        const cover = document.querySelector('.cold-overlay');
+        done({ cover: getComputedStyle(cover).backgroundColor, word: getComputedStyle(cover.querySelector('.loading-notice')).visibility });
+      });
+    })`);
+    const scrim = await page.evaluate<string>(`(() => { const probe = document.body.appendChild(document.createElement('i')); probe.style.color = 'var(--color-scrim)'; const read = getComputedStyle(probe).color; probe.remove(); return read; })()`);
+    expect(seen).toEqual({ cover: scrim, word: 'hidden' });
+    await page.waitFor(`getComputedStyle(document.querySelector('.cold-overlay .loading-notice')).visibility === 'visible'`, 5_000);
+
+    // Letting go of the domain lets the held file go on.
+    await page.send('Fetch.disable', {});
+    await page.waitFor(`document.querySelector('[data-testid=palette]') !== null && document.querySelector('.cold-overlay') === null`, 30_000);
+    expect(page.errors()).toEqual([]);
+  } finally {
+    await page.close();
+  }
+}, TIMEOUT);

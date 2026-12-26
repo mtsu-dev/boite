@@ -133,6 +133,8 @@ test('a file this account may not save or read says so without the method name',
   const denied = (message: string) => new RpcFailure({ code: RpcErrorCode.Refused, message, data: { what: 'files.write path', path: 'apt/copyright' } });
   expect(errorText(denied('files.write path cannot be written by this user: apt/copyright'))).toBe('Your account is not allowed to change it.');
   expect(errorText(denied('files.read path cannot be read by this user: apt/copyright'))).toBe('Your account is not allowed to read it.');
+  expect(errorText(denied("files.read path leaves the thread's working directory: ../../notes.md"))).toBe('It is outside the folder of this conversation.');
+  expect(errorText(denied('files.write path directory changed while it was opened: apt'))).toBe('It changed while it was opened. Try again.');
   await setLocaleSetting('fr');
   expect(errorText(denied('files.write path cannot be written by this user: apt/copyright'))).toBe('Votre compte n\'a pas le droit de le modifier.');
 });

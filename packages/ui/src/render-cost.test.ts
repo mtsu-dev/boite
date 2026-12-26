@@ -160,6 +160,12 @@ function intervals(css: string, name: string): number[] {
   return sorted.slice(1).map((end, index) => end - sorted[index]!);
 }
 
+/** Four paragraphs a second, each easing in at the full rate of the monitor, are a loop too. */
+test('the paragraphs of an answer do not ease in with the window at rest', () => {
+  const prose = styleOf(join(SRC, 'components/Prose.svelte'));
+  expect(prose).toMatch(/:global\(\[data-at-rest\]\) \.draft \{ animation-duration: 0s; \}/);
+});
+
 /**
  * Each of them steps a whole number of 60ths of a second, in `steps()` or
  * down a `--loop-*` staircase of app.css, and `lib/loop-phase.ts` starts them
@@ -202,8 +208,19 @@ test('a loop on screen while agents work changes on the shared 60 Hz grid', () =
  * a scrolled list restyled the container on every node it mounted.
  */
 test('no :has() takes the whole app for its subject', () => {
-  const global = /(?:^|[\s,{}>+~])(?::root|html|body|#app|\.app|\.body)(?:[.#][\w-]+|\[[^\]]*\])*:has\(/m;
+  const global = /(?:^|[\s,{}>+~])(?::root|html|body|#app|\.app|\.body)(?:[.#][\w-]+|\[[^\]]*\]|:[\w-]+(?:\([^()]*\))?)*:has\(/m;
   const offending = sources(SRC).filter((path) => global.test(styleOf(path).replace(/\/\*[\s\S]*?\*\//g, ''))).map(relative);
+  expect(offending).toEqual([]);
+});
+
+/**
+ * After `h2 + *` in the app's own sheets, any node may be the one beside a
+ * title: the engine read the style of all that stood beside a new node again,
+ * every row drawn when a message came in a conversation, a whole answer at each
+ * of its paragraphs. A component's own sheet is safe: its `*` has its class.
+ */
+test('no rule of the whole app names just any node beside another', () => {
+  const offending = sources(SRC).filter(path => path.endsWith('.css') && /[+~]\s*\*/.test(styleOf(path).replace(/\/\*[\s\S]*?\*\//g, ''))).map(relative);
   expect(offending).toEqual([]);
 });
 
@@ -234,4 +251,13 @@ test('a closed fold skips its body once the close has run, and an open one shows
   const closed = /@supports\s*\(transition-behavior:\s*allow-discrete\)\s*\{\s*\.disclosure-fold:not\(\.open\)\s*>\s*\*\s*\{([^{}]*)\}/.exec(css)?.[1] ?? '';
   expect(closed).toMatch(/content-visibility\s*:\s*hidden/);
   expect(closed).toMatch(/transition\s*:\s*content-visibility\s+var\(--dur-3\)\s+allow-discrete/);
+});
+
+test('a move that plays once starts one frame in, so its first picture shows', () => {
+  const late = sources(SRC).flatMap((path) => blocks(styleOf(path))
+    .filter((body) => /\banimation\s*:\s*[\w-]+ var\(--(?:motion-duration|dur-[123])\)/.test(body))
+    .filter((body) => !/\banimation\s*:[^;]*\b(?:infinite|var\(--demo)/.test(body))
+    .filter((body) => !/\banimation(?:-delay)?\s*:[^;]*var\(--motion-lead\)/.test(body))
+    .map((body) => `${relative(path)}: ${/\banimation\s*:[^;]*/.exec(body)![0]}`));
+  expect(late).toEqual([]);
 });

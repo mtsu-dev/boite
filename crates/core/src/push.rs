@@ -4,14 +4,13 @@
 //! once or not at all. A request goes at once: nobody waits longer than they have to. The end of a turn waits for as
 //! long as somebody looks at its conversation, on any screen, and is forgotten if they touch it.
 
-mod excerpt;
 mod seal;
 
 use crate::{
     App, asks,
     devices::{self, Paired},
     error::{Error, Result, log, refuse},
-    group, limits,
+    group,
     logs::story,
     policy,
     router::{Ctx, Routes},
@@ -26,18 +25,16 @@ use api::{
     permissions::Permission,
     policy::Rule,
     push::{
-        Kind, Kinds, Label, Notification, Status, Subscribe, Subscribed, Subscription, Test, Unsubscribe, Values,
-        Wanted,
+        self, Kind, Kinds, Label, Notification, Status, Subscribe, Subscribed, Subscription, Test, Unsubscribe, Values,
+        Wanted, excerpt,
     },
     questions::Question,
     secrets::SecretRequest,
-    settings::SettingAsk,
     threads::Thread,
     turns::{Turn, TurnStatus},
     windows,
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
-use excerpt::excerpt;
 use hyper::{
     Request, StatusCode, Uri,
     header::{AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE},
@@ -47,6 +44,7 @@ use ring::{
     signature::KeyPair,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tokio::time::sleep;
 
 /// The services of the browsers there are. An address of a device is somewhere this core sends to, so it cannot be
@@ -82,7 +80,7 @@ pub fn routes(routes: &mut Routes) {
 }
 
 fn off() -> Error {
-    Error::Refused("Turn on the notifications of this device first.".into())
+    Error::Because("Turn on the notifications of this device first.".into(), json!({ "says": "push-off" }))
 }
 
 fn change(tx: &mut Tx, id: SessionId, push: Option<Subscription>) -> Result<Done> {
@@ -93,7 +91,10 @@ fn change(tx: &mut Tx, id: SessionId, push: Option<Subscription>) -> Result<Done
 fn subscribe(tx: &mut Tx, push: Subscription) -> Result<Done> {
     let paired = devices::own(tx, tx.caller)?;
     if let Some(home) = group::notified_by(tx, tx.app, &paired)? {
-        refuse!("notifications of this device come through {home}, the machine it was paired with: enable them there");
+        refuse!(
+            { "says": "push-home", "home": home },
+            "notifications of this device come through {home}, the machine it was paired with: enable them there"
+        );
     }
     let own = paired.session.id;
     let known = push.endpoint.parse::<Uri>().ok().filter(|to| {
@@ -150,19 +151,11 @@ fn note(
 }
 
 pub fn permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
-    let target = ["command", "file_path", "path", "url", "pattern"]
-        .into_iter()
-        .find_map(|name| asked.input[name].as_str().filter(|target| !target.trim().is_empty()));
-    let what = match (&asked.description, target) {
-        (Some(description), _) => description.clone(),
-        (None, Some(target)) => format!("{}: {target}", asked.tool_name),
-        (None, None) => asked.tool_name.clone(),
-    };
-    request(tx, asked.thread_id, asked.id.to_string(), &what, Kind::Approvals)
+    request(tx, asked.thread_id, asked.id.to_string(), &push::permission(asked), Kind::Approvals)
 }
 
 pub fn question(tx: &mut Tx, asked: &Question) -> Result<()> {
-    request(tx, asked.thread_id, asked.id.to_string(), &asked.text, kind(asked))
+    request(tx, asked.thread_id, asked.id.to_string(), &asked.text, push::question(asked))
 }
 
 /// Only that somebody is wanted.
@@ -174,18 +167,6 @@ pub fn secret(tx: &mut Tx, asked: &SecretRequest) -> Result<()> {
 pub fn capture(tx: &mut Tx, thread: ThreadId, asked: &windows::Ask) -> Result<()> {
     let what = format!("Wants to capture {}", asked.process);
     request(tx, thread, asked.request_id.to_string(), &what, Kind::Approvals)
-}
-
-/// A card that applies a change is an approval, whether its agent waits for it or not.
-fn kind(asked: &Question) -> Kind {
-    let changes = matches!(asked.setting, Some(SettingAsk::Change { .. })) || asked.model_switch == Some(true);
-    if changes || asked.agent_setting.is_some() || asked.mail_access.is_some() {
-        Kind::Approvals
-    } else if asked.r#async == Some(true) && asked.decision.is_none() && asked.setting.is_none() {
-        Kind::Optional
-    } else {
-        Kind::Questions
-    }
 }
 
 fn request(tx: &mut Tx, thread: ThreadId, id: String, what: &str, kind: Kind) -> Result<()> {
@@ -207,7 +188,7 @@ pub fn limit(tx: &mut Tx, alert: &QuotaAlert) -> Result<()> {
     let (tag, body) =
         (format!("limit-{}-{}", alert.account_id, alert.window.id), format!("{name} limit: {percent}% left"));
     let note = Notification {
-        title: limits::title(alert),
+        title: push::limit(alert),
         values: Some(Values { percent: percent.to_string() }),
         ..note(None, tag, body, Some(label), Some(Kind::Limits))
     };
@@ -232,7 +213,7 @@ pub fn finished(tx: &mut Tx, turn: &Turn) -> Result<()> {
         ("The agent encountered an error".into(), Some(Label::Failed), Kind::Errors, vec![])
     } else {
         let open = asks::questions(tx, Some(thread))?;
-        let covered = open.iter().filter(|asked| asked.turn_id == id).map(kind).collect();
+        let covered = open.iter().filter(|asked| asked.turn_id == id).map(push::question).collect();
         let said = "SELECT head ->> 'text' FROM messages JOIN parts ON message = messages.seq WHERE turn = ?1
             AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' = 'text' ORDER BY messages.seq DESC, idx DESC";
         let said = tx.all(said, [id], |row| row.get::<_, String>(0))?;
@@ -269,7 +250,7 @@ fn tell(tx: &mut Tx, mut news: News) -> Result<()> {
 
 /// Hands over what is due, whenever there is news or a look at a conversation is over.
 pub fn start(app: &'static App) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         loop {
             let next = hand_over(app).unwrap_or_else(|error| {
                 log!("notifications: {error:?}");
@@ -325,10 +306,10 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
         Ok((due, through, next))
     })?;
     for (away, note, covered) in through {
-        tokio::spawn(group::forward(app, away, note, covered));
+        host::task::spawn(group::forward(app, away, note, covered));
     }
     for (paired, note) in due {
-        tokio::spawn(async move { send(app, &paired, &note).await });
+        host::task::spawn(async move { send(app, &paired, &note).await });
     }
     Ok(next)
 }
@@ -341,7 +322,7 @@ pub fn relayed(app: &'static App, from: &str, paired: Paired, note: Notification
         // It never takes the place of news of this machine.
         let tag = format!("{}:{}", &from[..16], note.tag);
         let note = Notification { tag, badge: Some(badge), core: Some(from.into()), ..note };
-        tokio::spawn(async move { send(app, &paired, &note).await });
+        host::task::spawn(async move { send(app, &paired, &note).await });
     }
     Ok(true)
 }
@@ -400,5 +381,5 @@ async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result
     let why = status.map_or_else(|| "it did not answer".into(), |status| status.as_u16().to_string());
     let message = format!("A notification for {id} by {service} failed: {why}");
     story::told(Level::Warn, "push", "push.failed", message, serde_json::Value::Null);
-    refuse!("The notification could not be delivered: {why}.")
+    refuse!({ "says": "push-failed", "why": why }, "The notification could not be delivered: {why}.")
 }

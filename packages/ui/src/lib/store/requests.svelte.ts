@@ -1,5 +1,6 @@
+import { SvelteSet } from 'svelte/reactivity';
 import type { PermissionAlways } from '../permission-choice';
-import { RpcErrorCode, type Attachment, type PermissionRequest, type QuestionRequest, type RequestId, type SecretHeld, type SecretRequest, type Thread, type ThreadId } from '@boite/contracts';
+import { RpcErrorCode, requestExcerpt, requestKind, type Attachment, type PermissionRequest, type QuestionRequest, type RequestId, type SecretHeld, type SecretRequest, type Thread, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import { mergeRequests, requestsOf, type RequestScope } from '../requests';
 import { needsUser } from '../thread-state';
 import type { StoreContext } from './context';
@@ -30,6 +31,8 @@ export class Requests {
   pendingQuestions = $state<QuestionRequest[]>([]);
   /** Kept after the answer so a folded card still shows what was asked. Same bound. */
   questionRequests = $state<Record<RequestId, QuestionRequest>>({});
+  /** Answers on their way: while the machine is away, its offline notice says what becomes of them. */
+  readonly leaving = new SvelteSet<RequestId>();
   #permissionThreads = $derived(new Set(this.pendingPermissions.map(request => request.threadId)));
   #questionThreads = $derived(new Set(this.pendingQuestions.map(request => request.threadId)));
 
@@ -47,7 +50,7 @@ export class Requests {
    * open all day kept every request it had ever been told about.
    */
   keepRequestsOf(threadId: ThreadId | null): void {
-    const children = new Set(threadId === null ? [] : this.ctx.threads.threads.filter(row => row.parentThreadId === threadId).map(row => row.id));
+    const children = new Set(threadId === null ? [] : this.ctx.threads.glances.all.filter(row => row.parentThreadId === threadId).map(row => row.id));
     const mine = (id: ThreadId): boolean => id === threadId || children.has(id);
     this.permissionRequests = requestsOf(this.permissionRequests, mine);
     this.questionRequests = requestsOf(this.questionRequests, mine);
@@ -61,8 +64,8 @@ export class Requests {
    * the user. A refused or failed read leaves the requests as they were.
    */
   readChildren(client: Client, parentId: ThreadId, only?: ThreadId): void {
-    for (const child of this.ctx.threads.threads) {
-      if (child.parentThreadId !== parentId || child.archived || !needsUser(child) || (only !== undefined && child.id !== only)) continue;
+    for (const { row: child } of this.ctx.threads.glances.childrenOf(parentId)) {
+      if (!needsUser(child) || (only !== undefined && child.id !== only)) continue;
       const permissions = this.permissionRead(client, child.id), questions = this.questionRead(client, child.id);
       void permissions.promise.then(permissions.apply, () => undefined);
       void questions.promise.then(questions.apply, () => undefined);
@@ -71,7 +74,48 @@ export class Requests {
     }
   }
 
-  /** The same, for a thread that is gone while another one stays open. */
+  /** The reads of what a conversation that no page here has open asks, until its notices are out. */
+  readonly #unheard = new Map<ThreadId, Promise<void>>();
+
+  /** Set while what this conversation asks is still being read: a notice about it waits for that. */
+  reading(threadId: ThreadId): Promise<void> | undefined { return this.#unheard.get(threadId); }
+
+  /** One notice per request, whichever way this page learnt of it. */
+  announce(request: PermissionRequest | QuestionRequest): void {
+    this.ctx.layout.notify(requestKind(request), request.threadId, requestExcerpt(request) || null, 'request-' + request.id, request.id);
+  }
+
+  /**
+   * The core sends a request, and its answer, only to the pages that watch its
+   * conversation or the parent of it. Everywhere else the row alone tells that
+   * something waits, or that nothing does any more, so what is asked is read
+   * when the row may tell of a new one (`anew`).
+   */
+  readUnheard(client: Client, row: ThreadSummary, anew: boolean): void {
+    const { id } = row;
+    if (!needsUser(row)) {
+      if (!this.#unheard.has(id) && !this.hasRequest('permission', id) && !this.hasRequest('question', id)) return;
+      // Through a read of its own, which keeps an older one still out from bringing the answered request back.
+      this.mergePermissions(this.#permissions.begin(id).apply([], this.pendingPermissions), 'all');
+      this.mergeQuestions(this.#questions.begin(id).apply([], this.pendingQuestions), 'all');
+      return;
+    }
+    if (!anew) return;
+    const land = async <T extends PermissionRequest | QuestionRequest>(read: { promise: Promise<T[]>; apply: (rows: T[]) => void }, pending: () => readonly T[]): Promise<void> => {
+      const rows = await read.promise.catch(() => null);
+      if (!rows) return;
+      const known = new Set(pending().map(request => request.id));
+      read.apply(rows);
+      for (const request of pending()) if (request.threadId === id && !known.has(request.id)) this.announce(request);
+    };
+    const reading = Promise.all([
+      land(this.permissionRead(client, id), () => this.pendingPermissions),
+      land(this.questionRead(client, id), () => this.pendingQuestions)
+    ]).then(() => { if (this.#unheard.get(id) === reading) this.#unheard.delete(id); });
+    this.#unheard.set(id, reading);
+  }
+
+  /** `keepRequestsOf`, for a thread that is gone while another one stays open. */
   dropRequestsOf(threadId: ThreadId): void {
     const others = (id: ThreadId): boolean => id !== threadId;
     this.permissionRequests = requestsOf(this.permissionRequests, others);
@@ -216,7 +260,7 @@ export class Requests {
     }
   }
 
-  cancelReads(): void { this.#permissions.clear(); this.#questions.clear(); this.#secrets.clear(); }
+  cancelReads(): void { this.#unheard.clear(); this.#permissions.clear(); this.#questions.clear(); this.#secrets.clear(); }
 
   #settled(kind: string, id: string, threadId?: string): void {
     this.ctx.store.recovered(kind + ':' + id);
@@ -250,6 +294,18 @@ export class Requests {
     return sent;
   }
 
+  /** Still open, as far as this page knows. */
+  #asks(id: RequestId): boolean {
+    return this.pendingQuestions.some(row => row.id === id) || this.pendingPermissions.some(row => row.id === id);
+  }
+
+  /** Sends an answer, and again after a network that lost it as long as nobody else gave one. */
+  async #give(client: Client, id: RequestId, ask: () => Promise<unknown>): Promise<void> {
+    this.leaving.add(id);
+    try { await this.ctx.again(client, ask, () => this.#asks(id)); }
+    finally { this.leaving.delete(id); }
+  }
+
   answerQuestion(
     threadId: ThreadId,
     questionId: string,
@@ -271,19 +327,19 @@ export class Requests {
     const generation = this.ctx.clientGeneration;
     if (!client) return false;
     try {
-      await client.call('questions.answer', {
+      await this.#give(client, questionId, () => client.call('questions.answer', {
         threadId,
         questionId,
         optionIds,
         ...(text === undefined || text.length === 0 ? {} : { text }),
         ...(attachments.length === 0 ? {} : { attachments })
-      });
+      }));
       if (!this.ctx.currentClient(client, generation)) return false;
       this.resolveQuestion(questionId);
       return true;
     } catch (error) {
       // False gives the card back: a drop on a bad link must not leave it greyed out.
-      if (this.ctx.currentClient(client, generation) && this.pendingQuestions.some(row => row.id === questionId)) this.ctx.fail(error, 'question:' + questionId);
+      if (this.ctx.currentClient(client, generation) && this.#asks(questionId)) this.ctx.fail(error, 'question:' + questionId);
       return false;
     }
   }
@@ -297,13 +353,13 @@ export class Requests {
     const generation = this.ctx.clientGeneration;
     if (!client) return false;
     try {
-      await client.call('questions.skip', { threadId, questionId });
+      await this.#give(client, questionId, () => client.call('questions.skip', { threadId, questionId }));
       if (!this.ctx.currentClient(client, generation)) return false;
       this.resolveQuestion(questionId);
       return true;
     } catch (error) {
       if (!this.ctx.currentClient(client, generation)) return false;
-      if (this.pendingQuestions.some(row => row.id === questionId)) this.ctx.fail(error, 'question:' + questionId);
+      if (this.#asks(questionId)) this.ctx.fail(error, 'question:' + questionId);
       return false;
     }
   }
@@ -324,13 +380,14 @@ export class Requests {
     const generation = this.ctx.clientGeneration;
     if (!client) return false;
     try {
-      await client.call('permissions.answer', always === 'folder' ? { requestId, decision, always: true, scope: 'folder' } : always ? { requestId, decision, always } : { requestId, decision });
+      const params = always === 'folder' ? { requestId, decision, always: true, scope: 'folder' as const } : always ? { requestId, decision, always } : { requestId, decision };
+      await this.#give(client, requestId, () => client.call('permissions.answer', params));
       // Another connection holds the card now: false hands its buttons back.
       if (!this.ctx.currentClient(client, generation)) return false;
       this.resolvePermission(requestId);
       return true;
     } catch (error) {
-      if (this.ctx.currentClient(client, generation) && this.pendingPermissions.some(row => row.id === requestId)) this.ctx.fail(error, 'permission:' + requestId);
+      if (this.ctx.currentClient(client, generation) && this.#asks(requestId)) this.ctx.fail(error, 'permission:' + requestId);
       return false;
     }
   }

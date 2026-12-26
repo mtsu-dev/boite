@@ -92,9 +92,10 @@ the chat. The gear opens [Settings](images/phone/menu.png).
   Mark news as read applies only to News from Boite.
 - In a conversation the New messages line marks the first unread reply.
   Scroll to the bottom to clear it.
-- Tap a question above the message box to open it. Pick an option or type
-  your answer in the question itself. Back folds it first. You can switch
-  questions and come back to your picks without changing your message draft.
+- Tap a question above the message box to open it. Answer in Activity opens
+  it for you. Pick an option or type your answer in the question itself. Back
+  folds it first. You can switch questions and come back to your picks without
+  changing your message draft.
   Tap Answer to send. Sending stays visible until the machine replies. If
   the send fails, you can retry with the same choices.
 - The gear at the end of each list's header opens Settings; Back, or the
@@ -136,6 +137,21 @@ General. A paired phone gets Voice too, which shows whether the machine is
 ready to dictate and turns dictation on or off on that phone alone, and the
 task manager. The owner can open the terminal, with each shell in its own tab.
 Keyboard shortcut settings, server settings and conversation forks are on desktop.
+
+## Without a network
+
+- The phone keeps the conversations you opened last, up to eight for each
+  machine. Without a network they open from that copy: the line above the
+  message box says how old it is, as in "copy as of 14:02". The copy is
+  read-only until the machine answers, then it catches up in place.
+- In a conversation that was open when the network went, keep writing. Your
+  messages wait on the phone and go out in order, once each.
+- Stop, and your answers to questions and permission requests, wait too, and
+  the line above the message box says so. A Stop only ends the turn you
+  pressed it for.
+- A photo starts to leave as soon as it is in the message box, and a bar on it
+  shows how much of it has left, before Send and after. If the network goes
+  meanwhile, the photo goes again by itself. Take it out of the box and it stops.
 
 ## What a phone may do
 

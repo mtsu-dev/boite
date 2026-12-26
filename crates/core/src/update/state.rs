@@ -63,20 +63,29 @@ pub fn next(state: State, event: Event) -> Result<State> {
         }
         // Another screen of the owner asked first, maybe for the one before.
         (Install(_), state @ (Downloading(..) | Waiting(_) | Installing(_))) => state,
-        (Install(version), Blocked(release)) if release.version == version => {
-            refuse!("Boite {version} is too old for the journal of this one. A later one of its channel may follow it.")
-        }
-        (Install(version), _) => refuse!("Boite {version} is not what is offered now. Look again, then install that."),
+        (Install(version), Blocked(release)) if release.version == version => refuse!(
+            { "says": "update-old", "version": version },
+            "Boite {version} is too old for the journal of this one. A later one of its channel may follow it."
+        ),
+        (Install(version), _) => refuse!(
+            { "says": "update-other", "version": version },
+            "Boite {version} is not what is offered now. Look again, then install that."
+        ),
         (Newer(release), Downloading(..)) => Downloading(*release, (0, 0)),
         (Received(received, total), Downloading(release, _)) => Downloading(release, (received, total)),
         (Ready, Downloading(release, _)) => Waiting(release),
         (Quiet, Waiting(release)) => Installing(release),
         (Broke(why), Downloading(release, _) | Waiting(release) | Installing(release)) => Failed(Some(release), why),
         (Cancel, Downloading(release, _) | Waiting(release)) => Available(release),
-        (Cancel, Installing(_)) => refuse!("It is too late to stop: Boite comes back in a moment."),
-        (Follow(_), Downloading(release, _) | Waiting(release) | Installing(release)) => {
-            refuse!("An update to {} is under way: cancel it before changing the channel.", release.version)
-        }
+        (Cancel, Installing(_)) => refuse!(
+            { "says": "update-late" },
+            "It is too late to stop: Boite comes back in a moment."
+        ),
+        (Follow(_), Downloading(release, _) | Waiting(release) | Installing(release)) => refuse!(
+            { "says": "update-busy", "version": release.version },
+            "An update to {} is under way: cancel it before changing the channel.",
+            release.version
+        ),
         (Follow(_), _) => Checking(None),
         // News of what is over.
         (Found(_) | Unknown(_) | Newer(_) | Received(..) | Ready | Quiet | Broke(_) | Cancel, state) => state,

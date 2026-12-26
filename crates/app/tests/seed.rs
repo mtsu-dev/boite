@@ -164,6 +164,8 @@ async fn mochis(client: &Client, account: &accounts::Account) {
         let value = json!({ "name": name, "selection": runs, "status": "active" });
         let mochi = client.call::<mochis::Save>(&read(json!({ "value": value }))).await.unwrap().id;
         let opened = client.call::<mochis::Open>(&mochis::MochiParams { agent_id: mochi }).await.unwrap();
+        // It says who it is first.
+        rest(client, opened.thread_id).await;
         speak(client, opened.thread_id, prompt).await;
     }
 }

@@ -1,18 +1,21 @@
 //! What agents cost. The host measures, and only when somebody asks or watches an agent work.
 
 mod machine;
+mod own;
 pub mod whole;
+
+pub use own::give_back;
 
 use crate::{
     App,
     accounts::logins,
     error::{Result, log},
     memory::{self, Guard},
-    processes,
+    order, processes,
     router::{Ctx, Routes},
     settings::settings,
     terminals,
-    turns::Run,
+    turns::{self, Run},
 };
 use api::{
     Audience, ThreadId, Time,
@@ -22,6 +25,7 @@ use api::{
         Snapshot, ThreadResources, Usage, UsageParams,
     },
     threads::{Load, LoadChanged, Thread, ThreadStatus},
+    turns::StopParams,
 };
 use host::{ChildId, METERS, Measure, Process, Traffic};
 use parking_lot::Mutex;
@@ -77,8 +81,12 @@ pub fn routes(routes: &mut Routes) {
         };
         let (agent, runs) = (run.child, [run]);
         let measures = whole::measure(app, &runs, vec![]).await;
-        // One that is only starting is not measured yet. The turn it works on ends with it, as when it ends by itself.
-        whole::servers(app, &runs).into_keys().chain([agent]).for_each(|child| app.host.kill(child, Duration::ZERO));
+        let servers = whole::servers(app, &runs);
+        // Its work ends as with Stop. An agent that is only killed is started again a minute later.
+        let stop = StopParams { thread_id: asked.thread_id, expected_turn_id: None };
+        app.write(|tx| turns::stop_one(tx, stop))?;
+        // One that is only starting is not measured yet.
+        servers.into_keys().chain([agent]).for_each(|child| app.host.kill(child, Duration::ZERO));
         let killed = measures.iter().find(|measure| measure.child == agent).map_or(1, |it| it.load.processes);
         Ok(KillTreeAnswer { killed })
     });
@@ -124,14 +132,14 @@ fn agents(app: &'static App, measures: Vec<Measure>) -> Result<Vec<Agent>> {
         }
         Ok(agents)
     })?;
-    agents.sort_by(|a, b| b.measure.load.cpu_percent.total_cmp(&a.measure.load.cpu_percent));
+    order::by(&mut agents, |a, b| b.measure.load.cpu_percent.total_cmp(&a.measure.load.cpu_percent));
     Ok(agents)
 }
 
 /// Looks at the agents for as long as one of them works: what they use for the clients, what they start for whoever
 /// watches, and whether it is more than the person allows.
 pub fn start(app: &'static App) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let (mut guard, mut followed) = (Guard::default(), vec![]);
         loop {
             let (stirred, seen, works) = {
@@ -231,7 +239,7 @@ fn live(app: &App, thread: ThreadId, program: String, agent: &Measure) -> Vec<Pr
     let known = if agent.inside.is_empty() { &itself } else { &agent.inside[..] };
     let runs = known.iter().filter(|process| process.ended.is_none());
     let mut live: Vec<_> = runs.map(|process| processes::record(&app.secrets.known, thread, process)).collect();
-    live.sort_by_key(|record| Reverse(record.started_at));
+    order::by_key(&mut live, |record| Reverse(record.started_at));
     live
 }
 

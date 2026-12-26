@@ -4,6 +4,7 @@ use super::{Mochi, called, folder, routines, words::capped};
 use crate::{
     disk,
     error::{Result, refuse},
+    order,
     store::{Tx, View},
 };
 use api::{
@@ -44,7 +45,7 @@ fn of(brain: &Path, routine: RoutineId) -> Vec<Run> {
             Some(Run { routine, path, at: Time(at.to_zoned(TimeZone::UTC).ok()?.timestamp().as_millisecond()) })
         })
         .collect();
-    runs.sort_by_key(|run| Reverse((run.at, run.path.clone())));
+    order::by_key(&mut runs, |run| Reverse((run.at, run.path.clone())));
     runs
 }
 
@@ -98,7 +99,7 @@ pub fn list(view: &View, asked: CheckpointsParams) -> Result<Vec<Checkpoint>> {
             let folders = fs::read_dir(mochi.brain.join(FOLDER)).into_iter().flatten().flatten();
             let routines = folders.filter_map(|folder| folder.file_name().to_str()?.parse().ok());
             let mut last: Vec<_> = routines.filter_map(|id| of(&mochi.brain, id).into_iter().next()).collect();
-            last.sort_by_key(|run| Reverse(run.at));
+            order::by_key(&mut last, |run| Reverse(run.at));
             last
         }
     };

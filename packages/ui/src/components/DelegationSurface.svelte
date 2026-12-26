@@ -111,8 +111,7 @@
   }
 
   function save(patch: Partial<DelegationConfig>): void {
-    if (!store.owner) return;
-    void store.configureDelegation({ ...config, ...patch });
+    void store.configureDelegation(() => patch);
   }
 
   let profilesBox = $state<HTMLElement>();
@@ -121,21 +120,22 @@
   async function addProfile(): Promise<void> {
     const choice = store.defaultChoice();
     if (!choice?.model || !store.owner) return;
-    const profile: DelegationProfile = {
+    const profile: Omit<DelegationProfile, 'name'> = {
       id: `agent-${Date.now().toString(36)}`,
-      name: fill(strings.delegation.profileName, { count: String(config.profiles.length + 1) }),
       providerId: choice.providerId,
       accountId: choice.accountId,
       model: choice.model,
       effort: choice.effort
     };
-    await store.configureDelegation({ ...config, profiles: [...config.profiles, profile] });
+    await store.configureDelegation(({ profiles }) => ({
+      profiles: [...profiles, { ...profile, name: fill(strings.delegation.profileName, { count: String(profiles.length + 1) }) }]
+    }));
     await tick();
     profilesBox?.querySelector(`[data-profile-id="${profile.id}"]`)?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function patchProfile(profile: DelegationProfile, patch: Partial<DelegationProfile>): void {
-    save({ profiles: config.profiles.map(entry => entry.id === profile.id ? { ...entry, ...patch } : entry) });
+    void store.configureDelegation(({ profiles }) => ({ profiles: profiles.map(entry => entry.id === profile.id ? { ...entry, ...patch } : entry) }));
   }
 
   function profileChoice(profile: DelegationProfile): Choice {
@@ -290,18 +290,18 @@
         <div class="settings" data-testid="delegation-settings">
           <label class="switch-row">
             <span><strong>{strings.delegation.enabled}</strong><small>{strings.delegation.enabledHint}</small></span>
-            <input type="checkbox" role="switch" checked={config.enabled} disabled={store.delegationSaving} onchange={(event) => save({ enabled: event.currentTarget.checked, paused: false })} />
+            <input type="checkbox" role="switch" checked={config.enabled} onchange={(event) => save({ enabled: event.currentTarget.checked, paused: false })} />
           </label>
           {#if config.enabled}
             <label class="switch-row">
               <span><strong>{strings.delegation.anyModel}</strong><small>{strings.delegation.anyModelHint}</small></span>
-              <input type="checkbox" role="switch" data-testid="delegation-any-model" checked={config.anyModel !== false} disabled={store.delegationSaving} onchange={(event) => save({ anyModel: event.currentTarget.checked })} />
+              <input type="checkbox" role="switch" data-testid="delegation-any-model" checked={config.anyModel !== false} onchange={(event) => save({ anyModel: event.currentTarget.checked })} />
             </label>
           {/if}
 
           <div class="profiles-head">
             <span><strong class="ui-label">{strings.delegation.profiles}</strong><small>{strings.delegation.profilesHint}</small></span>
-            <button type="button" class="quiet small" data-testid="delegation-add-profile" disabled={store.delegationSaving} onclick={() => void addProfile()}><Plus size={14} /><span class="ui-label">{strings.delegation.addProfile}</span></button>
+            <button type="button" class="quiet small" data-testid="delegation-add-profile" onclick={() => void addProfile()}><Plus size={14} /><span class="ui-label">{strings.delegation.addProfile}</span></button>
           </div>
           <div class="profiles" bind:this={profilesBox}>
             {#each config.profiles as profile (profile.id)}
@@ -309,17 +309,17 @@
               {@const model = store.modelOf(choice)}
               <div class="profile" data-testid="delegation-profile" data-profile-id={profile.id}>
                 <input aria-label={strings.delegation.profileLabel} value={profile.name} maxlength="80" onchange={(event) => patchProfile(profile, { name: event.currentTarget.value })} />
-                <ModelPicker {store} {choice} onpick={(patch) => pickProfile(profile, patch)} disabled={store.delegationSaving} />
+                <ModelPicker {store} {choice} onpick={(patch) => pickProfile(profile, patch)} />
                 {#if model?.effort?.levels.length}
                   <EffortSlider levels={model.effort.levels} active={profile.effort ?? model.effort.default ?? null} onpick={(effort) => patchProfile(profile, { effort })} />
                 {/if}
-                <button type="button" class="ghost small icon" aria-label={strings.delegation.removeProfile} onclick={() => save({ profiles: config.profiles.filter(entry => entry.id !== profile.id)})}><Trash2 size={14} /></button>
+                <button type="button" class="ghost small icon" aria-label={strings.delegation.removeProfile} onclick={() => void store.configureDelegation(({ profiles }) => ({ profiles: profiles.filter(entry => entry.id !== profile.id) }))}><Trash2 size={14} /></button>
               </div>
             {/each}
           </div>
 
           {#if config.enabled}
-            <button type="button" class="quiet pause" data-testid="delegation-pause" disabled={store.delegationSaving} onclick={() => config.paused ? void store.resumeDelegation() : save({ paused: true })}>
+            <button type="button" class="quiet pause" data-testid="delegation-pause" onclick={() => config.paused ? void store.resumeDelegation() : save({ paused: true })}>
               {#if config.paused}<Play size={14} /><span class="ui-label">{strings.delegation.resume}</span>{:else}<Pause size={14} /><span class="ui-label">{strings.delegation.pause}</span>{/if}
             </button>
           {/if}

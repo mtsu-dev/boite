@@ -12,9 +12,11 @@
    * and an optional dismiss. Its ground is the tone's soft wash, no
    * hairline; a toast (`floating`) adds the overlays' one elevation.
    * `docked` gives it the composer's column; `replaces` sizes it for the
-   * composer's slot, where it stands when the thread cannot run.
+   * composer's slot, where it stands when the thread cannot run; `strip`
+   * for the line over a composer that still takes words, in place of the
+   * working line and as tall, so the conversation above keeps its place.
    */
-  let { icon: Icon, tone = 'info', title, meta, detail, tip, info, docked = false, replaces = false, floating = false, role = 'status', label, testid, kind, ids, actions, children, ondismiss, dismissId }: {
+  let { icon: Icon, tone = 'info', title, meta, detail, tip, info, docked = false, replaces = false, strip = false, floating = false, role = 'status', label, testid, kind, ids, actions, children, ondismiss, dismissId }: {
     icon: typeof Info;
     /** Its ink and wash: said only, a warning, broken, or done. */
     tone?: 'info' | 'caution' | 'danger' | 'success';
@@ -28,6 +30,8 @@
     docked?: boolean;
     /** Rendered in the composer's slot under the dock's strip: the box's width and the gap it keeps under it. */
     replaces?: boolean;
+    /** Over the composer, where the working line stands: its height and its gap (ComposerFoot.svelte). */
+    strip?: boolean;
     /** A toast: the same notice over the page, with the overlays' elevation. */
     floating?: boolean;
     role?: 'status' | 'alert';
@@ -54,7 +58,7 @@
   });
 </script>
 
-<div bind:this={root} class="notice" class:docked class:replaces class:floating data-tone={tone} data-testid={testid} data-kind={kind} {role} aria-label={label}>
+<div bind:this={root} class="notice" class:docked class:replaces class:strip class:floating data-tone={tone} data-testid={testid} data-kind={kind} {role} aria-label={label}>
   <span class="mark" aria-hidden="true"><Icon size={16} strokeWidth={1.75} /></span>
   <div class="notice-body">
   <div class="text">
@@ -103,7 +107,9 @@
   /* The composer's own column, so the notice sits on it rather than across the pane. */
   .docked { flex: none; width: min(calc(100% - 40px), var(--content)); margin: 0 auto 8px; }
   /* In the composer's slot, under its strip: the box's width and its bottom gap. */
-  .docked.replaces { width: 100%; max-width: var(--content); margin: 0 auto 16px; }
+  .docked.replaces, .docked.strip { width: 100%; max-width: var(--content); margin: 0 auto 16px; }
+  /* As tall as the working line with its gap (ComposerFoot's strip and the dock's row, 40 px and 48 on a phone). */
+  .docked.strip { min-height: 36px; margin-bottom: 4px; padding-block: 2px; }
   /* The mark sits on the first line's height, whatever wraps under it. */
   .mark { display: flex; flex: none; align-items: center; height: 1.4em; margin-block: var(--first-line); color: var(--tone); }
   /* The words and the actions wrap together; the close keeps its corner. */
@@ -124,7 +130,14 @@
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* A phone row is short: the words wrap beside the buttons, which go under them only past a few words' width. */
     .text { flex: 1 1 10em; }
+    /* The "i" answers over 44 px and stands on its line's middle, whose height it leaves alone. */
+    .line :global(.info-tip) { margin-block: calc((1.4 * var(--text-sm) - var(--touch-target)) / 2); }
     .docked { width: calc(100% - 24px); }
-    .docked.replaces { width: 100%; margin-bottom: max(10px, env(safe-area-inset-bottom)); }
+    .docked.replaces, .docked.strip { width: 100%; }
+    .docked.replaces { margin-bottom: max(10px, env(safe-area-inset-bottom)); }
+    /* Its button is drawn a step lower than a finger's 44 px and answers over them. */
+    .docked.strip { --control-sm: 32px; min-height: 40px; margin-bottom: 8px; padding-block: 4px; }
+    .strip .actions :global(button) { position: relative; min-height: 0; height: var(--control-sm); }
+    .strip .actions :global(button::after) { content: ''; position: absolute; inset: -7px 0; }
   }
 </style>

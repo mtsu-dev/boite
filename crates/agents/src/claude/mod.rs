@@ -26,7 +26,7 @@ mod splice;
 mod steps;
 mod stream;
 
-use crate::{Background, Codec, Command, Event, Out, Outcome, Prompt, Session, Stand, read::string, uuid};
+use crate::{Background, Codec, Command, Event, Out, Outcome, Prompt, Session, Stand, read::string, uuid, written};
 use api::{
     messages::Tool,
     threads::{PermissionMode, Phase},
@@ -40,7 +40,7 @@ use limit::Limit;
 pub use models::{canonical, start};
 pub use past::File;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value, json, value::RawValue};
 pub use splice::since;
 use std::{collections::BTreeMap, mem::take, time::Duration};
 
@@ -332,8 +332,8 @@ impl Codec for Claude {
         }
     }
 
-    fn save(&self) -> Value {
-        serde_json::to_value(self).expect("the state serialises")
+    fn save(&self) -> Box<RawValue> {
+        written(self)
     }
 }
 

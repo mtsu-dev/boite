@@ -236,6 +236,31 @@ test('Grain is visible above solid and acrylic surfaces and the settings fit a p
   expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
 }, 30_000);
 
+test('a Settings page read for the first time pushes nothing down as its answer comes', async () => {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await page.navigate(`${uiUrl}/?fake=1&open=recent`);
+  await page.waitFor(`document.querySelector('${id('nav-settings')}')`);
+  await page.click(id('nav-settings'));
+  await page.waitFor(`document.querySelector('${id('settings-home-page')}')`);
+  // A machine answers after the page is drawn, never within the click.
+  await page.evaluate(`(() => { const { client } = globalThis.__boiteTest.workspace.primary, call = client.call.bind(client); client.call = async (...asked) => { await new Promise(done => setTimeout(done, 100)); return call(...asked); }; })()`);
+  // What the machine's answer brings, then the card under it.
+  for (const [tab, brought, last] of [['brain', 'brain-path', 'boite-instructions'], ['diagnostics', 'diagnostics-problems', 'diagnostics-log']] as const) {
+    await page.evaluate(`(() => {
+      window.pushed = [];
+      window.watched = new PerformanceObserver(list => { for (const shift of list.getEntries()) for (const { node, previousRect: was, currentRect: now } of shift.sources) {
+        const box = node instanceof Element ? node : node?.parentElement;
+        if (box?.closest('.page') && was.height && now.height && now.y - was.y > 2) pushed.push(box.tagName + ' ' + (box.closest('[data-testid]')?.dataset.testid ?? ''));
+      } });
+      watched.observe({ type: 'layout-shift' });
+    })()`);
+    await page.click(id(`settings-tab-${tab}`));
+    await page.waitFor(`['${id(brought)}', '${id(last)}'].every(card => document.querySelector(card)?.checkVisibility())`);
+    await settled();
+    expect([tab, await page.evaluate<string[]>(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => { watched.disconnect(); done(pushed); })))`)]).toEqual([tab, []]);
+  }
+}, 30_000);
+
 test('the Limits page turns the monitoring of each account on and off', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
   // Resizing removes the phone panel through an asynchronous history.back().

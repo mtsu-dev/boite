@@ -21,6 +21,7 @@
   import { mobileOverlay } from '../lib/mobile-history';
   import { glides } from '../lib/motion';
   import type { MediaItem } from '../lib/media-gallery';
+  import { percent } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import {
     FITTED, MAX_SCALE, SLOP, bounded, dragAxis, dragFade, isDoubleTap, released, toggledZoom, wheelScale, zoomAround,
@@ -72,6 +73,8 @@
   }
 
   function portal(node: HTMLElement) {
+    // Its code can arrive after Settings covered the conversation the picture is in.
+    if (!node.closest('.settings-layer') && document.querySelector('.settings-layer.over')) onclose();
     document.body.append(node);
     document.body.classList.add('viewing-media');
     return { destroy() {
@@ -333,7 +336,8 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={onkeydown} />
+<!-- Only Settings opening over the chat presses the page's body, which the viewer covers: `App.svelte`. -->
+<svelte:window onkeydowncapture={onkeydown} onpointerdown={event => { if (event.target === document.body) dismiss(); }} />
 
 <div class="viewer" class:closing={overlay.closing} bind:this={dialog} use:portal use:overlay.attach onanimationend={overlay.end}
   role="dialog" aria-modal="true" aria-label={item.name || strings.media.viewer} data-testid="image-viewer">
@@ -371,7 +375,7 @@
   {#if isImage}
     <div class="zoom surface" style:opacity={1 - fade}>
       <button type="button" class="ghost icon" onclick={() => zoomTo(view.scale - 0.5)} disabled={view.scale <= 1} aria-label={strings.artifacts.zoomOut} title={strings.artifacts.zoomOut}><Minus size={17} /></button>
-      <button type="button" class="ghost fit" onclick={() => zoomTo(1)} aria-label={strings.artifacts.fitImage} title={strings.artifacts.fitImage}><Maximize2 size={16} /><span class="ui-label">{Math.round(view.scale * 100)}%</span></button>
+      <button type="button" class="ghost fit" onclick={() => zoomTo(1)} aria-label={strings.artifacts.fitImage} title={strings.artifacts.fitImage}><Maximize2 size={16} /><span class="ui-label">{percent(view.scale * 100)}</span></button>
       <button type="button" class="ghost icon" onclick={() => zoomTo(view.scale + 0.5)} disabled={view.scale >= MAX_SCALE} aria-label={strings.artifacts.zoomIn} title={strings.artifacts.zoomIn}><Plus size={17} /></button>
     </div>
   {/if}
@@ -398,9 +402,9 @@
     display: flex;
     flex-direction: column;
     padding: max(var(--edge), env(safe-area-inset-top)) 0 max(var(--edge), env(safe-area-inset-bottom));
-    animation: appear var(--dur-2) ease-out;
+    animation: appear var(--dur-2) ease-out var(--motion-lead);
   }
-  .viewer.closing { animation: disappear var(--dur-2) ease-in forwards; }
+  .viewer.closing { animation: disappear var(--dur-2) ease-in var(--motion-lead) forwards; }
   .shade { position: absolute; inset: 0; background: var(--sheet-scrim); }
   .toolbar {
     position: relative;
@@ -430,7 +434,7 @@
   .backdrop:hover:not(:disabled) { background: none; }
   img, video { position: relative; grid-area: 1 / 1; max-width: calc(100% - 32px); max-height: calc(100% - 32px); object-fit: contain; border-radius: var(--radius-md); box-shadow: var(--shadow-e3); transform-origin: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   /* Once its size is known the picture is sized to fit, and a zoom may take it past the stage. */
-  img.sized { max-width: none; max-height: none; animation: reveal var(--dur-3) var(--ease-out-quint); }
+  img.sized { max-width: none; max-height: none; animation: reveal var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   img.zoomed { cursor: grab; }
   img.zoomed:active { cursor: grabbing; }
   .settling { transition: transform var(--dur-2) var(--ease-out-quint); }

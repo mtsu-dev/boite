@@ -8,7 +8,7 @@
   import { tick, untrack } from 'svelte';
   import { AtSign, Download, Maximize2, Minus, Plus, Save, Scan, CircleAlert, FileX } from '@lucide/svelte';
   import type { FileContent } from '@boite/contracts';
-  import { bytes } from '../lib/format';
+  import { bytes, percent } from '../lib/format';
   import { baseName } from '../lib/right-panel.svelte';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
@@ -428,7 +428,7 @@
       >
         <Minus size={13} strokeWidth={1.75} />
       </button>
-      <span class="percent ui-label" data-testid="file-zoom">{Math.round(scale * 100)}%</span>
+      <span class="percent ui-label" data-testid="file-zoom">{percent(scale * 100)}</span>
       <button
         type="button"
         class="ghost small icon"

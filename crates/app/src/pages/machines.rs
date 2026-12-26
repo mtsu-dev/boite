@@ -1,39 +1,50 @@
 //! The machines of one person and their devices: the group they make, the link that lets one more in, and the way into
 //! the group of another machine.
 
-use super::{OURS, Page, mcp::typed};
+use super::{
+    OURS, Page, policy,
+    reach::{self, Waits},
+    roster,
+};
 use crate::{
     app::Order,
-    form::{Field, Form, button, button_wide, sure_button, sure_wide},
-    sheet::Look,
-    texts::{CLOSE, CONNECT, Text},
+    form::{CONTROL, Field, Form, TEXT_HEAD, button, button_wide, sure_sign, sure_sign_wide},
+    sheet::{COPIED, IS_COPIED, Look, Setter, icon_button},
+    texts::{BROWSER, CLOSE, CONNECT, COPY_LINK, Text},
+    theme::{Face, TEXT_META, Theme, icon},
     times::local,
     updates,
+    words::Words,
 };
 use api::{
     ById, Empty, Time,
+    devices::{List, Revoke, RevokeParams, Role as May, Session},
     group::{
-        AddDevice, CancelDevice, CancelParams, Device, DeviceLink, Get, Group, Join, JoinParams, Leave, Machine,
-        MachineParams, NameParams, Remove, Rename, RevokeDevice,
+        AddDevice, CancelDevice, CancelParams, Device, DeviceLink, Get, Group, Join, JoinParams, Leave, NameParams,
+        Rename, RevokeDevice,
     },
+    policy::Rule,
 };
-use egui::{Color32, Key, Rect, Role, Sense, WidgetInfo, vec2};
+use egui::{Color32, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 use qrcode::{EcLevel, QrCode};
 
-const MACHINES: Text = Text("Machines", "Machines");
-const GROUP: Text = Text("Group", "Groupe");
+pub const MACHINES: Text = Text("Machines", "Machines");
+pub const GROUP: Text = Text("Group", "Groupe");
 const INTRO: Text = Text(
     "Your machines and your phones, in one group. Each machine reaches the others on its own, and a phone added on any of them reaches all of them. Every machine of a group has full control of the others: group only what is yours.",
     "Vos machines et vos téléphones, dans un seul groupe. Chaque machine joint les autres toute seule, et un téléphone ajouté sur l'une d'elles les atteint toutes. Chaque machine d'un groupe a le contrôle total des autres\u{a0}: ne groupez que ce qui est à vous.",
 );
+const PAIRED: Text = Text("Paired devices", "Appareils associés");
+const FULL: Text = Text("Full access to this machine", "Accès complet à cette machine");
+const GUEST: Text = Text("Conversations, without settings or terminals", "Conversations, sans réglages ni terminaux");
 const NAME: Text = Text("Group name", "Nom du groupe");
-const LAST_SEEN: Text = Text("Last seen {}", "Dernière connexion {}");
-const REMOVE: Text = Text("Remove from the group", "Retirer du groupe");
+pub const REMOVE: Text = Text("Remove from the group", "Retirer du groupe");
 const DEVICES: Text = Text("Devices of the group", "Appareils du groupe");
 const ADDED: Text = Text("Added {}", "Ajouté le {}");
 const ONLINE: Text = Text("Online now", "En ligne");
 const LAST_ONLINE: Text = Text("Last online {}", "Dernière connexion le {}");
 const NEVER: Text = Text("No connection recorded", "Aucune connexion enregistrée");
+const PHONE: Text = Text("Phone", "Téléphone");
 const LEGACY: Text =
     Text("Moves to the group key the next time it connects", "Passe à la clé du groupe à sa prochaine connexion");
 const TO_GROUP: Text = Text(
@@ -44,7 +55,7 @@ const ALONE: Text = Text(
     "Add a phone, a computer or a server here, or join another group with its link.",
     "Ajoutez ici un téléphone, un ordinateur ou un serveur, ou rejoignez un autre groupe avec son lien.",
 );
-const ADD: Text = Text("Add a device", "Ajouter un appareil");
+pub const ADD: Text = Text("Add a device", "Ajouter un appareil");
 const SCAN: Text = Text("Scan with your phone", "Scannez avec votre téléphone");
 const SCAN_HINT: Text = Text(
     "Open Boite on the phone and tap Scan the code. On a computer, copy the link and paste it under Join.",
@@ -52,17 +63,12 @@ const SCAN_HINT: Text = Text(
 );
 const QR: Text = Text("The link that adds a device, as a QR code", "Le lien qui ajoute un appareil, en QR code");
 const LINK: Text = Text("Link for a computer", "Lien pour un ordinateur");
-const COPY_LINK: Text = Text("Copy link", "Copier le lien");
 const EXPIRES: Text = Text("Works once, until {}", "Valable une seule fois, jusqu'à {}");
 const EXPIRED: Text = Text(
     "This link expired at {} and no longer adds a device. Make a new one.",
     "Ce lien a expiré à {} et n'ajoute plus d'appareil. Créez-en un nouveau.",
 );
 const RENEW: Text = Text("New link", "Nouveau lien");
-const ONLY_HERE: Text = Text(
-    "This link only works on this computer: Boite does not listen on the local network yet.",
-    "Ce lien ne marche que sur cet ordinateur\u{a0}: Boite n'écoute pas encore sur le réseau local.",
-);
 const JOIN: Text = Text("Link from another machine", "Lien d'une autre machine");
 const JOIN_HINT: Text = Text(
     "On a machine of the group, open Settings, Machines and updates, Add a device, copy the link and paste it here. This machine joins that group, and its phones come along.",
@@ -88,8 +94,8 @@ pub struct Machines {
     half: Half,
     /// How many machines and devices the group had: a link is for one, and spent once there is one more.
     members: usize,
-    /// The link to the group of another machine, as it is written.
-    link: String,
+    /// What the link on screen is made again for.
+    waits: Waits,
 }
 
 impl Machines {
@@ -116,22 +122,36 @@ pub fn show(form: &mut Form, kept: &mut Machines) {
         Some(Err(reason)) => return form.card(words.say(GROUP), |form| form.note(reason, danger)),
         Some(Ok(group)) => group.as_ref(),
     };
-    let now = group.map_or(0, |group| group.cores.len() + group.devices.len());
-    if kept.members > 0 && now > kept.members {
-        form.orders.push(Order::Unlearn(|facts| facts.forget::<AddDevice>()));
+    let devices = group.map_or(&[][..], |group| &group.devices);
+    let here = view.store.facts.known::<List>();
+    let loose: Vec<_> = here.into_iter().flatten().filter(|one| !one.group && !is_among(devices, one)).collect();
+    // Nothing is counted before both lists are there, and a link may be used while the person is elsewhere.
+    if here.is_some() {
+        let now = group.map_or(0, |group| group.cores.len()) + devices.len() + loose.len();
+        if kept.members > 0 && now > kept.members {
+            // If it is not the one that was used, nobody would see any longer that it still lets a device in.
+            form.orders.extend(end(form));
+        }
+        kept.members = now;
     }
-    kept.members = now;
+    let own = group.and_then(|group| group.cores.iter().find(|core| core.core_id == group.own));
+    if kept.waits.came(form, own) {
+        form.orders.extend(again(form));
+    }
     form.card(words.say(GROUP), |form| together(form, group));
-    if let Some(group) = group.filter(|group| !group.devices.is_empty()) {
-        form.card(words.say(DEVICES), |form| group.devices.iter().for_each(|one| device(form, group, one)));
+    if !devices.is_empty() || !loose.is_empty() {
+        form.card(words.say(if group.is_some() { DEVICES } else { PAIRED }), |form| {
+            group.into_iter().for_each(|group| devices.iter().for_each(|one| device(form, group, one)));
+            loose.into_iter().for_each(|one| session(form, one));
+        });
     }
     form.card(words.say(CONNECT), |form| {
         let is_alone = group.is_none_or(|group| group.cores.len() < 2);
-        add(form, is_alone);
+        add(form, is_alone, &mut kept.waits);
         if is_alone {
-            join(form, &mut kept.link);
+            join(form);
         } else {
-            kept.link.clear();
+            form.part("link", true, |form| form.forget(words.say(JOIN)));
         }
         if group.is_some_and(|group| group.cores.len() > 1) && form.sure("", words.say(LEAVE)) {
             form.orders.push(Order::change::<Leave>(Empty {}));
@@ -150,22 +170,19 @@ fn together(form: &mut Form, group: Option<&Group>) {
     if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
         form.orders.push(Order::change::<Rename>(NameParams { name: name.trim().into() }));
     }
-    group.cores.iter().for_each(|one| machine(form, group, one));
+    group.cores.iter().for_each(|one| roster::machine(form, group, one));
+    if group.cores.len() > 1 {
+        roster::roles(form, group);
+    }
 }
 
-fn machine(form: &mut Form, group: &Group, one: &Machine) {
-    let words = form.view.set.words;
-    let is_own = one.core_id == group.own;
-    let seen = one.last_seen_at.filter(|_| !is_own).map(|at| words.fill(LAST_SEEN, words.moment(at)));
-    let own = is_own.then(|| words.say(OURS).to_string());
-    let under = [own, one.addresses.first().cloned(), seen];
-    let order = Order::change::<Remove>(MachineParams { core_id: one.core_id.clone() });
-    row(form, (&one.core_id, &one.name), under, (!is_own).then_some(order));
+fn moment(words: &Words, at: Time) -> String {
+    format!("{}, {}", words.date(local(at)), words.clock(at))
 }
 
 fn device(form: &mut Form, group: &Group, one: &Device) {
     let words = form.view.set.words;
-    let day = |at: Time| words.date(local(at));
+    let day = |at| moment(words, at);
     let seen = match (one.online, one.last_seen_at) {
         (Some(true), _) => words.say(ONLINE).into(),
         (_, Some(at)) => words.fill(LAST_ONLINE, day(at)),
@@ -177,27 +194,71 @@ fn device(form: &mut Form, group: &Group, one: &Device) {
     let added = [added, by].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let legacy = (one.legacy == Some(true)).then(|| words.say(LEGACY).to_string());
     let order = Order::change::<RevokeDevice>(ById { id: one.id.clone() });
-    row(form, (&one.id, &one.name), [Some(added).filter(|added| !added.is_empty()), Some(seen), legacy], Some(order));
+    let may = Some(words.say(may(one.role)).to_string());
+    row(form, (&one.id, &one.name), [may, Some(added).filter(|added| !added.is_empty()), Some(seen), legacy], order);
 }
 
-/// A machine or a device, with what sends it away: it asks once more before.
-fn row(form: &mut Form, (id, name): (&str, &str), under: [Option<String>; 3], away: Option<Order>) {
+/// Whether the group lists it.
+fn is_among(devices: &[Device], one: &Session) -> bool {
+    devices.iter().any(|device| device.sessions.contains(&one.id))
+}
+
+/// One that this machine let in, and that the group does not know.
+fn session(form: &mut Form, one: &Session) {
+    let words = form.view.set.words;
+    let added = words.fill(ADDED, moment(words, one.created_at));
+    let seen = words.fill(LAST_ONLINE, moment(words, one.last_seen_at));
+    let order = Order::change::<Revoke>(RevokeParams { session_id: one.id });
+    let under = [words.say(may(one.role)).to_string(), added, seen].map(Some);
+    row(form, (&one.id.to_string(), &one.client.name), under, order);
+}
+
+const fn may(role: May) -> Text {
+    match role {
+        May::Owner => FULL,
+        May::Device => GUEST,
+    }
+}
+
+/// A device, with what sends it away: it asks once more before.
+fn row<const N: usize>(form: &mut Form, (id, name): (&str, &str), under: [Option<String>; N], away: Order) {
     let set = form.view.set;
     let remove = set.words.say(REMOVE);
     let under = under.into_iter().flatten().collect::<Vec<_>>().join(" · ");
     form.part(id, true, |form| {
-        let wide = if away.is_some() { sure_wide(form.ui, set, (name, remove)) } else { 0.0 };
-        let place = form.told(name, "", &under, wide);
-        if let Some(order) = away
-            && sure_button(form.ui, set, place, (name, remove))
-        {
-            form.orders.push(order);
+        // The names that a browser and a phone without one give themselves, and the system of the browser of a computer.
+        let first = name.split(' ').next().unwrap_or_default().to_lowercase();
+        let is_browser = ["browser", "windows", "macos", "linux", "chromeos"].contains(&&*first);
+        form.sign(if is_browser { icon::GLOBE } else { icon::PHONE });
+        let name = match &*name.to_lowercase() {
+            "phone" | "pwa" => set.words.say(PHONE),
+            "browser" => set.words.say(BROWSER),
+            _ => name,
+        };
+        let place = form.told(name, "", &under, sure_sign_wide(form.ui, set, (name, remove)));
+        if sure_sign(form.ui, set, place, (name, remove), icon::TRASH) {
+            form.orders.push(away);
         }
     });
 }
 
+/// The link lets nobody in any longer.
+fn cancel(form: &Form) -> Option<Order> {
+    let link = form.view.store.facts.known::<AddDevice>()?;
+    Some(Order::tell::<CancelDevice>(CancelParams { url: link.url.clone() }))
+}
+
+fn end(form: &Form) -> Vec<Order> {
+    cancel(form).into_iter().chain([Order::Unlearn(|facts| facts.forget::<AddDevice>())]).collect()
+}
+
+/// Another link, and the end of the one before it.
+fn again(form: &Form) -> Vec<Order> {
+    cancel(form).into_iter().chain([Order::learn::<AddDevice>(Empty {})]).collect()
+}
+
 /// The way in for one more device: a link, that a phone reads as a code.
-fn add(form: &mut Form, is_alone: bool) {
+fn add(form: &mut Form, is_alone: bool, waits: &mut Waits) {
     let (words, theme) = (form.view.set.words, form.view.set.theme);
     let about = words.say(if is_alone { ALONE } else { TO_GROUP });
     let new = || Order::learn::<AddDevice>(Empty {});
@@ -213,61 +274,102 @@ fn add(form: &mut Form, is_alone: bool) {
     };
     let left = link.expires_at.0 - Time::now().0;
     let until = words.clock(link.expires_at);
-    if left <= 0 {
+    let closes = if left <= 0 {
         form.note(&words.fill(EXPIRED, until), theme.danger);
         if form.button("", "", words.say(RENEW), Look::Primary) {
             form.orders.push(new());
         }
+        form.button("", "", words.say(CLOSE), Look::Outline)
     } else {
         form.ui.ctx().request_repaint_after_secs(left as f32 / 1000.0);
-        invited(form, link, &until);
-    }
-    if form.button("", "", words.say(CLOSE), Look::Outline) {
-        form.orders.push(Order::Unlearn(|facts| facts.forget::<AddDevice>()));
-        form.orders.push(Order::tell::<CancelDevice>(CancelParams { url: link.url.clone() }));
+        // It lets a device in: it is copied, and shown only as the code.
+        if reach::offers(form, &link.url, waits) {
+            scan(form, link, &words.fill(EXPIRES, until))
+        } else {
+            let place = form.told(words.say(LINK), "", &words.fill(EXPIRES, until), ends_wide(form.view.set));
+            ends(form, link, place)
+        }
+    };
+    if closes {
+        *waits = Waits::default();
+        form.orders.extend(end(form));
     }
 }
 
 /// Into the group of another machine, that will have full control of this one: to leave the field does not do it.
-fn join(form: &mut Form, link: &mut String) {
+fn join(form: &mut Form) {
     let words = form.view.set.words;
-    let look = Field { wide: 380.0, secret: true, ..Field::default() };
-    let entered = form.held(words.say(JOIN)).is_some() && form.ui.input(|input| input.key_pressed(Key::Enter));
-    form.about(words.say(JOIN_HINT));
-    typed(form, words.say(JOIN), "", link, look);
-    form.part("join", !link.trim().is_empty(), |form| {
+    let look = Field { wide: 380.0, secret: true, stays: true, ..Field::default() };
+    let held = policy::lock(&form.view, &[Rule::NetworkGroups]);
+    let may = held.is_none();
+    let (mut link, mut entered) = (String::new(), false);
+    form.part("link", may, |form| {
+        form.about(words.say(JOIN_HINT));
+        form.lock(held);
+        entered = form.field(words.say(JOIN), "", "", look).is_some();
+        link = form.held(words.say(JOIN)).unwrap_or_default().trim().into();
+    });
+    form.part("join", may && !link.is_empty(), |form| {
         if form.button("", "", words.say(ENTER), Look::Outline) || (entered && form.ui.is_enabled()) {
-            form.orders.push(Order::change::<Join>(JoinParams { invite: link.trim().into() }));
+            form.orders.push(Order::change::<Join>(JoinParams { invite: link }));
         }
     });
 }
 
-fn invited(form: &mut Form, link: &DeviceLink, until: &str) {
-    let (set, words) = (form.view.set, form.view.set.words);
-    // It lets a device in: it is copied, and shown only as the code.
-    let is_near = ["//127.", "//localhost", "//[::1]"].iter().any(|host| link.url.contains(host));
-    if is_near {
-        form.note(words.say(ONLY_HERE), set.theme.muted);
-    } else {
-        form.note(&format!("{}\n{}", words.say(SCAN), words.say(SCAN_HINT)), set.theme.foreground);
-        // What a computer joins with is in the copied link alone, which leaves the code easier to read.
-        code(form, link.url.split('#').next().unwrap_or_default());
+/// The code beside what to do with it.
+fn scan(form: &mut Form, link: &DeviceLink, until: &str) -> bool {
+    let (set, words, theme) = (form.view.set, form.view.set.words, form.view.set.theme);
+    // What a computer joins with is in the copied link alone, which leaves the code easier to read.
+    let url = link.url.split('#').next().unwrap_or_default();
+    let Ok(squares) = QrCode::with_error_correction_level(url, EcLevel::M) else {
+        let place = form.told(words.say(LINK), "", until, ends_wide(set));
+        return ends(form, link, place);
+    };
+    let side = (squares.width() + 2 * QUIET) as f32 * SQUARE;
+    let place = form.room(side + 40.0);
+    code(form, &squares, Rect::from_min_size(pos2(place.left(), place.top() + 20.0), vec2(side, side)));
+    let mut at = pos2(place.left() + side + 24.0, place.top() + 24.0);
+    let head = (words.say(SCAN), Theme::text(Face::Medium, TEXT_HEAD, theme.foreground));
+    let meta = |text| (text, Theme::text(Face::Text, TEXT_META, theme.subtle));
+    for (text, format) in [head, meta(words.say(SCAN_HINT)), meta(until)] {
+        let galley = set.text(text, format, place.right() - at.x);
+        let said =
+            form.ui.interact(Rect::from_min_size(at, galley.size()), form.ui.scope_id().with(text), Sense::hover());
+        said.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+        let below = galley.size().y + 6.0;
+        form.ui.painter().galley(at, galley, theme.foreground);
+        at.y += below;
     }
-    let place = form.told(words.say(LINK), "", &words.fill(EXPIRES, until), button_wide(set, words.say(COPY_LINK)));
-    if button(form.ui, set, place, (words.say(LINK), words.say(COPY_LINK)), Look::Outline) {
+    let foot = Rect::from_min_size(pos2(at.x, place.top() + 20.0 + side - CONTROL), vec2(ends_wide(set), CONTROL));
+    ends(form, link, foot)
+}
+
+fn ends_wide(set: &Setter) -> f32 {
+    [COPY_LINK, IS_COPIED].map(|text| button_wide(set, set.words.say(text))).into_iter().fold(0.0, f32::max)
+        + 8.0
+        + CONTROL
+}
+
+/// Copies the link, and says so for a moment. Says whether the person is done with it.
+fn ends(form: &mut Form, link: &DeviceLink, place: Rect) -> bool {
+    let (set, words) = (form.view.set, form.view.set.words);
+    let id = form.ui.scope_id().with("copied");
+    let now = form.ui.input(|input| input.time);
+    let copied = form.ui.data(|data| data.get_temp::<f64>(id)).is_some_and(|since| now - since < COPIED);
+    let does = words.say(if copied { IS_COPIED } else { COPY_LINK });
+    let copy = place.with_max_x(place.left() + ends_wide(set) - 8.0 - CONTROL);
+    if button(form.ui, set, copy, (words.say(LINK), does), Look::Outline) {
+        form.ui.data_mut(|data| data.insert_temp(id, now));
+        form.ui.ctx().request_repaint_after_secs(COPIED as f32);
         form.orders.push(Order::Copy(link.url.clone()));
     }
+    let close = copy.right_center() + vec2(8.0 + CONTROL / 2.0, 0.0);
+    icon_button(form.ui, set, close, icon::CLOSE, 15.0, words.say(CLOSE), true)
 }
 
 /// Black on white whatever the theme is, for the cameras that read nothing else.
-fn code(form: &mut Form, url: &str) {
-    let Ok(code) = QrCode::with_error_correction_level(url, EcLevel::M) else {
-        return;
-    };
+fn code(form: &Form, code: &QrCode, place: Rect) {
     let wide = code.width();
-    let side = (wide + 2 * QUIET) as f32 * SQUARE;
-    let room = form.room(side + 24.0);
-    let place = Rect::from_center_size(room.center(), vec2(side, side));
     let painter = form.ui.painter();
     painter.rect_filled(place, 0.0, Color32::WHITE);
     for (nth, color) in code.to_colors().into_iter().enumerate() {

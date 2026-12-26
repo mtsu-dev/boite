@@ -19,3 +19,12 @@ test('paired resource snapshots expose only sanitized readings and retain owner-
   client.becomes('agent');
   await expect(client.call('resources.usage', { watch: true })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
 });
+
+test('ending the processes of a conversation ends its turn as well', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const thread = (await client.call('threads.list', {}))[0]!;
+  const { id } = await client.call('turns.start', { threadId: thread.id, prompt: 'Review' });
+  await client.call('resources.killTree', { threadId: thread.id });
+  const turn = (await client.call('threads.get', { threadId: thread.id })).turns.find(one => one.id === id);
+  expect(turn).toMatchObject({ status: 'stopped' });
+});

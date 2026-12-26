@@ -42,6 +42,7 @@ use crate::{
     App, Caller, builds, contacts, devices,
     error::{Error, Result, log, refuse},
     mochis::afar,
+    order,
     router::{Ctx, Routes},
     server,
     settings::settings,
@@ -106,7 +107,10 @@ pub fn routes(routes: &mut Routes) {
         begin(ctx, move |tx| {
             let name = group_name(&name)?;
             if let Some(Roster { name, .. }) = roster(tx)? {
-                refuse!("This machine already belongs to the group {name}. Leave it before starting another.");
+                refuse!(
+                    { "says": "group-start", "name": name },
+                    "This machine already belongs to the group {name}. Leave it before starting another."
+                );
             }
             let roster = create(tx, name)?;
             for_owner(tx, &roster)
@@ -301,7 +305,7 @@ pub fn way(view: &View, id: &str) -> Result<Option<Vec<String>>> {
     Ok(roster.map(|roster| {
         let last = view.app.group.peers.lock().get(id).and_then(|peer| peer.address.clone());
         let mut addresses = tickets::for_keys(roster.addresses(id));
-        addresses.sort_by_key(|address| Some(address) != last.as_ref());
+        order::by_key(&mut addresses, |address| Some(address) != last.as_ref());
         addresses
     }))
 }
@@ -350,7 +354,10 @@ async fn leave(Ctx { app, .. }: Ctx, _: api::Empty) -> Result<Done> {
 
 fn remove(tx: &mut Tx, MachineParams { core_id }: MachineParams) -> Result<Group> {
     if core_id == tx.app.keys.id {
-        refuse!({ "field": "coreId" }, "One machine removes another. This one can leave its group.");
+        refuse!(
+            { "says": "group-self", "field": "coreId" },
+            "One machine removes another. This one can leave its group."
+        );
     }
     let gone = member(tx, &core_id)?;
     let roster = change(tx, |tx, roster, rev| {
@@ -366,7 +373,7 @@ fn remove(tx: &mut Tx, MachineParams { core_id }: MachineParams) -> Result<Group
     })?;
     // It hears that from a machine it still listens to. If it is off now, whichever it asks later says so.
     let last = roster.clone();
-    tx.then(move |app| drop(tokio::spawn(async move { ask::ask::<ask::Sync>(app, &gone, &last).await })));
+    tx.then(move |app| drop(host::task::spawn(async move { ask::ask::<ask::Sync>(app, &gone, &last).await })));
     for_owner(tx, &roster)
 }
 

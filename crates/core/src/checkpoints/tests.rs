@@ -56,6 +56,11 @@ impl Place {
 
     /// A turn that does this, as it is noted.
     async fn turn(&self, script: &str) -> (Repository, Checkpoint) {
+        self.turn_and(script, "").await
+    }
+
+    /// The same with what somebody did once it was over and before it was noted.
+    async fn turn_and(&self, script: &str, later: &str) -> (Repository, Checkpoint) {
         let (repository, head) = self.repository().await;
         let mut noted = Checkpoint {
             turn: TurnId::new(),
@@ -69,14 +74,22 @@ impl Place {
             brought: Brought::default(),
             reason: None,
         };
+        // The clock of a disk is some milliseconds late.
+        let pause = || std::thread::sleep(Duration::from_millis(30));
+        pause();
+        let began = Time::now();
+        pause();
         self.run(script);
+        let over = Time::now();
+        pause();
+        self.run(later);
         // Its end opens the repository again, and finds the filters that are there by then.
         let again = match &noted.head {
             Some(_) => Repository::open(&self.cwd).await,
             None => Repository::own(&self.cwd, &self.all.join("copies")).await,
         };
         let ended = match again {
-            Ok(again) => end_in(&again, Head::read(&self.cwd).await, &noted).await,
+            Ok(again) => end_in(&again, Head::read(&self.cwd).await, &noted, (began, over)).await,
             Err(error) => Err(error),
         };
         match ended {
@@ -165,6 +178,41 @@ async fn what_somebody_changed_between_two_turns_is_not_lost() {
     let why = taken_back(&repository, &[one, two]).await.unwrap_err().problem().message;
     assert!(why.starts_with("app.ts changed between"), "{why}");
     assert_eq!((place.read("app.ts").as_deref(), place.read("new.ts").as_deref()), (Some("agent"), Some("new")));
+}
+
+/// Its copy comes later, and very late when the core was killed in between.
+#[tokio::test]
+async fn what_somebody_wrote_once_the_turn_was_over_is_not_its_work() {
+    for start in ["", BASE] {
+        let place = Place::new("since");
+        place.run(start);
+        place.run("mkdir -p src; printf initial > src/app.ts; printf v1 > shared.ts; printf old > gone.ts");
+        let work = "printf turn > src/app.ts; printf turn > shared.ts; touch -t 202001010000 src/app.ts src shared.ts";
+        let (repository, noted) = place.turn_and(work, "printf mine > shared.ts; rm gone.ts").await;
+        let taken = taken_back(&repository, &[noted]).await.unwrap();
+        assert_eq!(told(&taken), (1, 0, vec!["gone.ts", "shared.ts"]));
+        let left = ["src/app.ts", "shared.ts", "gone.ts"].map(|name| place.read(name));
+        assert_eq!(left, [Some("initial".into()), Some("mine".into()), None]);
+    }
+}
+
+/// The files of a folder that is moved keep all their times.
+#[tokio::test]
+async fn a_folder_goes_back_only_where_the_turn_moved_it_in() {
+    for start in ["", BASE] {
+        let place = Place::new("moved");
+        place.run(start);
+        place.run(
+            "mkdir -p src $U-1/in $U-2/in; for i in 1 2; do printf $i > $U-$i/a.ts; printf $i > $U-$i/in/b.ts; done",
+        );
+        // The person goes on beside what the agent moved.
+        let mine = "mv $U-2 src/mine; printf mine > src/new.ts; printf mine > new.ts";
+        let (repository, noted) = place.turn_and("mv $U-1 work; printf turn > work/c.ts", mine).await;
+        let taken = taken_back(&repository, &[noted]).await.unwrap();
+        assert_eq!(told(&taken), (3, 0, vec!["new.ts", "src/mine/a.ts", "src/mine/in/b.ts", "src/new.ts"]));
+        let left = ["work/a.ts", "work/in/b.ts", "src/mine/a.ts", "src/mine/in/b.ts"].map(|name| place.read(name));
+        assert_eq!(left, [None, None, Some("2".into()), Some("2".into())]);
+    }
 }
 
 #[tokio::test]
@@ -306,6 +354,6 @@ async fn a_branch_that_gets_its_name_as_the_turn_ends_keeps_the_files() {
     let (repository, noted) = place.turn("printf agent > app.ts").await;
     let head = Head::read(&place.cwd).await;
     place.run("git branch -m wt-1 write-a-file");
-    let (after, _) = end_in(&repository, head, &noted).await.unwrap();
+    let (after, _) = end_in(&repository, head, &noted, (Time(0), Time::now())).await.unwrap();
     assert_eq!(after.tree, noted.after.unwrap().tree);
 }

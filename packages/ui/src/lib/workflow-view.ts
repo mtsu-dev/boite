@@ -5,6 +5,7 @@
  */
 import { SKIPPED_ON_REQUEST, loopBody, unchangeable, workflowHeld, workflowLevels, type DelegationProfile, type Usage, type WorkflowCondition, type WorkflowInstance, type WorkflowNode, type WorkflowRun, type WorkflowStepPlan, type WorkflowStepStatus } from '@boite/contracts';
 import { formatTokens } from './format';
+import { keptText } from './kept-words';
 import { fill, strings } from './strings';
 import { totalTokens } from './usage';
 
@@ -248,7 +249,7 @@ function reason(error: string, run?: ErrorRun, node?: WorkflowNode): string {
   }
   const limit = LIMIT.exec(error);
   if (limit) return fill(limit[1] === '1' ? errors.limitOne : errors.limit, { count: limit[1]!, max: limit[2]!, used: limit[3]!, cap: limit[4]!, list: limit[5] ? errors.limitList : '' });
-  return error;
+  return keptText(error);
 }
 
 /**

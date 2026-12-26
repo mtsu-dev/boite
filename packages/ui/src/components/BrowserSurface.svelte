@@ -13,6 +13,7 @@
   import { watchBrowserBounds } from '../lib/browser-bounds';
   import { browserPresentation } from '../lib/browser-presentation';
   import { openExternal } from '../lib/links';
+  import { percent } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import { focusComposer } from '../lib/focus';
   import { ZOOM_DEFAULT, stepZoom, zoomKey } from '../lib/zoom';
@@ -187,7 +188,8 @@
    * interface in the shell (`App.svelte`) and the tab in a browser.
    */
   function onZoomKey(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && request) {
+    // A narrow window keeps the page under Settings.
+    if (event.key === 'Escape' && request && store.page !== 'settings') {
       event.preventDefault();
       cancelSelection();
       return;
@@ -295,7 +297,7 @@
     {#if zoom !== ZOOM_DEFAULT}
       <button type="button" class="ghost small zoom" data-testid="browser-zoom"
         title={strings.browser.resetZoom} aria-label={strings.browser.resetZoom}
-        onclick={() => { browserBridge.setZoom(id, ZOOM_DEFAULT); panel.update(id, { zoom: ZOOM_DEFAULT }); }}><span class="ui-label">{Math.round(zoom * 100)}%</span></button>
+        onclick={() => { browserBridge.setZoom(id, ZOOM_DEFAULT); panel.update(id, { zoom: ZOOM_DEFAULT }); }}><span class="ui-label">{percent(zoom * 100)}</span></button>
     {/if}
     {#if enabled}
       <button type="button" class="ghost small icon" title={previewStrings.annotate}

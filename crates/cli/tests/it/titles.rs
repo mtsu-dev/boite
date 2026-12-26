@@ -1,10 +1,14 @@
 //! What a conversation is called. The test agent answers a question apart from a conversation with what follows
 //! `/aside` in what it is shown.
 
-use crate::core::{Core, Folder, shown, soon};
+use crate::{
+    commands::boite,
+    core::{Core, Folder, shown, soon},
+};
 use api::{
     ThreadId, branches, projects,
     threads::{Create, Retitle, Thread, ThreadParams, TitleSource, Updated},
+    turns::Finished,
 };
 use serde_json::{Value, json};
 use std::{
@@ -139,6 +143,20 @@ async fn a_name_a_person_writes_stays() {
     assert_eq!(json!(kept)["title"], "Still mine");
     let named = core.call::<Retitle>(asked).await;
     assert_eq!((&json!(named)["title"], &json!(named)["titleSource"]), (&json!("one two"), &json!("agent")));
+    core.stop().await;
+}
+
+/// Its first turn finds a name for it, which is for one that nobody named.
+#[tokio::test]
+async fn a_name_given_in_a_terminal_stays() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    core.thread(&folder).await;
+    let prompt = format!("Fix the login\n{}", answer("Login", false));
+    boite(&folder, &["thread", "new", "PROJECT", &prompt, "--title", "Kept"]).unwrap();
+    let turn = core.hear::<Finished>(|_| true).await.0;
+    let made = core.row(turn.thread_id).await;
+    assert_eq!((&*made.title, made.title_source), ("Kept", TitleSource::User));
     core.stop().await;
 }
 

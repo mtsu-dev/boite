@@ -18,10 +18,13 @@ const LISTED: &str = "WHERE NOT archived ORDER BY updated DESC, rowid DESC";
 /// The longest page, in bytes and in rows.
 const LONGEST: usize = 1 << 20;
 const ROWS: usize = 1024;
+/// The rows of the first one. All else that a client asks as it starts waits behind it, on a phone for as long as it
+/// takes to arrive.
+const FIRST: usize = 256;
 
 pub(super) fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
     if let Some(ListPage::Next(next)) = &asked.page {
-        return after(view, next);
+        return after(view, next, ROWS);
     }
     let last = view.one::<i64>("SELECT coalesce(max(seq), 0) FROM changes", [])?.unwrap_or_default();
     let cursor = Cursor { run: SomeId(view.document("journal")?), seq: last as u64 };
@@ -47,17 +50,17 @@ pub(super) fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
 
 /// The first page of the list as it is after the change `last`.
 fn first(view: &View, last: i64) -> Result<Changes> {
-    after(view, &format!("{last}/{0}/{0}", i64::MAX))
+    after(view, &format!("{last}/{0}/{0}", i64::MAX), FIRST)
 }
 
 /// The page after a place in the list: the change the first page was read at, then the moment and the number of the
 /// last row before. What moves while a client reads is told to it, as at any other time.
-fn after(view: &View, place: &str) -> Result<Changes> {
+fn after(view: &View, place: &str, most: usize) -> Result<Changes> {
     let place: Vec<i64> = place.split('/').filter_map(|number| number.parse().ok()).collect();
     let [last, updated, number] = place[..] else { refuse!("page: expected true, or the next cursor of an answer") };
     let sql = "SELECT id, data, updated, rowid FROM threads WHERE NOT archived AND (updated, rowid) < (?1, ?2)
         ORDER BY updated DESC, rowid DESC LIMIT ?3";
-    let mut found = view.all(sql, (updated, number, ROWS as i64), |row| {
+    let mut found = view.all(sql, (updated, number, most as i64), |row| {
         let text = shown(row.get_ref(1)?.as_str()?, view.live.get(row.get(0)?));
         Ok((text, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?))
     })?;
@@ -69,7 +72,7 @@ fn after(view: &View, place: &str) -> Result<Changes> {
     // A row that is too long by itself is a page.
     let fit = fit.count().max(1);
     found.truncate(fit);
-    let is_last = read <= fit && read < ROWS;
+    let is_last = read <= fit && read < most;
     let next = found.last().filter(|_| !is_last).map(|(_, updated, number)| format!("{last}/{updated}/{number}"));
     let cursor = Cursor { run: SomeId(view.document("journal")?), seq: last as u64 };
     let threads = Json::list(found.iter().map(|(text, ..)| text));
