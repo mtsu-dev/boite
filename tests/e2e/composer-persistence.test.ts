@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { mintPairing, pairingUrlOf, startCore } from './lib/core.ts';
+import { js } from './lib/js.ts';
 import { ensureProductionUi } from './lib/prod-ui.ts';
 
 const input = '[data-testid=composer-input]';
@@ -35,9 +36,9 @@ test('desktop and paired phone share drafts and attachments, and the core drains
     // A new conversation can be picked up by an independently paired device.
     await desktop.type(input, content);
     await toList(phone);
-    await phone.waitFor(`Array.from(document.querySelectorAll('[data-testid=draft-row]')).some(el => el.textContent.includes(${JSON.stringify(content)}))`);
-    await phone.evaluate(`Array.from(document.querySelectorAll('[data-testid=draft-row]')).find(el => el.textContent.includes(${JSON.stringify(content)})).click()`);
-    await phone.waitFor(`document.querySelector('${input}')?.value === ${JSON.stringify(content)}`);
+    await phone.waitFor(`Array.from(document.querySelectorAll('[data-testid=draft-row]')).some(el => el.textContent.includes(${js(content)}))`);
+    await phone.evaluate(`Array.from(document.querySelectorAll('[data-testid=draft-row]')).find(el => el.textContent.includes(${js(content)})).click()`);
+    await phone.waitFor(`document.querySelector('${input}')?.value === ${js(content)}`);
     await desktop.settleAnimations();
     await phone.settleAnimations();
     await desktop.screenshot(join(import.meta.dir, '.artifacts', 'composer-sync-desktop.png'));
@@ -120,7 +121,7 @@ test('a long reply open on desktop and phone survives a core restart, words type
     await phone.click(`[data-testid="mobile-thread-${thread.id}"]`);
     for (const page of [desktop, phone]) await page.waitFor(`document.querySelector('${input}')`);
     const long = 'a reply that describes every problem at once. '.repeat(500);
-    const typeAtEnd = (words: string) => `(() => { const box = document.querySelector('${input}'); box.focus(); box.setSelectionRange(box.value.length, box.value.length); document.execCommand('insertText', false, ${JSON.stringify(words)}); return box.value; })()`;
+    const typeAtEnd = (words: string) => `(() => { const box = document.querySelector('${input}'); box.focus(); box.setSelectionRange(box.value.length, box.value.length); document.execCommand('insertText', false, ${js(words)}); return box.value; })()`;
     await desktop.evaluate(`(async () => {
       const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 200;
       canvas.getContext('2d').fillRect(0, 0, 320, 200);
@@ -130,7 +131,7 @@ test('a long reply open on desktop and phone survives a core restart, words type
     })()`);
     await desktop.waitFor(`document.querySelector('${input}').value.includes('[Image 1]')`);
     await desktop.evaluate(typeAtEnd(long));
-    await phone.waitFor(`document.querySelector('${input}')?.value.endsWith(${JSON.stringify(long)})`, 20_000);
+    await phone.waitFor(`document.querySelector('${input}')?.value.endsWith(${js(long)})`, 20_000);
 
     // The core goes away under both open boxes, as an update restarts it, and comes back on the same port.
     client.close();
@@ -141,7 +142,7 @@ test('a long reply open on desktop and phone survives a core restart, words type
     client = await connect(core.url, core.token);
     for (const page of [desktop, phone]) await page.waitFor(ready, 30_000);
     expect(await desktop.evaluate<string>(`document.querySelector('${input}').value`)).toBe(typed);
-    await phone.waitFor(`document.querySelector('${input}')?.value === ${JSON.stringify(typed)}`, 20_000);
+    await phone.waitFor(`document.querySelector('${input}')?.value === ${js(typed)}`, 20_000);
     await phone.waitFor('document.querySelector("[data-testid=composer-attachment]")?.title.includes("screen.png")');
     const saved = (await client.call('composer.list', {})).find(row => row.section === 'inputs' && row.id === thread.id)!;
     expect(saved.value?.input.text).toBe(typed);

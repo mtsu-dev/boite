@@ -37,9 +37,10 @@ test('a launch names the key it holds without the signing code, and a key kept w
   expect(await launch.heldDeviceId()).toBe(key.id);
   expect(loaded).toBe(0);
 
-  const { secret } = JSON.parse(localStorage.getItem(DEVICE_STORAGE_KEY)!) as { secret: string };
-  localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ secret }));
+  const { id, ...older } = JSON.parse(localStorage.getItem(DEVICE_STORAGE_KEY)!) as Record<string, string>;
+  expect(id).toBe(key.id);
+  localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify(older));
   expect(await launch.heldDeviceId()).toBe(key.id);
   expect(loaded).toBe(1);
-  expect(JSON.parse(localStorage.getItem(DEVICE_STORAGE_KEY)!)).toEqual({ secret, id: key.id });
+  expect(JSON.parse(localStorage.getItem(DEVICE_STORAGE_KEY)!)).toEqual({ ...older, id: key.id });
 });

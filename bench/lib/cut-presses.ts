@@ -5,12 +5,13 @@
 import { join } from 'node:path';
 import type { connect } from '../../packages/core/src/client.ts';
 import type { BrowserPage } from '../../tests/e2e/lib/cdp.ts';
+import { js } from '../../tests/e2e/lib/js.ts';
 import { openSettings, toMobileList } from '../../tests/e2e/lib/mobile.ts';
 
 const id = (name: string) => `[data-testid="${name}"]`;
 /** Presses the first of these the page draws. */
-const pressed = (selector: string) => `document.querySelector(${JSON.stringify(selector)}).click()`;
-const drawn = (selector: string) => `!!document.querySelector(${JSON.stringify(selector)})?.checkVisibility()`;
+const pressed = (selector: string) => `document.querySelector(${js(selector)}).click()`;
+const drawn = (selector: string) => `!!document.querySelector(${js(selector)})?.checkVisibility()`;
 
 /** The page of `bench/cuts.ts`, as this needs it. */
 interface Stand {
@@ -54,7 +55,7 @@ async function fresh(world: Stand, title: string, words: string): Promise<{ thre
     await client.call('turns.start', { threadId: made.id, prompt: `/say ${words}` });
     return made.id;
   });
-  await world.page.waitFor(`document.querySelector(${JSON.stringify(row(world, thread))})`);
+  await world.page.waitFor(`document.querySelector(${js(row(world, thread))})`);
   await Bun.sleep(1_000);
   return { thread, after: async () => { await asOwner(world, (client) => client.call('threads.remove', { threadId: thread })); } };
 }
@@ -68,8 +69,8 @@ const PRESSES: Record<string, (world: Stand, run: number) => Promise<Ready>> = {
     const line = row(world, thread);
     return {
       press: world.device === 'phone' ? pressed(id(`mobile-swipe-archive-${thread}`))
-        : `(() => { let box = document.querySelector(${JSON.stringify(line)}); while (!box.querySelector('${id('thread-done')}')) box = box.parentElement; box.querySelector('${id('thread-done')}').click(); })()`,
-      done: `!document.querySelector(${JSON.stringify(line)})`, core: () => archived(world, thread), after,
+        : `(() => { let box = document.querySelector(${js(line)}); while (!box.querySelector('${id('thread-done')}')) box = box.parentElement; box.querySelector('${id('thread-done')}').click(); })()`,
+      done: `!document.querySelector(${js(line)})`, core: () => archived(world, thread), after,
     };
   },
   async restore(world, run) {
@@ -77,8 +78,8 @@ const PRESSES: Record<string, (world: Stand, run: number) => Promise<Ready>> = {
     const { thread, after } = await fresh(world, `Wanted again ${run}`, 'wanted');
     await asOwner(world, (client) => client.call('threads.archive', { threadId: thread, onlyIfIdle: true }));
     const again = `${id('done-thread')}[data-thread-id="${thread}"] ${id('done-thread-restore')}`;
-    await world.page.waitFor(`document.querySelector(${JSON.stringify(again)})`);
-    return { press: pressed(again), done: `!!document.querySelector(${JSON.stringify(row(world, thread))})`, core: async () => !await archived(world, thread), after };
+    await world.page.waitFor(`document.querySelector(${js(again)})`);
+    return { press: pressed(again), done: `!!document.querySelector(${js(row(world, thread))})`, core: async () => !await archived(world, thread), after };
   },
   async open(world, run) {
     await atList(world);
@@ -86,7 +87,7 @@ const PRESSES: Record<string, (world: Stand, run: number) => Promise<Ready>> = {
     const { thread, after } = await fresh(world, `Unread ${run}`, words);
     return {
       press: pressed(row(world, thread)),
-      done: `[...document.querySelectorAll('${id('timeline')} [data-mid]')].some(node => node.textContent.includes(${JSON.stringify(words)}) && node.checkVisibility())`,
+      done: `[...document.querySelectorAll('${id('timeline')} [data-mid]')].some(node => node.textContent.includes(${js(words)}) && node.checkVisibility())`,
       after: async () => { await atList(world); await after(); },
     };
   },

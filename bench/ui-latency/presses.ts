@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import type { BrowserPage } from '../../tests/e2e/lib/cdp.ts';
+import { js } from '../../tests/e2e/lib/js.ts';
 import { css } from './move-steps.ts';
 import { launch, serve } from './run.ts';
 
@@ -21,7 +22,7 @@ const PHONE = { width: 390, height: 844 };
 const AFTER_MS = [20, 70, 120, 170];
 const HELD_MS = 60;
 
-const el = (selector: string) => `document.querySelector(${JSON.stringify(css(selector))})`;
+const el = (selector: string) => `document.querySelector(${js(css(selector))})`;
 const click = (selector: string) => `${el(selector)}.click()`;
 const open = (id: string) => `await __bench.store.open('${id}')`;
 const escape = `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))`;
@@ -102,7 +103,7 @@ async function press(page: BrowserPage, scene: Scene, selector: string, after: n
   await run(page, scene.from);
   await Bun.sleep(450);
   await run(page, `${scene.start}; await wait(${after})`);
-  const point = await page.evaluate<{ x: number; y: number } | null>(`__aim(${JSON.stringify(css(selector))})`);
+  const point = await page.evaluate<{ x: number; y: number } | null>(`__aim(${js(css(selector))})`);
   if (!point) return 'not there';
   if (scene.phone) {
     await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...point, id: 1 }] });

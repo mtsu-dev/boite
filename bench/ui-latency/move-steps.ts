@@ -1,8 +1,9 @@
+import { js } from '../../tests/e2e/lib/js.ts';
 import { HISTORY, MOCHI, PICTURES } from './fixture.ts';
 
 /** `@name` stands for `[data-testid="name"]`. */
 export const css = (selector: string) => selector.replace(/@([\w-]+)/g, '[data-testid="$1"]');
-const query = (selector: string) => `document.querySelector(${JSON.stringify(css(selector))})`;
+const query = (selector: string) => `document.querySelector(${js(css(selector))})`;
 
 /** One gesture and what answers it. */
 export interface Step {
@@ -40,7 +41,7 @@ const page = (id: string) => `[data-testid="thread-row"][data-thread-id="${id}"]
 const gone = (selector: string, stays: string) => `!${query(`${selector}:not(.closing)`)} && ${query(stays)}`;
 /** The conversation is the open one, its title says so and one of its own messages is drawn. */
 const opened = (id: string, root = chat) =>
-  `${store}.openThread?.id === ${JSON.stringify(id)} && ${store}.openThread.messages.some(m => ${root}?.querySelector('[data-mid="' + m.id + '"]')) ? ${root} : null`;
+  `${store}.openThread?.id === ${js(id)} && ${store}.openThread.messages.some(m => ${root}?.querySelector('[data-mid="' + m.id + '"]')) ? ${root} : null`;
 /** Title in view, first and last message in view. */
 const timeline = `(() => { const rows = [...document.querySelectorAll('[data-testid=timeline] [data-mid]')];
   return [document.querySelector('[data-testid=thread-title]')?.textContent.trim(), rows.length && rows[0].dataset.mid + '..' + rows.at(-1).dataset.mid + ' (' + rows.length + ')'].join(' | '); })()`;

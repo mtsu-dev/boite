@@ -128,7 +128,9 @@ const CLOCK = `let timer; onmessage = ({ data: rate }) => {
 export function seedWork(ctx: WorkContext, sample: () => Thread, events: Events): void {
   const name = new URLSearchParams(location.search).get('work');
   if (!name) return;
-  const kind = kinds[name]!(), at = Date.now() - 60_000, history = sample();
+  const made = Object.hasOwn(kinds, name) ? kinds[name] : undefined;
+  if (typeof made !== 'function') throw new Error(`?work=${name}: expected one of ${Object.keys(kinds).join(', ')}`);
+  const kind = made(), at = Date.now() - 60_000, history = sample();
   const turn = { id: TURN, threadId: WORK, status: 'running' as const, queuedAt: at, startedAt: at, finishedAt: null, usage: null, error: null };
   ctx.threads.set(WORK, {
     ...history, id: WORK, title: 'Work', pinned: true, status: 'running', sessionId: 'work-session', updatedAt: Date.now(),
