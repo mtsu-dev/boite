@@ -6,11 +6,12 @@ use super::document::POLICY;
 use crate::{App, error::Result};
 use api::artifacts::{Capture, Scheme};
 use base64::prelude::{BASE64_STANDARD, Engine};
+use host::task::spawn_blocking;
 use image::{DynamicImage, ImageFormat};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{fs, io::Cursor, time::Duration};
-use tokio::{process::Command, sync::Mutex, task::spawn_blocking};
+use tokio::{process::Command, sync::Mutex};
 
 /// How wide the page is in an answer, on a desktop and on a phone.
 const WIDTHS: [u32; 2] = [816, 330];
@@ -74,7 +75,8 @@ pub async fn attempt(app: &'static App, page: String, script: Option<String>, sc
     .await??;
     let ran = host::run(command, &[], LIMIT).await;
     let tried = spawn_blocking(move || {
-        let picture = image::open(drawn).ok();
+        let png = fs::read(drawn).ok();
+        let picture = png.and_then(|png| image::load_from_memory_with_format(&png, ImageFormat::Png).ok());
         let _ = fs::remove_dir_all(folder);
         Some(told(read(&String::from_utf8_lossy(&ran.ok()?.stdout))?, picture.as_ref()))
     });

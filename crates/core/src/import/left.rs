@@ -16,15 +16,18 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{collections::HashMap, time::Duration};
 
-/// What was under way is taken up without asking anybody if that Boite ended this recently.
-const RECENT: Duration = turns::ABSENCE;
+/// How long before its end that Boite may have left somebody to hear of what is over. It told them at once, or the news
+/// waited for a person since.
+const NEWS: Duration = Duration::from_secs(60 * 60);
 
 /// What the old Boite would have gone on with by itself.
 #[derive(Default)]
 pub struct Left {
-    /// It ended a moment ago, and not because somebody had closed it.
+    /// It ended less than a [`turns::ABSENCE`] ago.
     pub is_recent: bool,
     is_closed: bool,
+    /// Whoever has not heard of what was over by then never will.
+    pub told: Time,
     /// The turns it cut when it ended, to be taken up by the next one.
     pub cut: HashMap<TurnId, TurnStatus>,
     /// The conversations of those that were at work, not of those that waited, and when it cut them.
@@ -92,12 +95,13 @@ impl Old {
     pub(super) fn was_left(&self) -> Result<Left> {
         let last = "SELECT ts FROM events ORDER BY id DESC LIMIT 1";
         let last = self.db.query_row(last, [], |row| row.get::<_, Time>(0)).optional()?;
-        let old = Time::now() - RECENT;
+        let old = Time::now() - turns::ABSENCE;
         let is_recent = last.is_some_and(|last| last > old);
         let cut = self.beside::<(ThreadId, TurnId, TurnStatus, Option<Time>)>("what it cut", rows::CUT, [old])?;
         let at_work = cut.iter().filter(|(_, _, was, _)| *was == TurnStatus::Running);
         Ok(Left {
             is_recent,
+            told: last.unwrap_or_default() - NEWS,
             is_closed: self.setting::<Option<Time>>("auto-continue-stopped")?.is_some(),
             handed: at_work.map(|(thread, .., at)| (*thread, at.unwrap_or_else(Time::now))).collect(),
             cut: cut.into_iter().map(|(_, turn, was, _)| (turn, was)).collect(),

@@ -12,7 +12,6 @@ use api::{
     threads::{PermissionMode, Thread},
     turns::{Execution, StartedOn, Turn, TurnStatus},
 };
-use serde_json::to_value;
 
 /// A person chose something else than what a conversation was on `before`. A turn that runs [follows](follow) once its
 /// agent looks. One that waits begins with what was chosen when it was sent, but for what its agent may do alone.
@@ -122,7 +121,7 @@ pub fn go_on(tx: &mut Tx, turn: &Turn) -> Result<()> {
     if let Command::Prompt(prompt) = &mut command
         && thread.session_id.is_some()
     {
-        let mode = to_value(thread.permission_mode)?;
+        let mode = api::to_value(&thread.permission_mode)?;
         prompt.text = format!(
             "The user set permission mode to {}. Resume where you stopped, keeping later instructions.\n\nRequest for \
              reference:\n{}",

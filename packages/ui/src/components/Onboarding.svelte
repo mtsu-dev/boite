@@ -1,5 +1,6 @@
 <script lang="ts">
   import { desktopShell, linuxShell } from '../lib/shell-platform';
+  import { errorText } from '../lib/errors';
   import { lockedBy } from '../lib/policy';
   import { onMount, tick, untrack } from 'svelte';
   import { AppWindow, Bell, Check, Languages, MessageCircle, Minimize2, Palette, SquareTerminal, VolumeX, X } from '@lucide/svelte';
@@ -12,7 +13,7 @@
   import { mobileOverlay } from '../lib/mobile-history';
   import { fill, LOCALES, localeSetting, pickLocaleSetting, strings, type LocaleSetting } from '../lib/i18n.svelte';
   import { phoneTour, steps, type OnboardingStep } from '../lib/onboarding';
-  import { closeTour, tourRequested } from '../lib/onboarding.svelte';
+  import { closeTour, tourDrawn, tourRequested } from '../lib/onboarding.svelte';
   import { readTheme, setTheme, type Theme } from '../lib/theme';
   import { work, type Profile } from '../lib/work-prefs.svelte';
   import type { Store } from '../lib/store.svelte';
@@ -51,6 +52,7 @@
   const overlay = new Closing();
   overlay.show();
   $effect(() => { if (!overlay.shown) closeTour(); });
+  onMount(tourDrawn);
   /** What had the keyboard when the tour opened; the composer when that was nothing. */
   const previous = focusedElement();
   onMount(() => {
@@ -124,7 +126,7 @@
     let timer: ReturnType<typeof setTimeout>;
     const read = async () => {
       try { const value = await client.call('speech.status', {}); if (active) { speech = value; speechPollError = ''; } }
-      catch (cause) { if (active) speechPollError = String(cause); }
+      catch (cause) { if (active) speechPollError = errorText(cause); }
       if (active) timer = setTimeout(() => void read(), 1500);
     };
     void read();
@@ -143,7 +145,7 @@
       if (store.client !== client || !store.owner) return;
       const value = await client.call(cancel ? 'speech.installCancel' : 'speech.install', {});
       if (store.client === client) speech = value;
-    } catch (cause) { if (store.client === client) speechError = String(cause); }
+    } catch (cause) { if (store.client === client) speechError = errorText(cause); }
     finally { speechBusy = false; }
   }
   $effect(() => { if (step === 'quiet') untrack(() => void readTray()); });
@@ -248,9 +250,9 @@
    * the frame's foot, so Next stays in one place from one screen to the next
    * and the conversation and its message box stay whole beside it.
    */
-  .panel { position: fixed; z-index: 30; top: var(--titlebar); right: var(--frame-gap); bottom: var(--frame-gap); width: var(--tour-width); display: flex; flex-direction: column; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); animation: dock var(--dur-3) var(--ease-out-quint); }
+  .panel { position: fixed; z-index: 30; top: var(--titlebar); right: var(--frame-gap); bottom: var(--frame-gap); width: var(--tour-width); display: flex; flex-direction: column; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); animation: dock var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   .panel:focus, h1:focus { outline: none; }
-  .panel.closing { animation: dock-out var(--dur-2) var(--ease-out-quint); pointer-events: none; }
+  .panel.closing { animation: dock-out var(--dur-2) var(--ease-out-quint) var(--motion-lead); pointer-events: none; }
   @keyframes dock { from { opacity: 0; transform: translateX(12px); } }
   @keyframes dock-out { to { opacity: 0; transform: translateX(12px); } }
   header { display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 16px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
@@ -267,7 +269,7 @@
   .segmented { display: flex; }
   .chapter-lead { display: grid; }
   .chapter-lead > span { grid-area: 1 / 1; visibility: hidden; }
-  .chapter-lead > span.current { visibility: visible; animation: lead var(--dur-3) var(--ease-out-quint); }
+  .chapter-lead > span.current { visibility: visible; animation: lead var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   @keyframes lead { from { opacity: 0; transform: translateY(3px); } }
   .profiles { display: grid; gap: 8px; margin: 12px 0; }
   .profiles button { position: relative; display: flex; align-items: flex-start; gap: 14px; height: auto; padding: 16px 36px 16px 16px; white-space: normal; text-align: left; border: 1px solid var(--color-edge); border-radius: var(--radius-lg); background: var(--color-surface-2); color: var(--color-muted-foreground); cursor: pointer; }

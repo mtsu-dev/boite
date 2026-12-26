@@ -1,9 +1,11 @@
 <script lang="ts">
   import { noteLength } from '../lib/voice-note-length';
   import VoiceNoteChip from './VoiceNoteChip.svelte';
+  import UploadProgress from './UploadProgress.svelte';
+  import type { Store } from '../lib/store.svelte';
   import { ChevronUp, FileText, LoaderCircle, X } from '@lucide/svelte';
   import { uploadedFile, type Attachment } from '@boite/contracts';
-  import { bytes } from '../lib/format';
+  import { bytes, percent } from '../lib/format';
   import { decodedBytes } from '../lib/attachments';
   import { type DraftAttachment, isLoading, tileKey, unresolvedAssetId } from '../lib/draft-attachments';
   import { fill, strings } from '../lib/strings';
@@ -13,7 +15,8 @@
   import { AttachmentPreviews } from '../lib/attachment-previews.svelte';
 
   /** The attachments this prompt carries, above the box they were pasted into, and why they cannot go as they are. */
-  let { attachments, highlighted = null, warning = null, onremove, onfocus }: {
+  let { store, attachments, highlighted = null, warning = null, onremove, onfocus }: {
+    store: Store;
     attachments: Attachment[];
     highlighted?: Attachment | null;
     warning?: string | null;
@@ -132,13 +135,14 @@
         {#if loading}<LoaderCircle size={20} strokeWidth={1.5} class="spinner" />{:else}<FileText size={20} strokeWidth={1.5} />{/if}
         <span class="file-info"><span>{label}</span>
           {#if transfer && transfer.total > 0}
-            <small>{Math.floor(transfer.done * 100 / transfer.total)}% · {bytes(transfer.total)}</small>
+            <small>{percent(Math.floor(transfer.done * 100 / transfer.total))} · {bytes(transfer.total)}</small>
             <progress aria-label={label} value={transfer.done} max={transfer.total}></progress>
           {:else}
             <small>{loading ? strings.composer.attachLoading : pending ? strings.composer.attachPending : bytes(uploadedFile(attachment.data)?.bytes ?? decodedBytes(attachment.data))}</small>
           {/if}
         </span>
       {/if}
+      <UploadProgress {store} data={attachment.data} />
       <button
         type="button"
         class="remove"
@@ -204,7 +208,7 @@
     border-radius: var(--radius-md);
     background: var(--color-surface);
     overflow: hidden;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .more {
@@ -222,7 +226,7 @@
   .attachment:hover, .attachment:focus-within, .attachment.highlighted, .attachment.selected, .more.highlighted { border-color: var(--color-muted-foreground); background: var(--color-active); }
   .attachment.highlighted, .more.highlighted { box-shadow: 0 0 0 2px var(--color-accent-soft); }
 
-  .image-preview { margin: 10px 10px 0; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-background); animation: pop var(--dur-2) var(--ease-out-quint); }
+  .image-preview { margin: 10px 10px 0; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-background); animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   .image-preview.closing { animation-name: pop-out; }
   .image-preview.highlighted { border-color: var(--color-muted-foreground); }
   .image-preview header { display: flex; align-items: center; gap: 10px; padding: 2px 4px 2px 12px; font-size: var(--text-xs); }

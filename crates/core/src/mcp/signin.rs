@@ -286,7 +286,7 @@ pub async fn come_back(app: &'static App, id: &str, address: &str) -> Came {
         }
     };
     // The browser may hang up, and its code is good once.
-    let is_in = tokio::spawn(finish(app, id.to_string(), page, fields)).await;
+    let is_in = host::task::spawn(finish(app, id.to_string(), page, fields)).await;
     if is_in.unwrap_or(false) { Came::In } else { Came::Failed }
 }
 
@@ -340,7 +340,7 @@ async fn enter(app: &'static App, id: &str, page: &Page, fields: &BTreeMap<Strin
         Some(())
     })?;
     if is_kept.is_none() {
-        tokio::spawn(revoke((desk.revoke.clone(), Some(client.clone()), tokens)));
+        host::task::spawn(revoke((desk.revoke.clone(), Some(client.clone()), tokens)));
         refuse!("The sign-in was cancelled or the server changed while it completed");
     }
     Ok(())

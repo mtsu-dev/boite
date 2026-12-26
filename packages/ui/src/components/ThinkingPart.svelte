@@ -4,6 +4,7 @@
   import { renderMarkdown } from '../lib/markdown';
   import { workspace } from '../lib/workspace.svelte';
   import { ParagraphScan } from '../lib/message-display';
+  import Draft from './Draft.svelte';
   import { strings } from '../lib/strings';
   import { elapsed } from '../lib/format';
   import { ThoughtTitleScan } from '../lib/tool-groups';
@@ -65,7 +66,7 @@
   const scan = new ParagraphScan();
   const content = $derived.by(() => {
     const blocks = scan.blocks(text, live, revision);
-    return { blocks, pending: live ? scan.drafting(text) : { text: '', drawing: false } };
+    return { blocks, pending: live ? scan.draft(text) : { parts: [], drawing: false } };
   });
 </script>
 
@@ -80,7 +81,7 @@
     onclick={() => (open = !open)}
   >
     <span class="glyph"><Brain size={15} strokeWidth={1.75} /></span>
-    <span class="label ui-label" data-testid="thinking-label" title={empty ? undefined : label}>{label}</span>
+    <span class="label ui-label" class:live data-testid="thinking-label" title={empty ? undefined : label}>{label}</span>
     {#if took}<span class="took ui-label" class:settled={!live} data-testid="thinking-elapsed">{took}</span>{/if}
     {#if live}
       <span class="dot" aria-label={strings.chat.streaming}></span>
@@ -94,7 +95,7 @@
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="body" data-testid="thinking-text" use:richMarkdown={{ onenlarge: viewers ? item => { viewers.open({ items: [item], index: 0 }); viewers.release(item.src); } : undefined, viewBlock: store ? html => store.viewBlock(html) : undefined }} onclick={event => workspace.followThreadLink(event, store, threadId)}>
           {#each content.blocks as block, index (index)}<div class="paragraph">{@html renderMarkdown(block)}</div>{/each}
-          {#if content.pending.text}<div class="paragraph">{content.pending.text}</div>{/if}
+          {#if content.pending.parts.length}<div class="paragraph"><Draft parts={content.pending.parts} /></div>{/if}
           {#if content.pending.drawing}<div class="drawing-pending" role="status" aria-label={strings.chat.drawingPending}></div>{/if}
           {#if deferred && (loading || offline)}<p class="note" role="status" data-testid="thinking-loading">{strings.chat.thinkingLoading}</p>{/if}
           {#if deferred && loadError}<p class="note error" role="alert">{loadError}</p>{/if}
@@ -141,11 +142,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* A phone's column cuts most titles: two lines read it whole, the glyph stays on the first. */
+  /* A phone's column cuts most titles: two lines read it whole, the glyph stays on the first. Not while it is
+     thought: the title is then each new paragraph's, written letter by letter, and the row went up and down with it. */
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .head { align-items: flex-start; }
     .glyph, .took, .fold-caret { margin-top: 2px; }
-    .label { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-height: 2lh; }
+    .label:not(.live) { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-height: 2lh; }
   }
 
   .dot {

@@ -17,9 +17,7 @@ import {
   readStoredEndpoint,
   readMainMachine,
   storeMainMachine,
-  type Endpoint,
-  type MainMachine,
-  type StoredEnvironment,
+  type Endpoint, type MainMachine, type StoredEnvironment,
   opens
 } from './endpoint';
 import { fill, strings } from './strings';
@@ -31,6 +29,7 @@ import { AutoSettingsSync } from './auto-settings-sync.svelte';
 import { GroupLinks } from './group-links.svelte';
 import { limitsMachine, setNotificationCore, setPushHomeClient } from './notify';
 import { pictureSources } from './agent-pictures.svelte';
+import { answersAt } from './machine-routes';
 import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePreview, visibleMachines } from './workspace-boot';
 import { distinctLabel, localDefault, machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
 import { desktopShell, mobileApp } from './shell-platform';
@@ -88,16 +87,15 @@ export type MachineHealth = 'ready' | 'connecting' | 'offline' | 'lost';
 
 export function machineHealth(machine: Machine, primary: Store): MachineHealth {
   const s = machine.store;
-  if (s.connection === 'ready') return 'ready';
-  if (s.connection !== 'closed' && !s.booted) return 'connecting';
+  if (s.connectionShown === 'ready') return 'ready';
+  if (s.connectionShown !== 'closed' && !s.booted) return 'connecting';
   const needed = s.pairingRequired || s === primary || isThisPC(machine) || s.threads.some(t => threadActive(t.status));
   return needed ? 'lost' : 'offline';
 }
 
 /**
  * How long the machine the window opens on is given to say hello before the
- * other remembered machines are connected without it. The service worker
- * gives the page itself about as long (`SHELL_PATIENCE_MS` in `public/sw.js`).
+ * other remembered machines are connected without it.
  */
 export const PRIMARY_PATIENCE_MS = 2000;
 /** How long the window keeps its loading screen while another machine may still answer in place of the one it opened on. */
@@ -206,7 +204,7 @@ export class Workspace {
   #standIn(lifecycle: number, generation: number): void {
     if (!this.#current(lifecycle)) return;
     const live = generation === this.#generation && this.active === store && store.page === 'chat' && this.#mayStandIn()
-      ? this.machines.find((m) => m.store !== store && m.store.connection === 'ready')
+      ? answersAt(this, store) ?? this.machines.find((m) => m.store !== store && m.store.connection === 'ready')
       : undefined;
     if (live) {
       this.#moveTo(live.store);

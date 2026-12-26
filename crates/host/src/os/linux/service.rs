@@ -57,9 +57,15 @@ fn is_stop(jobs: &str) -> bool {
 /// The service of the person that these groups are in, which may have groups of its own below it. One of the system has
 /// no such person to ask.
 fn service(groups: &str) -> Option<&str> {
+    unit(groups).filter(|unit| unit.ends_with(".service"))
+}
+
+/// The same, or the scope a desktop gave the program that was started there.
+pub fn unit(groups: &str) -> Option<&str> {
     let mut parts = groups.lines().find_map(|line| line.strip_prefix("0::"))?.split('/');
     parts.find(|part| part.starts_with("user@") && part.ends_with(".service"))?;
-    parts.find(|part| !part.ends_with(".slice")).filter(|unit| unit.ends_with(".service"))
+    let unit = parts.find(|part| !part.ends_with(".slice"))?;
+    [".service", ".scope"].iter().any(|kind| unit.ends_with(kind)).then_some(unit)
 }
 
 #[cfg(test)]
@@ -74,6 +80,8 @@ mod tests {
         assert_eq!(is("/app.slice/app-boite@4f1c.service").as_deref(), Some("app-boite@4f1c.service"));
         assert_eq!(is("/app.slice/app-boite.slice/boite.service/core").as_deref(), Some("boite.service"));
         assert_eq!(is("/app.slice/app-gnome-boite-77.scope"), None);
+        assert_eq!(unit(&format!("{person}/app.slice/app-gnome-boite-77.scope\n")), Some("app-gnome-boite-77.scope"));
+        assert_eq!(unit("0::/user.slice/user-1000.slice/session-2.scope\n"), None);
         assert_eq!(is("/app.slice/tmux.scope/made-up.service"), None);
         assert_eq!(is(""), None);
         assert_eq!(service("0::/system.slice/boite.service\n"), None);

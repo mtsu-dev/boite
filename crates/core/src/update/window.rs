@@ -6,6 +6,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     hub::{ClientId, Frame, To},
     providers::updates,
+    reading::{self, Misread},
     router::Ctx,
     server::machine_name,
 };
@@ -42,7 +43,7 @@ pub async fn report(Ctx { app, client, caller }: Ctx, ReportParams { status }: R
     let before = window.0.lock().replace((Some(client), status.clone()));
     if before.is_none_or(|(before, _)| before != Some(client)) {
         let left = app.hub.lock().departure(client);
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             left.await;
             window.left(app, client);
         });
@@ -64,7 +65,7 @@ fn read(status: Value) -> Result<AppStatus> {
     {
         return Err(wrong(format!(".{name} must be a string of at most {most} characters")));
     }
-    serde_path_to_error::deserialize(&status).map_err(|error| wrong(format!(".{}: {}", error.path(), error.inner())))
+    reading::read_value(&status.to_string()).map_err(|Misread { path, reason }| wrong(format!(".{path}: {reason}")))
 }
 
 impl Window {

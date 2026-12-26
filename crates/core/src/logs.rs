@@ -15,15 +15,17 @@
 //!
 //! The owner reads them as they are. Nobody else does without the [`Veil`](crate::veil::Veil).
 
+pub mod pace;
 pub mod story;
 
-use crate::{App, files::modified, token, veil};
+use crate::{App, files::modified, order, token, veil};
 use api::{
     Time,
     logs::{Data, Level, Line, LogFile, Origin, Record},
     threads::Thread,
     turns::Turn,
 };
+use host::task::spawn_blocking;
 use serde_json::Value;
 use std::{
     collections::{HashSet, VecDeque},
@@ -40,7 +42,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tokio::{sync::oneshot, task::spawn_blocking};
+use tokio::sync::oneshot;
 
 /// The file that grows, and the one before it. The older one goes when this one is as large as it may be.
 const FILES: [&str; 2] = ["core.ndjson", "core.old.ndjson"];
@@ -258,7 +260,7 @@ impl Log {
         let mut of_the_shell = vec![];
         self.search(numbered("shell", SHELL), since, limit, is_new, &mut of_the_shell);
         found.append(&mut of_the_shell);
-        found.sort_by_key(|record| std::cmp::Reverse(record.line.at));
+        order::by_key(&mut found, |record| std::cmp::Reverse(record.line.at));
         found.truncate(limit);
         found
     }

@@ -7,7 +7,7 @@ use crate::{
     call::{events, methods},
     installs::ProviderParams,
     is_false, none,
-    policy::Fault,
+    policy::{Block, Fault},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -114,6 +114,57 @@ pub struct Provider {
     /// How far the release that Boite can bring is, when there is one for this machine.
     #[serde(default, skip_serializing_if = "none")]
     pub install: Option<crate::installs::InstallState>,
+    #[serde(default)]
+    pub login: SignsIn,
+    /// Its accounts never use the login that the person already has on the machine.
+    #[serde(default)]
+    pub always_isolated: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub experimental: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub deprecated: Option<Replaced>,
+    /// The program that runs, once it is found.
+    #[serde(default, skip_serializing_if = "none")]
+    pub executable: Option<String>,
+    /// `user` when the person wrote its file, `shipped` otherwise.
+    #[serde(default)]
+    pub source: String,
+    /// The rule of the administrator that keeps it off.
+    #[serde(default, skip_serializing_if = "none")]
+    pub policy: Option<Block>,
+}
+
+/// How Boite begins the sign-in of an agent: `false` when it cannot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SignsIn {
+    Never(bool),
+    By { kind: SignInKind },
+}
+
+impl Default for SignsIn {
+    fn default() -> Self {
+        Self::Never(false)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignInKind {
+    Command,
+    Acp,
+    /// In a menu of its own, which takes a terminal.
+    Terminal,
+    /// With a code to write on a page.
+    Device,
+}
+
+/// An agent that is no longer the one to choose.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Replaced {
+    #[serde(default, skip_serializing_if = "none")]
+    pub replaced_by: Option<String>,
 }
 
 /// A model an agent offers, from its provider's file or from the agent itself.

@@ -79,3 +79,44 @@ test('prose and a table above a streamed numbered list stay mounted', () => {
   prefix().forEach((element, index) => expect(element).toBe(before[index]));
   expect(document.querySelectorAll('ol > li')).toHaveLength(2);
 });
+
+test('a word of a long block touches its last lines alone, and code reads the same once it ends', () => {
+  const line = (at: number) => `  const value${at} = compute(${at}); // \`${at}\`\n`;
+  const lines = Array.from({ length: 2000 }, (_, at) => line(at)).join('');
+  for (const [open, close] of [['```ts\n', '```\n\n'], ['| a | b |\n', '\n']] as const) {
+    const source = $state({ text: open + lines, live: true });
+    mounted = mount(Prose, { target: document.body, props: {
+      get text() { return source.text; }, get revision() { return textRevision(source); }, get live() { return source.live; },
+    } });
+    flushSync();
+    const watch = new MutationObserver(() => undefined);
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    appendText(source, 'const last'); flushSync();
+    appendText(source, ' = 1;'); flushSync();
+    const touched = watch.takeRecords();
+    expect(touched.length).toBeGreaterThan(0);
+    for (const { target, type } of touched) expect(type === 'characterData' ? target.textContent!.length : target.childNodes.length).toBeLessThan(1000);
+    watch.disconnect();
+    const drawn = document.querySelector('[data-testid=paragraph-pending]')!;
+    expect(drawn.textContent).toContain('const last = 1;');
+    if (open.startsWith('`')) {
+      const written = drawn.querySelector('pre > code')!.textContent;
+      appendText(source, '\n' + close); flushSync();
+      expect(document.querySelector('[data-testid=paragraph] pre > code')?.textContent).toBe(written);
+    }
+    void unmount(mounted); document.body.innerHTML = '';
+  }
+  mounted = undefined;
+});
+
+test('a finished block of code keeps its nodes when the answer ends', () => {
+  const source = $state({ text: '```ts\nconst a = 1;\n```\n\nDone', live: true });
+  mounted = mount(Prose, { target: document.body, props: {
+    get text() { return source.text; }, get revision() { return textRevision(source); }, get live() { return source.live; },
+  } });
+  flushSync();
+  const code = document.querySelector('pre > code')!;
+  expect(document.querySelectorAll('[data-testid=code-copy]')).toHaveLength(1);
+  source.live = false; flushSync();
+  expect(document.querySelector('pre > code')).toBe(code);
+});

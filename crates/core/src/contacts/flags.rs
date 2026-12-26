@@ -5,7 +5,7 @@
 use super::{copies, follow::Way, operator, own_face, relations};
 use crate::{
     error::{Error, Result, refuse},
-    letters,
+    letters, order,
     store::{Db, Tx},
     token, turns,
     words::start,
@@ -144,8 +144,8 @@ fn is_open(flag: &Flag) -> bool {
 /// Those that are open, the oldest first, then the last ones that were decided.
 pub fn shown(db: &Db) -> Result<Vec<Flag>> {
     let (mut open, mut decided): (Vec<_>, Vec<_>) = all(db)?.into_iter().partition(is_open);
-    open.sort_by_key(|flag| flag.at);
-    decided.sort_by_key(|flag| Reverse(flag.at));
+    order::by_key(&mut open, |flag| flag.at);
+    order::by_key(&mut decided, |flag| Reverse(flag.at));
     decided.truncate(DECIDED);
     open.append(&mut decided);
     Ok(open)
@@ -165,7 +165,7 @@ pub fn holds(db: &Db, letter: &str) -> Result<bool> {
 
 fn keep(tx: &mut Tx, flags: Vec<Flag>) -> Result<()> {
     let (mut open, mut decided): (Vec<_>, Vec<_>) = flags.into_iter().partition(is_open);
-    decided.sort_by_key(|flag| Reverse(flag.at));
+    order::by_key(&mut decided, |flag| Reverse(flag.at));
     decided.truncate(DECIDED);
     open.append(&mut decided);
     tx.put_document(DOCUMENT, &open)?;
@@ -263,7 +263,7 @@ pub fn judge(tx: &mut Tx, id: &str, deliver: bool, reason: Option<String>) -> Re
         return Err(Error::Wrong(why, json!({ "field": "id" })));
     };
     if !is_open(&flag) {
-        let status = serde_json::to_value(flag.status)?;
+        let status = api::to_value(&flag.status)?;
         refuse!({ "field": "id" }, "contacts.bot.flag.id: {id} is already {}", status.as_str().unwrap_or_default());
     }
     if deliver && flag.needs_owner() {

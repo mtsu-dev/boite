@@ -48,7 +48,7 @@ test('desktop and paired phone share drafts and attachments, and the core drains
     await phone.click('[data-testid=mobile-back]');
     await phone.click(`[data-testid="mobile-thread-${thread.id}"]`);
     for (const page of [desktop, phone]) await page.waitFor('document.querySelector("[data-testid=thread-header][data-status]")');
-    await desktop.evaluate(`(() => { const send = WebSocket.prototype.send; window.composerWire = []; WebSocket.prototype.send = function(data) { if (typeof data === 'string') { const frame = JSON.parse(data); if (frame.method?.startsWith('composer.')) window.composerWire.push({method: frame.method, bytes: new TextEncoder().encode(data).length, inlineBytes: !!frame.params?.value?.input?.attachments?.some(file => 'data' in file)}); } return send.call(this, data); }; })()`);
+    await desktop.evaluate(`(() => { const send = WebSocket.prototype.send; window.composerWire = []; WebSocket.prototype.send = function(data) { if (typeof data === 'string') { const frame = JSON.parse(data); if (frame.method?.startsWith('composer.') || frame.method === 'attachments.upload') window.composerWire.push({method: frame.method, bytes: new TextEncoder().encode(data).length, inlineBytes: !!frame.params?.value?.input?.attachments?.some(file => 'data' in file)}); } return send.call(this, data); }; })()`);
     await desktop.type(input, 'An unsent reply with an attachment');
     await desktop.evaluate(`(() => { const data = new DataTransfer(); data.items.add(new File([new Uint8Array(1024 * 1024).fill(65)], 'draft.txt', {type: 'text/plain'})); document.querySelector('${input}').dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true})); })()`);
     await phone.waitFor(`document.querySelector('${input}')?.value.includes('An unsent reply with an attachment') && document.querySelector('[data-testid=composer-attachment]')?.textContent.includes('draft.txt')`);
@@ -59,7 +59,8 @@ test('desktop and paired phone share drafts and attachments, and the core drains
     await desktop.evaluate(`(async () => { const box = document.querySelector('${input}'); for (let i = 1; i <= 100; i++) { box.value = 'An unsent reply with an attachment ' + i; box.dispatchEvent(new Event('input', {bubbles: true})); await new Promise(resolve => setTimeout(resolve, 10)); } })()`);
     await phone.waitFor(`document.querySelector('${input}')?.value === 'An unsent reply with an attachment 100'`);
     const wire = await desktop.evaluate<{method: string; bytes: number; inlineBytes: boolean}[]>('window.composerWire');
-    const uploads = wire.filter(frame => frame.method === 'composer.asset.put'), puts = wire.filter(frame => frame.method === 'composer.put');
+    const uploads = wire.filter(frame => frame.method === 'composer.asset.put' || frame.method === 'attachments.upload'), puts = wire.filter(frame => frame.method === 'composer.put');
+    // The draft names the copy that goes up for the prompt.
     expect(uploads).toHaveLength(1);
     expect(puts.length).toBeLessThan(100);
     expect(puts.some(frame => frame.inlineBytes)).toBe(false);

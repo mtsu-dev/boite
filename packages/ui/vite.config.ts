@@ -8,7 +8,7 @@ import { stampWorkerCache } from './src/lib/worker-stamp.ts';
 import { tooNewForFloor } from './src/lib/browser-floor.ts';
 import { localePreloadScript } from './src/lib/locale-preload.ts';
 import { themePrepaint } from './theme-prepaint.ts';
-import { lucideGlyph } from './icon-plugin.ts';
+import { lucideGlyphs } from './icon-plugin.ts';
 import { completeCatalogues } from './catalogue-plugin.ts';
 import { prepaintMinify } from './prepaint.ts';
 import { oneByteScripts } from './one-byte-scripts.ts';
@@ -17,6 +17,10 @@ import { featureDefines } from '../contracts/src/experiments.ts';
 
 const COMPRESSIBLE = /\.(?:html|js|css|svg|json|webmanifest)$/;
 const CONVERSATION_VIEWS = ['Sidebar', 'ChatView', 'AgentsLayout'];
+/** Names what the worker keeps for an offline phone (`public/sw.js`), and what a phone's launch preloads. */
+const OFFLINE_VIEWS = 'boite-offline-conversations';
+/** What signs a phone's hello (`src/lib/device-key.ts`), 9 KB. */
+const SIGNER = ['/@noble/ed25519/', '/@noble/hashes/sha2.'];
 
 function isView(id: string, view: string): boolean {
   return id.replaceAll('\\', '/').endsWith(`/${view}.svelte`);
@@ -178,8 +182,8 @@ function localePreload(): Plugin {
 }
 
 /**
- * Keep the conversation views available offline and fetch the desktop views
- * beside the entry. A phone on its way to pairing skips their downloads.
+ * Keep the conversation views available offline and fetch the views of the
+ * first picture beside the entry. A phone on its way to pairing skips them.
  */
 function conversationAssets(mobile: boolean): Plugin {
   return {
@@ -196,11 +200,11 @@ function conversationAssets(mobile: boolean): Plugin {
           for (const css of file.viteMetadata?.importedCss ?? []) files.add(css);
           for (const imported of file.imports) visit(files, imported);
         };
-        const pathsFor = (views: readonly string[]) => {
+        const pathsFor = (names: readonly string[], holds = isView) => {
           const files = new Set<string>();
-          for (const view of views) {
-            const chunks = Object.values(bundle).filter(file => file.type === 'chunk' && Object.keys(file.modules).some(id => isView(id, view)));
-            if (chunks.length === 0) throw new Error(`${view}.svelte is missing its offline entry`);
+          for (const name of names) {
+            const chunks = Object.values(bundle).filter(file => file.type === 'chunk' && Object.keys(file.modules).some(id => holds(id, name)));
+            if (chunks.length === 0) throw new Error(`${name} has no chunk to preload`);
             for (const chunk of chunks) visit(files, chunk.fileName);
           }
           return [...files].map(name => `./${name}`);
@@ -209,16 +213,23 @@ function conversationAssets(mobile: boolean): Plugin {
         const navigation = pathsFor(['MobileNavigation']);
         const conversations = pathsFor(CONVERSATION_VIEWS);
         const desktop = [...new Set([...conversations, ...pathsFor(['ActivityList'])])];
-        const offline = { tag: 'meta', attrs: { name: 'boite-offline-conversations', content: [...new Set([...navigation, ...conversations])].join(' ') }, injectTo: 'head' as const };
-        // The app awaits these chunks on desktop. Start the graph before the
-        // entry runs so its imports do not cost another trip for each layer.
-        const preload = `(function(){if(new URLSearchParams(location.search).get('view')==='quotas'||` +
-          `(window.__TAURI_INTERNALS__===undefined&&matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches))return;` +
-          `var linked=new Set(Array.from(document.querySelectorAll('link[rel="modulepreload"],link[rel="preload"],link[rel="stylesheet"]'),function(link){return link.href}));` +
-          `${JSON.stringify(desktop)}.forEach(function(path){` +
+        const offline = { tag: 'meta', attrs: { name: OFFLINE_VIEWS, content: [...new Set([...navigation, ...conversations])].join(' ') }, injectTo: 'head' as const };
+        const signer = pathsFor(SIGNER, (id, part) => id.replaceAll('\\', '/').includes(part));
+        // The app awaits these chunks before its first picture. Start the graph before the entry runs, so its imports
+        // do not cost another trip for each layer. A phone's first hello waits for the signer, asked for ahead of the
+        // rest; its views are the offline ones, once it holds a machine to open on, and only after the first picture,
+        // which their scripts would hold back.
+        const preload = `(function(){if(new URLSearchParams(location.search).get('view')==='quotas')return;` +
+          `var paths=${JSON.stringify(desktop)},phone=false;` +
+          `if(window.__TAURI_INTERNALS__===undefined&&matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches){` +
+          `phone=true;paths=${JSON.stringify(signer)};try{if(localStorage.getItem('boite.core'))` +
+          `paths=paths.concat(document.querySelector('meta[name="${OFFLINE_VIEWS}"]').content.split(' '))}catch(e){}}` +
+          `var add=function(){var linked=new Set(Array.from(document.querySelectorAll('link[rel="modulepreload"],link[rel="preload"],link[rel="stylesheet"]'),function(link){return link.href}));` +
+          `paths.forEach(function(path){` +
           `if(linked.has(new URL(path,document.baseURI).href))return;var link=document.createElement('link');` +
           `link.href=path;link.crossOrigin='anonymous';if(/\\.css$/.test(path)){link.rel='preload';link.as='style'}` +
-          `else{link.rel='modulepreload'}document.head.appendChild(link)})})()`;
+          `else{link.rel='modulepreload'}document.head.appendChild(link)})};` +
+          `if(phone)requestAnimationFrame(function(){setTimeout(add)});else add()})()`;
         return [offline, { tag: 'script', children: preload, injectTo: 'head' }];
       },
     },
@@ -231,7 +242,7 @@ function buildDefines(other: string | undefined): Record<string, string> {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [lucideGlyph(), completeCatalogues(), svelte(), themePrepaint(), browserFloor(), dropFakeClient(), localePreload(), conversationAssets(mode === 'mobile'), prepaintMinify(), oneByteScripts(), ...(mode === 'mobile' ? [dropWorker()] : [precompress()])],
+  plugins: [lucideGlyphs(), completeCatalogues(), svelte(), themePrepaint(), browserFloor(), dropFakeClient(), localePreload(), conversationAssets(mode === 'mobile'), prepaintMinify(), oneByteScripts(), ...(mode === 'mobile' ? [dropWorker()] : [precompress()])],
   // Workers are bundles of their own and keep the same one-byte text.
   worker: { plugins: () => [oneByteScripts()] },
   base: './',

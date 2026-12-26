@@ -25,8 +25,9 @@ points elsewhere, and a location that cannot be checked is read anyway, so the
 read fails closed instead of falling back to the variable.
 
 The core reads the file each time a rule is asked for, so an edit counts at once.
-Within 3 seconds, or at the next client read of the policy, the rest follows:
-settings it locks change, providers it blocks show as off, addresses of the network
+The system tells the core that the file changed, and a tenth of a second later
+the rest follows (within 5 minutes on a disk that tells nothing, or at the next
+client read of the policy): settings it locks change, providers it blocks show as off, addresses of the network
 and Tailscale Funnel routes it forbids close, and clients receive `policy.changed`
 (`crates/core/src/policy/mod.rs`). In the TypeScript core `network.lan` and those
 routes wait for a restart. The owner's

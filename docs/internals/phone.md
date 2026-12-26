@@ -463,8 +463,10 @@ changing a selection before retry creates a new ID. This applies to every driver
 
 The UI starts on Safari 15.4 (iOS and iPadOS 15.4) and Chrome 111 or newer. The
 build target lowers syntax only, so what those engines lack is refused where it
-would ship: `packages/ui/vite.config.ts` fails the build on a regex lookbehind or
-a copying array method (`toSorted`, `toReversed`, `toSpliced`) in any chunk, and
+would ship: `packages/ui/vite.config.ts` fails the build on a regex lookbehind, a
+copying array method (`toSorted`, `toReversed`, `toSpliced`),
+`AbortSignal.timeout` (Safari 16) or `URL.canParse` (Safari 17, `parseUrl`
+instead) in any chunk, and
 `src/lib/browser-floor.test.ts` checks the sources the same way. A lookbehind is
 a parse error before Safari 16.4, and one in a startup chunk used to leave iOS 15
 with a blank page.
@@ -600,15 +602,17 @@ core behind it; both are skipped. A registration that fails is one
 
 ## What is cached, and what never is
 
-Each build uses `boite-ui-v6-<build id>`, where the build ID hashes the asset
+Each build uses `boite-ui-v8-<build id>`, where the build ID hashes the asset
 filenames. Vite stamps it into `dist/sw.js` before compression. Activation
-removes older `boite-ui-` caches, including their hashed assets, and leaves
-other applications' caches alone. Development uses unstamped `boite-ui-v6`.
+removes the older `boite-ui-` caches with their hashed assets, but for the last
+one: a phone whose core takes more than 100 ms to answer opens on the shell it
+has, so after an update that page still asks for files that the core no longer
+has. Other applications' caches are left alone. Development uses unstamped `boite-ui-v8`.
 
 | Request | Rule |
 |---|---|
-| a navigation | network first, the precached shell behind it |
-| `/assets/` | cache first, stored on its first whole 200 |
+| a navigation | network first, the precached shell after 100 ms |
+| `/assets/` | cache first, then the cache of the build before, stored on its first whole 200 |
 | `/fonts/`, `/icons/` | cache first |
 | `/rpc` | never cached |
 | anything carrying an `upgrade: websocket` header | never cached |
@@ -639,9 +643,13 @@ build has, else English. The app mounts only with a catalogue, so an offline
 open needs it as much as the entry; the other languages stay on the wire until
 someone picks one. Once a connection is accepted, the app asks the worker
 to store the phone navigation, conversation list, chat and agent views listed in
-`boite-offline-conversations`. On desktop the build preloads the views with
-the entry, reusing the document's links, and draws them together once connected.
-A fresh phone can pair before the views load
+`boite-offline-conversations`. An inline script of the build preloads the views
+beside the entry, reusing the document's links: the desktop ones on a desktop,
+the offline ones on a phone that already holds a machine. A fresh phone pairs
+before the views load, so it preloads none. Every phone asks first for the 9 KB
+that sign its hello, which used to wait behind the 256 KB of the conversations,
+and asks right after its first picture, which those scripts held back by 40 to
+56 ms with a processor four times slower
 (`tests/e2e/phone-startup.test.ts`, `tests/e2e/offline-phone.test.ts`). Every
 successful navigation refreshes the offline
 HTML. Network errors and HTTP 5xx responses fall back to that cached shell.

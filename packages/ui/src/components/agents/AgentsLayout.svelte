@@ -6,6 +6,7 @@
   import ThreadLoading from '../ThreadLoading.svelte';
   import Deferred from '../Deferred.svelte';
   import { agentsPage as lazyAgentsPage } from '../../lib/agents-views';
+  import { DESK_MAX, deskAlone } from '../../lib/mochi-panel.svelte';
   import { rightPanel } from '../../lib/right-panel.svelte';
 
   /**
@@ -14,11 +15,13 @@
    * beside it that thread's, drawn once the app has its chunk. The page itself
    * loads the first time it is shown.
    */
-  let { store, panel, showPanel, RightPanel, panelFailure }: {
+  let { store, panel, showPanel, still, RightPanel, panelFailure }: {
     store: Store;
     panel: Closing;
     /** The panel slot is open and the open thread is an agent's. */
     showPanel: boolean;
+    /** The panel comes with the conversation, without a slide. */
+    still: boolean;
     RightPanel: typeof RightPanelView | undefined;
     panelFailure?: () => void;
   } = $props();
@@ -31,11 +34,11 @@
 </Deferred>
 {#if showPanel && RightPanel}
   {#key store}
-    <RightPanel {store} panel={store.panel} closing={panel.closing} attach={panel.attach} onexit={panel.end} />
+    <RightPanel {store} panel={store.panel} {still} closing={panel.closing} attach={panel.attach} onexit={panel.end} />
   {/key}
 {:else if showPanel}
-  <aside class="cold-panel framed" style:width={String(rightPanel.width) + 'px'}>{#if panelFailure}<p role="alert">{strings.parts.failed} <button type="button" onclick={panelFailure}>{strings.common.retry}</button></p>
-  {:else}<p role="status" aria-busy="true">{strings.parts.loading}</p>{/if}</aside>
+  <aside class="cold-panel framed" style:width={`${deskAlone(store.panel.surfaces) ? Math.min(rightPanel.width, DESK_MAX) : rightPanel.width}px`}>{#if panelFailure}<p role="alert">{strings.parts.failed} <button type="button" onclick={panelFailure}>{strings.common.retry}</button></p>
+  {:else}<p class="loading-notice" role="status" aria-busy="true">{strings.parts.loading}</p>{/if}</aside>
 {/if}
 
 <style>

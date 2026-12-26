@@ -9,10 +9,15 @@ import { strings } from './strings';
 afterEach(() => { confirm.answer(false); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 function machine(statuses: ThreadSummary['status'][], disconnected = false) {
+  const at = (some: ThreadSummary['status'][]) => statuses.flatMap((status, i) => some.includes(status) ? [`t-${i}`] : []);
   return {
     connection: disconnected ? 'closed' : 'ready',
     threads: statuses.map((status, i) => ({ id: `t-${i}`, status })),
-    client: { call: vi.fn(async () => statuses.map((status, i) => ({ id: `t-${i}`, status }))) },
+    client: { call: vi.fn(async () => ({
+      running: at(['running', 'waiting']).map((threadId) => ({ turnId: `turn-${threadId}`, threadId, startedAt: 1 })),
+      // What a person sends meanwhile waits behind the turn that runs, in the same conversation.
+      queued: at(['queued', 'running']).map((threadId, position) => ({ turnId: `next-${threadId}`, threadId, position, queuedAt: 1 })),
+    })) },
   } as unknown as Store;
 }
 
@@ -31,7 +36,7 @@ test('idle machines close without asking; work on another machine requires confi
   ask.mockResolvedValue(true);
   await request();
   expect(quit).toHaveBeenCalledTimes(2);
-  expect(busy.client!.call).toHaveBeenCalledWith('threads.list', { includeArchived: true });
+  expect(busy.client!.call).toHaveBeenCalledWith('scheduler.get', {});
 });
 
 test('only work on this PC holds the app open: another machine keeps its agents running', async () => {
@@ -55,7 +60,7 @@ test('a close before the boot lists the machines counts the one the window opens
   const opening = Object.assign(machine(['running']), { localCore: true, endpointUrl: 'http://127.0.0.1:3773' }) as Store;
   await shellQuit(() => closingStores([], opening), quit)();
   expect(ask).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining(strings.titlebar.quitWorkingOne) }));
-  expect(opening.client!.call).toHaveBeenCalledWith('threads.list', { includeArchived: true });
+  expect(opening.client!.call).toHaveBeenCalledWith('scheduler.get', {});
   // Not known as this PC yet: this PC's work could not be checked.
   const unnamed = Object.assign(machine(['idle']), { localCore: false, endpointUrl: null }) as Store;
   expect(closingStores([], unnamed)).toBeNull();
@@ -109,7 +114,7 @@ test('disconnected or failed reads ask before closing and repeated exit gestures
 
 test('fresh thread state includes work absent from the visible list', async () => {
   const owner = machine(['idle']);
-  vi.mocked(owner.client!.call).mockResolvedValue([{ id: 'child', status: 'running', parentThreadId: 'root' }] as never);
+  vi.mocked(owner.client!.call).mockResolvedValue({ running: [{ turnId: 'turn', threadId: 'child', startedAt: 1 }], queued: [] } as never);
   const quit = vi.fn(async () => {});
   const ask = vi.spyOn(confirm, 'ask').mockResolvedValue(true);
   await shellQuit(() => [owner], quit)();

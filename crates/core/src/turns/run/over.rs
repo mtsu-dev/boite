@@ -1,6 +1,6 @@
 //! How a turn ends for the process that worked on it.
 
-use super::Run;
+use super::{Run, marks};
 use crate::{
     artifacts::answers,
     background,
@@ -12,6 +12,7 @@ use crate::{
         LEAVE,
         ends::{End, end},
         resume::lose_session,
+        session::wanted,
     },
 };
 use agents::{Failure, Outcome};
@@ -62,6 +63,9 @@ impl Run {
             End::Said(Outcome::Failed { .. }) | End::Cut { .. } if self.interrupted || is_asked => {
                 End::Said(Outcome::Stopped)
             }
+            End::Said(Outcome::Failed { why: Failure::SignedOut, .. }) if !self.yields && self.had_old_key(tx) => {
+                End::HadOldKey
+            }
             how => how,
         };
         let yielded = take(&mut self.yields) && !self.interrupted && !is_asked && !starts_over;
@@ -75,6 +79,13 @@ impl Run {
         self.last = Some(turn);
         story::complained(turn, &take(&mut self.complaint));
         end(tx, turn, how, self.usage.take())
+    }
+
+    /// Whether the key it was refused with is no longer that of the gateway. It takes no other prompt then.
+    fn had_old_key(&mut self, tx: &Tx) -> bool {
+        let Ok((_, _, env)) = wanted(tx.app, tx, self.thread) else { return false };
+        let (_, key) = marks(&env);
+        self.key.take_if(|has| *has != key).is_some()
     }
 
     /// The end of a turn that was to stop for a message that waits. That one says what this turn was told again, unless
@@ -92,7 +103,9 @@ impl Run {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.queued_input_session = session)?;
                 return Ok(how);
             }
-            End::Said(Outcome::Done) | End::GaveWay { .. } | End::StartsOver | End::Swaps => return Ok(how),
+            End::Said(Outcome::Done) | End::GaveWay { .. } | End::StartsOver | End::HadOldKey | End::Swaps => {
+                return Ok(how);
+            }
         };
         tx.edit(turn, |turn: &mut Turn| turn.execution.queued_input_interrupted = Some(true))?;
         Ok(End::GaveWay { why })

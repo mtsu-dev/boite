@@ -84,27 +84,6 @@ fn period(window: &Window) -> Option<Period> {
     }
 }
 
-/// What a notification of an alert is called: the account without the address of its owner, and what the window is of.
-pub fn title(alert: &QuotaAlert) -> String {
-    let is_address = |word: &str| word.split_once('@').is_some_and(|(who, host)| !who.is_empty() && host.contains('.'));
-    let parts = alert
-        .label
-        .split(" · ")
-        .map(|part| part.split_whitespace().filter(|word| !is_address(word)).collect::<Vec<_>>().join(" "));
-    let label = parts.filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-    let provider = &alert.provider_name;
-    let name = match label {
-        label if label.is_empty() => provider.clone(),
-        label if label.contains(provider) => label,
-        label => format!("{provider} · {label}"),
-    };
-    let parts = alert.window.label.split(" · ").filter(|part| {
-        let part = part.to_lowercase();
-        !["week", "hour", "seven"].iter().any(|word| part.contains(word)) && !part.starts_with(|c: char| c.is_numeric())
-    });
-    [&*name].into_iter().chain(parts).collect::<Vec<_>>().join(" · ")
-}
-
 pub fn set(tx: &mut Tx, asked: SetAlertParams) -> Result<Vec<Quota>> {
     let SetAlertParams { account_id, period, thresholds } = asked;
     let rows = all(tx, tx.app)?;
@@ -246,7 +225,7 @@ pub fn due(tx: &mut Tx) -> Result<()> {
         return Ok(());
     }
     tx.then(|app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             if let Err(error) = watch(app, alerts).await {
                 log!("limits: {error:?}");
             }

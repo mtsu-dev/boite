@@ -2,19 +2,28 @@
 //! streams lays out only its end.
 
 mod blocks;
+pub mod chart;
+mod drawn;
+mod fences;
+mod links;
+mod math;
+mod values;
+mod words;
+
+pub use blocks::tools;
+pub use fences::{Choice, Told, cut};
+pub use links::{Target, lined};
+pub use words::{bare, inline, plain};
 
 use crate::{
-    app::Order,
-    sheet::{Look, Setter, Sheet, extent},
-    theme::{Face, LEADING_READING, RADIUS_SM, TEXT_READING, Theme},
+    sheet::{Setter, Sheet},
+    theme::{Face, LEADING_READING, TEXT_BODY, TEXT_READING},
 };
-use egui::{
-    Color32, Galley, Margin, Rect, pos2,
-    text::{CCursor, LayoutJob, TextWrapping},
-    vec2,
-};
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use std::{iter::Peekable, ops::Range, rc::Rc, sync::Arc};
+use egui::{Color32, Rect, pos2, vec2};
+use fences::Fences;
+use math::Formula;
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream};
+use std::{iter::Peekable, ops::Range, rc::Rc};
 
 const GAP: f32 = 12.0;
 const ITEM_GAP: f32 = 4.0;
@@ -22,7 +31,30 @@ const ITEM_GAP: f32 = 4.0;
 pub struct Block {
     source: String,
     ink: Color32,
+    fences: Fences,
+    tier: Tier,
+    /// What the signs in its text stand for.
+    formulas: Vec<Formula>,
     sheet: Rc<Sheet>,
+}
+
+/// How large a text is read.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tier {
+    #[default]
+    Answer,
+    /// One that stands beside what is said: smaller, and what is ticked in it is struck.
+    Plan,
+}
+
+impl Tier {
+    const fn size(self) -> f32 {
+        if matches!(self, Self::Answer) { TEXT_READING } else { TEXT_BODY }
+    }
+
+    const fn leading(self) -> f32 {
+        if matches!(self, Self::Answer) { LEADING_READING } else { 21.0 }
+    }
 }
 
 fn options() -> Options {
@@ -31,18 +63,43 @@ fn options() -> Options {
 
 /// Lays a text out, with the blocks known from the last time.
 pub fn prose(set: &Setter, text: &str, width: f32, ink: Color32, known: &mut Vec<Block>) -> Sheet {
-    let blocks = outer(text);
+    answer(set, text, width, ink, known, None)
+}
+
+/// The same for what an agent says, where a person can see a drawing as its code.
+pub fn answer(
+    set: &Setter,
+    text: &str,
+    width: f32,
+    ink: Color32,
+    known: &mut Vec<Block>,
+    told: Option<&Told>,
+) -> Sheet {
+    let tier = told.map(|told| told.tier).unwrap_or_default();
+    let (text, formulas) = math::hidden(text);
+    let blocks = outer(&text);
     known.truncate(blocks.len());
     let mut sheet = Sheet::default();
     let mut before = None;
-    for (number, (range, heading)) in blocks.into_iter().enumerate() {
+    for (number, Outer { range, heading, open }) in blocks.into_iter().enumerate() {
         let source = &text[range];
-        if known.get(number).is_none_or(|block| block.source != source || block.ink != ink) {
-            let events = Parser::new_ext(source, options()).peekable();
+        let fences = Fences::of(told, number, open);
+        let own = math::of(source, &formulas);
+        let same = |block: &Block| {
+            let same = block.source == source && block.ink == ink && block.fences == fences && block.tier == tier;
+            same && block.formulas == own
+        };
+        if !known.get(number).is_some_and(same) {
+            let events = TextMergeStream::new(Parser::new_ext(source, options())).peekable();
+            let formulas = &*formulas;
+            let mut reader = Reader { set, ink, events, ticked: None, follows: true, fences, tier, formulas };
             let block = Block {
                 source: source.into(),
                 ink,
-                sheet: Rc::new(Reader { set, ink, events, ticked: None }.blocks(width, 0)),
+                fences,
+                tier,
+                formulas: own.to_vec(),
+                sheet: Rc::new(reader.blocks(width, 0)),
             };
             known.truncate(number);
             known.push(block);
@@ -54,36 +111,44 @@ pub fn prose(set: &Setter, text: &str, width: f32, ink: Color32, known: &mut Vec
             Some(false) => GAP,
         };
         let top = sheet.size.y + gap;
-        sheet.place(&known[number].sheet, vec2(0.0, top));
+        sheet.part(known[number].sheet.clone(), vec2(0.0, top));
         before = Some(heading);
     }
     sheet
 }
 
-/// Where the outer blocks of a text are, and which are headings.
-fn outer(text: &str) -> Vec<(Range<usize>, bool)> {
-    let (mut depth, mut blocks) = (0, Vec::new());
+/// An outer block of a text.
+struct Outer {
+    range: Range<usize>,
+    heading: bool,
+    /// Which of its fences nobody closed yet.
+    open: Option<usize>,
+}
+
+fn outer(text: &str) -> Vec<Outer> {
+    let (mut depth, mut blocks, mut fences) = (0, Vec::<Outer>::new(), 0);
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
-        if depth == 0 {
-            blocks.push((range, matches!(event, Event::Start(Tag::Heading { .. }))));
+        if depth == 0 && !matches!(event, Event::End(_)) {
+            let heading = matches!(event, Event::Start(Tag::Heading { .. }));
+            blocks.push(Outer { range: range.clone(), heading, open: None });
+            fences = 0;
         }
         match event {
-            Event::Start(_) => depth += 1,
-            Event::End(_) => {
-                depth -= 1;
-                if depth == 0 {
-                    // Pushed when it started.
-                    continue;
+            Event::Start(tag) => {
+                depth += 1;
+                if matches!(tag, Tag::CodeBlock(CodeBlockKind::Fenced(_))) {
+                    if let Some(block) = blocks.last_mut().filter(|_| !fences::closed(&text[range])) {
+                        block.open = Some(fences);
+                    }
+                    fences += 1;
                 }
             }
+            Event::End(_) => depth -= 1,
             _ => {}
         }
     }
     blocks
 }
-
-/// Some letters of a text, counted from its first.
-type Letters = Range<usize>;
 
 struct Reader<'a, 'b, I: Iterator<Item = Event<'a>>> {
     set: &'b Setter<'b>,
@@ -91,6 +156,12 @@ struct Reader<'a, 'b, I: Iterator<Item = Event<'a>>> {
     events: Peekable<I>,
     /// The box that the item being read begins with, and whether it is ticked.
     ticked: Option<bool>,
+    /// Whether every item of its list before this one is ticked.
+    follows: bool,
+    fences: Fences,
+    tier: Tier,
+    /// Those of the whole text.
+    formulas: &'b [Formula],
 }
 
 impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
@@ -116,7 +187,7 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
                     rule
                 }
                 // A list without blank lines holds its words bare.
-                _ => self.words(width, Face::Text, TEXT_READING, LEADING_READING),
+                _ => self.words(width, Face::Text, self.tier.size(), self.tier.leading()),
             };
             let gap = if sheet.size.y == 0.0 {
                 0.0
@@ -135,6 +206,7 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
         match tag {
             Tag::Heading { level, .. } => {
                 let size = match level {
+                    _ if self.tier == Tier::Plan => 15.0,
                     HeadingLevel::H1 => 22.4,
                     HeadingLevel::H2 => 18.4,
                     _ => TEXT_READING,
@@ -145,129 +217,19 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
             }
             Tag::List(first) => self.list(first, width, lists),
             Tag::BlockQuote(_) => self.quote(width),
-            Tag::CodeBlock(_) => self.code(width),
+            Tag::CodeBlock(CodeBlockKind::Fenced(named)) => self.fence(&named, width),
+            Tag::CodeBlock(CodeBlockKind::Indented) => {
+                let code = self.source();
+                self.code(code, "", width)
+            }
             Tag::Table(sides) => self.table(&sides, width),
             // Paragraphs, and what this window gives no form of its own.
             _ => {
-                let sheet = self.words(width, Face::Text, TEXT_READING, LEADING_READING);
+                let sheet = self.words(width, Face::Text, self.tier.size(), self.tier.leading());
                 self.events.next();
                 sheet
             }
         }
-    }
-
-    /// Words up to the next block or end, which stays.
-    fn words(&mut self, width: f32, face: Face, size: f32, leading: f32) -> Sheet {
-        let theme = self.set.theme;
-        let mut job = LayoutJob { wrap: TextWrapping::wrap_at_width(width), ..LayoutJob::default() };
-        let (mut strong, mut leaning, mut struck) = (0, 0, 0);
-        let (mut links, mut codes) = (Vec::<(Letters, String)>::new(), Vec::<Letters>::new());
-        let mut open: Option<(usize, String)> = None;
-        let mut letters = 0;
-        while let Some(event) = self.events.next_if(inline) {
-            let mut code = false;
-            let text = match &event {
-                Event::Start(Tag::Strong) => {
-                    strong += 1;
-                    continue;
-                }
-                Event::End(TagEnd::Strong) => {
-                    strong -= 1;
-                    continue;
-                }
-                Event::Start(Tag::Emphasis) => {
-                    leaning += 1;
-                    continue;
-                }
-                Event::End(TagEnd::Emphasis) => {
-                    leaning -= 1;
-                    continue;
-                }
-                Event::Start(Tag::Strikethrough) => {
-                    struck += 1;
-                    continue;
-                }
-                Event::End(TagEnd::Strikethrough) => {
-                    struck -= 1;
-                    continue;
-                }
-                Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-                    open = Some((letters, dest_url.to_string()));
-                    continue;
-                }
-                Event::End(TagEnd::Link | TagEnd::Image) => {
-                    links.extend(open.take().map(|(from, url)| (from..letters, url)));
-                    continue;
-                }
-                Event::Code(text) => {
-                    code = true;
-                    text.as_ref()
-                }
-                Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => text.as_ref(),
-                // An agent that ends a line means it: what a program printed is read line by line.
-                Event::SoftBreak | Event::HardBreak => "\n",
-                Event::TaskListMarker(done) => {
-                    self.ticked = Some(*done);
-                    continue;
-                }
-                _ => continue,
-            };
-            let ink = if open.is_some() { theme.accent } else { self.ink };
-            let face = match (code, strong > 0) {
-                (true, _) => Face::Mono,
-                (false, true) => Face::Bold,
-                (false, false) => face,
-            };
-            let mut format = Theme::text(face, if code { size * 0.875 } else { size }, ink);
-            format.line_height = Some(leading);
-            format.italics = leaning > 0;
-            if struck > 0 {
-                format.strikethrough = Theme::hairline(ink);
-            }
-            if open.is_some() {
-                format.underline = Theme::hairline(ink);
-            }
-            let from = letters;
-            letters += text.chars().count();
-            if code {
-                // The room of its box, which is drawn under it.
-                format.background_margin = Margin::symmetric(6, 0);
-                codes.push(from..letters);
-            }
-            job.append(text, 0.0, format);
-        }
-        self.written(&self.set.job(job), &codes, links, (width, size))
-    }
-
-    /// Words that are laid out, with the boxes of what is code in them and what opens the links.
-    fn written(
-        &self,
-        galley: &Arc<Galley>,
-        codes: &[Letters],
-        links: Vec<(Letters, String)>,
-        (width, size): (f32, f32),
-    ) -> Sheet {
-        let theme = self.set.theme;
-        let mut sheet = Sheet::default();
-        for rect in codes.iter().flat_map(|letters| rects(galley, letters)) {
-            // After its last letter, a line counts the room of the box already.
-            let place = Rect::from_x_y_ranges(rect.left() - 6.0..=rect.right(), rect.y_range());
-            sheet.fill(
-                place.shrink2(vec2(0.0, (rect.height() - size * 1.375) / 2.0)),
-                RADIUS_SM,
-                theme.surface_2,
-                theme.border,
-            );
-        }
-        sheet.text(pos2(0.0, 0.0), galley.clone());
-        sheet.size = extent(galley, width);
-        for (letters, url) in links {
-            let name: String = galley.text().chars().skip(letters.start).take(letters.len()).collect();
-            for rect in rects(galley, &letters) {
-                sheet.press(rect, name.clone(), Look::Link, Order::Visit(url.clone()));
-            }
-        }
-        sheet
     }
 }
 
@@ -276,7 +238,7 @@ fn outside(tag: &Tag) -> bool {
     !matches!(tag, Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. })
 }
 
-fn inline(event: &Event) -> bool {
+fn is_inline(event: &Event) -> bool {
     use TagEnd::{Emphasis, Image, Link, Strikethrough, Strong};
     match event {
         Event::Start(tag) => !outside(tag),
@@ -285,23 +247,10 @@ fn inline(event: &Event) -> bool {
     }
 }
 
-/// Where letters of a text are: a box for each line they are on.
-fn rects(galley: &Galley, letters: &Letters) -> Vec<Rect> {
-    let mut rects: Vec<Rect> = Vec::new();
-    for letter in letters.clone() {
-        let from = galley.pos_from_cursor(CCursor::new(letter));
-        let to = galley.pos_from_cursor(CCursor { index: (letter + 1).into(), prefer_next_row: false });
-        match rects.last_mut() {
-            Some(line) if (line.top() - from.top()).abs() < 1.0 => line.max.x = line.max.x.max(to.right()),
-            _ => rects.push(Rect::from_min_max(from.min, pos2(to.right().max(from.left()), from.bottom()))),
-        }
-    }
-    rects
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Theme;
 
     #[test]
     fn a_text_is_cut_at_its_outer_blocks() {
@@ -313,7 +262,7 @@ mod tests {
             ("```rust\nlet a", &[("```rust\nlet a", false)]),
         ];
         for (text, blocks) in cases {
-            let cut: Vec<_> = outer(text).into_iter().map(|(range, heading)| (&text[range], heading)).collect();
+            let cut: Vec<_> = outer(text).into_iter().map(|block| (&text[block.range], block.heading)).collect();
             assert_eq!(cut, blocks, "{text:?}");
         }
     }
@@ -324,7 +273,7 @@ mod tests {
         Theme::install(&ctx);
         let boxes = |text: &str| -> Vec<Rect> {
             let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
-                let set = Setter { ctx: ui.ctx(), theme: Theme::of(ui.ctx()), words: crate::words::Words::of("en") };
+                let set = Setter { ctx: ui.ctx(), theme: &Theme::of(ui.ctx()), words: crate::words::Words::of("en") };
                 prose(&set, text, 300.0, Color32::WHITE, &mut Vec::new()).paint(ui.painter(), pos2(0.0, 0.0));
             });
             frame.textures_delta.clear();
@@ -347,7 +296,7 @@ mod tests {
         let ctx = egui::Context::default();
         Theme::install(&ctx);
         let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let set = Setter { ctx: ui.ctx(), theme: Theme::of(ui.ctx()), words: crate::words::Words::of("en") };
+            let set = Setter { ctx: ui.ctx(), theme: &Theme::of(ui.ctx()), words: crate::words::Words::of("en") };
             let mut known = Vec::new();
             prose(&set, "One\n\nTwo", 300.0, Color32::WHITE, &mut known);
             let first = known[0].sheet.clone();

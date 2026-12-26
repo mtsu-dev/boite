@@ -37,7 +37,7 @@
    */
   let { store, threadId }: { store: Store; threadId: string } = $props();
 
-  let children = $derived(new Map(store.threads.filter((row) => row.parentThreadId === threadId && !row.archived).map((row) => [row.id, row] as const)));
+  let children = $derived(new Map(store.glances.childrenOf(threadId).map(({ id, row }) => [id, row] as const)));
   type Asked = QuestionRequest & { secret?: SecretRequest };
   let asked: Asked[] = $derived.by(() => {
     const questions: Asked[] = store.pendingQuestions.filter((question) => (question.threadId === threadId || children.has(question.threadId))
@@ -82,8 +82,10 @@
     const chosen = repliesOf(store).chosen;
     if (chosen && untrack(() => asked.some((question) => question.id === chosen))) { shownId = chosen; questionOpen = true; }
   });
-  // A line in the timeline for a waiting question brings that one up (`showDecision`).
+  // A line in the timeline for a waiting question brings that one up (`showDecision`), and so does Activity's
+  // Answer, which names it before its conversation takes this one's place.
   $effect(() => {
+    void threadId;
     if (decisionTail.nonce === 0 || decisionTail.focus === null) return;
     const focus = decisionTail.focus;
     if (untrack(() => asked.some((question) => question.id === focus))) { shownId = focus; questionOpen = true; }
@@ -137,7 +139,8 @@
    * a dialog or a button keeps its own.
    */
   function onkeydown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    // Under Settings the question is out of sight: a digit is not for it.
+    if (store.page === 'settings' || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (target && target !== document.body && (target.isContentEditable || target.closest('input, textarea, select, button, a, summary, [role=dialog], [role=menu], [role=listbox], [role=option]'))) return;
     if (shown && plain(shown) && questionOpen && pickOption(store, shown, choiceDigit(event) ?? '')) event.preventDefault();
@@ -287,7 +290,7 @@
     /* The question is the card's title: one step over the body its choices read in (app.css `--text-title`). */
     --dock-row: 28px; --dock-icon: 16px; --dock-type: var(--text-title); --dock-inset: 14px;
     --decision-fill: var(--color-composer-surface);
-    animation: rise var(--dur-3) var(--ease-out-quint);
+    animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
   .thread-decision > *, .questions > * { flex: none; min-width: 0; }
   .thread-decision > .questions, .questions > .asked:not([hidden]) { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }

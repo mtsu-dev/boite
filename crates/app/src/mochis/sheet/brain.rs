@@ -6,7 +6,7 @@ use crate::{
     app::Order,
     form::{Field, Form},
     sheet::Look,
-    texts::{DONE, MEMORY, OPEN_LIST, Text},
+    texts::{DONE, MEMORY, OPEN_LIST, Text, UNDO},
 };
 use api::{
     mochis::{Brain, GetBrain, MochiParams, SaveBrain, SaveBrainParams, Who},
@@ -43,7 +43,6 @@ const NIGHTS_HINT: Text = Text(
 );
 const NO_NIGHT: Text = Text("No night yet.", "Aucune nuit pour l'instant.");
 const TIDY: Text = Text("Tidy now", "Ranger maintenant");
-const UNDO: Text = Text("Undo", "Annuler");
 const UNDONE: Text = Text("undone", "annulée");
 const UNCHANGED: Text = Text("Nothing to tidy", "Rien à ranger");
 

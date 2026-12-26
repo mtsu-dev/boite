@@ -69,6 +69,19 @@ stored key could be its own core's from an earlier start.
 
 Machine names and icons can be changed in Settings. These preferences are saved on this client and follow the core across address changes. Connections to the same host, data directory and channel appear once.
 
+One machine can be held at two addresses, one paired by hand and one its
+[group](groups.md) brought: a laptop paired on the network at home, reached
+through the group elsewhere. When the entry on screen has not answered for 3
+seconds and the other does, the window goes to that one, on the same
+conversation (`followMachine` in `machine-routes.ts`), and so does a start. An
+entry of the group counts for the machine the group brought it for, never for
+the one it says it is. The window stays where it is while a page other than the
+chat is open, and while something given there has not reached the machine:
+words its core does not have, a prompt that waits, a Stop, an answer. Those
+wait in that entry and leave from it. The group looks for a machine paired by
+hand only while it has not answered since the app started: one lost later is
+looked for at the next start.
+
 Another machine goes by the name it reports now, its host name or
 `BOITE_MACHINE_NAME`, unless the owner renamed it here. The saved entry marks a
 typed name with `named`; any other saved name is only what the machine was
@@ -124,21 +137,35 @@ answers on an open connection with its info and nothing else, ahead of that
 connection's eight request slots: queued behind its own slow calls (pull
 request reads of 1 to 5 seconds), it read as a dead socket. That `hello`
 carries no token and no device signature, since the core reads none of its
-params once the socket is authenticated. A call that hears no frame at all for
-3 seconds sends the same `hello`, so a click on a conversation of a machine
-whose link died shows that machine offline within 13 seconds. The call counts
+params once the socket is authenticated. While nobody uses the page
+(`data-at-rest`, `lib/at-rest.ts`) it asks after 48 seconds: a phone's radio
+stays up for about ten seconds after each frame, and would never rest. The core
+asks a client only after 55 seconds without a frame from it
+(`crates/core/src/server/quiet.rs`; Bun's server after 60), so it never wakes
+the radio of a page that asks by itself.
+A call that hears no frame at all for 3 seconds sends the same `hello`, so a
+click on a conversation of a machine whose link died shows that machine offline
+within 13 seconds. The call counts
 frames rather than reading the clock, since a frame and a call can share a
-millisecond. If no frame of any kind arrives within 10 seconds of a `hello`,
-the socket is replaced and the calls it carried fail as dropped. A remote
-client asks the core to slice every answer (`progress`,
+millisecond. An answer whose words stop for 3 seconds in the middle sends it too,
+once for each pause (`ws-client-pause.ts`): a phone that lost its network while it
+reads has no call that waits. If no frame of any kind arrives within 2 seconds of a `hello`,
+another socket opens beside the silent one, as after an absence, and whichever
+answers first is kept: after a cut TCP tries the old one again later and later,
+up to as long as the cut was. Within 10 seconds the silent socket is given up
+in any case, and the calls it carried fail as dropped.
+A remote client asks the core to slice every answer (`progress`,
 `features.chunkedAnswers`): each 64 KiB slice is a frame, so a long answer on a
-slow link keeps the socket alive while a dead link stays silent. Requests are
-not sliced, and the `hello` queues behind what the client still uploads: past
-the first 64 KiB sent since the last frame arrived, the deadline grows by the
-time those bytes take at 32 KiB/s, so a prompt with 2 MiB of pictures gets 62
-seconds more. A core without sliced answers may still be sending one frame of up to
-16 MB: there, while a call waits, only that call's own 120 second timeout
-starts the check. Until 2026-10-22 that rule held on every core, and a VPN
+slow link keeps the socket alive while a dead link stays silent. A core with
+`features.chunkedRequests` takes a long request the same way and says that it has
+each piece, so a prompt with 2 MiB of pictures neither looks like a dead link nor
+holds the `hello` back. For one without it the `hello` queues behind what the
+client still uploads: past the first 64 KiB sent since the last frame arrived,
+the deadline grows by the time those bytes take at 32 KiB/s, and no second
+socket opens, which would send them again. A core without sliced answers may
+still be sending one frame of up to 16 MB: there, while a call waits, only that
+call's own 120 second timeout starts the check.
+Until 2026-10-22 that rule held on every core, and a VPN
 that dropped under an open conversation left the machine reading as connected
 for over two minutes while every call made there waited. A failure that only
 says the machine went away is not shown in red: the machine's status, its
@@ -186,20 +213,48 @@ keeps the text. A connection that does not come back in time moves the prompt
 into the thread's outbox (below) under that same `clientRequestId`, so the core
 can still take it only once.
 
-Retries wait 1, 2, 4, 8, then 10 seconds, each 20 % longer or shorter at random
-so the clients of a restarted core do not all return at once. The first retry
-after losing a socket that was ready waits 125 to 250 ms at random instead of
-1 second, and the one after a `hello` that went unanswered goes at once, since
-the probe already waited its deadline. That attempt counts: if it fails, the
-next waits 2 seconds. A socket that closes within 10 seconds of its hello is a
-host dropping in a loop, and its first retry waits the backoff again, 1 second,
-then 2, longer at each such drop in a row. An attempt gets
+Retries wait a sixth of a second, then 1.5 times longer each time up to 10
+seconds, so a machine that comes back is tried again within half the time it was
+away.
+Each is 20 % longer or shorter at random, so the clients of a restarted core do
+not all return at once. The first retry after losing a socket that was ready
+waits 125 to 250 ms at random instead, and the one after a `hello`
+that went unanswered goes at once, since the probe already waited its deadline.
+A socket that closes within 10 seconds of its hello is a host dropping in a
+loop, and its first retry waits the backoff from the start, longer at each such
+drop in a row. An attempt gets
 10 seconds to open and say hello, the next one 20, then 30, so a slow, lossy
 link is not cut off every time. The retries go on with their backoff while the
 browser reports itself offline, which it often does wrongly; the `online` event
 still starts the next attempt at once. Until 2026-11-15 an offline browser
 parked a remote host's retries until that event, and a phone could stay
 offline for minutes after its network had come back.
+
+The page says nothing of a cut under one second (`ShownConnection`): rows, marks,
+the composer and its words read `store.connectionShown`, which stays `ready`
+until then, while what is sent or kept reads `store.connection`, which changes
+at once.
+
+What a button asks for in that second waits in the client (`UnsaidCut`,
+`packages/ui/src/lib/ws-client-cut.ts`), since the button still answers. It has
+not left the device, so it goes out once, in the order it was asked, when the
+link is back. It is refused when the cut is said, and at once by a client that
+was never ready or was closed. A call already on its way when the link drops is
+refused at once: the core may have run it.
+
+Pressed 100 ms into a cut of 600 ms, on a desktop and at phone size, Mark done,
+Restore, a setting and dictation were all refused, 5 times out of 5. They now
+come 5 times out of 5 without an error, at most 952 ms after the press
+(`bun run bench/cuts.ts --press --runs 5 --against <interface before>`,
+2026-12-24, a shared Linux runner, 4 processors).
+
+Nothing announces the end of a tunnel to a phone that kept its network, and the
+system tries a socket that does not open again after 1, 2, 4, 8 and 16 seconds.
+While none opens and somebody uses the page, a remote client asks `/health` every
+2.5 seconds (`ws-client-lookout.ts`); the first answer starts a new attempt at once.
+It does so once until a socket opened, so a machine that answers there and takes
+no socket is left to the backoff. The desktop shell has none of this: its
+policy lets the page ask only its own core over HTTP.
 
 A change of network immediately retries machines waiting out their backoff and
 probes the group's members (`GroupLinks.retry`). `WsClient.wake` keeps any
@@ -507,6 +562,13 @@ puts the prompt in the thread's outbox, and the composer says the machine is
 offline. When the machine is back, the reconnect reopens the thread, reads its
 team, workflows and coordination, then sends the outbox.
 
+A Stop, or the answer to a question or a permission, that the network lost goes
+again once the machine is back and the page has read what happened meanwhile
+(`StoreContext.again`). A Stop names its turn and does nothing to another; an
+answer goes only while its request is open, so one that another device answered
+is let go. Until then the offline notice says that it waits. A machine that is
+there and says nothing is asked once more, then its silence is told.
+
 The outbox is the thread's queue with a request on each entry
 (`OutboxRequest` in `store/composer.svelte.ts`), a stable ID and the agent,
 account, model, effort and speed chosen when it was written. The device's
@@ -527,7 +589,16 @@ creates a new request.
 
 The last thread list is encrypted on the device alongside the recent pages.
 It holds projects, thread summaries, expanded groups and the open thread, and
-uses up to 2 MiB per list and 4 MiB across lists. It also keeps the machine's
+holds up to 16 MiB of text per list, some 11,000 conversations. Each record is
+packed with gzip before it is encrypted, since the rows repeat the same fields:
+2,825 of them, 4,005,192 bytes of text, take 308,790 on the device. The device
+keeps its longest list and 4 MiB of others, so that one long list never pushes
+out those of the other machines. Safari before 16.4 has no `CompressionStream` and keeps
+the text itself. A copy that holds the whole list says where the
+machine's log of changes stood, and the next launch asks only for what came
+after ([performance.md](performance.md)). It is written between frames, 350 ms
+after what it opens on changed, once a minute at most while only rows change,
+and at once when the page is hidden. It also keeps the machine's
 providers and accounts, and the models the open thread's account listed
 (`StartupList.agents`). Within the budget the open thread and its parents
 come first, then those agents, whole or not at all, then the other rows, so a
@@ -682,9 +753,14 @@ that identity stands and the connection is not ready: the composer sends
 nothing, not even into the outbox (`queuePrompt` refuses any caller), since the
 page may be stale, and shows the
 saved-copy notice (`composer-offline` with `data-kind="copy"`) once the attempt
-failed or 3 seconds passed with no hello. A done thread, which has no composer,
+failed or 3 seconds passed with no hello. It says as of when the page is right
+(`copyAsOf`): the time the list was last saved, or that of the page itself when
+the list already knew of something newer. A done thread, which has no composer,
 shows that notice over its own, and a stop notice that replaces the box keeps it
-above. Such an open reads its page without the 250 ms cap, since there is
+above. When the machine answers and the notice goes, its room stays under the
+last words (`lib/left-room.ts`) and what comes next is written there: they would
+otherwise drop by its height while somebody reads them.
+Such an open reads its page without the 250 ms cap, since there is
 nothing else to show, and keeps it if the machine list attaches a client
 meanwhile, as long as the cached identity still stands. In the desktop shell, a
 core that does not start, even at once, leaves the copy its last address draws on

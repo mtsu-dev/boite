@@ -125,8 +125,12 @@ pub fn in_terminal(app: &'static App, id: AccountId) -> Result<(Vec<String>, Env
     }
     let Some(login) = provider.login.as_ref().filter(|login| login.terminal) else {
         refuse!(
-            { "accountId": id, "providerId": provider.id, "field": "login.terminal", "expected": true },
-            "{} does not sign in from a terminal", provider.name
+            {
+                "says": "login-no-terminal", "name": provider.name, "accountId": id, "providerId": provider.id,
+                "field": "login.terminal", "expected": true
+            },
+            "{} does not sign in from a terminal",
+            provider.name
         );
     };
     if app.logins.lock().contains_key(&id) {
@@ -163,7 +167,7 @@ pub fn left_terminal(app: &'static App, id: AccountId, cancelled: bool) {
 }
 
 fn read_models(app: &'static App, account: Account, provider: Arc<Provider>, agent: Option<SignedIn>) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         if let Err(Error::Internal(error)) = models::read_signed_in(app, account, agent).await {
             log!("models of {}: {error:?}", provider.name);
         }
@@ -172,7 +176,7 @@ fn read_models(app: &'static App, account: Account, provider: Arc<Provider>, age
 
 fn running(account: &Account) -> Error {
     let message = format!("a login is already running for {}", account.label);
-    Error::Because(message, json!({ "accountId": account.id }))
+    Error::Because(message, json!({ "says": "login-running", "name": account.label, "accountId": account.id }))
 }
 
 fn start(app: &'static App, id: AccountId) -> Result<Done> {
@@ -181,13 +185,20 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
     provider.is_on()?;
     let Some(login) = provider.login.as_ref().filter(|login| !login.terminal) else {
         refuse!(
-            { "accountId": id, "providerId": provider.id, "field": "login" },
-            "{} has no login command Boite can run", provider.name
+            {
+                "says": "login-no-command", "name": provider.name, "accountId": id, "providerId": provider.id,
+                "field": "login"
+            },
+            "{} has no login command Boite can run",
+            provider.name
         );
     };
     let Some(folder) = account.isolation_dir.clone() else {
         refuse!(
-            { "accountId": id, "providerId": provider.id, "field": "isolationDir" },
+            {
+                "says": "login-own-place", "account": account.label, "name": provider.name,
+                "cli": provider.short_name, "accountId": id, "providerId": provider.id, "field": "isolationDir"
+            },
             "{} uses {}'s own location: log it in with your own {} CLI, outside Boite",
             account.label, provider.name, provider.short_name
         );
@@ -227,7 +238,7 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
     if let Some(talk) = &mut talk {
         errand.write(talk.open());
     }
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let attempt = Attempt { app, account, provider, talk, news, orders: hears, agent: None };
         if let Err(error) = attempt.run(errand).await {
             log!("sign-in of {id}: {error:?}");
@@ -240,7 +251,7 @@ async fn input(ctx: Ctx, InputParams { account_id, text }: InputParams) -> Resul
     let app = ctx.app;
     let known = app.logins.lock().get(&account_id).map(|login| (login.news.url.clone(), login.orders.clone()));
     let Some((url, orders)) = known else {
-        refuse!({ "accountId": account_id }, "no login is running for {account_id}");
+        refuse!({ "says": "login-none", "accountId": account_id }, "no login is running for {account_id}");
     };
     let account = app.read(|view| view.get::<Account>(account_id))?;
     let provider = app.providers.get(&account.provider_id)?;
@@ -254,7 +265,7 @@ async fn input(ctx: Ctx, InputParams { account_id, text }: InputParams) -> Resul
         }
         Some(_) => {
             let call = back::find(&text, url.as_deref()).map_err(field)?;
-            tokio::spawn(async move { orders.send(Order::Tell(back::call(call).await)) });
+            host::task::spawn(async move { orders.send(Order::Tell(back::call(call).await)) });
         }
     }
     Ok(DONE)

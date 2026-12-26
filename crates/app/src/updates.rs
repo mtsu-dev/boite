@@ -115,7 +115,7 @@ fn line(ui: &mut Ui, view: &View, line: &Line) {
     let room = ui.allocate_exact_size(vec2(WIDE - 16.0, 36.0), Sense::hover());
     let (room, middle) = (room.0, room.0.center().y);
     if let Some(why) = line.why {
-        ui.interact(room, Id::unique(("update", line.provider)), Sense::hover()).on_hover_text(why);
+        ui.interact(room, Id::unique(("update", line.provider)), Sense::hover()).on_hover_text(set.words.kept(why));
     }
     logo::show(ui, set, line.provider, line.name, pos2(room.left() + 14.0, middle), 16.0);
     let versions = match (line.state, line.from) {

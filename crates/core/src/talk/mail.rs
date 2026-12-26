@@ -1,8 +1,8 @@
 //! The letters between the conversations of two machines.
 //!
 //! A letter for another machine is a row like any other, that waits for a machine instead of a reader. The
-//! machine gets it on a [visit](group::visit), keeps it as one of its own, and says how it stands whenever it gets it
-//! again. That is asked less and less often, until somebody read it or it went stale.
+//! machine gets it on a [visit](group::visit), keeps it as one of its own, and [says](tell) when it is read or never will
+//! be. A word can get lost, and an older Boite says none: how a letter stands is asked as well, less and less often.
 
 use super::{
     abroad::{REVOKED, TITLE, held, ours, refusal},
@@ -15,14 +15,14 @@ use crate::{
     App,
     agent::note_letter,
     contacts,
-    error::{Result, refuse},
+    error::{Result, log, refuse},
     group::{self, Member, ask, links},
     letters, projects,
     store::{Db, Tx},
     words::start,
 };
 use api::{
-    Time,
+    DONE, Done, Time,
     letters::{Address, Correspondent, End, HERE, Letter, LetterStatus, Origin},
     talk::LONGEST,
     threads::Thread,
@@ -154,6 +154,33 @@ pub fn card(db: &Db, app: &App, from: &Thread) -> Result<Correspondent> {
     })
 }
 
+/// Tells the machine that a letter came from how it stands now.
+pub fn tell(tx: &mut Tx, id: &str) -> Result<()> {
+    let is_abroad = |letter: &Letter| letter.from.core_id != HERE && !contacts::is_outside(letter);
+    let Some(letter) = letters::find(tx, id)?.filter(is_abroad) else { return Ok(()) };
+    let Ok(machine) = links::machine(tx, &letter.from.core_id) else { return Ok(()) };
+    let receipt = receipt(tx.app, letter);
+    tx.then(move |app| {
+        host::task::spawn(async move {
+            if let Err(error) = ask::ask::<ask::Stood>(app, &machine, &receipt).await {
+                log!(Debug, "{} has yet to ask how {} stands: {error:?}", machine.card.name, receipt.id);
+            }
+        });
+    });
+    Ok(())
+}
+
+/// The machine a letter went to says how it stands.
+pub async fn heard(app: &'static App, from: Member, receipt: Receipt) -> Result<Done> {
+    app.write(|tx| {
+        let is_there = |it: &Letter| it.to.core_id == from.card.core_id && it.to.thread_id == receipt.to.thread_id;
+        if letters::find(tx, &receipt.id)?.as_ref().is_some_and(is_there) {
+            stand(tx, &receipt.id.clone(), receipt)?;
+        }
+        Ok(DONE)
+    })
+}
+
 /// What a machine says of a letter it was sent.
 pub fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
     let is_open = |letter: &Letter| {
@@ -213,7 +240,11 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
             letters::recall(tx, reader)?;
         }
     }
-    for letter in letters::all(tx, "WHERE status IN ('queued', 'received') ORDER BY seq", [])? {
+    for letter in letters::all(
+        tx,
+        "WHERE status IN ('queued', 'received', 'uncertain') AND status <> 'uncertain' ORDER BY seq",
+        [],
+    )? {
         if is_out(tx, &letter) {
             letters::reject(tx, &letter, REVOKED)?;
         }

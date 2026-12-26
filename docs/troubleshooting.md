@@ -93,16 +93,19 @@ ones it started. Turn the switch off on the same page to stop it.
   or later) and WebKitGTK 4.1.
 - An AppImage does not start: install FUSE 3 (the `fuse3` package) and make
   the file executable.
-- An empty window on the NVIDIA proprietary driver: Boite already sets
-  `WEBKIT_DISABLE_DMABUF_RENDERER=1` for you. A value you set yourself wins.
+- An empty window, or one that closes by itself, on the NVIDIA proprietary
+  driver: start Boite with `WEBKIT_DISABLE_DMABUF_RENDERER=1`, from a terminal
+  or in its launcher. Boite sets it for you on X11 and with a driver older than
+  620. On Wayland with a later one the card draws the window. A value you set
+  yourself wins.
 - The window is slow or stutters: Boite stills its animations by itself
   after a few seconds on a computer that cannot keep up, the Getting started
   pictures included. If it is still slow, start Boite with one of these
   variables set, from a terminal or in its launcher:
   - `WEBKIT_DISABLE_DMABUF_RENDERER=1` draws the window without the DMA-BUF
     renderer. It helps most on a computer without a working graphics driver.
-    The AppImage sets it for you; `WEBKIT_DISABLE_DMABUF_RENDERER=0` turns it
-    back on.
+    The AppImage sets it for you, unless an NVIDIA card draws the window;
+    `WEBKIT_DISABLE_DMABUF_RENDERER=0` turns it back on.
   - `WEBKIT_DISABLE_COMPOSITING_MODE=1` draws without accelerated
     compositing. It helps the AppImage about as much, but with the .deb it
     costs more processor time and turns off accelerated drawing.
@@ -111,8 +114,9 @@ ones it started. Turn the switch off on the same page to stop it.
 - Dictation says it is unavailable: the Linux app cannot use the microphone.
   Open Boite in a browser connected to the same machine to dictate.
 - "This computer cannot show notifications": Boite shows them with
-  `notify-send`. Install it (`libnotify-bin` on Debian and Ubuntu,
-  `libnotify` elsewhere), then turn notifications on again. A click on a
+  `notify-send`, which is missing or does not start. Install it
+  (`libnotify-bin` on Debian and Ubuntu, `libnotify` elsewhere), then turn
+  notifications on again. A click on a
   notification does not open the conversation.
 - Keep this machine awake says the machine has no sleep inhibitor: Boite
   holds it with `systemd-inhibit`. Without systemd, the machine sleeps by its

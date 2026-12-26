@@ -2,6 +2,7 @@
   import { HelpCircle, Maximize2, Minus, Plus } from '@lucide/svelte';
   import { markFeature } from '@boite/contracts';
   import type { Camera } from '../../lib/design/camera.svelte';
+  import { percent } from '../../lib/format';
   import { strings } from '../../lib/strings';
 
   markFeature('boite-feature:design');
@@ -17,7 +18,6 @@
   } = $props();
 
   let helpOpen = $state(false);
-  let pct = $derived(Math.round(cam.view.k * 100));
 
   function stepZoom(factor: number): void {
     cam.zoomAt(cam.w / 2, cam.h / 2, factor, true);
@@ -29,7 +29,7 @@
     <Minus size={13} strokeWidth={1.8} />
   </button>
   <button type="button" class="zpct" title={strings.design.zoomReset} onclick={onreset}>
-    {pct}%
+    {percent(cam.view.k * 100)}
   </button>
   <button type="button" class="zbtn" title={strings.design.zoomIn} aria-label={strings.design.zoomIn} onclick={() => stepZoom(1.25)}>
     <Plus size={13} strokeWidth={1.8} />

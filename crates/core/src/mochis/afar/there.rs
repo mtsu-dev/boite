@@ -139,7 +139,7 @@ impl Asker {
     async fn detail(&self, target: ThreadId) -> Result<(Detail, i64, i64)> {
         let (told, v) = self.ask::<ask::BotThread>(READS, |lease| wire::Thread { lease, target }).await?;
         let revision = revision(&told);
-        let detail = serde_json::from_value::<Detail>(told).map_err(|_| self.no_thread())?;
+        let detail = api::from_value::<Detail>(&told).map_err(|_| self.no_thread())?;
         Ok((detail, revision, v))
     }
 }
@@ -313,11 +313,11 @@ pub async fn start(
     };
     let (told, v) = asker.ask::<ask::BotStart>(STARTS, body).await?;
     let (name, revision) = (&asker.to.card.name, revision(&told));
-    if serde_json::from_value::<wire::Withdrawn>(told.clone()).is_ok_and(|told| told.withdrawn) {
+    if api::from_value::<wire::Withdrawn>(&told).is_ok_and(|told| told.withdrawn) {
         refuse!("The thread already started on {name} before access changed. Do not start it again.");
     }
     let text = told.to_string();
-    let read = (serde_json::from_str::<Spawned>(&text), serde_json::from_value::<Row>(told["row"].clone()));
+    let read = (serde_json::from_str::<Spawned>(&text), api::from_value::<Row>(&told["row"]));
     let (Ok(spawned), Ok(row)) = read else { return Err(unread(&asker.to)) };
     let thread = spawned.thread.read().map_err(|_| unread(&asker.to))?;
     if spawned.address.core_id != asker.id() || row.id != thread.id {

@@ -166,7 +166,9 @@ pub fn answer(tx: &mut Tx, answer: AnswerParams) -> Result<Done> {
     let AnswerParams { thread_id, request_id, .. } = answer;
     let is_it = |card: &Card| card.request.thread_id == thread_id && card.request.status == CardStatus::Pending;
     let Some(card) = tx.find::<Card>(request_id.clone())?.filter(is_it) else {
-        let which = json!({ "requestId": request_id, "field": "requestId", "expected": "an open card" });
+        let which = json!({
+            "says": "secret-answered", "requestId": request_id, "field": "requestId", "expected": "an open card"
+        });
         return Err(Error::Gone("this secret card was already answered or closed".into(), which));
     };
     if answer.declined {

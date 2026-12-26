@@ -133,7 +133,7 @@
     background: var(--overlay-surface);
     box-shadow: var(--shadow-overlay);
     overflow: hidden;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .search {

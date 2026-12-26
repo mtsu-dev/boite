@@ -363,3 +363,32 @@ test('past thirty changed files each diff starts folded, the file asked for open
     globalThis.IntersectionObserver = native;
   }
 });
+
+test('of two answers for one file, the newer read stays on screen though the older lands last', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  let component;
+  try {
+    await store.connect();
+    await store.open('t-trace');
+    const answers: ((text: string) => void)[] = [];
+    store.gitDiff = (_id, path) => new Promise(resolve => answers.push(text => resolve({ ok: true, value: { path, oldText: '', newText: text, binary: false } as GitDiff })));
+    const surface: Surface = { id: 'changes', kind: 'changes', path: PATH };
+    component = mount(ChangesSurface, { target: document.body, props: { store, surface, panel: { update() {} } as unknown as BoundPanel } });
+    const settle = async () => { for (let round = 0; round < 10; round++) await new Promise(done => setTimeout(done, 0)); flushSync(); };
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=changes-refresh]')!.click();
+    await settle();
+    expect(answers).toHaveLength(2);
+    answers[1]!('newer text');
+    await settle();
+    answers[0]!('older text');
+    await settle();
+    expect(document.querySelector('[data-testid=diff-view]')?.textContent).toContain('newer text');
+    expect(document.querySelector('[data-testid=diff-view]')?.textContent).not.toContain('older text');
+  } finally {
+    if (component) await unmount(component);
+    store.detach(); client.close(); document.body.innerHTML = '';
+  }
+});

@@ -71,6 +71,23 @@ async fn the_mark_of_a_text_of_windows_is_kept_and_not_shown() {
 }
 
 #[tokio::test]
+async fn a_text_that_is_not_all_utf_8_says_so() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    for (there, shown, is_lossy) in
+        [(&b"caf\xe9\n"[..], "caf\u{fffd}\n", true), ("caf\u{e9}\n".as_bytes(), "caf\u{e9}\n", false)]
+    {
+        write(&path, "menu.txt", there);
+        let read = core.ask::<files::Read>(json!({ "threadId": id, "path": "menu.txt" })).await;
+        let Content::Text { text, lossy, .. } = read.content else { panic!("{read:?}") };
+        assert_eq!((&*text, lossy), (shown, is_lossy));
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn an_address_is_for_one_file_as_it_was() {
     let folder = Folder::new();
     let path = repository(&folder);

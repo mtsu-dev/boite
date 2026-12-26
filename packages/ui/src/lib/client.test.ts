@@ -4,7 +4,9 @@ import { PROTOCOL_VERSION, RPC_CHUNK_MARK, RPC_MAX_FRAME_BYTES, RpcCloseCode, Rp
 import { deviceKey } from './device-key';
 import { RpcFailure, WsClient, readyAgain, wasDropped, type SocketLike } from './client';
 import { frameStream } from './remote-browser-stream';
-import { defaultBackoff, openDeadline, rpcUrl, streamUrl, watchAbsence, watchWake } from './ws-client-utils';
+import { wasClosed } from './rpc-error';
+import { CUT_UNSAID_MS } from './ws-client-cut';
+import { STEADY_MS, defaultBackoff, openDeadline, rpcUrl, streamUrl, watchAbsence, watchWake } from './ws-client-utils';
 
 const CORE: CoreInfo = {
   version: '2.0.0-beta.1',
@@ -113,10 +115,14 @@ function connected(): { client: WsClient; socket: FakeSocket; urls: string[] } {
 }
 
 describe('reconnect timing', () => {
-  test('the backoff doubles to 10 s with 20 % jitter either way', () => {
-    expect([0, 1, 2, 3, 4, 9].map((attempt) => defaultBackoff(attempt, () => 0.5))).toEqual([1000, 2000, 4000, 8000, 10_000, 10_000]);
-    expect(defaultBackoff(0, () => 0)).toBe(800);
-    expect(defaultBackoff(9, () => 1)).toBe(12_000);
+  test('the backoff grows from a sixth of a second to 10 s, no wait longer than what was waited before it, with 20 % jitter either way', () => {
+    const waits = Array.from({ length: 12 }, (_, attempt) => defaultBackoff(attempt, () => 0.5));
+    expect(waits.slice(0, 4)).toEqual([167, 250, 375, 563]);
+    expect(waits.at(-1)).toBe(10_000);
+    // 188 ms of `quickRetry` first: from the second try on, a machine that comes back is tried again sooner than it was away.
+    waits.reduce((away, wait, attempt) => { if (attempt > 0) expect(wait).toBeLessThan(away); return away + wait; }, 188);
+    expect(defaultBackoff(1, () => 0)).toBe(200);
+    expect(defaultBackoff(11, () => 1)).toBe(12_000);
   });
 
   test('an attempt gets 10 s, then 20 s, then 30 s to answer, and a return to the page starts again at 10 s', async () => {
@@ -175,24 +181,24 @@ describe('reconnect timing', () => {
       const first = await handshake(client, sockets, 'owner');
       await vi.advanceTimersByTimeAsync(60_000);
       first.close();
-      // 125 to 250 ms at random, 188 at the middle: not the 1 s of the backoff's first step.
+      // 125 to 250 ms at random, 188 at the middle: not the backoff's first step.
       await vi.advanceTimersByTimeAsync(187);
       expect(sockets).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(sockets).toHaveLength(2);
       // That attempt counted: when it fails, the next waits the backoff's second step.
       take(sockets, 1).close();
-      await vi.advanceTimersByTimeAsync(1_999);
+      await vi.advanceTimersByTimeAsync(249);
       expect(sockets).toHaveLength(2);
       await vi.advanceTimersByTimeAsync(1);
       expect(sockets).toHaveLength(3);
-      // Ready, then gone 5 s later: a host that drops in a loop waits 1 s, then 2 s, as before.
+      // Ready, then gone 5 s later: a host that drops in a loop waits the backoff, longer at each drop.
       const third = take(sockets, 2);
       third.open();
       third.receive({ id: third.frame(0).id, result: { core: CORE, principal: 'owner' } });
       await vi.advanceTimersByTimeAsync(5_000);
       third.close();
-      await vi.advanceTimersByTimeAsync(999);
+      await vi.advanceTimersByTimeAsync(249);
       expect(sockets).toHaveLength(3);
       await vi.advanceTimersByTimeAsync(1);
       expect(sockets).toHaveLength(4);
@@ -201,11 +207,102 @@ describe('reconnect timing', () => {
       fourth.receive({ id: fourth.frame(0).id, result: { core: CORE, principal: 'owner' } });
       await vi.advanceTimersByTimeAsync(0);
       fourth.close();
-      await vi.advanceTimersByTimeAsync(1_999);
+      await vi.advanceTimersByTimeAsync(374);
       expect(sockets).toHaveLength(4);
       await vi.advanceTimersByTimeAsync(1);
       expect(sockets).toHaveLength(5);
     } finally { random.mockRestore(); client.close(); vi.useRealTimers(); }
+  });
+
+  /** A client ready for longer than a flap, then its link gone: `back` lets its next socket in. */
+  async function cutOff() {
+    const { client, sockets } = withSockets('http://127.0.0.1:8777', 'secret');
+    const first = await handshake(client, sockets, 'owner');
+    const opening = client.call('threads.subscribe', { threadId: 'thr_open' });
+    first.receive({ id: first.frame(1).id, result: {} });
+    await opening;
+    await vi.advanceTimersByTimeAsync(STEADY_MS);
+    first.onclose?.({ code: 1006 });
+    const back = async () => {
+      await vi.advanceTimersByTimeAsync(250);
+      const second = take(sockets, 1);
+      second.open();
+      second.receive({ id: second.frame(0).id, result: { core: CORE, principal: 'owner' } });
+      return second;
+    };
+    return { client, first, sockets, back };
+  }
+  /** What became of a call: null while nobody answered it. */
+  const settled = (call: Promise<unknown>) => {
+    const seen: { answer: unknown; failure: unknown } = { answer: null, failure: null };
+    call.then(answer => { seen.answer = answer; }, (failure: unknown) => { seen.failure = failure; });
+    return seen;
+  };
+
+  test('what is asked during a cut nobody was told of goes out once, in its order, when the link is back', async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, first, sockets, back } = await cutOff();
+      client.onState(state => { if (state === 'ready') void client.call('providers.list', {}).catch(() => undefined); });
+      const done = settled(client.call('threads.archive', { threadId: 'thr_a', archived: true }));
+      const opened = settled(client.call('threads.get', { threadId: 'thr_b', open: { previous: 'thr_open' } }));
+      const second = await back();
+      await vi.advanceTimersByTimeAsync(CUT_UNSAID_MS * 2);
+      // The conversation left is followed again before the open that leaves it, and the reload reads what the click changed.
+      expect(second.sent.map(raw => (JSON.parse(raw) as Frame).method)).toEqual(['hello', 'threads.subscribe', 'threads.archive', 'threads.get', 'providers.list']);
+      expect([first.sent.length, sockets.length]).toEqual([2, 2]);
+      expect([done, opened]).toEqual([{ answer: null, failure: null }, { answer: null, failure: null }]);
+      second.receive({ id: second.frame(2).id, result: { id: 'thr_a' } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toEqual({ answer: { id: 'thr_a' }, failure: null });
+      client.close();
+    } finally { vi.useRealTimers(); }
+  });
+
+  test('what is given up while it waits for the link never goes out', async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, back } = await cutOff();
+      const stop = new AbortController();
+      const photo = settled(client.call('attachments.upload', { attachment: { kind: 'image', name: 'a.png', mimeType: 'image/png', data: 'AAAA' } }, { signal: stop.signal }));
+      stop.abort();
+      const second = await back();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(second.sent.map(raw => (JSON.parse(raw) as Frame).method)).toEqual(['hello', 'threads.subscribe']);
+      expect(photo.failure).toBeInstanceOf(Error);
+      client.close();
+    } finally { vi.useRealTimers(); }
+  });
+
+  test('once the cut is said, what waited is refused, and what is asked after is refused at once', async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, sockets } = await cutOff();
+      const waiting = settled(client.call('threads.archive', { threadId: 'thr_a', archived: true }));
+      await vi.advanceTimersByTimeAsync(CUT_UNSAID_MS - 1);
+      expect(waiting.failure).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(wasClosed(waiting.failure)).toBe(true);
+      await expect(client.call('threads.list', {})).rejects.toSatisfy(wasClosed);
+      expect(sockets.slice(1).every(socket => socket.sent.length === 0)).toBe(true);
+      client.close();
+    } finally { vi.useRealTimers(); }
+  });
+
+  test('a client never ready, or closed on purpose, refuses at once, and closing refuses what waited', async () => {
+    vi.useFakeTimers();
+    try {
+      const fresh = withSockets('http://127.0.0.1:8777', 'secret').client;
+      await expect(fresh.call('threads.list', {})).rejects.toSatisfy(wasClosed);
+      fresh.connect().catch(() => undefined);
+      await expect(fresh.call('threads.list', {})).rejects.toSatisfy(wasClosed);
+      const { client } = await cutOff();
+      const waiting = settled(client.call('threads.list', {}));
+      client.close();
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+      expect(wasClosed(waiting.failure)).toBe(true);
+      await expect(client.call('threads.list', {})).rejects.toSatisfy(wasClosed);
+    } finally { vi.useRealTimers(); }
   });
 
   test('a reconnection keeps how each failed attempt ended: before the socket opened, at its deadline, or after it opened', async () => {
@@ -516,7 +613,8 @@ describe('WsClient', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(outcome).toBe('answered');
       expect(socket.closed).toBe(false);
-      expect(sockets).toHaveLength(1);
+      // The one opened beside it while nothing came is let go.
+      expect(sockets.slice(1).every(other => other.closed)).toBe(true);
       // Slices are frames: the probe the call took with it, if any, was answered by them.
       expect(client.state).toBe('ready');
     } finally { client.close(); vi.useRealTimers(); }
@@ -579,9 +677,9 @@ describe('WsClient', () => {
       first.receive({ id: first.frame(1).id, result: { id: 'trn_far' } });
       await vi.advanceTimersByTimeAsync(0);
       expect(outcome).toBe('answered');
+      expect(sockets).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(20_000);
       expect(first.closed).toBe(false);
-      expect(sockets).toHaveLength(1);
     } finally { client.close(); vi.useRealTimers(); }
   });
 
@@ -652,11 +750,12 @@ describe('WsClient', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(failure).toContain('timed out');
       expect(first.sent.map(raw => JSON.parse(raw).method)).toEqual(['hello', 'threads.list', 'hello']);
-      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(sockets).toHaveLength(2);
+      expect(first.closed).toBe(false);
+      await vi.advanceTimersByTimeAsync(8_000);
       expect(first.closed).toBe(true);
       expect(client.state).toBe('connecting');
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(sockets).toHaveLength(2);
     } finally { client.close(); vi.useRealTimers(); }
   });
 
@@ -679,6 +778,26 @@ describe('WsClient', () => {
       expect(await run('https://core.test', true)).toEqual(['hello']);
       expect(await run('http://127.0.0.1:8777', false)).toEqual(['hello']);
     } finally { vi.useRealTimers(); }
+  });
+
+  test('a remote socket is asked after 48 seconds while nobody uses the page, before its core asks, and soon once somebody does', async () => {
+    vi.useFakeTimers();
+    const { client, sockets } = withSockets('https://core.test', 'secret');
+    try {
+      const socket = await handshake(client, sockets, 'owner');
+      const asked = () => socket.sent.length - 1;
+      document.documentElement.toggleAttribute('data-at-rest', true);
+      await vi.advanceTimersByTimeAsync(47_000);
+      expect(asked()).toBe(0);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(asked()).toBe(1);
+      socket.receive({ id: socket.frame(1).id, result: { core: CORE, principal: 'owner' } });
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(asked()).toBe(1);
+      document.documentElement.removeAttribute('data-at-rest');
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(asked()).toBe(2);
+    } finally { document.documentElement.removeAttribute('data-at-rest'); client.close(); vi.useRealTimers(); }
   });
 
   test('a synchronous send failure does not leave a pending request or timer', async () => {
@@ -995,7 +1114,7 @@ describe('WsClient', () => {
       token: 'secret',
       protocolVersion: PROTOCOL_VERSION,
       client: { name: 'shell', version: '2.0.0-beta.1', device: 'office-pc' },
-      accepts: ['thread.load', 'thread.progress', 'composer.revision']
+      accepts: ['thread.load', 'thread.progress', 'composer.revision', 'answer.paced']
     });
 
     live.receive({ jsonrpc: '2.0', id: hello.id, result: { core: CORE, principal: 'owner' } });

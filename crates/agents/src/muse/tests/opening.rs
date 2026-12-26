@@ -63,7 +63,8 @@ fn a_turn_that_muse_starts_by_itself_is_one_of_the_conversation() {
     assert_eq!(text, "The build is over.");
     assert_eq!(talk.tell(prompt("go")), (vec![], vec![]), "a prompt waits for its end");
     let (events, asked) = talk.hear([over("own", "completed")]);
-    assert_eq!((events, methods(&asked)), (vec![point("own")], vec!["turn/start"]), "the prompt has a turn to end");
+    let begun = vec![point("own"), Event::phase(Phase::Waiting)];
+    assert_eq!((events, methods(&asked)), (begun, vec!["turn/start"]), "the prompt has a turn to end");
 }
 
 #[test]

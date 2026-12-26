@@ -8,8 +8,8 @@ import { askAsync, settlePermission } from './requests';
  * asking a question without stopping and one stopped on a permission, so the
  * parent reads Needs you and its dock carries both. A page reads them from
  * `questions.list` and `permissions.list`, and what a child asks later goes
- * out as `question.asked` or `permission.requested` to every connection, the
- * parent's subscribers included, as the core sends a child's.
+ * out as `question.asked` or `permission.requested` to those that watch it or
+ * its parent, as the core sends a child's.
  */
 export function seedSubagentsDemo(ctx: FakeContext): void {
   const at = Date.now() - 4 * 60_000;

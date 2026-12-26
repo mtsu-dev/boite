@@ -1,4 +1,4 @@
-import { afterEach, expect, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeAll, expect, onTestFinished, vi } from 'vitest';
 import { setExperiment } from '../lib/experiments';
 import { test as fixtureTest } from '../test/fake-client';
 import { flushSync, mount, unmount } from 'svelte';
@@ -22,6 +22,7 @@ import { retryTurn } from '../lib/composer-edit';
 import { fill, strings } from '../lib/strings';
 import { phoneWidth } from '../test/phone-width';
 import { AgentsView } from '../lib/agents.svelte';
+import { lose } from '../test/lost';
 
 /**
  * The three composer keys, on the whole app over the in-memory fake: Ctrl+Enter
@@ -47,6 +48,9 @@ const test = fixtureTest.extend<{ app: void; queueApp: void }>({
     await use();
   },
 });
+
+// A mochi's page is fetched when it opens: a cold worker compiles it for longer than a scenario waits.
+beforeAll(async () => { await import('./agents/AgentsLayout.svelte'); }, 120_000);
 
 const previewReference = { id: 'composer-element', url: 'https://example.test', selector: '#save', text: 'Save', bounds: { x: 0, y: 0, width: 80, height: 30 } };
 
@@ -252,7 +256,7 @@ async function mountOnFake(delayMs?: number, missing?: string[], composerState?:
   running = mount(App, { target });
   await waitFor(() => store.booted && store.openThread !== null
     && target.querySelector('[data-testid=composer-input]') !== null
-    && target.querySelector('[data-testid=sidebar]') !== null, 4_000);
+    && target.querySelector('[data-testid=sidebar], [data-testid=mobile-header]') !== null, 4_000);
   if (delayMs !== undefined) { store.attach(new FakeClient({ delayMs, ...(missing ? { missing } : {}), ...(composerState ? { composerState } : {}) })); await store.connect(); }
 }
 
@@ -842,6 +846,10 @@ test('a first run shows the model, reasoning and permission chips at their defau
   expect(chipText('composer-mode')).toBe('Ask first');
   expect(plusItem('composer-worktree')?.getAttribute('aria-checked')).toBe('false');
   await waitFor(() => document.activeElement?.closest('[data-testid=composer-options-sheet]') != null);
+  // The switch is a setting: the menu stays, and the keys stay with it.
+  plusItem('composer-worktree')!.focus(); plusItem('composer-worktree')!.click();
+  await waitFor(() => plusItem('composer-worktree')?.getAttribute('aria-checked') === 'true');
+  expect((document.activeElement as HTMLElement).dataset.testid).toBe('composer-worktree');
   press('Escape');
   await waitFor(() => query('[data-testid=composer-options]').getAttribute('aria-expanded') === 'false');
   expect(document.querySelector('[data-testid=composer-more]')).toBeNull();
@@ -987,7 +995,7 @@ test('reconnecting queues a send instead of sending it, and a new thread queues 
   // A draft queues too: its conversation starts once the machine is back, under the prompt's request id.
   store.connection = 'ready';
   await openDraft();
-  store.connection = 'connecting';
+  lose(store);
   await type('a new thread');
   expect(input().placeholder).toContain('the conversation starts when it reconnects');
   expect(query<HTMLButtonElement>('[data-testid=composer-send]').disabled).toBe(false);
@@ -1034,12 +1042,19 @@ test('a prompt queued behind a running turn takes the reader to the end of the c
   await store.client!.call('turns.start', { threadId: 't-trace', prompt: 'Wait [permission]' });
   await waitFor(() => store.openThread?.status === 'waiting');
   vi.spyOn(store, 'answer').mockResolvedValue(false);
-  // Scrolled up in the history: the timeline lends its way back to the end.
   const jump = vi.fn();
   latest.jump = jump;
+  // Already at the end, nothing moves: the way back would let go of the room the last prompt keeps under it.
+  latest.behind = false;
   await type('while you work');
   press('Enter');
   await waitFor(() => store.composerStates['t-trace']?.queued.length === 1);
+  expect(jump).not.toHaveBeenCalled();
+  // Scrolled up in the history: the timeline lends its way back to the end.
+  latest.behind = true;
+  await type('and this too');
+  press('Enter');
+  await waitFor(() => store.composerStates['t-trace']?.queued.length === 2);
   expect(jump).toHaveBeenCalledTimes(1);
 });
 
@@ -1151,6 +1166,7 @@ test('a thread of a machine that dropped still opens and queues its prompts unti
   const fake = store.client as FakeClient;
   const rpc = vi.spyOn(fake, 'call');
   fake.drop();
+  lose(store);
   await waitFor(() => store.connection !== 'ready');
   // Its rows turn grey and still open.
   await waitFor(() => document.querySelector('[data-thread-id="t-descriptors"]')?.closest('.thread')?.classList.contains('offline') === true);
@@ -1204,6 +1220,7 @@ test('an outbox prompt the core refuses shows why, holds the next one, and goes 
     return start(params);
   });
   fake.drop();
+  lose(store);
   await waitFor(() => input().placeholder === fill(strings.composer.placeholderAway, { machine: 'studio' }));
   for (const prompt of ['First while away', 'Second while away', 'Third while away']) {
     await type(prompt);
@@ -1239,6 +1256,7 @@ test('a saved copy says so where no box carries the notice: under a stop notice,
   // The app's Store outlives the test: the stand-ins go back to the class's getters whatever happens.
   onTestFinished(() => { for (const name of ['offlineCopy', 'offlineCopyNotice']) Reflect.deleteProperty(store, name); });
   (store.client as FakeClient).drop();
+  lose(store);
   await waitFor(() => store.connection !== 'ready');
   const copyNotice = () => document.querySelector('[data-testid=composer-offline][data-kind=copy]');
   await waitFor(() => copyNotice() !== null);
@@ -1250,6 +1268,37 @@ test('a saved copy says so where no box carries the notice: under a stop notice,
   await waitFor(() => document.querySelector('[data-testid=done-thread-notice]') !== null);
   expect(copyNotice()?.textContent).toContain('saved copy');
   expect(document.querySelectorAll('[data-testid=composer-offline]')).toHaveLength(1);
+});
+
+test('the last words stay in place when the line of a machine that was away goes', async ({ app: _app }) => {
+  await openIdle('t-descriptors');
+  const fake = store.client as FakeClient, list = query('[data-testid=timeline]'), column = list.firstElementChild as HTMLElement;
+  let top = 400;
+  Object.defineProperties(list, { scrollHeight: { value: 900 }, clientHeight: { value: 500 }, scrollTop: { get: () => top, set() {} } });
+  const tall = (node: Element, height: number) => { node.getBoundingClientRect = () => new DOMRect(0, 0, 300, height); };
+  tall(column, 860);
+  const away = async () => {
+    fake.drop();
+    await waitFor(() => document.querySelector('[data-testid=composer-offline]') !== null);
+    tall(query('[data-testid=composer-offline]').parentElement!, 102);
+    expect(column.style.minHeight).toBe('');
+  };
+  const back = async () => { await fake.restore(); await waitFor(() => document.querySelector('[data-testid=composer-offline]') === null); };
+  // Its room stays under them, until the line is there again.
+  await away();
+  await back();
+  expect(column.style.minHeight).toBe('962px');
+  await away();
+  await back();
+  expect(column.style.minHeight).toBe('962px');
+  // Whoever scrolls away sees nothing of it, and it goes.
+  top = 200;
+  list.dispatchEvent(new Event('scroll'));
+  expect(column.style.minHeight).toBe('');
+  // There, nothing moves when the line goes.
+  await away();
+  await back();
+  expect(column.style.minHeight).toBe('');
 });
 
 test('a saved copy still on screen once its machine answered keeps Send off until the machine\'s page replaces it', async ({ app: _app }) => {
@@ -1397,10 +1446,16 @@ test('the permission waits on its command row in the timeline, the field says a 
   press('Enter');
   await waitFor(() => asks().length > 0 && document.querySelector('[data-testid=composer-stop]') !== null);
   query<HTMLButtonElement>('[data-testid=composer-stop]').click();
+  // Said before the core answers, let alone the agent.
+  expect(store.stopping).toBe(store.openThread!.turns.at(-1)!.id);
   await waitFor(() => !store.busy);
   expect(rpc.mock.calls.filter(([method]) => method === 'turns.stop')).toHaveLength(1);
   expect(rpc.mock.calls.filter(([method]) => method === 'permissions.answer')).toHaveLength(2);
   await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[data-testid=timeline] [data-testid=permission-card]')).at(-1)?.dataset.unanswered === 'true');
+  // That Stop arrived: the line of a machine that is away says nothing of it.
+  (store.client as FakeClient).drop();
+  await waitFor(() => document.querySelector('[data-testid=composer-offline]') !== null);
+  expect(query('[data-testid=composer-offline]').textContent).not.toContain(fill(strings.composer.machineOfflineStop, { machine: '' }).trim());
 });
 
 test('a question in the field keeps Enter and Escape from a permission waiting beside it, and so does a machine out of reach', async ({ app: _app }) => {
@@ -1813,6 +1868,14 @@ test('pasting a key waits outside the draft and undo history, then replaces just
   await waitFor(() => input().value === 'Keep this sentence');
 });
 
+test('Settings opening over the conversation closes the pasted key', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  expect(pasteText('sk-' + 'sample'.repeat(7))).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') !== null);
+  store.showSettings();
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') === null);
+});
+
 test('pasted keys are previewed in order and revealed individually without entering the draft', async ({ app: _app }) => {
   await openIdle('t-trace');
   const first = 'sk-' + 'sample'.repeat(5) + '1234';
@@ -2136,7 +2199,7 @@ test('while a question takes the field during a turn, its button is Answer alone
   expect(sendWords()).toBe(ANSWER_LABEL);
   // The turn's Stop is on the foot's waiting line, said as Working.
   await waitFor(() => document.querySelector('[data-testid=agent-dock-stop]') !== null);
-  expect(query('[data-testid=agent-dock-label]').dataset.text).toBe(strings.chat.working);
+  expect(query('[data-testid=agent-dock-label]').textContent).toBe(strings.chat.working);
   const stop = vi.spyOn(store, 'stop').mockResolvedValue(undefined as never);
   query<HTMLButtonElement>('[data-testid=agent-dock-stop]').click();
   await waitFor(() => stop.mock.calls.length === 1);
@@ -2151,6 +2214,41 @@ test('while a question takes the field during a turn, its button is Answer alone
   expect(call.mock.calls.filter(([method]) => method === 'turns.start')).toHaveLength(0);
 });
 
+test('the second click of a double click on Send never stops the turn the first one began', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const press = (id: string, detail: number, timeStamp: number) => {
+    const event = new MouseEvent('click', { bubbles: true, detail });
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+    query<HTMLButtonElement>(`[data-testid=${id}]`).dispatchEvent(event);
+  };
+  const start = vi.spyOn(store, 'send').mockResolvedValue(true as never);
+  const stop = vi.spyOn(store, 'stop').mockResolvedValue(undefined as never);
+  await type('Do it');
+  press('composer-send', 1, 1_000);
+  await type('');
+  store.openThread!.status = 'running';
+  flushSync();
+  await waitFor(() => document.querySelector('[data-testid=composer-stop]') !== null);
+  press('composer-stop', 2, 1_200);
+  expect(stop).not.toHaveBeenCalled();
+  press('composer-stop', 1, 1_250);
+  expect(stop).toHaveBeenCalledTimes(1);
+  // Somebody who keeps clicking means Stop: the browser counts on, and the third click ends the turn.
+  press('composer-stop', 3, 1_300);
+  expect(stop).toHaveBeenCalledTimes(2);
+
+  // A phone that counts no taps: the time between them tells.
+  touchKeyboard();
+  press('composer-stop', 1, 1_250);
+  expect(stop).toHaveBeenCalledTimes(2);
+  press('composer-stop', 1, 1_400);
+  expect(stop).toHaveBeenCalledTimes(3);
+  start.mockRestore();
+  stop.mockRestore();
+  store.openThread!.status = 'idle';
+  flushSync();
+});
+
 test('while a turn runs, typed words take the round button for Send and the turn\'s Stop waits on the foot\'s line', async ({ app: _app }) => {
   await openIdle('t-trace');
   store.openThread!.status = 'running';
@@ -2162,7 +2260,7 @@ test('while a turn runs, typed words take the round button for Send and the turn
   await type('and then the tests');
   await waitFor(() => document.querySelector('[data-testid=composer-stop]') === null);
   await waitFor(() => document.querySelector('[data-testid=agent-dock-stop]') !== null);
-  expect(query('[data-testid=agent-dock-label]').dataset.text).toBe(strings.chat.working);
+  expect(query('[data-testid=agent-dock-label]').textContent).toBe(strings.chat.working);
   const stop = vi.spyOn(store, 'stop').mockResolvedValue(undefined as never);
   query<HTMLButtonElement>('[data-testid=agent-dock-stop]').click();
   await waitFor(() => stop.mock.calls.length === 1);
@@ -3588,7 +3686,7 @@ test('queued prompts survive settings and wait for a ready connection', async ({
   await type('queue through settings'); press('Enter');
   await waitFor(() => input().value === '');
   store.page = 'settings';
-  await waitFor(() => document.querySelector('[data-testid=composer-input]') === null);
+  await waitFor(() => document.querySelector('.settings-layer.over') !== null);
   expect(queueCore.start).not.toHaveBeenCalled();
   store.page = 'chat';
   await waitFor(() => document.querySelector('[data-testid=composer-queued]') !== null);
@@ -3911,6 +4009,23 @@ function clipboardEvent(type: 'copy' | 'cut' | 'paste', data: DataTransfer): Eve
   input().dispatchEvent(event);
   return event;
 }
+
+test('a text too long for the box is pasted as a file that holds all of it, one undo step', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  await type('Read this: ');
+  // The longest text the box takes goes in as the browser puts it.
+  expect(pasteText('a'.repeat(50_000))).toBe(true);
+  const log = 'une ligne écrite en entier\n'.repeat(2000);
+  expect(pasteText(log)).toBe(false);
+  await waitFor(() => chips().length === 1 && loaded());
+  expect(input().value).toBe('Read this: ');
+  const [file] = store.composerStates['t-trace']!.attachments;
+  expect([file!.kind, file!.mimeType, file!.name]).toEqual(['file', 'text/plain', 'Pasted text.txt']);
+  expect(Buffer.from(file!.data, 'base64').toString()).toBe(log);
+  press('z', { ctrlKey: true });
+  await waitFor(() => chips().length === 0);
+  expect(input().value).toBe('Read this: ');
+});
 
 test('Ctrl+Z after deleting everything and a stray key brings back the text and its images, and Ctrl+Y redoes', async ({ app: _app }) => {
   await openIdle('t-trace');

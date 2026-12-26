@@ -14,6 +14,7 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, refuse},
+    order,
     router::Ctx,
     store::{Db, Tx},
     talk, timers, token, words,
@@ -42,7 +43,7 @@ const MODERN: &str = "contactsBot";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Kept {
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "api::apart")]
     pub shown: Request,
     /// The contact has yet to hear of it, or of what became of it.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -107,7 +108,7 @@ pub fn all(db: &Db) -> Result<Vec<Kept>> {
 pub fn keep(tx: &mut Tx, requests: Vec<Kept>) -> Result<()> {
     let before = all(tx)?;
     let (mut after, mut decided): (Vec<_>, Vec<_>) = requests.into_iter().partition(Kept::waits);
-    decided.sort_by_key(|request| Reverse(request.decided_at()));
+    order::by_key(&mut decided, |request| Reverse(request.decided_at()));
     decided.truncate(DECIDED);
     after.append(&mut decided);
     tx.put_document(DOCUMENT, &after)?;
@@ -141,8 +142,8 @@ pub fn shown(db: &Db) -> Result<Vec<Request>> {
     let operator = operator::living(db)?;
     let is_pending = |request: &Kept| request.shown.status == Outcome::Pending;
     let (mut pending, mut decided): (Vec<_>, Vec<_>) = all(db)?.into_iter().partition(is_pending);
-    pending.sort_by_key(|request| request.shown.created_at);
-    decided.sort_by_key(|request| Reverse(request.decided_at()));
+    order::by_key(&mut pending, |request| request.shown.created_at);
+    order::by_key(&mut decided, |request| Reverse(request.decided_at()));
     decided.truncate(DECIDED);
     Ok(pending.into_iter().chain(decided).map(|request| request.seen(operator)).collect())
 }
@@ -161,7 +162,7 @@ pub fn of_thread(db: &Db, thread: ThreadId) -> Result<Vec<Request>> {
     };
     let mut requests = all(db)?;
     requests.retain(is_shown);
-    requests.sort_by_key(at);
+    order::by_key(&mut requests, at);
     let more = requests.len().saturating_sub(DECIDED);
     Ok(requests.into_iter().skip(more).map(|request| request.seen(operator)).collect())
 }

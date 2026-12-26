@@ -1,5 +1,6 @@
 //! The processes of Linux, as `/proc` shows them.
 
+mod behind;
 mod boxed;
 mod changes;
 pub mod computer;
@@ -16,6 +17,7 @@ mod tree;
 pub mod view;
 mod work;
 
+pub use behind::Behind;
 pub use boxed::handed;
 pub use changes::Changes;
 pub use fence::fence;
@@ -51,6 +53,16 @@ pub const AWAKE: &[&[&str]] = &[
     &["systemd-inhibit", "--what=sleep", "--who=Boite", "--why=Agents are working", "--mode=block"],
     &["systemd-inhibit", "--what=idle", "--who=Boite", "--why=Agents are working", "--mode=block"],
 ];
+
+/// Whether what happens on the disk of a folder all goes through this system, which tells of nothing else.
+pub fn is_heard(folder: &Path) -> bool {
+    let Ok(disk) = rustix::fs::statfs(folder) else { return false };
+    // NFS, the three of Windows shares, 9P as WSL has it, FUSE, Ceph and the folders VirtualBox shares.
+    !matches!(
+        disk.f_type as u32,
+        0x6969 | 0x517b | 0xff53_4d42 | 0xfe53_4d42 | 0x0102_1997 | 0x6573_5546 | 0x00c3_6400 | 0x786f_4256
+    )
+}
 
 /// What puts a program in the box of a conversation: this core runs beside the boxes of BoiteOS, not in one.
 pub fn launcher() -> Option<&'static str> {
@@ -93,6 +105,19 @@ pub fn share_memory() {
         }
         // SAFETY: it takes two numbers and changes how later requests are served, never memory already given.
         unsafe { mallopt(M_ARENA_MAX, 2) };
+    }
+}
+
+/// Gives back what this process has no more use for. The C library keeps it for the next time, unless it lies at the very
+/// end of a pool.
+pub fn give_back_memory() {
+    #[cfg(target_env = "gnu")]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(kept: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: it lets go of whole pages that nothing uses, under the locks of the pools.
+        unsafe { malloc_trim(0) };
     }
 }
 

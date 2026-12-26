@@ -9,7 +9,7 @@ use super::{
     schema::{cut, shorten},
     session::Session,
 };
-use crate::update;
+use crate::{order, update};
 use api::{code, mcp::Server};
 use futures_util::future::join_all;
 use serde_json::{Map, Value, json};
@@ -245,7 +245,7 @@ fn rank<'a>(catalog: &'a [(String, Value)], query: &str, limit: usize) -> Vec<&'
     let scores =
         scores.into_iter().map(|(score, matched)| score * (0.5 + 0.5 * f64::from(matched) / asked.len() as f64));
     let mut found = catalog.iter().zip(scores).filter(|(_, score)| *score > 0.0).collect::<Vec<_>>();
-    found.sort_by(|(_, one), (_, other)| other.total_cmp(one));
+    order::by(&mut found, |(_, one), (_, other)| other.total_cmp(one));
     found.into_iter().take(limit).map(|(tool, _)| tool).collect()
 }
 

@@ -52,7 +52,7 @@ export const strings = {
     addAccount: 'Add another account',
     enterprise: 'Gemini Enterprise',
     personal: "Personal account",
-    personalManual: "Boite can’t download the personal agent on this machine. If you installed it yourself, check again.",
+    personalManual: "Boite can't download the personal agent on this machine. If you installed it yourself, check again.",
     personalHint: "Sign in with your personal Google account in your browser.",
     google: "Sign in with Google",
     enterpriseHint: "Link the Antigravity CLI on this computer. Boite opens its terminal here for your work account.",

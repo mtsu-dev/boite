@@ -13,6 +13,7 @@
   import { focusedElement, restoreFocus } from '../lib/focus';
   import { count, time } from '../lib/format';
   import { fill, strings } from '../lib/strings';
+  import { errorText } from '../lib/errors';
   import InfoTip from './InfoTip.svelte';
 
   let { store, threadId, onclose }: { store: Store; threadId: ThreadId; onclose: () => void } = $props();
@@ -37,7 +38,7 @@
     let current = true;
     void store.agentShape(threadId)
       .then(value => { if (current) shape = value; })
-      .catch((failure: unknown) => { if (current) error = failure instanceof Error ? failure.message : String(failure); });
+      .catch((failure: unknown) => { if (current) error = errorText(failure); });
     void tick().then(() => dialog?.focus({ preventScroll: true }));
     return () => { current = false; };
   });
@@ -46,6 +47,8 @@
 
   // Left on the page's body, the next Escape would reach the window and stop the running turn.
   function close() { overlay.hide(); restoreFocus(previous); }
+  // Settings opens over the conversation this belongs to.
+  $effect(() => { if (store.page === 'settings') close(); });
   // Gone from the DOM after its exit, by animation or by `Closing`'s own settle.
   let opened = false;
   $effect(() => { if (overlay.shown) opened = true; else if (opened) onclose(); });
@@ -93,7 +96,7 @@
         {#if error}
           <p class="note" data-testid="agent-shape-error">{fill(strings.agentShape.failed, { error })}</p>
         {:else if !shape}
-          <p class="note" data-testid="agent-shape-loading">{strings.agentShape.loading}</p>
+          <p class="note loading-notice" data-testid="agent-shape-loading">{strings.agentShape.loading}</p>
         {:else if empty}
           <p class="note" data-testid="agent-shape-empty" data-status={shape.status}>{empty}</p>
         {:else}
@@ -160,11 +163,11 @@
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 70; display: flex; align-items: flex-start; justify-content: center; padding-top: min(10vh, 90px);
-    background: var(--color-scrim); animation: fade var(--dur-2) var(--ease-out-quint); }
+    background: var(--color-scrim); animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   .scrim.closing { animation-name: fade-out; pointer-events: none; }
   .dialog { width: min(640px, calc(100vw - 32px)); max-height: min(80vh, 760px); display: flex; flex-direction: column;
     background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay);
-    overflow: hidden; animation: pop var(--dur-2) var(--ease-out-quint); color: var(--color-foreground); }
+    overflow: hidden; animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead); color: var(--color-foreground); }
   .dialog.closing { animation-name: pop-out; }
   .dialog:focus { outline: none; }
   .head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 14px 12px 18px; border-bottom: 1px solid var(--color-border); }

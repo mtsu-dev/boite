@@ -171,9 +171,10 @@
     font-size: var(--text-sm);
     color: var(--color-muted-foreground);
   }
-  /* A hint too long to sit beside the label (a date and time) moves to a line of its own at the right, whole:
+  /* A hint too long to sit beside the label (a date and time) moves to a line of its own at the right, whole, and to a second
+     one when the menu is narrower still:
      squeezed beside it, it was cut and wrapped the label. */
   .item.at-pointer { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: var(--space-2); row-gap: 0; width: 100%; }
   .at-pointer .label { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-  .at-pointer .hint { flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--color-subtle); white-space: nowrap; }
+  .at-pointer .hint { flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: auto; overflow-wrap: anywhere; color: var(--color-subtle); text-align: end; text-wrap: balance; }
 </style>

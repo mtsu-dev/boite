@@ -6,6 +6,7 @@
   import { browserKey, hasKeyboard, liveInput, writeClipboardLater } from '../lib/live-input';
   import { keyCap } from '../lib/keybindings';
   import type { Store } from '../lib/store.svelte';
+  import { percent } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import BrowserNav from './BrowserNav.svelte';
   import { normalizeUrl } from '../lib/browser-bridge';
@@ -651,7 +652,7 @@
       <strong>{strings.remoteBrowser.previewZoom}</strong>
       <div class="options">
         <button class="small" aria-pressed={zoom === 0} onclick={() => zoomTo(0)}><span class="ui-label">{strings.remoteBrowser.fit}</span></button>
-        {#each [1, 1.5, 2] as scale}<button class="small" aria-pressed={zoom === scale} onclick={() => zoomTo(scale)}><span class="ui-label">{scale * 100}%</span></button>{/each}
+        {#each [1, 1.5, 2] as scale}<button class="small" aria-pressed={zoom === scale} onclick={() => zoomTo(scale)}><span class="ui-label">{percent(scale * 100)}</span></button>{/each}
       </div>
     </section>
   {/if}

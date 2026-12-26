@@ -15,7 +15,7 @@ use api::{
     messages::{Part, Text},
     projects::AddParams,
 };
-use tokio::task::spawn_blocking;
+use host::task::spawn_blocking;
 
 /// Has a machine make one of its folders a project, for an agent that may do so here.
 pub async fn add(ctx: Ctx, thread: ThreadId, folder: Folder, machine: &str) -> Result<AddedProject> {

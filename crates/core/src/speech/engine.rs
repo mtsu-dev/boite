@@ -16,6 +16,7 @@ use api::speech::{Backend, Config, Heard, TranscribeParams};
 use host::{
     Child, Host, Output, locate,
     speech::{Voice, What},
+    task::Task,
 };
 use std::{
     env::consts::{ARCH, OS},
@@ -27,7 +28,6 @@ use std::{
 };
 use tokio::{
     sync::{Mutex, Notify, oneshot, watch},
-    task::JoinHandle,
     time::{sleep, timeout},
 };
 
@@ -116,7 +116,7 @@ struct Running {
     uses: watch::Sender<usize>,
     /// It ends when this goes.
     stays: oneshot::Sender<()>,
-    follows: JoinHandle<()>,
+    follows: Task<()>,
 }
 
 /// How it is asked.
@@ -164,7 +164,10 @@ impl Slot {
         sound: &[u8],
     ) -> Result<Heard> {
         let Some(program) = Program::of(&shelf(app), config) else {
-            refuse!("The model is gone, or the program that runs it. See the Voice settings.");
+            refuse!(
+                { "says": "speech-gone" },
+                "The model is gone, or the program that runs it. See the Voice settings."
+            );
         };
         let samples = sound::samples(sound);
         let chosen = &*config.language;
@@ -179,7 +182,7 @@ impl Slot {
             Program::Ear { .. } | Program::Server { .. } => chosen,
         };
         // It goes on reading its model when this dictation is given up: the next one wants it too.
-        let using = tokio::spawn(self.take(app, program)).await??;
+        let using = host::task::spawn(self.take(app, program)).await??;
         match &using.way {
             Way::Page(address) => whisper::ask(address, config, asked, sound).await,
             Way::Line(line) => {
@@ -194,7 +197,7 @@ impl Slot {
         let ends = self.ends.load(Relaxed);
         let mut running = self.running.lock().await;
         if self.ends.load(Relaxed) != ends {
-            refuse!("The voice model changed meanwhile. Say it again.");
+            refuse!({ "says": "speech-changed" }, "The voice model changed meanwhile. Say it again.");
         }
         let is_it = |running: &Running| running.program == program && !running.uses.is_closed();
         if !running.as_ref().is_some_and(is_it) {
@@ -244,7 +247,7 @@ impl Slot {
             refuse!("{name}: {why}.");
         }
         let ((uses, used), (stays, leaves)) = (watch::channel(0), oneshot::channel());
-        Ok(Running { program, way, uses, stays, follows: tokio::spawn(follow(child, used, leaves, desk)) })
+        Ok(Running { program, way, uses, stays, follows: host::task::spawn(follow(child, used, leaves, desk)) })
     }
 }
 

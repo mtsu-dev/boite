@@ -43,7 +43,11 @@ pub fn copy(app: &'static App, from: &Path, name: &str, mime_type: &str, most: u
         // The system shares the blocks of the two files where it can.
         let mut copy = fs::File::create_new(&draft)?;
         if io::copy(&mut fs::File::open(from)?.take(most + 1), &mut copy)? > most {
-            refuse!("{name} is over the {} MB a file may weigh.", most >> 20);
+            refuse!(
+                { "says": "file-large", "name": name, "max": most >> 20 },
+                "{name} is over the {} MB a file may weigh.",
+                most >> 20
+            );
         }
         keep(app, &draft, id(hash(&draft)?), name, mime_type)
     })();

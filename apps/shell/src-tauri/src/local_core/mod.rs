@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{mpsc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -38,6 +38,10 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// until the ready line came, so 10 ms costs nothing, and at 120 ms the window
 /// opened 60 ms late on average for a core that is up in about as long.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// How long a core whose page lost it has to answer again or to be gone. One
+/// that crashes closes its sockets before its process ends, and one asked to
+/// start again says goodbye to every client first.
+const SETTLES: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Serialize)]
 pub struct CoreEndpoint {
@@ -316,11 +320,15 @@ impl Settled {
 /// otherwise the caller resolves again, which adopts or starts a core, so a
 /// reload of the UI or its reconnect brings a stopped core back. Of several
 /// callers only the first to see the dead core resolves; the others wait for it.
+/// `reconnecting`, for a page that lost its core, answers once a core serves:
+/// this one again, or the next.
 fn current_endpoint(state: &CoreState, reconnecting: bool) -> Result<CoreEndpoint, EndpointError> {
-    if state.held.load(Ordering::SeqCst) {
-        return Err(HELD.to_string().into());
-    }
     let patience = state.launch.patience();
+    let asked = Instant::now();
+    while state.held.load(Ordering::SeqCst) {
+        if !reconnecting || asked.elapsed() >= patience { return Err(HELD.to_string().into()); }
+        std::thread::sleep(POLL_INTERVAL);
+    }
     let settled = wait_for_endpoint(&state.slot, patience)?;
     reap_child(state);
     if !settled.stale() {
@@ -328,12 +336,9 @@ fn current_endpoint(state: &CoreState, reconnecting: bool) -> Result<CoreEndpoin
             return Ok(settled.outcome?);
         }
         if let (Ok(endpoint), Some(pid)) = (&settled.outcome, settled.pid) {
-            let answers = health::health(endpoint.port, pid).is_some()
-                || (!settled.stale() && health::health(endpoint.port, pid).is_some());
-            if answers && !settled.stale() {
+            if answers(state, &settled, endpoint.port, pid) {
                 return Ok(settled.outcome?);
             }
-            reap_child(state);
             if !settled.stale() {
                 if read_starting(&state.launch.directory).is_some_and(|starting| starting.pid == pid) {
                     return Err(format!("the local core (pid {pid}) is still starting").into());
@@ -361,6 +366,23 @@ fn current_endpoint(state: &CoreState, reconnecting: bool) -> Result<CoreEndpoin
         publish(&state.slot, resolve_core(state));
     }
     Ok(wait_for_endpoint(&state.slot, patience)?.outcome?)
+}
+
+/// Whether the core a page lost answers, known as soon as it does or as its
+/// process is gone: a request to a port nobody holds takes its whole timeout
+/// on Windows, so another thread waits for it.
+fn answers(state: &CoreState, settled: &Settled, port: u16, pid: u32) -> bool {
+    let (says, said) = mpsc::channel();
+    std::thread::spawn(move || {
+        while says.send(health::health(port, pid).is_some()).is_ok() { std::thread::sleep(POLL_INTERVAL); }
+    });
+    let asked = Instant::now();
+    while asked.elapsed() < SETTLES {
+        let heard = said.recv_timeout(POLL_INTERVAL) == Ok(true);
+        reap_child(state);
+        if heard || settled.stale() { return !settled.stale(); }
+    }
+    false
 }
 
 fn spawned_alive(state: &CoreState, pid: u32) -> bool {

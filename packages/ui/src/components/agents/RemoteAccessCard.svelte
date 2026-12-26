@@ -6,6 +6,7 @@
   import { copyText } from '../../lib/clipboard';
   import { confirm } from '../../lib/confirm.svelte';
   import { errorText } from '../../lib/errors';
+  import { parseUrl } from '../../lib/parse-url';
   import { RpcFailure } from '../../lib/rpc-error';
   import { dateTime } from '../../lib/schedule';
   import { fill, strings } from '../../lib/strings';
@@ -28,7 +29,7 @@
   const t = $derived(strings.agentRemote);
   const uid = $props.id();
   const publicUrl = $derived(view.store.settings?.publicUrl ?? null);
-  const address = $derived(publicUrl && URL.canParse(publicUrl) ? new URL(access.endpointPath, publicUrl).href : null);
+  const address = $derived(publicUrl && parseUrl(publicUrl) ? new URL(access.endpointPath, publicUrl).href : null);
   const shown = $derived(address ?? access.endpointPath);
   const addressLabel = $derived(address ? t.address : t.addressPath);
 

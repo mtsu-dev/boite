@@ -13,6 +13,8 @@ pub enum Experiment {
     Score,
     /// The projects in categories that the person names, in their own order.
     Categories,
+    /// What a person said to an agent outside Boite, brought in as a conversation.
+    SessionImport,
 }
 
 /// Those that are on.

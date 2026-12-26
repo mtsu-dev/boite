@@ -3,7 +3,7 @@
 use super::{Mochi, routines, words::capped};
 use crate::{
     App,
-    errand::{Errand, Said},
+    errand::{Errand, Said, patience},
     error::{Result, log},
     terminals,
     token::hash,
@@ -12,7 +12,7 @@ use api::{RoutineId, routines::Routine, threads::Thread};
 use host::{Left, Spec};
 use serde_json::json;
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The bytes that are read, and the characters its mochi is told.
@@ -57,24 +57,31 @@ async fn run(app: &App, command: &str, thread: Thread) -> Result<Found> {
     let spec = Spec { cwd: thread.cwd, agent, left, ..terminals::command(command) };
     let mut errand = Errand::start(app, spec)?;
     let mut said = [String::new(), String::new()];
-    let whole = async {
-        loop {
-            let (stream, line) = match errand.next().await {
-                Said::Line(line) => (0, line),
-                Said::Complaint(line) => (1, line),
-                Said::Ended { code } => return code,
-            };
-            if said[stream].len() < READ {
-                said[stream] += &line;
-                said[stream].push('\n');
+    let until = Instant::now() + patience(PATIENCE);
+    let mut is_stopped = false;
+    let code = loop {
+        let next = if is_stopped { Ok(errand.next().await) } else { timeout_at(until, errand.next()).await };
+        let (stream, line) = match next {
+            Ok(Said::Line(line)) => (0, line),
+            Ok(Said::Complaint(line)) => (1, line),
+            Ok(Said::Ended { code }) => break code,
+            // A core that was held up may have its end yet to read: that says which came first.
+            Err(_) => {
+                errand.kill();
+                is_stopped = true;
+                continue;
             }
+        };
+        if said[stream].len() < READ {
+            said[stream] += &line;
+            said[stream].push('\n');
         }
     };
-    let why = match timeout(PATIENCE, whole).await {
-        Ok(Some(0)) => return Ok(Found::new(&said[0], false)),
-        Ok(Some(code)) => format!("The check exited with code {code}."),
-        Ok(None) => "The check could not start, or was stopped.".into(),
-        Err(_) => format!("The check was stopped after {} seconds.", PATIENCE.as_secs()),
+    let why = match code {
+        Some(0) => return Ok(Found::new(&said[0], false)),
+        _ if is_stopped => format!("The check was stopped after {} seconds.", PATIENCE.as_secs()),
+        Some(code) => format!("The check exited with code {code}."),
+        None => "The check could not start, or was stopped.".into(),
     };
     Ok(Found::new(&format!("{why}\n{}{}", said[0], said[1]), true))
 }

@@ -1,6 +1,7 @@
 //! The explanation behind a small `i`: it shows under the pointer, and a press keeps it open.
 
 use crate::{
+    pages::policy::MANAGED,
     sheet::Setter,
     texts::Text,
     theme::{Face, TEXT_META, Theme, icon},
@@ -17,6 +18,15 @@ pub type Said<'a> = [(&'a str, &'a str)];
 
 /// An `i` whose room begins at `left`, about what stands before it.
 pub fn show(ui: &Ui, set: &Setter, left: Pos2, topic: &str, said: &Said) {
+    mark(ui, set, left, (icon::INFO, topic), said);
+}
+
+/// The same behind a lock, on what the administrator of the machine decided.
+pub fn lock(ui: &Ui, set: &Setter, left: Pos2, why: &str) {
+    mark(ui, set, left, (icon::LOCK, set.words.say(MANAGED)), &[("", why)]);
+}
+
+fn mark(ui: &Ui, set: &Setter, left: Pos2, (sign, topic): (char, &str), said: &Said) {
     let place = Rect::from_center_size(left + vec2(ROOM - 12.0, 0.0), vec2(24.0, 24.0));
     let button = ui.interact(place, ui.scope_id().with(("about", topic)), Sense::click());
     let name = set.words.fill(ABOUT, topic);
@@ -31,7 +41,7 @@ pub fn show(ui: &Ui, set: &Setter, left: Pos2, topic: &str, said: &Said) {
         ui.painter().circle_filled(place.center(), 12.0, set.theme.surface_3);
     }
     let ink = if is_open || button.hovered() { set.theme.foreground } else { set.theme.muted };
-    let mark = set.icon(icon::INFO, 14.0, ink);
+    let mark = set.icon(sign, 14.0, ink);
     ui.painter().galley(place.center() - mark.size() / 2.0, mark, ink);
     let bubble = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.y = 8.0;

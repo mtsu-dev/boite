@@ -427,6 +427,13 @@ test('live iframe edit persists without reload, then undo and redo restore the s
     expect(iframe.getAttribute('srcdoc')).toBe(beforeSrcdoc);
 
     // Undo (Ctrl+Z) restores the previous HTML in both persistence and iframe srcdoc
+    // Under Settings, which a narrow window opens over the design, the same key is not for it.
+    ctx.store.page = 'settings';
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect((await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' })).frames.desktop).toBe(editedHtml);
+    ctx.store.page = 'chat';
+
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
     await vi.waitFor(async () => {
       const bundle = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
@@ -509,7 +516,7 @@ test('duplicating an artboard uses the current locale in the saved title', async
     await setLocaleSetting('fr');
     await vi.waitFor(() => expect(document.querySelector('.ab-title')).not.toBeNull());
     const name = document.querySelector('.ab-title')!.textContent;
-    document.querySelector<HTMLButtonElement>('.ab-actions [title="Dupliquer l’écran"]')!.click();
+    document.querySelector<HTMLButtonElement>('.ab-actions [title="Dupliquer l\'écran"]')!.click();
     await vi.waitFor(() => expect(document.querySelectorAll('.ab-title')).toHaveLength(3));
     expect(document.querySelectorAll('.ab-title')[2]!.textContent).toBe(name + ' copie');
   } finally { await setLocaleSetting(locale); await ctx.cleanup(); }

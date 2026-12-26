@@ -161,8 +161,11 @@ meanwhile shows once Boite is back.
   on.
 - If an agent is being installed or updated at that moment, Boite restarts
   when that ends.
-- A conversation you stopped stays stopped. If an interruption is too old for
-  automatic recovery, the conversation can show a reason and a Resume button.
+- A conversation you stopped stays stopped, and so does work that you ended by
+  closing Boite: the conversation shows a reason and a Resume button.
+
+After a crash or a power cut, what was under way goes on as soon as Boite is
+back. After more than an hour it waits for you.
 
 An update that keeps conversations in another form brings yours into it once,
 after it starts. When that lasts, Activity shows Bringing your conversations

@@ -2,10 +2,11 @@
 
 use super::{add_project, converse};
 use crate::{
-    core::{Core, Folder, git, repository, write},
+    core::{Core, Folder, git, repository, soon, write},
     titles::named,
 };
 use api::{
+    composer::{Expect, Prepare},
     projects::Project,
     threads::{self, Thread},
     turns::TurnStatus,
@@ -15,16 +16,17 @@ use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
+use tokio::time::sleep;
 
 async fn in_worktree(core: &Core, project: &Project) -> Thread {
     converse(core, project, json!({ "title": "Fix the login", "worktree": {} })).await.unwrap()
 }
 
-#[tokio::test]
-async fn a_worktree_starts_from_what_the_remote_has_now() {
-    let folder = Folder::new();
-    let path = repository(&folder);
+/// A repository on a branch that nobody else has, and its remote, whose default branch got a commit since they met.
+fn behind(folder: &Folder) -> (PathBuf, PathBuf) {
+    let path = repository(folder);
     let remote = folder.path().join("remote");
     git(folder.path(), &["clone", "-q", &path.to_string_lossy(), "remote"]);
     git(&remote, &["checkout", "-q", "-b", "trunk"]);
@@ -33,27 +35,149 @@ async fn a_worktree_starts_from_what_the_remote_has_now() {
     git(&path, &["branch", "-q", "--no-track", "trunk", "origin/trunk"]);
     git(&path, &["commit", "-q", "--allow-empty", "-m", "nobody else has it"]);
     git(&remote, &["commit", "-q", "--allow-empty", "-m", "a moment ago"]);
+    (path, remote)
+}
+
+#[tokio::test]
+async fn a_worktree_starts_from_what_the_remote_has_now() {
+    let folder = Folder::new();
+    let (path, remote) = behind(&folder);
     let core = Core::start(&folder).await;
     let project = add_project(&core, &path).await;
-
-    let tip = |of: &str| git(&path, &["rev-parse", of]);
-    let newest = Start { commit: git(&remote, &["rev-parse", "HEAD"]), fallback: None, diverged: None };
-    let known = tip("trunk");
+    let known = git(&path, &["rev-parse", "trunk"]);
+    core.ask::<Expect>(json!({ "projectId": project.id })).await;
     let (one, two) = tokio::join!(in_worktree(&core, &project), in_worktree(&core, &project));
-    assert_eq!([one.worktree_start, two.worktree_start], [Some(newest.clone()), Some(newest.clone())]);
-    assert_eq!(tip("trunk"), known, "no branch of the person moves");
+    let newest = Start { commit: git(&remote, &["rev-parse", "HEAD"]), fallback: None, diverged: None };
+    assert_eq!([one.worktree_start, two.worktree_start], [Some(newest.clone()), Some(newest)]);
+    assert_eq!(git(&path, &["rev-parse", "trunk"]), known, "no branch of the person moves");
+    core.stop().await;
+}
 
-    // Nobody answers there: what was last seen of it is newer than the branch here.
+#[tokio::test]
+async fn a_worktree_starts_from_what_was_last_seen_of_a_remote_that_is_away() {
+    let folder = Folder::new();
+    let (path, _) = behind(&folder);
+    git(&path, &["fetch", "-q", "origin"]);
     git(&path, &["remote", "set-head", "origin", "trunk"]);
     git(&path, &["remote", "set-url", "origin", &folder.path().join("away").to_string_lossy()]);
-    git(&path, &["update-ref", "refs/remotes/origin/trunk", &newest.commit]);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let tip = |of: &str| git(&path, &["rev-parse", of]);
     let start = in_worktree(&core, &project).await.worktree_start.unwrap();
-    assert_eq!(start, Start { fallback: Some("origin/trunk".into()), diverged: Some(false), ..newest });
+    let newer = Start { commit: tip("origin/trunk"), fallback: Some("origin/trunk".into()), diverged: Some(false) };
+    assert_eq!(start, newer, "it is ahead of the branch here");
     git(&path, &["checkout", "-q", "trunk"]);
     git(&path, &["commit", "-q", "--allow-empty", "-m", "not pushed"]);
     let start = in_worktree(&core, &project).await.worktree_start.unwrap();
     let own = Start { commit: tip("trunk"), fallback: Some("trunk".into()), diverged: Some(true) };
     assert_eq!(start, own, "both have what the other has not");
+    core.stop().await;
+}
+
+/// The remote of a repository, which answers nobody before `open` is there.
+struct Slow {
+    remote: PathBuf,
+    asked: PathBuf,
+    open: PathBuf,
+}
+
+impl Slow {
+    fn of(folder: &Folder, path: &Path) -> Self {
+        let at = |name: &str| folder.path().join(name);
+        let of = Self { remote: at("remote"), asked: at("asked"), open: at("open") };
+        git(folder.path(), &["clone", "-q", &path.to_string_lossy(), "remote"]);
+        let [remote, asked, open, script] =
+            [&of.remote, &of.asked, &of.open, &at("ssh.sh")].map(|path| path.to_string_lossy().replace('\\', "/"));
+        let wait = format!("until [ -e '{open}' ]; do sleep 0.05; done");
+        fs::write(&script, format!("echo one >> '{asked}'\n{wait}\nexec git upload-pack '{remote}'\n")).unwrap();
+        git(path, &["config", "ssh.variant", "simple"]);
+        git(path, &["config", "core.sshCommand", &format!("sh '{script}'")]);
+        git(path, &["remote", "add", "origin", "ssh://there/remote"]);
+        of
+    }
+
+    fn asked(&self) -> usize {
+        fs::read_to_string(&self.asked).unwrap_or_default().lines().count()
+    }
+}
+
+#[tokio::test]
+async fn a_message_pasted_and_sent_starts_from_what_the_remote_said_before() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let slow = Slow::of(&folder, &path);
+    git(&slow.remote, &["commit", "-q", "--allow-empty", "-m", "a moment ago"]);
+    fs::write(&slow.open, "").unwrap();
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    core.ask::<Expect>(json!({ "projectId": project.id })).await;
+    let asked = slow.asked();
+    fs::remove_file(&slow.open).unwrap();
+    let start = in_worktree(&core, &project).await.worktree_start.unwrap();
+    let newest = git(&slow.remote, &["rev-parse", "HEAD"]);
+    assert_eq!(start, Start { commit: newest, fallback: None, diverged: None });
+    assert_eq!(slow.asked(), asked, "nobody asks it again");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn who_sends_before_the_remote_answers_does_not_wait_for_it() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let slow = Slow::of(&folder, &path);
+    let mut core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let account = core.account("echo").await.unwrap().id;
+    let chosen = json!({
+        "projectId": project.id, "providerId": "echo", "accountId": account, "worktree": {}, "preparationId": "pasted-1",
+    });
+    let sent = async {
+        soon("the remote is asked", async || slow.asked() > 0).await;
+        core.ask::<threads::Create>(chosen.clone()).await.read().unwrap()
+    };
+    let (ready, thread) = tokio::join!(core.ask::<Prepare>(chosen.clone()), sent);
+    assert_eq!(thread.id, ready.thread_id, "it is the one that was being made");
+    let known =
+        Start { commit: git(&path, &["rev-parse", "HEAD"]), fallback: Some("main".into()), diverged: Some(false) };
+    assert_eq!(thread.worktree_start.as_ref(), Some(&known));
+    assert_eq!(slow.asked(), 1, "its question goes on");
+    // It has nothing else, and the conversation says no more that it did not answer.
+    fs::write(&slow.open, "").unwrap();
+    let confirmed = Some(Start { fallback: None, diverged: None, ..known });
+    let is_so = |row: Thread| row.id == thread.id && row.worktree_start == confirmed;
+    core.hear::<threads::Updated>(|event| event.0.read().is_ok_and(is_so)).await;
+    core.stop().await;
+}
+
+/// The choice changed while the first one was being made.
+#[tokio::test]
+async fn who_sends_before_the_first_draft_is_there_waits_for_no_remote() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let slow = Slow::of(&folder, &path);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let account = core.account("echo").await.unwrap().id;
+    let chosen = |id: &str| {
+        json!({
+            "projectId": project.id, "providerId": "echo", "accountId": account, "worktree": {}, "preparationId": id,
+        })
+    };
+    let sent = async {
+        soon("the remote is asked", async || slow.asked() > 0).await;
+        let sent = async {
+            sleep(Duration::from_millis(300)).await;
+            let since = Instant::now();
+            let thread = core.ask::<threads::Create>(chosen("pasted-2")).await.read().unwrap();
+            (thread, since.elapsed())
+        };
+        tokio::join!(core.ask::<Prepare>(chosen("pasted-2")), sent)
+    };
+    let (_, (ready, (thread, took))) = tokio::join!(core.ask::<Prepare>(chosen("pasted-1")), sent);
+    assert_eq!(thread.id, ready.thread_id, "it is the one that came after");
+    // Each of the two would wait for 2.5 s.
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    fs::write(&slow.open, "").unwrap();
     core.stop().await;
 }
 

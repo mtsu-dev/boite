@@ -46,7 +46,7 @@ for (const page of ['Contacts', 'Settings']) {
     } else {
       store.showSettings();
       await waitFor(() => !!document.querySelector('[data-testid=settings-tab-accounts]'));
-      expect(document.querySelector('[data-testid=sidebar]')).toBeNull();
+      expect(document.querySelector('.under-settings [data-testid=sidebar]')).not.toBeNull();
     }
     expect(sidebarRows.target(index + 1)?.threadId).toBe(target);
     press(String(index + 1), { code: 'Digit' + (index + 1), altKey: true });
@@ -54,6 +54,15 @@ for (const page of ['Contacts', 'Settings']) {
     await waitFor(() => store.page === 'chat' && store.openThread?.id === target);
   });
 }
+
+test('Escape pressed as Settings opens leaves it, though the message box had the keyboard', async ({ app: _app }) => {
+  await waitFor(() => !!store.openThread && !!document.querySelector('[data-testid=composer-input]'));
+  document.querySelector<HTMLElement>('[data-testid=composer-input]')!.focus();
+  store.showSettings();
+  flushSync();
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  expect(store.page).toBe('chat');
+});
 
 test('Alt+digit reaches the history unfolded under an idle project, after the listed projects', async ({ app: _app }) => {
   try {

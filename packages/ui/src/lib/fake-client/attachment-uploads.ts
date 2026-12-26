@@ -17,7 +17,11 @@ export class FakeAttachmentUploads {
   constructor(private readonly ctx: FakeContext) {}
   clear(): void { this.#large.clear(); this.#entries.clear(); }
   #expire(): void { for (const [id, entry] of this.#entries) if (entry.expires <= Date.now()) this.#entries.delete(id); }
-  #require(id: string): Upload { const entry = this.#entries.get(id); if (!entry) throw expired(); return entry; }
+  #require(id: string): Pick<Upload, 'attachment'> {
+    const attachment = this.#entries.get(id)?.attachment ?? this.ctx.composer.assets.get(id);
+    if (!attachment) throw expired();
+    return { attachment };
+  }
 
   #checkDestination(threadId: string): void {
     const thread = this.ctx.thread(threadId);
@@ -77,6 +81,7 @@ export class FakeAttachmentUploads {
         if (total > ATTACHMENTS_TOTAL_MAX_BYTES) throw refuse('the connection attachment uploads exceed the byte budget', { bytes: total, max: ATTACHMENTS_TOTAL_MAX_BYTES });
         const id = `upload-${++this.ctx.seq}`;
         this.#entries.set(id, { attachment: structuredClone(attachment), bytes, expires: Date.now() + 10 * 60_000 });
+        this.ctx.composer.assets.set(id, structuredClone(attachment));
         return { id };
       },
       'attachments.release': async ({ ids }) => {

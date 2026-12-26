@@ -5,8 +5,8 @@ import { WsClient, type SocketLike } from './client';
 /**
  * Reconnection timings on a fake clock, printed for the performance page:
  * the time from `resume()` back to ready after 30 s away on a dead socket, from
- * a ready socket's close to the first retry, and from the last frame of a link
- * that died silently to the client saying so. A handshake takes 100 ms: the
+ * a ready socket's close to the first retry, and from the last frame of a
+ * socket that died silently to another one in use. A handshake takes 100 ms: the
  * socket opens after 50 ms and the hello is answered 50 ms later.
  */
 const CORE: CoreInfo = {
@@ -86,7 +86,7 @@ test('reconnection timings on a fake clock', async () => {
     const lossToRetry = loss.made.at(-1)! - lostAt;
     loss.client.close();
 
-    // The link dies silently with the page in front: when does the client stop saying connected?
+    // The socket dies silently with the page in front: when is another one in use?
     const silent = harness();
     const states: [string, number][] = [];
     silent.client.onState((state) => states.push([state, Date.now()]));
@@ -95,17 +95,55 @@ test('reconnection timings on a fake clock', async () => {
     silent.sockets[0]!.dead = true;
     const lastFrame = Date.now();
     await vi.advanceTimersByTimeAsync(60_000);
-    const silenceToOffline = states.find(([state, at]) => state === 'connecting' && at > lastFrame)![1] - lastFrame;
+    const silenceToReady = states.find(([state, at]) => state === 'ready' && at > lastFrame)![1] - lastFrame;
     silent.client.close();
 
     console.log(`resume after 30 s hidden, dead socket -> ready: ${resumeToReady} ms`);
     console.log(`ready socket closed -> first retry: ${lossToRetry} ms`);
-    console.log(`silent link, last frame -> offline: ${silenceToOffline} ms`);
+    console.log(`silent socket, last frame -> ready on another: ${silenceToReady} ms`);
     expect(resumeToReady).toBe(100);
     expect(lossToRetry).toBe(188);
-    expect(silenceToOffline).toBe(22_000);
+    expect(silenceToReady).toBe(14_100);
   } finally {
     random.mockRestore();
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test('an answer nobody watches reaches the page ten times a second beside another program and once hidden, and ends at once', async () => {
+  const { ClientEvents } = await import('./ws-client-frames');
+  vi.useFakeTimers({ now: 0 });
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const root = document.documentElement;
+  try {
+    const events = new ClientEvents();
+    let [drawn, text] = [0, ''];
+    events.on('message.delta', (chunk) => { drawn++; text += chunk.text; });
+    events.on('message.completed', () => { text += '.'; });
+    const second = (): void => {
+      [drawn, text] = [0, ''];
+      for (let at = 0; at < 1_000; at += 20) {
+        events.emit('message.delta', { threadId: 't1', messageId: 'm1', partIndex: 0, text: 'a' });
+        vi.advanceTimersByTime(20);
+      }
+    };
+    second();
+    expect(drawn).toBe(50);
+    root.toggleAttribute('data-at-rest', true);
+    second();
+    expect(drawn).toBeLessThanOrEqual(10);
+    events.emit('message.completed', { id: 'm1', threadId: 't1' });
+    expect(text).toBe(`${'a'.repeat(50)}.`);
+    visibility.mockReturnValue('hidden');
+    second();
+    expect(drawn).toBe(1);
+    events.emit('message.delta', { threadId: 't1', messageId: 'm1', partIndex: 0, text: 'b' });
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(text).toBe(`${'a'.repeat(50)}b`);
+  } finally {
+    root.removeAttribute('data-at-rest');
     visibility.mockRestore();
     vi.useRealTimers();
   }

@@ -14,7 +14,10 @@
   import { bytes } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
+  import { recall } from '../lib/page-memory';
   import InfoTip from './InfoTip.svelte';
+  import SettingField from './SettingField.svelte';
+  import SettingSwitch from './SettingSwitch.svelte';
   import SettingsSection from './SettingsSection.svelte';
 
   let { store }: { store: Store } = $props();
@@ -34,9 +37,11 @@
   const policy = $derived(picked === null ? null : policyOf(picked));
   const dirty = $derived(picked !== null && (picked !== applied || (picked === 'custom' && JSON.stringify(custom) !== JSON.stringify(saved?.custom))));
 
-  let preview = $state<TranscriptPreview | null>(null);
+  /** What the saved mode frees and how its last pass went; a pass at work would have moved on. */
+  const kept = recall(() => store, 'transcripts', () => dirty || edited || progress?.running ? null : { preview, progress });
+  let preview: TranscriptPreview | null = $state.raw(kept?.preview ?? null);
   let measuring = $state(false);
-  let progress = $state<TranscriptProgress | null>(null);
+  let progress: TranscriptProgress | null = $state.raw(kept?.progress ?? null);
   let saving = $state(false);
   let generation = 0;
   /** Bumped when a pass ends: what is left to free has changed. */
@@ -103,9 +108,14 @@
     saving = true;
     try {
       // A preset keeps the custom delays saved before: picking Custom again finds them.
-      const kept = saved?.custom === undefined ? {} : { custom: saved.custom };
-      if (await store.saveSettings({ transcriptStorage: picked === 'custom' ? { mode: 'custom', custom } : { mode: picked, ...kept } })) { chosen = null; edited = null; refused = null; }
+      if (await store.saveSettings({ transcriptStorage: { ...saved, mode: picked, ...(picked === 'custom' ? { custom } : {}) } })) { chosen = null; edited = null; refused = null; }
     } finally { saving = false; }
+  }
+
+  async function compactAlways(input: HTMLInputElement): Promise<void> {
+    if (!saved) return;
+    if (await store.saveSettings({ transcriptStorage: { ...saved, unlinked: input.checked } })) passes += 1;
+    else input.checked = saved.unlinked === true;
   }
 
   async function compactUnlinked(): Promise<void> {
@@ -227,6 +237,14 @@
         </button>
       </div>
     {/if}
+    {#if saved !== undefined && store.core?.features?.unlinkedSessions}
+      <SettingField class="always-unlinked" title={words.unlinkedAuto} hint={words.unlinkedAutoHint}>
+        {#snippet control(attributes)}
+          <SettingSwitch {...attributes} data-testid="transcript-unlinked-auto" checked={saved.unlinked === true}
+            disabled={store.connection !== 'ready'} onchange={event => void compactAlways(event.currentTarget)} />
+        {/snippet}
+      </SettingField>
+    {/if}
     </div>
   </SettingsSection>
 {/if}
@@ -241,7 +259,8 @@
     transition: background var(--dur-2) var(--ease-out-quint), border-color var(--dur-2) var(--ease-out-quint); }
   .mode:hover { background: var(--color-surface-3); }
   .mode.on { background: var(--color-accent-soft); border-color: var(--color-accent); }
-  .head { display: flex; align-items: center; gap: var(--space-2); min-height: 18px; }
+  /* On a phone's narrow card "current" goes under the name rather than past the edge. */
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-2); min-height: 18px; }
   .name { font-weight: 600; }
   .current { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; color: var(--color-subtle); font-size: var(--text-sm); }
   .line { color: var(--color-subtle); font-size: var(--text-sm); line-height: 1.35; }
@@ -282,6 +301,8 @@
   .unlinked { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-3); padding-block: var(--space-3); border-top: 1px solid var(--color-border); }
   .unlinked > span { flex: 1; min-width: 0; }
   .unlinked button { flex: none; }
+  .body :global(.always-unlinked) { margin-top: var(--space-3); border-top: 1px solid var(--color-border); }
+  .unlinked + :global(.always-unlinked) { margin-top: 0; }
 
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }

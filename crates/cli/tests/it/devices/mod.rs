@@ -30,6 +30,7 @@ use api::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
 use client::Client;
+use host::task::spawn_blocking;
 
 use ring::{
     digest::{SHA256, digest},
@@ -38,7 +39,7 @@ use ring::{
 };
 use serde_json::json;
 use std::net::{SocketAddr, TcpStream, UdpSocket};
-use tokio::task::{JoinSet, spawn_blocking};
+use tokio::task::JoinSet;
 
 /// `printenv` is how the agent shows what it was started with.
 #[tokio::test]

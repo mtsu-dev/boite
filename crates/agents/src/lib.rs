@@ -37,7 +37,7 @@ pub use look::{Look, Seen, Step};
 pub use protected::Machine;
 pub use read::task;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::value::{RawValue, to_raw_value};
 pub use session::{Bridge, Compaction, Env, Launch, Protected, Server, Session, TOKEN};
 use std::time::Duration;
 
@@ -173,7 +173,7 @@ pub trait Codec: Send {
     }
 
     /// Everything it takes to go on from here in another process: [`Protocol::resume`] reads it back.
-    fn save(&self) -> Value;
+    fn save(&self) -> Box<RawValue>;
 }
 
 /// The protocols Boite speaks, under the names the provider files use.
@@ -295,17 +295,23 @@ impl Protocol {
     }
 
     /// The conversation a previous core [saved](Codec::save).
-    pub fn resume(self, saved: Value) -> serde_json::Result<Box<dyn Codec>> {
+    pub fn resume(self, saved: &RawValue) -> serde_json::Result<Box<dyn Codec>> {
+        let saved = saved.get();
         Ok(match self {
-            Self::Acp => Box::new(serde_json::from_value::<acp::Acp>(saved)?),
-            Self::Claude => Box::new(serde_json::from_value::<claude::Claude>(saved)?),
-            Self::Codex => Box::new(serde_json::from_value::<codex::Codex>(saved)?),
-            Self::Dsh => Box::new(serde_json::from_value::<dsh::Dsh>(saved)?),
-            Self::Echo => Box::new(serde_json::from_value::<echo::Echo>(saved)?),
-            Self::Muse => Box::new(serde_json::from_value::<muse::Muse>(saved)?),
-            Self::Pi => Box::new(serde_json::from_value::<pi::Pi>(saved)?),
+            Self::Acp => Box::new(serde_json::from_str::<acp::Acp>(saved)?),
+            Self::Claude => Box::new(serde_json::from_str::<claude::Claude>(saved)?),
+            Self::Codex => Box::new(serde_json::from_str::<codex::Codex>(saved)?),
+            Self::Dsh => Box::new(serde_json::from_str::<dsh::Dsh>(saved)?),
+            Self::Echo => Box::new(serde_json::from_str::<echo::Echo>(saved)?),
+            Self::Muse => Box::new(serde_json::from_str::<muse::Muse>(saved)?),
+            Self::Pi => Box::new(serde_json::from_str::<pi::Pi>(saved)?),
         })
     }
+}
+
+/// What a codec saves: its text, which goes as it is into the row of its process.
+fn written(codec: &impl Serialize) -> Box<RawValue> {
+    to_raw_value(codec).expect("the state serialises")
 }
 
 /// Never the same twice, even from another process: an agent drops an order it has seen before.

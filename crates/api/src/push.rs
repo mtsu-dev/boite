@@ -1,5 +1,11 @@
 //! Notifications of a phone or a browser: where they go, which ones, and what one says.
 
+mod excerpt;
+mod said;
+
+pub use excerpt::excerpt;
+pub use said::{limit, permission, question};
+
 use crate::{DEVICE, Done, Empty, ThreadId, call::methods, none};
 use serde::{Deserialize, Serialize};
 

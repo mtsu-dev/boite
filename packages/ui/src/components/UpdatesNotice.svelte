@@ -155,7 +155,7 @@
     const owner = machineOf(row.machineId)?.store;
     if (!owner?.owner || row.doneAt !== null || !row.part.waitingFor) return [];
     return (row.part.waitingThreadIds ?? []).flatMap(id => {
-      const thread = owner.threads.find(item => item.id === id);
+      const thread = owner.rowOf(id);
       return thread ? [{ owner, thread }] : [];
     });
   }
@@ -336,7 +336,7 @@
   .dot { position: absolute; width: 6px; height: 6px; right: 3px; top: 3px; border-radius: 50%; background: var(--color-caution); box-shadow: 0 0 0 2px var(--color-frame); }
   .update-trigger.busy .dot { animation: pulse 1.4s var(--ease-out-quint) infinite var(--loops); }
 
-  .updates-card { display: flex; flex-direction: column; width: 336px; max-width: calc(100vw - 24px); padding: 0; color: var(--color-foreground); background: var(--overlay-surface); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overflow: hidden; transform-origin: bottom left; animation: pop var(--dur-2) var(--ease-out-quint); border: 1px solid var(--overlay-edge); }
+  .updates-card { display: flex; flex-direction: column; width: 336px; max-width: calc(100vw - 24px); padding: 0; color: var(--color-foreground); background: var(--overlay-surface); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overflow: hidden; transform-origin: bottom left; animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead); border: 1px solid var(--overlay-edge); }
   .updates-card:focus { outline: none; }
   .updates-card.closing { animation-name: pop-out; pointer-events: none; }
 
@@ -344,7 +344,7 @@
   .glyph { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--radius-md); color: var(--color-foreground); background: var(--color-active); transition: color var(--dur-2), background-color var(--dur-2); }
   .glyph.busy :global(svg) { animation: breathe 1.6s ease-in-out infinite var(--loops); }
   .glyph.done { color: var(--color-success); background: color-mix(in oklch, var(--color-success) 16%, transparent); }
-  .glyph.done :global(svg) { animation: pop var(--dur-2) var(--ease-out-quint); }
+  .glyph.done :global(svg) { animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   .title { flex: 1; min-width: 0; }
   .close { flex: none; align-self: flex-start; color: var(--color-muted-foreground); }
   h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; }

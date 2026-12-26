@@ -1,6 +1,7 @@
 import { rowOnScreen } from './history-gaps';
 import type { ReadingPosition } from './store/reading-pages.svelte';
 import type { SlotTotals } from './message-window';
+import { isSlice } from './row-cost';
 import type { TimelineRow } from './timeline-rows';
 
 /**
@@ -136,6 +137,34 @@ export class ReadingAnchor {
     if (!anchor) return undefined;
     const message = anchor.message ?? anchor.id;
     return { id: message, offset: anchor.offset, ...(message !== anchor.id ? { row: anchor.id } : {}) };
+  }
+}
+
+/**
+ * The rows the window brings in, weighed in the frame that draws them. Weighed
+ * a frame later, an estimate off by screens had already thrown a reader who
+ * left the bottom of a long answer elsewhere in it. A slice skipped off screen
+ * stands for its estimate, exactly.
+ */
+export class EnteringRows {
+  #ids: string[] = [];
+
+  constructor(private readonly heights: ReadonlyMap<string, number>, private readonly nodes: ReadonlyMap<string, HTMLElement>) {}
+
+  /** Before the page draws `rows`: whether one of them was never measured. */
+  before(rows: readonly TimelineRow[]): boolean {
+    this.#ids = rows.filter(row => !row.gap && !isSlice(row) && !this.heights.has(row.id)).map(row => row.id);
+    return this.#ids.length > 0;
+  }
+
+  /** Once drawn: their boxes, as the list's observer reports them. */
+  boxes(): ResizeObserverEntry[] {
+    const boxes = this.#ids.flatMap(id => {
+      const target = this.nodes.get(id), blockSize = target?.getBoundingClientRect().height;
+      return blockSize ? [{ target, borderBoxSize: [{ blockSize }] } as unknown as ResizeObserverEntry] : [];
+    });
+    this.#ids = [];
+    return boxes;
   }
 }
 

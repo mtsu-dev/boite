@@ -5,14 +5,17 @@
  * the build writes (`vite.config.ts`) and on the sources (`browser-floor.test.ts`).
  *
  * A regex lookbehind is a parse error before Safari 16.4: one in a chunk the
- * page loads at start blanks the whole app. The copying array methods arrived
- * in Safari 16 and throw where they are called.
+ * page loads at start blanks the whole app. The copying array methods and
+ * `AbortSignal.timeout` arrived in Safari 16, `URL.canParse` in Safari 17, and
+ * they throw where they are called.
  */
 const TOO_NEW: { pattern: RegExp; what: string }[] = [
   { pattern: /\(\?<[=!]/, what: 'a regex lookbehind (Safari 16.4)' },
   { pattern: /\.toSorted\(/, what: 'Array.prototype.toSorted (Safari 16)' },
   { pattern: /\.toReversed\(/, what: 'Array.prototype.toReversed (Safari 16)' },
-  { pattern: /\.toSpliced\(/, what: 'Array.prototype.toSpliced (Safari 16)' }
+  { pattern: /\.toSpliced\(/, what: 'Array.prototype.toSpliced (Safari 16)' },
+  { pattern: /AbortSignal\.timeout\(/, what: 'AbortSignal.timeout (Safari 16)' },
+  { pattern: /URL\.canParse\(/, what: 'URL.canParse (Safari 17), for `parseUrl`' }
 ];
 
 /** What `code` uses that the browser floor lacks, one line per hit with its offset. */

@@ -14,7 +14,10 @@ use api::{accounts::Account, composer::Choice, threads::Thread};
 pub fn be_on(tx: &mut Tx, thread: &mut Thread, choice: Choice) -> Result<()> {
     if choice.account_id != thread.account_id {
         let Some(account) = tx.find::<Account>(choice.account_id)? else {
-            refuse!("The account of this message was removed. Choose another one, then write it again.");
+            refuse!(
+                { "says": "account-removed" },
+                "The account of this message was removed. Choose another one, then write it again."
+            );
         };
         (thread.session_generation, thread.session_id) = left::place(tx, thread.id, &account)?;
         (thread.account_id, thread.provider_id) = (account.id, account.provider_id);

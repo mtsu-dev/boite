@@ -132,7 +132,7 @@ impl App {
         } else if state == "canceled" {
             self.download_stopped(&guid, "the page or the browser cancelled it");
         } else if state == "completed" {
-            tokio::task::spawn_blocking(move || {
+            host::task::spawn_blocking(move || {
                 let read = read_whole(&self.downloads().join(&guid));
                 self.download_ended(&guid, |Kept { shown, sealed, .. }| match read {
                     Ok((bytes, sha256, start)) => {
@@ -172,7 +172,7 @@ impl App {
             self.delete(guid);
         }
         let guid = guid.to_string();
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             sleep(KEPT).await;
             self.forget_downloads(|kept| kept.guid == guid);
         });
@@ -291,7 +291,7 @@ pub async fn run(app: &'static App, thread: ThreadId, action: Action) -> Result<
                 refuse!("download {download_id} holds {} bytes", shown.bytes);
             }
             let (file, most) = (app.downloads().join(guid), max_bytes.unwrap_or(CHUNK).min(CHUNK));
-            let read = tokio::task::spawn_blocking(move || read_part(&file, offset, most)).await;
+            let read = host::task::spawn_blocking(move || read_part(&file, offset, most)).await;
             let part = read.map_err(anyhow::Error::from)??;
             let next = offset + part.len() as u64;
             json!({

@@ -97,7 +97,7 @@ pub fn show(ui: &mut Ui, view: &View, id: TerminalId, name: &str, place: Rect, o
     });
     shell.drawn.store(true, Relaxed);
     let (look, live) = (&mut *shell.look.lock(), &mut *shell.live.lock());
-    live.theme = Some(view.set.theme);
+    live.theme = Some(*view.set.theme);
     let held = ui.interact(place, widget(id), Sense::click_and_drag());
     held.widget_info(|| {
         let end = Point::new(live.screen.bottommost_line(), live.screen.last_column());

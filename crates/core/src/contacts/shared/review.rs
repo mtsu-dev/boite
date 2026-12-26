@@ -112,7 +112,7 @@ fn can_look(app: &App, db: &Db, config: &ReviewConfig) -> Result<bool> {
 pub fn look(tx: &mut Tx, kept: &Kept) {
     watch::changed(tx, kept, &[Kind::Access]);
     tx.then(|app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let _turn = app.contacts.shared.review.turn.lock().await;
             if let Err(error) = go_through(app).await {
                 log!("contacts: what a contact did is not looked at: {error:?}");

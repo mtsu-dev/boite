@@ -11,7 +11,7 @@ use crate::{
     robots::Robot,
     sheet::Look,
     store::News,
-    texts::{RESTORE, Text},
+    texts::{ARCHIVED, NAME, RESTORE, Text},
 };
 use api::{
     MochiId,
@@ -22,7 +22,6 @@ use api::{
 use egui::vec2;
 use serde_json::json;
 
-const NAME: Text = Text("Name", "Nom");
 const ROLE: Text = Text("Role", "Rôle");
 const A_ROLE: Text = Text("Research, implementation or review", "Recherche, développement ou relecture");
 const DOES: Text = Text("What it does", "Ce qu'il fait");
@@ -148,7 +147,7 @@ fn archived(form: &mut Form) {
     if all.is_empty() {
         return;
     }
-    form.card(words.say(head::ARCHIVED), |form| {
+    form.card(words.say(ARCHIVED), |form| {
         for one in all {
             if form.does(&one.own.name, &one.own.domain, words.say(RESTORE)) {
                 form.orders.push(head::change(one.id, one.revision, json!({ "status": "active" })));
