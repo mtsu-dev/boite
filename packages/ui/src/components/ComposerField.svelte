@@ -208,6 +208,11 @@
     }
   }
 
+  /* With the keyboard up a waiting question leaves the field three lines, or the card's foot goes under the keys. */
+  @media (max-width: 720px) and (max-height: 560px) {
+    :global(.composer:has(> .deck > .thread-decision)) textarea { max-height: calc(3lh + var(--composer-input-top, 12px)); }
+  }
+
   textarea:focus {
     outline: none;
     border: none;

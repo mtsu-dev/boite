@@ -10,6 +10,7 @@ import { workspace } from '../lib/workspace.svelte';
 import { recentPreferences } from '../lib/recent.svelte';
 import { projectThreadView } from '../lib/project-threads.svelte';
 import MobileNavigation from './MobileNavigation.svelte';
+import { decisionTail } from '../lib/decision-tail.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
 import { tabHeader } from '../lib/tab-header.svelte';
 import { resetFeatures, setFeature } from '../lib/features';
@@ -19,6 +20,7 @@ import { announcements } from '../lib/announcements.svelte';
 import { machineFilter } from '../lib/machine-filter.svelte';
 import { answerBack } from '../lib/mobile-history';
 import { openContact } from '../lib/contacts.svelte';
+import { lose } from '../test/lost';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -197,6 +199,8 @@ test('Activity gives each row its reason and its time, a sub-agent under its par
   const pressed = [...document.querySelectorAll('[data-testid=mobile-list] [data-testid=thread-verb]')].indexOf(verb);
   verb.click(); await settle();
   expect(store.openThread?.id).toBe(asking.dataset['threadId']);
+  // Answer names a question: the conversation opens on it, not on its folded line.
+  expect(decisionTail.focus).toBe(store.pendingQuestions.find(question => question.threadId === asking.dataset['threadId'])!.id);
   // The way back to Activity is kept, for the phone's own screens (lib/activity-return.svelte.ts).
   expect(activityReturn.away).toMatchObject({ threadId: asking.dataset['threadId'], phone: true, index: pressed });
   // One thread, one row: a sub-agent that asks is a line inside its parent's row, never a row of its own.
@@ -551,7 +555,7 @@ test("a project header names another machine as a place once two are connected, 
     const icon = () => document.querySelector(`[data-testid=mobile-project-group][data-machine-id="${remote.machineId}"] [data-testid=project-host]`);
     expect(icon()?.classList.contains('away')).toBe(false);
     // Retrying a dropped link: the machine's icon says so, no offline line yet.
-    remote.connection = 'connecting'; await settle();
+    lose(remote); await settle();
     expect(icon()?.classList.contains('away')).toBe(true);
     expect(line()).toBeNull();
     remote.connection = 'closed'; await settle();
@@ -792,6 +796,20 @@ test('a phone\'s Recent and Activity slide whenever the drawn rows change place,
   await change('failed', { status: 'idle', agentDoneAt: at(7) });
   expect(places()).toEqual([['asking'], ['failed', 'done']]);
   expect(measure).toHaveBeenCalled();
+});
+
+test('a phone\'s list that comes back, or another one, reads no row\'s place', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('recent');
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const measure = vi.spyOn(ListFlip.prototype, 'measure');
+  for (const button of ['contacts', 'contacts-leave', 'activity', 'conversations']) {
+    document.querySelector<HTMLButtonElement>(`[data-testid=mobile-${button}]`)!.click(); await settle();
+  }
+  expect(document.querySelectorAll('.mobile-list [data-testid=mobile-row]').length).toBeGreaterThan(0);
+  expect(measure.mock.calls.filter(([list]) => list !== undefined)).toEqual([]);
 });
 
 test('a phone\'s project card slides its rows when one joins or leaves its Working group or its quiet fold', async () => {

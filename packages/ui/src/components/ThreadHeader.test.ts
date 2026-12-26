@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { DEFAULT_DELEGATION_CONFIG, defaultCoordinationConfig, type AgentLetter } from '@boite/contracts';
-import { closeCoordination, coordinationRequest } from '../lib/coordination-request.svelte';
+import { coordinationRequest } from '../lib/coordination-request.svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import ThreadCard from './ThreadCard.svelte';
@@ -190,8 +190,11 @@ test('paused coordination puts a Paused chip in the header that opens Linked thr
   await settle();
   expect(coordinationRequest.threadId).toBe('t-trace');
   expect(document.querySelector('[data-testid=coordination-dialog]')).not.toBeNull();
-  closeCoordination();
+  // A modal left under Settings would take every press of the page.
+  store.showSettings();
   await settle();
+  expect(coordinationRequest.threadId).toBeNull();
+  expect(document.querySelector('[data-testid=coordination-dialog]')).toBeNull();
 });
 
 test('a pause Stop left shows no Paused chip until the thread has linked threads', async () => {

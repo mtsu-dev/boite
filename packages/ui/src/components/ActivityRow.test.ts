@@ -9,6 +9,7 @@ import { activityReturn } from '../lib/activity-return.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import ActivityRow from './ActivityRow.svelte';
 import ContactInboxRows from './home/ContactInboxRows.svelte';
+import { PromptObserver } from '../test/resize-observer';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -249,6 +250,7 @@ test('the menu stands in one place on every kind of card, Needs you and Updates 
 
 /** jsdom lays nothing out: the clamp's box reports `lines` of text behind a four-line window. */
 function lay(lines: number) {
+  vi.stubGlobal('ResizeObserver', PromptObserver);
   const line = 20;
   const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('body') ? lines * line : 0; });
   const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('body') ? Math.min(lines, 4) * line : 0; });

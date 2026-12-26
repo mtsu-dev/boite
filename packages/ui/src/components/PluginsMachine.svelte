@@ -19,6 +19,8 @@
   import PluginConsent, { type ConsentRequest } from './PluginConsent.svelte';
   import { asGrants, consentForEdit, consentForInstall, consentForPreview, grantsEditable } from '../lib/plugin-consent';
   import type { Store } from '../lib/store.svelte';
+  import { recall } from '../lib/page-memory';
+  import { keptText } from '../lib/kept-words';
   import { fill, strings } from '../lib/strings';
   import { relativeTime } from '../lib/format';
   import { confirm } from '../lib/confirm.svelte';
@@ -37,8 +39,9 @@
   const installLocked = $derived(lockedBy(store.policy, 'plugins.install') !== null);
   const t = strings.plugins;
 
-  let plugins = $state<PluginState[]>([]);
-  let pools = $state<Record<string, PluginPool[]>>({});
+  const kept = recall(() => store, 'plugins', () => loaded ? { plugins: $state.snapshot(plugins), pools: $state.snapshot(pools) } : null);
+  let plugins: PluginState[] = $state(kept?.plugins ?? []);
+  let pools: Record<string, PluginPool[]> = $state(kept?.pools ?? {});
   let busy = $state<Record<string, boolean>>({});
   let checking = $state<Record<string, boolean>>({});
   let errors = $state<Record<string, string>>({});
@@ -57,7 +60,7 @@
   let preview = $state<PluginPreview | null>(null);
   let inspectError = $state('');
 
-  let loaded = $state(false);
+  let loaded: boolean = $state(kept !== null);
   let query = $state('');
   let filter = $state<PluginFilter>('all');
   /** The URL form, open from its button, a preview on screen, or a `boite plugin add` on its way. */
@@ -538,7 +541,7 @@
   {#if plugin.status === 'installed' && addsItems(plugin.adds).length > 0}
     <dl class="facts extras" data-testid="plugin-extras">{@render extras(plugin.adds, [], false)}</dl>
   {/if}
-  {#if plugin.error}<p class="bad" role="alert">{plugin.error}</p>{/if}
+  {#if plugin.error}<p class="bad" role="alert">{keptText(plugin.error)}</p>{/if}
   {#if store === workspace.primary && pluginUi.status[plugin.id]}
     {@const ui = pluginUi.status[plugin.id]!}
     <div class="ui-state" data-testid="plugin-ui-state" data-plugin={plugin.id} data-ui-state={ui.state}>
@@ -575,7 +578,7 @@
         </div>
       </div>
       {@render autostartSwitch(plugin, app.autostart)}
-      {#if app.error}<p class={app.status === 'crashed' ? 'bad' : 'hint'} data-testid="plugin-app-error">{app.error}</p>{/if}
+      {#if app.error}<p class={app.status === 'crashed' ? 'bad' : 'hint'} data-testid="plugin-app-error">{keptText(app.error)}</p>{/if}
     </div>
   {/if}
   {#if plugin.status === 'installed' && on && plugin.gateway}
@@ -599,7 +602,7 @@
         </div>
       </div>
       {#if !plugin.app}{@render autostartSwitch(plugin, gateway.autostart)}{/if}
-      {#if gateway.error}<p class={gateway.status === 'crashed' ? 'bad' : 'hint'} data-testid="plugin-gateway-error">{gateway.error}</p>{/if}
+      {#if gateway.error}<p class={gateway.status === 'crashed' ? 'bad' : 'hint'} data-testid="plugin-gateway-error">{keptText(gateway.error)}</p>{/if}
       {#if gateway.status === 'running' && (dashboard || plugin.id === 'douane')}
         <div class="act gateway-act">
           {#if dashboard}<button class="ghost small" data-testid="plugin-gateway-open" data-plugin={plugin.id} onclick={() => void openExternal(dashboard)}><ExternalLink size={14} /><span class="ui-label">{fill(strings.subscriptionProxy.openGateway, { name: plugin.name })}</span></button>{/if}
@@ -839,12 +842,12 @@
   .account-actions { display: flex; margin-left: auto; gap: 4px; flex: none; }
 
   /* The URL form opens between the toolbar and the grid. */
-  .page :global(.add) { display: grid; gap: 12px; padding: 14px; margin-bottom: 14px; animation: rise var(--dur-3) var(--ease-out-quint); }
+  .page :global(.add) { display: grid; gap: 12px; padding: 14px; margin-bottom: 14px; animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 160px) auto; align-items: center; gap: 8px; }
   form input { width: 100%; }
   /* The button lines up with the fields beside it. */
   form button { height: var(--input); }
-  .preview { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--color-border); animation: rise var(--dur-3) var(--ease-out-quint); }
+  .preview { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--color-border); animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   .trust { margin: 0; display: flex; align-items: flex-start; gap: 8px; font-size: var(--text-sm); color: var(--color-muted-foreground); line-height: 1.5; }
   .trust :global(svg) { flex: none; margin-top: 2px; color: var(--color-live); }
 

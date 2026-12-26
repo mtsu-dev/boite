@@ -9,18 +9,19 @@
  * which is the only thing that carries live state.
  *
  * Every build is then a new worker, and `activate` deletes the older Boite
- * caches when it takes over, the previous build's hashed files with them,
- * leaving other apps alone. Bump the version whenever the strategy below
+ * caches when it takes over, but for the last one: after an update a phone opens
+ * on the shell it had, and that page still asks for its own hashed files, which
+ * the core no longer has. Other apps are left alone. Bump the version whenever the strategy below
  * changes, so a dev server's unstamped worker moves on too.
  */
-const CACHE = 'boite-ui-v7';
+const CACHE = 'boite-ui-v8';
 const SHELL = '/';
 const MANIFEST = '/manifest.webmanifest';
 const WORKER = '/sw.js';
 const RPC_PATH = '/rpc';
 const ASSETS_PREFIX = '/assets/';
 /** How long a navigation waits on the core before the cached shell is served instead. */
-const SHELL_PATIENCE_MS = 600;
+const SHELL_PATIENCE_MS = 100;
 /** Notification words in the user's language, written by the page; outside the `boite-ui-` caches `activate` deletes. */
 const WORDS_CACHE = 'boite-notify';
 const WORDS_PATH = '/notification-words';
@@ -102,8 +103,9 @@ async function catalogueFor(html) {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      const names = await caches.keys();
-      await Promise.all(names.filter((name) => name.startsWith('boite-ui-') && name !== CACHE).map((name) => caches.delete(name)));
+      // In the order they were made: the last is the build that the open pages are from.
+      const older = (await caches.keys()).filter((name) => name.startsWith('boite-ui-') && name !== CACHE);
+      await Promise.all(older.slice(0, -1).map((name) => caches.delete(name)));
       await self.clients.claim();
     })(),
   );
@@ -276,14 +278,15 @@ async function openOrTell(url, message) {
 
 /**
  * A file under `/assets/` carries its content hash in its name, so the copy in
- * the cache is the file. A new build asks for new names and stores those.
+ * the cache is the file. A new build asks for new names and stores those, and a
+ * page of the build before finds its own in the cache that build left.
  */
 async function assetFromCacheFirst(event) {
   const { request } = event;
   let cache = null;
   try {
     cache = await caches.open(CACHE);
-    const cached = await cache.match(request);
+    const cached = (await cache.match(request)) ?? (new URL(request.url).pathname.startsWith(ASSETS_PREFIX) ? await caches.match(request) : undefined);
     if (cached) return cached;
   } catch { /* Storage unavailable: fall through to network. */ }
 

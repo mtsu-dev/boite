@@ -8,6 +8,7 @@
   import type { Store } from '../lib/store.svelte';
   import type { AccountQuota, QuotaAlertPeriod } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
+  import { saidText } from '../lib/errors';
   import { creditBalance, exactTime, weekdayTime } from '../lib/format';
   import { quotaAccountName } from '../lib/quota-reader.svelte';
   import { creditWindow, shownWindows } from '../lib/quota-display';
@@ -26,7 +27,7 @@
    */
   let { rows, loading = false, completed = [], store, onalert, order = [], onreorder }: {
     rows: AccountQuota[]; loading?: boolean; completed?: string[]; store?: Store;
-    onalert?: (accountId: string, period: QuotaAlertPeriod, thresholds: number[]) => Promise<void>;
+    onalert?: (accountId: string, period: QuotaAlertPeriod, thresholds: number[]) => Promise<boolean>;
     order?: string[]; onreorder?: (order: string[]) => Promise<boolean>;
   } = $props();
   /** The nearest box that scrolls: the settings page's on a phone and the desktop alike. */
@@ -122,10 +123,10 @@
         {#if stale}<small data-testid="usage-limit-stale">{row.checkedAt === null ? strings.quotas.stale : `${strings.quotas.stale} · ${weekdayTime(row.checkedAt)}`}</small>{/if}
         {#if !hasReading && !row.error}
           {#if pending}
-            <p class="muted" role="status" data-testid="usage-limit-loading">{strings.quotas.loading}</p>
+            <p class="muted loading-notice" role="status" data-testid="usage-limit-loading">{strings.quotas.loading}</p>
           {:else}<p class="muted">{strings.quotas.unavailable}</p>{/if}
         {/if}
-        {#if row.error}<p class="error" role="status">{row.error}</p>{/if}
+        {#if row.error}<p class="error" role="status">{saidText(row.error, row.said)}</p>{/if}
       </article>
     </section>
   {/each}

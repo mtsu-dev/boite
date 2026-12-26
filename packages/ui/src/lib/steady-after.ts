@@ -69,10 +69,17 @@ export class SteadyAfter {
     });
   }
 
-  /** The change drawn, the transitions it started run out, and their last frame laid out and measured. */
+  /**
+   * The change drawn, the transitions it started run out, and their last frame laid out and measured. They are asked
+   * for once the change was painted: asked sooner, the page worked out its styles in the middle of the change, which
+   * may be a whole conversation arriving.
+   */
   async #laidOut(): Promise<void> {
     await tick();
+    await frame();
+    await frame();
     const transitions = this.#block?.getAnimations?.({ subtree: true }).filter(animation => animation instanceof CSSTransition) ?? [];
+    if (!transitions.length) return;
     await Promise.allSettled(transitions.map(animation => animation.finished));
     await frame();
     await frame();

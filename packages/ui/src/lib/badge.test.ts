@@ -1,10 +1,11 @@
 import { expect, test, vi } from 'vitest';
 import { attentionCount, syncAppBadge } from './badge';
+import { threadList } from '../test/thread-list';
 
 test('the count is the threads waiting or unread on every machine, archived ones aside', () => {
   expect(attentionCount([
-    { threads: [{ unread: true }, { status: 'waiting' }, { status: 'idle' }, { unread: true, archived: true }] },
-    { threads: [{ status: 'waiting', unread: true }, { status: 'running', openQuestions: 1 }] }
+    threadList([{ status: 'idle', unread: true }, { status: 'waiting' }, { status: 'idle' }, { status: 'idle', unread: true, archived: true }]),
+    threadList([{ status: 'waiting', unread: true }, { status: 'running', openQuestions: 1 }])
   ])).toBe(4);
   expect(attentionCount([])).toBe(0);
 });

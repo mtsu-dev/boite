@@ -234,11 +234,34 @@ test('a problem of a kind the app has no sentence for reads in its language by w
     running = mount(DiagnosticsPage, { target: document.body, props: { store } });
     await settle();
     const names = [...document.querySelectorAll<HTMLElement>('[data-testid=diagnostics-problem] .name')];
-    expect(names.map(name => name.textContent)).toEqual(['L’interface a rencontré une erreur.', 'Un problème est survenu dans Boite sur cette machine.']);
+    expect(names.map(name => name.textContent)).toEqual(['L\'interface a rencontré une erreur.', 'Un problème est survenu dans Boite sur cette machine.']);
     expect(names.map(name => name.title)).toEqual(names.map(name => name.textContent));
   } finally {
     await setLocaleSetting('en');
   }
+});
+
+test('kinds of problems that read alike share a row, each with its own line in the detail', async () => {
+  const at = Date.now() - 60_000;
+  const one = { origin: 'core', source: 'core', event: 'core.log', level: 'warn', count: 2, firstAt: at, lastAt: at, message: 'the keeper stops: SIGTERM', threadIds: [] };
+  const other = { ...one, source: 'hub', event: 'hub.slow', count: 3, lastAt: at - 60_000, message: 'a client reads too slowly' };
+  const worse = { ...one, level: 'error', count: 1, message: 'the journal is full' };
+  const call = vi.fn(async (method: string) => {
+    if (method === 'diagnostics.summary') return { problems: [one, other, worse] };
+    if (method === 'core.logs') return [];
+    return new Promise(() => {});
+  });
+  const store = { client: { call }, owner: true, connection: 'ready', threads: [], settings: null } as unknown as Store;
+  running = mount(DiagnosticsPage, { target: document.body, props: { store } });
+  await settle();
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=diagnostics-problem]')];
+  // A level of its own is a row of its own, the errors first.
+  expect(rows.map(row => [row.querySelector<HTMLElement>('.level')?.dataset.level, row.querySelector('.times')?.textContent])).toEqual([['error', '1×'], ['warn', '5×']]);
+  rows[1]!.click();
+  await settle();
+  const detail = rows[1]!.nextElementSibling!.textContent!;
+  for (const text of [one.message, other.message, 'event core.log', 'event hub.slow']) expect(detail).toContain(text);
+  expect(detail).not.toContain(worse.message);
 });
 
 test('the uptime counts on while the machine\'s facts are open', async () => {
@@ -272,7 +295,7 @@ test('a problem of a known kind reads in the app\'s language, the machine\'s lin
     running = mount(DiagnosticsPage, { target: document.body, props: { store } });
     await settle();
     const row = document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-problem]')!;
-    expect(row.querySelector('.name')?.textContent).toBe('Un compte n’est plus connecté, ou sa connexion ne fonctionne plus.');
+    expect(row.querySelector('.name')?.textContent).toBe('Un compte n\'est plus connecté, ou sa connexion ne fonctionne plus.');
     expect(row.textContent).not.toContain('acc_');
     row.click();
     await settle();
@@ -297,7 +320,7 @@ test('a sign-in problem names the provider of its account', async () => {
     running = mount(DiagnosticsPage, { target: document.body, props: { store } });
     await settle();
     const row = document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-problem]')!;
-    expect(row.querySelector('.name')?.textContent).toBe('Un compte OpenCode n’est plus connecté, ou sa connexion ne fonctionne plus.');
+    expect(row.querySelector('.name')?.textContent).toBe('Un compte OpenCode n\'est plus connecté, ou sa connexion ne fonctionne plus.');
     expect(document.body.textContent).toContain('125 infos');
   } finally {
     await setLocaleSetting('en');

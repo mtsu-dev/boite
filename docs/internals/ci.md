@@ -149,7 +149,8 @@ On every change, `Repository checks` installs frozen
 dependencies, runs `bun audit` (with the ignored advisories named and justified
 in `ci.yml`), local link checks, `bun test scripts/ci ./bench
 ./apps/shell/scripts`, architecture checks and their tests, translation
-validation, the no-em-dash UI copy rule (`bun run check:copy`), the no-em-dash
+validation, the UI copy rules (no em dash, one
+apostrophe: `bun run check:copy`), the no-em-dash
 rule on every tracked text file (`bun run check:em-dash`; a fixture that needs
 U+2014 writes it as an escape), oxlint
 (`bun run lint`, every file, no warning allowed) and checksum-verified actionlint 1.7.12. When one job did both, every other job
@@ -814,33 +815,69 @@ which every user downloads. On Windows `stage:core` no longer compiles `dist/boi
 
 ### The Rust core
 
-A core that is published has thin LTO over two codegen units, which compiles it
-for 10 minutes on a runner of 4 processors. Nobody runs the core of a package
-that the merge queue tries, so `BOITE_CORE_PROFILE=quick` has
-`apps/shell/scripts/build-core.ts` and the Dockerfile build it with the `quick`
-profile of the root `Cargo.toml`: 16 units, no LTO, and only what it depends on
-is optimised, a little. `desktop.yml` asks for it unless `sign-updates` is on,
-and `server-verify.yml` always. Cold builds of `boite-cli` on `ubuntu-24.04` on
-2026-12-23, then five alternating pairs of each program with `bench/cores.ts`:
+A core that is published has fat LTO over two codegen units, and its own crates
+are compiled for size (`opt-level = "s"`): they ask, wait and hand on. What works
+for long is in the crates they depend on, which stay at 3. Only zstd is at 2: it
+weighs 0.1 MB less and is as fast. SQLite at 2 would weigh 0.25 MB less, but a
+search goes over every word that is known and took up to 5 % longer. Nothing
+reads the names of the functions, so they are left out: a core dump is read with
+the program of the same commit, built again with
+`CARGO_PROFILE_RELEASE_STRIP=debuginfo`. Cargo 1.100.1 and 1.99.1, which the
+`Dockerfile` names, forget `strip` for a program whose own package has an
+`opt-level` of its own, and leave 10 MB of names in this one. Cargo 1.101.0
+takes them out (seen on 2026-12-24 with a program of two crates, built with
+all three). The table below is of 1.100.1, with the names taken out by `strip`.
 
-| how | build | program, compressed | memory at rest / at most | processor time |
+On x86-64 Linux every function keeps a frame pointer (`.cargo/config.toml`). A
+table says how to unwind each of them, and it is 0.6 MB smaller when it has not
+to follow the stack at every step. The code is 0.5 MB smaller, since a variable
+is reached from that pointer in fewer bytes.
+
+The C code has no such table there (0.1 MB): Rust lets no panic out into the C
+that called it, so nothing unwinds through that. So it needs no frame pointer
+either, and zstd packs up to 5 % slower with one (11 runs in turns on each of
+three runners on 2026-12-24: 192 ms for 182, 214 for 214, 365 for 351).
+SQLite is slower with it too: `threads.search` took 142 ms for 135 before it in
+`bench/answers.ts`, and without it 142 for 141. But the `cc` crate hands the flag
+of Rust on to C. `CFLAGS` takes it back.
+
+Cold builds of `boite-cli` on 2026-12-24 with `cargo build --locked --release -p
+boite-cli`, each on a shared Linux runner of 4 processors. One such runner can be
+a quarter slower than the next, so the weights tell more than the times. On the
+two runners that took 563 s and 594 s, the profile and the code of before took
+703 s and 750 s:
+
+| how | build | program | compressed | pages of it at rest |
 | --- | ---: | ---: | ---: | ---: |
-| thin LTO, 1 unit | 1192 s | 29.2 MB | 47.0 / 69.0 MB | reference |
-| fat LTO, 1 unit | 1601 s | 26.4 MB | 40.3 / 66.1 MB | the same |
-| thin LTO, 4 units | 687 s | 26.1 MB | 53.5 / 78.9 MB | the same |
-| thin LTO, 16 units | 585 s | 30.9 MB | +22 % / +16 % | +10 % |
-| no LTO, 16 units | 547 s | not measured | not measured | +10 to +18 % |
-| no LTO, 16 units, `opt-level` 1 | 262 s | 26.2 MB | not measured | not measured |
-| the same, `opt-level` 0 for our own code (`quick`) | 208 s, 253 s | not measured | not measured | not measured |
+| before: all at 3, thin LTO, 2 units | 693 s, 857 s | 84.9 MB | 26.1 MB | 34.3 MB |
+| once each thing is [compiled once](rust.md#house-rules) | 744 s | 72.8 MB | 23.1 MB | not measured |
+| own crates at `s`, no LTO | 356 s | 53.0 MB | 17.0 MB | 30.2 MB |
+| the same, thin LTO | 443 s | 52.2 MB | 16.3 MB | 28.9 MB |
+| the same, thin LTO, 1 unit | 766 s | 51.6 MB | 16.2 MB | 28.1 MB |
+| the same, fat LTO, 16 units | 541 s | 49.8 MB | 18.3 MB | 25.8 MB |
+| the same, fat LTO, 2 units, SQLite still at 3 | 645 s | 46.8 MB | 17.3 MB | 24.5 MB |
+| the same, SQLite at 2 | 563 s, 594 s | 46.7 MB | 17.2 MB | 23.8 MB |
+| the same, a type is written in one way, no FTS3 | 542 s | 46.1 MB | 17.0 MB | 23.5 MB |
+| the same, frame pointers | 516 s | 45.1 MB | 17.0 MB | 23.4 MB |
+| the same, zstd at 2 | 678 s | 45.0 MB | 16.9 MB | 23.5 MB |
+| the same, SQLite at 3, a picture is read in one way, no unwinding of C | 530 s | 45.1 MB | 17.0 MB | 23.6 MB |
+| the same, no frame pointers in C | 586 s | 45.0 MB | 17.0 MB | 23.3 MB |
+| `release`: the same, Rust 1.101.0 | 523 s | 44.9 MB | not measured | not measured |
 
-Two units (`release`) against one on 2026-12-24, 28 alternating pairs on one
-runner: compiled in 601 s for 1157, ready after 21 ms, a command in 2 ms and
-`turns.start` in 1.6 ms with both. The program is 84.0 MB for 81.8, and holds
-50.7 MB at rest for 47.3 and 76.6 at most for 72.9, nearly all of it pages of
-the program itself.
+Only fat LTO sees the functions that are the same in two crates. It does so on
+one processor, for about half of the build. Over 20 alternating pairs of
+`bench/cores.ts` the last but two holds 39.4 MB at rest for 53.2 before, and 59.3 MB
+at most for 77.6. It is ready, starts a turn and answers a command as fast, for
+the same processor time.
 
-The `quick` one of Linux is 160 MB, and 38 MB in the cache of Actions. On Windows
-it takes 400 s.
+Nobody runs the core of a package that the merge queue tries, so
+`BOITE_CORE_PROFILE=quick` has `apps/shell/scripts/build-core.ts` and the
+Dockerfile build it with the `quick` profile of the root `Cargo.toml`: that of a
+debug build without its checks, and only what the core depends on is optimised, a
+little. `desktop.yml` asks for it unless `sign-updates` is on, and
+`server-verify.yml` always. On 2026-12-24 it took 231 s on one runner, against
+258 s for a `quick` that inherits `release`. The program is 117 MB, and 33 MB in
+the cache of Actions. On Windows it took 400 s on 2026-12-23.
 
 A change that leaves the core as it was compiles none. The composite action
 `.github/actions/kept-core` names a core by the hash of all that is compiled in

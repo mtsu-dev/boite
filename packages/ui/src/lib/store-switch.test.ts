@@ -2,6 +2,7 @@ import { expect, vi } from 'vitest';
 import { test } from '../test/fake-client';
 import { RpcErrorCode } from '@boite/contracts';
 import { RpcFailure } from './client';
+import { droppedFailure } from './rpc-error';
 
 /** A card's fetch: `messages.toolPart` on a core with `deferredToolParts`, `messages.toolOutput` before it. */
 const toolRead = (method: string) => method === 'messages.toolOutput' || method === 'messages.toolPart';
@@ -166,6 +167,31 @@ test('the replacement already read on return is shown while earlier pages are st
     await opening;
     spy.mockRestore();
   }
+});
+
+test('a link lost while the held pages are read leaves the window on screen for the next connection', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, long: true });
+  await store.open('t-long');
+  for (let page = 0; page < 3; page++) await store.loadOlder();
+  const thread = store.openThread!;
+  const ids = thread.messages.map(message => message.id);
+  const call = client.call.bind(client);
+  const cut = vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method !== 'messages.list') return call(method, params);
+    store.connection = 'closed';
+    throw droppedFailure(method);
+  });
+  await store.open('t-long', false);
+  expect(store.openThread!.messages.map(message => message.id)).toEqual(ids);
+  expect(store.error).toBeNull();
+  cut.mockRestore();
+
+  store.connection = 'ready';
+  const read = vi.spyOn(client, 'call');
+  await store.open('t-long', false);
+  expect(store.openThread!.messages.map(message => message.id)).toEqual(ids);
+  expect(read.mock.calls.filter(([method]) => method === 'messages.list')).toHaveLength(2);
+  read.mockRestore();
 });
 
 test('a core without snapshot support keeps the original opening protocol', async ({ ready }) => {

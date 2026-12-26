@@ -8,6 +8,7 @@
   import { errorText } from '../lib/errors';
   import { projectName } from '../lib/format';
   import type { Store } from '../lib/store.svelte';
+  import { recall } from '../lib/page-memory';
   import { fill, strings } from '../lib/strings';
   import McpConnect from './McpConnect.svelte';
   import McpForm from './McpForm.svelte';
@@ -16,7 +17,7 @@
   import SettingSwitch from './SettingSwitch.svelte';
 
   let { store, phone = false }: { store: Store; phone?: boolean } = $props();
-  let catalog = $state.raw<RpcResult<'mcp.list'> | null>(null);
+  let catalog: RpcResult<'mcp.list'> | null = $state.raw(recall(() => store, 'mcp', () => catalog));
   const tests = new SvelteMap<string, McpProbeResult>();
   /** Servers an older core saved switched off because this machine cannot start them; a newer one lists them in `missing`. */
   const savedOff = new SvelteSet<string>();

@@ -24,15 +24,15 @@ function repository(remote: string | undefined): string | null {
 export function acceptProject(store: Store, request: ContactRequest): Project | null {
   const projects = openable(store);
   const byId = (id: string | null | undefined) => projects.find(project => project.id === id);
-  const target = request.target ? byId(store.threads.find(thread => thread.id === request.target!.threadId)?.projectId) : undefined;
+  const target = request.target ? byId(store.rowOf(request.target!.threadId)?.projectId) : undefined;
   if (target) return target;
   const names = [repository(request.gitRemote), request.from.project?.trim().toLowerCase()].filter((name): name is string => !!name);
   const folder = (project: Project) => project.path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1)?.toLowerCase();
   const named = names.map(name => projects.find(project => project.name.toLowerCase() === name || folder(project) === name)).find(Boolean);
   if (named) return named;
-  const recent = store.threads.filter(thread => !thread.archived && byId(thread.projectId))
-    .reduce<typeof store.threads[number] | undefined>((last, thread) => !last || thread.updatedAt > last.updatedAt ? thread : last, undefined);
-  return byId(recent?.projectId) ?? projects[0] ?? null;
+  let recent = projects[0] ?? null, last = 0;
+  for (const project of projects) for (const { at } of store.glancesOf(project.id)) if (at > last) [recent, last] = [project, at];
+  return recent;
 }
 
 /** The row's menu: every project it can open, the plain Accept's one checked. */

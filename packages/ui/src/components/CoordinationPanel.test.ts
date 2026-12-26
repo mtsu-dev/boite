@@ -60,6 +60,31 @@ test('an owner turns communication off and on, and sees what was sent without a 
   expect(active.coordination?.config.paused).toBe(true);
 });
 
+test('the press that leaves the field is kept while the field is saved', async () => {
+  const active = await show();
+  const panel = document.querySelector<HTMLDetailsElement>('[data-testid="coordination-panel"]')!;
+  panel.open = true;
+  await settle();
+  const client = active.client!;
+  const call = client.call.bind(client);
+  const answers: (() => void)[] = [];
+  vi.spyOn(client, 'call').mockImplementation((async (name: string, params: never) => {
+    if (name === 'collaboration.configure') await new Promise<void>(answer => { answers.push(answer); });
+    return call(name as never, params);
+  }) as typeof client.call);
+  const resources = document.querySelector<HTMLTextAreaElement>('[data-testid="coordination-resources"]')!;
+  resources.value = 'Owns the UI';
+  resources.dispatchEvent(new Event('input', { bubbles: true }));
+  resources.dispatchEvent(new Event('blur'));
+  await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid="coordination-pause"]')!.click();
+  await settle();
+  answers.shift()!();
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  answers.shift()!();
+  await vi.waitFor(() => expect(active.coordination?.config).toMatchObject({ resources: 'Owns the UI', paused: true }));
+});
+
 test('a contact shows its status in the words the app speaks, not the raw value', async () => {
   const active = await show();
   const panel = document.querySelector<HTMLDetailsElement>('[data-testid="coordination-panel"]')!;

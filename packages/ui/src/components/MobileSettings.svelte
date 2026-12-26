@@ -117,7 +117,7 @@
   /** The phone's pages by where they save: on a mixed one (Conversations, with the machine's card) only the card that differs tags itself (`lib/page-scope.svelte.ts`). */
   const DEVICE_PAGES = ['appearance', 'browser', 'conversations'];
   const scopes = providePageScope(new PageScope(
-    () => (MACHINE_PAGES.includes(page) ? 'machine' : DEVICE_PAGES.includes(page) ? 'device' : null),
+    () => { const said = slide.direction === 'pop' && slide.from ? slide.from : page; return MACHINE_PAGES.includes(said) ? 'machine' : DEVICE_PAGES.includes(said) ? 'device' : null; },
     () => pick
   ));
 
@@ -173,6 +173,16 @@
   let deeper = $derived(depthOf(page) >= 2);
   $effect(() => { if (detail) return mobileOverlay(() => { local = null; store.showSettings(); }); });
   $effect(() => { if (deeper) return mobileOverlay(back); });
+  // A page carries its own header with the way back, and so does the home while it slides: the root's class lets the app
+  // drop its own, as `.app:has(...)` would restyle every node. While the home comes back the app's header is there already,
+  // unseen, so a second tap on the arrow leaves Settings without waiting for the slide (App.svelte).
+  $effect(() => {
+    if (!detail && screens.length < 2) return;
+    const root = document.documentElement.classList;
+    root.add('settings-detail-open');
+    root.toggle('settings-home-coming', !detail);
+    return () => root.remove('settings-detail-open', 'settings-home-coming');
+  });
 
   $effect(() => {
     if (page === 'phone' && store.connection === 'ready') void store.loadSessions();
@@ -198,14 +208,15 @@
   <button class="ghost row" data-testid={testid} onclick={go}><Icon class="lead" size={SETTINGS_ICON_SIZE} strokeWidth={SETTINGS_ICON_STROKE} aria-hidden="true" /><span class="ui-label">{label}</span>{#if value}<small class="value ui-label" data-testid="{testid}-value">{value}</small>{/if}<ChevronRight size={18} /></button>
 {/snippet}
 
-<!-- `settings` gives the detail pages the same grammar as the desktop ones. `data-detail` lets the app drop
-     its own header over a page, which carries its own with the way back (App.svelte). -->
-<div class="mobile-settings settings" class:sliding={screens.length > 1} data-testid="settings" data-corner-anchor="settings" data-detail={detail || undefined} use:slide.attach>
+<!-- `settings` gives the detail pages the same grammar as the desktop ones. -->
+<div class="mobile-settings settings" class:sliding={screens.length > 1} data-testid="settings" data-corner-anchor="settings" use:slide.attach>
   {#each screens as shown (shown)}
-  <div class="settings-screen" class:left={shown !== page} class:arrived={shown === arrived} data-slide={motionOf(shown)} inert={shown !== page || slide.direction === 'pop'}>
+  <div class="settings-screen" class:left={shown !== page} class:arrived={shown === arrived} data-slide={motionOf(shown)}>
   {#if shown === 'home'}
+    <!-- During a slide the app's header is away (`settings-detail-open`), as the page carries its own: the home moves with a likeness of it, so neither screen jumps. -->
+    {#if screens.length > 1}<div class="home-head" aria-hidden="true" data-testid="mobile-settings-home-head"><span class="ghost icon"><ArrowLeft size={20} /></span><strong>{strings.settings.heading}</strong></div>{/if}
     <!-- The header already says Settings: the screen opens on the desktop's search, then the groups as its nav lists them. -->
-    <div class="home" data-testid="mobile-settings-home">
+    <div class="home" data-testid="mobile-settings-home" inert={shown !== page}>
       {@render search?.(true)}
       {#if found}<div class="found">{@render found()}</div>{:else}
       <PolicyBanner store={target} />
@@ -263,13 +274,13 @@
     {@const scope = scopeOf(shown, scopeTemplate)}
     <!-- Usage and Limits are one screen on a phone, two tabs of it. -->
     {@const quota = shown === 'usage' || shown === 'limits'}
-    <header data-testid="mobile-settings-header">
+    <header data-testid="mobile-settings-header" inert={shown !== page}>
       <button class="ghost icon" data-testid="mobile-settings-back" aria-label={strings.mobile.settingsBack} onclick={back}><ArrowLeft size={20} /></button>
       <SettingsPageHeader mobile {title} page={shown} {scope} {scopeTemplate} kind={scopes.line} picker={pick} {quota}
         actions={shown === 'voice' ? voicePolicy : undefined} />
       {#snippet voicePolicy()}<PolicyLock store={target} keys={['dictation']} />{/snippet}
     </header>
-    <div class="detail" data-testid="mobile-settings-detail">
+    <div class="detail" data-testid="mobile-settings-detail" inert={shown !== page}>
       {#if notes && (MACHINE_PAGES.includes(shown) || shown === 'conversations')}<div class="bar">{@render notes()}</div>{/if}
       {#key target}
       {#if quota}
@@ -373,15 +384,15 @@
   .mobile-settings { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .mobile-settings.sliding { overflow: hidden; }
   .settings-screen { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-  /* The screen a slide leaves lies over the same box as the one it opens, out of reach (lib/screen-slide.svelte.ts).
-     While a page slides off, the home beneath it is out of reach too: a tap lands on neither. */
-  .settings-screen.left { position: absolute; inset: 0; pointer-events: none; }
-  .settings-screen[data-slide] { background: var(--screen-background, var(--color-background)); animation: screen-in var(--motion-duration) var(--motion-curve) both; }
+  /* The screen a slide leaves lies over the same box as the one it opens (lib/screen-slide.svelte.ts). What it holds is
+     inert and its ground is not: a tap on it ends there, and the screen it uncovers takes the ones beside it. */
+  .settings-screen.left { position: absolute; inset: 0; }
+  .settings-screen[data-slide] { background: var(--screen-background, var(--color-background)); animation: screen-in var(--motion-duration) var(--motion-curve) var(--motion-lead) both; }
   .settings-screen:is([data-slide='in'], [data-slide='out']) { box-shadow: var(--shadow-screen); }
   .settings-screen[data-slide='out'] { animation-name: screen-out; }
   .settings-screen[data-slide='under-in'] { animation-name: screen-under-in; }
   .settings-screen[data-slide='under-out'] { animation-name: screen-under-out; }
-  .home, .detail { animation: fade var(--dur-2) var(--ease-out-quint); min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  .home, .detail { animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead); min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .settings-screen:is([data-slide], .arrived) > :is(.home, .detail) { animation: none; }
   .home { padding: var(--space-4); }
   .home > :global(.policy-banner) { margin-bottom: var(--space-5); }
@@ -402,6 +413,10 @@
   .row :global(svg) { flex: none; color: var(--color-subtle); }
   /* The screen's one header: the app's own steps aside over a page (App.svelte), so this one takes the top inset. */
   header { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: 52px; padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-right)) var(--space-2) max(var(--space-3), env(safe-area-inset-left)); border-bottom: 1px solid var(--color-border); }
+  /* The app's header over the home (MobileNavigation `.mobile-header`), line for line. */
+  .home-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 60px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); border-bottom: 1px solid var(--color-border); }
+  .home-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.4px; line-height: 1.15; padding-block: 0.15em; margin-block: -0.15em; }
+  .home-head .icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; margin-left: -10px; color: var(--color-muted-foreground); }
   header .icon { width: 44px; min-height: 44px; }
   .phone-page { padding: var(--space-4); }
   /* Usage and Limits, two tabs of one screen: the app's segmented control, the page's width and a finger's height. */

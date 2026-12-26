@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { PRESENCE_POLL_MS, WINDOW_FOCUS_EVENT, type Presence } from './attention';
 import { REST_IDLE_MS, watchRest } from './at-rest';
+import { REST_BEAT_MS } from './beat';
 
 const listeners = vi.hoisted(() => new Map<string, (event: { payload: unknown }) => void>());
 vi.mock('@tauri-apps/api/event', () => ({
@@ -71,7 +72,7 @@ test('in the desktop shell, the window in front and the system\'s last input dec
   await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
   expect(atRest()).toBe(true);
   presence = { idleMs: 200, foreground: true };
-  await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
+  await vi.advanceTimersByTimeAsync(REST_BEAT_MS);
   expect(atRest()).toBe(false);
   stop();
   expect(listeners.has(WINDOW_FOCUS_EVENT)).toBe(false);

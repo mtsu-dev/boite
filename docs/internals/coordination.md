@@ -382,11 +382,12 @@ means submission may have happened; Boite does not replay it automatically.
 An offline machine leaves outgoing messages queued until recovery or expiry.
 
 A message goes to its recipient as soon as it arrives, and again when the
-recipient's current turn ends. A check every two seconds covers the rest:
-expiry, retries to another machine and a provider that was not ready to take
-input yet. When no message is waiting, that check is one or two index lookups.
-An uncertain message is not waiting: nothing replays it, and only an outgoing
-one to another machine is asked about again until it expires. Delivered,
+recipient's current turn ends. A linked machine, or one of the group, tells the
+sender's machine how a message stands as soon as that changes
+(`receipt.changed`), so nobody waits for the next question about it. That
+question stays for a word that got lost and for an older Boite that says none:
+two seconds after the message, then less and less often, until it is read or
+expires. An uncertain message is not replayed, only asked about. Delivered,
 expired, rejected and uncertain messages leave the journal after 30 days; the
 panel shows the last 100 of a conversation.
 

@@ -111,7 +111,7 @@ step and its image.
 Open a Markdown link to read the rendered page in the [panel](panel.md#changes-and-files).
 A link to a particular line shows the source and the page together.
 
-![The Files tab with a filter for loaded rows and a project README](images/panel-files-desktop.png)
+![The Files tab with its filter field and a project README](images/panel-files-desktop.png)
 
 Settings, General, Chat files and previews is on by default. Each device keeps
 its own choice. With it on, a file path in an answer becomes a link. The path

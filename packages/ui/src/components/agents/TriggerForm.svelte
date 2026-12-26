@@ -349,7 +349,7 @@
             <button type="button" class="small" onclick={() => void loadModels()} data-testid="trigger-mail-models-retry">{strings.common.retry}</button>
           </p>
         {:else if models === null}
-          <p class="hint" data-testid="trigger-mail-models-loading">{t.loadingModels}</p>
+          <p class="hint loading-notice" data-testid="trigger-mail-models-loading">{t.loadingModels}</p>
         {:else}
           <Menu placement="bottom" label={t.sortModel} testid="trigger-mail-sort-model"
             items={(models ?? []).map(entry => ({ id: modelKey(entry), label: entry.name, ...(manyAccounts ? { hint: accountOf(entry.accountId) } : {}), checked: triage !== null && modelKey(entry) === modelKey(triage), radio: true }))}

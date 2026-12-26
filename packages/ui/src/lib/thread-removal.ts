@@ -4,6 +4,7 @@ import { archiveThread } from './archive';
 import { confirm } from './confirm.svelte';
 import { focusComposer } from './focus';
 import { fill, strings } from './strings';
+import { errorText } from './errors';
 import type { Store } from './store.svelte';
 import { undo } from './undo.svelte';
 import { machineName, workspace } from './workspace.svelte';
@@ -64,7 +65,7 @@ export async function deleteThread(store: Store, thread: ThreadSummary): Promise
     if (!settings && store.client) {
       try { settings = await store.client.call('settings.get', {}); }
       catch (error) {
-        if (store.clientGeneration === generation) store.error = error instanceof Error ? error.message : String(error);
+        if (store.clientGeneration === generation) store.error = errorText(error);
         return false;
       }
     }

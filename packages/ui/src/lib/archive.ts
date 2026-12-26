@@ -17,11 +17,11 @@ import { projectThread } from './thread-rows';
  * Archived, the keyboard lands in the composer.
  */
 export async function archiveThread(store: Store, threadId: ThreadId, options: { done?: boolean } = {}): Promise<boolean> {
-  const title = (store.threads.find((t) => t.id === threadId) ?? store.openThread)?.title ?? '';
+  const title = (store.rowOf(threadId) ?? store.openThread)?.title ?? '';
   const wasOpen = store.openThread?.id === threadId;
   await store.archive(threadId, options.done === true);
   // Refused, the row is still there and the banner says why: nothing to take back.
-  if (store.threads.some((t) => t.id === threadId)) return false;
+  if (store.rowOf(threadId) !== undefined) return false;
   const entry = { store, threadId, undoId: 0 };
   closed.push(entry);
   // The way back for a few seconds; the archived list in Settings keeps it after.
@@ -104,7 +104,9 @@ export function archivedTime(thread: ThreadSummary): number {
 export async function archivedThreads(store: Store, projectId?: ProjectId, { includeSubagents = false } = {}): Promise<ThreadSummary[]> {
   const client = store.client;
   if (!client) return [];
-  const all = await client.call('threads.list', projectId ? { projectId, includeArchived: true } : { includeArchived: true });
+  const which = projectId === undefined ? {} : { projectId };
+  // An older core sends the threads this window has as well.
+  const all = await (store.core?.features?.archivedThreads ? client.call('threads.archived', which) : client.call('threads.list', { ...which, includeArchived: true }));
   const parents = new Map([...store.threads, ...all].map(thread => [thread.id, thread]));
   return all.filter(t => t.archived && !t.incognito && (projectId === undefined || t.projectId === projectId)
     && (includeSubagents || !t.parentThreadId || projectThread(t, parents.get(t.parentThreadId)))).sort((a, b) => archivedTime(b) - archivedTime(a));

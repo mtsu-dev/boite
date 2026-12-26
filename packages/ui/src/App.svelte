@@ -74,6 +74,7 @@
   import { appName, appUpdater } from './lib/app-update.svelte';
   import { reportDesktopUpdates } from './lib/desktop-update.svelte';
   import { showUpdateNotice, watchUpdates } from './lib/update-watch';
+  import ColdOverlay from './components/ColdOverlay.svelte';
   import MobileConnect from './components/MobileConnect.svelte';
   import MobilePairing from './components/MobilePairing.svelte';
   import { attentionCount, syncAppBadge } from './lib/badge';
@@ -119,6 +120,7 @@
   const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const desktopStartup = !MOBILE_BUILD && (inShell || !narrow.current);
   const sidebar = new LazyComponent(() => import('./components/Sidebar.svelte'));
+  let columnBuilt = false, listColumn = $derived(columnBuilt ||= inShell || !narrow.current || store.sidebarOpen);
   const chatView = new LazyComponent(() => import('./components/ChatView.svelte'));
   const agentsLayout = lazyAgentsLayout;
   let desktopViewsSettled = $state(!desktopStartup);
@@ -170,11 +172,20 @@
     if (!inShell && narrow.current && store.booted && !earlyPairing) untrack(loadMobileNavigation);
   });
   const settingsReturn = settingsOrigin(() => store, () => !inShell && narrow.current && booted && !mobileRecovery);
-  // The phone keeps its conversation behind Settings. Do the same on desktop
-  // when leaving a live view: its opaque frame loses all state if detached.
-  // Sample the chat on entry, without keeping other threads or pages alive.
-  const settingsOverChat = $derived(store.page === 'settings' && settingsReturn.from === 'chat'
-    && ((!inShell && narrow.current) || !!appRoot?.querySelector('.thread-chat iframe[sandbox]')));
+  // Settings lies over the chat it was opened from, at every width: coming back draws nothing again, and a live
+  // view in the conversation keeps its frame, which loses all state once detached. Other pages are not kept.
+  const settingsOverChat = $derived(store.page === 'settings' && settingsReturn.from === 'chat');
+  // Its panel and its terminal are not kept on a desktop: they hold native views and streams, and answer keys.
+  const panelsAway = $derived(settingsOverChat && (inShell || !narrow.current));
+  // What was open in the chat closes, as a press elsewhere closes it, or Escape for a native modal, which would keep every
+  // press of Settings. The keyboard leaves it at once, for the next key belongs to Settings, and the composer has it again after.
+  $effect(() => {
+    if (!settingsOverChat) return;
+    untrack(() => { document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); for (const open of document.querySelectorAll('dialog[open]')) open.dispatchEvent(new Event('cancel', { cancelable: true })); });
+    const held = document.activeElement;
+    if (held instanceof HTMLElement && !held.closest('.settings-layer')) held.blur();
+    return () => { if (store.page === 'chat' && (inShell || !narrow.current)) focusComposer(); };
+  });
   const chatCovered = $derived(settingsOverChat || (!inShell && narrow.current && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)));
   let documentVisible = $state(!document.hidden);
   // What the first screen does not draw stays out of the first chunk: the right
@@ -298,7 +309,7 @@
     const visibility = () => { documentVisible = !document.hidden; };
     // How long the page stayed away tells `resume()` whether to open a new socket at once.
     const stopAbsence = watchAbsence((away) => resume(away));
-    const online = () => resume();
+    const online = () => resume(Infinity); // The sockets of the network that went away are checked as after a long absence.
     // The system slept with the page in sight, a laptop closed on the app: every remote socket is checked as after that long away.
     const stopWake = watchWake((slept) => resume(slept, true));
     const offline = () => { for (const machine of workspace.machines) if (machine.store.client instanceof WsClient) machine.store.client.offline(); };
@@ -365,9 +376,16 @@
    */
   const panelThread = $derived(store.page === 'agents' ? (store.openThread?.agentSessionId ? store.openThread : null) : store.openThread);
   const panelShown = $derived(store.panelOpen && panelThread !== null);
-  $effect(() => {
-    if (panelShown) panelSlot.show();
-    else panelSlot.hide();
+  // The panel slides when it is opened or shut beside the conversation on screen. With another conversation or page it
+  // is there or gone at once: a slide would move the whole chat again as it is read. So is one whose code was not there
+  // yet: its stand-in holds its room, and a slide would give that room back to take it again. A phone's covers the screen.
+  const panelAt = $derived(`${store.page} ${panelThread?.id}`);
+  let panelWas = '', panelStill = $state(true);
+  $effect.pre(() => {
+    const moved = panelAt !== panelWas;
+    panelWas = panelAt;
+    if (panelShown) panelSlot.show(); else if (moved) panelSlot.drop(); else panelSlot.hide();
+    panelStill = moved || (panelShown && untrack(() => !narrow.current && !appViews.RightPanel.current));
   });
   $effect(() => {
     if (terminalShown) terminalSlot.show();
@@ -553,9 +571,11 @@
 {/if}
 
 {#snippet agentsCard()}
-  <Deferred part={agentsLayout}>{#snippet pending()}<main><div class="thread-chat framed">{@render loadingFrame()}</div></main>{/snippet}{#snippet children(AgentsLayout)}<AgentsLayout {store} panel={panelSlot} showPanel={(panelShown || panelSlot.shown) && panelThread !== null} RightPanel={appViews.RightPanel.current} panelFailure={appViews.RightPanel.failed ? () => need('RightPanel') : undefined} />{/snippet}</Deferred>
+  <Deferred part={agentsLayout}>{#snippet pending()}<main><div class="thread-chat framed">{@render loadingFrame()}</div></main>{/snippet}{#snippet children(AgentsLayout)}<AgentsLayout {store} panel={panelSlot} showPanel={(panelShown || panelSlot.shown) && panelThread !== null} still={panelStill} RightPanel={appViews.RightPanel.current} panelFailure={appViews.RightPanel.failed ? () => need('RightPanel') : undefined} />{/snippet}</Deferred>
 {/snippet}
 
+<!-- A phone lists its threads in its own screen (MobileNavigation.svelte): there this is a drawer, built once it opens. -->
+{#snippet threadList()}{#if listColumn}<Deferred part={sidebar} floating={narrow.current}>{#snippet children(Sidebar)}<Sidebar {store} />{/snippet}</Deferred>{/if}{/snippet}
 <div class="app" class:shell={inShell} class:ready={frameReady} class:phone-chat={!inShell && !mobileRecovery && store.page === 'chat' && mobileScreen === 'chat'} class:off-chat={!inShell && store.page !== 'chat'} class:tabbed={!inShell && mobileTabs} class:mac-edge={macEdge} class:quitting style:--bar-left={barLeft} bind:this={appRoot}>
   {#if desktopReady && !footShown}<div class="visually-hidden"><MachineStatus {store} /></div>{/if}
   {#if wideDesktop && contactsAnywhere && ContactRequestNotice}<ContactRequestNotice {store} />{/if}
@@ -584,7 +604,7 @@
     {:else if store.page === 'settings' && !settingsOverChat}
       <!-- Settings alone: its layer below takes the page. -->
     {:else if store.connection === 'closed' && !store.core}
-      <Deferred part={sidebar}>{#snippet children(Sidebar)}<Sidebar {store} />{/snippet}</Deferred>
+      {@render threadList()}
       <div class="notice framed">
         <h1>{strings.app.noEndpointTitle}</h1>
         <p class="muted">{strings.app.noEndpointBody}</p>
@@ -596,7 +616,7 @@
       <!-- A phone's Mochis screen is their list, then one's conversation over it (AgentsRail.svelte), with no thread list.
            The card below stays one block across the 720 px line, so a window resized keeps the open mochi's sheet or form. -->
       {#if !(store.page === 'agents' && experimentOn('resident-agents') && narrow.current)}
-        <Deferred part={sidebar}>{#snippet children(Sidebar)}<Sidebar {store} />{/snippet}</Deferred>
+        {@render threadList()}
       {/if}
       {#if store.page === 'agents' && experimentOn('resident-agents')}
       <!-- A desktop opens a mochi's conversation in the card beside the sidebar, which keeps the threads and lists the mochis at its head. -->
@@ -630,7 +650,7 @@
         <div class="thread-chat framed">
           <ChatCard {store} activity={inbox.open && (inShell || !narrow.current)} covered={chatCovered} {chatView} />
         </div>
-        {#if (terminalShown || terminalSlot.shown) && store.openThread && appViews.TerminalDrawer.current}
+        {#if !panelsAway && (terminalShown || terminalSlot.shown) && store.openThread && appViews.TerminalDrawer.current}
           {@const TerminalDrawer = appViews.TerminalDrawer.current}
           {#key store}
             {#key store.openThread.id}
@@ -639,21 +659,22 @@
                 closing={terminalSlot.closing} attach={terminalSlot.attach} onexit={terminalSlot.end} />
             {/key}
           {/key}
-        {:else if terminalShown}<div class="cold-drawer framed">{@render loadingFrame("TerminalDrawer")}</div>
+        {:else if terminalShown && !panelsAway}<div class="cold-drawer framed">{@render loadingFrame("TerminalDrawer")}</div>
         {/if}
       </main>
-      {#if (panelShown || panelSlot.shown) && store.openThread && appViews.RightPanel.current}
+      {#if !panelsAway && (panelShown || panelSlot.shown) && store.openThread && appViews.RightPanel.current}
         {@const RightPanel = appViews.RightPanel.current}
         {#key store}
           <RightPanel
             {store}
             panel={store.panel}
+            still={panelStill}
             closing={panelSlot.closing}
             attach={panelSlot.attach}
             onexit={panelSlot.end}
           />
         {/key}
-      {:else if panelShown}<aside class="cold-panel framed" style:width={`${rightPanel.width}px`}>{@render loadingFrame("RightPanel")}</aside>
+      {:else if panelShown && !panelsAway}<aside class="cold-panel framed" style:width={`${rightPanel.width}px`}>{@render loadingFrame("RightPanel")}</aside>
       {/if}
       {/if}
       <!-- Not keyed on the machine: the column lists every machine's contacts, and a new one would slide in again.
@@ -678,7 +699,7 @@
   <QuitHint {quitHint} />
 
   <!-- A missing or revoked phone pairing has its own recovery screen. -->
-  <ErrorToast {store} pairingScreen={!inShell && (narrow.current || wideRecovery) && store.pairingRequired} onopen={() => { mobileScreen = 'chat'; }} />
+  <ErrorToast {store} pairingScreen={!inShell && (narrow.current || wideRecovery) && store.pairingRequired} inSight={documentVisible && store.page === 'chat' && (inShell || mobileScreen === 'chat') ? store.openThread?.id : null} onopen={() => { mobileScreen = 'chat'; }} />
   {#if inShell && store.canForceCoreRestart}
     <div class="toast-slot" use:toastSlot>
       <Notice icon={CircleAlert} tone="danger" floating role="alert" detail={strings.errors.coreUnresponsive} testid="core-recovery">
@@ -697,7 +718,7 @@
   {#if name && appViews[name].failed}
     <p class="empty" role="alert">{strings.parts.failed} <button type="button" onclick={() => need(name)}>{strings.common.retry}</button></p>
   {:else}
-    <p class="empty" role="status" aria-busy="true">{strings.parts.loading}</p>
+    <p class="empty loading-notice" role="status" aria-busy="true">{strings.parts.loading}</p>
   {/if}
 {/snippet}
 
@@ -708,21 +729,21 @@
 {#if tour && appViews.Onboarding.current}{@const Onboarding = appViews.Onboarding.current}<Onboarding {store} />{:else if appViews.PluginUpdateNotice.current}{@const PluginUpdateNotice = appViews.PluginUpdateNotice.current}<PluginUpdateNotice />{/if}
 {#if appViews.TelemetryAsk.current}{@const TelemetryAsk = appViews.TelemetryAsk.current}<TelemetryAsk {store} covered={modal || store.paletteOpen} touring={tour} />{/if}
 {#if appViews.PluginUiHost.current}{@const PluginUiHost = appViews.PluginUiHost.current}<PluginUiHost />{/if}
-{#if appViews.ProjectPicker.current}{@const ProjectPicker = appViews.ProjectPicker.current}<ProjectPicker {store} />{:else if store.projectPickerOpen}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
+{#if appViews.ProjectPicker.current}{@const ProjectPicker = appViews.ProjectPicker.current}<ProjectPicker {store} />{:else if store.projectPickerOpen}<ColdOverlay />{/if}
 <ConfirmDialog />
 {#if store.imports && experimentOn('session-import')}
-  {#if appViews.ImportDialog.current}{@const ImportDialog = appViews.ImportDialog.current}<ImportDialog {store} />{:else}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
+  {#if appViews.ImportDialog.current}{@const ImportDialog = appViews.ImportDialog.current}<ImportDialog {store} />{:else}<ColdOverlay />{/if}
 {/if}
-{#if threadExport.request && appViews.ExportThreadDialog.current}{@const ExportThreadDialog = appViews.ExportThreadDialog.current}{#key threadExport.request}<ExportThreadDialog {...threadExport.request} onclose={closeThreadExport} />{/key}{:else if threadExport.request}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
-{#if snoozePicker.request && appViews.SnoozeDialog.current}{@const SnoozeDialog = appViews.SnoozeDialog.current}{#key snoozePicker.request}<SnoozeDialog {...snoozePicker.request} onclose={closeSnoozePicker} />{/key}{:else if snoozePicker.request}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
+{#if threadExport.request && appViews.ExportThreadDialog.current}{@const ExportThreadDialog = appViews.ExportThreadDialog.current}{#key threadExport.request}<ExportThreadDialog {...threadExport.request} onclose={closeThreadExport} />{/key}{:else if threadExport.request}<ColdOverlay />{/if}
+{#if snoozePicker.request && appViews.SnoozeDialog.current}{@const SnoozeDialog = appViews.SnoozeDialog.current}{#key snoozePicker.request}<SnoozeDialog {...snoozePicker.request} onclose={closeSnoozePicker} />{/key}{:else if snoozePicker.request}<ColdOverlay />{/if}
 {#if agentMerge.request && appViews.AgentMergeDialog.current}
   {@const AgentMergeDialog = appViews.AgentMergeDialog.current}
   {#key agentMerge.request}<AgentMergeDialog {...agentMerge.request} onclose={closeAgentMerge} />{/key}
 {:else if agentMerge.request}
-  <div class="cold-overlay">{@render loadingFrame()}</div>
+  <ColdOverlay />
 {/if}
-{#if appViews.ConnectFlow.current}{@const ConnectFlow = appViews.ConnectFlow.current}<ConnectFlow {store} />{:else if store.connectDialog}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
-{#if appViews.CommandPalette.current}{@const CommandPalette = appViews.CommandPalette.current}<CommandPalette {store} listShown={!inShell && narrow.current && mobileScreen !== 'chat'} onopen={() => { mobileScreen = 'chat'; }} />{:else if store.paletteOpen}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
+{#if appViews.ConnectFlow.current}{@const ConnectFlow = appViews.ConnectFlow.current}<ConnectFlow {store} />{:else if store.connectDialog}<ColdOverlay />{/if}
+{#if appViews.CommandPalette.current}{@const CommandPalette = appViews.CommandPalette.current}<CommandPalette {store} listShown={!inShell && narrow.current && mobileScreen !== 'chat'} onopen={() => { mobileScreen = 'chat'; }} />{:else if store.paletteOpen}<ColdOverlay />{/if}
 
 <style>
   .app {
@@ -734,10 +755,10 @@
 
   /* The whole app arriving is a fade: nothing inside it should look shifted. */
   .app.ready {
-    animation: fade var(--dur-3) var(--ease-out-quint);
+    animation: fade var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
 
-  /* Settings lays out as the body's own child, unless it covers a live chat. */
+  /* Settings lays out as the body's own child, unless it covers the chat it was opened from. */
   .settings-layer { display: contents; }
   /* Settings over the chat it keeps: the chat is skipped like under the list, the layer takes the body's box. */
   .body.under-settings > :global(:not(.settings-layer)) { visibility: hidden; pointer-events: none; content-visibility: hidden; }
@@ -760,7 +781,6 @@
 
   .cold-panel { flex: none; max-width: 45%; }
   .cold-drawer { min-height: 8rem; }
-  .cold-overlay { position: fixed; inset: 0; display: grid; place-items: center; z-index: 50; background: var(--color-background); }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .cold-panel { position: absolute; inset: 0; width: 100% !important; max-width: none; z-index: 5; }
   }
@@ -849,7 +869,10 @@
     .app:not(.shell) :global(.titlebar) { display: none; grid-row: 2; grid-column: 1; }
     .app:not(.shell) .body { grid-row: 2; grid-column: 1; }
     /* A settings page brings its own header, with the way back: one header a screen, never two stacked. */
-    .app:not(.shell):has(:global(.mobile-settings[data-detail])) > :global(.mobile-header) { display: none; }
+    :global(:root.settings-detail-open) .app:not(.shell) > :global(.mobile-header) { display: none; }
+    /* While Settings' home slides back in, its arrow answers from where it will stand (MobileSettings.svelte). */
+    :global(:root.settings-home-coming) .app:not(.shell) > :global(.mobile-header) { display: flex; position: absolute; inset: 0 0 auto; z-index: 1; opacity: 0; pointer-events: none; }
+    :global(:root.settings-home-coming) .app:not(.shell) > :global(.mobile-header > .back) { pointer-events: auto; }
     /* The header owns the top safe area; pages keep clear of the home indicator, unless the bottom bar (tabbed) does. */
     .app.off-chat:not(.tabbed) .body { padding-bottom: env(safe-area-inset-bottom, 0px); box-sizing: border-box; }
     /* Skips layout and paint of the chat streaming behind the list; its DOM, state and scroll stay as they were.
@@ -866,7 +889,7 @@
       background: var(--color-scrim);
       height: auto;
       padding: 0;
-      animation: fade var(--dur-2) var(--ease-out-quint);
+      animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead);
     }
 
     .scrim.closing {

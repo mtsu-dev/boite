@@ -1,3 +1,4 @@
+import { getContext, setContext } from 'svelte';
 import { glides } from './motion';
 
 /**
@@ -22,8 +23,19 @@ function move(element: HTMLElement, frames: Keyframe[]): void {
   element.animate(frames, { duration, easing: style.getPropertyValue('--motion-curve').trim() || 'ease-out' });
 }
 
-/** An attachment for a decision that mounts with its content: it grows in from nothing. */
-export function arrive(element: HTMLElement): void {
-  growFrom(element, 0);
+const KEY = Symbol('conversation-drawn');
+
+/** `ChatView` says whether the conversation it shows was drawn before what mounts in it now. */
+export function provideDrawn(drawn: () => boolean): void {
+  setContext(KEY, drawn);
+}
+
+/**
+ * An attachment for a decision that mounts with its content: it grows in from nothing. One that waited as its
+ * conversation opened is part of the first picture: growing, it came last and moved what the reader had begun.
+ */
+export function arrival(): (element: HTMLElement) => void {
+  const drawn = getContext<(() => boolean) | undefined>(KEY);
+  return element => { if (drawn?.() ?? true) growFrom(element, 0); };
 }
 

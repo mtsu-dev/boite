@@ -132,7 +132,7 @@ test('context opens on hover, shows exact segments, and compaction needs its own
   // Above 70% used, the composer shows the percentage beside the ring.
   await update(`thread.context = {tokens:151000,window:200000,at:Date.now(),breakdown:{input:118000,cache:30000,output:3000}}; thread.sessionId = 'test-session'; window.__compactCalls = 0; store.compact = async () => {window.__compactCalls++;};`);
   await page.waitFor(`document.querySelector('[data-testid="context-meter"]')?.dataset.percent === '76'`);
-  await page.evaluate(`document.querySelector('[data-testid="context-meter"]').dispatchEvent(new MouseEvent('mouseenter'))`);
+  await page.evaluate(`document.querySelector('[data-testid="context-meter"]').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))`);
   await page.waitFor(`document.querySelector('[data-testid="context-popup"]')`);
   expect(await page.evaluate(`window.__compactCalls`)).toBe(0);
   expect(await page.evaluate(`document.querySelectorAll('[data-testid="context-popup"] .bar span').length`)).toBe(3);

@@ -199,6 +199,15 @@ export const strings = {
     moveHide: 'Hide what the agent was told',
     /** The divider a turn Boite opened by itself starts with, when the core gave it no words of its own. */
     wake: { routine: 'Routine', event: 'Woken up', 'pull-request': 'Pull request update', delegation: 'Agent delegation', coordination: 'Agent coordination', background: 'Background work finished', resume: 'Resumed after a restart' },
+    /** What a turn Boite opened by itself starts with, in place of the kind's name (`lib/wake-words.ts`). */
+    wakeOpening: {
+      restart: 'Resumed after a restart', crash: 'Resumed after a crash', error: 'Resumed after an error', compaction: 'Resumed after a compaction',
+      work: 'Resumed after background work was interrupted', limit: 'Resumed after the usage limit reset', chosen: 'Resumed with the selected account or model',
+      interrupted: 'Resumed interrupted work', scheduled: 'Scheduled wake', updated: 'Resumed after the {name} update', updateFailed: 'Resumed: the {name} update failed',
+      updateWaits: 'Resumed: the {name} update waits for other turns', updateDropped: 'Resumed: the {name} update no longer waits'
+    },
+    /** What woke a mochi, on the line its turn opens with. */
+    wakeMochi: { created: 'Just created', reset: 'Reset', instructions: 'Instructions changed', merged: 'Just merged', event: '1 project event', events: '{count} project events' },
     /** A pull request wake's origin, on its line's chip. */
     wakePullRequest: 'Pull request #{number}',
     /** A BoiteOS job's end, the words the core labels its wake with (`threads/job-wakes.ts`). */

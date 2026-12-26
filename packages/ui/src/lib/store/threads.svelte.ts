@@ -1,9 +1,9 @@
 import { createWithPreparation, mergeCreationSnapshot } from './thread-creation';
 import { messageCopies, RowIndex, threadCopies } from './thread-lookup';
-import type { Message, MessageId, PermissionMode, ProjectId, ProviderId, RpcParams, RpcResult, Thread, ThreadId, ThreadSummary, ThreadUnrewind } from '@boite/contracts';
+import type { Message, MessageId, PermissionMode, ProjectId, RpcParams, RpcResult, Thread, ThreadId, ThreadSummary, ThreadUnrewind } from '@boite/contracts';
 import { ReadingCache } from '../reading-cache';
-import { DeviceSnapshots, readingPage } from './device-snapshots';
-import { mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
+import { DeviceSnapshots } from './device-snapshots';
+import { lightMessage, READING_PAGE_BYTES } from '@boite/contracts';
 import { DeferredParts } from './deferred-parts';
 import { askPage, resumedPage, ThreadPreloads } from './thread-preload';
 import { markThreadOpened, openThreadRequests, paintThreadPreviews, reloadThreadPage, retireThreadOpen, showThreadTrace, threadGone, unsubscribeThreads, type PreviewOrigin } from './thread-open';
@@ -12,7 +12,8 @@ import { LiveWeights } from './live-weights.svelte';
 export type { ReadingPosition } from './reading-pages.svelte';
 import { forgetArchivedThread } from '../archive-history';
 import { rightPanel } from '../right-panel.svelte';
-import { workingChildren, type WorkingChildren, lastIndexById, patchFields, patchRow, reconcileThread, summaryOf, threadsByProject } from '../thread-rows';
+import { type WorkingChildren, lastIndexById, patchFields, patchRow, reconcileThread, summaryOf } from '../thread-rows';
+import { Glances, type Glance } from './glances.svelte';
 import type { StoreContext } from './context';
 import { RpcErrorCode, threadActive } from '@boite/contracts';
 import { RpcFailure, wasDropped } from '../client';
@@ -136,38 +137,37 @@ export class Threads {
     const copy = (held: Thread) => this.timelineRows.get(held)?.rows.hasRows ? held : $state.snapshot(held) as Thread;
     const settle = () => this.openThread?.id !== id && this.preloads.waitingThreadId !== id;
     const compacted = this.readingWeights.compacted;
+    // An expanded tool gives its full output back to the core first.
+    const light = lightPage(this.ctx);
     if (compacted) {
       this.readingThreads.remember(id, { ...thread, messages: compacted.messages }, compacted.bytes, copy, settle);
-    } else if (!this.readingThreads.defer(thread, this.readingWeights.bytes, held => readingPage(this.ctx, held), copy, settle)) return;
+    } else if (!this.readingThreads.defer(thread, this.readingWeights.bytes, message => lightMessage(message, light), copy, settle)) return;
     this.snapshots.schedule(id);
   }
 
-  #unreadCount = $derived(this.threads.filter((t) => t.unread).length);
-  get unreadCount(): number {
-    return this.#unreadCount;
-  }
+  /** What the lists, the counts and the search read of every row. */
+  readonly glances = new Glances({ threads: () => this.threads, hasRequest: (kind, threadId) => this.ctx.requests.hasRequest(kind, threadId) });
+  get unreadCount(): number { return this.glances.unread; }
 
   get busy(): boolean {
     const status = this.openThread?.status;
     return status !== undefined && threadActive(status);
   }
 
-  /** One pass over the rows per change of a project, flag or the list itself; a load tick is none of those. */
-  #byProject = $derived(threadsByProject(this.threads));
-  /** A project's listed conversations; with `snoozed`, those put off until later instead, soonest back first. */
-  threadsOf(projectId: ProjectId, snoozed = false): ThreadSummary[] {
-    return (snoozed ? this.#byProject.snoozed : this.#byProject.groups).get(projectId) ?? [];
+  /** A project's listed conversations; `snoozed`, those put off until later instead, soonest back first. */
+  glancesOf(projectId: ProjectId, snoozed = false): readonly Glance[] {
+    return snoozed ? this.glances.snoozedIn(projectId) : this.glances.listedIn(projectId);
   }
+  threadsOf(projectId: ProjectId, snoozed = false): ThreadSummary[] { return this.glancesOf(projectId, snoozed).map(glance => glance.row); }
 
-  #workingChildren = $derived(workingChildren(this.threads));
   /** The thread's delegated agents still at work or asking the user; null when none is. */
-  subagents(threadId: ThreadId): WorkingChildren | null { return mergeWorkingChildren(this.#workingChildren.get(threadId) ?? null, this.rowOf(threadId)?.remoteSubagents ?? null); }
+  subagents(threadId: ThreadId): WorkingChildren | null { return this.glances.subagents(threadId, this.rowOf(threadId)?.remoteSubagents); }
 
   /** The owning core projects local and remote children even when another conversation is open. */
   subagentQuestions(threadId: ThreadId): NonNullable<ThreadSummary['subagentQuestions']> { return this.rowOf(threadId)?.subagentQuestions ?? []; }
   /** A question or PR watch alone does not hold a move once the child's turn ends. */
   moveBlocked(threadId: ThreadId): boolean {
-    const children = this.#workingChildren.get(threadId);
+    const children = this.glances.working.get(threadId);
     return children !== undefined && children.count > (children.watching ?? 0);
   }
 
@@ -335,7 +335,7 @@ export class Threads {
       const { opened: _opened, ...preview } = ready;
       const base = preloaded.base;
       if (base) resumedPage(base, preview, preloaded.proofFirst);
-      const metadata = preloaded.summaryRead.preview([summaryOf(preview)], this.threads).find(item => item.id === threadId);
+      const metadata = preloaded.summaryRead.preview([summaryOf(preview)], row ? [row] : []).find(item => item.id === threadId);
       if (metadata) Object.assign(preview, metadata);
       this.#unloaded.delete(threadId);
       this.#show(preview, navigate);
@@ -378,7 +378,8 @@ export class Threads {
       if (!newest()) { await retire(); return; }
       // What events said of the thread while it was read, newer than this answer.
       const heard = { ...summaryRead.changes.get(threadId), ...summaryRead.patches.get(threadId) };
-      const listed = summaryRead.apply([summaryOf(thread)], this.threads).find(row => row.id === threadId);
+      const kept = this.rowOf(threadId);
+      const listed = summaryRead.apply([summaryOf(thread)], kept ? [kept] : []).find(row => row.id === threadId);
       // A newer read owns the row (a reconnect's list): the held row may predate the gap, as a turn
       // that ended offline still running, so this answer stands with only what was heard since.
       const metadata = summaryRead.deferred ? heard : listed;
@@ -417,7 +418,8 @@ export class Threads {
       if (!newest()) return;
       if (options.requests !== false) this.ctx.requests.readChildren(client, threadId);
       await markThreadOpened(client, thread, newest, () => {
-        this.threads = this.threads.map(t => t.id === threadId ? { ...t, unread: false } : t);
+        const read = this.rowOf(threadId);
+        if (read) read.unread = false;
         this.ctx.connection.startup.changed();
       });
     } catch (error) {
@@ -473,7 +475,8 @@ export class Threads {
 
   #showHeld(held: Thread, navigate: boolean, row?: ThreadSummary): Thread {
     this.#show(row && this.ctx.connection.startup.canOverlaySummary(held.id) ? patchFields(held, row) : held, navigate);
-    if (this.ctx.store.offlineCopy) this.ctx.connection.startup.note(held.id, true); // Painted from the copy: read-only until the machine's page.
+    // Painted from the copy: read-only until the machine's page.
+    if (this.ctx.store.offlineCopy) this.ctx.connection.startup.note(held.id, true, row && row.updatedAt > held.updatedAt ? held.updatedAt : undefined);
     const shown = this.openThread;
     if (!shown || Object.is(shown, held) || shown.id !== held.id) return held; // Object.is: a proxy of `held` is another object, without `===`'s dev warning.
     this.readingThreads.replace(held.id, held, shown);
@@ -529,7 +532,6 @@ export class Threads {
     delegation.delegationConfigureEpoch++;
     s.delegation = null;
     s.delegationLoading = false;
-    s.delegationSaving = false;
     s.delegationError = null;
     this.leaveArchived(next);
     this.ctx.requests.keepRequestsOf(next);
@@ -614,20 +616,7 @@ export class Threads {
   loadMessageAttachment(threadId: ThreadId, messageId: string, partIndex: number): Promise<string | null> { return this.parts.attachment(threadId, messageId, partIndex); }
   loadThinking(threadId: ThreadId, messageId: MessageId, partIndex: number): Promise<void> { return this.parts.thinking(threadId, messageId, partIndex); }
 
-  async createThread(input: {
-    projectId: ProjectId;
-    providerId: ProviderId;
-    accountId: string;
-    title?: string;
-    permissionMode?: PermissionMode;
-    model?: string;
-    effort?: string | null;
-    speed?: string | null;
-    worktree?: { branch?: string };
-    incognito?: boolean;
-    preparationId?: string;
-    subscribe?: boolean;
-  }, options: { navigate?: boolean } = {}): Promise<ThreadSummary | null> {
+  async createThread(input: RpcParams<'threads.create'>, options: { navigate?: boolean } = {}): Promise<ThreadSummary | null> {
     const client = this.ctx.client;
     const clientGeneration = this.ctx.clientGeneration;
     if (!client) return null;
@@ -776,7 +765,10 @@ export class Threads {
       if (this.openThread?.id === threadId && this.openGeneration === navigationGeneration) this.ctx.store.startDraft(this.openThread.projectId, { refresh: false });
       this.forgetThread(threadId, archived);
     } catch (error) {
-      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
+      if (!this.ctx.currentClient(client, clientGeneration)) return;
+      // The row is back: a copy written meanwhile is without it.
+      this.ctx.connection.startup.changed();
+      this.ctx.fail(error);
     }
   }
 

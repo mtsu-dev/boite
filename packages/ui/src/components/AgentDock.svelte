@@ -61,7 +61,7 @@
     : fill(strings.delegation.waitingMixed, { count: String(count) }));
   /** Each run once, the way to its own view when it has one. */
   // A provider's own subagent runs on the thread's provider; a workflow has no model of its own (`provider: null`, its glyph).
-  let own = $derived(store.threads.find(row => row.id === threadId)?.providerId ?? store.openThread?.providerId ?? null);
+  let own = $derived(store.rowOf(threadId)?.providerId ?? store.openThread?.providerId ?? null);
   /** A child waiting on the user stands out in its row, as on the chat's card and in the panel. */
   let asking = $derived(askingAgents(store, active));
   let items = $derived([
@@ -122,7 +122,7 @@
   {#if !open && marks.length}
     <span class="marks" data-testid="agent-dock-names" title={names}>{#each marks as item (item.id)}<span class="logo" aria-hidden="true">{#if item.provider}<ProviderLogo providerId={item.provider} size={13} />{:else}<Workflow size={12} strokeWidth={1.75} />{/if}</span>{/each}{#if items.length > marks.length}<span class="more ui-label" aria-hidden="true">+{items.length - marks.length}</span>{/if}<span class="visually-hidden">{names}</span></span>
   {/if}
-  <span class="label ui-label" data-testid="agent-dock-label" data-text={working} use:wordFit={working}></span>
+  <span class="label ui-label" data-testid="agent-dock-label" use:wordFit={working}></span>
   {#if since !== null && !away}<span class="since" aria-hidden="true">·</span><span class="since"><Elapsed startedAt={since} finishedAt={null} active /></span>{/if}
 {/snippet}
 
@@ -190,17 +190,18 @@
   .logo { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: var(--radius-full); background: var(--color-surface-3); box-shadow: 0 0 0 1.5px var(--color-surface); color: var(--color-muted-foreground); }
   .marks .logo + .logo { margin-left: -5px; }
   .more { margin-left: 4px; color: var(--color-subtle); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-  /* Stop always fits: on a narrow row the label gives way first, cut between
-     words (lib/word-fit.ts). The hidden whole label sizes the box, so a cut
-     never shrinks it and the label comes back whole once there is room; its
-     2 px cover the room word-fit keeps spare for canvas rounding. */
-  .label { display: flex; flex-direction: column; flex: 0 1 auto; min-width: 0; overflow: hidden; font-weight: 500; }
-  .label::before { content: attr(data-text); height: 0; padding-right: 2px; overflow: hidden; visibility: hidden; }
+  /* Stop always fits: on a narrow row the label gives way first, cut between words on the line it stood on
+     (lib/word-fit.ts keeps its whole text in the box). A block: a flex box takes no `text-box`, and its cut stood 5 px too high. */
+  .label { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; font-weight: 500; }
   .since { flex: none; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
   .actions { display: flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; }
   .stop, .view { flex: none; gap: 5px; }
   /* A narrow desktop line keeps its count's words before View's: the icon stays, named by its tooltip. A phone wraps the actions onto a line of their own instead. */
   @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) { @container dock (max-width: 520px) { .view .ui-label { display: none; } } }
+  /* French says all three in 700 px (html[lang], lib/strings.ts). */
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) { @container dock (max-width: 700px) { :global(html:lang(fr)) .view .ui-label { display: none; } } }
+  /* On a phone's line of their own the two do not fit the narrowest screens in French: View gives up its words there too. */
+  @container dock (max-width: 330px) { :global(html:lang(fr)) .view .ui-label { display: none; } }
   .pill > :global(svg.chevron) { flex: none; color: var(--color-subtle); transition: transform var(--motion-duration) var(--motion-curve); }
   .pill > :global(svg.turned) { transform: rotate(180deg); }
   @media (prefers-reduced-motion: reduce) { button.pill, .pill > :global(svg.chevron) { transition: none; } }

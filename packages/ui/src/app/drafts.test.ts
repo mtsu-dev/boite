@@ -39,9 +39,9 @@ test('the draft worktree chip puts the first send on its own branch, and the hea
     store.draftChoice = null;
     flushSync();
     expect(store.defaultChoice()).toBeNull();
-    // The chip says it; the heading no longer repeats the chips' facts.
+    // The switch lives in the "+" menu, shut most of the time: the line that names the folder says it too.
     expect(worktreeSwitch()!.getAttribute('aria-checked')).toBe('true');
-    expect(query('[data-testid=draft-sentence]').textContent).not.toContain('in a worktree');
+    expect(query('[data-testid=draft-hint]').textContent).toContain('in a worktree of');
   } finally {
     store.providers = providers;
     store.draftChoice = draftChoice;

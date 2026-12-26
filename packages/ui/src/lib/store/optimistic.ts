@@ -10,6 +10,24 @@ import type { ThreadSummary } from '@boite/contracts';
 /** Rows an archive hides while the core has not answered: an older `thread.updated` must not show them again. */
 const archiving = new WeakSet<object>();
 
+/** Rows shown read before the core recorded it. */
+const reading = new WeakSet<object>();
+
+/** Whether the row shows an edit the core has not answered: it is not yet a row of the machine's. */
+export function unanswered(row: object): boolean {
+  return archiving.has(row) || reading.has(row) || (pins.get(row)?.out ?? 0) > 0;
+}
+
+/** Shows `rows` read while `call` is out. */
+export async function readWhile<T>(rows: readonly { unread?: boolean }[], call: Promise<T>): Promise<T> {
+  for (const row of rows) { row.unread = false; reading.add(row); }
+  try {
+    return await call;
+  } finally {
+    for (const row of rows) reading.delete(row);
+  }
+}
+
 /** Per row: the flag the core last confirmed, the newest pin asked and the pins still to answer, in order. */
 const pins = new WeakMap<object, { confirmed: boolean | undefined; newest: number; out: number; queue: Promise<unknown> }>();
 

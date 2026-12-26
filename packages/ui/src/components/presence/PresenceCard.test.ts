@@ -92,7 +92,8 @@ test('a saved choice, a device without the experiment and a window outside the d
 test('General has the presence card, off by default, with its preview once it is on', async () => {
   const { client, store } = await localCore();
   view = mount(GeneralSettings, { target: document.body, props: { store } });
-  flushSync();
+  // The page's last cards are built behind its picture.
+  await vi.waitFor(() => expect(document.querySelector('#settings-discord-presence')).not.toBeNull());
   const card = document.querySelector<HTMLElement>('#settings-discord-presence');
   expect(card?.querySelector('h2')?.textContent).toContain(strings.presence.title);
   // A setting the desktop app reads on its computer, not one its agents follow.

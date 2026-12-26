@@ -35,10 +35,10 @@ function click(selector: string): void { (document.querySelector(selector) as HT
 test('Done loads only when expanded and restores the owning machine when thread and project ids collide', async () => {
   const first = await ready('first'), second = await ready('second');
   const calls = sources.map(source => vi.spyOn(source.client, 'call'));
-  const props = $state({ entries: entries(), now: Date.now() });
+  const props = $state({ entries: entries(), scrollRoot: document.body, now: Date.now() });
   mounted = mount(RecentDone, { target: document.body, props });
   await settle();
-  for (const call of calls) expect(call.mock.calls.filter(([method]) => method === 'threads.list')).toHaveLength(0);
+  for (const call of calls) expect(call.mock.calls.filter(([method]) => method === 'threads.archived')).toHaveLength(0);
   click('[data-testid=recent-done-toggle]'); await settle();
   expect(document.querySelectorAll('[data-testid=done-thread]')).toHaveLength(2);
   // The project shows beside the row, and the row's button names it too, for a screen reader moving between buttons.
@@ -55,13 +55,13 @@ test('Done loads only when expanded and restores the owning machine when thread 
 test('a project counter loads only its project when externally expanded', async () => {
   const source = await ready('first');
   const call = vi.spyOn(source.client, 'call');
-  const props = $state({ entries: entries(), now: Date.now(), header: false, open: false });
+  const props = $state({ entries: entries(), scrollRoot: document.body, now: Date.now(), header: false, open: false });
   mounted = mount(RecentDone, { target: document.body, props });
   await settle();
   expect(document.querySelector('[data-testid=recent-done-toggle]')).toBeNull();
-  expect(call.mock.calls.filter(([method]) => method === 'threads.list')).toHaveLength(0);
+  expect(call.mock.calls.filter(([method]) => method === 'threads.archived')).toHaveLength(0);
   props.open = true; await settle();
-  expect(call).toHaveBeenCalledWith('threads.list', { projectId: 'p-boite', includeArchived: true });
+  expect(call).toHaveBeenCalledWith('threads.archived', { projectId: 'p-boite' });
   expect(document.querySelectorAll('[data-testid=done-thread]')).toHaveLength(1);
   props.open = false; await settle();
   expect(document.querySelector('[data-testid=done-thread]')).toBeNull();
@@ -75,7 +75,7 @@ test('revoked archive titles disappear during a refresh and stay gone when it fa
   let refuse!: (error: Error) => void;
   const pending = new Promise<never>((_, reject) => { refuse = reject; });
   vi.spyOn(client, 'call').mockReturnValue(pending);
-  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), now: Date.now(), header: false, open: true } });
+  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), scrollRoot: document.body, now: Date.now(), header: false, open: true } });
   const cached = () => document.querySelector('[data-testid=done-thread][data-thread-id=t-trace]');
   await settle();
   expect(cached()).not.toBeNull();
@@ -97,8 +97,8 @@ test('a late archive read for a previous project or machine never replaces the s
   let release!: (value: ThreadSummary[]) => void;
   const pending = new Promise<ThreadSummary[]>(resolve => { release = resolve; });
   const call = first.client.call.bind(first.client) as FakeClient['call'];
-  vi.spyOn(first.client, 'call').mockImplementation((method, params) => method === 'threads.list' ? pending as never : call(method, params as never));
-  const props = $state({ entries: [entries()[0]!], now: Date.now() });
+  vi.spyOn(first.client, 'call').mockImplementation((method, params) => method === 'threads.archived' ? pending as never : call(method, params as never));
+  const props = $state({ entries: [entries()[0]!], scrollRoot: document.body, now: Date.now() });
   mounted = mount(RecentDone, { target: document.body, props });
   click('[data-testid=recent-done-toggle]'); await settle();
   props.entries = [entries()[1]!]; await settle();
@@ -110,7 +110,7 @@ test('a late archive read for a previous project or machine never replaces the s
 
 test('a done row names its machine only while two machines are connected', async () => {
   await ready('first'); const second = await ready('second');
-  const props = $state({ entries: entries(), now: Date.now() });
+  const props = $state({ entries: entries(), scrollRoot: document.body, now: Date.now() });
   mounted = mount(RecentDone, { target: document.body, props });
   click('[data-testid=recent-done-toggle]'); await settle();
   expect(document.querySelectorAll('[data-testid=done-thread] .machine')).toHaveLength(2);
@@ -126,7 +126,7 @@ test.each([
 ] as const)('a failed %s read names the list and keeps the other machine usable', async (kind, message) => {
   const first = await ready('first'); await ready('second');
   vi.spyOn(first.client, 'call').mockRejectedValueOnce(new Error('offline'));
-  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), now: Date.now(), kind } });
+  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), scrollRoot: document.body, now: Date.now(), kind } });
   click(`[data-testid=recent-${kind}-toggle]`); await settle();
   expect(document.querySelector('[role=status] .ui-label')?.textContent).toBe(message);
   expect(document.querySelectorAll('[data-testid=done-thread]')).toHaveLength(1);
@@ -139,7 +139,7 @@ test('done and archived threads are separate lists with their own counts', async
   const source = await ready('first');
   const project = source.store.projects.find(p => p.id === 'p-boite')!;
   expect([project.archivedThreads, project.doneThreads]).toEqual([2, 1]);
-  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), now: Date.now(), kind: 'archived' } });
+  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), scrollRoot: document.body, now: Date.now(), kind: 'archived' } });
   await settle();
   expect(document.querySelector('[data-testid=recent-archived-toggle] .fold-count')?.textContent).toBe('1');
   click('[data-testid=recent-archived-toggle]'); await settle();
@@ -149,7 +149,7 @@ test('done and archived threads are separate lists with their own counts', async
   const look = () => [...document.querySelector('[data-testid=done-thread]')!.classList].filter(name => name !== 'meta');
   const archivedLook = look();
   await unmount(mounted);
-  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), now: Date.now() } });
+  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), scrollRoot: document.body, now: Date.now() } });
   click('[data-testid=recent-done-toggle]'); await settle();
   expect([...document.querySelectorAll('[data-testid=done-thread]')].map(row => (row as HTMLElement).dataset.threadId)).toEqual(['t-trace']);
   expect(archivedLook).toEqual(look());
@@ -162,10 +162,10 @@ test('archived threads are listed by when they were put away, not by their last 
   // t-parser was archived long ago but changed since: its last change must not lift it.
   vi.spyOn(source.client, 'call').mockImplementation((async (method: string, params: unknown) => {
     const result = await call(method as never, params as never);
-    if (method !== 'threads.list') return result;
+    if (method !== 'threads.archived') return result;
     return (result as ThreadSummary[]).map(t => t.id === 't-parser' ? { ...t, archivedAt: 1, updatedAt: Date.now() + 60_000 } : t);
   }) as never);
-  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), now: Date.now(), kind: 'archived' } });
+  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), scrollRoot: document.body, now: Date.now(), kind: 'archived' } });
   click('[data-testid=recent-archived-toggle]'); await settle();
   expect([...document.querySelectorAll('[data-testid=done-thread]')].map(row => (row as HTMLElement).dataset.threadId)).toEqual(['t-bench', 't-parser']);
   expect(document.querySelector('[data-thread-id=t-parser] time')?.getAttribute('datetime')).toBe(new Date(1).toISOString());
@@ -175,7 +175,7 @@ test('archived threads are listed by when they were put away, not by their last 
 
 test('a done thread is deleted from its own menu, opened by right click or a long press', async () => {
   const source = await ready('first');
-  const props = $state({ entries: entries(), now: Date.now(), header: false, open: true });
+  const props = $state({ entries: entries(), scrollRoot: document.body, now: Date.now(), header: false, open: true });
   mounted = mount(RecentDone, { target: document.body, props });
   await settle();
   const { contextMenu } = await import('../lib/context-menu.svelte');
@@ -238,8 +238,8 @@ test('a done thread is deleted from its own menu, opened by right click or a lon
 test('an open fold keeps its rows and skips the read when only the entry list is rebuilt, and reads again when the archive count moves', async () => {
   const source = await ready('first');
   const call = vi.spyOn(source.client, 'call');
-  const reads = () => call.mock.calls.filter(([method]) => method === 'threads.list').length;
-  const props = $state({ entries: entries(), now: Date.now(), header: false, open: true });
+  const reads = () => call.mock.calls.filter(([method]) => method === 'threads.archived').length;
+  const props = $state({ entries: entries(), scrollRoot: document.body, now: Date.now(), header: false, open: true });
   mounted = mount(RecentDone, { target: document.body, props });
   await settle();
   expect(reads()).toBe(1);

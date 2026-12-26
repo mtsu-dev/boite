@@ -37,8 +37,11 @@
   import type { Message, MessagePart } from '@boite/contracts';
   import { clockTime, fullTime } from '../lib/format';
   import { promptText } from '../lib/message-display';
+  import { keptText } from '../lib/kept-words';
   import { fill, strings } from '../lib/strings';
+  import { routineTitle } from '../lib/schedule';
   import type { Store } from '../lib/store.svelte';
+  import { mochiEvent, wakeOpening } from '../lib/wake-words';
   import { workflowDisplay } from '../lib/workflow-view';
 
   /**
@@ -65,9 +68,11 @@
   /** A workflow's divider or a BoiteOS job's end, written in English by the core, in the reader's language. */
   function said(text: string): string {
     if (kind === 'background' && text === JOB_ENDED) return strings.chat.wakeJobEnded;
-    return (kind === 'delegation' && workflowDisplay(text)) || text;
+    if (kind === 'event') return mochiEvent(text) ?? text;
+    return wakeOpening(text) ?? ((kind === 'delegation' && workflowDisplay(text)) || keptText(text));
   }
-  const line = $derived(wakeLine(kind, label, { kind: strings.chat.wake[kind], pullRequest: strings.chat.wakePullRequest }));
+  const cut = $derived(wakeLine(kind, label, { kind: wakeOpening(part ? promptText(part).trim() : '') ?? strings.chat.wake[kind], pullRequest: strings.chat.wakePullRequest }));
+  const line = $derived(kind === 'routine' ? { ...cut, result: routineTitle(cut.result) } : cut);
   /** What the agent read, when it says more than the label. */
   const prompt = $derived(part && part.text.trim() !== label ? part.text.trim() : '');
 </script>

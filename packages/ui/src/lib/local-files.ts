@@ -11,7 +11,7 @@ export type ClientPathKind = 'missing' | 'document' | 'folder' | 'program';
  */
 export function localFileDirectory(store: Store | undefined, threadId: string | undefined): string | null {
   if (!desktopShell() || !store?.owner || !store.localCore || !threadId) return null;
-  return store.threads.find(thread => thread.id === threadId)?.cwd ?? null;
+  return store.rowOf(threadId)?.cwd ?? null;
 }
 
 async function shell<T>(command: string, args: Record<string, unknown>): Promise<T> {
