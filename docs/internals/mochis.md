@@ -443,9 +443,11 @@ outcome to `quiet`. `false`: its last words said so, but the turn is not quiet
 for one of the reasons above, so it shows, even in a client that holds only its
 end. Absent: they did not say so, or the turn ended before the core recorded
 this for its kind; clients then read its words (`wakeAnswer`), so older history
-folds by the same rule. Quiet turns in a row
-share one row, whatever woke each, with their count and the last reason.
-Expanding it restores the individual checks and their details.
+folds by the same rule. Quiet turns in a row share one row, whatever woke each,
+with their count and the last reason. Expanding it restores the individual
+checks and their details. A line the core files under the turn once it is over
+(`wakes::remark`: a wake skipped, an event dropped, a move) stays in sight and
+parts the row, except the mark of a new conversation.
 
 ### Findings
 
