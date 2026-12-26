@@ -77,10 +77,10 @@ function quietReason(turn: Turn, messages: readonly Message[]): string | null {
 
 /**
  * A line the core filed under a turn that was over: a wake it skipped, an event it dropped, a move. It is news of its
- * own, and a quiet wake hides none of it. The new conversation that follows a wake is not: the wake's row opens on it.
+ * own, and a quiet wake hides none of it. A new conversation that the agent began after a wake is not.
  */
 const cameAfter = (turn: Turn, message: Message) => message.role === 'system' && turn.finishedAt !== null && message.createdAt >= turn.finishedAt
-  && !message.parts.some(part => part.type === 'text' && part.newConversation);
+  && !message.parts.some(part => part.type === 'text' && part.newConversation?.by === 'mochi');
 
 /** What a turn's closed fold leaves out: by message, the parts by index. `notices`: what no quiet row hides. */
 interface Shape { reason: string | null; hidden: ReadonlyMap<Message, ReadonlySet<number>>; notices: readonly Message[]; words: () => string }
@@ -151,6 +151,8 @@ export class TurnFolds {
   #seen = new Map<string, Seen>();
   /** The folds of the last build, by row id. */
   folds: ReadonlyMap<string, TurnFold> = new Map();
+  /** The rows of the last build under which no turn's line stands: the folds, and what the core said after a wake that is folded. */
+  lineless: ReadonlySet<string> = new Set();
   /** The compactions a closed fold left out with its steps, by turn: its line carries them instead. */
   compactions: ReadonlyMap<string, CompactionPart[]> = new Map();
 
@@ -184,6 +186,8 @@ export class TurnFolds {
     for (const id of this.#seen.keys()) if (!byTurn.has(id)) this.#seen.delete(id);
     const seriesOf = mochi && folds.size > 1 ? quietSeries(timeline, folds, opened, notices) : null;
     this.folds = folds;
+    const lineless = new Set(folds.keys());
+    this.lineless = lineless;
     const left = new Map<string, CompactionPart[]>();
     this.compactions = left;
     if (folds.size === 0) return timeline as Message[];
@@ -198,6 +202,7 @@ export class TurnFolds {
     for (const message of timeline) {
       const fold = folds.get(FOLD_PREFIX + message.turnId);
       // A command the user ran is theirs, not one of the turn's steps: no fold hides it.
+      if (fold && !fold.open && notices.has(message)) lineless.add(message.id);
       if (!fold || userRunOf(message) || notices.has(message)) { drawn.add(message.turnId); out.push(message); continue; }
       const series = seriesOf?.get(fold.turnId);
       if (series) {
@@ -377,7 +382,7 @@ export class AgentTimeline {
     const { timeline: kept, compactions: after } = foldCompactions(timeline, turns);
     const shaped = this.#folds.build(kept, turns, openedTurns, pass !== undefined, groupChanges);
     const compactions = seriesCompactions(joinCompactions(this.#folds.compactions, after), this.#folds.folds);
-    return { timeline: shaped, folds: this.#folds.folds, compactions, memoryTurnId: pass ? memoryTurn(turns, pass, this.#folds.folds) : null, pass: pass ?? null };
+    return { timeline: shaped, folds: this.#folds.folds, lineless: this.#folds.lineless, compactions, memoryTurnId: pass ? memoryTurn(turns, pass, this.#folds.folds) : null, pass: pass ?? null };
   }
 }
 
@@ -405,6 +410,8 @@ function joinCompactions(own: ReadonlyMap<string, CompactionPart[]>, after: Read
 export interface ShapedTimeline {
   timeline: Message[];
   folds: ReadonlyMap<string, TurnFold>;
+  /** The rows under which no turn's line stands. */
+  lineless: ReadonlySet<string>;
   /** The compactions a turn's line carries: those folded with its steps, then the automatic ones that followed it. */
   compactions: ReadonlyMap<string, CompactionPart[]>;
   /** The turn the last memory pass followed. */

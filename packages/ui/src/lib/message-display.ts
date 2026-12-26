@@ -337,16 +337,16 @@ export function isSteeringMessage(
 
 /**
  * The last non-user row's settled turn in `timeline` that carries a summary line, past
- * new-conversation markers, folded wakes (`folds`), cache pings, queued or running turns,
+ * new-conversation markers, folded wakes (`lineless`), cache pings, queued or running turns,
  * and failed or stopped turns with no answer text: an in-progress or interrupted prompt
  * without an answer leaves the previous settled answer's buttons on a phone, while done
  * tool-only wakes still match `lastLined`.
  */
-export function lastAnswerTurn(timeline: readonly Message[], folds: ReadonlyMap<string, unknown>, turns: readonly Pick<Turn, 'id' | 'status' | 'execution'>[]): string | null {
+export function lastAnswerTurn(timeline: readonly Message[], lineless: Pick<ReadonlySet<string>, 'has'>, turns: readonly Pick<Turn, 'id' | 'status' | 'execution'>[]): string | null {
   const empty = new Set<string>();
   for (let index = timeline.length - 1; index >= 0; index--) {
     const message = timeline[index]!;
-    if (message.role === 'user' || newConversationOf(message) || folds.has(message.id) || (message.turnId !== null && empty.has(message.turnId))) continue;
+    if (message.role === 'user' || newConversationOf(message) || lineless.has(message.id) || (message.turnId !== null && empty.has(message.turnId))) continue;
     const turn = turns.find(current => current.id === message.turnId);
     if (!turn || turn.execution?.operation === 'keepalive' || turn.status === 'queued' || turn.status === 'running') continue;
     if (turn.status !== 'done' && !hasTurnAnswer(timeline, turn.id, markerless)) { empty.add(turn.id); continue; }
@@ -356,14 +356,14 @@ export function lastAnswerTurn(timeline: readonly Message[], folds: ReadonlyMap<
 }
 
 /**
- * The done turn whose summary line ends `timeline`, past new-conversation markers, folded wakes (`folds`) and cache
+ * The done turn whose summary line ends `timeline`, past new-conversation markers, folded wakes (`lineless`) and cache
  * pings, which draw none; null when the last line drawn is not a done turn's. `lib/resting-turn.ts` says whether
  * the thread rests at all.
  */
-export function lastLined(timeline: readonly Message[], folds: ReadonlyMap<string, unknown>, turns: readonly Pick<Turn, 'id' | 'status' | 'execution'>[]): string | null {
+export function lastLined(timeline: readonly Message[], lineless: Pick<ReadonlySet<string>, 'has'>, turns: readonly Pick<Turn, 'id' | 'status' | 'execution'>[]): string | null {
   for (let index = timeline.length - 1; index >= 0; index--) {
     const message = timeline[index]!;
-    if (newConversationOf(message) || folds.has(message.id)) continue;
+    if (newConversationOf(message) || lineless.has(message.id)) continue;
     const turn = turns.find(current => current.id === message.turnId);
     if (!turn || turn.execution?.operation === 'keepalive') continue;
     return turn.status === 'done' ? turn.id : null;

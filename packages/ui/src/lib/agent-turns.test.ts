@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import type { Message, MessagePart, Turn } from '@boite/contracts';
 import { AgentTimeline, FOLD_PREFIX, SERIES_PREFIX, TurnFolds, foldText, foldsAsNow, memoryTurn, revealPart, toggleTurn } from './agent-turns';
 import { visibleAnswer } from './answer-text';
+import { lastLined } from './message-display';
 import { drawnPart, endsWhole, wholePart } from './drawn-parts';
 
 const turn = (id: string, extra: Partial<Turn> = {}): Turn => ({ id, threadId: 't', status: 'done', queuedAt: 0, startedAt: 0, finishedAt: 180_000, usage: null, error: null, ...extra });
@@ -372,7 +373,11 @@ test('a line the core files under a quiet wake that is over stays in sight, and 
   expect(ids(timeline, ['1'])).toEqual([`${FOLD_PREFIX}1`, 'w1', 'a1', 's', `${FOLD_PREFIX}2`]);
   // What the core wrote while the wake ran is one of its steps, and a new conversation is no news.
   expect(ids([...quiet('1', 10), { ...skipped, createdAt: 11 }])).toEqual([`${FOLD_PREFIX}1`]);
-  expect(ids([...quiet('1', 10), { ...skipped, parts: [{ type: 'text', text: '', newConversation: true } as MessagePart] }])).toEqual([`${FOLD_PREFIX}1`]);
+  expect(ids([...quiet('1', 10), { ...skipped, parts: [{ type: 'text', text: 'New conversation', newConversation: { by: 'mochi' } }] }])).toEqual([`${FOLD_PREFIX}1`]);
+  // No turn's line stands under it while the wake is folded.
+  const shaped = new AgentTimeline().build([...quiet('1', 10), skipped], turns, null);
+  expect(shaped.lineless.has('s')).toBe(true);
+  expect(lastLined(shaped.timeline, shaped.lineless, turns)).toBeNull();
 });
 
 test('a wake answers the user who wrote to it, though the page starts on what they wrote', () => {

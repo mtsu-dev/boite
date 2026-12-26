@@ -447,7 +447,7 @@ folds by the same rule. Quiet turns in a row share one row, whatever woke each,
 with their count and the last reason. Expanding it restores the individual
 checks and their details. A line the core files under the turn once it is over
 (`wakes::remark`: a wake skipped, an event dropped, a move) stays in sight and
-parts the row, except the mark of a new conversation.
+parts the row, except the mark of a new conversation that the mochi began.
 
 ### Findings
 

@@ -661,9 +661,9 @@
   });
 
   /** The last non-user row with a summary line, so a phone's buttons and the resting footer pick the same row without dropping them on an unanswered prompt. */
-  const lastSummary = $derived(lastAnswerTurn(timeline, shaped.folds, shownTurns) ?? (shownTurns.length === 0 ? timeline.findLast((message) => message.role === 'assistant')?.turnId ?? null : null));
+  const lastSummary = $derived(lastAnswerTurn(timeline, shaped.lineless, shownTurns) ?? (shownTurns.length === 0 ? timeline.findLast((message) => message.role === 'assistant')?.turnId ?? null : null));
   /** Only once the loaded window reaches the thread's end: newer history still unread is not its last word. */
-  let restingShown = $derived(resting !== null && store.messagesAfter === null && !store.loadingNewer ? lastLined(timeline, shaped.folds, shownTurns) : null);
+  let restingShown = $derived(resting !== null && store.messagesAfter === null && !store.loadingNewer ? lastLined(timeline, shaped.lineless, shownTurns) : null);
   /** A line lands at the foot of a pinned list: the bottom takes it in, like a new message. */
   function followFoot(): void {
     const box = viewport;
@@ -727,7 +727,7 @@
         {@const group = grouped.groups.get(message.id)}
         {@const turn = turnsById.get(message.turnId)}
         {@const quietFold = shaped.folds.get(message.id)}
-        {@const closes = row.last && !quietFold && turn !== undefined && turn.execution?.operation !== 'keepalive' && lastInTurn.get(turn.id) === message.id}
+        {@const closes = row.last && !shaped.lineless.has(message.id) && turn !== undefined && turn.execution?.operation !== 'keepalive' && lastInTurn.get(turn.id) === message.id}
         {@const joined = seam(rows[view.start + index - 1], row)}
         {@const marks = turn ? summaryMarks(shaped, turn.id, () => store.panel.open('desk')) : null}
         {@const source = group || viewPart(message) || publishedFile(message) ? lastMessageByTurn.get(message.turnId) : message}
