@@ -179,7 +179,8 @@ pub fn open(
             let asked = card.question(thread_id, turn_id, now);
             if is_refused {
                 (cards::part(&asked, Some(now), finished_at)?, Some(Reply::Skipped))
-            } else if waits || !settings::settings(tx)?.async_questions {
+            } else if waits || team::is_child(tx, &tx.get(thread_id)?)? || !settings::settings(tx)?.async_questions {
+                // The cards of a subagent close with its turn: an answer that came later would find none.
                 let part = cards::part(&asked, Some(now), None)?;
                 raise(tx, Held { asked, ask: ask.clone(), place, path: None, is_root: false })?;
                 (part, None)

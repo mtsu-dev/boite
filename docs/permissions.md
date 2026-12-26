@@ -162,7 +162,8 @@ an agent that never asks for permission can still ask a question.
   Turn off Let agents ask without stopping, in Settings, General, Agent
   replies, to make the agent wait.
 - Some questions still make the agent wait: a plan to approve, a secret, a
-  form of an extension or an MCP server, and any question from Antigravity.
+  form of an extension or an MCP server, and any question from a subagent or
+  from Antigravity.
 - A question never takes over a message box you are typing in. It waits until
   the box is empty.
 

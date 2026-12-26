@@ -1,7 +1,10 @@
 //! What an agent asks a person: with the tool of its harness, which does not hold the turn, or with `boite ask --wait`,
 //! which does.
 
-use crate::core::{Core, Folder, commands, words};
+use crate::{
+    core::{Core, Folder, commands, words},
+    team::{alone, spawn},
+};
 use api::{
     messages::Role,
     questions::{self, Asked, Question},
@@ -82,6 +85,22 @@ async fn a_question_holds_the_turn_where_the_person_said_so() {
     core.done(turn.id).await;
     assert_eq!(core.last_words(thread.id).await.trim(), "Round");
     assert!(told(&core, &thread).await.is_empty());
+    core.stop().await;
+}
+
+/// Its card closes with its turn, so it could not have the answer later.
+#[tokio::test]
+async fn a_question_holds_the_turn_of_a_subagent() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let thread = core.thread(&folder).await;
+    let child = spawn(&core, thread.id, "/wonder Which shape?").await;
+    let question = asked(&mut core).await;
+    assert_eq!((question.thread_id, question.r#async), (child, None));
+    assert_eq!(core.row(child).await.status, ThreadStatus::Waiting);
+    answer(&core, &question).await;
+    core.hear::<Finished>(|event| event.0.thread_id == child).await;
+    assert_eq!(core.last_words(child).await.trim(), "Round");
     core.stop().await;
 }
 

@@ -1876,7 +1876,9 @@ the "Asynchronous questions" setting off, every question holds the turn.
 | pi | nothing: it has no question tool, and its dialogs are those of extensions | all |
 
 A subagent of a harness waits because a message reaches only the conversation
-it works for. Permissions, plans and sign-ins never come as such a question.
+it works for. A subagent of Boite waits too, whatever its driver says: its
+[cards close with its turn](delegation.md#questions-from-a-child). Permissions,
+plans and sign-ins never come as such a question.
 
 An answer can carry files when the question has a free field, as T3 Code's
 question attachments do: a screenshot of the bug, a mockup. The card has no
