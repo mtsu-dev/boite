@@ -368,7 +368,7 @@ impl Codec for Acp {
         self.gather(from, out);
     }
 
-    fn dies(&mut self, _: &mut Out) {
+    fn dies(&mut self, _: &str, _: &mut Out) {
         if self.agent == Agent::Antigravity && self.state == State::Answering {
             self.ending.dies();
         }

@@ -78,14 +78,15 @@ impl Agent {
             // What waited for its word has its turn with it, which says how it went.
             self.give(true)?;
         }
-        if self.run.turn.is_some() {
+        self.run.complaint += &self.mask.rest(&self.app.secrets.known);
+        let said = self.run.complaint.trim().to_string();
+        let was_idle = self.run.turn.is_none();
+        if !was_idle {
             let mut out = Out::default();
-            self.codec.dies(&mut out);
+            self.codec.dies(&said, &mut out);
             self.commit(|_, _, _| Ok(out))?;
         }
         let exit = self.exit.unwrap_or_default();
-        self.run.complaint += &self.mask.rest(&self.app.secrets.known);
-        let said = self.run.complaint.trim().to_string();
         let complaint = dsh::explain(&said);
         // Not one that failed: one that nobody can say anything of, because its host went away.
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
@@ -118,7 +119,7 @@ impl Agent {
                 {
                     self.run.end(tx, turn, End::Cut { why, again })?;
                 }
-            } else if !self.closed && !vanished && exit.code != Some(0) {
+            } else if was_idle && !self.closed && !vanished && exit.code != Some(0) {
                 story::crashed(self.run.thread, &agent, &how, &said);
             }
             if let Ok(pid) = self.process {

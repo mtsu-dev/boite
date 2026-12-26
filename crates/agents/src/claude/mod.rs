@@ -257,14 +257,18 @@ impl Codec for Claude {
         if self.is_unfit || self.is_spent { Some(false) } else { self.awaited.is_empty().then_some(true) }
     }
 
-    /// It says what the API refused before the line that ends the turn, and may die between the two.
-    fn dies(&mut self, out: &mut Out) {
+    /// It says what the API refused before the line that ends the turn, and may die between the two. That line can also be
+    /// lost with it on Windows, when it has no such conversation: its complaint says the same. One that began has it.
+    fn dies(&mut self, complaint: &str, out: &mut Out) {
         if let Some(line) = self.last_word.take() {
             self.result(&line, out);
         }
-        if let Some(Turn { refused: Some(refused), limits, .. }) = &self.turn {
+        let lost = complaint.lines().find(|said| self.session.is_none() && said.starts_with(failure::LOST));
+        if let Some(Turn { refused, limits, .. }) = &self.turn
+            && (refused.is_some() || lost.is_some())
+        {
             let model = self.asked.as_deref().unwrap_or_default();
-            let outcome = failure::outcome(Some(refused), &Value::Null, limits, model);
+            let outcome = failure::outcome(refused.as_ref(), &json!({ "result": lost }), limits, model);
             self.end(outcome, out);
         }
     }

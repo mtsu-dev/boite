@@ -55,6 +55,9 @@ pub(super) fn when(at: &Value) -> Option<i64> {
     at.as_i64().map(|at| if at < 1_000_000_000_000 { at * 1000 } else { at })
 }
 
+/// How it says that it has no file of the conversation it was to go on with.
+pub(super) const LOST: &str = "No conversation found with session ID: ";
+
 /// How a turn failed. `result` is the line that ended it, or nothing when the program died before that one.
 pub fn outcome(refused: Option<&Refused>, result: &Value, limits: &Limits, model: &str) -> Outcome {
     let failed = |why, message: String| Outcome::Failed { why, message };
@@ -68,9 +71,7 @@ pub fn outcome(refused: Option<&Refused>, result: &Value, limits: &Limits, model
                        the token limit in Settings, Advanced, Automatic compaction, then write to the thread.";
         return failed(Failure::Full, message.into());
     }
-    if result["startup_failure_reason"] == "resume_target_not_found"
-        || ended.starts_with("No conversation found with session ID: ")
-    {
+    if result["startup_failure_reason"] == "resume_target_not_found" || ended.starts_with(LOST) {
         return failed(Failure::Lost, ended);
     }
     // It has the same word for an account that is signed out and for one that may not do this.
