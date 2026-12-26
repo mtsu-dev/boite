@@ -61,6 +61,8 @@ const BARE: &str = "BOITE_ECHO_BARE";
 const TOLD: &str = "BOITE_ECHO_TOLD";
 /// The one thing it can leave running.
 const LEFT: &str = "echo-left";
+/// The one request it can lose.
+const CUT: &str = "echo-cut";
 /// The name of the conversation it goes on with.
 const SESSION: &str = "BOITE_ECHO_SESSION";
 /// Set for a mochi, whose first prompts are long: it says a text in fewer pieces.
@@ -175,6 +177,11 @@ impl Codec for Echo {
                 Event::Limits(Limits { windows: vec![window], ..Limits::default() })
             }
             Output::Notice(message) => Event::part(Part::Error { message }),
+            Output::Cut(text) => {
+                out.event(Event::Request(CUT.into()));
+                out.event(Event::Text(text));
+                Event::TakeBack(CUT.into())
+            }
             Output::Compacted { before: pre_tokens, after: post_tokens, asked } => {
                 if let Some(tokens) = post_tokens {
                     out.event(Event::Context { tokens, window: WINDOW, breakdown: None });
@@ -240,11 +247,7 @@ impl Codec for Echo {
 
     fn command(&mut self, command: Command, out: &mut Out) {
         let input = match command {
-            Command::Steer(prompt) if self.deaf => {
-                // The core would give it again and again.
-                self.hears = false;
-                return out.untold(&prompt);
-            }
+            Command::Steer(prompt) if self.deaf => return out.untold(&prompt),
             Command::Steer(prompt) => {
                 let seen: String = prompt.attachments.iter().filter_map(|file| seen(file, false)).collect();
                 Input::Add { message: prompt.added, text: seen + &prompt.split().0 }

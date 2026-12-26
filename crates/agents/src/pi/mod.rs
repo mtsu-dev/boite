@@ -326,8 +326,9 @@ impl Codec for Pi {
         self.state != State::Compacting
     }
 
+    /// A run that is over or was told to stop hears nothing more.
     fn steers(&self) -> bool {
-        self.state != State::Compacting
+        !matches!(self.state, State::Compacting | State::Counting) && !self.turn.is_stopped
     }
 
     /// Another one may have models that this one read too early to know.

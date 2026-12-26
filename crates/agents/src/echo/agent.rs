@@ -238,6 +238,7 @@ impl Agent {
             "/signout" => return Err(Output::SignedOut),
             "/alive" => say(&Output::Alive),
             "/notice" => say(&Output::Notice(rest.into())),
+            "/cut" => say(&Output::Cut(rest.into())),
             "/suggest" => say(&Output::Suggest(rest.into())),
             "/cached" => {
                 let (seconds, tokens) = rest.split_once(' ').unwrap_or((rest, ""));

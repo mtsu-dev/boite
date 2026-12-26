@@ -56,6 +56,7 @@ export const strings = {
     groqKey: 'Groq key', openrouterKey: 'OpenRouter key', keySaved: 'Saved', keyRefused: 'Refused by the provider',
     keyUnchecked: 'Key saved for {provider}: it is checked at the first dictation',
     keyRejected: '{provider} refused this key. Paste a working key, then save it.', keyEmpty: 'Paste a key', keyReplace: 'Paste a new key to replace it',
+    removeKeyTitle: 'Remove the {provider} key?', removeKeyBody: 'Dictation through {provider} stops until you save a key again.', removeKeyFallback: 'Falling back to the other provider turns off too.',
     removeKey: 'Remove', saveKeys: 'Save keys', keyTooLong: 'A key is at most 512 characters.', keySpaces: 'A key has no spaces or line breaks.',
     fallback: 'Fall back to the other provider', fallbackHint: 'When the first provider fails. Needs both keys. Local never falls back to an API.',
     language: 'Language', languageHint: 'Empty detects the language. A two-letter code such as en or fr fixes it. Cohere Transcribe cannot detect it: when this is empty, it uses the app\'s language.',

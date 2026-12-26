@@ -71,6 +71,7 @@ impl Run {
             answers::show(tx, self.thread, turn, pictures)?;
         }
         (self.turn, self.progress, self.interrupted, self.tuned) = (None, None, false, None);
+        self.is_deaf = false;
         self.told_at = Time::default();
         self.last = Some(turn);
         story::complained(turn, &take(&mut self.complaint));

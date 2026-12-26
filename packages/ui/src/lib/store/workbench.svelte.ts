@@ -248,7 +248,7 @@ export class Workbench {
       // The core answers a path on its own HTTP server: the origin is the one
       // this client reached it by, which a core cannot know from where it runs.
       const endpoint = this.ctx.store.endpointUrl;
-      return value.kind !== 'text' && value.url.startsWith('/') && endpoint !== null
+      return value.url?.startsWith('/') && endpoint !== null
         ? { ...value, url: coreHref(endpoint, value.url) }
         : value;
     });

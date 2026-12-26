@@ -70,6 +70,8 @@ pub enum Output {
     /// How much of its plan is used, in percent.
     Used(f64),
     Notice(String),
+    /// This much of an answer came before its request was cut.
+    Cut(String),
     /// Nothing after when it will only know with its next request.
     Compacted {
         before: Option<u64>,
