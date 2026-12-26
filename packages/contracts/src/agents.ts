@@ -55,6 +55,11 @@ export interface AgentRuntimeConfig {
   dailyBudgetUsd?: number | null;
 }
 
+/** Why a mochi may not run on a model. It may never have been allowed, so this does not speak of a withdrawal. */
+export function mochiModelRefusal(name: string, route: { providerId: string; model?: string | null }): string {
+  return `${name} is not allowed to use ${route.providerId}/${route.model ?? 'default'}; its owner chooses its models and accounts in its settings`;
+}
+
 /** The sending core checks a mochi's models. Account ids belong to the receiving core. */
 export function remoteMochiModelAllowed(team: DelegationConfig, route: Pick<AgentSelection, 'providerId' | 'model'>): boolean {
   if (team.profiles.length === 0) return team.anyModel !== false;

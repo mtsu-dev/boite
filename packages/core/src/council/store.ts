@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { COUNCIL_AUTHOR, COUNCIL_DEFAULT_EFFORT, COUNCIL_DEFAULT_MODELS, COUNCIL_LEGACY_SUMMARY, COUNCIL_LIMITS, COUNCIL_OWNER, COUNCIL_SYSTEM, councilHandles, councilMention, councilNames, councilNearestEffort, councilOver, councilSplitEffort, councilTable, threadActive } from '@boite/contracts';
+import { COUNCIL_AUTHOR, COUNCIL_DEFAULT_EFFORT, COUNCIL_DEFAULT_MODELS, COUNCIL_LEGACY_SUMMARY, COUNCIL_LIMITS, COUNCIL_OWNER, COUNCIL_SYSTEM, councilHandles, councilMention, councilNames, councilNearestEffort, councilOver, councilSplitEffort, councilTable, threadActive, mochiModelRefusal } from '@boite/contracts';
 import type { Council, CouncilMember, CouncilPost, CouncilReadOnly, CouncilStatus, Message, Principal, RpcParams, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams, journalLocked, messageOf, notFound, refused } from '../errors.ts';
@@ -344,7 +344,7 @@ export class CouncilStore {
       }
       const owner = this.#core.workforce.resident.ownerOf(parent.id);
       const permissionMode = readOnlyOf(this.#core, resolved.providerId) === 'native' ? 'plan' as const : 'default' as const;
-      if (owner && !this.#core.workforce.resident.allowed(owner, { ...resolved, permissionMode }, true)) throw refused(`${what}: account/model access was withdrawn from this mochi`, { field: 'models' });
+      if (owner && !this.#core.workforce.resident.allowed(owner, { ...resolved, permissionMode }, true)) throw refused(`${what}: ${mochiModelRefusal(this.#core.workforce.records.get('profile', owner).name, resolved)}`, { field: 'models' });
       return resolved;
     };
     const routes = models.map(route);

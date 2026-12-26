@@ -1,6 +1,6 @@
 import { markStartFailed } from './threads/lifecycle.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import { CONVERSATION_PROFILE_ID, delegationAnswerable as answerable, delegationReply, nativeAgentsOfTool, processAgentCommand, type RpcEvents } from '@boite/contracts';
+import { CONVERSATION_PROFILE_ID, delegationAnswerable as answerable, delegationReply, mochiModelRefusal, nativeAgentsOfTool, processAgentCommand, type RpcEvents } from '@boite/contracts';
 import type { AgentLetter, DelegatedAgent, DelegationConfig, DelegationModels, DelegationResumed, DelegationView, PauseOrigin, PermissionRequest, Principal, QuestionRequest, RequestId, RpcParams, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, journalLocked, messageOf, refused, requiredText as text } from './errors.ts';
@@ -288,7 +288,7 @@ export class Delegation {
     const config = this.#available(parent);
     const profile = resolveRoute(this.#core, parent, config, request);
     const persistentOwner = this.#core.workforce.resident.ownerOf(parent.id);
-    if (persistentOwner && !this.#core.workforce.resident.allowed(persistentOwner, { ...profile, permissionMode: parent.permissionMode }, true)) throw refused('account/model access was withdrawn from this mochi');
+    if (persistentOwner && !this.#core.workforce.resident.allowed(persistentOwner, { ...profile, permissionMode: parent.permissionMode }, true)) throw refused(mochiModelRefusal(this.#core.workforce.records.get('profile', persistentOwner).name, profile));
     const provider = this.#core.providers.require(profile.providerId);
     assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), this.#core.accounts.require(profile.accountId), () => this.#core.providers.launcherScriptOnly(provider.id));
     const row: AgentRow = { thread_id: '', root_id: parent.id, request_id: requestId, fingerprint, profile_id: profile.id, task };
