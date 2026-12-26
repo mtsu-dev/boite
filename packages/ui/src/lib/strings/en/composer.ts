@@ -31,10 +31,10 @@ export const strings = {
     editUnavailable: "This conversation's provider is unavailable. Reconnect it before editing a sent message.",
     filesUnavailable: 'The messages were rewound, but this edit has no complete file backup. The code could not be restored.',
     filesBusy: 'The messages were rewound. Another agent is still working in this folder, so the files were left as they are.',
-    /** After an edit of a sent message, when files may hold work a Git operation of the removed turns brought (a pull, a merge, a popped stash) beside other edits: they stay as they are, on purpose. Git may not have changed them itself (a dropped stash entry is read as popped), hence "may". A notice, not an error. `{paths}`: the first names, then filesGitMore. */
+    /** After an edit of a sent message, when files may hold work a Git operation of the removed turns brought (a pull, a merge, a popped stash) beside other edits, or somebody wrote them after the last turn and before its files were saved: they stay as they are, on purpose. Git may not have changed them itself (a dropped stash entry is read as popped), hence "may". A notice, not an error. `{paths}`: the first names, then filesGitMore. */
     filesGitTitle: 'Files left as they are',
-    filesGitRefusedOne: '{paths} may hold work from a Git operation of the removed turns (a pull, a merge, a stash), so it was not put back.',
-    filesGitRefusedMany: '{count} files may hold work from a Git operation of the removed turns (a pull, a merge, a stash), so they were not put back: {paths}.',
+    filesGitRefusedOne: "{paths} may hold work that is not the agent's (a pull, a merge, a stash, an edit after its turn), so it was not put back.",
+    filesGitRefusedMany: "{count} files may hold work that is not the agent's (a pull, a merge, a stash, an edit after its turn), so they were not put back: {paths}.",
     filesGitMore: 'and {count} more',
     /** After an edit of a sent message that put files back as they were before the removed turns. */
     filesRestoredTitle: 'Files restored',
@@ -93,9 +93,13 @@ export const strings = {
     placeholderAway: 'Sends when {machine} is back',
     /** The notice over the box of a thread whose machine is out of reach, with Reconnect. */
     machineOffline: '{machine} is offline',
+    machineOfflineAnswer: '{machine} is offline: your answer goes once it is back',
+    machineOfflineStop: '{machine} is offline: your Stop goes once it is back',
     machineOfflineHint: 'Messages sent now wait on this device and go out in order once {machine} answers again.',
     /** The same notice before any answer from the machine: the conversation is the copy this device kept, read-only. */
     machineOfflineCopy: '{machine} is offline: saved copy',
+    /** The same, with when the device last heard of it: `14:02`, `Tue 14:02`. */
+    machineOfflineCopyAt: '{machine} is offline: copy as of {time}',
     machineOfflineCopyHint: 'This conversation is the copy kept on this device. It is read-only and updates once {machine} answers.',
     /** The field under that notice, and on a new conversation then: nothing sends from the copy. */
     placeholderCopy: 'Read-only until {machine} answers',
@@ -197,6 +201,8 @@ export const strings = {
     attachReadError: '{name} could not be read.',
     attachRemove: 'Remove {name}',
     attachAlt: 'Attached file',
+    /** The file a pasted text goes in when it is too long for the box. */
+    pastedText: 'Pasted text.txt',
     imageReference: '[Image {number}]',
     imagePreview: 'Preview {image}',
     imagePreviewClose: 'Close image preview',

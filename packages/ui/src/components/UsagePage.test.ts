@@ -10,6 +10,7 @@ import { Store as RealStore } from '../lib/store.svelte';
 import { phoneWidth } from '../test/phone-width';
 import { titleSlot } from '../lib/title-slot.svelte';
 import { workspace } from '../lib/workspace.svelte';
+import { threadList } from '../test/thread-list';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let band: ReturnType<typeof mount> | undefined;
@@ -37,7 +38,7 @@ const history = (edges: number[], providerId: string): UsageHistory => ({ edges,
   bucket: 0, providerId, model: null, turns: 2, reported: 0, priced: 0,
   usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null }
 }] });
-const store = (call: unknown) => ({ client: { call, on: () => () => {} }, providers: [], threads: [] }) as unknown as Store;
+const store = (call: unknown) => ({ client: { call, on: () => () => {} }, providers: [], ...threadList([]) }) as unknown as Store;
 
 test('a failed initial read stops loading, can be retried and distinguishes missing reports from zero', async () => {
   const call = vi.fn(async (_method: string, params: { edges: number[] }) => history(params.edges, 'removed-provider'));
@@ -579,7 +580,7 @@ test('Open the conversation on a thread page leaves the phone list for the conve
     ],
     reported: 2, priced: 0, truncated: false, children: []
   } : echoTurn(params.edges));
-  const owner = Object.assign(store(call) as object, { threads: [{ id: 'echo-thread' }], open: vi.fn(async () => {}) }) as unknown as Store;
+  const owner = Object.assign(store(call) as object, { ...threadList([{ id: 'echo-thread' as never }]), open: vi.fn(async () => {}) }) as unknown as Store;
   const onopenthread = vi.fn();
   mounted = mount(UsagePage, { target: document.body, props: { store: owner, onopenthread } });
   await settle();
@@ -610,7 +611,7 @@ test('the Whip button shows the cracks per day, the most whipped conversation an
     ],
     models: [{ providerId: 'echo', model: 'echo-large', count: 6 }, { providerId: 'claude', model: null, count: 1 }]
   } : history(params.edges, 'claude'));
-  const owner = Object.assign(store(call) as object, { threads: [{ id: 'echo-thread' }], open: vi.fn(async () => {}) }) as unknown as Store;
+  const owner = Object.assign(store(call) as object, { ...threadList([{ id: 'echo-thread' as never }]), open: vi.fn(async () => {}) }) as unknown as Store;
   mounted = mount(UsagePage, { target: document.body, props: { store: owner, onopenthread: vi.fn() } });
   await settle();
   click('[data-testid=usage-whips]');

@@ -29,14 +29,19 @@ test('a fresh browser paints startup with all client files pending', async () =>
     },
   });
   try {
-    for (const mobile of [false, true]) {
+    // The third is a phone that already holds a machine: it opens on conversations, where a fresh one pairs.
+    for (const [mobile, paired] of [[false, false], [true, false], [true, true]] as const) {
       const page = await browser(mobile);
       try {
+        if (paired) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('boite.core', '{}')` });
         await page.send('Page.navigate', { url: `http://127.0.0.1:${proxy.port}/` });
         await page.waitFor(`${has('boot-status')} && performance.getEntriesByName('first-contentful-paint').length > 0`);
         expect(await page.evaluate(`document.querySelector('${id('boot-status')}').innerText`)).toBe('Démarrage');
-        const preloadsChat = `!!document.querySelector('link[rel=modulepreload][href*="/conversations-"]')`;
-        expect(await page.evaluate<boolean>(preloadsChat)).toBe(!mobile);
+        // A phone asks for them right after that picture.
+        if (mobile) await page.waitFor(`!!document.querySelector('link[rel=modulepreload][href*="/ed25519-"]')`);
+        const preloads = (chunk: string) => page.evaluate<boolean>(`!!document.querySelector('link[rel=modulepreload][href*="/${chunk}-"]')`);
+        expect(await preloads('conversations')).toBe(!mobile || paired);
+        if (!mobile) expect(await preloads('ed25519')).toBe(false);
         expect(await page.evaluate(`(() => {
           const links = [...document.querySelectorAll('link[rel=modulepreload], link[rel=preload], link[rel=stylesheet]')].map(link => link.href);
           return links.filter((url, i) => links.indexOf(url) !== i);

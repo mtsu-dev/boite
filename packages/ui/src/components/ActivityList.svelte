@@ -4,7 +4,8 @@
   import { activityFeed, feedGroups, feedTarget } from '../lib/activity-feed';
   import { contactsShownAnywhere } from '../lib/contacts-anywhere';
   import { contactsParts } from '../lib/contacts-entry';
-  import { feedPlace, feedThread, inbox } from '../lib/inbox.svelte';
+  import { feedPlace, inbox } from '../lib/inbox.svelte';
+  import { listEntries } from '../lib/list-entry';
   import { minuteClock } from '../lib/clock.svelte';
   import { strings } from '../lib/strings';
   import ActivityFilters from './ActivityFilters.svelte';
@@ -27,10 +28,7 @@
    */
   let { store }: { store: Store } = $props();
   const machines = $derived(workspace.machinesOr(store));
-  const rows = $derived(activityFeed(machines.flatMap(machine => {
-    const byId = new Map(machine.store.projects.map(project => [project.id, project]));
-    return machine.store.threads.filter(feedThread).map(thread => ({ machine, thread, project: thread.projectId === null ? undefined : byId.get(thread.projectId) }));
-  }), feedPlace));
+  const rows = $derived(activityFeed(listEntries(machines, 'awake'), feedPlace));
   const needs = $derived(feedGroups(rows.filter(row => row.section === 'needs')));
   const updates = $derived(feedGroups(rows.filter(row => row.section === 'updates')));
   /** The section's number, the rail's badge's: its rows (a sub-agent counts on its parent) and what contacts ask. */

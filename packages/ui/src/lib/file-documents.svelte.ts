@@ -204,6 +204,9 @@ export class FileDocuments {
     return false;
   }
 
+  /** The threads that hold one. */
+  get drafts(): string[] { return [...this.#threads.keys()].filter(key => this.drafted(key)); }
+
   /** Its tab closed: the edit goes, and the document with it once nothing of it is out. */
   close(key: string, path: string): void {
     const document = this.get(key, path);

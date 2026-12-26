@@ -1,14 +1,15 @@
 import { withoutTrailingSlashes, type Thread, type ThreadSummary } from '@boite/contracts';
 import type { Client } from '../client';
-import { heldDeviceKey, loadSigner } from '../device-key';
+import { heldDeviceId } from '../device-key';
 import type { Endpoint } from '../endpoint-storage';
-import { whenIdle } from '../idle';
+import { idleWork } from '../idle';
 import { projectThreadView, type ProjectGroupLayout } from '../project-thread-view.svelte';
 import { projectKey } from '../project-view.svelte';
-import { deviceScope, SNAPSHOT_READ_WAIT_MS, STARTUP_LIST_BYTES, threadSnapshots, tokenScope, type KeptAgents, type StartupList } from '../thread-snapshots';
+import { deviceScope, SNAPSHOT_READ_WAIT_MS, threadSnapshots, tokenScope, type KeptAgents, type KeptSince, type StartupList } from '../thread-snapshots';
 import { summaryOf } from '../thread-rows';
 import { installStatesOf } from './accounts.svelte';
 import type { StoreContext } from './context';
+import { listPayload } from './list-payload';
 import { probeKey } from './models.svelte';
 
 /**
@@ -23,9 +24,12 @@ import { probeKey } from './models.svelte';
  */
 interface ShownAgents { providers: unknown; accounts: Set<unknown> | null; models: string | null; proxy: string | null }
 
-const encoder = new TextEncoder();
 /** How long a copy shows with no hello before its notice says so: a machine that answers says hello well within it. */
 const COPY_NOTICE_MS = 3000;
+/** The copy is written this long after what it opens on changed. */
+const SAVE_AFTER_MS = 350;
+/** And this seldom while only rows change, which agents at work do several times a second: every row read and packed again, for changes the next launch asks its machine for. */
+const SAVE_ROWS_EVERY_MS = 60_000;
 
 const scopeUrl = (endpoint: Endpoint) => endpoint.local ? 'local' : withoutTrailingSlashes(endpoint.url);
 
@@ -34,9 +38,8 @@ async function endpointScope(endpoint: Endpoint): Promise<string | undefined> {
   if (endpoint.grant || endpoint.ticket) return undefined;
   const url = scopeUrl(endpoint);
   if (endpoint.signs) {
-    await loadSigner();
-    const key = heldDeviceKey();
-    return key ? deviceScope(url, endpoint.signs, key.id) : undefined;
+    const id = await heldDeviceId();
+    return id === null ? undefined : deviceScope(url, endpoint.signs, id);
   }
   return endpoint.token ? tokenScope(url, endpoint.token) : undefined;
 }
@@ -53,60 +56,9 @@ const moved = (was: LayoutState, now: LayoutState, keys: ReadonlySet<string>): b
 /** Set each time a startup list is kept: `bench/startup-restore.ts` waits on it. */
 const LIST_MARK = 'boite:startup-list';
 
-/** The rows a copy keeps within `budget`: the open conversation and its parents first (alone with `openOnly`), then pinned and recent ones. */
-function visibleRows(rows: readonly ThreadSummary[], open: string | null, budget: number, openOnly = false): ThreadSummary[] {
-  const byId = new Map(rows.filter(row => !row.incognito && !row.incognitoParent).map(row => [row.id, row]));
-  const kept = new Map<string, ThreadSummary>();
-  const add = (row: ThreadSummary): void => {
-    if (kept.has(row.id)) return;
-    const summary = { ...row, load: null };
-    const bytes = encoder.encode(JSON.stringify(summary)).byteLength + 1;
-    if (bytes > budget) return;
-    budget -= bytes;
-    kept.set(row.id, summary);
-  };
-  const withParents = (start: ThreadSummary | undefined): void => {
-    const seen = new Set<string>();
-    for (let row = start; row && !seen.has(row.id); row = byId.get(row.parentThreadId ?? '')) {
-      seen.add(row.id);
-      add(row);
-    }
-  };
-  if (open !== null) withParents(byId.get(open));
-  if (openOnly) return [...kept.values()];
-  for (const row of byId.values()) if (row.pinned) withParents(row);
-  // Keep the newest visible groups first when a very large journal exceeds the device budget.
-  const recent = [...byId.values()].filter(row => !row.archived).sort((a, b) => b.updatedAt - a.updatedAt);
-  for (const row of recent) {
-    if (budget <= 0) break;
-    withParents(row);
-  }
-  return rows.flatMap(row => {
-    const summary = kept.get(row.id);
-    return summary ? [summary] : [];
-  });
-}
-
-const sizeOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).byteLength;
-
-/**
- * What a copy keeps within `budget`: the open conversation and its parents, then the agents `agentsOf` names for it,
- * whole or not at all, then the other rows, so a long list never leaves the composer's field without its chips. A
- * conversation the rows do not hold (a page the copy keeps that the list has not named yet) is not open in the copy,
- * and its agents are asked for without it. `left` is what the rest of the copy may still use.
- */
-export function fitList<A>(rows: readonly ThreadSummary[], open: string | null, budget: number, agentsOf: (openKept: boolean) => A | undefined): { threads: ThreadSummary[]; open: string | null; agents?: A; left: number } {
-  const openRows = open === null ? [] : visibleRows(rows, open, budget, true);
-  const openKept = openRows.some(row => row.id === open);
-  const agents = agentsOf(openKept);
-  const agentBytes = agents === undefined ? 0 : sizeOf(agents) + ',"agents":'.length;
-  const reserved = agents !== undefined && agentBytes <= budget - sizeOf(openRows) ? agentBytes : 0;
-  const threads = visibleRows(rows, open, budget - reserved);
-  const shown = threads.some(row => row.id === open) ? open : null;
-  // Agents asked for an open conversation go only with it; the reserve leaves its rows room, so they stay together.
-  const kept = reserved > 0 && (shown !== null || !openKept) ? agents : undefined;
-  return { threads, open: shown, ...(kept === undefined ? {} : { agents: kept }), left: budget - reserved - sizeOf(threads) };
-}
+/** The write of the copy that waits, for `rows` alone or not, or that is `reading` them: what changes then is `missed`. */
+interface Kept { since: KeptSince; rows: ThreadSummary[] | null }
+interface Save { rows: boolean; reading: boolean; missed: 'rows' | 'all' | null; current(): boolean; stop(): void }
 
 /** A Store's provisional startup rows and the live revision that can replace them on disk. */
 export class StartupListState {
@@ -118,16 +70,21 @@ export class StartupListState {
    * encrypted list this credential (`scope`) wrote. Held until a hello replaces it (`verify`) or a purge takes the copy, so a
    * machine off at launch still opens its conversations from this device, read-only (`offlineCopy`).
    */
-  identity = $state.raw<{ machine: string; principal: StartupList['principal'] } | null>(null);
-  /** The conversations this Store showed from the copy: each stays read-only, after the hello too, until the machine's own page replaces it (`fromCopy`). */
-  copied = $state.raw<ReadonlySet<string>>(new Set());
+  identity = $state.raw<{ machine: string; principal: StartupList['principal']; at?: number } | null>(null);
+  /**
+   * The conversations this Store showed from the copy: each stays read-only, after the hello too, until the machine's own
+   * page replaces it (`fromCopy`). With the time of its page when the list knows of a later change.
+   */
+  copied = $state.raw<ReadonlyMap<string, number | undefined>>(new Map());
   /** Notes a page read from the copy, or, with `copied` false, the machine's page that replaced it. */
-  note(threadId: string, copied: boolean): void {
+  note(threadId: string, copied: boolean, behind?: number): void {
     if (this.copied.has(threadId) === copied) return;
-    const next = new Set(this.copied);
-    if (copied) next.add(threadId); else next.delete(threadId);
+    const next = new Map(this.copied);
+    if (copied) next.set(threadId, behind); else next.delete(threadId);
     this.copied = next;
   }
+  /** Until when what shows of a conversation is what its machine had; undefined when an older build kept it. */
+  asOf(threadId: string | undefined): number | undefined { return (threadId && this.copied.get(threadId)) || this.identity?.at; }
   /** The identity has stood `COPY_NOTICE_MS` with no hello (`offlineCopyNotice`). */
   overdue = $state(false);
   #overdue: ReturnType<typeof setTimeout> | undefined;
@@ -167,11 +124,16 @@ export class StartupListState {
     /** The agents the copy put in the Store, as it holds them, until the machine lists its own (`agentsLoaded`). */
     agents: ShownAgents | null;
   } | null = null;
+  /** The copy held the machine's whole list: its rows, or null when they are the ones on screen, until the live list or a purge. */
+  #kept: Kept | null = null;
   #projectsLoaded = false;
   #threadsLoaded = false;
   #listed: (() => void)[] = [];
   #restoring: Promise<void> | null = null;
-  #cancel: (() => void) | undefined;
+  #save: Save | undefined;
+  #savedAt = -Infinity;
+  /** The last change the machine told: the copy is right as of then, however later it is written. */
+  #heardAt = 0;
   #unlisten: (() => void) | undefined;
   #blocked = false;
 
@@ -300,12 +262,28 @@ export class StartupListState {
   async finishRestore(): Promise<void> {
     if (!this.#restoring || this.ctx.client?.state !== 'ready') return;
     this.#deadline = Infinity;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<void>(resolve => { timer = setTimeout(resolve, SNAPSHOT_READ_WAIT_MS); });
-    await Promise.race([this.#restoring, late]).finally(() => clearTimeout(timer));
+    await this.#restored(this.#restoring);
     // The boot lands now: a read later than that is too late for it.
     this.#deadline = Date.now();
   }
+
+  /** Waits `SNAPSHOT_READ_WAIT_MS` of a free page: the work that builds the first picture holds the read back too, and each stretch of it counts for one step. */
+  async #restored(restoring: Promise<void>): Promise<void> {
+    let steps: ReturnType<typeof setInterval> | undefined, left = 5;
+    const late = new Promise<void>(resolve => { steps = setInterval(() => { if (--left === 0) resolve(); }, SNAPSHOT_READ_WAIT_MS / left); });
+    await Promise.race([restoring, late]).finally(() => clearInterval(steps));
+  }
+
+  /**
+   * The list the copy kept whole, for a launch to ask its machine only for what changed since. Not once the machine runs
+   * another version, whose rows may say more.
+   */
+  async keptList(): Promise<Kept | null> {
+    if (!this.#kept && !this.#threadsLoaded && this.#restoring) await this.#restored(this.#restoring);
+    return this.#kept?.since.version === this.ctx.store.core?.version ? this.#kept : null;
+  }
+  /** Whether those rows are still there to change: a purge may have taken them while the machine answered. */
+  stillKept(kept: Kept): boolean { return this.#kept === kept; }
 
   async #restore(endpoint: Endpoint, scope: string, requested: string | null, navigation: number, current: () => boolean): Promise<void> {
     const snapshots = threadSnapshots();
@@ -320,6 +298,7 @@ export class StartupListState {
     const ready = live();
     // After hello, what the copy adds (folds, the open thread) lands only in the window the boot waits for it.
     if (ready && (this.ctx.client?.state !== 'ready' || Date.now() >= this.#deadline || store.core?.coreId !== machine || store.principal !== list.principal)) return;
+    if (list.since && !this.painted && !this.#threadsLoaded) this.#kept = { since: list.since, rows: ready ? list.threads : null };
     if (!this.painted) {
       if (!ready) this.projectIdentity = list.projectIdentity;
       const keys = this.#projectKeys(endpoint, list.projects);
@@ -334,7 +313,7 @@ export class StartupListState {
           rows: { projects: new Set(list.projects.map(project => project.id)), threads: new Set(list.threads.map(row => row.id)) },
           agents: this.#showAgents(list.agents)
         };
-        this.#hold({ machine, principal: list.principal });
+        this.#hold({ machine, principal: list.principal, at: list.at });
         store.projects = list.projects;
         store.collapsedProjects = list.collapsed;
         store.threads = list.threads;
@@ -419,8 +398,7 @@ export class StartupListState {
     void endpointScope(endpoint).then(scope => {
       if (!this.ctx.currentClient(client, generation) || this.#credentialRevision !== revision || this.#blocked) return;
       if (this.scope !== scope) {
-        this.#cancel?.();
-        this.#cancel = undefined;
+        this.#stopSave();
       }
       this.scope = scope;
       this.changed();
@@ -591,6 +569,7 @@ export class StartupListState {
 
   threadsLoaded(): void {
     this.#threadsLoaded = true;
+    this.#kept = null;
     if (this.#preview) { this.#preview.threads = false; this.#preview.rows.threads.clear(); }
     this.#settlePreview();
     this.#flushListed();
@@ -615,63 +594,70 @@ export class StartupListState {
   /** A whole row from the machine (an event, an answer): the copy's row of that id is now the machine's. Offline edits do not count. */
   heard(kind: 'projects' | 'threads', id: string): void {
     if (this.ctx.store.connection === 'ready') this.#preview?.rows[kind].delete(id);
-    this.changed();
+    this.changed(true);
   }
 
-  changed(): void {
+  /** Something the copy keeps changed: only `rows` of the list, or what it opens on. */
+  changed(rows = false): void {
     // A model list the machine answered may have replaced the last of what the copy showed.
     this.#settlePreview();
-    const { store } = this.ctx;
+    const { store } = this.ctx, held = this.#save;
+    if (store.connection === 'ready') this.#heardAt = Date.now();
+    if (held?.reading) { if (held.missed !== 'all') held.missed = rows ? 'rows' : 'all'; return; }
     const machine = store.core?.coreId, principal = store.principal, scope = this.scope;
     const endpoint = this.#endpoint, snapshots = threadSnapshots();
-    if (this.#cancel || !snapshots || !machine || !scope || !endpoint || this.#blocked ||
+    if (held?.current() && (rows || !held.rows) || !snapshots || !machine || !scope || !endpoint || this.#blocked ||
       !this.#projectsLoaded || !this.#threadsLoaded || store.connection !== 'ready' ||
       (principal !== 'owner' && principal !== 'session')) return;
-    const url = withoutTrailingSlashes(endpoint.url);
-    const mark = snapshots.markList(machine, scope, url);
+    held?.stop();
+    const mark = snapshots.markList(machine, scope, withoutTrailingSlashes(endpoint.url));
     const current = () => this.#endpoint === endpoint && this.scope === scope && !this.#blocked && store.core?.coreId === machine;
-    const timer = setTimeout(() => {
-      this.#cancel = whenIdle(() => {
-        this.#cancel = undefined;
-        if (!current() || store.connection !== 'ready') return;
-        const shown = store.openThread;
-        const id = shown && !shown.incognito && !shown.incognitoParent && store.page === 'chat' ? shown.id : null;
-        const projects = $state.snapshot(store.projects) as StartupList['projects'];
-        const collapsed = [...store.collapsedProjects];
-        const { hostname, dataDir, channel } = store.core!;
-        const layout = projectThreadView.snapshot(new Set(this.#projectKeys(endpoint, projects).values()), store.visible);
-        const history: ThreadSummary[] = [];
-        const held: StartupList = { principal, projectIdentity: { hostname, dataDir, channel }, layout, projects, collapsed, open: id, threads: [], history };
-        const budget = STARTUP_LIST_BYTES - encoder.encode(JSON.stringify(held)).byteLength;
-        const live = new Map(store.threads.map(row => [row.id, row]));
-        if (shown && id && !live.has(id) && !this.#pages.has(id) && !this.#preview?.history.has(id)) live.set(id, summaryOf(shown));
-        const fit = fitList([...live.values()], id, budget, openKept => this.#keptAgents(openKept ? shown : null, scope));
-        held.threads = fit.threads;
-        held.open = fit.open;
-        if (fit.agents) held.agents = fit.agents;
-        let historyBudget = fit.left;
-        const projectIds = new Set(projects.map(project => project.id));
-        for (const saved of this.history) {
-          if (this.#preview && this.#preview.scope !== scope && this.#preview.history.has(saved.id)) continue;
-          const row = live.get(saved.id) ?? saved;
-          if (!row.archived || row.incognito || row.incognitoParent || !row.projectId || !projectIds.has(row.projectId)) continue;
-          const summary = { ...row, load: null };
-          const bytes = encoder.encode(JSON.stringify(summary)).byteLength + 1;
-          if (bytes > historyBudget) continue;
-          historyBudget -= bytes;
-          history.push(summary);
-        }
-        void snapshots.writeList(machine, scope, mark, held, current).then(kept => {
-          // The startup bench starts its launch once a kept copy names the conversation it opened; one mark, the last.
-          if (!kept || typeof performance === 'undefined') return;
-          performance.clearMarks?.(LIST_MARK);
-          // The models of the open conversation that came with an effort scale: the composer draws its chip from it.
-          const scaled = held.agents?.models?.list.filter(model => (model.effort?.levels.length ?? 0) > 0).map(model => model.id) ?? [];
-          performance.mark?.(LIST_MARK, { detail: { open: held.open, scaled } });
-        });
-      }, { timeout: 1000, fallback: 20 });
-    }, 350);
-    this.#cancel = () => clearTimeout(timer);
+    const wait = Math.max(SAVE_AFTER_MS, rows ? this.#savedAt + SAVE_ROWS_EVERY_MS - performance.now() : 0);
+    const save: Save = this.#save = { rows, reading: false, missed: null, current, stop() {} };
+    save.stop = idleWork(this.#write(save, endpoint, scope, principal, current, plain => snapshots.writeList(machine, scope, mark, plain, current)), wait);
+  }
+
+  #stopSave(): void {
+    this.#save?.stop();
+    this.#save = undefined;
+  }
+
+  *#write(save: Save, endpoint: Endpoint, scope: string, principal: StartupList['principal'], current: () => boolean, keep: (plain: Uint8Array<ArrayBuffer>) => Promise<boolean>): Generator<void, void> {
+    save.reading = true;
+    this.#savedAt = performance.now();
+    try {
+      // A link lost since does not matter: what the machine said until then is what the next launch shows.
+      if (current() && this.#projectsLoaded && this.#threadsLoaded) yield* this.#copy(endpoint, scope, principal, current, keep);
+    } finally {
+      this.#save = undefined;
+      if (save.missed) this.changed(save.missed === 'rows');
+    }
+  }
+
+  *#copy(endpoint: Endpoint, scope: string, principal: StartupList['principal'], current: () => boolean, keep: (plain: Uint8Array<ArrayBuffer>) => Promise<boolean>): Generator<void, void> {
+    const { store } = this.ctx, shown = store.openThread;
+    const id = shown && !shown.incognito && !shown.incognitoParent && store.page === 'chat' ? shown.id : null;
+    const projects = $state.snapshot(store.projects) as StartupList['projects'];
+    const { hostname, dataDir, channel } = store.core!;
+    const layout = projectThreadView.snapshot(new Set(this.#projectKeys(endpoint, projects).values()), store.visible);
+    const since = this.ctx.connection.listSince;
+    const live = new Map(store.threads.map(row => [row.id, row]));
+    if (shown && id && !live.has(id) && !this.#pages.has(id) && !this.#preview?.history.has(id)) live.set(id, summaryOf(shown));
+    const projectIds = new Set(projects.map(project => project.id));
+    const history = this.history.filter(({ id }) => !(this.#preview && this.#preview.scope !== scope && this.#preview.history.has(id)))
+      .map(saved => live.get(saved.id) ?? saved)
+      .filter(row => row.archived && !row.incognito && !row.incognitoParent && row.projectId && projectIds.has(row.projectId));
+    const { plain, open, agents } = yield* listPayload({ principal, at: this.#heardAt, projectIdentity: { hostname, dataDir, channel }, layout, projects, collapsed: [...store.collapsedProjects] },
+      [...live.values()], id, history, openKept => this.#keptAgents(openKept ? shown : null, scope), since);
+    if (!current()) return;
+    void keep(plain).then(kept => {
+      // The startup bench starts its launch once a kept copy names the conversation it opened; one mark, the last.
+      if (!kept || typeof performance === 'undefined') return;
+      performance.clearMarks?.(LIST_MARK);
+      // The models of the open conversation that came with an effort scale: the composer draws its chip from it.
+      const scaled = agents?.models?.list.filter(model => (model.effort?.levels.length ?? 0) > 0).map(model => model.id) ?? [];
+      performance.mark?.(LIST_MARK, { detail: { open, scaled } });
+    });
   }
 
   /** Everything the copy showed goes, as before hello: the machine or the account it answered with is another. */
@@ -679,6 +665,7 @@ export class StartupListState {
     const preview = this.#preview;
     if (!preview) return;
     const { store, threads } = this.ctx;
+    this.#kept = null;
     this.#forgetPages(preview.scope);
     this.history = this.history.filter(row => !preview.history.has(row.id));
     projectThreadView.restore(new Set(preview.keys.values()));
@@ -712,6 +699,7 @@ export class StartupListState {
     const shown = open !== undefined && page && (scope === undefined || scope === page.scope);
     this.#forgetPages(scope);
     if (preview) {
+      this.#kept = null;
       if (!this.#verified) { this.#clearPreview(); return; }
       this.history = this.history.filter(row => !preview.history.has(row.id));
       if (preview.projects) {
@@ -743,9 +731,9 @@ export class StartupListState {
 
   #block(): void {
     this.#blocked = true;
+    this.#kept = null;
     this.scope = undefined;
-    this.#cancel?.();
-    this.#cancel = undefined;
+    this.#stopSave();
   }
 
   /** `reopen`: a purge while the machine is still here asks it again for the copy's thread on screen. */
@@ -761,12 +749,12 @@ export class StartupListState {
    * of no known credential; without `scope`, every one. A page still provisional under another credential stays read-only.
    */
   #marksUnder(scope?: string, own = true): string[] {
-    return [...this.copied].filter(id => { const page = this.#pages.get(id); return scope === undefined || (page ? page.scope === scope : own); });
+    return [...this.copied.keys()].filter(id => { const page = this.#pages.get(id); return scope === undefined || (page ? page.scope === scope : own); });
   }
 
   #unmark(ids: readonly string[]): void {
     if (!ids.length) return;
-    const next = new Set(this.copied);
+    const next = new Map(this.copied);
     for (const id of ids) next.delete(id);
     this.copied = next;
   }

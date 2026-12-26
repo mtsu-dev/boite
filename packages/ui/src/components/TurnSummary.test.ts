@@ -2,6 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { BackgroundTask, Message, Turn } from '@boite/contracts';
 import TurnSummary from './TurnSummary.svelte';
+// Drawn on demand: compiled here, not inside the wait of the test that opens it.
+import './DayUsage.svelte';
 import MessageTurnSummary from './MessageTurnSummary.svelte';
 import type { Store } from '../lib/store.svelte';
 import { clockTime } from '../lib/format';
@@ -99,6 +101,22 @@ test('the startup phase is visible until the agent begins working', () => {
   expect(text('turn-elapsed')).toBe('Working for 8s');
 });
 
+test('a turn that its person stopped says so for as long as its agent takes to end, even one that waits for them', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(STARTED + 8_000);
+  const message = { id: 'prompt', role: 'user', turnId: 'turn-1', parts: [{ type: 'text', text: 'Check the files' }] } as Message;
+  for (const status of ['running', 'waiting']) {
+    running = mount(MessageTurnSummary, { target: document.body, props: {
+      store: { connection: 'ready', clockOffset: 0, stopping: 'turn-1', openThread: { id: 't-1', status, turns: [] } } as unknown as Store,
+      threadId: 't-1', turn: turn({ status: 'running', finishedAt: null, usage: null }), message, messages: [message],
+    } });
+    flushSync();
+    expect(text('turn-elapsed')).toBe('Stopping · 8s');
+    unmount(running, { outro: false });
+    running = null;
+  }
+});
+
 test('while an approval or a question waits on the user, the turn says no "Working for": the card that asks is the one status', () => {
   const message = { id: 'prompt', role: 'user', turnId: 'turn-1', parts: [{ type: 'text', text: 'Push the branch' }] } as Message;
   const show = (status: string) => {
@@ -150,19 +168,23 @@ test('a stale estimate stays quiet: offline, the last update line comes first in
   const line = document.querySelector<HTMLElement>('[data-testid=turn-summary]')!;
   expect(text('turn-last-update')).toBe('Last update 8m ago');
   expect(line.classList.contains('stale')).toBe(true);
-  // The message is a flex column (MessageList): the stale line goes ahead of the words it dates, in the reading ink.
+  // The message is a flex column (MessageList): the stale line, in the reading ink, goes ahead of the words it dates
+  // once the machine stays away. A link that drops for a second moves and resizes nothing.
   const summary = style('TurnSummary.svelte').match(/\.summary\.stale \{([^}]*)\}/)?.[1] ?? '';
-  expect(summary).toContain('order: -1');
   expect(summary).toContain('color: var(--color-foreground)');
+  expect(summary).toContain('animation: away-first 0s var(--dur-away) forwards');
+  expect(summary).not.toMatch(/order|margin/);
+  expect(style('TurnSummary.svelte')).toMatch(/@keyframes away-first \{ to \{ order: -1;/);
   expect(style('MessageList.svelte').match(/\n {2}\.message \{([^}]*)\}/)?.[1]).toMatch(/display: flex;[\s\S]*flex-direction: column/);
   // What the turn said (the estimate) reads after it, smaller and muted: history, not the current state.
   const words = style('AssistantMessage.svelte');
   expect(words).toMatch(/\.stale \.part\[data-kind='text'\] \{[^}]*color: var\(--color-muted-foreground\)/);
-  expect(words).toMatch(/\.stale \.part\[data-kind='text'\] :global\(\.prose\) \{[^}]*font-size: var\(--text-sm\)/);
+  expect(words).toMatch(/\.stale \.part\[data-kind='text'\] :global\(\.prose\) \{ animation: away-history 0s var\(--dur-away\) forwards; \}/);
+  expect(words).toMatch(/@keyframes away-history \{ to \{ font-size: var\(--text-sm\)/);
   // Back online, the line is the turn's clock again, under its words.
   unmount(running, { outro: false });
   running = mount(MessageTurnSummary, { target: document.body, props: {
-    store: { connection: 'ready', booted: true, clockOffset: 0, openThread: { id: 't-1', status: 'running', updatedAt: now, turns: [{ id: 'turn-1' }], background: [] } } as unknown as Store,
+    store: { connection: 'ready', connectionShown: 'ready', booted: true, clockOffset: 0, openThread: { id: 't-1', status: 'running', updatedAt: now, turns: [{ id: 'turn-1' }], background: [] } } as unknown as Store,
     threadId: 't-1', turn: turn({ status: 'running', startedAt: now - 20 * 60_000, finishedAt: null, usage: null }), message, messages: [message],
   } });
   flushSync();
@@ -479,7 +501,7 @@ test('at rest, a line that opens on its step count keeps the count whole: the hi
   // jsdom gets no component CSS from Vite: compile this file's own, under the scope class the render carries.
   const { compile } = await import('svelte/compiler');
   const { readFileSync } = await import('node:fs');
-  const dot = document.querySelector<HTMLElement>('.marks > .dot')!;
+  const dot = document.querySelector<HTMLElement>('.marks .dot')!;
   const scope = [...dot.classList].find((name) => !['dot', 'ui-label'].includes(name))!;
   const source = readFileSync(`${import.meta.dirname}/TurnSummary.svelte`, 'utf8').replace(/<script lang="ts">[\s\S]*?<\/script>/, '<script></script>');
   const style = document.createElement('style');

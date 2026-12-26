@@ -122,13 +122,15 @@ export const strings = {
     onMachine: 'on',
     /** Under a desktop draft's heading, before the folder's whole path: where the agent works. The box says the rest. */
     startIn: 'in',
+    /** The folder a new conversation works in, its path after: a worktree of that project. */
+    startInWorktree: 'in a worktree of',
     changeProject: 'Change project',
     /** The project dropdown's search field and what it says when no project matches. */
     searchProjects: 'Search projects',
     noProjectMatch: 'No project matches "{query}"',
     /** The header badge of a thread working in its own worktree; the title says where. */
     copyBase: 'Copy starting commit · {commit}',
-    offlineBase: 'Remote unavailable at creation. Started from {ref}.',
+    offlineBase: 'The remote had not answered. Started from {ref}.',
     divergedBase: 'Branches diverged. Kept local {ref}.',
     branchHint: 'Working on this branch in its own folder',
   }

@@ -6,10 +6,10 @@ export const fr: Translation = {
     menu: 'Exporter...',
     title: 'Exporter la conversation',
     format: 'Format du fichier',
-    options: 'Inclure dans l’export',
+    options: 'Inclure dans l\'export',
     markdown: 'Markdown (.md)',
     html: 'HTML (.html)',
-    tools: 'Inclure les appels d’outils',
+    tools: 'Inclure les appels d\'outils',
     diffs: 'Inclure les diffs',
     thinking: 'Inclure le raisonnement',
     copy: 'Copier le Markdown',
@@ -21,14 +21,14 @@ export const fr: Translation = {
     loadingTools: 'Lecture des outils ({done}/{total})...',
     savedTo: 'Enregistré dans {path}',
     shareReady: 'Export prêt. Appuyez sur Partager pour enregistrer.',
-    failed: 'Impossible d’exporter la conversation',
+    failed: 'Impossible d\'exporter la conversation',
     notConnected: 'Non connecté',
     connectionChanged: 'La connexion a changé pendant la lecture de la conversation',
-    incompleteHistory: 'Impossible de lire tout l’historique de la conversation',
+    incompleteHistory: 'Impossible de lire tout l\'historique de la conversation',
     incompleteMessage: 'Impossible de lire le message complet {id}',
-    incompleteTool: 'Impossible de lire l’appel d’outil « {name} » dans le message {id} : {reason}',
-    incompleteToolDiffsUpgrade: 'Impossible de lire les diffs de l’appel d’outil « {name} » dans le message {id}, car cette machine exécute un ancien cœur Boite sans projection des diffs seuls. Mettez à jour Boite sur cette machine puis réessayez ({reason}).',
-    desktopTooLarge: 'Les téléchargements sur le bureau sont limités à {limit} Mio. Téléchargez depuis l’application web, désactivez des options ou copiez le Markdown.',
+    incompleteTool: 'Impossible de lire l\'appel d\'outil « {name} » dans le message {id} : {reason}',
+    incompleteToolDiffsUpgrade: 'Impossible de lire les diffs de l\'appel d\'outil « {name} » dans le message {id}, car cette machine exécute un ancien cœur Boite sans projection des diffs seuls. Mettez à jour Boite sur cette machine puis réessayez ({reason}).',
+    desktopTooLarge: 'Les téléchargements sur le bureau sont limités à {limit} Mio. Téléchargez depuis l\'application web, désactivez des options ou copiez le Markdown.',
     doc: {
       conversation: 'Conversation',
       project: 'Projet',
@@ -45,13 +45,13 @@ export const fr: Translation = {
       attachment: 'Pièce jointe',
       input: 'Entrée',
       output: 'Sortie',
-      unverifiedBinaryDiff: 'L’intégrité du patch binaire n’a pas été vérifiée (dépasse la limite de vérification de 4 Mio).',
+      unverifiedBinaryDiff: 'L\'intégrité du patch binaire n\'a pas été vérifiée (dépasse la limite de vérification de 4 Mio).',
     },
   },
 
   chat: {
     accepted: 'Requête acceptée',
-    responseStarted: 'L’agent a commencé à répondre',
+    responseStarted: 'L\'agent a commencé à répondre',
     working: 'Travaille',
     writing: 'Écrit',
     stopped: 'Arrêté',
@@ -100,7 +100,7 @@ export const fr: Translation = {
     backgroundJoin: ', ',
     backgroundOne: { shell: '{count} shell', agent: '{count} agent', monitor: '{count} moniteur', workflow: '{count} workflow', other: '{count} tâche' },
     backgroundMany: { shell: '{count} shells', agent: '{count} agents', monitor: '{count} moniteurs', workflow: '{count} workflows', other: '{count} tâches' },
-    backgroundStop: 'Arrêter l’agent et ce qu’il exécute en arrière-plan',
+    backgroundStop: 'Arrêter l\'agent et ce qu\'il exécute en arrière-plan',
     backgroundChip: 'en arrière-plan',
     toolLive: { command: 'Exécute {subject}', read: 'Lit {subject}', edit: 'Modifie {subject}', write: 'Écrit {subject}', search: 'Cherche {subject}', fetch: 'Récupère {subject}', web: 'Cherche sur le web {subject}', agent: 'Délègue {subject}', other: 'Utilise {subject}' },
     toolDone: { command: 'A exécuté {subject}', read: 'A lu {subject}', edit: 'A modifié {subject}', write: 'A écrit {subject}', search: 'A cherché {subject}', fetch: 'A récupéré {subject}', web: 'A cherché sur le web {subject}', agent: 'A délégué {subject}', other: 'A utilisé {subject}' },
@@ -131,7 +131,7 @@ export const fr: Translation = {
     imagePart: 'Image envoyée avec le message',
     imageUnavailable: "Cette image n'a pas pu être chargée. Revenez dessus pour réessayer.",
     diffHidden: '{count} lignes inchangées',
-    diffIgnoreWhitespace: 'Ignorer les changements d’espaces',
+    diffIgnoreWhitespace: 'Ignorer les changements d\'espaces',
     diffView: 'Affichage',
     diffNoWrap: 'Lignes entières',
     diffWrap: 'Retour à la ligne',
@@ -174,6 +174,13 @@ export const fr: Translation = {
     moveShow: "Voir ce qui a été dit à l'agent",
     moveHide: "Masquer ce qui a été dit à l'agent",
     wake: { routine: 'Routine', event: 'Réveil', 'pull-request': 'Mise à jour de la pull request', delegation: 'Délégation', coordination: 'Coordination entre agents', background: 'Travail en arrière-plan terminé', resume: 'Reprise après un redémarrage' },
+    wakeOpening: {
+      restart: 'Reprise après un redémarrage', crash: 'Reprise après un arrêt inattendu', error: 'Reprise après une erreur', compaction: 'Reprise après une compaction',
+      work: 'Reprise après un travail en arrière-plan interrompu', limit: "Reprise après la remise à zéro de la limite d'usage", chosen: 'Reprise avec le compte ou le modèle choisi',
+      interrupted: 'Reprise du travail interrompu', scheduled: 'Réveil programmé', updated: 'Reprise après la mise à jour de {name}', updateFailed: 'Reprise : la mise à jour de {name} a échoué',
+      updateWaits: "Reprise : la mise à jour de {name} attend d'autres conversations", updateDropped: "Reprise : la mise à jour de {name} n'est plus en attente"
+    },
+    wakeMochi: { created: "Vient d'être créé", reset: 'Remis à zéro', instructions: 'Instructions modifiées', merged: "Vient d'être fusionné", event: '1 événement de projet', events: '{count} événements de projet' },
     wakePullRequest: 'Pull request #{number}',
     wakeJobEnded: 'Tâche terminée',
     wakeShow: "Voir ce que l'agent a lu",
@@ -230,7 +237,7 @@ export const fr: Translation = {
       instructionsLargeOne: "Le fichier d'instructions fait {chars} caractères, au-delà des {limit} conseillés : l'agent risque d'être plus lent et moins précis",
       mirrorFailed: "Une partie de cette conversation n'a pas été copiée dans le stockage de session : cette copie en manque",
       modelFallback: '{from} a refusé ce message avec son filtre de sécurité, il est donc passé à {to}. Votre prochain message repart sur {from}',
-      nothingToCompact: 'Rien de nouveau à compacter : la conversation est trop courte ou vient d’être résumée',
+      nothingToCompact: 'Rien de nouveau à compacter : la conversation est trop courte ou vient d\'être résumée',
     },
     permissionAsk: {
       command: 'Lancer une commande',
@@ -244,7 +251,7 @@ export const fr: Translation = {
       fetch: 'Ouvrir {subject}',
       web: 'Chercher {subject} sur le web',
       agent: 'Lancer un agent auxiliaire',
-      other: 'Utiliser l’outil {tool}'
+      other: 'Utiliser l\'outil {tool}'
     },
     decisionTitle: {
       push: 'Pousser {ref}',
@@ -386,12 +393,12 @@ export const fr: Translation = {
     errorDetails: 'Détails techniques',
     failedAttempts: '{count} tentatives en échec',
     choices: {
-      title: 'Choix que vous n’avez pas demandés',
-      one: '1 choix que vous n’avez pas demandé',
-      many: '{count} choix que vous n’avez pas demandés',
+      title: 'Choix que vous n\'avez pas demandés',
+      one: '1 choix que vous n\'avez pas demandé',
+      many: '{count} choix que vous n\'avez pas demandés',
       or: 'ou',
-      takeOther: 'Prendre l’autre lecture',
-      prompt: 'Prends l’autre lecture : {other}'
+      takeOther: 'Prendre l\'autre lecture',
+      prompt: 'Prends l\'autre lecture : {other}'
     },
     /** A Mermaid block of an answer, drawn (`lib/rich-markdown.ts`). */
     diagram: {
@@ -401,22 +408,22 @@ export const fr: Translation = {
       showBlock: 'Bloc',
       highlighted: 'Mis en avant',
       enlarge: 'Agrandir',
-      failed: 'Ce diagramme n’a pas pu être dessiné : {reason}',
-      unavailable: 'Le diagramme n’a pas pu être dessiné ici.'
+      failed: 'Ce diagramme n\'a pas pu être dessiné : {reason}',
+      unavailable: 'Le diagramme n\'a pas pu être dessiné ici.'
     },
     /** A ```view block of an answer, its HTML shown as a page (`lib/view-block.ts`). The reasons end `failed`. */
     viewBlock: {
       label: 'Vue',
       showView: 'Vue',
-      failed: 'Cette vue n’a pas pu être affichée : {reason}',
-      unavailable: 'La vue n’a pas pu être affichée ici.',
-      timeout: 'elle ne s’est pas chargée à temps',
-      silent: 'sa page n’a pas démarré',
+      failed: 'Cette vue n\'a pas pu être affichée : {reason}',
+      unavailable: 'La vue n\'a pas pu être affichée ici.',
+      timeout: 'elle ne s\'est pas chargée à temps',
+      silent: 'sa page n\'a pas démarré',
       navigated: 'elle a quitté sa propre page'
     },
     /** What stands in for a diagram, a formula or a view an answer is still writing. */
     drawingPending: 'Dessin en cours…',
     /** The tooltip of a formula Temml could not read, its source left as written. */
-    formulaFailed: 'Cette formule n’a pas pu être lue : {reason}'
+    formulaFailed: 'Cette formule n\'a pas pu être lue : {reason}'
   }
 };

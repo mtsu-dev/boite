@@ -1,5 +1,6 @@
 import type { DesktopUpdateStatus, HarnessUpdate, Os, ProviderId, ServerUpdateStatus } from '@boite/contracts';
 import { androidApp, appUpdater, showAppUpdateUi, type UpdateChannel, type UpdatePhase } from './app-update.svelte';
+import { keptText } from './kept-words';
 import { harnessOffered } from './machine-updates';
 import { strings } from './strings';
 import { listedName, workspace, type Machine } from './workspace.svelte';
@@ -86,7 +87,7 @@ function serverPart(server: NonNullable<MachineReading['server']>): PlannedPart 
   const mapped = state[server.phase];
   if (mapped === undefined) return null;
   return { id: 'boite', name: 'Boite', from: server.currentVersion || null, version: server.version, state: mapped, percent: percentOf(server.received, server.total), waitingFor: 0,
-    message: server.phase === 'error' ? server.error : null, startable: server.phase === 'available' || server.phase === 'error' };
+    message: server.phase === 'error' && server.error ? keptText(server.error) : null, startable: server.phase === 'available' || server.phase === 'error' };
 }
 
 /**
@@ -120,7 +121,7 @@ function agentPart(update: HarnessUpdate): PlannedPart | null {
   if (!updating && !harnessOffered(update)) return null;
   return { id: update.providerId, name: update.name, from: update.current, version: update.latest ?? '', state: updating ? 'updating' : update.state === 'failed' ? 'failed' : 'offered',
     ...(update.waitingThreadIds ? { waitingThreadIds: update.waitingThreadIds } : {}),
-    percent: null, waitingFor: update.waitingFor ?? 0, message: update.state === 'failed' ? update.message : null, startable: !updating };
+    percent: null, waitingFor: update.waitingFor ?? 0, message: update.state === 'failed' && update.message ? keptText(update.message) : null, startable: !updating };
 }
 
 /** The parts that are Boite itself rather than an agent. */

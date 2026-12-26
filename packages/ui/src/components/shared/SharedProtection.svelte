@@ -22,7 +22,7 @@
   $effect(() => {
     if (!open || !store.owner) return;
     let alive = true;
-    const parent = store.threads.find(t => t.id === scope.threadId);
+    const parent = store.rowOf(scope.threadId);
     if (parent) choice = {providerId: parent.providerId, accountId: parent.accountId, model: parent.model, effort: parent.effort ?? null, permissionMode: 'default'};
     void Promise.all([store.shared.call('sharedAccess.reviewConfig', {sharedProjectId: scope.sharedProjectId}), store.shared.call('sharedAccess.overrides', {sharedProjectId: scope.sharedProjectId})]).then(([review, files]) => {
       if (!alive) return;

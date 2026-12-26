@@ -1,4 +1,5 @@
 import { shellPresence, watchAttention, type PresenceSource } from './attention';
+import { whenIdle } from './idle';
 import { alignLoops } from './loop-phase';
 
 /** How long without a key or a mouse move, anywhere on the system in the shell, puts the window at rest. */
@@ -25,7 +26,8 @@ export function watchRest(root: HTMLElement = document.documentElement, presence
   const stop = watchAttention((attentive) => {
     const resumed = attentive && root.hasAttribute('data-at-rest');
     root.toggleAttribute('data-at-rest', !attentive);
-    if (resumed) alignLoops(root.ownerDocument);
+    // The gesture that wakes the page is answered first: finding its loops lays the styles out.
+    if (resumed) whenIdle(() => alignLoops(root.ownerDocument));
   }, undefined, presence, REST_IDLE_MS);
   return () => {
     stop();

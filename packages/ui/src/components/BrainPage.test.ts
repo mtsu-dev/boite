@@ -268,3 +268,164 @@ test('an older core without skill rows shows none', async () => {
   await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-enabled"]')).not.toBeNull(); });
   expect(document.querySelector('[data-testid="brain-skill-links"]')).toBeNull();
 });
+
+test('a page opened again shows the brain at once, and a switch waits for what the core holds now', async () => {
+  let config = { path: '/work/brain', enabled: true, globalInstructions: false };
+  let hold: (() => void) | undefined;
+  const call = vi.fn(async (method: string) => {
+    if (method === 'brain.status' && hold !== undefined) await new Promise<void>(resolve => { hold = resolve; });
+    return { config, entries: [], problems: [], git: null, lastSync: null };
+  });
+  const store = { client: client(call), owner: true, connection: 'ready', keep: vi.fn() } as unknown as Store;
+  mounted = mount(BrainPage, { target: document.body, props: { store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-enabled"]')).not.toBeNull(); });
+  unmount(mounted, { outro: false });
+  // Changed from another window while this page was away.
+  config = { ...config, globalInstructions: true };
+  hold = () => undefined;
+  mounted = mount(BrainPage, { target: document.body, props: { store } });
+  flushSync();
+  const control = document.querySelector<HTMLInputElement>('[data-testid="brain-enabled"]')!;
+  expect(control.disabled).toBe(false);
+  control.click();
+  await Promise.resolve();
+  expect(call).not.toHaveBeenCalledWith('brain.configure', expect.anything());
+  hold();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('brain.configure', { ...config, enabled: false }));
+});
+
+test.each([
+  ['a folder typed', { path: '/work/other' }],
+  ['a switch pressed', { enabled: false }],
+])('%s while the page reads the brain again is what gets saved', async (_what, change) => {
+  // Without a folder yet, the field to type one shows at once.
+  let config = 'path' in change ? { path: null, enabled: false } : { path: '/work/brain', enabled: true };
+  let hold: (() => void) | undefined;
+  const call = vi.fn(async (method: string) => {
+    if (method === 'brain.status' && hold !== undefined) await new Promise<void>(resolve => { hold = resolve; });
+    return { config, entries: [], problems: [], git: null, lastSync: null };
+  });
+  const store = { client: client(call), owner: true, connection: 'ready', keep: vi.fn() } as unknown as Store;
+  mounted = mount(BrainPage, { target: document.body, props: { store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-enabled"], [data-testid="brain-path"]')).not.toBeNull(); });
+  unmount(mounted, { outro: false });
+  // Another window asked for the same switch while this page was away: the press still means off.
+  if ('enabled' in change) config = { ...config, ...change };
+  hold = () => undefined;
+  mounted = mount(BrainPage, { target: document.body, props: { store } });
+  flushSync();
+  if ('path' in change) {
+    const field = document.querySelector<HTMLInputElement>('[data-testid="brain-path"]')!;
+    field.value = change.path;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    hold();
+    await vi.waitFor(() => { flushSync(); expect(document.querySelector<HTMLButtonElement>('[data-testid="brain-save"]')!.disabled).toBe(false); });
+    for (let i = 0; i < 10; i++) { await Promise.resolve(); flushSync(); }
+    expect(field.value).toBe(change.path);
+    document.querySelector<HTMLButtonElement>('[data-testid="brain-save"]')!.click();
+  } else {
+    document.querySelector<HTMLInputElement>('[data-testid="brain-enabled"]')!.click();
+    await Promise.resolve();
+    hold();
+  }
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('brain.configure', { path: '/work/brain', enabled: true, ...change }));
+});
+
+/** The page opened a second time: what was kept shows at once, and its own read stays out until `answer`. */
+async function reopened(kept: object) {
+  let answer!: (config: object) => void, fail!: () => void;
+  const heard = new Set<(config: unknown) => void>();
+  const status = (config: unknown) => ({ config, entries: [], problems: [], git: { upstream: 'origin/main' }, lastSync: null });
+  let held = false;
+  const call = vi.fn((method: string, params?: unknown) => method === 'brain.status' && held
+    ? new Promise((resolve, reject) => { answer = config => resolve(status(config)); fail = () => reject(new Error('gone')); })
+    : Promise.resolve(status(method === 'brain.configure' ? params : kept)));
+  const on = (event: string, handler: (config: unknown) => void) => { if (event !== 'brain.configured') return () => {}; heard.add(handler); return () => { heard.delete(handler); }; };
+  const store = { client: { ...client(call as never), on }, owner: true, connection: 'ready', keep: vi.fn() } as unknown as Store;
+  mounted = mount(BrainPage, { target: document.body, props: { store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-enabled"]')).not.toBeNull(); });
+  unmount(mounted, { outro: false });
+  held = true;
+  mounted = mount(BrainPage, { target: document.body, props: { store } });
+  flushSync();
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); flushSync(); };
+  return { store, call, settle, answer: async (config: object) => { answer(config); await settle(); }, fail: async () => { fail(); await settle(); },
+    changedElsewhere: (config: object) => { for (const handler of [...heard]) handler(config); flushSync(); },
+    leave: () => { unmount(mounted!, { outro: false }); mounted = null; },
+    control: (name: string) => document.querySelector<HTMLInputElement>(`[data-testid="brain-${name}"]`)! };
+}
+
+test('a switch pressed while the page reads the brain again is saved though the page goes', async () => {
+  const page = await reopened({ path: '/work/brain', enabled: true, globalInstructions: false });
+  page.control('enabled').click();
+  page.leave();
+  await page.answer({ path: '/work/brain', enabled: true, globalInstructions: true });
+  // On what the read brought, and kept on a machine that follows a home.
+  expect(page.call).toHaveBeenCalledWith('brain.configure', { path: '/work/brain', enabled: false, globalInstructions: true });
+  expect(page.store.keep).toHaveBeenCalledWith(['brain:enabled']);
+});
+
+test('a switch pressed while the page reads the brain again is not sent when the read fails or the machine\'s client changed', async () => {
+  const failed = await reopened({ path: '/work/brain', enabled: true });
+  failed.control('enabled').click();
+  await failed.fail();
+  expect(failed.call).not.toHaveBeenCalledWith('brain.configure', expect.anything());
+  failed.leave();
+  const moved = await reopened({ path: '/work/brain', enabled: true });
+  moved.control('enabled').click();
+  moved.leave();
+  (moved.store as { client: unknown }).client = null;
+  await moved.answer({ path: '/work/brain', enabled: true });
+  expect(moved.call).not.toHaveBeenCalledWith('brain.configure', expect.anything());
+});
+
+test('automatic pull sends only what the press changed, on the policy the core holds now', async () => {
+  const page = await reopened({ path: '/work/brain', enabled: true, autoPull: { onStartup: false, intervalMinutes: 15 } });
+  page.control('startup').click();
+  // Another device had moved the interval while this page was away.
+  await page.answer({ path: '/work/brain', enabled: true, autoPull: { onStartup: false, intervalMinutes: 60 } });
+  expect(page.call).toHaveBeenCalledWith('brain.configure', { path: '/work/brain', enabled: true, autoPull: { onStartup: true, intervalMinutes: 60 } });
+});
+
+test('a read asked before a switch was saved does not undo it, on screen or for the next press', async () => {
+  const before = { path: '/work/brain', enabled: true, globalInstructions: false };
+  const shown = await reopened(before);
+  // The press of the page just left, saved while this one's read is still at Git.
+  shown.changedElsewhere({ ...before, enabled: false });
+  await shown.answer(before);
+  expect(shown.control('enabled').checked).toBe(false);
+  shown.leave();
+  const pressed = await reopened(before);
+  pressed.changedElsewhere({ ...before, enabled: false });
+  pressed.control('startup').click();
+  await pressed.answer(before);
+  expect(pressed.call).toHaveBeenCalledWith('brain.configure', { ...before, enabled: false, autoPull: { onStartup: true, intervalMinutes: 0 } });
+});
+
+test('another folder chosen while the page first reads the brain is the one it shows', async () => {
+  const answers: ((status: object) => void)[] = [];
+  const heard: ((config: object) => void)[] = [];
+  const call = vi.fn(() => new Promise(resolve => { answers.push(resolve); }));
+  const on = (event: string, handler: (config: object) => void) => { if (event === 'brain.configured') heard.push(handler); return () => {}; };
+  mounted = mount(BrainPage, { target: document.body, props: { store: { client: { ...client(call), on }, owner: true, connection: 'ready' } as unknown as Store } });
+  flushSync();
+  const status = (path: string) => ({ config: { path, enabled: true }, entries: [{ kind: 'instructions', name: `${path}/AGENTS.md`, path: 'AGENTS.md', description: '', error: null }], problems: [], git: null, lastSync: null });
+  for (const handler of heard) handler(status('/other').config);
+  answers[0]!(status('/work'));
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  answers[1]!(status('/other'));
+  await vi.waitFor(() => { flushSync(); expect(document.body.textContent).toContain('/other/AGENTS.md'); });
+  expect(document.body.textContent).not.toContain('/work/AGENTS.md');
+});
+
+test('the folder field follows two changes made elsewhere before the page has read either', async () => {
+  const page = await reopened({ path: '/work/brain', enabled: true });
+  page.changedElsewhere({ path: '/work/first', enabled: true });
+  page.changedElsewhere({ path: '/work/second', enabled: true });
+  await page.answer({ path: '/work/second', enabled: true });
+  // Disconnected elsewhere, the folder's field shows, with nothing typed in it.
+  page.changedElsewhere({ path: null, enabled: false });
+  await page.answer({ path: null, enabled: false });
+  expect(page.control('path').value).toBe('');
+});

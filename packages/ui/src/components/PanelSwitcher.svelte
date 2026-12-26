@@ -166,8 +166,8 @@
   .trigger { cursor: pointer; }
   .launcher { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; display: flex; flex-direction: column; width: min(360px, calc(100vw - 24px)); padding: var(--overlay-pad);
     background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay);
-    font-size: var(--text-base); font-weight: 400; animation: pop var(--motion-duration) var(--motion-curve); transform-origin: top right; }
-  .launcher.closing { animation: pop-out var(--motion-duration) var(--motion-curve); pointer-events: none; }
+    font-size: var(--text-base); font-weight: 400; animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead); transform-origin: top right; }
+  .launcher.closing { animation: pop-out var(--motion-duration) var(--motion-curve) var(--motion-lead); pointer-events: none; }
   .launcher:focus { outline: none; }
   .find { flex: none; margin: var(--space-1); }
   /* A row the window's height cuts fades out at the card's edge, so it reads as more below; the end padding is as

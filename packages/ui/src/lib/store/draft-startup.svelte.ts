@@ -7,6 +7,7 @@ import { secureId } from '../secure-id';
 import type { StoreContext } from './context';
 import { AttachmentUploads } from './attachment-uploads';
 import { readyAttachments } from '../draft-attachments';
+import { readyMessageTime } from '../format';
 
 type Prepared = { client: Client; generation: number; draft: Draft; key: string; id: string;
   source: Choice; choice: Choice | null; input: RpcParams<'drafts.prepare'> | null; claimed: boolean };
@@ -20,6 +21,8 @@ export class DraftStartup {
   // while creation claims it would cancel the workspace underneath Send.
   #claiming = $state.raw<Draft | null>(null);
   #hidden = $state(false);
+  /** The draft in a worktree that is on screen, whose project's remote was asked. */
+  #expected: string | null = null;
   /** The preparation whose folder exists now: a draft that starts in a new folder has its images read there. */
   #folder = $state<{ id: string; draft: Draft } | null>(null);
   /** Only for the draft it was made for: a switch makes another draft, whose folder is not made yet. */
@@ -33,6 +36,19 @@ export class DraftStartup {
     visibility();
     document.addEventListener('visibilitychange', visibility);
     const stop = $effect.root(() => {
+      // The remote is asked before a word is written, for whoever pastes and sends at once. A lost connection is no new look.
+      $effect(() => {
+        const s = this.ctx.store;
+        const shown = s.visible && !this.#hidden && s.page === 'chat' && !s.openThread && s.draft?.worktree ? s.draft : null;
+        const projectId = shown?.projectId;
+        const key = projectId ? `${shown.id} ${projectId}` : null;
+        const client = s.connection === 'ready' && s.core?.features?.draftPreparation === true ? this.ctx.client : null;
+        if (!key) this.#expected = null;
+        if (!projectId || !client || this.#expected === key) return;
+        this.#expected = key;
+        // An older core does not know it, and asks the remote as it prepares the draft.
+        untrack(() => client.call('drafts.expect', { projectId }).catch(() => undefined));
+      });
       $effect(() => {
         const s = this.ctx.store;
         const draft = s.draft;
@@ -61,6 +77,7 @@ export class DraftStartup {
 
   async #prepare(made: Prepared, choice: Choice): Promise<void> {
     const s = this.ctx.store;
+    readyMessageTime();
     try {
       const final = await this.ctx.models.prepareDraftChoice(choice, { background: true });
       if (!final || this.#prepared !== made) return;

@@ -6,6 +6,7 @@
   import { bytes, count, duration, gigabytes } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
+  import { recall } from '../lib/page-memory';
   import StatusMark from './StatusMark.svelte';
   import SaveStatus from './SaveStatus.svelte';
   import { Autosave, toggled, typed, whole } from '../lib/autosave.svelte';
@@ -49,12 +50,15 @@
   }
 
   /** The machine's memory, read once: what the three fields resolve against. */
-  let totalBytes = $state<number | null>(null);
+  let totalBytes: number | null = $state(recall(() => store, 'memory', () => totalBytes));
+  let unreadable = $state(false);
+  /** Until the machine answers, the figures of one of this size take their room unseen: nothing under them goes down. */
+  const UNREAD_BYTES = 32 * 1024 ** 3;
   $effect(() => {
     const client = store.client;
     if (store.connection !== 'ready' || !client || untrack(() => totalBytes) !== null) return;
     let stale = false;
-    client.call('resources.machine', {}).then((snapshot) => { if (!stale) totalBytes = snapshot.memory.totalBytes; }, () => {});
+    client.call('resources.machine', {}).then((snapshot) => { if (!stale) totalBytes = snapshot.memory.totalBytes; }, () => { if (!stale) unreadable = true; });
     return () => { stale = true; };
   });
   const MB = 1024 * 1024;
@@ -64,8 +68,8 @@
    * Nothing is saved from here: the fields' own save does that.
    */
   const live = $derived.by(() => {
-    if (!memoryEnabled || totalBytes === null || !whole(memoryBudget, 10, 90) || !whole(memoryCap, 0) || !whole(memoryReserve, 0)) return null;
-    const totalMb = totalBytes / MB;
+    if (!memoryEnabled || (totalBytes === null && unreadable) || !whole(memoryBudget, 10, 90) || !whole(memoryCap, 0) || !whole(memoryReserve, 0)) return null;
+    const totalMb = (totalBytes ?? UNREAD_BYTES) / MB;
     const budgetMb = Math.floor(totalMb * memoryBudget / 100);
     return {
       totalMb,
@@ -104,6 +108,11 @@
   });
   const cpu = (percent: number) => `${Math.round(percent)} %`;
   const mb = (value: number) => count(Math.round(value));
+  /** A derived limit not read yet keeps its line. */
+  const UNREAD_LINE = '\u00a0';
+  /** A reading of the machine's memory over its limit, once each is known. */
+  const reading = (used: number | null | undefined, limitMb: number | undefined) =>
+    (used == null ? strings.resources.unknown : bytes(used)) + (memoryEnabled && limitMb !== undefined ? ` / ${bytes(limitMb * MB)}` : '');
   /**
    * The open conversation's last stop, by the limits that make it: the memory
    * notice leads here, and a reading of "enough memory" alone would not say
@@ -128,7 +137,7 @@
 <!-- Settings' header names the page, on a desktop and a phone alike. -->
 <div class="page" data-testid="resources-page">
 
-  <section class="card" id="settings-limits">
+  <section class="card" class:unread={totalBytes === null} id="settings-limits">
     <h2 class="ui-label-box"><span class="ui-label">{strings.protection.limits}</span><InfoTip gather topic={strings.protection.limits} text="" testid="section-info" /><SaveStatus save={limitsSave} /></h2>
     <label for="{uid}-memory-protection" class="switch-row">
       <span class="text"><span class="ui-label-box"><span class="ui-label" id="{uid}-memory-protection-name">{strings.settings.memoryProtection}</span><InfoTip topic={strings.settings.memoryProtection} text={strings.settings.memoryProtectionHint} /></span><span class="hint" id="{uid}-memory-protection-effect">{strings.settings.effects.memoryProtection}</span></span>
@@ -145,16 +154,16 @@
       </label>
       <label><span class="name"><span class="ui-label">{strings.settings.agentMemoryBudgetPercent}</span><InfoTip topic={strings.settings.agentMemoryBudgetPercent} text={strings.settings.agentMemoryBudgetHint} /></span><span class="field"><input disabled={!memoryEnabled} aria-label={strings.settings.agentMemoryBudgetPercent} data-testid="memory-budget" aria-invalid={!inRange('budget')} oninput={() => { refused = null; }} onchange={(event) => leave('budget', event.currentTarget)} type="number" min="10" max="90" step="1" required bind:value={memoryBudget} />{#if live}<span class="gb" data-testid="memory-budget-gb">{gigabytes(live.budgetMb * MB)}</span>{/if}</span>
         {@render fieldError('budget')}
-        {#if memoryEnabled && store.memory && budgetSaved}<span class="hint" data-testid="memory-budget-resolved">{strings.resources.resolved(mb(store.memory.limits.budgetMb))}</span>{/if}
+        {#if memoryEnabled && budgetSaved}<span class="hint" data-testid="memory-budget-resolved">{store.memory ? strings.resources.resolved(mb(store.memory.limits.budgetMb)) : UNREAD_LINE}</span>{/if}
       </label>
       <label><span class="name"><span class="ui-label">{strings.settings.threadMemoryCapMb}</span><InfoTip topic={strings.settings.threadMemoryCapMb} text={strings.settings.threadMemoryCapHint} /></span><span class="field"><input disabled={!memoryEnabled} aria-label={strings.settings.threadMemoryCapMb} data-testid="memory-cap" aria-invalid={!inRange('cap')} oninput={(event) => { refused = null; if (event.currentTarget.validity.badInput) memoryCap = Number.NaN; }} onchange={(event) => leave('cap', event.currentTarget)} type="number" min="0" max="1048576" placeholder={store.memory ? strings.resources.auto(mb(store.memory.limits.threadMemoryCapMb)) : undefined} bind:value={() => memoryCap || null, (value) => { memoryCap = value ?? 0; }} />{#if live}<span class="gb" data-testid="memory-cap-gb">{gigabytes(live.capMb * MB)}</span>{/if}</span>
         {@render fieldError('cap')}
-        {#if memoryEnabled && memoryCap === 0 && (store.settings?.threadMemoryCapMb ?? 0) === 0 && budgetSaved && store.memory}<span class="hint" data-testid="memory-cap-auto">{strings.resources.auto(mb(store.memory.limits.threadMemoryCapMb))}</span>
+        {#if memoryEnabled && memoryCap === 0 && (store.settings?.threadMemoryCapMb ?? 0) === 0 && budgetSaved}<span class="hint" data-testid="memory-cap-auto">{store.memory ? strings.resources.auto(mb(store.memory.limits.threadMemoryCapMb)) : UNREAD_LINE}</span>
         {:else if memoryEnabled && store.memory && memoryCap > store.memory.limits.budgetMb}<span class="hint" data-testid="memory-cap-capped">{strings.resources.capped(mb(store.memory.limits.budgetMb))}</span>{/if}
       </label>
       <label><span class="name"><span class="ui-label">{strings.settings.memoryReserveMb}</span><InfoTip topic={strings.settings.memoryReserveMb} text={strings.settings.memoryReserveHint} /></span><span class="field"><input disabled={!memoryEnabled} aria-label={strings.settings.memoryReserveMb} data-testid="memory-reserve" aria-invalid={!inRange('reserve')} oninput={() => { refused = null; }} onchange={(event) => leave('reserve', event.currentTarget)} type="number" min="0" max="1048576" required bind:value={memoryReserve} />{#if live}<span class="gb reserve" data-testid="memory-reserve-gb">{gigabytes(live.reserveMb * MB)}</span>{/if}</span>
         {@render fieldError('reserve')}
-        {#if memoryEnabled && memoryReserve === 0 && (store.settings?.memoryReserveMb ?? 0) === 0 && store.memory}<span class="hint" data-testid="memory-reserve-auto">{strings.resources.auto(mb(store.memory.limits.memoryReserveMb))}</span>
+        {#if memoryEnabled && memoryReserve === 0 && (store.settings?.memoryReserveMb ?? 0) === 0}<span class="hint" data-testid="memory-reserve-auto">{store.memory ? strings.resources.auto(mb(store.memory.limits.memoryReserveMb)) : UNREAD_LINE}</span>
         {:else if memoryEnabled && inRange('reserve') && store.memory?.availableBytes != null && memoryReserve * 1048576 > store.memory.availableBytes}<span class="hint" data-testid="memory-reserve-above">{strings.resources.reserveAbove(bytes(store.memory.availableBytes))}</span>{/if}
       </label>
     </form>
@@ -177,13 +186,11 @@
   </section>
   <section class="card" data-testid="memory-status">
     <h2>{strings.resources.memory}</h2>
-    {#if store.memory}
-      <dl class="memory-reading">
-        <div><dt>{memoryEnabled ? strings.resources.agents : strings.resources.agentsOnly}</dt><dd>{bytes(store.memory.agentBytes)}{#if memoryEnabled}{' / '}{bytes(store.memory.limits.budgetMb * 1048576)}{/if}</dd></div>
-        <div><dt>{memoryEnabled ? strings.resources.available : strings.resources.availableOnly}</dt><dd>{store.memory.availableBytes === null ? strings.resources.unknown : bytes(store.memory.availableBytes)}{#if memoryEnabled}{' / '}{bytes(store.memory.limits.memoryReserveMb * 1048576)}{/if}</dd></div>
-        <div><dt>{strings.resources.state}</dt><dd data-state={memoryEnabled ? store.memoryState : 'ok'}>{memoryEnabled ? strings.resources.states[store.memoryState ?? store.memory.state] : strings.resources.protectionOff}</dd></div>
-      </dl>
-    {:else}<p class="hint">{strings.resources.unknown}</p>{/if}
+    <dl class="memory-reading">
+      <div><dt>{memoryEnabled ? strings.resources.agents : strings.resources.agentsOnly}</dt><dd>{reading(store.memory?.agentBytes, store.memory?.limits.budgetMb)}</dd></div>
+      <div><dt>{memoryEnabled ? strings.resources.available : strings.resources.availableOnly}</dt><dd>{reading(store.memory?.availableBytes, store.memory?.limits.memoryReserveMb)}</dd></div>
+      <div><dt>{strings.resources.state}</dt><dd data-state={memoryEnabled ? store.memoryState : 'ok'}>{memoryEnabled ? store.memory ? strings.resources.states[store.memoryState ?? store.memory.state] : strings.resources.unknown : strings.resources.protectionOff}</dd></div>
+    </dl>
   </section>
   <!-- The live list, led by the switch that closes what a closed thread left running. -->
   <section class="card" id="settings-tasks">
@@ -273,6 +280,7 @@
   .budget-key::before { background: var(--color-accent); }
   .cap-key::before { width: 2px; border-radius: 0; background: var(--color-foreground); }
   .reserve-key::before { background: repeating-linear-gradient(135deg, var(--color-muted-foreground) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--color-muted-foreground); }
+  .unread :is(.gb, .memory-map) { visibility: hidden; }
   .legend .total { display: inline-flex; align-items: center; margin-left: auto; }
   form .name { display: inline-flex; align-items: center; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   /* A PID and a run time are figures, not code: the sans in tabular figures, at the size of the name beside them. */

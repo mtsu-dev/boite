@@ -132,7 +132,7 @@ test('an archived row offers only its restore under the pointer; the owner remov
 test('removing a project that never held a conversation does not warn that its conversations stop', async () => {
   const { confirm } = await import('../lib/confirm.svelte');
   const { strings } = await import('../lib/strings');
-  const store = { ...iconless, owner: true, connection: 'ready', projects: [], threadsOf: () => [], archiveProject: vi.fn(), removeProject: vi.fn() };
+  const store = { ...iconless, owner: true, connection: 'ready', projects: [], glancesOf: () => [], archiveProject: vi.fn(), removeProject: vi.fn() };
   const held = project({ archived: true });
   running = mount(ProjectShelf, {
     target: document.body,

@@ -149,10 +149,10 @@
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
     overflow: hidden;
-    animation: pop var(--motion-duration) var(--motion-curve);
+    animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
   .dialog:focus { outline: none; }
-  .dialog.closing { animation: pop-out var(--motion-duration) var(--motion-curve); }
+  .dialog.closing { animation: pop-out var(--motion-duration) var(--motion-curve) var(--motion-lead); }
   .head { display: flex; align-items: center; gap: 12px; padding: 14px 12px 12px 18px; border-bottom: 1px solid var(--color-border); }
   .glyph { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-md); background: var(--color-active); color: var(--color-muted-foreground); }
   .who { flex: 1; min-width: 0; display: grid; gap: 3px; }

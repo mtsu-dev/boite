@@ -81,7 +81,7 @@
   } = $props();
   let owner = $derived(machine.store);
   const digit = $derived(sidebarRows.numberOf(owner, thread.id));
-  const away = $derived(owner.connection !== 'ready');
+  const away = $derived(owner.connectionShown !== 'ready');
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
   /** Under Hidden until later: when the row comes back. */
@@ -303,7 +303,7 @@
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    out:collapseRow|global={() => !owner.threads.some(entry => entry.id === thread.id)}
+    out:collapseRow|global={() => owner.rowOf(thread.id) === undefined}
     class="thread"
     class:open
     class:unread={thread.unread}

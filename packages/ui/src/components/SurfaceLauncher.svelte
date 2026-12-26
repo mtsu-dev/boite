@@ -78,7 +78,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    animation: rise var(--dur-3) var(--ease-out-quint);
+    animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead);
     /* A card the panel's height cuts fades out at its edge, so the grid reads as more below (a phone held sideways). */
     mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent);
     padding-bottom: var(--space-6);

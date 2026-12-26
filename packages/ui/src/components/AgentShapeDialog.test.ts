@@ -75,3 +75,16 @@ test('what the agent sees covers the conversation while it is open: the screen h
   await expect.poll(() => q('agent-shape')).toBeNull();
   expect(chatCovers.open).toBe(0);
 });
+
+test('Settings opening over the conversation closes what the agent sees', async ({ ready }) => {
+  const { store, client } = await ready();
+  const thread = await client.call('threads.create', { projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-opus-5-5' });
+  await store.open(thread.id);
+  view = mount(ContextControl, { target: document.body, props: { store } });
+  flushSync(); openPopup();
+  q('context-agent-shape')!.click(); flushSync();
+  await expect.poll(() => q('agent-shape')).not.toBeNull();
+  store.showSettings(); flushSync();
+  await expect.poll(() => q('agent-shape')).toBeNull();
+  expect(chatCovers.open).toBe(0);
+});

@@ -124,7 +124,7 @@
     display: grid;
     gap: 6px;
     padding: 14px 0;
-    animation: rise var(--dur-3) var(--ease-out-quint);
+    animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
   :global(.request) + .request { border-top: 1px solid var(--color-border); }
   :global(h2) + .request { padding-top: 0; }

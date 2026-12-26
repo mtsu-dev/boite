@@ -77,7 +77,7 @@ export function mentionText(source: MentionSource, target: Store): string | null
   if (!here && !core) return null;
   if (!core && source.threadId === key) return null;
   const address = core ? `@${core}/${source.threadId}` : `@${source.threadId}`;
-  const title = (source.title ?? source.store.threads.find(thread => thread.id === source.threadId)?.title)?.replace(/\s+/g, ' ').trim();
+  const title = (source.title ?? source.store.rowOf(source.threadId)?.title)?.replace(/\s+/g, ' ').trim();
   return title ? `${address} (${title})` : address;
 }
 

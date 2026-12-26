@@ -40,7 +40,7 @@ export const fr: Translation = {
     file: 'Fichier des raccourcis',
     openFile: 'Ouvrir le fichier',
     copyPath: 'Copier le chemin',
-    openFailed: 'Impossible d’ouvrir le fichier : {reason}',
+    openFailed: 'Impossible d\'ouvrir le fichier : {reason}',
     fileHint:
       'Des identifiants de commande associés à des raccourcis comme "mod+shift+k", à une liste de raccourcis, ou null pour retirer une touche. Dans une liste, {"key": "mod+shift+k", "when": "terminal"} ne fonctionne que dans un terminal et "outside-terminal" partout ailleurs. mod vaut Ctrl ici et Cmd sur un Mac. Les entrées absentes gardent leur valeur par défaut.',
     id: 'Identifiant',

@@ -154,6 +154,16 @@ agents working for agents) are counted in the preview. Only
 `transcripts.compactUnlinked` archives them, under `session:<id>`, only in
 account directories Boite made, and no mode erases them.
 
+The Rust core (`crates/core/src/transcripts/`) runs its pass once a day. With
+`transcriptStorage.unlinked` (`features.unlinkedSessions`, off by default) that
+pass packs the sessions no conversation names too, once nothing wrote to them for
+seven days. It then also reads the folders of the logins the person has on the
+machine (`Whose::Theirs`), and so do the preview and `transcripts.compactUnlinked`.
+It is off by default because a session begun in a terminal is one that no
+conversation names, and its program no longer resumes it from a pack. An id that a
+conversation names under any account stays, and so does a Codex rollout begun by
+the agent of one (`parent_thread_id`).
+
 ## Limits
 
 - The journal file does not shrink when conversations leave it; SQLite reuses

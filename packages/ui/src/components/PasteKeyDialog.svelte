@@ -41,10 +41,9 @@
 
   onDestroy(() => { choose = undefined; reveal = undefined; });
   $effect(() => { if (overlay.open) return mobileOverlay(close); });
-  $effect(() => {
-    const owner = store, thread = store.openThread?.id, draft = store.draft?.id;
-    return () => { if (owner !== store || thread !== store.openThread?.id || draft !== store.draft?.id) close(); };
-  });
+  // Settings opens over the conversation too. A teardown reads the values from before the change, so it compares none.
+  const place = $derived([store.page, store.openThread?.id, store.draft?.id].join(' '));
+  $effect(() => { void [store, place]; return close; });
 
   export function intercept(event: ClipboardEvent, box: HTMLTextAreaElement): boolean {
     const raw = event.clipboardData?.getData?.('text/plain') ?? '';
@@ -167,7 +166,7 @@
     border: 1px solid var(--overlay-edge);
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
-    animation: pop var(--motion-duration) var(--motion-curve);
+    animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
   .dialog.closing { animation-name: pop-out; }
   header { display: flex; align-items: center; gap: var(--space-2); color: var(--color-live); }

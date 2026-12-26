@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import type { ThreadSummary } from '@boite/contracts';
 import { railBotState, threadsNeedingYou } from './app-rail';
 import { activityFeed } from './activity-feed';
+import { threadList } from '../test/thread-list';
 
 test("a mochi's picture reads its thread first, then its snapshot, a question outranking work", () => {
   const active = { status: 'active' } as const;
@@ -15,20 +16,20 @@ test("a mochi's picture reads its thread first, then its snapshot, a question ou
 });
 
 test("the needs-you count is Activity's waiting rows: a mochi's, a helper's and an archived thread count elsewhere, a mochi's worker for itself", () => {
-  const base = { unread: false, backgroundWork: undefined, openQuestions: undefined };
+  const base = { unread: false, archived: false, backgroundWork: undefined, openQuestions: undefined };
   const waiting = { ...base, status: 'waiting' as const };
   const store = {
-    threads: [
+    ...threadList([
       { id: 'a', ...waiting },
       { id: 'b', ...base, status: 'running' as const },
       { id: 'c', ...waiting, archived: true },
       { id: 'd', ...waiting, agentSessionId: 'bot' },
       { id: 'f', ...waiting, parentThreadId: 'a' },
       { id: 'g', ...waiting, parentThreadId: 'd' },
-    ] as unknown as ThreadSummary[],
+    ]),
     subagents: (id: string) => (id === 'b' ? { count: 1, asking: 1 } : 0),
   };
-  expect(threadsNeedingYou([store, { threads: [{ id: 'a', ...waiting }] as unknown as ThreadSummary[], subagents: () => 0 }])).toBe(4);
+  expect(threadsNeedingYou([store, threadList([{ id: 'a', ...waiting }])])).toBe(4);
 });
 
 test("the rail's badge is the number of Activity's Needs you rows: a failure counts, a sub-agent under its parent once, news never", () => {
@@ -44,7 +45,7 @@ test("the rail's badge is the number of Activity's Needs you rows: a failure cou
     thread('done', { unread: true }),
     thread('busy', { status: 'running' })
   ];
-  const store = { threads, pendingQuestions: [], pendingPermissions: [], subagents: () => 0 as const };
+  const store = { ...threadList(threads), pendingQuestions: [], pendingPermissions: [], subagents: () => 0 as const };
   const needs = activityFeed(threads.map(t => ({ machine: { id: 'm', store }, thread: t, project: undefined }))).filter(row => row.section === 'needs');
   expect(needs.map(row => row.thread.id)).toEqual(['asks', 'question', 'parent', 'failed']);
   expect(threadsNeedingYou([store])).toBe(needs.filter(row => !row.nested).length);

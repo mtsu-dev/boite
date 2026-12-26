@@ -131,7 +131,7 @@ export class Terminals {
   restoreTerminal(threadId: ThreadId): void {
     const s = this.ctx.store;
     if (!s.owner || this.terminalShown(threadId) || this.readStored(threadId)?.open !== true) return;
-    if ((s.openThread?.id === threadId ? s.openThread : s.threads.find((t) => t.id === threadId))?.archived) return;
+    if ((s.openThread?.id === threadId ? s.openThread : s.rowOf(threadId))?.archived) return;
     this.showTerminal(threadId);
   }
 

@@ -6,8 +6,8 @@ import type { Store } from './store.svelte';
  * stopped from here, so the transcript shows its last known state, still, and
  * offers no Stop. The composer's offline notice reads the same condition.
  */
-export function machineAway(store: Pick<Store, 'connection' | 'booted'>): boolean {
-  return store.connection !== 'ready' && (store.connection === 'closed' || store.booted);
+export function machineAway(store: Pick<Store, 'connectionShown' | 'booted'>): boolean {
+  return store.connectionShown !== 'ready' && (store.connectionShown === 'closed' || store.booted);
 }
 
 /** When a thread last heard from its machine, on the core's clock: its last change or its turn's last activity. */

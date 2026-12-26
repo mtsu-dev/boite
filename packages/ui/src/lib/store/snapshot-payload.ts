@@ -1,4 +1,4 @@
-import { projectMessage, type Thread, type TransportOptions } from '@boite/contracts';
+import { lightMessage, type Thread, type TransportOptions } from '@boite/contracts';
 import { SNAPSHOT_BYTES } from '../thread-snapshots';
 import { resumeRequest } from '../thread-rows';
 
@@ -22,7 +22,7 @@ export async function snapshotPayload(thread: Thread, transport: TransportOption
     if (index && index % BATCH === 0 && !await pause()) return undefined;
     const message = messages[index]!;
     if (message.parts.some(part => part.type === 'secret_request')) return null;
-    const light = transport ? projectMessage(message, transport) : message;
+    const light = transport ? lightMessage(message, transport) : message;
     if (!append((index ? ',' : '') + JSON.stringify(light))) return null;
   }
   if (!append('],"turns":[')) return null;

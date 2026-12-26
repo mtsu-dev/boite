@@ -1,9 +1,11 @@
 import { expect, test } from 'vitest';
-import { compareEntries, compareRecent, compareThreads } from './thread-order';
+import { compareRecent, inOrder } from './thread-order';
+import { threadList } from '../test/thread-list';
 import { recentDays } from './recent-days';
 import { dayBreaks, dayDate, dayHeads, dayLabel } from './day-breaks';
 
-const base = { pinned: false, status: 'idle' as const, lastUserMessageAt: null, createdAt: 0 };
+const base = { archived: false, pinned: false, unread: false, status: 'idle' as const, lastUserMessageAt: null, createdAt: 0 };
+const ordered = ({ glances }: ReturnType<typeof threadList>) => inOrder(glances.all, row => row).map(row => row.id);
 
 test('pinned first, then waiting, running, queued, idle, then the last message', () => {
   const rows = [
@@ -14,7 +16,7 @@ test('pinned first, then waiting, running, queued, idle, then the last message',
     { ...base, id: 'waiting', status: 'waiting' as const, lastUserMessageAt: 2 },
     { ...base, id: 'pinned', pinned: true, createdAt: 5 }
   ];
-  expect(rows.sort(compareThreads).map((t) => t.id)).toEqual(['pinned', 'waiting', 'running', 'queued', 'new-idle', 'old-idle']);
+  expect(ordered(threadList(rows))).toEqual(['pinned', 'waiting', 'running', 'queued', 'new-idle', 'old-idle']);
 });
 
 test('one status order: the user\'s turn (a question asked at work, a helper that asks), then a failure, then work', () => {
@@ -24,27 +26,25 @@ test('one status order: the user\'s turn (a question asked at work, a helper tha
     { ...base, id: 'asks-at-work', status: 'running' as const, openQuestions: 1, lastUserMessageAt: 1 },
     { ...base, id: 'helper-asks', status: 'running' as const, lastUserMessageAt: 2 }
   ];
-  const store = { subagents: (id: string) => (id === 'helper-asks' ? { count: 1, asking: 1 } : 0) };
-  const entries = rows.map(thread => ({ thread, machine: { store } }));
-  expect(entries.sort(compareEntries).map(entry => entry.thread.id)).toEqual(['helper-asks', 'asks-at-work', 'failed', 'running']);
-  // Without the helpers, a thread's own state decides.
-  expect(rows.sort(compareThreads).map(t => t.id)).toEqual(['asks-at-work', 'failed', 'running', 'helper-asks']);
+  const helper = { ...base, id: 'helper', parentThreadId: 'helper-asks', status: 'waiting' as const };
+  expect(ordered(threadList([...rows, helper])).filter(id => id !== 'helper')).toEqual(['helper-asks', 'asks-at-work', 'failed', 'running']);
+  // Without the helper, a thread's own state decides.
+  expect(ordered(threadList(rows))).toEqual(['asks-at-work', 'failed', 'running', 'helper-asks']);
 });
 
 test('Recent reads in strict time order under its pins: a thread that asks keeps its place by time', () => {
-  const store = { subagents: () => 0 as const };
-  const rows = [
+  const { glances } = threadList([
     { ...base, id: 'asks-old', status: 'waiting' as const, lastUserMessageAt: 1 },
     { ...base, id: 'quiet-new', lastUserMessageAt: 9 },
     { ...base, id: 'working-mid', status: 'running' as const, lastUserMessageAt: 5 },
     { ...base, id: 'pinned-old', pinned: true, lastUserMessageAt: 0 }
-  ].map(thread => ({ thread, machine: { store } }));
-  expect(rows.sort(compareRecent).map(entry => entry.thread.id)).toEqual(['pinned-old', 'quiet-new', 'working-mid', 'asks-old']);
+  ]);
+  expect([...glances.all].sort(compareRecent).map(row => row.id)).toEqual(['pinned-old', 'quiet-new', 'working-mid', 'asks-old']);
 });
 
 test('Recent keeps its pins on top and heads the rest by day, the day the user last spoke in each', () => {
   const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
-  const entry = (id: string, spoke: number, pinned = false) => ({ id, thread: { pinned, lastUserMessageAt: spoke, createdAt: at(1, 1) } });
+  const entry = (id: string, spoke: number, pinned = false) => ({ id, glance: { pinned, at: spoke } });
   const rows = [entry('pin', at(1, 9), true), entry('a', at(9, 14)), entry('b', at(8, 20)), entry('c', at(8, 7))];
   expect(recentDays(rows).map(row => 'day' in row ? new Date(row.day).getDate() : row.id)).toEqual(['pin', 9, 'a', 8, 'b', 'c']);
   // Everything from one day: no head, the pin and the day's rows as they were.

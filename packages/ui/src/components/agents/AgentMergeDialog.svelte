@@ -378,11 +378,11 @@
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 70; display: flex; align-items: flex-start; justify-content: center; padding-top: min(8vh, 72px);
-    background: var(--color-scrim); animation: fade var(--dur-2) var(--ease-out-quint); }
+    background: var(--color-scrim); animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   .scrim.closing { animation-name: fade-out; pointer-events: none; }
   .dialog { width: min(760px, calc(100vw - 32px)); max-height: min(86vh, 760px); display: flex; flex-direction: column;
     background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay);
-    overflow: hidden; animation: pop var(--dur-2) var(--ease-out-quint); color: var(--color-foreground); }
+    overflow: hidden; animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead); color: var(--color-foreground); }
   .dialog.closing { animation-name: pop-out; }
   .dialog:focus { outline: none; }
   .head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 14px 12px 18px; }
@@ -407,7 +407,7 @@
   /* Stepped aside: one bar under the title bar, over the conversation's head and clear of its composer, back to the screen or closing it. */
   .aside-bar { position: fixed; left: 50%; top: calc(var(--titlebar) + 8px + env(safe-area-inset-top)); z-index: 70; display: flex; align-items: center; gap: 4px; padding: 6px;
     transform: translateX(-50%); background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay);
-    animation: pop var(--dur-2) var(--ease-out-quint); }
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   .aside-bar .primary { gap: 6px; }
   .mrow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: var(--row); padding: 6px 8px; border-radius: var(--radius-md); cursor: pointer;
     transition: background var(--dur-2) var(--ease-out-quint); }

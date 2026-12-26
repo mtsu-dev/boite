@@ -1,5 +1,6 @@
 import type { AgentBrowserTab } from '@boite/contracts';
 import type { Store } from './store.svelte';
+import { parseUrl } from './parse-url';
 import { rightPanel } from './right-panel.svelte';
 import { liveViews } from './live-view.svelte';
 
@@ -53,7 +54,7 @@ export function agentBrowserActivity(current: () => Store, onshow: () => void) {
   function page(tabs: AgentBrowserTab[]) {
     const tab = tabs.find(item => item.active) ?? tabs[0];
     // Page titles, path segments and queries may contain private sign-in details.
-    host = tab && URL.canParse(tab.url) ? new URL(tab.url).hostname : '';
+    host = (tab && parseUrl(tab.url)?.hostname) ?? '';
   }
   const threadId = $derived(current().openThread?.id);
 

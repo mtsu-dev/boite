@@ -15,10 +15,13 @@
    */
   let { row, name, open, onalert }: {
     row: AccountQuota; name: string; open: boolean;
-    onalert: (accountId: string, period: QuotaAlertPeriod, thresholds: number[]) => Promise<void>;
+    onalert: (accountId: string, period: QuotaAlertPeriod, thresholds: number[]) => Promise<boolean>;
   } = $props();
   const uid = $props.id();
-  let saving = $state<QuotaAlertPeriod | null>(null);
+  let saving = $state.raw<QuotaAlertPeriod[]>([]);
+  let saved: Promise<unknown> = Promise.resolve();
+  /** What the presses under way saved, read before the row: the row of a card that has left no longer changes. */
+  let kept: Partial<Record<QuotaAlertPeriod, number[]>> = {};
   /** The period whose custom field is open, and what it holds. */
   let editing = $state<QuotaAlertPeriod | null>(null);
   let draft = $state('');
@@ -26,16 +29,15 @@
   /** The periods with a window to watch, and any already set whose window the last reading lacks. */
   let periods = $derived(alertPeriods(row));
 
-  async function save(period: QuotaAlertPeriod, thresholds: number[]) {
-    if (saving) return;
-    saving = period;
-    try { await onalert(row.accountId, period, thresholds); }
-    finally { saving = null; }
-  }
-
-  function toggle(period: QuotaAlertPeriod, left: number) {
-    const chosen = row.alerts?.[period] ?? [];
-    void save(period, chosen.includes(left) ? chosen.filter((value) => value !== left) : [...chosen, left]);
+  /** One change after the other: the custom field saves as it is left, and the press that leaves it is another. A second press on a share undoes the first, answered by then. */
+  function toggle(period: QuotaAlertPeriod, left: number, add = false) {
+    saving = [...saving, period];
+    saved = saved.then(async () => {
+      const chosen = kept[period] ?? row.alerts?.[period] ?? [], others = chosen.filter((value) => value !== left);
+      const next = add || !chosen.includes(left) ? [...others, left] : others;
+      try { if (await onalert(row.accountId, period, next)) kept[period] = next; }
+      finally { saving = saving.slice(1); if (!saving.length) kept = {}; }
+    });
   }
 
   /** A whole percentage from 0 to 99 joins the list; anything else closes the field and saves nothing. */
@@ -45,7 +47,7 @@
     const left = Number(draft.trim());
     const chosen = row.alerts?.[period] ?? [];
     if (draft.trim() === '' || !Number.isInteger(left) || left < 0 || left > 99 || chosen.includes(left)) return;
-    void save(period, [...chosen, left]);
+    toggle(period, left, true);
   }
 
   function focus(node: HTMLInputElement) { node.focus(); }
@@ -65,10 +67,10 @@
       {@const shown = [...new Set([...QUOTA_ALERT_PRESETS, ...chosen])].sort((a, b) => b - a)}
       <div class="line">
         <span class="period ui-label" id="{uid}-{period}">{strings.quotas.alertPeriods[period]}</span>
-        <div class="chips" role="group" aria-labelledby="{uid}-{period}" aria-busy={saving === period}>
+        <div class="chips" role="group" aria-labelledby="{uid}-{period}" aria-busy={saving.includes(period)}>
           {#each shown as left (left)}
             {@const on = chosen.includes(left)}
-            <button type="button" class="ui-chip" class:on class:custom={!QUOTA_ALERT_PRESETS.includes(left)} aria-pressed={on} disabled={saving !== null}
+            <button type="button" class="ui-chip" class:on class:custom={!QUOTA_ALERT_PRESETS.includes(left)} aria-pressed={on}
               title={QUOTA_ALERT_PRESETS.includes(left) ? undefined : fill(strings.quotas.alertRemove, { percent: String(left) })}
               data-testid="quota-alert-{period}-{left}" onclick={() => toggle(period, left)}>
               <span class="ui-label">{fill(strings.quotas.alertAt, { percent: String(left) })}</span>
@@ -80,7 +82,7 @@
               onkeydown={(event) => { if (event.key === 'Enter') commit(period); else if (event.key === 'Escape') { event.stopPropagation(); editing = null; } }}
               onblur={() => commit(period)} />
           {:else if chosen.length < QUOTA_ALERT_MAX}
-            <button type="button" class="ui-chip add" disabled={saving !== null} data-testid="quota-alert-{period}-custom" onclick={() => { draft = ''; editing = period; }}>
+            <button type="button" class="ui-chip add" data-testid="quota-alert-{period}-custom" onclick={() => { draft = ''; editing = period; }}>
               <Plus size={13} aria-hidden="true" /><span class="ui-label">{strings.quotas.alertCustom}</span>
             </button>
           {/if}

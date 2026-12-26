@@ -18,7 +18,7 @@ export const fr: Translation = {
       network: 'Réseau'
     },
     none: 'Le fichier ne verrouille rien.',
-    failedClosed: 'Le fichier est illisible : chaque réglage qu’il peut verrouiller prend sa valeur la plus stricte jusqu’à sa correction.',
+    failedClosed: 'Le fichier est illisible : chaque réglage qu\'il peut verrouiller prend sa valeur la plus stricte jusqu\'à sa correction.',
     problemsOne: 'La politique de votre organisation a un problème',
     problemsMany: 'La politique de votre organisation a {count} problèmes',
     closedTitle: 'La politique de votre organisation est illisible',
@@ -29,13 +29,13 @@ export const fr: Translation = {
     quotasOff: 'Votre organisation a désactivé la lecture des quotas sur cette machine : aucune limite n\'est lue pour vos comptes.',
     browserOff: 'Votre organisation a désactivé le navigateur des agents sur {machine}.',
     keys: {
-      analytics: 'Statistiques d’usage',
-      'updates.app': 'Mises à jour de l’app',
+      analytics: 'Statistiques d\'usage',
+      'updates.app': 'Mises à jour de l\'app',
       'updates.server': 'Mises à jour du serveur',
       'updates.agents': 'Mises à jour des agents',
       'providers.allow': 'Fournisseurs autorisés',
       'providers.deny': 'Fournisseurs bloqués',
-      gateway: 'Passerelle d’abonnement',
+      gateway: 'Passerelle d\'abonnement',
       'gateway.allowedBaseUrls': 'Adresses de passerelle autorisées',
       quotaReads: 'Lecture des quotas',
       'plugins.install': 'Installation de plugins',
@@ -44,7 +44,7 @@ export const fr: Translation = {
       dictation: 'Dictée',
       'previews.remoteResources': 'Ressources distantes dans les aperçus',
       agentBrowser: 'Navigateur des agents',
-      'agentBrowser.searchUrl': 'Recherche de la barre d’adresse',
+      'agentBrowser.searchUrl': 'Recherche de la barre d\'adresse',
       agentDesktop: 'Bureau des agents',
       'network.lan': 'Accès au réseau local',
       'network.tailscaleServe': 'HTTPS Tailscale',
@@ -58,7 +58,7 @@ export const fr: Translation = {
       mochiRemoteAccess: 'Accès à distance aux mochis'
     },
     values: {
-      // Beside labels of every gender and number ("Mises à jour de l’app", "Fournisseurs autorisés"): a word that agrees with all.
+      // Beside labels of every gender and number ("Mises à jour de l'app", "Fournisseurs autorisés"): a word that agrees with all.
       on: 'Oui',
       off: 'Non',
       basic: 'Basiques au plus',

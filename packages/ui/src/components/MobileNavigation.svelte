@@ -1,6 +1,6 @@
 <script lang="ts">
   import { appMark } from '../lib/app-update.svelte';
-  import { needsYou, rowAsks } from '../lib/status-order';
+  import { needsYou } from '../lib/status-order';
   import { tick, untrack } from 'svelte';
   import IncidentsEntry from './IncidentsEntry.svelte';
   import WindowList from './WindowList.svelte';
@@ -29,6 +29,7 @@
   import { contextMenu } from '../lib/context-menu.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
+  import { showDecision } from '../lib/decision-tail.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { mobileChrome } from '../lib/mobile-chrome.svelte';
@@ -52,19 +53,22 @@
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { activeProject, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
   import { workingThread } from '../lib/recent.svelte';
-  import { compareEntries, compareRecent } from '../lib/thread-order';
+  import { entryKey, listEntries, listEntry, rankedEntries, type ListEntry } from '../lib/list-entry';
+  import type { Glance } from '../lib/store/glances.svelte';
+  import { workingIn } from '../lib/work-counts';
+  import { compareRecent } from '../lib/thread-order';
   import { recentDays } from '../lib/recent-days';
   import { rowPlaces, type RowPlace } from '../lib/row-place';
   import { feedWhere } from '../lib/feed-row';
   import { hostName, projectHomonyms } from '../lib/machine-host';
-  import { activityFeed, feedGroups, feedTarget, storeNeeds, type FeedKind, type FeedVerb } from '../lib/activity-feed';
+  import { activityFeed, feedGroups, feedTarget, storeNeeds, type FeedRow } from '../lib/activity-feed';
   import { tabHeader } from '../lib/tab-header.svelte';
   import EmptyState from './EmptyState.svelte';
   import ActivityFilters from './ActivityFilters.svelte';
   import ActivityUpdates from './ActivityUpdates.svelte';
   import ActivityFile from './ActivityFile.svelte';
   import { threadsNeedingYou } from '../lib/app-rail';
-  import { needsUser, projectRollup, threadState } from '../lib/thread-state';
+  import { projectRollup } from '../lib/thread-state';
   import { foldQuiet } from '../lib/card-fold';
   import { minuteClock } from '../lib/clock.svelte';
   import { whenIdle } from '../lib/idle';
@@ -74,7 +78,7 @@
   import { contactsParts } from '../lib/contacts-entry';
   import { carryTitle } from '../lib/mobile-title';
   import { ScreenSlide } from '../lib/screen-slide.svelte';
-  import { doneFilter, feedPlace, feedThread, inbox } from '../lib/inbox.svelte';
+  import { doneFilter, feedPlace, inbox } from '../lib/inbox.svelte';
   import { followActivityReturn, leaveForAct, restoreActivity } from '../lib/activity-return.svelte';
 
   let { store, recover = false, onleavesettings = () => store.showChat(), screen = $bindable('chat'), tabbed = $bindable(false) }: {
@@ -153,8 +157,8 @@
    * there. Activity, Bots and Contacts gather every machine's rows, so there it only says trouble.
    */
   let gathered = $derived(store.page === 'agents' || store.page === 'home' || (store.page === 'chat' && headerList === 'activity'));
-  let placeShown = $derived((several && !gathered) || store.connection !== 'ready' || store.pairingRequired);
-  let place = $derived(store.pairingRequired ? strings.mobile.pairingRequired : store.connection === 'ready' ? (machine ? machineName(machine) : strings.mobile.computer) : strings.connection[store.connection]);
+  let placeShown = $derived((several && !gathered) || store.connectionShown !== 'ready' || store.pairingRequired);
+  let place = $derived(store.pairingRequired ? strings.mobile.pairingRequired : store.connectionShown === 'ready' ? (machine ? machineName(machine) : strings.mobile.computer) : strings.connection[store.connectionShown]);
   let project = $derived(store.openProject ?? store.projects.find(p => p.archived !== true));
   /** The machines the thread list shows, as on the desktop: the display menu's filter. Activity gathers every one. */
   const visible = $derived(machineFilter.visible(machines));
@@ -175,26 +179,29 @@
   const target = $derived(workspace.view === 'recent' && selected ? selected.project : project);
   const targetOwner = $derived(workspace.view === 'recent' && selected ? selected.machine.store : store);
   let draftOwner = $derived(listScreen === 'threads' && workspace.view === 'recent' && selected ? selected.machine.store : store);
-  let entries = $derived(machines.flatMap(machine => {
-    const byId = new Map(machine.store.projects.map(p => [p.id, p]));
-    return machine.store.threads.filter(feedThread).map(thread => ({ machine, thread, project: thread.projectId === null ? undefined : byId.get(thread.projectId) }));
-  }));
-  let waiting = $derived(entries.filter(e => needsUser(e.thread)));
+  const awake = $derived(listEntries(machines, 'awake'));
+  /** What a list may hold, as Activity (`feedThread`). */
+  const listable = ({ archived, incognito, council, snoozedUntil }: Glance) => !archived && !incognito && !council && snoozedUntil === null;
+  let waiting = $derived(awake.filter(({ glance }) => glance.state === 'waiting' && listable(glance)));
   /** What waits on the user on every machine, what contacts ask included: Activity's count. */
   const waitingAll = $derived(threadsNeedingYou(machines.map(machine => machine.store)) + inbox.contacts);
   /** What waits on the user besides the conversation on screen: Back carries its mark. */
   let elsewhere = $derived(waiting.filter(e => !(e.machine.store === store && e.thread.id === store.openThread?.id)).length);
   /** Activity: what needs the user, failures included, then the updates, each with its reason; sub-agents under their parent. */
-  let rows: (typeof entries[number] & { reason?: string; place?: string; at?: number; nested?: boolean; section?: 'needs' | 'updates'; verb?: FeedVerb | null; kind?: FeedKind | null })[] = $derived(listScreen === 'activity'
-    ? activityFeed(entries, feedPlace)
-    : entries.filter(e => visible.includes(e.machine) && !e.thread.parentThreadId && !e.project?.archived && (workspace.view !== 'recent' || !selected || (e.machine.id === selected.machine.id && e.thread.projectId === selected.project.id)))
-      // Recent is a flat history, newest first under the pins, as on the desktop; the cards rank by status.
-      .sort(listScreen === 'threads' && workspace.view === 'recent' ? compareRecent : compareEntries));
+  const feed = $derived(listScreen === 'activity' ? activityFeed(awake, feedPlace) : []);
   const inRecent = $derived(listScreen === 'threads' && workspace.view === 'recent');
+  /** The thread list. Recent is a flat history, newest first under the pins, as on the desktop; the cards rank by status. */
+  const rows = $derived.by(() => {
+    if (listScreen === 'activity') return [];
+    const listed = listEntries(visible, 'all').filter(({ machine, project, glance }) => listable(glance) && glance.parentThreadId === null && !project?.archived
+      && (workspace.view !== 'recent' || !selected || (machine.id === selected.machine.id && glance.projectId === selected.project.id)));
+    return inRecent ? listed.sort((a, b) => compareRecent(a.glance, b.glance)) : rankedEntries(listed);
+  });
+  type Row = Pick<ListEntry, 'machine' | 'project' | 'thread'> & Partial<FeedRow<ListEntry['machine']>>;
   const rowsByProject = $derived.by(() => {
     const machines = new Map<string, Map<string, typeof rows>>();
     for (const row of rows) {
-      const projectId = row.thread.projectId;
+      const { projectId } = row.glance;
       if (projectId === null) continue;
       let projects = machines.get(row.machine.id);
       if (!projects) machines.set(row.machine.id, projects = new Map());
@@ -210,7 +217,7 @@
   const home = $derived(machines.find(m => m.store === workspace.primary));
   const places = $derived(rowPlaces(rows, home?.id));
   /** The line under a row's title: Recent's place, or where an Activity decision comes from (lib/feed-row.ts). */
-  function rowWhere(row: typeof rows[number], grouped: boolean): RowPlace | undefined {
+  function rowWhere(row: Row, grouped: boolean): RowPlace | undefined {
     if (listScreen === 'activity' && row.place !== undefined) return feedWhere({ ...row, place: row.place }, several);
     if (grouped || !inRecent) return undefined;
     const place = places(row);
@@ -222,30 +229,37 @@
   const groupWorking = $derived(inRecent && recentPreferences.groupWorking);
   /** The filters that hide threads, counted on the display button: the project Recent lists, the machine. */
   const filters = $derived(Number(inRecent && selected !== undefined) + Number(machineFilter.shown(machines) !== null));
-  const working = $derived(groupWorking ? rows.filter(row => groupWorkingThread(row.machine.store, row.thread)) : []);
-  const attention = $derived(groupWorking ? rows.filter(row => !groupWorkingThread(row.machine.store, row.thread)) : rows);
+  const working = $derived(groupWorking ? rows.filter(row => groupWorkingThread(row.machine.store, row.glance)) : []);
+  const attention = $derived(groupWorking ? rows.filter(row => !groupWorkingThread(row.machine.store, row.glance)) : rows);
   /** The main list as drawn: Recent puts its pins on top and heads its days. */
   const drawnRows = $derived(inRecent ? recentDays(attention) : attention);
-  const drawnKey = (row: typeof drawnRows[number]) => 'day' in row ? `day:${dayDate(row.day)}` : JSON.stringify([row.machine.id, row.thread.id]);
+  const drawnKey = (row: typeof drawnRows[number]) => 'day' in row ? `day:${dayDate(row.day)}` : row.key;
   /** A project card never folds a pinned row, or one whose state says something. */
-  const keptOnCard = (row: typeof rows[number]) => row.thread.pinned === true || threadState(row.thread, rowAsks(row.machine.store, row.thread.id)) !== null;
-  /** What moves a row inside its card while the order stands: its Working group and the fold of quiet threads. */
-  const cardPlaces = $derived(!inRecent ? rows.map(row => [keptOnCard(row), recentPreferences.groupWorking && workingThread(row.machine.store, row.thread),
-    recentPreferences.groupWorking && groupWorkingThread(row.machine.store, row.thread)]) : []);
+  const feedKey = (row: Row) => entryKey(row.machine.id, row.thread.id);
+  const keptOnCard = ({ glance }: ListEntry) => glance.pinned || glance.listed !== null;
+  /** What moves a row while the order stands: its project, and inside its card its Working group and the fold of quiet threads. */
+  function rowSpot(row: ListEntry): string {
+    const { key, machine: { store }, glance } = row, grouping = recentPreferences.groupWorking;
+    if (inRecent) return key;
+    return [key, glance.projectId, keptOnCard(row), grouping && workingThread(glance), grouping && groupWorkingThread(store, glance)].join();
+  }
+  /** The list whose rows may slide: the one on screen. Another one, or this one back on screen, has no place to slide from. */
+  const flipList = $derived(listShown && !leaving ? listKey : '');
   /** Slide rows when the drawn order, their section or place in a card changes, skipping streaming updates that leave them in place. */
-  const flipActive = $derived(listShown && !leaving);
-  const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, listScreen,
-    [sections.working, sections.open, sections.paused].map(list => list.map(projectKey)),
-    [drawnRows, working].map(list => list.map(row => [drawnKey(row), 'thread' in row && [row.thread.projectId, row.section, row.nested, row.kind]])), cardPlaces
-  ]));
+  const layout = $derived(!flipList ? '' : [workspace.view, listScreen,
+    ...[sections.working, sections.open, sections.paused].map(list => list.map(projectKey).join()),
+    drawnRows.map(row => 'day' in row ? drawnKey(row) : rowSpot(row)).join(), working.map(({ key }) => key).join(),
+    feed.map(row => [feedKey(row), row.section, row.nested, row.kind].join()).join()
+  ].join('\n'));
   const flip = new ListFlip();
-  $effect.pre(() => { void layout; const active = flipActive; untrack(() => flip.measure(active ? scrollRoot : undefined)); });
-  $effect(() => { void layout; const active = flipActive; untrack(() => flip.play(active ? scrollRoot : undefined)); });
+  let flipped = '';
+  $effect.pre(() => { void layout; const list = flipList; untrack(() => { flip.measure(list && list === flipped ? scrollRoot : undefined); flipped = list; }); });
+  $effect(() => { void layout; untrack(() => flip.play(scrollRoot)); });
   /** Hidden until later: Recent's threads put off until a time, soonest back first, in their own fold. */
   const snoozed = $derived(inRecent
-    ? visible.flatMap(machine => machine.store.projects.flatMap(project => machine.store.threadsOf(project.id, true).map(thread => ({ machine, thread, project }))))
+    ? visible.flatMap(machine => machine.store.projects.flatMap(project => machine.store.glancesOf(project.id, true).map(glance => listEntry(machine, project, glance))))
         .filter(e => !e.project.archived && (!selected || (e.machine.id === selected.machine.id && e.project.id === selected.project.id)))
-        .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
+        .sort((a, b) => a.glance.snoozedUntil! - b.glance.snoozedUntil!)
     : []);
 
   // Measure before the old header leaves. The same row id may exist on another machine.
@@ -329,8 +343,8 @@
   $effect.pre(() => {
     const open = store.openThread;
     const was = reading?.owner === store ? reading.id : null;
-    reading = open && store.threads.some(row => row.id === open.id) ? { owner: store, id: open.id } : null;
-    if (was === null || open?.id === was || store.threads.some(row => row.id === was)) return;
+    reading = open && store.rowOf(open.id) ? { owner: store, id: open.id } : null;
+    if (was === null || open?.id === was || store.rowOf(was)) return;
     if (narrow.current && screen === 'chat' && store.page === 'chat' && !recover) untrack(() => show(lastList));
   });
   // Allow, Answer or Review pressed in Activity: once the thread no longer needs the user, Activity comes back where it stood.
@@ -346,11 +360,16 @@
   function needsCount(entry: ProjectEntry): { count: number; failed: number } {
     const owner = entry.machine.store;
     // Activity's own count over the project's threads, a machine out of reach included as its last known state: the card and the rail's badge never disagree.
-    return storeNeeds(owner, owner.threadsOf(entry.project.id));
+    return storeNeeds(owner, owner.glances.awakeIn(entry.project.id));
   }
   /** A phone's row menu: the desktop's short first level, its named group opening in the same sheet (`Menu.svelte`). */
   function rowItems(owner: Store, thread: ThreadSummary): MenuItem[] {
     return threadMenuItems(owner, thread, { showDone: listScreen === 'threads', phone: true, mention: true, tab: true, destinations: true, shortcuts: true });
+  }
+  /** Answer means this question: its card stands folded over the message box, and opens here. */
+  function openQuestion(owner: Store, threadId: ThreadSummary['id']): void {
+    const asked = owner.pendingQuestions.find(question => question.threadId === threadId);
+    if (asked) showDecision(asked.id);
   }
   /** Thread ids can collide between machines: the row's own store acts, and its pickers hang under the row's own trigger. */
   function rowAction(owner: Store, thread: ThreadSummary, action: string, machineId: string) {
@@ -418,7 +437,7 @@
        over Settings, whose pages change that machine, the monitor, its dot and its name in words. -->
   {@const named = !firstRun && store.page === 'settings'}
   <button class="ghost connection" class:icon={!firstRun && !named} class:named data-testid="mobile-connection" title={place} onclick={() => store.showSettings('machines')}>
-    {#if !firstRun}<Monitor size={named ? 16 : 20} aria-hidden="true" />{/if}<span class="dot" class:ready={store.connection === 'ready'}></span><span class="ui-label" class:visually-hidden={!firstRun && !named}>{place}</span>{#if firstRun}<ChevronDown size={12} />{/if}
+    {#if !firstRun}<Monitor size={named ? 16 : 20} aria-hidden="true" />{/if}<span class="dot" class:ready={store.connectionShown === 'ready'}></span><span class="ui-label" class:visually-hidden={!firstRun && !named}>{place}</span>{#if firstRun}<ChevronDown size={12} />{/if}
   </button>
 {/snippet}
 
@@ -468,7 +487,7 @@
   {#if newShown}
     <!-- The list's one labelled action: "New" opens its menu (a thread, a project); with no project to add, the
          thread itself, "New thread" past a narrow row. -->
-    <button class="primary new" data-testid="mobile-new" aria-label={store.addsProjects ? strings.sidebar.newShort : strings.sidebar.newThread} aria-haspopup={store.addsProjects ? 'menu' : undefined} disabled={draftOwner.connection !== 'ready'} onclick={(event) => newMenu(event.currentTarget)}><Plus size={14} aria-hidden="true" /><span class="ui-label short">{strings.sidebar.newShort}</span><span class="ui-label long">{store.addsProjects ? strings.sidebar.newShort : strings.sidebar.newThread}</span></button>
+    <button class="primary new" data-testid="mobile-new" aria-label={store.addsProjects ? strings.sidebar.newShort : strings.sidebar.newThread} aria-haspopup={store.addsProjects ? 'menu' : undefined} disabled={draftOwner.connectionShown !== 'ready'} onclick={(event) => newMenu(event.currentTarget)}><Plus size={14} aria-hidden="true" /><span class="ui-label short">{strings.sidebar.newShort}</span><span class="ui-label long">{store.addsProjects ? strings.sidebar.newShort : strings.sidebar.newThread}</span></button>
   {:else if lent?.create && !searching}
     {@const create = lent.create}
     {#if create.items}<Menu items={create.items} onpick={id => create.onpick(id)} label={create.label} placement="bottom" align="end" variant="ghost" testid={create.testid}><Plus size={20} /></Menu>
@@ -486,7 +505,7 @@
          when there are several; only a machine out of reach marks it, with a grey dot. -->
     {@const gear = placeShown ? `${strings.settings.heading}, ${place}` : strings.settings.heading}
     <button class="ghost icon gear" data-testid="mobile-settings" data-preload-view="settings" aria-label={gear} title={gear}
-      onclick={() => store.showSettings(store.connection === 'ready' && !store.pairingRequired ? 'home' : 'machines')}><Settings size={20} />{#if store.connection !== 'ready' || store.pairingRequired}<span class="dot"></span>{/if}</button>
+      onclick={() => store.showSettings(store.connectionShown === 'ready' && !store.pairingRequired ? 'home' : 'machines')}><Settings size={20} />{#if store.connectionShown !== 'ready' || store.pairingRequired}<span class="dot"></span>{/if}</button>
   {/if}
   <!-- The filters on, in words on a line of their own: the row above keeps the title, the machine and three squares. -->
   {#if threadViews && !chatting}<FilterChips entries={groups} owner={store} prefix="mobile-" />{/if}
@@ -505,12 +524,12 @@
     {:else}
     {#if listScreen === 'threads'}<IncidentsEntry {store} />{/if}
     <!-- Recent's filters are the display menu's, counted on its button: the list starts with its rows. -->
-    {#snippet threadRow(row: typeof rows[number], grouped = false, helpers: typeof rows = [])}
+    {#snippet threadRow(row: Row, grouped = false, helpers: Row[] = [])}
       <!-- Activity: the row's verb is its own, else the first asking sub-agent's, which opens that sub-agent (ActivityRow.svelte). -->
       {@const target = feedTarget(row, helpers)}
       <MobileThreadRow machine={row.machine} thread={row.thread} project={row.project} {now} hidden={!listShown} compact={!grouped} reason={row.reason} at={row.at} {helpers} verb={target.verb ?? null} kind={target.kind ?? null} where={rowWhere(row, grouped)} placed={grouped && !!hostName(row.machine, machines, home?.id)?.away} items={rowItems(row.machine.store, row.thread)}
         onopen={() => { show('chat'); return workspace.select(row.machine.store, row.thread.id); }}
-        onverb={(event) => { leaveForAct(target.machine.store, target.thread.id, event?.currentTarget as Element ?? null, true); show('chat'); void workspace.select(target.machine.store, target.thread.id); }}
+        onverb={(event) => { leaveForAct(target.machine.store, target.thread.id, event?.currentTarget as Element ?? null, true); if (target.verb === 'answer') openQuestion(target.machine.store, target.thread.id); show('chat'); void workspace.select(target.machine.store, target.thread.id); }}
         onaction={action => rowAction(row.machine.store, row.thread, action, row.machine.id)} />
     {/snippet}
     {#if listScreen === 'threads' && workspace.view === 'projects'}
@@ -520,25 +539,25 @@
         {@const workingOpen = projectGroupOpen(group, 'working')}
         {@const doneOpen = archiveCount(group.project, 'done') > 0 && (doneFilter.shown || projectGroupOpen(group, 'done'))}
         {@const archivedOpen = archiveCount(group.project, 'archived') > 0 && projectGroupOpen(group, 'archived')}
-        {@const workingRows = groupRows.filter(row => workingThread(row.machine.store, row.thread))}
+        {@const workingRows = groupRows.filter(({ glance }) => workingThread(glance))}
         {@const needsHere = needsCount(group)}
         {@const waitingHere = needsHere.count}
-        {@const attentionAll = !recentPreferences.groupWorking ? groupRows : groupRows.filter(row => workingOpen ? !workingThread(row.machine.store, row.thread) : !groupWorkingThread(group.machine.store, row.thread))}
+        {@const attentionAll = !recentPreferences.groupWorking ? groupRows : groupRows.filter(({ glance }) => workingOpen ? !workingThread(glance) : !groupWorkingThread(group.machine.store, glance))}
         {@const fold = foldQuiet(attentionAll, keptOnCard)}
         {@const foldOpen = projectGroupOpen(group, 'quiet') && fold.folded.length > 0}
         {@const attentionRows = foldOpen ? attentionAll : fold.shown}
         {@const controls = `mobile-project-${encodeURIComponent(projectKey(group))}`}
         {@const drafts = group.machine.store.draftEntries.filter(entry => entry.projectId === group.project.id)}
         {@const folded = group.machine.store.isCollapsed(group.project.id)}
-        {@const rollup = folded && group.machine.store.connection === 'ready' ? projectRollup(group.machine.store.threadsOf(group.project.id), thread => rowAsks(group.machine.store, thread.id)) : null}
+        {@const rollup = folded && group.machine.store.connectionShown === 'ready' ? projectRollup(group.machine.store.glances.awakeIn(group.project.id).map(({ listed }) => listed)) : null}
         <section class="project-group" class:inactive={!activeProject(group)} class:folded data-testid="mobile-project-group" data-project-id={group.project.id} data-machine-id={group.machine.id} data-project-key={projectKey(group)}>
           <div class="project-heading" data-row-edge>
             <!-- The tile and the name fold the project, as its header does on the desktop; the counters and menus beside them keep their own action. -->
             <h2><button type="button" class="ghost project-toggle" data-testid="mobile-project-toggle" aria-expanded={!folded} aria-controls="{controls}-body"
-              onclick={() => toggleProject(group, { working: workingRows.map(row => row.thread), attention: attentionRows.map(row => row.thread) }, drafts.length)}>
+              onclick={() => toggleProject(group, { working: workingRows, attention: attentionRows }, drafts.length)}>
               <ProjectName entry={group} multi={several} {homonyms} named={hostName(group.machine, machines, home?.id) !== null} collapsed={folded} rollup={workingRows.length === 0 ? rollup : null} />
             </button></h2>
-            <ProjectThreadCounters entry={group} working={group.machine.store.threadsOf(group.project.id).filter(thread => workingThread(group.machine.store, thread)).length} waiting={waitingHere} failed={needsHere.failed} listed={attentionRows.filter(row => needsYou(threadState(row.thread, rowAsks(row.machine.store, row.thread.id)))).length} {controls} collapsed={folded} away={group.machine.store.connection !== 'ready'} worded />
+            <ProjectThreadCounters entry={group} working={workingIn(group.machine.store, group.project.id).length} waiting={waitingHere} failed={needsHere.failed} listed={attentionRows.filter(({ glance }) => needsYou(glance.listed)).length} {controls} collapsed={folded} away={group.machine.store.connectionShown !== 'ready'} worded />
             {#if projectView.order === 'manual'}
               <Menu items={[
                 { id: 'up', label: strings.sidebar.moveProjectUp, disabled: projectKey(foldOf(group)[0]!) === projectKey(group) },
@@ -550,18 +569,18 @@
               onclick={(event) => projectMenu(event, group.machine.store, group.project, undefined, () => show('chat'), true, grouped ? categoryChoice(group, grouped) : undefined)}><Ellipsis size={18} /></button>
           </div>
           <!-- Out of reach, said once under the name with its next step; the rows below dim as last seen. -->
-          {#if group.machine.store.connection === 'closed'}<div class="offline"><MachineOffline store={group.machine.store} label={group.machine.label} /></div>{/if}
+          {#if group.machine.store.connectionShown === 'closed'}<div class="offline"><MachineOffline store={group.machine.store} label={group.machine.label} /></div>{/if}
           <!-- Folded, the project keeps its header alone: drafts, conversations and their done and archived lists wait under the fold. -->
           <div id="{controls}-body" class="disclosure-fold" class:open={!folded} inert={folded}><div>
           {#each drafts as draft (draft.id)}<DraftRow owner={group.machine.store} entry={draft} onopen={() => show('chat')} />{/each}
-          <WindowList items={attentionRows} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} active={!folded} estimate={66} measurements={measurements(projectKey(group))}>
+          <WindowList items={attentionRows} keyOf={row => row.key} {scrollRoot} active={!folded} estimate={66} measurements={measurements(projectKey(group))}>
             {#snippet row(entry)}{@render threadRow(entry, true)}{/snippet}
           </WindowList>
           {#if fold.folded.length}<div class="fold-more"><FoldMore count={fold.folded.length} open={foldOpen} ontoggle={() => toggleProjectGroup(group, 'quiet')} /></div>{/if}
           <div id="{controls}-working" hidden={!workingOpen || workingRows.length === 0} data-testid="project-working">
             {#if workingOpen && workingRows.length > 0}
               <GroupLabel kind="working" count={workingRows.length} />
-              <WindowList items={workingRows} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} active={!folded} estimate={66} measurements={measurements(`${projectKey(group)}:working`)}>
+              <WindowList items={workingRows} keyOf={row => row.key} {scrollRoot} active={!folded} estimate={66} measurements={measurements(`${projectKey(group)}:working`)}>
                 {#snippet row(entry)}{@render threadRow(entry, true)}{/snippet}
               </WindowList>
             {/if}
@@ -610,34 +629,33 @@
         <ProjectShelf projects={sections.idle} {homonyms} multi={several} {now} {scrollRoot} onopen={() => show('chat')} />
         <ProjectShelf kind="archived" projects={shelved} {homonyms} multi={several} {now} {scrollRoot} onopen={() => show('chat')} />
       {/if}
-      <WindowList items={rows.filter(row => row.thread.projectId === null)} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('unassigned')}>
+      <WindowList items={rows.filter(row => row.glance.projectId === null)} keyOf={row => row.key} {scrollRoot} estimate={66} measurements={measurements('unassigned')}>
         {#snippet row(entry)}{@render threadRow(entry)}{/snippet}
       </WindowList>
     {:else if listScreen === 'activity'}
       <!-- Triage: what the user acts on (what contacts ask, then the threads), then what they only read. -->
       <!-- One thread, one row: its asking sub-agents are lines of it (lib/activity-feed.ts), as on the desktop. -->
-      {@const needs = feedGroups(rows.filter(row => row.section === 'needs'))}
-      {@const updates = feedGroups(rows.filter(row => row.section === 'updates'))}
+      {@const needs = feedGroups(feed.filter(row => row.section === 'needs'))}
+      {@const updates = feedGroups(feed.filter(row => row.section === 'updates'))}
       {@const asked = ContactInboxRows && contactsShownAnywhere(store)}
       {@const needsCount = needs.length + (asked ? inbox.contacts : 0)}
-      {@const readable = rows.map(row => ({ machine: row.machine, thread: row.thread, kind: row.kind ?? null }))}
       {@const shownNeeds = inbox.kind === 'all' ? needs : needs.filter(({ row, helpers }) => feedTarget(row, helpers).kind === inbox.kind)}
       <!-- The section's number is the tab's badge: its top rows (a sub-agent counts on its parent) and what contacts ask. -->
       <!-- The amber dot beside "Needs you", as on the desktop page; only updates left, one line says nothing waits. -->
-      {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
+      {#if needsCount > 0 || feed.length > 0}<div class="feed-head">
         {#if needsCount > 0}<h2 class="section-label feed-section" data-testid="activity-needs" data-count={needsCount}><span class="feed-dot" aria-hidden="true"></span>{strings.mobile.feed.needs}<span class="feed-count">{count(needsCount)}</span></h2>
         {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
-        {#if inbox.kind === 'all'}<ActivityFile rows={readable} />{/if}
+        {#if inbox.kind === 'all'}<ActivityFile rows={feed} />{/if}
       </div>{/if}
       <ActivityFilters {needs} contacts={asked ? inbox.contacts : 0} />
       <div class="feed-tiles">
         {#if asked && ContactInboxRows && (inbox.kind === 'all' || inbox.kind === 'contacts')}<ContactInboxRows {store} visible={listShown && !leaving} />{/if}
-        <WindowList items={shownNeeds} keyOf={group => JSON.stringify([group.row.machine.id, group.row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('activity')}>
+        <WindowList items={shownNeeds} keyOf={group => feedKey(group.row)} {scrollRoot} estimate={66} measurements={measurements('activity')}>
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
       </WindowList></div>
       {#if inbox.kind === 'all' && updates.length > 0}
       <ActivityUpdates />
-      <div class="feed-tiles"><WindowList items={updates} keyOf={group => JSON.stringify([group.row.machine.id, group.row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('activity-updates')}>
+      <div class="feed-tiles"><WindowList items={updates} keyOf={group => feedKey(group.row)} {scrollRoot} estimate={66} measurements={measurements('activity-updates')}>
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
       </WindowList></div>
       {/if}
@@ -652,14 +670,14 @@
         <div class="recent-folds">
           {#if working.length > 0}
             <RecentGroup kind="working" count={working.length} bind:open={projectThreadView.recent.working}>
-              <WindowList items={working} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('recent-working')}>
+              <WindowList items={working} keyOf={row => row.key} {scrollRoot} estimate={66} measurements={measurements('recent-working')}>
                 {#snippet row(entry)}{@render threadRow(entry)}{/snippet}
               </WindowList>
             </RecentGroup>
           {/if}
           {#if snoozed.length > 0}
             <RecentGroup kind="snoozed" count={snoozed.length} bind:open={projectThreadView.recent.snoozed}>
-              <WindowList items={snoozed} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('recent-snoozed')}>
+              <WindowList items={snoozed} keyOf={row => row.key} {scrollRoot} estimate={66} measurements={measurements('recent-snoozed')}>
                 {#snippet row(entry)}{@render threadRow(entry)}{/snippet}
               </WindowList>
             </RecentGroup>
@@ -668,16 +686,16 @@
         </div>
       {/if}
     {/if}
-    {#if listScreen === 'activity' && rows.length === 0 && inbox.contacts === 0}
+    {#if listScreen === 'activity' && feed.length === 0 && inbox.contacts === 0}
       <!-- Nothing waits: the app's one empty view, small, at the screen's optical middle as on the desktop page. -->
       <div class="activity-empty"><EmptyState line={strings.mobile.emptyActivity} testid="activity-empty" robot={null} small /></div>
     {:else if listScreen === 'threads' && rows.length === 0 && snoozed.length === 0 && (workspace.view === 'recent' || groups.length === 0) && !(inRecent && recentGroups.some(entry => entry.project.archivedThreads))}
-      {#if entries.length}<p class="empty">{strings.sidebar.noThreads}</p>
+      {#if machines.some(({ store }) => store.glances.all.some(listable))}<p class="empty">{strings.sidebar.noThreads}</p>
       {:else}<div class="empty-state">
         <span class="empty-icon"><MessageSquare size={24} /></span>
         <h2>{strings.mobile.emptyTitle}</h2>
         <p>{strings.mobile.emptyBody}</p>
-        <button class="primary" data-testid="mobile-first-thread" disabled={draftOwner.connection !== 'ready'} onclick={newThread}><Plus size={16} /><span class="ui-label">{strings.sidebar.newThread}</span></button>
+        <button class="primary" data-testid="mobile-first-thread" disabled={draftOwner.connectionShown !== 'ready'} onclick={newThread}><Plus size={16} /><span class="ui-label">{strings.sidebar.newThread}</span></button>
       </div>{/if}
     {/if}
     {#if listScreen === 'activity' && inbox.kind === 'all'}
@@ -732,7 +750,7 @@
     .brand-icon { flex: none; border-radius: var(--radius-md); }
     .back { position: relative; flex: none; }
     /* The page's name, under the machine it reads. */
-    .brand strong { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.4px; line-height: 1.15; }
+    .brand strong { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.4px; line-height: 1.15; padding-block: 0.15em; margin-block: -0.15em; }
     /* A finger-sized target without growing the header: the line reaches into the header's padding. */
     .connection { position: relative; z-index: 1; display: flex; gap: 5px; height: auto; min-height: var(--touch-target); min-width: var(--touch-target); max-width: 100%; margin: -14px 0 -12px; padding: 0; font-size: var(--text-xs); font-weight: 500; color: var(--color-muted-foreground); }
     .connection > span:not(.dot) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -818,11 +836,11 @@
        conversation, the app's `.body`, spans the bottom bar's row too, as tall all the way as it is once open, so nothing
        inside rewraps; the list and the bar shift under it, and the header stays, raised over its shadow. */
     .mobile-header[data-slide] { z-index: 4; }
-    .mobile-header[data-slide] > :global(*) { animation: fade var(--dur-3) var(--ease-out-quint); }
-    :global(.app:not(.shell)) > .mobile-header[data-slide] ~ :global(.body) { grid-row: 2 / 4; z-index: 3; visibility: visible; content-visibility: visible; background: var(--screen-background, var(--color-background)); box-shadow: var(--shadow-screen); animation: screen-in var(--dur-3) var(--motion-curve) both; }
+    .mobile-header[data-slide] > :global(:not(.notify-corner)) { animation: fade var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
+    :global(.app:not(.shell)) > .mobile-header[data-slide] ~ :global(.body) { grid-row: 2 / 4; z-index: 3; visibility: visible; content-visibility: visible; background: var(--screen-background, var(--color-background)); box-shadow: var(--shadow-screen); animation: screen-in var(--dur-3) var(--motion-curve) var(--motion-lead) both; }
     :global(.app:not(.shell)) > .mobile-header[data-slide='pop'] ~ :global(.body) { animation-name: screen-out; }
-    .mobile-header[data-slide='push'] ~ .mobile-list, .mobile-header[data-slide='push'] ~ :global(.mobile-tabs) { pointer-events: none; animation: screen-under-out var(--dur-3) var(--motion-curve) both; }
-    .mobile-header[data-slide='pop'] ~ .mobile-list, .mobile-header[data-slide='pop'] ~ :global(.mobile-tabs) { animation: screen-under-in var(--dur-3) var(--motion-curve) both; }
+    .mobile-header[data-slide='push'] ~ .mobile-list, .mobile-header[data-slide='push'] ~ :global(.mobile-tabs) { pointer-events: none; animation: screen-under-out var(--dur-3) var(--motion-curve) var(--motion-lead) both; }
+    .mobile-header[data-slide='pop'] ~ .mobile-list, .mobile-header[data-slide='pop'] ~ :global(.mobile-tabs) { animation: screen-under-in var(--dur-3) var(--motion-curve) var(--motion-lead) both; }
     .mobile-list.recent { display: flex; flex-direction: column; }
     .mobile-list.recent > :global(*) { flex-shrink: 0; }
     .recent-folds { margin-top: auto; padding-top: 16px; }

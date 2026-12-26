@@ -206,7 +206,7 @@ A release is offered only when it reads the journal this build left on disk.
 Each `latest.json` carries `journal_schema`, which
 `scripts/ci/updater-manifest.ts` reads in the sources, and the shell's `build.rs`
 compiles the same number in. For the Rust core it is 1000 and the number of steps
-of `crates/core/src/store/mod.rs`; for the TypeScript core it was the
+of `crates/core/src/store/steps.rs`; for the TypeScript core it was the
 `SCHEMA_VERSION` of `packages/core/src/journal/schema.ts`, 55 at the end. So a build of
 the TypeScript core is never offered to data that the Rust core has taken over. A
 release whose schema is lower answers the check with the `blocked` phase: the card

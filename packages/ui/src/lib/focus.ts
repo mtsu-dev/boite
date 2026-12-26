@@ -4,7 +4,10 @@
  * running turn: every close path hands the focus back to something instead.
  */
 
+import { untrack } from 'svelte';
 import { touchScreen } from './device';
+import { closeSnoozePicker } from './snooze-request.svelte';
+import { closeThreadExport } from './thread-export-request.svelte';
 
 /** Automatic focus must not summon a touch keyboard. Keep existing typing uninterrupted. */
 export function focusInitial(preferred: HTMLElement | null | undefined, fallback?: HTMLElement | null): boolean {
@@ -21,6 +24,35 @@ export function focusComposer({ typing = false }: { typing?: boolean } = {}): bo
   if (!box) return false;
   if (typing) { box.focus({ preventScroll: true }); return document.activeElement === box; }
   return focusInitial(box, box.closest<HTMLElement>('[data-testid=composer]'));
+}
+
+/**
+ * Settings comes over the chat. What was open in the chat closes, as a press elsewhere closes it, or Escape for a
+ * native modal, which would keep every press of Settings. The keyboard leaves it at once, for the next key belongs to
+ * Settings.
+ */
+function leaveChat(): void {
+  document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  for (const open of document.querySelectorAll('dialog[open]')) open.dispatchEvent(new Event('cancel', { cancelable: true }));
+  // Asked for, and its code still on its way: it would open over Settings.
+  closeThreadExport();
+  closeSnoozePicker();
+  const held = document.activeElement;
+  if (held instanceof HTMLElement && !held.closest('.settings-layer')) held.blur();
+}
+
+/**
+ * What an effect calls with whether Settings is over the chat. The composer has the keyboard again once it is not, if
+ * `isBack` says that the chat is what shows. In the effect's body: its teardown still reads the page that was left.
+ */
+export function chatFocus(isBack: () => boolean): (covered: boolean) => void {
+  let left = false;
+  return (covered) => untrack(() => {
+    if (covered === left) return;
+    left = covered;
+    if (covered) leaveChat();
+    else if (isBack()) focusComposer();
+  });
 }
 
 /**

@@ -4,13 +4,17 @@
  */
 export function watchMoreBelow(scroller: HTMLElement, heard: (more: boolean) => void): () => void {
   const measure = () => heard(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 1);
-  measure();
   scroller.addEventListener('scroll', measure, { passive: true });
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-  const follow = () => { resize?.observe(scroller); for (const child of scroller.children) resize?.observe(child); };
+  // What is newly observed is told of in the same frame, once laid out: asking here would lay a page out half drawn.
+  const follow = () => {
+    if (!resize) return measure();
+    resize.unobserve(scroller);
+    for (const box of [scroller, ...scroller.children]) resize.observe(box);
+  };
   follow();
   // A page drawn later (a loaded section) brings new children: they are measured too.
-  const added = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { follow(); measure(); });
+  const added = typeof MutationObserver === 'undefined' ? null : new MutationObserver(follow);
   added?.observe(scroller, { childList: true });
   return () => { scroller.removeEventListener('scroll', measure); resize?.disconnect(); added?.disconnect(); heard(false); };
 }

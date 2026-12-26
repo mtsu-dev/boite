@@ -1,6 +1,6 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { Message, Thread } from '@boite/contracts';
-import { MemorySnapshotDb, SNAPSHOT_BYTES, SNAPSHOT_THREADS, SNAPSHOT_TOTAL, ThreadSnapshots, deviceScope, setThreadSnapshots, threadSnapshots, tokenScope, transcriptKey } from './thread-snapshots';
+import { MemorySnapshotDb, SNAPSHOT_BYTES, SNAPSHOT_THREADS, SNAPSHOT_TOTAL, STARTUP_LIST_BYTES, ThreadSnapshots, deviceScope, setThreadSnapshots, threadSnapshots, tokenScope, transcriptKey } from './thread-snapshots';
 import { snapshotPayload } from './store/snapshot-payload';
 import { readEnvironments, removeEnvironment, revokeDeviceKey, revokeEnvironment, upsertEnvironment } from './endpoint-env';
 import { deviceKey } from './device-key';
@@ -104,6 +104,36 @@ test('a startup list belongs to its credential and core, and forgetting the acti
   expect(await snapshots.read('core-a', 't1', scope)).toBeUndefined();
 });
 
+test('a list of thousands of rows is kept whole in a tenth of its text, and one kept as text still reads', async () => {
+  const { db, snapshots } = setup();
+  // Every row says the same fields, and its own ids and words.
+  const threads = Array.from({ length: 4000 }, () => thread(crypto.randomUUID(), 'the same words'));
+  const list = { principal: 'owner' as const, projects: [], threads, collapsed: [], open: null };
+  const kept = async (scope: string) => {
+    expect(await snapshots.writeList('core-a', scope, snapshots.markList('core-a', scope, 'https://a.example'), list, () => true)).toBe(true);
+    return (await db.metas()).find(meta => meta.threadId.endsWith(scope))!.bytes;
+  };
+  const packed = await kept('new');
+  vi.stubGlobal('CompressionStream', undefined);
+  const text = await kept('old');
+  vi.unstubAllGlobals();
+  expect(text).toBeGreaterThan(JSON.stringify(list).length);
+  expect(packed).toBeLessThan(text / 3);
+  expect((await snapshots.readList('new'))?.list).toEqual(list);
+  expect((await snapshots.readList('old'))?.list).toEqual(list);
+});
+
+test('a very long list kept as text leaves the lists of the other machines', async () => {
+  const { snapshots } = setup();
+  vi.stubGlobal('CompressionStream', undefined);
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const list = (words: string) => ({ principal: 'owner' as const, projects: [], threads: [thread('t', words)], collapsed: [], open: null });
+  const keep = (core: string, words: string) => snapshots.writeList(core, core, snapshots.markList(core, core, `https://${core}.example`), list(words), () => true);
+  expect(await keep('a', 'short')).toBe(true);
+  expect(await keep('b', 'x'.repeat(STARTUP_LIST_BYTES - 4096))).toBe(true);
+  expect((await snapshots.readList('a'))?.machine).toBe('a');
+});
+
 test.each([
   { active: 'https://a.example', token: 'old-key', listed: true },
   { active: 'https://a.example', listed: true },
@@ -197,14 +227,14 @@ test('a thread over 512 KiB is not kept, and the device holds at most 4 MiB, lea
   const { db, snapshots } = setup();
   expect(await snapshots.write('core-a', null, thread('huge', 'x'.repeat(SNAPSHOT_BYTES)), null)).toBe(false);
   expect(db.records.size).toBe(0);
-  // About 450 KiB each: 9 fit in no machine's 8, so they go to two machines.
-  const big = 'y'.repeat(450 * 1024);
-  for (let index = 0; index < 5; index++) await snapshots.write('core-a', null, thread(`a${index}`, big), null);
-  for (let index = 0; index < 5; index++) await snapshots.write('core-b', null, thread(`b${index}`, big), null);
+  // About 450 KiB each, 370 once packed, since no letter follows from another: 12 fit in no machine's 8, so they go to two machines.
+  const big = Array.from({ length: 450 * 1024 }, () => String.fromCharCode(35 + Math.random() * 90)).join('');
+  for (let index = 0; index < 6; index++) await snapshots.write('core-a', null, thread(`a${index}`, big), null);
+  for (let index = 0; index < 6; index++) await snapshots.write('core-b', null, thread(`b${index}`, big), null);
   const metas = await db.metas();
   expect(metas.reduce((sum, meta) => sum + meta.bytes, 0)).toBeLessThanOrEqual(SNAPSHOT_TOTAL);
   expect(metas.map(meta => meta.threadId)).not.toContain('a0');
-  expect(metas.map(meta => meta.threadId)).toContain('b4');
+  expect(metas.map(meta => meta.threadId)).toContain('b5');
 });
 
 test('an incognito thread or one with a secret card is never stored, and loses a record it had', async () => {

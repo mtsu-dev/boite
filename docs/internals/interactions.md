@@ -1,7 +1,7 @@
 # Pointer interactions
 
-Two interactions that `lib/interactions.ts` starts once the app has mounted.
-Both left the Experiments page on 2026-10-24.
+What `lib/interactions.ts` starts once the app has mounted, for the whole
+window. The first two left the Experiments page on 2026-10-24.
 
 ## Edge scrollbars
 
@@ -83,8 +83,35 @@ harness (`tests/e2e/lib/cdp.ts` marks every page it launches) and other
 driven browsers measure the plain click. Its own test opts in with
 `window.__BOITE_PRESS_PRELOAD_TEST__`.
 
+## A press on something that moves
+
+A screen that slides, a pane that makes its room and a sheet that rises carry
+their buttons with them for 200 ms, and a press lasts 60 to 120 ms. The browser
+says the click to what is under the pointer at the release, so a button that
+left a finger that stayed still was not pressed. `lib/moving-press.ts` sends the
+click to what was pressed. It stands back when the pointer wandered more than
+10 px, when a scroll took the finger, when the pressed element is still under
+the pointer (something else covered it: a menu, a dialog), and when it left the
+page. What lets itself be pressed while it moves is not marked in any way.
+
+`bun bench/ui-latency.ts --presses --bundle <dir>` presses real buttons 20, 70,
+120 and 170 ms after each gesture that moves something, and says what the click
+reached.
+
+## A button that switches itself off
+
+An action that takes a moment disables its button until it ends, and the
+browser takes the focus away from a disabled button: a person at the keyboard
+was back at the top of the page with the result out of reach. `lib/kept-focus.ts`
+gives the focus back when the button comes back, if it had shown (a click with
+the mouse shows none) and if the person did not go elsewhere meanwhile.
+
 ## Verification
 
+`moving-press.test.ts` covers a button that left the pointer, one that did not,
+a finger that wandered or scrolled, and the browser's own late click.
+`kept-focus.test.ts` covers a button that comes back, one the person left, and
+one that was only clicked.
 `edge-scrollbars.test.ts` (end to end, desktop 1280x900) checks that the
 timeline takes its gutters' width back with its column still under the
 composer's centre, no thumb mid-chat, rising opacity toward the edge, a mouse drag that

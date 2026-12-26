@@ -245,7 +245,7 @@
     justify-content: center;
     padding-top: min(14vh, 120px);
     background: var(--color-scrim);
-    animation: fade var(--dur-2) var(--ease-out-quint);
+    animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .scrim.closing {
@@ -271,7 +271,7 @@
     line-height: normal;
     text-align: left;
     overflow: hidden;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .popover.closing {

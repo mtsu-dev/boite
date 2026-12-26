@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { arrive, growFrom } from './arrival';
+import { growFrom } from './arrival';
 
 afterEach(() => { delete document.documentElement.dataset.motion; document.body.replaceChildren(); vi.restoreAllMocks(); });
 
@@ -15,7 +15,7 @@ function dock(height: number): { node: HTMLElement; animate: ReturnType<typeof v
 
 test('a decision grows in from nothing, box and content together, so no empty frame comes first', () => {
   const { node, animate } = dock(120);
-  arrive(node);
+  growFrom(node, 0);
   expect(animate).toHaveBeenCalledTimes(1);
   const [frames, timing] = animate.mock.calls[0]!;
   expect(frames).toEqual([{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: '120px', opacity: 1, overflow: 'hidden' }]);
@@ -31,6 +31,6 @@ test('a dock already open grows from its last height with its content in full', 
 test('under reduced motion a decision appears at once', () => {
   document.documentElement.dataset.motion = 'reduced';
   const { node, animate } = dock(120);
-  arrive(node);
+  growFrom(node, 0);
   expect(animate).not.toHaveBeenCalled();
 });

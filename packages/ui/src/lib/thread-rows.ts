@@ -1,5 +1,5 @@
 import type { MessageId, MessagePart, ProjectId, RpcParams, Thread, ThreadId, ThreadLoad, ThreadProgress, ThreadSummary } from '@boite/contracts';
-import { resumeAnchor, threadSnoozed } from '@boite/contracts';
+import { resumeAnchor } from '@boite/contracts';
 import { sameValue } from './plain-data';
 export { workingChildren, type WorkingChildren } from '@boite/contracts';
 
@@ -57,36 +57,16 @@ export function reconcileRows(held: readonly ThreadSummary[], fresh: ThreadSumma
   const byId = new Map(held.map((row) => [row.id, row]));
   return fresh.map((next) => {
     const row = byId.get(next.id);
-    if (!row) return next;
+    if (!row || row === next) return next;
     patchRow(row, next);
     return row;
   });
 }
 
+type Placed = { projectId: ProjectId | null; agentSessionId?: string | null; parentThreadId?: ThreadId | null; parentIsBot?: boolean };
 /** Project conversations include work delegated by a bot; ordinary helpers stay under their parent. */
-export function projectThread(thread: ThreadSummary, parent?: ThreadSummary): boolean {
+export function projectThread(thread: Placed, parent?: Pick<Placed, 'agentSessionId'>): boolean {
   return thread.projectId !== null && !thread.agentSessionId && (!thread.parentThreadId || thread.parentIsBot === true || !!parent?.agentSessionId);
-}
-
-/**
- * The live project conversations, indexed once per change of the rows, and
- * apart those put off until later (`snoozedUntil`), soonest back first: they
- * leave the lists until the core brings them back.
- */
-export function threadsByProject(threads: readonly ThreadSummary[]): { groups: Map<ProjectId, ThreadSummary[]>; snoozed: Map<ProjectId, ThreadSummary[]> } {
-  const groups = new Map<ProjectId, ThreadSummary[]>();
-  const snoozed = new Map<ProjectId, ThreadSummary[]>();
-  const bots = new Map(threads.filter(thread => thread.agentSessionId).map(thread => [thread.id, thread]));
-  for (const thread of threads) {
-    // An incognito conversation stays off the lists: it lives on its own screen only.
-    if (thread.archived || thread.incognito || !projectThread(thread, bots.get(thread.parentThreadId ?? ''))) continue;
-    const into = threadSnoozed(thread) ? snoozed : groups;
-    const group = into.get(thread.projectId!);
-    if (group) group.push(thread);
-    else into.set(thread.projectId!, [thread]);
-  }
-  for (const group of snoozed.values()) group.sort((a, b) => a.snoozedUntil! - b.snoozedUntil!);
-  return { groups, snoozed };
 }
 
 /**

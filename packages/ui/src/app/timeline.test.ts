@@ -294,6 +294,38 @@ test('a question answered while the agent works leaves the composer and its rece
   expect(query('[data-testid=composer-input]')).toBe(field);
 });
 
+test('an approval that waited comes with its conversation, and one asked for on screen grows in', async ({ app: _app }) => {
+  const grown: string[] = [];
+  const box = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.dataset['testid'] === 'permission-card' ? { ...box.call(this), height: 120 } : box.call(this);
+  });
+  const style = document.head.appendChild(document.createElement('style'));
+  style.textContent = '[data-testid=permission-card] { --motion-duration: 200ms; }';
+  Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value(this: HTMLElement) {
+    if (this.dataset['testid'] === 'permission-card') grown.push(store.openThread!.id);
+    return { finished: Promise.resolve(), cancel() {}, addEventListener() {} };
+  } });
+  try {
+    await waitFor(() => store.pendingPermissions.some((p) => p.threadId === 't-bench'));
+    for (const id of ['t-bench', 't-trace', 't-bench'] as const) {
+      await waitFor(() => document.querySelector(`[data-thread-id="${id}"]`) !== null);
+      query<HTMLButtonElement>(`[data-thread-id="${id}"]`).click();
+      await waitFor(() => store.openThread?.id === id && !!document.querySelector('[data-testid=timeline] [data-testid=permission-card]') === (id === 't-bench'));
+    }
+    expect(grown).toEqual([]);
+    query<HTMLButtonElement>('[data-thread-id="t-trace"]').click();
+    await waitFor(() => store.openThread?.id === 't-trace');
+    await sendPrompt('[permission] run the bench');
+    await waitFor(() => document.querySelector('[data-testid=timeline] [data-testid=permission-card]') !== null);
+    expect(grown).toEqual(['t-trace']);
+  } finally {
+    style.remove();
+    Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    vi.restoreAllMocks();
+  }
+});
+
 test('a permission left pending is read back on connect and answered from its card', async ({ app: _app }) => {
   // Nothing streamed here: the request comes from permissions.list, not the event.
   await waitFor(() => store.pendingPermissions.some((p) => p.threadId === 't-bench'));

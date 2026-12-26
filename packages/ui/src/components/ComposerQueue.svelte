@@ -2,6 +2,7 @@
   import { Clock, MapPin, Paperclip, X } from '@lucide/svelte';
   import { isDesignPinReference, COMPACTION_FAILED, type Attachment, type PreviewReference } from '@boite/contracts';
   import type { OutboxRequest } from '../lib/store/composer.svelte';
+  import { keptText } from '../lib/kept-words';
   import { fill, strings } from '../lib/strings';
 
   /**
@@ -74,7 +75,7 @@
       {#if entry.request || onremove}
         <div class="queued-state">
           {#if entry.request?.failed !== undefined}
-            <span class="queued-error" data-testid="composer-outbox-failed">{fill(strings.composer.outboxFailed, { reason: entry.request.failed === COMPACTION_FAILED ? strings.composer.coldFailed : entry.request.failed })}</span>
+            <span class="queued-error" data-testid="composer-outbox-failed">{fill(strings.composer.outboxFailed, { reason: entry.request.failed === COMPACTION_FAILED ? strings.composer.coldFailed : keptText(entry.request.failed) })}</span>
             {#if onretry}
               <button type="button" class="ghost small" data-testid="composer-outbox-retry" disabled={sending} onclick={() => onretry(at)}><span class="ui-label">{strings.composer.outboxRetry}</span></button>
             {/if}
@@ -136,7 +137,7 @@
     line-height: 1.5;
     text-align: left;
     white-space: normal;
-    animation: rise var(--dur-3) var(--ease-out-quint);
+    animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
 
   .queued-bubble:hover:not(:disabled) {

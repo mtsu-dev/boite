@@ -20,7 +20,8 @@ panel.
    memory, Most CPU, Most disk activity or Most network activity. Most GPU
    is added on a machine that measures each agent's GPU share.
 4. To end an agent's work, press Stop processes and confirm. Every process of
-   that conversation stops.
+   that conversation stops, and its turn ends as with Stop: it does not resume
+   by itself.
 
 The view updates every 2 seconds while it is on screen. On a paired phone you
 can read the same numbers and open the agent's conversation, but not stop

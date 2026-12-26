@@ -92,7 +92,7 @@
   /* The shared icon button (app.css), its box as large as its target so the row keeps its place. */
   .opener { margin: calc((var(--icon-button-target) - var(--icon-button)) / 2); }
   /* Every menu's one edge, radius and shadow. */
-  .options-menu { min-width: 220px; padding: 6px; color: var(--color-foreground); background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overflow-x: hidden; overflow-y: auto; animation: pop var(--dur-2) var(--ease-out-quint); }
+  .options-menu { min-width: 220px; padding: 6px; color: var(--color-foreground); background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overflow-x: hidden; overflow-y: auto; animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   .options-menu.closing { animation-name: pop-out; pointer-events: none; }
   .row { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-height: var(--row); padding: 4px 10px; border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-foreground); font-size: var(--text-sm); text-align: left; }
   .row :global(svg) { flex: none; color: var(--color-muted-foreground); }

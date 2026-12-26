@@ -448,6 +448,34 @@ test.each([false, true])('a copy read before hello that lands after live data, p
   startup.stop();
 });
 
+test('a launch that holds the page longer than it waits for its copy still asks from it', async () => {
+  let release!: () => void, started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const reading = new Promise<void>(resolve => { started = resolve; });
+  class Held extends MemorySnapshotDb {
+    hold = false;
+    override async metas() { if (this.hold) { started(); await gate; } return super.metas(); }
+  }
+  const db = new Held(), snapshots = new ThreadSnapshots({ db, subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const endpoint = { url: 'https://a.example', token: 'key-a' }, scope = await tokenScope(endpoint.url, endpoint.token);
+  const since = { cursor: { run: 'journal', seq: 7 }, version: '1.0.0', whole: 1 };
+  const list = { principal: 'owner' as const, projects: [], threads: [], collapsed: [], open: null, since };
+  expect(await snapshots.writeList('core-a', scope, snapshots.markList('core-a', scope, endpoint.url), list, () => true)).toBe(true);
+  db.hold = true;
+  const { client, store, startup } = startupHarness('core-a');
+  startup.attach(endpoint, client as never, true, null);
+  await reading;
+  client.state = 'ready';
+  store.core = { coreId: 'core-a', version: '1.0.0' } as never;
+  const kept = startup.keptList();
+  // The first picture is built meanwhile, and the read, which waited behind it, ends right after.
+  for (const until = performance.now() + SNAPSHOT_READ_WAIT_MS + 50; performance.now() < until;);
+  setTimeout(release, 20);
+  expect((await kept)?.since).toEqual(since);
+  startup.stop();
+});
+
 test('purging a startup copy after key handover removes the rows painted under the old token', async () => {
   const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
   setThreadSnapshots(snapshots);
@@ -705,7 +733,8 @@ test('a machine off at launch opens any of its recent conversations from this de
   clients.push(source);
   const projects = await source.call('projects.list', {});
   const [opened, other] = await Promise.all(['t-descriptors', 't-trace'].map(threadId => source.call('threads.get', { threadId })));
-  const list = { principal: 'session' as const, projects, threads: [opened!, other!].map(summaryOf), collapsed: [], open: opened!.id };
+  const at = Date.now() - 60_000;
+  const list = { principal: 'session' as const, at, projects, threads: [opened!, other!].map(summaryOf), collapsed: [], open: opened!.id };
   expect(await snapshots.writeList(machine, scope, snapshots.markList(machine, scope, endpoint.url), list, () => true)).toBe(true);
   const key = transcriptKey(other!.id, scope);
   const page = new TextEncoder().encode(JSON.stringify({ thread: other, after: null }));
@@ -738,6 +767,7 @@ test('a machine off at launch opens any of its recent conversations from this de
   await until(() => store.offlineCopyNotice);
   expect(store.openThread!.id).toBe(other!.id);
   expect(store.openThread!.messages.map(message => message.id)).toEqual(other!.messages.map(message => message.id));
+  expect(store.copyAsOf(other!.id)).toBe(at);
 
   // Unlinking the machine purges its address: what it showed goes with its snapshots.
   await snapshots.purgeUrl(endpoint.url);
@@ -806,6 +836,121 @@ async function returning(options: ConstructorParameters<typeof FakeClient>[0] = 
   stores.push(store);
   return { db, snapshots, backend, endpoint, scope, projects, threads, write, store };
 }
+
+test('rows agents keep changing are written seldom, at once when what the copy opens on changes or the page is hidden', async () => {
+  const { snapshots, store, scope, backend, threads } = await returning();
+  const pushed: Parameters<typeof stubSocket>[3] = {};
+  stubSocket(backend, () => false, [], pushed);
+  const writes = vi.spyOn(snapshots, 'writeList');
+  await store.boot();
+  await vi.waitFor(() => expect(writes).toHaveBeenCalled(), { timeout: 3000 });
+  // What the start still says of itself has been written too.
+  let count = 0;
+  await vi.waitFor(async () => { count = writes.mock.calls.length; await new Promise(resolve => setTimeout(resolve, 600)); expect(writes).toHaveBeenCalledTimes(count); }, { timeout: 5000 });
+  const kept = async () => (await snapshots.readList(scope, backend.core!.coreId!))?.list;
+  const [open, other] = threads.filter(row => !row.archived && !row.parentThreadId);
+  const rename = (title: string) => pushed.event!('thread.updated', { ...other!, title });
+  for (let at = 0; at < 20; at++) { rename(`Step ${at}`); await new Promise(resolve => setTimeout(resolve, 40)); }
+  expect(writes).toHaveBeenCalledTimes(count);
+  // Another conversation is what the next launch opens on: written now, with those rows.
+  await store.open(open!.id);
+  await vi.waitFor(async () => expect((await kept())?.open).toBe(open!.id), { timeout: 3000 });
+  expect((await kept())!.threads.find(row => row.id === other!.id)?.title).toBe('Step 19');
+  await vi.waitFor(async () => { count = writes.mock.calls.length; await new Promise(resolve => setTimeout(resolve, 600)); expect(writes).toHaveBeenCalledTimes(count); }, { timeout: 5000 });
+  rename('Before the phone is put away');
+  await vi.waitFor(() => expect(store.rowOf(other!.id)?.title).toBe('Before the phone is put away'));
+  // Its machine was lost an hour ago: the copy is as of what it said last.
+  const heard = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(heard + 3_600_000), lost = vi.spyOn(store, 'connection', 'get').mockReturnValue('connecting');
+  onTestFinished(() => { clock.mockRestore(); lost.mockRestore(); });
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  onTestFinished(() => hidden.mockRestore());
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.waitFor(async () => expect((await kept())!.threads.find(row => row.id === other!.id)?.title).toBe('Before the phone is put away'));
+  expect((await kept())!.at).toBeLessThanOrEqual(heard);
+});
+
+test.each(['early', 'late'] as const)('a launch whose copy held the whole list asks only what changed since (%s cache)', async (cache) => {
+  const { threads, write, store, backend, snapshots } = await returning();
+  const { cursor } = await backend.call('threads.listChanges', {});
+  const [pinned, gone] = threads.filter(row => !row.archived && !row.parentThreadId && !row.pinned);
+  const archived = { ...threads[0]!, id: 't-archived', archived: true };
+  await write({ since: { cursor, version: backend.core!.version, whole: Date.now() }, threads: [...threads, archived] });
+  await backend.call('threads.pin', { threadId: pinned!.id, pinned: true });
+  await backend.call('threads.archive', { threadId: gone!.id, archived: true });
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  let answered = false;
+  if (cache === 'late') {
+    const read = snapshots.readList.bind(snapshots);
+    vi.spyOn(snapshots, 'readList').mockImplementation(async (...args) => {
+      await vi.waitFor(() => expect(answered).toBe(true));
+      return read(...args);
+    });
+  }
+  const said = stubSocket(backend, method => method === 'hello' && cache === 'early' && !store.startupListPainted, asked);
+  void vi.waitFor(() => expect(said).toContain('hello')).then(() => { answered = true; });
+  await store.boot();
+  expect(store.startupListPainted).toBe(cache === 'early');
+  expect(asked.filter(({ method }) => method.startsWith('threads.list')).map(({ params }) => params.since)).toEqual([cursor]);
+  expect(store.threads.map(row => row.id).sort()).toEqual((await backend.call('threads.list', {})).map(row => row.id).sort());
+  expect(store.rowOf(pinned!.id)?.pinned).toBe(true);
+});
+
+test.each(['of another version', 'purged meanwhile'] as const)('a launch whose copy is %s reads the whole list', async (why) => {
+  const { threads, write, store, backend, snapshots, scope } = await returning();
+  const { cursor } = await backend.call('threads.listChanges', {});
+  await write({ since: { cursor, version: why === 'of another version' ? 'older' : backend.core!.version, whole: Date.now() } });
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  let purged = false;
+  const said = stubSocket(backend, method => method === 'hello' ? !store.startupListPainted : method === 'threads.listChanges' && why === 'purged meanwhile' && !purged, asked);
+  const booting = store.boot();
+  if (why === 'purged meanwhile') {
+    await vi.waitFor(() => expect(asked.some(({ method }) => method === 'threads.listChanges')).toBe(true));
+    await snapshots.purgeScope(scope);
+    purged = true;
+  }
+  await booting;
+  await vi.waitFor(() => expect(said).toContain('threads.listChanges'));
+  await vi.waitFor(() => expect(store.threads).toHaveLength(threads.length));
+  expect(asked.filter(({ method }) => method === 'threads.listChanges').at(-1)!.params.since).toBeUndefined();
+});
+
+test('a copy last read whole two days ago launches on its changes, then is read whole: a row gone wrong is put right', async () => {
+  const { threads, write, store, backend, scope, snapshots } = await returning();
+  const { cursor } = await backend.call('threads.listChanges', {});
+  const wrong = threads.find(row => !row.archived && !row.parentThreadId)!, whole = Date.now() - 2 * 24 * 60 * 60 * 1000;
+  await write({ since: { cursor, version: backend.core!.version, whole }, threads: threads.map(row => row === wrong ? { ...row, title: 'Not its title' } : row) });
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  stubSocket(backend, method => method === 'hello' && !store.startupListPainted, asked);
+  await store.boot();
+  expect(store.rowOf(wrong.id)?.title).toBe('Not its title');
+  const reads = () => asked.filter(({ method }) => method.startsWith('threads.list')).map(({ params }) => params.since);
+  await vi.waitFor(() => expect(store.rowOf(wrong.id)?.title).toBe(wrong.title), 8000);
+  expect(reads()).toEqual([cursor, undefined]);
+  // The copy written after it says when, so the next launch does not read it whole again.
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, backend.core!.coreId!))!.list.since!.whole).toBeGreaterThan(whole), 8000);
+});
+
+test('a refused archive saves the copy again, with the conversation back in it', async () => {
+  const { snapshots, store, scope, backend, threads } = await returning();
+  let answer!: () => void;
+  const link = new Promise<void>(resolve => { answer = resolve; });
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method !== 'threads.archive') return call(method as never, params);
+    await link;
+    throw new Error('Archive refused');
+  }) as typeof backend.call);
+  stubSocket(backend, () => false);
+  await store.boot();
+  const kept = async () => (await snapshots.readList(scope, backend.core!.coreId!))?.list.threads.map(row => row.id);
+  const { id } = threads.find(row => !row.archived && !row.parentThreadId && !row.pinned && row.id !== store.openThread?.id)!;
+  const archiving = store.archive(id);
+  store.rememberStartupList();
+  await vi.waitFor(async () => expect(await kept()).not.toContain(id), 5000);
+  answer();
+  await archiving;
+  await vi.waitFor(async () => expect(await kept()).toContain(id), 5000);
+});
 
 test('a project folded while hello is held stays folded across it', async () => {
   const { projects, write, store, backend } = await returning();
@@ -1952,7 +2097,7 @@ test('the copy keeps the agents and the models of the open conversation\'s accou
   store.probedModels = { ...store.probedModels, [key]: [{ id: 'listed', name: 'Listed' }] };
   store.rememberStartupList();
   await vi.waitFor(async () => expect((await snapshots.readList(scope, backend.core!.coreId!))?.list).toMatchObject({
-    open: 't-descriptors',
+    at: expect.any(Number), open: 't-descriptors',
     agents: { providers: JSON.parse(JSON.stringify(store.providers)), accounts: JSON.parse(JSON.stringify(store.accounts)), models: { key, list: [{ id: 'listed', name: 'Listed' }] } }
   }), { timeout: 4000 });
 });
@@ -2117,9 +2262,9 @@ test('a journal whose rows would fill the copy leaves room for the open conversa
   const thread = store.openThread!;
   const key = `${thread.providerId}::${thread.accountId}`;
   store.probedModels = { ...store.probedModels, [key]: [{ id: 'test-model', name: 'Test model' }] };
-  // About 2.4 MB of rows, newer than the open conversation: more than the whole copy may hold.
+  // About 20 MB of rows, newer than the open conversation: more than the whole copy may hold.
   const template = store.threads.find(row => row.id === target)!;
-  const rows = Array.from({ length: 7000 }, (_, index) => ({ ...template, id: `t-filler-${index}`, title: 'a'.repeat(300), pinned: false, parentThreadId: null, updatedAt: template.updatedAt + 1 + index }));
+  const rows = Array.from({ length: 400 }, (_, index) => ({ ...template, id: `t-filler-${index}`, title: index + 'a'.repeat(50_000), pinned: false, parentThreadId: null, updatedAt: template.updatedAt + 1 + index }));
   store.threads = [...store.threads, ...rows];
   store.rememberStartupList();
   await vi.waitFor(() => expect(writeList).toHaveBeenCalled(), { timeout: 4000 });
@@ -2141,8 +2286,8 @@ test('a model list too large for the copy leaves the copy its conversations', as
   const writeList = vi.spyOn(snapshots, 'writeList');
   const thread = store.openThread!;
   const key = `${thread.providerId}::${thread.accountId}`;
-  // About 2.1 MB of JSON: more than the whole copy may hold.
-  const catalog = Array.from({ length: 7200 }, (_, index) => ({ id: `test-model-${index}`, name: 'a'.repeat(280) }));
+  // About 20 MB of JSON: more than the whole copy may hold.
+  const catalog = Array.from({ length: 400 }, (_, index) => ({ id: `test-model-${index}`, name: 'a'.repeat(50_000) }));
   store.probedModels = { ...store.probedModels, [key]: catalog };
   store.rememberStartupList();
   await vi.waitFor(() => expect(writeList).toHaveBeenCalled(), { timeout: 4000 });

@@ -11,10 +11,12 @@
    * when a thread failed. A minor error with no thread, or a subagent's failure,
    * clears itself after five seconds.
    */
-  let { store, pairingScreen, onopen }: {
+  let { store, pairingScreen, inSight = null, onopen }: {
     store: Store;
     /** The phone's pairing screen is up: it reports a missing or revoked pairing itself. */
     pairingScreen: boolean;
+    /** The conversation the person is looking at: it shows its own failure. */
+    inSight?: string | null;
     /** Open thread was pressed: the phone shows the chat. */
     onopen: () => void;
   } = $props();
@@ -37,6 +39,8 @@
     onopen();
   }
 
+  $effect(() => { if (store.errorThreadId && store.errorThreadId === inSight) store.failuresSeen(inSight); });
+
   $effect(() => {
     const current = store;
     const error = current.error;
@@ -58,7 +62,7 @@
     const error = current.error;
     // A subagent's failure stays on its row in Subagents, so its toast leaves as a minor one does.
     const id = current.errorThreadId;
-    const subagent = id !== null && !!current.threads.find(thread => thread.id === id)?.parentThreadId;
+    const subagent = id !== null && !!current.rowOf(id)?.parentThreadId;
     if (!error || (!subagent && (current.errorSeverity !== 'minor' || id))) return;
     const timer = setTimeout(() => {
       if (current.error === error && current.errorThreadId === id && (subagent || current.errorSeverity === 'minor')) current.error = null;
@@ -86,10 +90,10 @@
 {/if}
 
 <style>
-  .toast { width: min(340px, calc(100vw - 24px)); animation: rise var(--motion-duration) var(--motion-curve); }
+  .toast { width: min(340px, calc(100vw - 24px)); animation: rise var(--motion-duration) var(--motion-curve) var(--motion-lead); }
 
   .toast.closing {
-    animation: fade-out var(--motion-duration) var(--motion-curve);
+    animation: fade-out var(--motion-duration) var(--motion-curve) var(--motion-lead);
     pointer-events: none;
   }
 </style>

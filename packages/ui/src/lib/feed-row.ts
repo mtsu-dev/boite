@@ -30,8 +30,7 @@ export function feedAsk(owner: Requests, threadId: ThreadSummary['id'], row: { r
  * Where an Activity row comes from, on its place line: its project (a bot's name, Drafts), then its machine as a
  * place (MachinePlace.svelte) once the user has several, and always while it is out of reach, with its state.
  */
-export function feedWhere(row: { place: string; machine: Omit<Host, 'id'> & { store: { connection: string } } }, several: boolean): RowPlace {
-  const { connection } = row.machine.store;
-  const host = several || connection !== 'ready' ? hostMark(row.machine) : undefined;
+export function feedWhere(row: { place: string; machine: Omit<Host, 'id'> & { store: { connectionShown: string } } }, several: boolean): RowPlace {
+  const host = several || row.machine.store.connectionShown !== 'ready' ? hostMark(row.machine) : undefined;
   return { project: row.place, host, text: host ? `${row.place} · ${host.text}` : row.place };
 }

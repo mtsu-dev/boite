@@ -7,6 +7,7 @@ import { hostMark } from '../lib/machine-host';
 import { workspace } from '../lib/workspace.svelte';
 import ThreadCard from './ThreadCard.svelte';
 import { openExternal } from '../lib/links';
+import { lose } from '../test/lost';
 
 vi.mock('../lib/links', async (original) => ({ ...(await original<typeof import('../lib/links')>()), openExternal: vi.fn(async () => {}) }));
 
@@ -282,7 +283,7 @@ test('a turn left running on a machine that went away loses its work mark until 
   const state = () => document.querySelector<HTMLElement>('[data-testid=thread-state]');
   expect(state()?.dataset.state).toBe('working');
   expect(state()?.querySelector('.work-ring')).not.toBeNull();
-  store.connection = 'connecting'; await settle();
+  lose(store); await settle();
   expect(state()?.dataset.state).toBe('unreachable');
   expect(state()?.querySelector('.work-ring')).toBeNull();
   expect(state()?.getAttribute('title')).toBe('Machine offline. Last known state: Working');

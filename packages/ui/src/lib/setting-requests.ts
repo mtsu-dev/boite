@@ -157,7 +157,8 @@ export function settingValueText(key: RequestableKey, value: unknown, providers:
   if (Array.isArray(value)) return value.length === 0 ? words.none : value.map(String).join(', ');
   const object = value as Record<string, unknown>;
   if (key === 'transcriptStorage' && typeof object.mode === 'string' && (TRANSCRIPT_MODES as readonly string[]).includes(object.mode)) {
-    return strings.settings.transcripts.modes[object.mode as keyof typeof strings.settings.transcripts.modes].name;
+    const { name } = strings.settings.transcripts.modes[object.mode as keyof typeof strings.settings.transcripts.modes];
+    return object.unlinked === true ? fill(words.storageUnlinked, { mode: name }) : name;
   }
   if (key === 'worktreeStorage') {
     const directory = typeof object.directory === 'string' ? object.directory : null;
