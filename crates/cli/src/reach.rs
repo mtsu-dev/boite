@@ -8,6 +8,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use api::{
     PROTOCOL, ThreadId,
     agent::env as names,
+    browser::BoiteosThread,
     core::{Hello, Named, Principal},
 };
 use boite_core::web;
@@ -69,6 +70,11 @@ pub fn is_agent() -> bool {
 
 fn given(name: &str) -> Option<String> {
     env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// Where BoiteOS says that this runs, or nothing on another machine.
+pub fn boiteos() -> Option<BoiteosThread> {
+    Some(BoiteosThread { thread: given("BOITEOS_THREAD")?, project: given("BOITEOS_PROJECT")? })
 }
 
 /// The token of the agent that runs this.

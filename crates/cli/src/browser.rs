@@ -10,7 +10,10 @@ mod words;
 
 pub use words::is_text;
 
-use crate::boite::{Boite, Said};
+use crate::{
+    boite::{Boite, Said},
+    reach::boiteos,
+};
 use anyhow::{Result, bail};
 use api::browser::{Action, Command, CommandParams, Look, Reply, Shown};
 use parse::Asked;
@@ -71,7 +74,7 @@ impl Boite {
         if let Some(problem) = boite_core::browser_refusal(&action) {
             bail!(problem);
         }
-        self.call::<Command>(CommandParams { thread_id: self.thread()?, tab_id, action }).await
+        self.call::<Command>(CommandParams { thread_id: self.thread()?, tab_id, action, boiteos: boiteos() }).await
     }
 
     /// One command, with the file it writes, and the lines that tell of it.

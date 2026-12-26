@@ -4,6 +4,7 @@
 //! There is one Chrome for a profile, which keeps the sign-ins of all its tabs. It starts with the first of them and
 //! ends a while after the last. It is a child of this core and ends with it: the pipe it is driven by closes.
 
+mod boiteos;
 mod chromes;
 mod commands;
 mod downloads;
@@ -23,6 +24,7 @@ mod tabs;
 mod takes;
 mod viewers;
 
+pub use boiteos::learn;
 pub use downloads::download_name;
 pub use streams::upgrade;
 
@@ -36,8 +38,8 @@ use crate::{
 use api::{
     Audience, ThreadId,
     browser::{
-        Action, Command, CommandParams, HostAttach, HostDetach, HostReply, ImportCookies, PasskeyCancel, Reply, Status,
-        Tabs,
+        Action, BoiteosThread, Command, CommandParams, HostAttach, HostDetach, HostReply, ImportCookies, PasskeyCancel,
+        Reply, Status, Tabs,
     },
     questions::OpenPage,
     threads::{Thread, ThreadParams},
@@ -82,6 +84,8 @@ pub struct Browsers {
     chromes: chromes::Chromes,
     host: host::Host,
     of: Mutex<HashMap<ThreadId, Conversation>>,
+    /// Where the agents run that said so.
+    boxes: Mutex<HashMap<ThreadId, BoiteosThread>>,
     downloads: downloads::Downloads,
     /// Whether what an earlier core left was looked for.
     is_pruned: AtomicBool,
@@ -106,8 +110,8 @@ async fn status(Ctx { app, client, .. }: Ctx, ThreadParams { thread_id }: Thread
 /// Opens a page in a tab of its own, and brings it before whoever looks at the conversation.
 pub async fn show(ctx: Ctx, thread_id: ThreadId, url: String) -> Result<()> {
     let action = Action::Open { url, profile: None, reuse: false, manual: false };
-    let tab_id = command(ctx, CommandParams { thread_id, tab_id: None, action }).await?.tab_id;
-    command(ctx, CommandParams { thread_id, tab_id, action: Action::Show }).await.map(drop)
+    let tab_id = command(ctx, CommandParams { thread_id, tab_id: None, action, boiteos: None }).await?.tab_id;
+    command(ctx, CommandParams { thread_id, tab_id, action: Action::Show, boiteos: None }).await.map(drop)
 }
 
 async fn command(ctx: Ctx, asked: CommandParams) -> Result<Reply> {
@@ -116,9 +120,11 @@ async fn command(ctx: Ctx, asked: CommandParams) -> Result<Reply> {
 
 /// Answers what only reads what is known, and lines up what is done in the browser.
 async fn run(Ctx { app, caller, client }: Ctx, asked: CommandParams) -> Result<Reply> {
-    let CommandParams { thread_id, tab_id, mut action } = asked;
+    let CommandParams { thread_id, tab_id, mut action, boiteos } = asked;
     living(app, thread_id)?;
+    learn(app, caller, thread_id, boiteos);
     limits::check(&action)?;
+    boiteos::aim(app, thread_id, &mut action);
     if !tab_id.as_deref().is_none_or(limits::is_tab) {
         refuse!("browser tabId must come from browser status or open");
     }
@@ -233,6 +239,7 @@ fn prune(app: &'static App) {
 pub fn close_all(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| {
         app.forget_downloads_of(thread);
+        app.browsers.boxes.lock().remove(&thread);
         let Some(gone) = app.browsers.of.lock().remove(&thread) else { return };
         tokio::spawn(async move {
             for held in gone.tabs {
