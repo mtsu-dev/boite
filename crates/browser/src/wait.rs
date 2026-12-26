@@ -9,7 +9,10 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use api::browser::{Load, Wait};
-use futures_util::future::join_all;
+use futures_util::{
+    future::ready,
+    stream::{FuturesUnordered, StreamExt},
+};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tokio::time::{sleep, timeout};
@@ -130,9 +133,10 @@ impl Tab {
         loop {
             sleep(LOOKS_AGAIN).await;
             let others = self.others().await;
-            // All at the same time: the ones that hang take no more time than one does.
+            // All at the same time, and the first that shows it will do: the ones that hang keep nobody waiting.
             let shows = others.iter().map(|frame| timeout(FRAME_ANSWERS, frame.call::<bool>("until", &now)));
-            if join_all(shows).await.into_iter().any(|shows| matches!(shows, Ok(Ok(true)))) {
+            let shows = shows.collect::<FuturesUnordered<_>>();
+            if shows.any(|shows| ready(matches!(shows, Ok(Ok(true))))).await {
                 return;
             }
         }

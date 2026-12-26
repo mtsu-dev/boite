@@ -22,17 +22,18 @@ export function copyByCommand(text: string, within?: HTMLElement): boolean {
 }
 
 /**
- * Copies `text`. A page served over plain HTTP has no clipboard API: the field
- * holding it is selected and copied the older way, and stays selected to copy
- * by hand. True once something reached the clipboard.
+ * Copies `text`. A page served over plain HTTP has no clipboard API: the text
+ * is copied the older way, from the `field` holding it when there is one, which
+ * stays selected to copy by hand. True once something reached the clipboard.
  */
 export async function copyText(text: string, field?: HTMLInputElement | HTMLTextAreaElement | null): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
-    field?.focus();
-    field?.select();
-    return !!field && !!document.execCommand?.('copy');
+    if (!field) return copyByCommand(text);
+    field.focus();
+    field.select();
+    return !!document.execCommand?.('copy');
   }
 }

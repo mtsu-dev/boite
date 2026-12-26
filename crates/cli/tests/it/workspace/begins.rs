@@ -149,7 +149,7 @@ async fn who_sends_before_the_remote_answers_does_not_wait_for_it() {
     core.stop().await;
 }
 
-/// The choice changed while the first one was being made.
+/// The choice changed twice while the first one was being made.
 #[tokio::test]
 async fn who_sends_before_the_first_draft_is_there_waits_for_no_remote() {
     let folder = Folder::new();
@@ -165,17 +165,22 @@ async fn who_sends_before_the_first_draft_is_there_waits_for_no_remote() {
     };
     let sent = async {
         soon("the remote is asked", async || slow.asked() > 0).await;
+        let between = core.ask::<Prepare>(chosen("pasted-2"));
+        let last = async {
+            sleep(Duration::from_millis(150)).await;
+            core.ask::<Prepare>(chosen("pasted-3")).await
+        };
         let sent = async {
             sleep(Duration::from_millis(300)).await;
             let since = Instant::now();
-            let thread = core.ask::<threads::Create>(chosen("pasted-2")).await.read().unwrap();
+            let thread = core.ask::<threads::Create>(chosen("pasted-3")).await.read().unwrap();
             (thread, since.elapsed())
         };
-        tokio::join!(core.ask::<Prepare>(chosen("pasted-2")), sent)
+        tokio::join!(between, last, sent)
     };
-    let (_, (ready, (thread, took))) = tokio::join!(core.ask::<Prepare>(chosen("pasted-1")), sent);
-    assert_eq!(thread.id, ready.thread_id, "it is the one that came after");
-    // Each of the two would wait for 2.5 s.
+    let (_, (_, ready, (thread, took))) = tokio::join!(core.ask::<Prepare>(chosen("pasted-1")), sent);
+    assert_eq!(thread.id, ready.thread_id, "it is the one that came last");
+    // Each of the three would wait for 2.5 s.
     assert!(took < Duration::from_secs(4), "{took:?}");
     fs::write(&slow.open, "").unwrap();
     core.stop().await;

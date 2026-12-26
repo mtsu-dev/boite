@@ -34,6 +34,8 @@
 
   /** One pending code per account, so two logins never share a field. */
   let codes = $state<Record<string, string>>({});
+  /** Accounts whose code is on its way to the core: a second press sends nothing. */
+  const sending = new Set<string>();
   let open = $state<Record<string, boolean>>({});
   /** Providers whose install was asked for from a row: sign-in follows the download. */
   let chained = $state<Record<string, boolean>>({});
@@ -67,6 +69,8 @@
   /** The row's sign-in, or an account's own button. */
   async function startLogin(provider: ProviderSummary, account: Account): Promise<boolean> {
     if (inTerminal(provider) || (provider.id === 'antigravity' && account.isolationDir === null)) { store.showLoginTerminal(account.id); return true; }
+    // A code kept from a sign-in that ended is not one for the next.
+    codes = { ...codes, [account.id]: '' };
     return store.loginAccount(account.id);
   }
 
@@ -256,9 +260,12 @@
   async function sendCode(event: SubmitEvent, accountId: string) {
     event.preventDefault();
     const text = codes[accountId] ?? '';
-    if (text.trim().length === 0) return;
-    codes = { ...codes, [accountId]: '' };
-    await store.sendLoginInput(accountId, text);
+    if (text.trim().length === 0 || sending.has(accountId)) return;
+    sending.add(accountId);
+    try {
+      // A code typed while this one was on its way stays.
+      if (await store.sendLoginInput(accountId, text) && codes[accountId] === text) codes = { ...codes, [accountId]: '' };
+    } finally { sending.delete(accountId); }
   }
 
   onMount(() => {

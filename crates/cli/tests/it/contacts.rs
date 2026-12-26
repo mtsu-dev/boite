@@ -89,7 +89,10 @@ call :close
 exit /b 0
 :close
 findstr /v /b /l /c:"%road:~11% " "%routes%" > "%routes%.left"
-move /y "%routes%.left" "%routes%" > nul
+rem Windows refuses to replace a file that a test reads at this moment.
+:again
+move /y "%routes%.left" "%routes%" > nul 2>&1
+if exist "%routes%.left" goto again
 exit /b 0
 "#;
 /// Its name in the tailnet leads back to this machine.

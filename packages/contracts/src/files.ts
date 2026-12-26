@@ -17,10 +17,13 @@ export interface FileEntry {
  * reached the core by. It is valid for `FILE_TICKET_TTL_MS` and answers range
  * requests so a video seeks. A PDF up to `FILE_PDF_PREVIEW_BYTES` whose
  * bytes start as one also carries them, base64, in `data`: the ticket only
- * downloads, so the panel draws its preview from those bytes.
+ * downloads, so the panel draws its preview from those bytes. A text that is
+ * not all UTF-8 is `lossy`: what could not be read was replaced, and saving
+ * that text over the file would lose it. A text that is not the whole file as
+ * it is, lossy or truncated, comes with a `url` too, for its download.
  */
 export type FileContent =
-  | { kind: 'text'; path: string; bytes: number; modifiedAt: Timestamp; text: string; truncated: boolean; language: string | null }
+  | { kind: 'text'; path: string; bytes: number; modifiedAt: Timestamp; text: string; truncated: boolean; language: string | null; lossy?: true; url?: string }
   | { kind: 'image' | 'video' | 'audio' | 'binary'; path: string; bytes: number; modifiedAt: Timestamp; mime: string; url: string; data?: string };
 
 /** Path prefix of the ticketed file route: `GET <core>/file/<ticket>`. */

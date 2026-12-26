@@ -1,8 +1,10 @@
 <script lang="ts">
   import { Check, Copy, GitFork, Pencil, Puzzle, RotateCcw } from '@lucide/svelte';
+  import { copyText } from '../lib/clipboard';
   import { pluginUi } from '../lib/plugin-ui.svelte';
   import { contextMenu } from '../lib/context-menu.svelte';
   import { clockTime, fullTime } from '../lib/format';
+  import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
 
   /**
@@ -16,7 +18,8 @@
     edit,
     fork,
     retry,
-    plugin
+    plugin,
+    store
   }: {
     /**
      * What the copy button puts on the clipboard; empty hides it. A function is
@@ -33,19 +36,17 @@
     retry?: () => void;
     /** The message plugin actions act on; absent where plugins add none (another machine's thread). */
     plugin?: { threadId: string; messageId: string; role: 'user' | 'assistant' };
+    /** Where a refused copy is reported. */
+    store?: Store;
   } = $props();
 
   let copied = $state(false);
   let reset = 0;
 
   async function copy(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(typeof text === 'function' ? text() : text);
-    } catch {
-      return;
-    }
-    copied = true;
+    copied = await copyText(typeof text === 'function' ? text() : text);
     clearTimeout(reset);
+    if (!copied) { store?.reportError(strings.errors.clipboard, 'minor'); return; }
     reset = window.setTimeout(() => { copied = false; }, 1500);
   }
 

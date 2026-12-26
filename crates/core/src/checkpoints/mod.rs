@@ -9,6 +9,8 @@
 
 mod back;
 mod heads;
+#[cfg(test)]
+mod moved;
 mod old;
 #[cfg(all(test, unix))]
 mod tests;
@@ -267,7 +269,8 @@ async fn end_in(
         head = Ok(now);
     };
     let changed = changed?;
-    let since = since(&open.root, (began, over), changed.keys().cloned().collect()).await?;
+    let known = if changed.is_empty() { HashSet::new() } else { repository.folders(&open.before.tree).await? };
+    let since = since(&open.root, (began, over), changed.keys().cloned().collect(), known).await?;
     let (before, head) = match (&open.head, head) {
         (None, Ok(None)) => return Ok((after, Brought::default().and(since))),
         (None, Err(_)) if open.is_blind => return Ok((after, Brought::default().and(since))),
@@ -286,8 +289,13 @@ async fn end_in(
 }
 
 /// Which files of a folder somebody wrote or moved there since a turn was over. One that is gone went when what held it
-/// was written.
-async fn since(root: &Path, (began, over): (Time, Time), names: Vec<String>) -> Result<HashSet<String>> {
+/// was written. `known` are the folders that were there as the turn began.
+async fn since(
+    root: &Path,
+    (began, over): (Time, Time),
+    names: Vec<String>,
+    known: HashSet<PathBuf>,
+) -> Result<HashSet<String>> {
     let root = root.to_owned();
     let since = move || {
         let now = Time::now();
@@ -301,9 +309,15 @@ async fn since(root: &Path, (began, over): (Time, Time), names: Vec<String>) -> 
             if is_since(it.written) || is_since(it.changed) {
                 return true;
             }
-            // Nothing was done to it since before the turn, so it came with a folder, which alone says when.
+            // What comes with a folder keeps its times, and the folder alone says when. One the turn did nothing to
+            // came with it. Where the turn, or somebody meanwhile, did, it may have come all the same: with a folder
+            // that was moved and not written to, or that was not there before and may be the turn's own as well.
             let mut folders = there.take_while(|(path, _)| path.starts_with(&root) && *path != root);
-            it.changed / 1_000_000 < i128::from(began.0) && folders.any(|(_, folder)| is_since(folder.changed))
+            let is_older = it.changed / 1_000_000 < i128::from(began.0);
+            folders.any(|(path, folder)| {
+                let is_known = || path.strip_prefix(&root).is_ok_and(|path| known.contains(path));
+                is_since(folder.changed) && (is_older || !is_since(folder.written) || !is_known())
+            })
         };
         names.into_iter().filter(is_since).collect()
     };

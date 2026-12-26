@@ -9,6 +9,7 @@
  * as base64 in a WebSocket message is paid for twice.
  */
 
+import { isUtf8 } from 'node:buffer';
 import { constants, existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import type { BigIntStats, Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
@@ -471,10 +472,13 @@ export function utf8Cut(data: Uint8Array): number {
   return data.length - (start - 1) >= width ? data.length : start - 1;
 }
 
+type TextContent = Extract<FileContent, { kind: 'text' }>;
+
 /**
  * Text comes inline; everything else comes as a url. A text file over
  * `FILE_MAX_BYTES` comes as its first `FILE_MAX_BYTES`, marked truncated, so
- * a gigabyte of log never becomes one JSON frame and still reads. A PDF up to
+ * a gigabyte of log never becomes one JSON frame and still reads. That one, and
+ * a text that is not all UTF-8, also come with a url of their bytes. A PDF up to
  * `FILE_PDF_PREVIEW_BYTES` that starts as one also comes with its bytes, for
  * the panel's preview: its ticket only downloads.
  */
@@ -486,6 +490,7 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
   const handle = await openChecked(found.real, constants.O_RDONLY, found.stats.dev, found.stats.ino, 'files.read path', path);
   let ticketIdentity: string | null = null;
   let pdf: string | null = null;
+  let part: TextContent | null = null;
   try {
     if (permit) permit.opened?.(found.real, await handle.stat({bigint: true}));
     const readHead = async (limit: number): Promise<Buffer> => {
@@ -508,16 +513,22 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
       const read = await readHead(FILE_MAX_BYTES);
       if (!hasNul(read)) {
         const cut = size > FILE_MAX_BYTES;
-        const text = new TextDecoder().decode(cut ? read.subarray(0, utf8Cut(read)) : read);
-        return {
+        const shown = cut ? read.subarray(0, utf8Cut(read)) : read;
+        const lossy = !isUtf8(shown);
+        const text: TextContent = {
           kind: 'text',
           path: found.relative,
           bytes: cut ? size : read.length,
           modifiedAt,
-          text,
+          text: new TextDecoder().decode(shown),
           truncated: cut,
           language: languageOf(found.relative),
+          ...(lossy ? { lossy: true } : {}),
         };
+        // This text is not the file: its download needs a ticket. A shared
+        // project's reader has none, since that inspects all of a cut file.
+        if (permit || !(cut || lossy)) return text;
+        part = text;
       }
     }
     if (permit) {
@@ -543,15 +554,17 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
   // The identity comes from the handle, not a second walk. A parent swapped
   // before mint would otherwise bind the ticket to the new file.
   const ticket = core.fileTickets.mint(found.real, media.mime, Date.now(), basename(found.absolute), ticketIdentity, false, permit);
+  // A path, not an address: the client knows which host it reached this core
+  // by, and a shell driving a core elsewhere would get nothing from 127.0.0.1.
+  const url = `${FILE_ROUTE}/${ticket}`;
+  if (part) return { ...part, url };
   return {
     kind: media.kind,
     path: found.relative,
     bytes: size,
     modifiedAt,
     mime: media.mime,
-    // A path, not an address: the client knows which host it reached this core
-    // by, and a shell driving a core elsewhere would get nothing from 127.0.0.1.
-    url: `${FILE_ROUTE}/${ticket}`,
+    url,
     ...(pdf === null ? {} : { data: pdf }),
   };
 }

@@ -40,7 +40,7 @@ impl Run {
         let until = next.unwrap_or(Place { message: i64::MAX, index: 0 });
         self.drop_calls(&(from..until));
         // What others said meanwhile has a message of its own.
-        let sql = "SELECT message, idx FROM parts JOIN messages ON seq = message
+        let sql = "SELECT message, idx FROM parts JOIN messages ON messages.seq = message
             WHERE turn = ?1 AND (message, idx) >= (?2, ?3) AND (message, idx) < (?4, ?5)
               AND (message = ?2 OR data ->> 'state' = 'streaming')";
         let range = (self.turn, from.message, from.index as i64, until.message, until.index as i64);

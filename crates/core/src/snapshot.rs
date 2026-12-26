@@ -289,6 +289,12 @@ impl Repository {
         if from == to { Ok(vec![]) } else { changes(&self.git, from, to).await }
     }
 
+    /// The folders inside this one that a tree has.
+    pub async fn folders(&self, tree: &str) -> Result<HashSet<PathBuf>> {
+        let listed = self.git.run(["ls-tree", "-r", "-d", "--name-only", "-z", tree]).await?;
+        Ok(records(&listed).map(host::path_of).collect())
+    }
+
     /// Makes changes to files that are as the tree `expected` has them, all of them or none.
     pub async fn make(&self, expected: &str, changes: &[Change]) -> Result<Undo> {
         self.make_since(expected, changes, "since then").await

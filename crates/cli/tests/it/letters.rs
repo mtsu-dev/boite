@@ -14,6 +14,8 @@ use api::{
     turns::{Finished, Operation, Stop, TurnStatus},
 };
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::sleep;
 
 /// What a conversation has read that no person wrote.
 async fn read(core: &Core, thread: ThreadId) -> Vec<String> {
@@ -86,6 +88,15 @@ async fn letters_an_agent_gives_back_have_a_turn_of_their_own() {
     let question = core.hear::<api::questions::Asked>(|_| true).await.0;
     let child = spawn(&core, parent, "it is here").await;
     core.hear::<Started>(|event| event.0.head.thread_id == parent && event.0.head.role == Role::System).await;
+    // The core does nothing more with it before the turn ends.
+    let journal = folder.journal();
+    let writes = || journal.query_row("PRAGMA data_version", (), |row| row.get::<_, i64>(0)).unwrap();
+    soon("what it gave back waits", async || {
+        let before = writes();
+        sleep(Duration::from_millis(200)).await;
+        writes() == before
+    })
+    .await;
     core.reply(&question, "yes").await;
     core.finished(turn.id).await;
     let next = core.hear::<Finished>(|event| event.0.thread_id == parent).await.0;

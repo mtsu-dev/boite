@@ -42,7 +42,8 @@ play it. The new model gets a file reference without a transcript.
    the status line says the key is checked at the first dictation. If the
    provider refuses it then, the line and the key say so and dictation is not
    ready until you save another key. A key longer than 512 characters or with
-   a space in it is refused under the key fields, with the reason.
+   a space in it is refused under the key fields, with the reason. Remove
+   asks first: dictation through that provider stops without its key.
 
 The owner of the machine chooses the engine and keys. A paired phone dictates
 through the same machine but cannot change its setup: its Voice page says
