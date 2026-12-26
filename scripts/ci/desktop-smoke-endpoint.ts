@@ -4,6 +4,8 @@ export interface CoreEndpoint {
   pid: number;
   port: number;
   token: string;
+  /** Where it listens, when that is not this machine alone. */
+  host?: string;
 }
 
 export interface EndpointWaitOptions {

@@ -10,6 +10,7 @@
 use crate::{
     App,
     error::Result,
+    order,
     resources::whole,
     router::{Ctx, Routes},
     secrets::mask::Known,
@@ -148,7 +149,7 @@ impl Trace {
             }
         }
         let mut fresh: Vec<_> = seen.iter().filter(|it| !self.0.iter().any(|old| is_same(old, it))).collect();
-        fresh.sort_by_key(|process| (process.since, process.pid));
+        order::by_key(&mut fresh, |process| (process.since, process.pid));
         for process in fresh {
             let record = record(known, thread, process);
             started.push(record.clone());

@@ -163,6 +163,7 @@ fn row(pools: &Pools, pool: &Pool, entry: &PoolEntry) -> Quota {
         source: None,
         checked_at: entry.updated_at.or(pools.checked_at),
         error,
+        said: None,
         limits: Limits { windows: entry.windows.clone(), ..Limits::default() },
         gateway: Some(QuotaGateway {
             kind: ProxyKind::Douane,

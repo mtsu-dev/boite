@@ -6,6 +6,7 @@ use crate::{
     error::{Error, Result, refuse},
     files,
     git::{Git, nothing, records},
+    order,
     snapshot::Repository,
 };
 use serde::{Deserialize, Serialize};
@@ -64,7 +65,7 @@ fn commit(name: &str) -> Result<Commit> {
 pub async fn remote(git: &Git) -> Result<Option<String>> {
     let known = git.ask(["config", "--local", "--get-regexp", r"^remote\..*\.url$"]).await?.unwrap_or_default();
     let mut remotes: Vec<_> = known.lines().filter_map(|line| line.split_once(' ')).collect();
-    remotes.sort_by_key(|(name, _)| *name != "remote.origin.url");
+    order::by_key(&mut remotes, |(name, _)| *name != "remote.origin.url");
     Ok(remotes.first().and_then(|(_, url)| normalized(url)))
 }
 

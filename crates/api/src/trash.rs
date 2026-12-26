@@ -18,7 +18,7 @@ methods! {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedThread {
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "crate::apart")]
     pub thread: Thread,
     pub deleted_at: Time,
 }

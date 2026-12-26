@@ -30,7 +30,7 @@ use api::{
     threads::{PermissionMode, Thread},
 };
 use kept::Kept;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     sync::Arc,
@@ -92,7 +92,7 @@ pub fn check(db: &Tx, thread: &Thread, model: Option<&str>, effort: Option<&str>
         None => listed.iter().find(|one| one.default),
     };
     if found.is_none() && model.is_some() {
-        refuse!("the provider does not offer this model");
+        refuse!({ "says": "model-none" }, "the provider does not offer this model");
     }
     let levels = found.and_then(|found| found.effort.as_ref()).map(|efforts| &efforts.levels);
     let is_known = |effort: &str| levels.is_some_and(|levels| levels.iter().any(|level| level.id == effort));
@@ -100,7 +100,7 @@ pub fn check(db: &Tx, thread: &Thread, model: Option<&str>, effort: Option<&str>
         && !is_known(effort)
         && !Kept::of(db, thread.account_id)?.may_have(&provider, found)
     {
-        refuse!("the model does not offer this reasoning effort");
+        refuse!({ "says": "effort-none" }, "the model does not offer this reasoning effort");
     }
     Ok(())
 }
@@ -140,7 +140,11 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     let (account, kept) =
         app.read(|view| Ok((view.get::<Account>(asked.account_id)?, Kept::of(view, asked.account_id)?)))?;
     if account.provider_id != provider.id {
-        refuse!("The account {} is not one of {}.", account.label, provider.name);
+        refuse!(
+            { "says": "account-provider", "account": account.label, "name": provider.name },
+            "The account {} is not one of {}.",
+            account.label, provider.name
+        );
     }
     provider.is_on()?;
     app.read(|view| gateway::check(view, &provider))?;
@@ -155,7 +159,7 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     let catalog = match kept.catalog.clone() {
         Some(catalog) if !asked.refresh => {
             if asked.revalidate || is_due(app, &provider, &account, &kept, catalog.probed_at) {
-                tokio::spawn(async move {
+                host::task::spawn(async move {
                     if let Err(error) = read(app, account, false).await {
                         log!("models of {}: {}", provider.name, error.problem().message);
                     }
@@ -219,7 +223,10 @@ async fn read_from(app: &'static App, account: Account, sign_in: bool, mut agent
     }
     // An agent that writes in what it reads would else be started again at each look.
     note(app, account.id, &now, false);
-    refuse!("the agent or its model configuration changed twice during discovery; refresh models")
+    refuse!(
+        { "says": "models-restless" },
+        "the agent or its model configuration changed twice during discovery; refresh models"
+    )
 }
 
 fn note(app: &App, account: AccountId, from: &str, is_read: bool) {
@@ -251,7 +258,12 @@ async fn list(app: &'static App, provider: &Provider, account: &Account, agent: 
         return Ok(Listed { models: Some(vec![]), route });
     }
     let patience = patience(&provider.quirks);
-    let late = || Error::Refused(format!("{} did not list its models within {} s.", provider.name, patience.as_secs()));
+    let late = || {
+        Error::Because(
+            format!("{} did not list its models within {} s.", provider.name, patience.as_secs()),
+            json!({ "says": "models-late", "name": provider.name, "seconds": patience.as_secs() }),
+        )
+    };
     let is_free = pi::is_free(app, provider, account);
     match timeout(patience, ask(app, account, None, agent)).await.map_err(|_| late()).flatten() {
         // Before it started and still: what it ran was its own choice.
@@ -280,7 +292,11 @@ impl Listed {
         let is_whole = self.models.is_some();
         let catalog = app.write(|tx| {
             if gateway::of(tx, provider)?.map(|now| now.route()) != self.route {
-                refuse!("{} has its models from somewhere else since. Ask for them again.", provider.name);
+                refuse!(
+                    { "says": "models-moved", "name": provider.name },
+                    "{} has its models from somewhere else since. Ask for them again.",
+                    provider.name
+                );
             }
             if is_whole {
                 // A new look: what was asked beside the list before may have changed too.

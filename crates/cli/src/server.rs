@@ -10,7 +10,6 @@ use api::{
     journal::{Finding, Inspect, Inspection},
     update::{Cancel, Channel, Follow, FollowParams, Get, Install, InstallParams, Mode, MoveInstall, Phase, Status},
 };
-use serde::Deserialize;
 use serde_json::json;
 
 const CONFIRM: &str = "Nightly builds are unstable and meant for developers and testers; back up the data directory, \
@@ -105,7 +104,7 @@ pub async fn journal(boite: Boite) -> Result<Said> {
     }
     // As it was typed: the core knows its tables.
     let answer = boite.raw(Inspect::NAME, json!({ "cursor": cursor, "limit": limit })).await?;
-    let Inspection { checked, issues, cursor, truncated } = Inspection::deserialize(&answer)?;
+    let Inspection { checked, issues, cursor, truncated } = api::from_value(&answer)?;
     let more = if truncated { "yes" } else { "no" };
     let first = format!("checked: {checked}; issues: {}; more: {more}", issues.len());
     let told = issues.iter().map(|Finding { table, row_id, code, field, expected }| {

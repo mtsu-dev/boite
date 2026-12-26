@@ -15,6 +15,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     files,
     hub::ClientId,
+    order,
     router::{Ctx, Routes},
     store::Tx,
     timers::{self, Timer},
@@ -164,7 +165,7 @@ impl Secrets {
     fn held(&self, which: impl Fn(&SecretHeld) -> bool) -> Vec<SecretHeld> {
         let keys = self.keys.lock();
         let mut held: Vec<_> = keys.values().map(|lent| &lent.about).filter(|held| which(held)).cloned().collect();
-        held.sort_by_key(|held| held.created_at);
+        order::by_key(&mut held, |held| held.created_at);
         held
     }
 

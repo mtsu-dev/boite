@@ -121,7 +121,7 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
         } else if is_home && is_on(tx) && !others(tx, tx.app)?.contains(&coming) {
             tx.then(|app| {
                 if app.contacts.is_up.get().is_some() {
-                    drop(tokio::spawn(begin(app)))
+                    drop(host::task::spawn(begin(app)))
                 }
             });
         }

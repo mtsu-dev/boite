@@ -6,7 +6,6 @@ use api::{
     accounts::Window,
     gateway::{Display, EntryStatus, Pool, PoolCredit, PoolEntry},
 };
-use serde::Deserialize;
 use serde_json::Value;
 
 /// What a gateway can have of each before the rest is left out.
@@ -87,7 +86,7 @@ impl Reader<'_> {
     fn entry(&self, row: &Value, display: Display) -> Option<PoolEntry> {
         let windows = rows(&row["windows"], LINES, |row| self.window(row), |window| &window.id);
         let credits = rows(&row["credits"], LINES, |row| self.credit(row), |credit| &credit.id);
-        let status = EntryStatus::deserialize(&row["status"]).unwrap_or_default();
+        let status = api::from_value(&row["status"]).unwrap_or_default();
         let legacy = word(&row["error"], 300);
         let read = row.get("read_error");
         let is_spent = status == EntryStatus::Cooldown && legacy.as_deref().is_some_and(|error| SPENT.contains(&error));

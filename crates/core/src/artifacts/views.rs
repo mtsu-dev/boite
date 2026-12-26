@@ -24,6 +24,7 @@ use api::{
 };
 use bytes::Bytes;
 use flate2::{Compression, write::GzEncoder};
+use host::task::spawn_blocking;
 use hyper::{
     Response,
     header::{
@@ -36,7 +37,7 @@ use std::{
     io::{self, Write as _},
     path::Path,
 };
-use tokio::{io::AsyncReadExt as _, task::spawn_blocking};
+use tokio::io::AsyncReadExt as _;
 
 /// Where a view opens as a page.
 pub const ROUTE: &str = "/view/";

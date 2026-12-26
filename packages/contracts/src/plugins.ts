@@ -73,7 +73,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   // `projects.list` too: a row names its project, and plugins asking for threads.read before the domains used it.
   'threads.read': {
     methods: [
-      'projects.list', 'threads.list', 'threads.listChanges', 'threads.get', 'threads.capabilities', 'drafts.images', 'threads.stats', 'threads.subscribe', 'threads.unsubscribe',
+      'projects.list', 'threads.list', 'threads.archived', 'threads.listChanges', 'threads.get', 'threads.capabilities', 'drafts.images', 'threads.stats', 'threads.subscribe', 'threads.unsubscribe',
       'threads.search', 'threads.pullRequest', 'threads.pullRequests', 'threads.pullRequestReview', 'threads.pullRequestFiles',
       'messages.list', 'messages.toolOutput', 'messages.toolPart', 'messages.thinking', 'messages.attachment', 'artifacts.read', 'artifacts.viewBlock',
       'composer.list', 'composer.asset.get', 'permissions.list', 'questions.list',
@@ -97,7 +97,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
       'threads.move', 'threads.moveCancel', 'threads.recoverFolder', 'threads.fork', 'threads.rewind', 'threads.unrewind', 'threads.mergeBack', 'threads.compact',
       'threads.btw', 'threads.btw.cancel', 'threads.btw.fork', 'threads.activity.set', 'threads.activity.control', 'threads.unwatchPullRequest',
       'turns.start', 'turns.steer', 'turns.stop', 'turns.recover', 'turns.resume', 'turns.cancelRetry',
-      'composer.asset.put', 'drafts.prepare', 'drafts.release', 'attachments.upload', 'attachments.release',
+      'composer.asset.put', 'drafts.expect', 'drafts.prepare', 'drafts.release', 'attachments.upload', 'attachments.release',
     ],
     events: [],
     danger: true,

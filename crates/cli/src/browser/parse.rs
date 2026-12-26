@@ -14,6 +14,8 @@ const BUTTONS: &str = "left, right, middle, back, forward";
 pub struct Asked {
     pub action: Action,
     pub tab: Option<String>,
+    /// The script whose step it is.
+    pub script: Option<String>,
     /// The file it writes.
     pub output: Option<String>,
     /// Without the page it leaves.
@@ -65,7 +67,7 @@ pub fn read(typed: &[String]) -> Result<Asked> {
     if let Some(problem) = boite_core::browser_refusal(&action) {
         bail!(problem);
     }
-    Ok(Asked { action, tab, output, quiet })
+    Ok(Asked { action, tab, script: None, output, quiet })
 }
 
 fn action(words: &mut Words) -> Result<Action> {

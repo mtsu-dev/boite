@@ -64,7 +64,7 @@ pub type Letters = HashMap<(MailboxId, String), Option<Letter>>;
 
 /// The timer of a mailbox is due. Google may take its time, which nobody waits for.
 pub fn due(tx: &mut Tx, id: MailboxId) -> Result<()> {
-    tx.then(move |app| drop(tokio::spawn(look(app, id))));
+    tx.then(move |app| drop(host::task::spawn(look(app, id))));
     Ok(())
 }
 

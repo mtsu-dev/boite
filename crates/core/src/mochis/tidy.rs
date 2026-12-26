@@ -150,7 +150,10 @@ pub fn run(tx: &mut Tx, MochiParams { agent_id }: MochiParams) -> Result<Opened>
         refuse!("{name} is archived");
     }
     if is_held(tx, &mochi)? {
-        refuse!("{name} is at work or its memory pass runs; run the tidy once it ends");
+        refuse!(
+            { "says": "tidy-busy", "name": name },
+            "{name} is at work or its memory pass runs; run the tidy once it ends"
+        );
     }
     let until = tx.now;
     let said = said(tx, &mochi, &Nights::of(tx, agent_id)?, until)?;
@@ -225,7 +228,7 @@ pub fn undo(tx: &mut Tx, asked: UndoParams) -> Result<Undone> {
     let mochi = called(tx, asked.who)?;
     let id = mochi.profile.id;
     if pass::writes(tx, id)? {
-        refuse!("a pass over the memory is running; undo the tidy once it ends");
+        refuse!({ "says": "tidy-pass" }, "a pass over the memory is running; undo the tidy once it ends");
     }
     let mut nights = Nights::of(tx, id)?;
     let is_it = |night: &&mut Night| match asked.at {
@@ -237,10 +240,10 @@ pub fn undo(tx: &mut Tx, asked: UndoParams) -> Result<Undone> {
         refuse!("{which}: boite mochi tidy lists them");
     };
     if let Some(at) = night.note.undone_at {
-        refuse!("that tidy was undone on {}", at.iso());
+        refuse!({ "says": "tidy-undone", "at": at.iso() }, "that tidy was undone on {}", at.iso());
     }
     if night.note.status != TidyStatus::Done {
-        refuse!("that tidy wrote nothing to undo");
+        refuse!({ "says": "tidy-nothing" }, "that tidy wrote nothing to undo");
     }
     if night.edits.is_empty() {
         let copies = night.note.backup.as_deref().unwrap_or("no folder any more");

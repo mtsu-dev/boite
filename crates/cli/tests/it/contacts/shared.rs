@@ -138,6 +138,16 @@ async fn belong_together(host: Person, mut guest: Person) {
     let found = ada.core().ask::<AsItIs<Search>>(search).await;
     assert_eq!(of_bob(&found), Some(json!(["title", "chat"])));
 
+    // One that takes no part is not even opened: this row is no conversation, and whoever opens it fails.
+    if !ada.person.is_shipped {
+        let journal = ada.person.folder.journal();
+        let row = json!({ "projectId": ada.project, "archived": false, "updatedAt": 1, "incognito": true });
+        journal.execute("INSERT INTO threads (id, data) VALUES ('none', ?1)", [row.to_string()]).unwrap();
+        let found = ada.core().ask::<AsItIs<Threads>>(here.clone()).await;
+        journal.execute("DELETE FROM threads WHERE id = 'none'", []).unwrap();
+        assert_eq!(found["threads"].as_array().unwrap().len(), 2);
+    }
+
     // The agents find each other as before, through the association now. It has a rule of its own: how far they reach
     // otherwise says nothing of it.
     ada.core().set(json!({ "coordinationReach": "project" })).await;

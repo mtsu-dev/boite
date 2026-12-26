@@ -4,6 +4,7 @@
 use crate::{App, files, server::Body, store::Tx, token, words};
 use bytes::Bytes;
 use futures_util::stream;
+use host::task::spawn_blocking;
 use http_body_util::{BodyExt, StreamBody};
 use hyper::{
     HeaderMap, Response, StatusCode,
@@ -24,7 +25,6 @@ use std::{
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
-    task::spawn_blocking,
 };
 
 /// Where tickets are taken.

@@ -4,6 +4,7 @@
 //! share the room of their file the same way. What nobody wrote only says how large it is.
 
 use super::ALONE;
+use crate::order;
 use api::pulls::PullFile;
 
 /// Characters of patches in a page, with the notes that say what is left out.
@@ -71,7 +72,7 @@ fn share(asks: &[(usize, usize)], room: usize) -> Vec<usize> {
     let mut shares: Vec<_> = asks.iter().map(|ask| ask.1).collect();
     let mut left = room.saturating_sub(shares.iter().sum());
     let mut order: Vec<_> = (0..asks.len()).collect();
-    order.sort_by_key(|at| asks[*at].0 - asks[*at].1);
+    order::by_key(&mut order, |at| asks[*at].0 - asks[*at].1);
     for (done, at) in order.iter().enumerate() {
         let more = (asks[*at].0 - asks[*at].1).min(left / (asks.len() - done));
         shares[*at] += more;

@@ -14,9 +14,9 @@ yours to try (screenshot, click); else ask the user to take over in the panel.
 
 Targets: @e3 (a ref; an element keeps it while it stays on the page, and when the page draws it
 again with a role and name nothing else has), a CSS selector matching one element, or
-text=Sign in. The words after the target of fill, type and select, a dialog's answer and eval's
-code are taken as typed: put -q and --json before the target there. --tab <id>, or a last word
-browser:<id>, names the tab.
+text=Sign in. The last two are looked for in the page, then in its frames. The words after the
+target of fill, type and select, a dialog's answer and eval's code are taken as typed: put -q and
+--json before the target there. --tab <id>, or a last word browser:<id>, names the tab.
 
 Pages
   open <url> [--profile <name>]   go to url in the current tab, or open one (--profile: a new tab in
@@ -97,7 +97,8 @@ dialog(decision, text), tabs(), tab(id), and command(...words) for any other, re
 prints. fetch(url, { method, headers, body, credentials }) sends a request from the page with its
 cookies and returns { status, ok, url, headers, json or text, truncated } (cut at 2,000,000
 characters); a status of 400 or more fails the step. A failed step stops the script and shows
-the page's interactive snapshot; what the script returns is printed.
+the page's interactive snapshot; what the script returns is printed. Scripts may run at once:
+each stays in the tab of its last step, and open leaves the tab of another one alone.
 
 Recipes: open names the recipes kept for its site; recipe list shows them all, recipe run <name>
 [--tab <id>] [args...] runs one in a single call. Once a task works as a script, keep it:

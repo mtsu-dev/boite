@@ -6,6 +6,7 @@
 use crate::{
     disk,
     error::{Result, refuse},
+    order,
 };
 use api::moves::Contents;
 use serde::{Deserialize, Serialize};
@@ -81,7 +82,7 @@ pub fn pack(folder: &Path, os: &str, who: &str) -> Result<Packed> {
 /// Lists a folder, a file with an empty print yet. A link would lead out of it.
 fn walk(folder: &Path, under: &str, all: &mut Manifest) -> Result<()> {
     let mut entries = fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|entry| entry.file_name());
+    order::by_key(&mut entries, |entry| entry.file_name());
     for entry in entries {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { refuse!("{} has no readable name", entry.path().display()) };
@@ -140,7 +141,7 @@ impl Manifest {
         }
         if self.bytes() > WHOLE {
             let mut files: Vec<_> = self.files.iter().collect();
-            files.sort_by_key(|(_, size, _)| Reverse(*size));
+            order::by_key(&mut files, |(_, size, _)| Reverse(*size));
             let largest: Vec<_> =
                 files.iter().take(3).map(|(path, size, _)| format!("{path} ({} KB)", size >> 10)).collect();
             return Err(format!("it weighs more than {} MB, most of it in {}", WHOLE >> 20, largest.join(", ")));

@@ -9,6 +9,7 @@ use super::{
     reading::{BaseRun, Reading, Run, RunState},
     remarks::Remark,
 };
+use crate::order;
 use api::{Time, pulls::PullState, triggers::Moment};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -199,7 +200,7 @@ fn remarks(next: &mut Memory, reading: &Reading) -> Vec<(String, String)> {
     let is_new = |memory: &Memory, remark: &Remark| memory.is_new(remark.moved(), &remark.id);
     let mut new: Vec<_> =
         remarks.iter().filter(|remark| remark.is_said(&reading.viewer) && is_new(next, remark)).collect();
-    new.sort_by_key(|remark| remark.moved());
+    order::by_key(&mut new, |remark| remark.moved());
     let mut items = vec![];
     for remark in &new {
         let is_it = |known: &String| known.strip_prefix(&*remark.id).is_some_and(|rest| rest.starts_with('#'));

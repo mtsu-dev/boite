@@ -10,6 +10,7 @@ use crate::{
     error::{Error, Result, log},
 };
 use api::plugins::{Manifest, Origin, Plugin, Status};
+use serde_json::json;
 
 /// Every plugin there is: the recommended ones as they are listed, then the others by id.
 pub fn ids(app: &'static App) -> Vec<String> {
@@ -162,11 +163,11 @@ pub fn usable(app: &'static App, id: &str) -> Result<Installed> {
         OnDisk::Installed(plugin) => *plugin,
         OnDisk::Rejected(why) => {
             let text = format!("{id} was refused: {}", why.message);
-            return Err(Error::Because(text, serde_json::to_value(why)?));
+            return Err(Error::Because(text, api::to_value(&why)?));
         }
         OnDisk::Nothing | OnDisk::Broken(_) => {
             known(app, id)?;
-            return Err(Error::Refused(format!("Install {id} first.")));
+            return Err(Error::Because(format!("Install {id} first."), json!({ "says": "plugin-first", "id": id })));
         }
     };
     if choices::of(app, id)?.is_off {

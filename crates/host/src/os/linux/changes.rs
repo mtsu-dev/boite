@@ -7,14 +7,16 @@ use rustix::{
 };
 use std::{io, path::Path};
 
-/// Tells that files of a folder came, went or were written.
+/// Tells that files or folders of a folder came, went or were written, or that it went itself.
 pub struct Changes(OwnedFd);
 
 impl Changes {
     pub fn of(folder: &Path) -> io::Result<Self> {
         let told = init(CreateFlags::CLOEXEC)?;
         // A file counts once it is closed. The journal stays open, so its writes wake nobody.
-        add_watch(&told, folder, WatchFlags::CLOSE_WRITE | WatchFlags::MOVE | WatchFlags::DELETE)?;
+        let what = WatchFlags::CREATE | WatchFlags::CLOSE_WRITE | WatchFlags::MOVE | WatchFlags::DELETE;
+        // That it was removed is told of any folder.
+        add_watch(&told, folder, what | WatchFlags::MOVE_SELF)?;
         Ok(Self(told))
     }
 

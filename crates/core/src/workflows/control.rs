@@ -45,20 +45,23 @@ pub fn control(tx: &mut Tx, asked: &ControlParams) -> Result<()> {
     match asked.action {
         Action::Pause => {
             if run.status != RunStatus::Running {
-                refuse!("the run is {status}, not running");
+                refuse!(
+                    { "says": "run-not-running", "status": status.to_string() },
+                    "the run is {status}, not running"
+                );
             }
             let by = if tx.caller.is_agent() { PauseOrigin::Agent } else { PauseOrigin::Owner };
             advance::pause(&mut run, by, now, None);
         }
         Action::Resume => {
             if run.status != RunStatus::Paused {
-                refuse!("the run is {status}, not paused");
+                refuse!({ "says": "run-not-paused", "status": status.to_string() }, "the run is {status}, not paused");
             }
             return resume(tx, run);
         }
         Action::Stop => {
             if !is_open(&run) {
-                refuse!("the run is {status} already");
+                refuse!({ "says": "run-over", "status": status.to_string() }, "the run is {status} already");
             }
             return super::stop_run(tx, run, advance::STOPPED);
         }
@@ -67,12 +70,12 @@ pub fn control(tx: &mut Tx, asked: &ControlParams) -> Result<()> {
                 refuse!("retrying a workflow step is an owner action");
             }
             if run.status == RunStatus::Done {
-                refuse!("the run finished; start it again instead");
+                refuse!({ "says": "run-finished" }, "the run finished; start it again instead");
             }
             step.map(|step| place(&run, step, "stepId")).transpose()?;
             refuse_held(tx, &run)?;
             if !advance::retry(&mut run, step) {
-                refuse!("there is no failed or stopped execution to retry");
+                refuse!({ "says": "run-no-retry" }, "there is no failed or stopped execution to retry");
             }
             return resume(tx, run);
         }
@@ -140,12 +143,16 @@ fn place(run: &Run, id: &str, field: &str) -> Result<usize> {
 /// Lets the steps after a checkpoint start: this one, which may not have ended yet, or all that hold any back.
 fn go_past(run: &mut Run, step: Option<&str>) -> Result<()> {
     if !is_open(run) {
-        refuse!("the run is {}; only a running or paused run continues", run.status.word());
+        refuse!(
+            { "says": "run-no-continue", "status": run.status.word().to_string() },
+            "the run is {}; only a running or paused run continues",
+            run.status.word()
+        );
     }
     let Some(step) = step else {
         let held = (0..run.nodes.len()).filter(|n| holds_back(run, *n)).collect::<Vec<_>>();
         if held.is_empty() {
-            refuse!("no checkpoint holds this run");
+            refuse!({ "says": "run-unheld" }, "no checkpoint holds this run");
         }
         held.into_iter().for_each(|n| run.nodes[n].continued = Some(true));
         return Ok(());
@@ -156,12 +163,16 @@ fn go_past(run: &mut Run, step: Option<&str>) -> Result<()> {
         refuse!("step {step} is not a checkpoint");
     }
     if node.continued == Some(true) {
-        refuse!("step {step} was continued already");
+        refuse!({ "says": "step-continued", "step": step }, "step {step} was continued already");
     }
     match node.status {
         StepStatus::Waiting | StepStatus::Running | StepStatus::Done => node.continued = Some(true),
         StepStatus::Failed | StepStatus::Skipped | StepStatus::Stopped => {
-            refuse!("step {step} is {}; retry it first", node.status.word())
+            refuse!(
+                { "says": "step-retry", "step": step, "status": node.status.word().to_string() },
+                "step {step} is {}; retry it first",
+                node.status.word()
+            )
         }
     }
     Ok(())
@@ -171,15 +182,26 @@ fn go_past(run: &mut Run, step: Option<&str>) -> Result<()> {
 fn unstarted(run: &Run, id: &str, field: &str) -> Result<usize> {
     let n = place(run, id, field)?;
     if !is_open(run) {
-        refuse!("the run is {}; only a running or paused run changes", run.status.word());
+        refuse!(
+            { "says": "run-no-change", "status": run.status.word().to_string() },
+            "the run is {}; only a running or paused run changes",
+            run.status.word()
+        );
     }
     let node = &run.nodes[n];
     if !is_untouched(node) {
         let status = if node.status == StepStatus::Waiting { "starting" } else { node.status.word() };
-        refuse!("step {id} is {status}; only a step that has not started changes");
+        refuse!(
+            { "says": "step-started", "id": id, "status": status.to_string() },
+            "step {id} is {status}; only a step that has not started changes"
+        );
     }
     if let Some(closing) = loop_of(run, id) {
-        refuse!("step {id} runs in the loop of {}; the steps of a loop stay as planned", closing.id);
+        refuse!(
+            { "says": "step-loop", "id": id, "loop": closing.id },
+            "step {id} runs in the loop of {}; the steps of a loop stay as planned",
+            closing.id
+        );
     }
     Ok(n)
 }
@@ -192,7 +214,7 @@ pub fn edited(run: &Run, fields: &Value, profiles: &[String]) -> Result<(usize, 
     if fields.get("repeat").is_some_and(|repeat| !repeat.is_null()) {
         return Err(invalid("step.repeat: a loop is added with extend, with every step it runs again"));
     }
-    let mut step = serde_json::to_value(&run.plan.steps[n])?;
+    let mut step = api::to_value(&run.plan.steps[n])?;
     for (field, value) in fields.as_object().into_iter().flatten() {
         step[field] = value.clone();
     }

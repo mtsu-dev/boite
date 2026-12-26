@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::{process::Command, spawn, time::sleep};
+use tokio::{process::Command, time::sleep};
 
 /// How long a piece is, and how much of it the next one hears again.
 const PIECE: usize = 25 * sound::SECOND;
@@ -43,7 +43,7 @@ impl Drop for Folder {
         let folder = mem::take(&mut self.0);
         // On Windows a program that was just ended may hold its file a little longer.
         if models::gone(&folder).is_err() {
-            spawn(async move {
+            host::task::spawn(async move {
                 for wait in [50, 200, 1000, 5000] {
                     sleep(Duration::from_millis(wait)).await;
                     if models::gone(&folder).is_ok() {
@@ -82,10 +82,13 @@ pub async fn hear(
         let Captured { status, stdout, .. } = capture(command, &[], super::LIMIT, LARGEST, || {}).await?;
         let status = status.ok_or_else(|| anyhow!("it was still running"))?;
         if !status.success() {
-            refuse!("Whistle failed ({status}). Install it again in the Voice settings.");
+            refuse!(
+                { "says": "whistle-status", "status": status.to_string() },
+                "Whistle failed ({status}). Install it again in the Voice settings."
+            );
         }
         let Ok(said) = serde_json::from_slice::<Said>(&stdout) else {
-            refuse!("Whistle answered something that is no text.");
+            refuse!({ "says": "whistle-no-text" }, "Whistle answered something that is no text.");
         };
         text = joined(&text, &said.text);
         language = language.or(language::for_whistle("", Some(&said.language))?.map(String::from));

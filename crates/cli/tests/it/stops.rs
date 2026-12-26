@@ -1,4 +1,4 @@
-//! What was under way as Boite was closed, updated or killed: the next core goes on with it, once.
+//! What was under way as Boite was closed, updated, killed or held up: it goes on with it, once.
 
 use crate::{
     core::{Core, Folder, git, repository, runs, soon, words, write},
@@ -17,7 +17,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+#[cfg(unix)]
+use std::{process::Command, time::Duration};
 use tokio::join;
+#[cfg(unix)]
+use tokio::time::sleep;
 
 /// Says that it began and holds. Whoever runs it once more hears of the ink.
 fn holds_once(folder: &Folder) -> String {
@@ -67,6 +71,40 @@ async fn a_check_that_an_update_of_boite_cut_runs_again() {
 #[tokio::test]
 async fn a_check_whose_core_was_killed_runs_again() {
     is_checked_again(Core::crash).await;
+}
+
+/// The machine was too busy to run the core until the time of the check was over, and its end was there to read.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_check_that_ended_while_the_core_was_held_up_was_not_stopped() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let ink = routine(&core, id, json!({ "kind": "once", "at": Time::now().0 + 3_600_000 }), "/say It is low.").await;
+    let [begun, goes, ended] = ["begun", "goes", "ended"].map(|name| folder.path().join(name));
+    let [first, wait, last] = [&begun, &goes, &ended].map(|file| file.display());
+    let check = format!(": > \"{first}\"; while [ ! -e \"{wait}\" ]; do sleep 0.01; done; seq 9000; : > \"{last}\"");
+    let check = json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": check } });
+    core.ask::<routines::Save>(check).await;
+    core.crash().await;
+    folder.journal().execute_batch(&missed(&ink)).unwrap();
+    let patience = Duration::from_millis(1500);
+    let mut core = Core::start_with(&folder, [("BOITE_PATIENCE", patience.as_millis().to_string())]).await;
+    soon("its check runs", async || begun.exists()).await;
+    let signal = |name: &str| {
+        let sent = Command::new("kill").args([name, &core.pid().to_string()]).status().unwrap();
+        assert!(sent.success());
+    };
+    signal("-STOP");
+    fs::write(&goes, "").unwrap();
+    soon("its check ends", async || ended.exists()).await;
+    sleep(patience).await;
+    signal("-CONT");
+    let is_over = |shown: &Snapshot| shown.routines.iter().any(|one| one.last_outcome.is_some());
+    until(&mut core, is_over).await;
+    let told = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect::<String>();
+    assert!(told.contains("check printed something new") && !told.contains("check failed"), "{told}");
+    core.stop().await;
 }
 
 /// What git tells its hook of a branch of Boite, and of one that goes.

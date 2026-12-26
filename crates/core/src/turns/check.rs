@@ -23,14 +23,20 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     // One that left is archived too, and nobody writes in it here if it is brought back.
     moves::refuse_locked(thread)?;
     if thread.archived {
-        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
+        refuse!(
+            { "says": "archived-write", "field": "archived", "expected": false },
+            "This conversation is archived. Bring it back to write in it."
+        );
     }
     if thread.council_id.is_some() {
         refuse!({ "threadId": thread.id }, "a council's salon runs no agent; post to it through council.post");
     }
     mochis::check_route(db, thread)?;
     if seen.is_some_and(|seen| seen != thread.selection_version) {
-        refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
+        refuse!(
+            { "says": "selection-changed" },
+            "The account or the model of this conversation has just changed. Check them, then send it again."
+        );
     }
     threads::refuse_accountless(db, thread)?;
     contacts::refuse_turn(db, thread)?;
@@ -44,7 +50,7 @@ pub fn refuse_second(db: &Tx, thread: &Thread) -> Result<()> {
         return Ok(());
     }
     let row = threads::row(db, thread)?;
-    let data = json!({ "threadId": thread.id, "reason": "turn-in-flight", "thread": row });
+    let data = json!({ "says": "turn-running", "threadId": thread.id, "reason": "turn-in-flight", "thread": row });
     Err(Error::Because("this thread already has an in-flight turn".into(), data))
 }
 

@@ -2,6 +2,7 @@
 
 use super::Old;
 use crate::mochis::open::{self, CHARACTERS, HEADER, ITEMS, TEXT, new_id, parsed, written};
+use crate::order;
 use api::notebooks::{Item, ItemState};
 
 pub struct Open {
@@ -40,7 +41,7 @@ impl Open {
                 }
             }
         }
-        all.sort_by_key(|(at, _, item)| (rank(item.state), *at));
+        order::by_key(&mut all, |(at, _, item)| (rank(item.state), *at));
         let (mut file, mut count) = (HEADER.to_string(), 0);
         for (at, line, item) in all {
             let kept = written(&item);

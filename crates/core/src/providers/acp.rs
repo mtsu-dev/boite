@@ -24,8 +24,22 @@ pub fn complete(app: &App, db: &Db, thread: &Thread, session: &mut Session) -> R
     Ok(())
 }
 
+const SPENT: &str = "SELECT sum(cost) FROM turns INDEXED BY turns_charged
+    WHERE thread = ?1 AND data ->> '$.execution.sessionGeneration' = ?2 AND cost IS NOT NULL";
+
 /// What the agent's conversation cost so far in dollars.
 fn spent(db: &Db, thread: ThreadId, generation: u64) -> Result<Option<f64>> {
-    let sql = "SELECT sum(cost) FROM turns WHERE thread = ?1 AND data ->> '$.execution.sessionGeneration' = ?2";
-    Ok(db.one::<Option<f64>>(sql, (thread, generation.cast_signed()))?.flatten())
+    Ok(db.one::<Option<f64>>(SPENT, (thread, generation.cast_signed()))?.flatten())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Db, SPENT};
+
+    #[test]
+    fn what_a_conversation_cost_opens_none_of_its_turns() {
+        let db = Db::empty();
+        assert!(!db.opens(SPENT, "turns"));
+        assert!(db.opens("SELECT sum(cost) FROM turns WHERE thread = ?1", "turns"));
+    }
 }

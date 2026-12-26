@@ -1,5 +1,6 @@
 //! A conversation that cannot be made shorter: what every request of it carries fills it again.
 
+use crate::order;
 use std::{cmp::Reverse, fs, path::Path};
 
 /// The files that Claude Code reads into every request, in its folder and in those above it.
@@ -13,7 +14,7 @@ pub fn why(folder: &str) -> Option<String> {
     let size = |path: &Path| fs::metadata(path).ok().filter(|file| file.is_file()).map(|file| file.len());
     let mut large =
         files.filter_map(|path| Some((size(&path)?, path))).filter(|(size, _)| *size > LARGE).collect::<Vec<_>>();
-    large.sort_by_key(|(size, _)| Reverse(*size));
+    order::by_key(&mut large, |(size, _)| Reverse(*size));
     let them = if large.len() == 1 { "it" } else { "them" };
     let named = large.iter().map(|(size, path)| format!("{} ({} KB)", path.display(), (size + 512) / 1024));
     let named = named.collect::<Vec<_>>().join(", ");

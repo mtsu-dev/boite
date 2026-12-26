@@ -99,7 +99,7 @@ fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<Vec<(Part, Strin
             (Part::Team, if is_told { team } else { String::new() }),
         ]);
     }
-    let config = talk::config(db, thread.id)?;
+    let config = talk::told_config(db, thread.id)?;
     let contacts = match config.remote && contacts::has_some(db)? {
         true if contacts::hides(db, thread.id)? => &["coordination.contactsAsk", "coordination.contactsLimits"][..],
         true => &["coordination.contactsList", "coordination.contactsLimits"],

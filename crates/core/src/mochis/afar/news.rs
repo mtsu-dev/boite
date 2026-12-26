@@ -65,7 +65,7 @@ pub fn stir(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 /// The same of all those of a project.
 pub fn stir_project(tx: &mut Tx, project: ProjectId) -> Result<()> {
-    stale(tx, "thread IN (SELECT id FROM threads WHERE project = ?1)", &project.to_string())
+    stale(tx, "(SELECT project FROM threads WHERE id = thread) = ?1", &project.to_string())
 }
 
 fn stale(tx: &mut Tx, which: &str, id: &str) -> Result<()> {

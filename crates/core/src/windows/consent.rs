@@ -114,7 +114,10 @@ pub fn answer(tx: &mut Tx, asked: ConsentParams) -> Result<Done> {
         return Err(Error::Invalid("windows.consent: the answer is once, always or refuse".into()));
     }
     let Some(card) = find(tx, thread_id, request_id)?.filter(|card| card.ask.answer.is_none()) else {
-        refuse!("This card is closed. The agent asks again if it still has to see the window.");
+        refuse!(
+            { "says": "window-card" },
+            "This card is closed. The agent asks again if it still has to see the window."
+        );
     };
     if let (Answer::Always, Some(project)) = (answer, tx.get::<Thread>(thread_id)?.project_id) {
         let (Ask { path, process, .. }, mut apps) = (card.ask, apps(tx, project)?);

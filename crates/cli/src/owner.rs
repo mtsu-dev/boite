@@ -1,8 +1,11 @@
 //! The commands of `boite-core` for a machine with no window: what the settings of the app do there, asked of the core
 //! that already runs on a data folder, as its owner.
 
-use crate::{boite::word, reach::at};
-use anyhow::{Context, Result, anyhow, bail};
+use crate::{
+    boite::{refused, word},
+    reach::at,
+};
+use anyhow::{Context, Result, bail};
 use api::{
     Empty, Method,
     accounts::{self, Account, CheckParams},
@@ -59,7 +62,7 @@ async fn opened(typed: &[&str]) -> Result<Client> {
 }
 
 async fn ask<M: Method>(client: &Client, params: M::Params) -> Result<M::Answer> {
-    client.call::<M>(&params).await.map_err(|problem| anyhow!(problem.message))
+    client.call::<M>(&params).await.map_err(refused)
 }
 
 /// What is left of a line without the options and their values.

@@ -16,7 +16,7 @@ use crate::{
     team::far::{folders, here, news, threads, wire},
 };
 use api::{
-    Empty,
+    Done, Empty,
     agent::{AddedProject, Spawned},
     letters::Letter,
     talk::{Contact, Match, Transcript},
@@ -82,6 +82,8 @@ operations! {
     Deliver = "deliver", Letter => mail::Receipt, mail::receive;
     /// The same for a machine that sends each only once.
     Stands = "receipt", mail::Sent => mail::Receipt, mail::stands;
+    /// One from there is read, or never will be. Its machine hears of it before it asks.
+    Stood = "receipt.changed", mail::Receipt => Done, mail::heard;
 
     /// A child of a conversation here is to work there. Or whether it does.
     Start = "delegation.start", wire::Asked => Option<wire::Started>, here::start;

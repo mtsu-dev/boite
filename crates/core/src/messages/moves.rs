@@ -8,6 +8,10 @@ use api::{
 };
 use std::collections::HashMap;
 
+/// How much of what was said leaves in one change: so many messages, and what the last of them brings past so many bytes.
+const MESSAGES: i64 = 100;
+const BYTES: i64 = 1 << 20;
+
 /// Gives another conversation the messages of one from `seq` on, and the turns that start there.
 pub fn move_from(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Result<()> {
     let starts = "UPDATE turns SET data = json_set(data, '$.threadId', ?3)
@@ -25,18 +29,41 @@ pub fn place(tx: &mut Tx, head: &Head) -> Result<i64> {
 }
 
 pub fn remove_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let files = attachments::all_held(tx, "message IN (SELECT seq FROM messages WHERE thread = ?1)", thread)?;
-    for table in ["messages", "turns"] {
-        tx.execute(&format!("DELETE FROM {table} WHERE thread = ?1"), [thread])?;
-    }
-    attachments::let_go(tx, files)
+    while remove_some(tx, thread)? {}
+    tx.execute("DELETE FROM turns WHERE thread = ?1", [thread]).map(drop)
+}
+
+/// Takes out the first messages of a conversation, as many as a change can that others wait for. Says whether there
+/// were any.
+pub fn remove_some(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
+    let sql =
+        "SELECT seq, (SELECT coalesce(sum(length(body)), 0) FROM parts WHERE message = messages.seq) FROM messages
+               WHERE thread = ?1 ORDER BY seq LIMIT ?2";
+    let first = tx.all(sql, (thread, MESSAGES), |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let Some(last) = last_of(&first) else { return Ok(false) };
+    remove_through(tx, thread, last).map(|()| true)
+}
+
+/// The last of these messages that goes with the first, each with what it weighs.
+fn last_of(messages: &[(i64, i64)]) -> Option<i64> {
+    let mut room = BYTES;
+    let fits = |(_, bytes): &&(i64, i64)| {
+        let fits = room > 0;
+        room -= bytes;
+        fits
+    };
+    messages.iter().take_while(fits).last().map(|(seq, _)| *seq)
 }
 
 /// The same for what an import that was cut left, which is all before what was said here.
 pub fn remove_former(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let former = "message IN (SELECT seq FROM messages WHERE thread = ?1 AND seq < 0)";
-    let files = attachments::all_held(tx, former, thread)?;
-    tx.execute("DELETE FROM messages WHERE thread = ?1 AND seq < 0", [thread])?;
+    remove_through(tx, thread, -1)
+}
+
+fn remove_through(tx: &mut Tx, thread: ThreadId, last: i64) -> Result<()> {
+    let held = "message IN (SELECT seq FROM messages WHERE thread = ?1 AND seq <= ?2)";
+    let files = attachments::all_held(tx, held, (thread, last))?;
+    tx.execute("DELETE FROM messages WHERE thread = ?1 AND seq <= ?2", (thread, last))?;
     attachments::let_go(tx, files)
 }
 
@@ -78,4 +105,18 @@ pub fn copy_through(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Resu
         tx.put(&Turn { id: new, thread_id: to, status, usage: None, ..turn })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_change_takes_out_no_more_than_others_wait_for() {
+        let messages = |sizes: &[i64]| (1..).zip(sizes.iter().copied()).collect::<Vec<(i64, i64)>>();
+        assert_eq!(last_of(&messages(&[])), None);
+        assert_eq!(last_of(&messages(&[10, 20, 30])), Some(3));
+        assert_eq!(last_of(&messages(&[BYTES, 1])), Some(1));
+        assert_eq!(last_of(&messages(&[1, 50 * BYTES, 1])), Some(2), "one that is larger than that still goes");
+    }
 }

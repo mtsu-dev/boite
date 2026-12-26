@@ -10,13 +10,13 @@ use crate::{
     worktrees,
 };
 use api::{ThreadId, accounts::Account, projects::Project, threads::Thread};
+use host::task::spawn_blocking;
 use serde_json::json;
 use std::{
     env,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
-use tokio::task::spawn_blocking;
 
 /// Folders of the home folder that hold the logins of one program each, whatever folder around them is a project.
 const STORES: [&str; 32] = [

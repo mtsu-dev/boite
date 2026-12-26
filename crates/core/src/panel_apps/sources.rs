@@ -16,6 +16,7 @@ use api::{
     projects::Project,
     threads::Thread,
 };
+use host::task::spawn_blocking;
 use hyper::{
     Request, StatusCode,
     header::{ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE},
@@ -29,7 +30,6 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::task::spawn_blocking;
 
 const LARGEST: usize = 128 << 10;
 const LONGEST: usize = 2048;

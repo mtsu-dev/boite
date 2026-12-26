@@ -11,6 +11,7 @@ pub use tokens::{css, tweaks};
 
 use super::document;
 use crate::{
+    attachments,
     error::{Result, refuse},
     files, markup, words,
 };
@@ -18,8 +19,7 @@ use api::designs::{Document, ImportSource, Origin};
 use base64::prelude::*;
 use boards::{Board, SIDES, framed};
 use figma::Fetched;
-use image::ImageReader;
-use std::{fs, io::Cursor, path::Path};
+use std::{fs, path::Path};
 
 /// What is imported at once, packed or not.
 const LARGEST: u64 = 25 << 20;
@@ -86,7 +86,10 @@ pub fn read(cwd: &Path, source: ImportSource, fetched: Option<Fetched>, title: O
             let bytes = match (&path, bytes_base64) {
                 (Some(path), _) => file(cwd, path)?,
                 (None, Some(packed)) => unpacked(&packed)?,
-                (None, None) => refuse!("Give the file of Figma to import, or its path."),
+                (None, None) => refuse!(
+                    { "says": "import-figma-file" },
+                    "Give the file of Figma to import, or its path."
+                ),
             };
             (Origin::FigmaFile, "Figma Import", figma::file(bytes, path.or(file_name))?)
         }
@@ -124,11 +127,12 @@ fn page(cwd: &Path, path: Option<String>, html: Option<String>, name: Option<&st
                 (html, Some(asset))
             }
             _ => refuse!(
+                { "says": "import-kind", "path": path },
                 "A design is made from an HTML page, an SVG, a picture, a .fig or a .zip, and {path} is none of them."
             ),
         },
         (Some(html), None) if !html.trim().is_empty() => (html, None),
-        _ => refuse!("Give the page to import, or its path."),
+        _ => refuse!({ "says": "import-page" }, "Give the page to import, or its path."),
     };
     let given = name.map(str::trim).filter(|name| !name.is_empty()).map(String::from);
     let name = given.or_else(|| path.as_deref().map(|path| stem(path).into())).or_else(|| markup::title(&html));
@@ -142,10 +146,12 @@ fn picture(path: &str, kind: &str, bytes: Vec<u8>) -> Result<(String, Asset)> {
     let sides = if kind == "svg" {
         boards::sides(&String::from_utf8_lossy(&bytes))
     } else {
-        let read = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?.into_dimensions();
+        let read = attachments::reader(&bytes)?.into_dimensions();
         read.ok().map(|(width, height)| [width.into(), height.into()])
     };
-    let Some([width, height]) = sides else { refuse!("{path} is not a picture that Boite can read.") };
+    let Some([width, height]) = sides else {
+        refuse!({ "says": "import-picture", "path": path }, "{path} is not a picture that Boite can read.")
+    };
     let name = format!("{}.{kind}", document::slug(stem(path)));
     // The sides are those of the page too, where they are read again for its frame.
     let head = format!(
@@ -157,7 +163,7 @@ fn picture(path: &str, kind: &str, bytes: Vec<u8>) -> Result<(String, Asset)> {
 /// What was copied in Figma: its frames, or else the drawing or the page beside them.
 fn pasted(html: String) -> Result<Drawn> {
     if html.trim().is_empty() {
-        refuse!("Nothing was pasted.");
+        refuse!({ "says": "import-nothing" }, "Nothing was pasted.");
     }
     let mut warnings = vec![];
     match figma::copied(&html) {
@@ -178,7 +184,11 @@ fn pasted(html: String) -> Result<Drawn> {
 fn file(cwd: &Path, path: &str) -> Result<Vec<u8>> {
     let (found, metadata) = files::existing(cwd, path)?;
     if !metadata.is_file() || metadata.len() > LARGEST {
-        refuse!("{path} is not a file of {} MB at the most.", LARGEST >> 20);
+        refuse!(
+            { "says": "import-size", "path": path, "max": LARGEST >> 20 },
+            "{path} is not a file of {} MB at the most.",
+            LARGEST >> 20
+        );
     }
     Ok(fs::read(found.absolute)?)
 }
@@ -188,10 +198,17 @@ fn unpacked(text: &str) -> Result<Vec<u8>> {
     let text = text.strip_prefix("data:").and_then(|url| url.split_once(',')).map_or(text, |(_, text)| text);
     let text: String = text.split_ascii_whitespace().collect();
     match BASE64_STANDARD.decode(text) {
-        Ok(bytes) if bytes.is_empty() => refuse!("The file is empty."),
-        Ok(bytes) if bytes.len() as u64 > LARGEST => refuse!("The file is over {} MB.", LARGEST >> 20),
+        Ok(bytes) if bytes.is_empty() => refuse!({ "says": "import-empty" }, "The file is empty."),
+        Ok(bytes) if bytes.len() as u64 > LARGEST => refuse!(
+            { "says": "import-large", "max": LARGEST >> 20 },
+            "The file is over {} MB.",
+            LARGEST >> 20
+        ),
         Ok(bytes) => Ok(bytes),
-        Err(error) => refuse!("The file did not arrive whole: {error}."),
+        Err(error) => refuse!(
+            { "says": "import-cut", "error": error.to_string() },
+            "The file did not arrive whole: {error}."
+        ),
     }
 }
 

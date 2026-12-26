@@ -12,6 +12,7 @@ use api::{
     ProjectId,
     projects::{Browsed, Folder, Looked, Project, ProjectKind},
 };
+use host::task::spawn_blocking;
 use jiff::{Zoned, civil::Date};
 use parking_lot::Mutex;
 use serde_json::json;
@@ -23,10 +24,11 @@ use std::{
     sync::{Arc, LazyLock, atomic::AtomicBool, mpsc},
     time::Duration,
 };
-use tokio::task::spawn_blocking;
 
-/// How long somebody waits for the disks. Whatever one says later is told then.
+/// How long somebody waits for the disk of a project, and for those of all of them, whose list is the first thing a
+/// client asks. Whatever one says later is told then.
 const PATIENCE: Duration = Duration::from_secs(2);
+const GLANCE: Duration = Duration::from_millis(100);
 /// How many folders are looked at together: one on a share whose machine is away does not hold the others.
 const TOGETHER: usize = 6;
 
@@ -116,7 +118,7 @@ pub(super) fn look_again(app: &'static App, id: ProjectId) -> Result<Looked> {
     Ok(looked)
 }
 
-/// Looks at the folders of these projects, or of all of them, and waits until each disk has answered or had its time.
+/// Looks at the folder of this project, or of all of them, and waits until each disk has answered or had its time.
 pub fn look_at(app: &'static App, one: Option<ProjectId>) -> Result<()> {
     let projects = app.read(|view| view.rows::<Project>("WHERE ?1 IS NULL OR id = ?1", [one]))?;
     let stuck = app.disks.stuck.lock().clone();
@@ -140,7 +142,8 @@ pub fn look_at(app: &'static App, one: Option<ProjectId>) -> Result<()> {
         });
     }
     drop(at_work);
-    if over.recv_timeout(PATIENCE).is_err_and(|ended| ended == mpsc::RecvTimeoutError::Timeout) {
+    if over.recv_timeout(one.map_or(GLANCE, |_| PATIENCE)).is_err_and(|ended| ended == mpsc::RecvTimeoutError::Timeout)
+    {
         let waits = waits.lock();
         app.disks.stuck.lock().extend(waits.iter().cloned());
     }
@@ -229,7 +232,11 @@ pub fn folder_of(project: &Project, title: &str) -> Result<String> {
         match fs::create_dir(&folder) {
             Ok(()) => return Ok(folder.to_string_lossy().into()),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => refuse!("The folder of this draft cannot be made in {}: {error}.", project.path),
+            Err(error) => refuse!(
+                { "says": "draft-folder", "folder": project.path, "error": error.to_string() },
+                "The folder of this draft cannot be made in {}: {error}.",
+                project.path
+            ),
         }
     }
     unreachable!("some number is free")

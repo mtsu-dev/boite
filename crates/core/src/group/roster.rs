@@ -364,7 +364,7 @@ fn is_text(text: &str, most: usize) -> bool {
 }
 
 pub fn is_id(id: &str) -> bool {
-    serde_json::from_value::<MachineId>(id.into()).is_ok()
+    api::from_value::<MachineId>(&id.into()).is_ok()
 }
 
 /// 32 bytes, written the one way there is.

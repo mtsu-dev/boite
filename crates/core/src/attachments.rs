@@ -16,9 +16,10 @@ pub use holds::{all_held, forget_thread, hold, hold_all, hold_too, let_go, name,
 pub use incoming::{Incoming, forget};
 pub use keep::{copy, place_all, share, write};
 pub use limits::{check, weight};
-pub use picture::measure;
+pub use picture::{measure, reader};
 
 use holds::{erase, held};
+use host::task::spawn_blocking;
 use keep::store;
 
 use crate::{
@@ -48,7 +49,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use tokio::task::spawn_blocking;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Begin, _>(incoming::begin);
@@ -134,7 +134,7 @@ impl Stored {
     fn named(db: &Db, data: &str) -> Result<Self> {
         match Self::find(db, id_in(data))? {
             Some(file) if file.name() == data => Ok(file),
-            _ => refuse!("This file is no longer on this machine. Attach it again."),
+            _ => refuse!({ "says": "file-gone" }, "This file is no longer on this machine. Attach it again."),
         }
     }
 
@@ -194,7 +194,11 @@ pub fn settle(app: &'static App, files: &mut [Attachment], sent: &[Option<String
             file.data = store(app, file)?.name();
         }
         if !app.read(|view| Stored::named(view, &file.data))?.is_whole(app) {
-            refuse!("{}: missing or changed upload on this machine. Attach the file again.", limits::label(file, 0));
+            refuse!(
+                { "says": "file-changed", "file": limits::label(file, 0) },
+                "{}: missing or changed upload on this machine. Attach the file again.",
+                limits::label(file, 0)
+            );
         }
     }
     Ok(())

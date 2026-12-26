@@ -229,7 +229,7 @@ fn hidden(text: &str, key: Option<&str>) -> String {
 async fn take(app: &'static App, desktop: &Desktop) -> anyhow::Result<Mouse> {
     let (display, cookie) = (desktop.display.clone(), fs::read(desktop.folder(app).join("Xauthority"))?);
     let cookie = cookie[cookie.len().saturating_sub(COOKIE)..].to_vec();
-    tokio::task::spawn_blocking(move || Mouse::take(&display, cookie)).await?
+    host::task::spawn_blocking(move || Mouse::take(&display, cookie)).await?
 }
 
 /// A conversation whose mouse moves. It is none any more once this is dropped.

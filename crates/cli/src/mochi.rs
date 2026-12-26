@@ -266,7 +266,7 @@ pub async fn schedule(boite: Boite) -> Result<Said> {
         id: known.as_ref().map(|known| known.id),
         expected_revision: known.map(|known| typed.expected_revision.unwrap_or(known.revision)),
         thread_id: Some(boite.thread()?),
-        value: serde_json::from_value(value)?,
+        value: api::from_value(&value)?,
     };
     whole(&boite.call::<routines::Save>(asked).await?)
 }

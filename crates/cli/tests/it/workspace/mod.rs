@@ -142,6 +142,8 @@ async fn projects_are_put_in_order_and_come_back_with_their_conversations() {
     assert_eq!((found.files, found.capped), (vec!["src/main.rs".to_string()], false));
     let browsed = core.ask::<projects::Browse>(json!({ "path": path })).await;
     assert_eq!(browsed.parent.as_deref(), path.parent().and_then(Path::to_str));
+    // It is looked for once the project is there.
+    core.hear::<projects::Updated>(|project| project.0.icon.is_some()).await;
     let icon = serde_json::to_value(core.ask::<projects::Icon>(one.clone()).await).unwrap().to_string();
     assert!(icon.contains("data:image/svg+xml;base64,"), "{icon}");
     let problem = core.refused::<projects::Add>(json!({ "path": path.join("favicon.svg") })).await;

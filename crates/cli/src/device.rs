@@ -164,7 +164,7 @@ pub async fn text(boite: Boite) -> Result<Said> {
 
 pub async fn key(boite: Boite) -> Result<Said> {
     let name = boite.word(0, "a key")?;
-    let Ok(key) = serde_json::from_value::<Key>(json!(name)) else {
+    let Ok(key) = api::from_value::<Key>(&json!(name)) else {
         let keys = HELP.lines().find_map(|line| line.trim().strip_prefix("key ")?.split(' ').next());
         usage!("device key must be one of {}", keys.unwrap_or_default().replace('|', ", "));
     };

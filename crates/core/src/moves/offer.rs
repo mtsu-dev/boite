@@ -33,6 +33,7 @@ pub enum Asked {
         data: String,
     },
     /// All the rest. It is made ready, and shown to nobody.
+    #[serde(deserialize_with = "api::apart")]
     Prepare(Box<Offer>),
     /// Publishes it.
     Activate {
@@ -46,6 +47,7 @@ pub enum Asked {
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Answer {
+    #[serde(deserialize_with = "api::apart")]
     Found(Vec<Match>),
     Thread {
         thread: Link,

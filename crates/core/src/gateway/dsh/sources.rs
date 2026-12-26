@@ -3,7 +3,7 @@
 //!
 //! The first part of an id says whose plan or account it is, and the last one which model.
 
-use crate::gateway::offer::Offer;
+use crate::{gateway::offer::Offer, order};
 use agents::dsh::{EFFORTS, ROUTE};
 use api::providers::{Choice, Efforts, Model};
 
@@ -92,9 +92,12 @@ pub fn small(listed: &[Model]) -> String {
 }
 
 fn shown(id: &str, label: &str, told: Option<&Efforts>) -> Model {
+    let has = |told: &Efforts, level: &str| told.levels.iter().any(|known| known.id == level);
+    let thinks = |told: &Efforts| told.levels.iter().any(|level| !matches!(&*level.id, "off" | "none"));
+    // Where the agent knows none of the ways to think, the row says as little as one without any.
+    let told = told.filter(|told| !thinks(told) || EFFORTS[1..].iter().any(|level| has(told, level)));
     // All of them can do without thinking, which not each of them says.
-    let takes =
-        |level: &&str| *level == "off" || told.is_none_or(|told| told.levels.iter().any(|known| known.id == *level));
+    let takes = |level: &&str| *level == "off" || told.is_none_or(|told| has(told, level));
     let levels: Vec<_> = EFFORTS.into_iter().filter(takes).map(Choice::named).collect();
     let default = levels.last().map(|most| most.id.clone());
     let effort = Some(Efforts { levels, default });
@@ -169,7 +172,7 @@ fn newest(offers: &[Offer]) -> Vec<Served<'_>> {
         }
     }
     let rank = |plan: &str| PLANS.iter().position(|known| *known == plan).unwrap_or(PLANS.len());
-    newest.sort_by(|one, other| (rank(&one.plan), &one.plan).cmp(&(rank(&other.plan), &other.plan)));
+    order::by(&mut newest, |one, other| (rank(&one.plan), &one.plan).cmp(&(rank(&other.plan), &other.plan)));
     newest
 }
 
@@ -246,6 +249,21 @@ mod tests {
         assert_eq!([levels(4), levels(1)], ["off high max", "off low high max"].map(|all| (all.into(), "max".into())));
         assert_eq!(models.iter().map(|model| model.default).collect::<Vec<_>>()[..2], [true, false]);
         assert_eq!(small(&models), AUTO);
+    }
+
+    #[test]
+    fn a_model_thinks_whatever_its_source_calls_the_levels() {
+        let levels = |told: &[&str]| {
+            let row = json!({ "id": "a/deepseek-v4.1-flash", "reasoning_efforts": told });
+            let effort = catalog(&offers(&[row]))[0].effort.clone().unwrap();
+            let levels: Vec<_> = effort.levels.iter().map(|level| &*level.id).collect();
+            (levels.join(" "), effort.default.unwrap())
+        };
+        assert_eq!(levels(&["medium", "high"]), ("off high".into(), "high".into()));
+        assert_eq!(levels(&["none"]), ("off".into(), "off".into()), "it cannot");
+        for unknown in [&["medium"][..], &["none", "medium"], &[]] {
+            assert_eq!(levels(unknown), ("off low high max".into(), "max".into()), "{unknown:?}");
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! What stays on the disk, where and for how long.
 
 use crate::{
-    none,
+    is_false, none,
     rules::{Folder, FolderName, Items, Whole},
 };
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,9 @@ pub struct TranscriptStorage {
     /// Kept when another mode is picked.
     #[serde(default, skip_serializing_if = "none")]
     pub custom: Option<TranscriptPolicy>,
+    /// What no conversation uses is packed by itself once idle, in the folders of the person's own logins too.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unlinked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

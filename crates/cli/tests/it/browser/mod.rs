@@ -2,6 +2,7 @@
 //! agent sees of it, not how it is driven.
 
 mod boiteos;
+mod frames;
 mod host;
 mod kept;
 mod mouse;
@@ -176,6 +177,7 @@ async fn a_question_shows_the_page_it_is_about() {
     let command = CommandParams {
         thread_id: typed.thread,
         tab_id: first.clone(),
+        script: None,
         action: Action::Navigate { url: format!("{site}/around") },
         boiteos: None,
     };
@@ -298,7 +300,7 @@ async fn a_tab_that_nobody_uses_sleeps() {
     // Read each time somebody used the tab. A slow machine is not to have it sleep before its title is read.
     let may = may_sleep.clone();
     let patience = move || if may.load(Relaxed) { Duration::from_millis(50) } else { PATIENCE };
-    tokio::spawn(async move { dozing.doze(patience).await });
+    ::host::task::spawn(async move { dozing.doze(patience).await });
     timeout(PATIENCE, page.wait_for(|page| page.title == "Asleep")).await.expect("it sleeps").unwrap();
     let title = serde_json::from_value(json!({ "kind": "get", "what": "title" })).unwrap();
     may_sleep.store(false, Relaxed);

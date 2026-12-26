@@ -234,11 +234,12 @@ function subscriptionProxyRule(value: unknown): Settings['subscriptionProxy'] | 
 function transcriptStorageRule(value: unknown): Settings['transcriptStorage'] | Refusal {
   const storage = record(value);
   if (storage === null || !(TRANSCRIPT_MODES as readonly unknown[]).includes(storage.mode)) return refuse(`transcriptStorage.mode must be ${TRANSCRIPT_MODES.join(', ')}`);
-  if (Object.keys(storage).some(key => key !== 'mode' && key !== 'custom')) return refuse('transcriptStorage holds mode and custom only');
+  if (Object.keys(storage).some(key => key !== 'mode' && key !== 'custom' && key !== 'unlinked')) return refuse('transcriptStorage holds mode, custom and unlinked only');
+  if (storage.unlinked !== undefined && typeof storage.unlinked !== 'boolean') return refuse('transcriptStorage.unlinked must be true or false');
   if (storage.custom !== undefined && !transcriptPolicyValid(storage.custom)) {
     return refuse(`transcriptStorage.custom must set ${TRANSCRIPT_POLICY_FIELDS.join(', ')}, each null (never) or an integer between 0 and ${TRANSCRIPT_DAYS_MAX} days`);
   }
-  return { mode: storage.mode, ...(storage.custom === undefined ? {} : { custom: storage.custom }) } as Settings['transcriptStorage'];
+  return { mode: storage.mode, ...(storage.custom === undefined ? {} : { custom: storage.custom }), ...(storage.unlinked === true ? { unlinked: true } : {}) } as Settings['transcriptStorage'];
 }
 
 function worktreeStorageRule(value: unknown): Settings['worktreeStorage'] | Refusal {

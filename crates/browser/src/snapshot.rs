@@ -1,7 +1,7 @@
 //! A page as lines of text, with a ref for each thing that can be acted on, and what changed since it was last read.
 
 use crate::{
-    kit::{Evaluated, Frame, Remote, soon},
+    kit::{Evaluated, Frame, Remote},
     tab::Tab,
 };
 use anyhow::{Result, bail};
@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 /// Of a snapshot with its frames, in the characters a page counts.
 const WHOLE: usize = 40_000;
 /// A page can show hundreds of ads, and each frame of another site takes several questions.
-const FRAMES: u32 = 30;
+pub(crate) const FRAMES: u32 = 30;
 /// The ways of looking at a page whose last answer is kept.
 const VIEWS: usize = 4;
 
@@ -129,7 +129,7 @@ impl Tab {
             [...document.querySelectorAll('*')])";
         let asked = json!({ "expression": script, "returnByValue": true });
         let read = async { Ok(self.session.ask::<Evaluated>("Runtime.evaluate", asked).await) };
-        let clicks = soon(read).await?.and_then(Evaluated::read).map(Remote::value).unwrap_or_default();
+        let clicks = self.main().soon(read).await?.and_then(Evaluated::read).map(Remote::value).unwrap_or_default();
         Ok(if clicks.is_array() { clicks } else { json!([]) })
     }
 

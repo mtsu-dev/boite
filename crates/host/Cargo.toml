@@ -12,8 +12,9 @@ name = "host"
 [dependencies]
 anyhow.workspace = true
 bytes.workspace = true
+futures-util.workspace = true
 getrandom.workspace = true
-# What names the adapter of an address. It is there already, for `if-watch`.
+# What names the adapter of an address.
 if-addrs = "0.15"
 libloading = "0.8"
 serde.workspace = true
@@ -26,6 +27,10 @@ rustix = { version = "1", features = ["fs", "net", "param", "process", "pty", "s
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 x11rb = { version = "0.13", default-features = false, features = ["composite", "image", "res", "xfixes", "xtest"] }
+
+# When an address comes or goes. Linux says it in a few lines (`os/linux/addresses.rs`).
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+if-watch = { version = "3", features = ["tokio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFData", "CFDictionary", "CFNumber", "CFString"] }

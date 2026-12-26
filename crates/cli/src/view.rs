@@ -60,7 +60,7 @@ pub async fn check(boite: Boite) -> Result<Said> {
             usage!("{option} may only be given once");
         }
     }
-    let scheme = boite.args.text("--scheme").map(|scheme| serde_json::from_value(json!(scheme))).transpose();
+    let scheme = boite.args.text("--scheme").map(|scheme| api::from_value(&json!(scheme))).transpose();
     let Ok(scheme) = scheme else { usage!("--scheme expects dark or light") };
     let script = boite.args.text("--script").map(|path| fs::read_to_string(path).with_context(|| path.to_string()));
     let (thread_id, path, script) = (boite.thread()?, from_here(page)?, script.transpose()?);
@@ -74,7 +74,7 @@ pub async fn check(boite: Boite) -> Result<Said> {
             Ok(path) => {
                 lines.push(format!("capture: {} ({width}x{height})", path.display()));
                 lines.extend(capture.value.as_ref().map(|value| format!("result: {width}px {value}")));
-                let mut capture = serde_json::to_value(capture)?;
+                let mut capture = api::to_value(&capture)?;
                 capture["path"] = json!(path);
                 saved.extend(capture.as_object_mut().map(|capture| {
                     capture.remove("png");

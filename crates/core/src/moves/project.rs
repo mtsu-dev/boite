@@ -34,12 +34,13 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Move, _>(to_project);
     routes.write::<MoveCancel>(|tx, ThreadParams { thread_id }| {
         if tx.get::<Thread>(thread_id)?.pending_move.is_none() {
-            let about =
-                json!({ "threadId": thread_id, "field": "threadId", "expected": "a thread with a pending move" });
-            return Err(Error::Because(format!("thread {thread_id} has no move waiting for its turn to end"), about));
+            refuse!(
+                { "says": "move-none", "threadId": thread_id, "field": "threadId", "expected": "a thread with a pending move" },
+                "thread {thread_id} has no move waiting for its turn to end"
+            );
         }
         if !turns::has_running(tx, thread_id)? {
-            refuse!("This conversation is moving now.");
+            refuse!({ "says": "moving" }, "This conversation is moving now.");
         }
         threads::edit(tx, thread_id, |thread| thread.pending_move = None)
     });
@@ -115,14 +116,14 @@ fn wish(tx: &mut Tx, id: ThreadId, target: &Project, by: By, stops: Option<bool>
         if tx.get::<Thread>(id)?.background_work.is_some() {
             let expected = format!("true to stop it, or false to leave it running in {}", thread.cwd);
             refuse!(
-                { "threadId": id, "field": "stopBackground", "expected": expected },
+                { "says": "move-background", "threadId": id, "field": "stopBackground", "expected": expected },
                 "the agent still runs work in the background in {}; say whether to stop it", thread.cwd
             );
         }
     }
     let waits = turns::has_running(tx, id)?;
     if !waits && thread.pending_move.is_some() {
-        refuse!("This conversation is moving now.");
+        refuse!({ "says": "moving" }, "This conversation is moving now.");
     }
     let wish = PendingMove { project_id: target.id, project: target.name.clone(), by, at: tx.now };
     tx.edit(id, |thread: &mut Thread| thread.pending_move = Some(wish))?;
@@ -185,7 +186,7 @@ pub fn rested(tx: &mut Tx, thread: &Thread) -> Result<bool> {
     let goes = thread.pending_move.is_some() && !turns::has_running(tx, thread.id)?;
     let id = thread.id;
     if goes {
-        tx.then(move |app| drop(tokio::spawn(go_late(app, id))));
+        tx.then(move |app| drop(host::task::spawn(go_late(app, id))));
     }
     Ok(goes)
 }
@@ -225,7 +226,9 @@ async fn go(ctx: Ctx, id: ThreadId) -> Result<Json<Thread>> {
 async fn change(ctx: Ctx, id: ThreadId) -> Result<()> {
     let found = ctx.app.read(|view| {
         let thread = view.get::<Thread>(id)?;
-        let Some(wish) = thread.pending_move.clone() else { refuse!("This move was taken back.") };
+        let Some(wish) = thread.pending_move.clone() else {
+            refuse!({ "says": "move-back" }, "This move was taken back.")
+        };
         let target = view.get::<Project>(wish.project_id)?;
         check(view, &thread, &target)?;
         Ok((thread, wish, target))

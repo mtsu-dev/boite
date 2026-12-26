@@ -366,7 +366,7 @@ async fn a_panel_shows_a_window_while_somebody_looks() {
     soon("it is shown", async || !windows(&core, thread_id).await.windows.is_empty()).await;
     let target = Target::Process(api::rules::Program("xclock".into()));
     let (client, _events) = core.another().await;
-    let watching = tokio::spawn(async move { client.call::<Watch>(&WatchParams { thread_id, target }).await });
+    let watching = host::task::spawn(async move { client.call::<Watch>(&WatchParams { thread_id, target }).await });
     let card = asked(&mut core).await;
     core.call::<Archive>(ArchiveParams { thread_id, archived: Some(true), only_if_idle: false }).await;
     assert_eq!(closed(&mut core).await, Answer::Expired);

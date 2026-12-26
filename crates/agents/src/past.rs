@@ -24,6 +24,8 @@ pub struct Past {
     pub model: Option<String>,
     /// Another agent began it.
     pub is_subagent: bool,
+    /// The one whose agent began it, when the file says it.
+    pub parent: Option<String>,
     pub exchanges: Vec<Exchange>,
 }
 

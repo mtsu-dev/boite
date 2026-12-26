@@ -263,7 +263,7 @@ impl Session {
         };
         keep(app, &server.id, edition, |kept| (kept.about, kept.asked) = (Some(link.about.clone()), asked))?;
         let (session, id, runs) = (self.clone(), server.id.clone(), link.clone());
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             if let Some(level) = level {
                 let _ = runs.ask("logging/setLevel", json!({ "level": level })).await;
             }
@@ -288,7 +288,7 @@ impl Session {
             if method.ends_with("/list_changed") {
                 if let Some(link) = state.open.get(server).cloned() {
                     let (session, server) = (self.clone(), server.to_string());
-                    tokio::spawn(async move {
+                    host::task::spawn(async move {
                         if let Ok(Kept { edition, .. }) = kept(session.app, &server) {
                             refresh(session.app, &server, edition, &link).await;
                         }
@@ -343,7 +343,7 @@ impl Session {
         };
         for link in to {
             let message = message.clone();
-            tokio::spawn(async move { drop(link.tell(message).await) });
+            host::task::spawn(async move { drop(link.tell(message).await) });
         }
     }
 

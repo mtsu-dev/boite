@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     error::{Result, refuse},
-    messages,
+    messages, order,
     search::{self, Term, Within},
     store::{Tx, View},
 };
@@ -51,7 +51,7 @@ pub fn all(brain: &Path) -> Result<Vec<Notebook>> {
             found.push(about(&path, name, &folder::file(&path)?));
         }
     }
-    found.sort_by(|a, b| a.name.cmp(&b.name));
+    order::by(&mut found, |a, b| a.name.cmp(&b.name));
     Ok(found)
 }
 
@@ -191,7 +191,7 @@ pub fn recall(view: &View, asked: RecallParams) -> Result<Recalled> {
     let mochi = called(view, asked.who)?;
     let mut hits = in_files(&mochi, &terms)?;
     hits.extend(in_conversations(view, &mochi, &terms)?);
-    hits.sort_by(|a, b| b.score.total_cmp(&a.score).then(b.at.cmp(&a.at)));
+    order::by(&mut hits, |a, b| b.score.total_cmp(&a.score).then(b.at.cmp(&a.at)));
     let more = hits.len().saturating_sub(limit);
     hits.truncate(limit);
     Ok(Recalled { query, hits, more })

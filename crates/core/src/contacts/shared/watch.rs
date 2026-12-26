@@ -119,7 +119,7 @@ pub async fn subscribe(
         end(app, &look);
         return Err(lost);
     }
-    tokio::spawn(follow(app, look, asking));
+    host::task::spawn(follow(app, look, asking));
     Ok(DONE)
 }
 
@@ -201,7 +201,7 @@ fn news(app: &'static App, id: String, kinds: &[Kind]) {
     let is_first = watched.news.is_empty();
     watched.news.entry(id).or_default().extend(kinds);
     if is_first {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             sleep(TOGETHER).await;
             tell(app);
         });
@@ -221,7 +221,7 @@ fn tell(app: &'static App) {
         let kinds: Vec<Kind> = kinds.into_iter().collect();
         here.iter().filter(|look| look.scope.shared_project_id == id).for_each(|look| deliver(app, look, &kinds));
         for (subscription, _) in there.iter().filter(|(_, shared)| *shared == id) {
-            tokio::spawn(tell_there(app, id.clone(), subscription.clone(), kinds.clone()));
+            host::task::spawn(tell_there(app, id.clone(), subscription.clone(), kinds.clone()));
         }
     }
 }
@@ -238,7 +238,7 @@ async fn tell_there(app: &'static App, id: String, subscription: String, kinds: 
 }
 
 fn json_kinds(kinds: &[Kind]) -> Result<Vec<String>> {
-    Ok(serde_json::from_value(serde_json::to_value(kinds)?)?)
+    Ok(api::from_value(&api::to_value(&kinds)?)?)
 }
 
 /// A conversation is not what it was, for those who look at its project from elsewhere.
@@ -304,7 +304,7 @@ pub fn heard(app: &'static App, asking: &Asking, news: News) -> Result<Done> {
     if news.subscription_id.is_none() {
         return work::heard(app, asking, news.job_ids.unwrap_or_default());
     }
-    let known = |kind: String| serde_json::from_value::<Kind>(kind.into()).ok();
+    let known = |kind: String| api::from_value::<Kind>(&kind.into()).ok();
     let id = news.subscription_id.unwrap_or_default();
     let here = app.contacts.shared.watch.0.lock().here.clone();
     let mut looks = here.iter().filter(|look| look.id == id && look.scope.shared_project_id == asking.kept.shared.id);

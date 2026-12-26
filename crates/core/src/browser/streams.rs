@@ -73,7 +73,7 @@ pub fn upgrade(
     // Pictures are compressed already, and a client says little.
     let options = Options::default().with_limits(4096, 4096).without_compression();
     let (response, socket) = WebSocket::upgrade_with_options(request, options).ok()?;
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let Ok(mut socket) = socket.await else { return };
         // Another tab has the name when its profile was changed meanwhile.
         let (code, reason) = match app.browsers.held(ticket.thread, Some(&ticket.tab)) {

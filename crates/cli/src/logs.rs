@@ -109,7 +109,7 @@ pub async fn export(boite: Boite) -> Result<Said> {
         fs::write(out, &made.text).with_context(|| format!("{out} cannot be written"))?;
         lines.push(format!("written: {out}"));
     }
-    let mut value = serde_json::to_value(&made)?;
+    let mut value = api::to_value(&made)?;
     // It is in the file, and as long as a book.
     value.as_object_mut().map(|value| value.remove("text"));
     Said::new(lines, &value)
@@ -168,7 +168,7 @@ fn told(errors: usize, warnings: usize) -> String {
 
 /// One of the names a type has on the wire.
 fn named<T: DeserializeOwned>(boite: &Boite, option: &str, names: &str) -> Result<Option<T>> {
-    let read = |text: &str| serde_json::from_value(Value::String(text.into())).ok();
+    let read = |text: &str| api::from_value(&Value::String(text.into())).ok();
     boite.args.read_as(option, read, |_| format!("{option} expects {names}"))
 }
 

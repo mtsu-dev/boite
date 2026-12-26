@@ -124,7 +124,7 @@ mod tests {
         let tab = Tab::attach(&root, "view", "tab", Some("frame".into()), None, unbounded_channel().0);
         while ordered.try_recv().is_ok() {}
         let dozing: Arc<Tab> = tab.clone();
-        let dozes = tokio::spawn(async move { dozing.doze(|| Duration::from_millis(1)).await });
+        let dozes = host::task::spawn(async move { dozing.doze(|| Duration::from_millis(1)).await });
         let mut next = async || -> Value {
             let order = timeout(ENDS_WITHIN, ordered.recv()).await.expect("it tries").unwrap();
             serde_json::from_str(&order).unwrap()

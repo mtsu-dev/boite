@@ -7,6 +7,7 @@ mod refused;
 use crate::{
     core::{Core, Folder, PIXEL, memory, soon},
     providers::describe,
+    threads::purged,
 };
 use api::{
     ById, MessageId, ThreadId,
@@ -254,6 +255,7 @@ async fn a_file_stays_for_as_long_as_a_message_has_it() {
 
     let mut core = Core::start(&folder).await;
     assert!(inside(&folder.data().join("incoming")).is_empty());
+    purged(&folder).await;
     core.subscribe(fork).await;
     core.attach(fork, vec![], vec![]).await;
     let told = core.last_words(fork).await;

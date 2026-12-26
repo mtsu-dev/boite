@@ -56,9 +56,10 @@ pub enum Hand {
     Withdraw { id: String },
     /// What became of a request.
     Answer {
+        #[serde(deserialize_with = "api::apart")]
         request: Box<Request>,
         name: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "api::apart")]
         threads: Vec<Contact>,
         #[serde(default, skip_serializing_if = "is_false")]
         own_end: bool,
@@ -66,9 +67,10 @@ pub enum Hand {
     /// The Operator chose who to ask.
     Forwarded { id: String, contact: String },
     /// A contact [goes](super::handing) there.
-    #[serde(rename = "hand")]
+    #[serde(rename = "hand", deserialize_with = "api::apart")]
     Contact(Box<Offer>),
     /// What its owner and that of this machine wrote to each other.
+    #[serde(deserialize_with = "api::apart")]
     Messages(Batch),
     /// The contact waits for the call of the new machine.
     Dial(Of),

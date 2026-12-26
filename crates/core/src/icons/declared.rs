@@ -1,5 +1,6 @@
 //! The icons that the files of a project name: a page, the manifest of a web app, the settings of a bundle.
 
+use crate::order;
 use serde_json::Value;
 use std::{
     cmp::Reverse,
@@ -32,7 +33,7 @@ pub(super) fn all(root: &Path) -> Vec<PathBuf> {
     for manifest in MANIFESTS.map(|manifest| root.join(manifest)) {
         let icons = json(&manifest).unwrap_or_default();
         let mut icons: Vec<&Value> = icons["icons"].as_array().into_iter().flatten().collect();
-        icons.sort_by_key(|icon| Reverse(width(icon)));
+        order::by_key(&mut icons, |icon| Reverse(width(icon)));
         let names = icons.into_iter().filter_map(|icon| icon["src"].as_str());
         all.extend(names.flat_map(|name| named(root, manifest.parent().unwrap_or(root), name)));
     }

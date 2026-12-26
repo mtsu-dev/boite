@@ -55,7 +55,7 @@ pub async fn attach(Ctx { app, caller, client }: Ctx, _: Empty) -> Result<Done> 
         host.replace(Hosting { client, of: HashMap::new() })
     };
     app.ends(before);
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         leaves.await;
         app.host_leaves(client);
     });
@@ -126,7 +126,7 @@ impl App {
             before.let_go();
         }
         let profile = profile.to_string();
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             while let Some(message) = ordered.recv().await {
                 let event = Frame::event(&HostMessage { profile: profile.clone(), message });
                 self.hub.lock().send(To::Client(client), event);

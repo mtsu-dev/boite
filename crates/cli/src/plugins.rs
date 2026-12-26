@@ -27,7 +27,7 @@ pub async fn run(boite: Boite) -> Result<Said> {
     if ran.truncated {
         ran.stderr += &format!("boite: {name}'s output was cut at 1 MB per stream\n");
     }
-    let value = serde_json::to_value(&ran)?;
+    let value = api::to_value(&ran)?;
     Ok(Said { output: ran.stdout, errors: ran.stderr, code: ran.exit_code, value })
 }
 

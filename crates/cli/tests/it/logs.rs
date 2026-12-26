@@ -4,6 +4,7 @@ use crate::{
     core::{Core, Folder, script, soon},
     devices::paired,
     providers::describe,
+    threads::purged,
 };
 use api::{
     Time,
@@ -385,8 +386,18 @@ async fn what_was_put_away_is_no_fault_of_the_journal() {
     is_whole("in the trash");
 
     core.stop().await;
-    folder.journal().execute_batch("UPDATE trash SET at = 0; UPDATE timers SET at = 0").unwrap();
+    // Of what goes for good, the turns are sums before the last words are gone.
+    let going = format!(
+        "DELETE FROM trash; INSERT INTO documents (id, data) VALUES ('leaving/{id}', '[]');
+         UPDATE turns SET data = json_object('finishedAt', finished, 'usage', data -> 'usage') WHERE thread = '{id}'"
+    );
+    folder.journal().execute_batch(&going).unwrap();
     let core = Core::start(&folder).await;
+    is_whole("as it goes");
+    core.stop().await;
+    folder.journal().execute_batch("UPDATE timers SET at = 0").unwrap();
+    let core = Core::start(&folder).await;
+    purged(&folder).await;
     is_whole("gone for good");
     core.ask::<projects::Remove>(json!({ "projectId": fork.project_id })).await;
     is_whole("without its project");

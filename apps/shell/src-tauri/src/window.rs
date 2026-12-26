@@ -126,6 +126,11 @@ impl Reveal {
     pub(crate) fn stay_hidden(&self) {
         self.shown.store(true, Ordering::SeqCst);
     }
+
+    /// The window has not appeared yet and is about to: whoever started the app waits for it.
+    fn is_awaited(&self) -> bool {
+        !self.shown.load(Ordering::SeqCst)
+    }
 }
 
 /// The page says it has painted its first frame. Only the main page asks.
@@ -204,6 +209,7 @@ fn work_area<R: Runtime>(app: &AppHandle<R>) -> Option<(f64, f64, f64, f64)> {
 pub(crate) fn build_main_window<R: Runtime>(
     app: &AppHandle<R>,
     channel: Channel,
+    in_tray: bool,
 ) -> tauri::Result<tauri::WebviewWindow<R>> {
     let mut builder =
         tauri::WebviewWindowBuilder::new(app, MAIN_LABEL, tauri::WebviewUrl::default())
@@ -215,7 +221,9 @@ pub(crate) fn build_main_window<R: Runtime>(
             // title-bar actions. Windows draws its captions in the page.
             .decorations(!cfg!(windows))
             .visible(false)
-            .focused(!hidden())
+            // A window built with the focus takes the front on Windows even
+            // while it is not shown, so a start in the tray builds it without.
+            .focused(!in_tray && !hidden())
             .skip_taskbar(hidden())
             .initialization_script(crate::platform::region::script())
             // The asset protocol answers from its own thread; wry then hands
@@ -340,6 +348,16 @@ pub(crate) fn main_window<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Windo
     app.get_window(MAIN_LABEL)
 }
 
+/// Whether the page got the keyboard since the window was built.
+static KEYS_GIVEN: AtomicBool = AtomicBool::new(false);
+
+/// Whether the main window waits in the tray. Before its first appearance it is
+/// not on screen either, but somebody waits for it: an automatic update in that
+/// moment restarted the app into the tray, and the window never came.
+pub(crate) fn in_tray<R: Runtime>(app: &AppHandle<R>) -> bool {
+    !app.state::<Reveal>().is_awaited() && !main_window(app).is_some_and(|window| window.is_visible().unwrap_or(true))
+}
+
 /// The window is created hidden and only reaches the screen here: at start
 /// when `Reveal` says so, later from the tray or a second launch.
 pub(crate) fn show_main<R: Runtime>(app: &AppHandle<R>) {
@@ -361,6 +379,11 @@ pub(crate) fn show_main<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.show();
         browser::unpark_all(app);
         let _ = window.set_focus();
+        // A window that began in the tray was built without the focus, and Windows then gives the keys to the
+        // window, not to the page in it: the first time it shows, they are handed on.
+        if !KEYS_GIVEN.swap(true, Ordering::Relaxed) {
+            if let Some(page) = app.get_webview(MAIN_LABEL) { let _ = page.set_focus(); }
+        }
     }
 }
 
@@ -465,8 +488,8 @@ mod tests {
     #[test]
     fn the_window_shows_once_when_painted_and_due_in_either_order() {
         let reveal = Reveal::default();
-        assert!(!reveal.due());
-        assert!(reveal.painted());
+        assert!(!reveal.due() && reveal.is_awaited());
+        assert!(reveal.painted() && !reveal.is_awaited());
         assert!(!reveal.painted() && !reveal.due() && !reveal.anyway());
         let reveal = Reveal::default();
         assert!(!reveal.painted());
@@ -477,6 +500,7 @@ mod tests {
         let reveal = Reveal::default();
         reveal.stay_hidden();
         assert!(!reveal.painted() && !reveal.due() && !reveal.anyway(), "a start into the tray revealed the window");
+        assert!(!reveal.is_awaited(), "an automatic update never found its moment in the tray");
     }
 
     #[test]

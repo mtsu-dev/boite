@@ -4,6 +4,7 @@ use super::{Children, Output, Said, discard};
 use crate::{
     frame::{self, News, Order, Status, VERSION},
     os,
+    task::spawn_blocking,
 };
 use anyhow::{Context, Error, Result, anyhow, bail};
 use bytes::Bytes;
@@ -15,7 +16,6 @@ use std::{
 };
 use tokio::{
     sync::mpsc::{self, error::TryRecvError},
-    task::spawn_blocking,
     time::{sleep, timeout},
 };
 
@@ -188,7 +188,7 @@ mod tests {
             let mut stream = listener.accept().await.unwrap();
             let first = frame::read::<Order>(&mut stream).await.unwrap();
             assert!(matches!(first, Some((Order::Hello { version: VERSION }, _))), "{first:?}");
-            sleep(PATIENCE / 2).await;
+            sleep(Duration::from_secs(45)).await;
             let news = News::Hello { version: VERSION, children: vec![] };
             frame::write(&mut stream, &news, &[]).await.unwrap();
             frame::read::<Order>(&mut stream).await.unwrap()

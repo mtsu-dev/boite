@@ -192,7 +192,9 @@ pub struct Created {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum CreateAnswer {
+    #[serde(deserialize_with = "crate::apart")]
     Made(Box<Created>),
+    #[serde(deserialize_with = "crate::apart")]
     Asked(Box<Requested>),
 }
 

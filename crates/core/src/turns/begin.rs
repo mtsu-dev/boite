@@ -1,7 +1,7 @@
 //! Beginning a turn once its conversation is free, and what its agent is told first.
 
 use super::{
-    Turn, active, alone, clock,
+    Turn, active, ahead, alone, clock,
     ends::{Again, End, end},
     execution, is_ping, is_upkeep, resume, review, run, session, switched,
 };
@@ -11,7 +11,10 @@ use crate::{
     background, browser, checkpoints, drafts,
     error::{Result, log},
     guide, import, letters,
-    logs::story,
+    logs::{
+        pace::{self, Step},
+        story,
+    },
     messages, mochis, moves, plugins, protected,
     providers::updates,
     secrets::pastes,
@@ -26,6 +29,8 @@ use api::{
     threads::{Phase, Thread, ThreadStatus},
     turns::{Execution, Operation, Started, TurnStatus},
 };
+use std::time::Instant;
+use tokio::join;
 
 /// A new turn waits for its agent.
 pub fn queue(tx: &mut Tx, turn: &Turn) -> Result<()> {
@@ -73,20 +78,23 @@ pub fn is_held(tx: &Tx, thread: &Thread) -> Result<bool> {
 /// Begins what waited for an agent that was held.
 pub fn begin_waiting(tx: &mut Tx) -> Result<()> {
     let waiting: Vec<ThreadId> =
-        tx.all("SELECT DISTINCT thread FROM turns WHERE status = 'queued'", [], |row| row.get(0))?;
+        tx.all("SELECT DISTINCT thread FROM turns INDEXED BY turns_active WHERE status = 'queued'", [], |row| {
+            row.get(0)
+        })?;
     waiting.into_iter().try_for_each(|thread| pump(tx, thread))
 }
 
 /// Ends the processes that have nothing to do of an agent that [is held](updates::is_held), or of an account that
 /// [is](plugins::is_held): the conversations whose `field` is `value`. Says how many there still are.
 pub fn let_go(tx: &mut Tx, field: &str, value: &str) -> Result<usize> {
-    let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id WHERE threads.data ->> ?1 = ?2";
+    let sql = "SELECT runs.id FROM runs CROSS JOIN threads ON threads.id = runs.id WHERE threads.data ->> ?1 = ?2";
     let open: Vec<ThreadId> = tx.all(sql, [field, value], |row| row.get(0))?;
     open.iter().for_each(|thread| review(tx, *thread));
     Ok(open.len())
 }
 
 fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
+    let began = Instant::now();
     let turn = started(tx, turn)?;
     pastes::lend(tx, turn.thread_id, turn.id)?;
     run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
@@ -97,7 +105,10 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     }
     let held = "INSERT INTO commands (thread, data, held) VALUES (?1, ?2, ?3)";
     tx.execute(held, (turn.thread_id, serde_json::to_string(&command)?, turn.id))?;
-    tx.then(move |app| prepare(app, turn.thread_id, turn.id));
+    tx.then(move |app| {
+        pace::begun(turn.thread_id, began);
+        prepare(app, turn.thread_id, turn.id);
+    });
     Ok(())
 }
 
@@ -126,11 +137,16 @@ fn hears_of_losses(tx: &Tx, turn: &Turn) -> Result<bool> {
 
 /// Makes what a prompt is held for: a folder to work in, and a copy of its files as they are. Then it is told.
 pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let ready = async {
             let now = worktrees::ready(app, thread, Some(turn)).await?;
-            checkpoints::before(app, &now, turn).await;
-            protected::ready(app, thread).await
+            pace::mark(thread, Step::Folder);
+            let copied = async {
+                checkpoints::before(app, &now, turn).await;
+                pace::mark(thread, Step::Copied);
+            };
+            let agent = async { protected::ready(app, thread).await.inspect(|()| ahead::expect(app, thread)) };
+            join!(copied, agent).1
         };
         let ready = ready.await;
         let told = app.write(|tx| match ready.and_then(|_| can_run(tx, turn)) {
@@ -146,6 +162,7 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
         if let Err(error) = told {
             log!("turn {turn}: {error:?}");
         }
+        pace::mark(thread, Step::Free);
         session::wake(app, thread);
     });
 }

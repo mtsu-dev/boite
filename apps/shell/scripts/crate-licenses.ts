@@ -6,7 +6,7 @@
  *     bun apps/shell/scripts/crate-licenses.ts <file> [target]...
  */
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 const ALLOWED = new Set(['MIT', 'MIT-0', 'Apache-2.0', 'BSD-1-Clause', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'Zlib', 'MPL-2.0', 'Unicode-3.0', 'CC0-1.0', 'Unlicense', '0BSD', 'CDLA-Permissive-2.0']);
 
@@ -50,7 +50,9 @@ export function crateLicenses(targets: string[]): string {
   const texts = new Map<string, { text: string; names: string[] }>();
   for (const { name, version, license, authors, repository, manifest_path: manifest } of crates) {
     const folder = dirname(manifest);
-    const files = readdirSync(folder).filter((file) => /^(licen[cs]e|copying|notice)/i.test(file) && statSync(join(folder, file)).isFile());
+    // A library in C that a crate brings along has its own licence, a folder down.
+    const files = readdirSync(folder).flatMap((entry) => statSync(join(folder, entry)).isDirectory() ? readdirSync(join(folder, entry)).map((file) => join(entry, file)) : entry)
+      .filter((file) => /^(licen[cs]e|copying|notice)/i.test(basename(file)) && statSync(join(folder, file)).isFile());
     // Some crates name their licence and come without its text.
     const who = files.length === 0 ? `, ${[authors.join(', '), repository].filter(Boolean).join(', ')}` : '';
     for (const text of files.length === 0 ? [''] : files.sort().map((file) => readFileSync(join(folder, file), 'utf8').trim())) {

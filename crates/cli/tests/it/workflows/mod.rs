@@ -307,12 +307,17 @@ async fn a_subagent_does_not_wait_for_a_step_beside_it() {
     let run = run(&core, thread, json!([{ "id": "a", "task": "/ask a?" }])).await;
     let a = asks(&mut core, "a?").await;
     let child = spawn(&core, thread, "all is done").await;
+    let of_child = json!({ "threadId": thread, "agentId": child, "timeoutMs": 60_000 });
+    assert_eq!(core.ask::<team::Wait>(of_child).await.state, Settlement::ResultAvailable);
+    // Whoever waits for all of them has something to do: the run stands still until the step is answered.
     let waited = core.ask::<team::Wait>(json!({ "threadId": thread, "timeoutMs": 60_000 })).await;
     let agents = waited.agents.iter().map(|agent| agent.thread.read().unwrap().id).collect::<Vec<_>>();
-    assert_eq!((waited.state, waited.timed_out, agents), (Settlement::Settled, false, vec![child]));
+    assert_eq!((waited.state, waited.timed_out, agents), (Settlement::NeedsInput, false, vec![a.thread_id, child]));
     core.hear::<Finished>(|event| event.0.thread_id == thread).await;
     core.reply(&a, "yes").await;
     when(&mut core, &run, |run| run.delivered).await;
+    let waited = core.ask::<team::Wait>(json!({ "threadId": thread })).await;
+    assert_eq!((waited.state, waited.agents.len()), (Settlement::Settled, 1));
 }
 
 #[tokio::test]

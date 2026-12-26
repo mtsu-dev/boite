@@ -17,7 +17,15 @@ export interface SearchRange { start: number; end: number }
 export interface MessageSearchTerm { words: string[]; exact: boolean }
 
 export function foldSearch(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  return text.replace(/[^\x00-\x7f]/gu, bareLetter).toLowerCase();
+}
+
+/** Each accented letter met, without its marks: a search folds thousands of titles between two letters typed. */
+const bare = new Map<string, string>();
+function bareLetter(letter: string): string {
+  let found = bare.get(letter);
+  if (found === undefined) bare.set(letter, found = letter.normalize('NFD').replace(/\p{M}/gu, ''));
+  return found;
 }
 
 /** Convert offsets in folded text back to the original string for display. */

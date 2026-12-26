@@ -65,15 +65,8 @@ pub fn listed(db: &Db, asking: &Asking) -> Result<Vec<SharedThread>> {
 }
 
 fn entries(db: &Db, asking: &Asking) -> Result<Vec<SharedThread>> {
-    let mut found = vec![];
-    let sql = format!("WHERE {} AND project = ?1 ORDER BY updated DESC", directory::LIVING);
-    for thread in db.rows::<Thread>(&sql, [&asking.kept.project])? {
-        found.extend(entry(db, asking, &thread)?);
-        if found.len() == directory::LISTED {
-            break;
-        }
-    }
-    Ok(found)
+    let found = directory::last(db, true, &format!("project = ?1 AND {}", directory::PUBLIC), [&asking.kept.project])?;
+    found.iter().filter_map(|thread| entry(db, asking, thread).transpose()).collect()
 }
 
 pub fn searched(db: &Db, asking: &Asking, query: &str) -> Result<Vec<Match>> {

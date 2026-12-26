@@ -3,7 +3,7 @@
 use crate::{
     App, ask,
     errand::{Errand, Said},
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
 };
 use agents::{Out, Session, codex, rpc};
 use api::{
@@ -17,24 +17,31 @@ pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
     let mut codex = Talk::open(app, account).await?;
     match codex.ask("account/rateLimits/read", json!({})).await? {
         Ok(said) => Ok(codex::limits(&said)),
-        Err(fault) => refuse!("{}", refusal(&fault)),
+        Err(fault) => Err(refusal(&fault)),
     }
 }
 
 /// Only a sign-in that is missing or rejected is the fault of the account: nobody repairs one that works because
 /// OpenAI could not be reached.
-fn refusal(fault: &str) -> String {
+fn refusal(fault: &str) -> Error {
     let said = fault.to_lowercase();
     let says = |words: &[&str]| words.iter().any(|word| said.contains(word));
     let token = says(&["token"]) && says(&["expired", "invalid", "revoked"]);
     if token || says(&["authentication required", "not logged in", "unauthorized", "401"]) {
-        return "Codex is not signed in to a subscription. Look at its sign-in in Providers.".into();
+        return Error::Because(
+            "Codex is not signed in to a subscription. Look at its sign-in in Providers.".into(),
+            json!({ "says": "limits-signed-out", "name": "Codex" }),
+        );
     }
     if says(&["error sending request", "timed out", "timeout", "time out", "connect", "dns", "network"]) {
-        return "Codex could not reach OpenAI to read the limits of this account. Boite asks again in five minutes."
-            .into();
+        return Error::Because(
+            "Codex could not reach OpenAI to read the limits of this account. Boite asks again in five minutes.".into(),
+            json!({ "says": "limits-offline", "name": "Codex" }),
+        );
     }
-    format!("Codex could not read the limits of this account: {}", fault.chars().take(200).collect::<String>())
+    let why: String = fault.chars().take(200).collect();
+    let data = json!({ "says": "limits-refused", "name": "Codex", "why": why });
+    Error::Because(format!("Codex could not read the limits of this account: {why}"), data)
 }
 
 /// A Codex that works on nothing: it answers for its account. It ends when this is dropped.
@@ -78,7 +85,9 @@ impl Talk {
                     Some(rpc::Message::Notice { .. }) | None => {}
                 },
                 Said::Complaint(_) => {}
-                Said::Ended { .. } => refuse!("Codex ended before it answered."),
+                Said::Ended { .. } => {
+                    refuse!({ "says": "limits-ended", "name": "Codex", "why": "" }, "Codex ended before it answered.")
+                }
             }
         }
     }
@@ -90,6 +99,7 @@ mod tests {
 
     #[test]
     fn the_sign_in_is_blamed_only_when_codex_blames_it() {
+        let refusal = |fault| refusal(fault).problem().message;
         let said = refusal("codex account authentication required to read rate limits");
         assert!(said.ends_with("Look at its sign-in in Providers."), "{said}");
         let said = refusal("failed to fetch codex rate limits: error sending request for url (https://example.com)");

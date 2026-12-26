@@ -171,9 +171,18 @@ pub async fn begin(from: &str, first: usize, silence: Duration) -> error::Result
         StatusCode::OK => header(CONTENT_LENGTH),
         StatusCode::PARTIAL_CONTENT => header(CONTENT_RANGE).and_then(|range| range.rsplit('/').next()),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            refuse!("{server} answers HTTP {}: the link needs a sign-in, which Boite does not send.", answer.status())
+            refuse!(
+                { "says": "web-signin", "server": server, "status": answer.status().as_u16() },
+                "{server} answers HTTP {}: the link needs a sign-in, which Boite does not send.",
+                answer.status()
+            )
         }
-        status => refuse!("{server} answers HTTP {status}."),
+        status => {
+            refuse!(
+                { "says": "web-status", "server": server, "status": status.as_u16() },
+                "{server} answers HTTP {status}."
+            )
+        }
     };
     let (whole, mut start) = (whole.and_then(|whole| whole.parse().ok()), vec![]);
     let mut body = answer.into_body();

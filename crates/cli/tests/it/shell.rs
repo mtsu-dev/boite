@@ -83,6 +83,9 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
         (&["No_plugin", "x"], "must be lowercase words joined by hyphens\nusage: boite <command> [args] [--json]\n"),
         (&["thread", "show", "x", "--full"], "boite threads read <thread>"),
         (&["app", "nope"], "unknown app action nope\nusage: boite app"),
+        // Only the first of them would be deleted, and the command would say that all is well.
+        (&["thread", "remove", "a", "b"], "thread remove does not take \"b\"\nusage: boite thread "),
+        (&["threads", "inbox", "extra"], "threads inbox does not take \"extra\"\nusage: boite threads inbox"),
     ] {
         let ran = person.run(words);
         assert_eq!((ran.code, &*ran.output), (Some(2), ""), "{words:?}: {}", ran.errors);
@@ -118,11 +121,11 @@ async fn a_call_says_goodbye_and_the_owner_reads_the_state_without_a_conversatio
     let has = vec![("BOITE_TOKEN", core.token.clone())];
     let url = format!("http://{}", way.local_addr().unwrap());
     let mut command = Agent { folder: &folder, has }.command();
-    let ran = tokio::task::spawn_blocking(move || command.args(["state", "version", "--core", &url]).output().unwrap());
+    let ran = host::task::spawn_blocking(move || command.args(["state", "version", "--core", &url]).output().unwrap());
     let (from, _) = way.accept().await.unwrap();
     let to = TcpStream::connect(core.url.trim_start_matches("http://")).await.unwrap();
     let ((mut said, mut heard), (mut answers, mut asks)) = (from.into_split(), to.into_split());
-    tokio::spawn(async move { tokio::io::copy(&mut answers, &mut heard).await });
+    host::task::spawn(async move { tokio::io::copy(&mut answers, &mut heard).await });
     let (mut last, mut buffer) = (vec![], vec![0; 4096]);
     while let Ok(count @ 1..) = said.read(&mut buffer).await {
         last = buffer[..count].to_vec();
@@ -297,6 +300,17 @@ async fn an_agent_has_the_commands_as_tools() {
         assert!(refused["isError"] == true && refused.to_string().contains(why), "{name}: {refused}");
     }
     assert_eq!(tools.call("run_command", json!({ "command": "pwd" }))["error"]["code"], -32602);
+
+    // A long plan is one message. One that is too long is refused, and the session goes on.
+    let tasks: Vec<_> =
+        (0..100).map(|n| json!({ "id": n.to_string(), "text": "é".repeat(1000), "status": "pending" })).collect();
+    let set = tools.call("boite_plan_set", json!({ "tasks": tasks }));
+    assert!(set["result"].is_object() && set["result"]["isError"].is_null(), "{set}");
+    tools.tell(&json!("x".repeat(3 << 20)));
+    let mut told = String::new();
+    tools.says.read_line(&mut told).unwrap();
+    assert!(told.contains("-32600") && told.contains("larger than"), "{told}");
+    assert_eq!(tools.ask("ping", json!({}))["result"], json!({}));
 
     // A call that is taken back is not answered, and what it waits for goes on.
     let child = json!({ "task": "/hear", "requestId": "to-be-heard" });

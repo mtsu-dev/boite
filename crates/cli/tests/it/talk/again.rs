@@ -31,3 +31,17 @@ async fn an_id_that_is_none_is_said_to_be_unknown() {
     holds(&told, &["error: unknown thread thr_nope\n"]);
     core.stop().await;
 }
+
+/// A script reads the letters themselves, as it does those of `threads log`.
+#[tokio::test]
+async fn what_was_waited_for_is_also_there_as_json() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [one, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    let waiting = core.prompt(one, &commands(["threads wait --timeout 60 --json"])).await.id;
+    core.prompt(other, &commands([format!("send {one} It is dry")])).await;
+    core.finished(waiting).await;
+    holds(&core.last_words(one).await, &["\"text\":\"It is dry\""]);
+    holds(&said(&mut core, one, &commands(["threads wait --timeout 0 --json"])).await, &["[]"]);
+    core.stop().await;
+}

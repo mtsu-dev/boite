@@ -80,6 +80,7 @@ async fn claude_is_asked_again_for_the_same_one_when_nobody_saw_the_end() {
     machine.web.give(CLAIM, 500, json!({}));
     let unsure = core.client.call::<accounts::ResetQuota>(&params).await.unwrap_err();
     assert!(unsure.message.contains("could not confirm the reset request (HTTP 500)"), "{unsure:?}");
+    assert_eq!(unsure.data.unwrap()["says"], "reset-unsure", "a person reads it in their language");
     let (_, first) = asked(&machine);
     core.crash().await;
 

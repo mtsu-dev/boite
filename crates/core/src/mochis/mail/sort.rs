@@ -15,6 +15,7 @@ use crate::{
         pass::{self, End, Pass, Purpose},
         triggers::of_field,
     },
+    order,
     providers::models,
     store::Tx,
     words::short,
@@ -74,7 +75,7 @@ pub fn models(tx: &Tx, mochi: &Mochi) -> Result<Vec<SorterModel>> {
         let small = rank(&sorter.model) < SMALL.len();
         found.push(SorterModel { model: sorter, name, small });
     }
-    found.sort_by_key(|model| rank(&model.model.model));
+    order::by_key(&mut found, |model| rank(&model.model.model));
     Ok(found)
 }
 

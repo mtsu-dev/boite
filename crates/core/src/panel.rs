@@ -14,9 +14,9 @@ use api::{
     panel::{Delivered, Open, OpenParams, Requested, Reveal, RevealParams, Revealed, Shown, Surface, Target},
     threads::Thread,
 };
+use host::task::spawn_blocking;
 use serde_json::json;
 use std::path::Path;
-use tokio::task::spawn_blocking;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Open, _>(open);

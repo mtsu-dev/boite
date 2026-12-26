@@ -100,9 +100,9 @@ usage: boite <command> [args] [--json]
                                  report a Boite bug on GitHub with that export;
                                  show the user the draft before submit
   ask <question> [option ...]    ask and work on (--multiple): a message brings
-                                 the answer. --open <url>: a sign-in button.
+                                 the answer. --open <url>: sign-in button.
                                  --wait [--timeout <s>] if nothing can go on
-  ask list                      read this thread's pending questions
+  ask list|show <id>             read your pending questions, or one of them
   ask <title> <line> ... --decide --not-done <text> [--review <what>]
                                  mochi only: a decision card with exactly what
                                  goes; only the user answers, Go or Not yet;

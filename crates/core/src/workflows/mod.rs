@@ -145,7 +145,7 @@ fn perform(tx: &mut Tx, mut run: Run, acts: Vec<Act>) -> Result<()> {
         match act {
             Act::Start(key) => {
                 let id = run.id;
-                tx.then(move |app| drop(tokio::spawn(launch::launch(app, id, key))));
+                tx.then(move |app| drop(host::task::spawn(launch::launch(app, id, key))));
             }
             Act::StopThere(request) => far::steps::stop(tx, run.root_thread_id, &request)?,
             Act::Ask { thread, text, label } => turns::go_on(tx, thread, Operation::Delegation, text, &label)?,

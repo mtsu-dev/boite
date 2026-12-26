@@ -1,7 +1,7 @@
 //! Plans that an agent makes and changes from its terminal.
 
 use super::{start, states, told, when};
-use crate::core::{Core, Folder, commands};
+use crate::core::{Core, Folder, commands, write};
 use api::{
     ThreadId,
     turns::Finished,
@@ -128,5 +128,19 @@ async fn a_plan_is_kept_for_its_project_and_runs_by_its_name() {
     assert!(core.ask::<workflows::RemoveTemplate>(gone).await.removed);
     let left = core.ask::<workflows::ListTemplates>(json!({ "threadId": thread })).await;
     assert!(left.is_empty(), "both plans were removed");
+    core.stop().await;
+}
+
+/// Windows writes the mark of its editor at the start of a file, and a script pipes what it makes.
+#[tokio::test]
+async fn a_plan_is_read_with_its_mark_and_from_a_pipe() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let plan = json!({ "name": "Any", "steps": [{ "id": "one", "task": "one" }] });
+    write(folder.path(), "project/plan.json", format!("\u{FEFF}{plan}"));
+    write(folder.path(), "project/piped", "boite workflow check - < plan.json");
+    let said = core.answer(thread, "/run boite workflow check plan.json\n/run sh piped").await;
+    assert_eq!(said.matches("plan: valid\ncolumn 1: one\n").count(), 2, "{said}");
     core.stop().await;
 }

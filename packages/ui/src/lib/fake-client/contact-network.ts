@@ -2,6 +2,7 @@ import { RpcErrorCode, type Contact } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext } from './context';
 import { policyRefusal } from './policy';
+import { parseUrl } from '../parse-url';
 
 export function assertLocalContact(ctx: FakeContext): void {
   if (ctx.policy.values.network?.lan === false) throw policyRefusal(ctx, 'network.lan');
@@ -19,7 +20,7 @@ function allowsPlainHttp(host: string): boolean {
 export function repairContactOrigin(ctx: FakeContext, contact: Contact, raw: string): void {
   const data = { field: 'url' };
   if (contact.role !== 'guest') throw new RpcFailure({ code: RpcErrorCode.Refused, data, message: 'url: this contact dials this core, which keeps no address for it' });
-  const url = URL.canParse(raw) ? new URL(raw) : null;
+  const url = parseUrl(raw);
   if (!url || !/^https?:$/.test(url.protocol) || url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
     throw new RpcFailure({ code: RpcErrorCode.InvalidParams, data, message: 'url: expected an http or https origin' });
   }

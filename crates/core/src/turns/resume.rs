@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     accounts, background,
-    error::{Error, Result, log, refuse},
+    error::{Result, log, refuse},
     messages,
     mochis::{self, Source},
     store::{Db, Document, Tx},
@@ -31,7 +31,6 @@ use api::{
     turns::{Held, Operation, RecoverParams, Recovery, RecoveryKind, ResumeParams, Retry, RetryKind, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::time::Duration;
 
 /// How long to leave a provider that has no room, one try after the other.
@@ -198,20 +197,20 @@ pub fn forget_session(thread: &mut Thread) {
     thread.session_generation += 1;
 }
 
-/// The turn was cut short: a person can go on with it, and it goes on alone after an accident.
-pub fn after_cut(tx: &mut Tx, turn: &Turn, again: Again, why: &str) -> Result<()> {
+/// The turn was cut short: a person can go on with it, and it goes on alone after an accident. Says whether it does.
+pub fn after_cut(tx: &mut Tx, turn: &Turn, again: Again, why: &str) -> Result<bool> {
     if !can_resume(turn) {
-        return Ok(());
+        return Ok(false);
     }
     let recovery = Recovery { turn_id: turn.id, kind: RecoveryKind::Interrupted, resets_at: None, detail: None };
     tx.edit(turn.thread_id, |thread: &mut Thread| (thread.retry, thread.recovery) = (None, Some(recovery)))?;
     match again {
-        Again::Closed | Again::IfAsked => Ok(()),
+        Again::Closed | Again::IfAsked => Ok(false),
         Again::AfterCrash => go_on_after(tx, turn, Cause::Crash),
         Again::HandedOver(_) => go_on_after(tx, turn, Cause::Restart),
         Again::AfterError => {
             let failed = turn.clone();
-            tx.then(move |app| drop(tokio::spawn(look_for_folder(app, failed))));
+            tx.then(move |app| drop(host::task::spawn(look_for_folder(app, failed))));
             go_on_after(tx, turn, Cause::Error(why.trim().into()))
         }
     }
@@ -247,17 +246,11 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
                 return ends::end(tx, turn.id, End::Cut { why: error.problem().message, again: Again::IfAsked }, None);
             }
             run::progress(tx, thread.id, turn.id, Phase::Starting, None, tx.now);
-            let answered = Trouble::of(tx, thread.id)?.own == Some(turn.id) || messages::answered(tx, turn.id)?;
-            if !answered && tx.one::<i64>("SELECT 1 FROM runs WHERE id = ?1", [thread.id])?.is_none() {
+            let is_gone = tx.one::<i64>("SELECT 1 FROM runs WHERE id = ?1", [thread.id])?.is_none();
+            if is_gone && !is_known(tx, &turn)? {
                 return open_again(tx, &turn);
             }
-            let command = if answered {
-                let text = "Model capacity interrupted the last attempt. Continue from where you stopped.".into();
-                Command::Prompt(Prompt { text, ..Prompt::default() })
-            } else {
-                opening(tx, &turn)?
-            };
-            return tell(tx, thread.id, &command);
+            return say_again(tx, &turn, "Model capacity interrupted the last attempt.");
         }
         RetryKind::UsageLimit | RetryKind::AutoContinue => {
             let cause = Trouble::of(tx, thread.id)?.cause.unwrap_or(Cause::Crash);
@@ -269,6 +262,22 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         }
     };
     take_up(tx, &thread, &turn, &lead, label).map(drop)
+}
+
+/// Whether the session of its agent has what the turn is for: it began to answer, or began the turn by itself.
+fn is_known(tx: &Tx, turn: &Turn) -> Result<bool> {
+    Ok(Trouble::of(tx, turn.thread_id)?.own == Some(turn.id) || messages::answered(tx, turn.id)?)
+}
+
+/// Tells the agent what the turn is for again, or to go on with it once it had begun to answer.
+pub fn say_again(tx: &mut Tx, turn: &Turn, why: &str) -> Result<()> {
+    let command = if is_known(tx, turn)? {
+        let text = format!("{why} Continue from where you stopped.");
+        Command::Prompt(Prompt { text, ..Prompt::default() })
+    } else {
+        opening(tx, turn)?
+    };
+    tell(tx, turn.thread_id, &command)
 }
 
 /// The name under which the turn is kept that takes up the work of another.
@@ -349,8 +358,10 @@ pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
     let can_go_on = |turn: &Turn| turn.status == TurnStatus::Error || is_offered(turn);
     let cut = last(tx, thread.id)?.filter(|turn| turn.id == asked.turn_id && can_go_on(turn));
     let Some(cut) = cut.filter(can_resume) else {
-        let data = json!({ "field": "turnId", "threadId": thread.id, "turnId": asked.turn_id });
-        return Err(Error::Because("turnId must name the latest interrupted turn of this thread".into(), data));
+        refuse!(
+            { "says": "resume-late", "field": "turnId", "threadId": thread.id, "turnId": asked.turn_id },
+            "turnId must name the latest interrupted turn of this thread"
+        );
     };
     let limited = thread.recovery.as_ref().is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit);
     let other = choice::choose(tx, &thread, &asked, limited)?;
@@ -366,7 +377,7 @@ pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
 pub fn recover(tx: &mut Tx, asked: RecoverParams) -> Result<Turn> {
     let turn = tx.get::<Turn>(asked.turn_id)?;
     if turn.thread_id != asked.thread_id || turn.queue_hold.is_none() {
-        refuse!("This prompt no longer waits for you.");
+        refuse!({ "says": "prompt-gone" }, "This prompt no longer waits for you.");
     }
     match asked.action {
         Held::Resume => {

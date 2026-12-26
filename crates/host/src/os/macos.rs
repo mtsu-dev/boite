@@ -1,5 +1,6 @@
 //! What only a Mac has.
 
+mod behind;
 mod changes;
 pub mod computer;
 pub mod desktop;
@@ -10,6 +11,7 @@ mod processes;
 mod sandbox;
 pub mod view;
 
+pub use behind::Behind;
 pub use changes::{Changes, Tree};
 pub use fence::fence;
 pub use processes::*;
@@ -17,13 +19,23 @@ pub use sandbox::Walls;
 
 use super::unix::family::Process;
 use rustix::process::Pid;
-use std::{fs, future::pending, io, path::PathBuf};
+use std::{
+    fs,
+    future::pending,
+    io,
+    path::{Path, PathBuf},
+};
 
 /// What counts the bytes of the disks and of the network for an agent, in the words of the contract.
 pub const METERS: [&str; 2] = ["macos-rusage", "unavailable"];
 
 /// What holds the machine back from its sleep, the first that is allowed to.
 pub const AWAKE: &[&[&str]] = &[&["caffeinate", "-i"]];
+
+/// Whether what happens on the disk of a folder all goes through this system, which tells of nothing else.
+pub fn is_heard(folder: &Path) -> bool {
+    rustix::fs::statfs(folder).is_ok_and(|disk| disk.f_flags & libc::MNT_LOCAL as u32 != 0)
+}
 
 /// Nothing here ends a process with the one that started it.
 pub fn apart() -> Option<std::process::Command> {
@@ -59,6 +71,9 @@ pub fn read_once(_: &fs::File) {}
 
 /// The system does that well by itself.
 pub fn share_memory() {}
+
+/// And this.
+pub fn give_back_memory() {}
 
 /// What a machine that names no language is taken for. This system has no `C.UTF-8` before its version 26.
 pub const LANGUAGE: &str = "en_US.UTF-8";

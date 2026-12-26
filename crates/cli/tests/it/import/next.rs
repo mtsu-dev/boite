@@ -1,6 +1,6 @@
 //! The core starts in the folder of the Boite before it, and is what that one became.
 
-use super::{ACCOUNT, Before, text};
+use super::{ACCOUNT, Before, handed::LONG, text};
 use crate::{
     ahead::{look, ready},
     core::{Core, Folder, PATIENCE, soon, words as words_of},
@@ -187,9 +187,8 @@ async fn after_a_long_absence_a_person_says_what_goes_on() {
     let before = Before::in_place(&folder);
     let thread = before.thread(1, 900);
     before.turn(thread, 1, "queued", "what waited");
-    let day = 24 * 60 * MINUTE;
-    before.db.execute("UPDATE turns SET queued_at = queued_at - ?1", [day]).unwrap();
-    before.ended(day);
+    before.db.execute("UPDATE turns SET queued_at = queued_at - ?1", [LONG]).unwrap();
+    before.ended(LONG);
     before.left();
     let core = Core::start(&folder).await;
     all_here(&folder).await;

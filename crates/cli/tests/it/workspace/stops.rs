@@ -71,7 +71,7 @@ async fn a_worktree_that_was_coming_back_is_whole_for_the_next_prompt() {
         let begun = slow_checkout(&path, SLOW);
         let client = core.client.clone();
         let asked = serde_json::from_value(json!({ "threadId": thread.id, "prompt": "hello" })).unwrap();
-        let asking = tokio::spawn(async move { client.call::<turns::Start>(&asked).await.map(drop) });
+        let asking = host::task::spawn(async move { client.call::<turns::Start>(&asked).await.map(drop) });
         soon("its folder comes back", async || begun.exists()).await;
         ends(core, crashes).await;
         assert!(asking.await.unwrap().is_err());

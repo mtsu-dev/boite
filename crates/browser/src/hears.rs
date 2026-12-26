@@ -82,7 +82,7 @@ impl Tab {
     /// Asks a view of the app for its title: the app only says those that change later.
     pub(crate) fn read_title(self: &Arc<Self>) {
         let tab = self.clone();
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let (document, is_ready) = {
                 let page = tab.page();
                 (page.document, page.ready)
@@ -211,7 +211,7 @@ impl Tab {
         }
         prepare(&session, self.page().listed);
         self.apart.lock().insert(target_info["targetId"].as_str().unwrap_or_default().into(), session);
-        tokio::spawn(self.clone().follow(events));
+        host::task::spawn(self.clone().follow(events));
         Ok(())
     }
 
@@ -294,7 +294,7 @@ impl Tab {
             return Ok(());
         }
         let document = self.page().document;
-        tokio::spawn(self.clone().hear_passkeys(document, frame.security_origin));
+        host::task::spawn(self.clone().hear_passkeys(document, frame.security_origin));
         Ok(())
     }
 }

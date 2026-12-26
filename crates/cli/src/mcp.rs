@@ -13,6 +13,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use api::core::Principal;
 use client::Client;
+use host::task::Task;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -22,14 +23,13 @@ use std::{
 };
 use tokio::{
     sync::mpsc,
-    task::JoinHandle,
     time::{Duration, timeout},
 };
 
 /// The protocols it knows, the newest first.
 const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-/// The largest message it reads.
-const MESSAGE: u64 = 64 << 10;
+/// The largest message it reads, in bytes: a plan of a hundred tasks is one message.
+const MESSAGE: u64 = 2 << 20;
 /// The largest result it gives, and how much of a larger one.
 const RESULT: usize = 256 << 10;
 const PREVIEW: usize = 4000;
@@ -66,14 +66,16 @@ pub async fn run(boite: Boite) -> Result<Said> {
     let tools = serde_json::from_str(include_str!("mcp/tools.json"))?;
     let server: &_ = Box::leak(Box::new(Server { client: boite.client, thread: thread.to_string(), tools }));
     let mut lines = lines();
-    let mut asked = HashMap::<String, JoinHandle<()>>::new();
+    let mut asked = HashMap::<String, Task<()>>::new();
     while let Some(line) = lines.recv().await {
-        let message: Value = match api::json::read(line?) {
+        let read = match line.context("boite mcp")? {
+            Some(line) => api::json::read::<Value>(line).map_err(|error| (-32700, error.to_string())),
+            None => Err((-32600, format!("a message is larger than {MESSAGE} bytes"))),
+        };
+        let message = match read {
             Ok(message) => message,
-            Err(error) => {
-                say(
-                    &json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": error.to_string() } }),
-                );
+            Err((code, message)) => {
+                say(&json!({ "jsonrpc": "2.0", "id": null, "error": { "code": code, "message": message } }));
                 continue;
             }
         };
@@ -81,12 +83,12 @@ pub async fn run(boite: Boite) -> Result<Said> {
         let method = message["method"].as_str().unwrap_or_default().to_string();
         match message.get("id") {
             Some(id) if !method.is_empty() => {
-                let task = tokio::spawn(answer(server, id.clone(), method, message["params"].clone()));
+                let task = host::task::spawn(answer(server, id.clone(), method, message["params"].clone()));
                 asked.insert(id.to_string(), task);
             }
             // Only the wait ends: what was asked of the core goes on.
             None if method == "notifications/cancelled" => {
-                asked.remove(&message["params"]["requestId"].to_string()).inspect(JoinHandle::abort);
+                asked.remove(&message["params"]["requestId"].to_string()).inspect(Task::abort);
             }
             _ => {}
         }
@@ -100,20 +102,20 @@ pub async fn run(boite: Boite) -> Result<Said> {
     Said::new([], &())
 }
 
-/// The messages that come, until there are no more.
-fn lines() -> mpsc::Receiver<Result<String>> {
+/// The messages that come, until there are no more. Of one that is too large, only that it came.
+fn lines() -> mpsc::Receiver<io::Result<Option<Vec<u8>>>> {
     let (tell, told) = mpsc::channel(16);
     thread::spawn(move || {
         let mut input = BufReader::new(io::stdin());
         loop {
-            let mut line = String::new();
-            let read = match input.by_ref().take(MESSAGE).read_line(&mut line).context("boite mcp") {
+            let mut line = vec![];
+            let read = match input.by_ref().take(MESSAGE).read_until(b'\n', &mut line) {
                 Ok(0) => return,
-                Ok(_) if line.len() as u64 == MESSAGE && !line.ends_with('\n') => {
-                    Err(anyhow::anyhow!("boite mcp: a message is larger than {MESSAGE} bytes"))
+                Ok(_) if line.len() as u64 == MESSAGE && !line.ends_with(b"\n") => {
+                    input.skip_until(b'\n').map(|_| None)
                 }
-                Ok(_) if line.trim().is_empty() => continue,
-                Ok(_) => Ok(line),
+                Ok(_) if line.trim_ascii().is_empty() => continue,
+                Ok(_) => Ok(Some(line)),
                 Err(error) => Err(error),
             };
             let is_last = read.is_err();

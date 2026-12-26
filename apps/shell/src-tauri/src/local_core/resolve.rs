@@ -55,8 +55,9 @@ fn stderr_tail(spawned: &super::spawn::Spawned) -> Option<String> {
     if cut.is_empty() { None } else { Some(cut.to_string()) }
 }
 
-/// Why the core this shell started is gone, if it exited: its exit status
-/// and the last lines it printed, the reason a user or a bug report needs.
+/// Why the core this shell started is gone, if it exited: its own reason, one
+/// sentence the page shows as it is, else its exit status and the last lines
+/// it printed. The log keeps both.
 fn exited_early(state: &CoreState) -> Option<String> {
     let spawned = {
         let mut guard = state.child.lock().ok()?;
@@ -67,7 +68,8 @@ fn exited_early(state: &CoreState) -> Option<String> {
     if let Ok(mut job) = state.job.lock() { job.take(); }
     let (spawned, status) = spawned;
     log_exit(&spawned, status, "before it was ready");
-    Some(format!("the core exited ({status}) before it was ready{}", spawned.output.quoted()))
+    let reason = spawned.output.tail().iter().rev().find_map(|line| line.strip_prefix("boite-core: ").map(str::to_owned));
+    Some(reason.unwrap_or_else(|| format!("the core exited ({status}) before it was ready{}", spawned.output.quoted())))
 }
 
 fn adopt(state: &CoreState, core: &CoreFile) -> Resolved {

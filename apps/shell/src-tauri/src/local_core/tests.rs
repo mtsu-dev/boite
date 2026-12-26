@@ -17,7 +17,7 @@ import { existsSync, readFileSync } from 'node:fs';
 const [version, mode] = process.argv.slice(2);
 const dir = process.argv[process.argv.indexOf('--data-dir') + 1];
 if (mode === 'fail') {
-  console.error(`error: another core is already running on ${dir} (pid 1)`);
+  console.error(`boite-core: another core is already running on ${dir} (pid 1)`);
   process.exit(3);
 }
 if (mode === 'compact' || mode === 'compact-gated') {
@@ -190,8 +190,7 @@ fn a_core_that_exits_at_start_is_reported_at_once_with_what_it_said() {
         let started = Instant::now();
         let error = resolve_core(&state).err().expect("a core that exits cannot be adopted");
         assert!(started.elapsed() < Duration::from_secs(10), "resident {resident}: noticed after {:?}", started.elapsed());
-        assert!(error.contains("exited"), "resident {resident}: {error}");
-        assert!(error.contains("another core is already running"), "resident {resident}: the core's reason is missing: {error}");
+        assert_eq!(error, format!("another core is already running on {} (pid 1)", directory.display()), "resident {resident}");
         assert!(spawned_pid(&state).is_none());
         std::fs::remove_dir_all(directory).unwrap();
     }
@@ -295,6 +294,29 @@ fn a_core_that_died_is_replaced_by_the_next_caller() {
 }
 
 #[test]
+fn a_page_whose_core_is_dying_waits_for_the_next_one() {
+    let _process_guard = crate::process_test_guard();
+    let directory = scratch("dying");
+    let state = state(&directory, "2.0.0", fake_command(&directory, "2.0.0", "serve"), false, Duration::from_secs(30));
+    publish(&state.slot, resolve_core(&state));
+    let first_pid = spawned_pid(&state).unwrap();
+    // Its sockets are closed already, its process is not gone yet.
+    std::fs::write(directory.join("mute"), first_pid.to_string()).unwrap();
+    let next = std::thread::scope(|scope| {
+        let asked = scope.spawn(|| current_endpoint(&state, true));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!asked.is_finished(), "a silent core that still runs is given a moment");
+        state.child.lock().unwrap().as_mut().unwrap().child.kill().unwrap();
+        asked.join().unwrap()
+    });
+    let second_pid = spawned_pid(&state);
+    state.kill_child();
+    std::fs::remove_dir_all(directory).unwrap();
+    next.expect("the page gets the next core");
+    assert_ne!(second_pid, Some(first_pid));
+}
+
+#[test]
 fn a_core_stopped_for_an_install_stays_stopped_until_the_hold_is_released() {
     let _process_guard = crate::process_test_guard();
     let directory = scratch("hold");
@@ -319,15 +341,23 @@ fn a_core_stopped_for_an_install_stays_stopped_until_the_hold_is_released() {
         contender.args(["-n", "-E", "77"]).arg(directory.join("core.lock")).arg("true");
         assert_eq!(contender.status().unwrap().code(), Some(77));
     }
-    // The installer never ran: the next ask brings the engine back.
-    state.release_hold();
+    // The installer never ran: the page that lost its core waited through the hold and gets the next one.
+    let lost = std::thread::scope(|scope| {
+        let asked = scope.spawn(|| current_endpoint(&state, true));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!asked.is_finished(), "a page that lost its core waits for the end of the hold");
+        state.release_hold();
+        asked.join().unwrap()
+    });
     #[cfg(unix)]
     assert!(!directory.join("core.lock").exists(), "an aborted installation must take its record away");
     #[cfg(unix)]
     assert!(competing_lock(), "an aborted installation must release the data directory");
     let second = current_endpoint(&state, false);
     state.kill_child();
-    assert_ne!(second.expect("a new core after the hold").url, first.url);
+    let second = second.expect("a new core after the hold").url;
+    assert_ne!(second, first.url);
+    assert_eq!(lost.expect("the waiting page got it").url, second);
     std::fs::remove_dir_all(directory).unwrap();
 }
 

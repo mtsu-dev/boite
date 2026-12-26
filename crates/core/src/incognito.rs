@@ -13,15 +13,13 @@ use api::{
     projects::{Project, ProjectKind},
     threads::{CreateParams, Thread},
 };
+use host::task::{Task, spawn_blocking};
 use std::{
     fs,
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::{
-    task::{JoinHandle, spawn_blocking},
-    time::sleep,
-};
+use tokio::time::sleep;
 
 /// How long the processes of a conversation have to leave its files. What they still hold of its folder goes at the next
 /// start.
@@ -104,7 +102,7 @@ pub fn erase(app: &'static App, folder: String) {
     if !is_ours(app, &folder) {
         return;
     }
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         sleep(LEAVE).await;
         if let Err(error) = threads::erase_folder(folder).await {
             log!("an incognito folder stays until the next start: {error:?}");
@@ -120,7 +118,7 @@ pub fn forget_all(app: &'static App) {
 }
 
 /// Erases their folders, behind the start, which waits for no agent to leave.
-pub fn erase_all(app: &App) -> JoinHandle<()> {
+pub fn erase_all(app: &App) -> Task<()> {
     let root = root(app);
     spawn_blocking(move || {
         if let Err(error) = host::remove_folder(&root) {

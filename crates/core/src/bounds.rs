@@ -37,7 +37,7 @@ pub fn chosen(app: &App, settings: &Settings) {
 pub fn start(app: &'static App) -> Result<()> {
     chosen(app, &app.read(|view| settings(view))?);
     let mut notes = app.host.notes();
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         while let Some(news) = notes.recv().await {
             if let Err(error) = tell(app, news) {
                 log!("what an agent did to this machine is not told: {error:?}");
@@ -76,7 +76,7 @@ fn tell(app: &'static App, news: News) -> Result<()> {
 /// A turn is over. What it left running with nobody above it goes too, unless another turn began.
 pub fn rested(tx: &mut Tx, thread: ThreadId, turn: TurnId) {
     tx.then(move |app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             sleep(REST).await;
             let idle = app.read(|view| {
                 let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1";

@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-/// Tells that files of a folder came, went or were written.
+/// Tells that files or folders of a folder came, went or were written, or that it went itself.
 pub struct Changes {
     heard: Receiver<()>,
     _stream: Stream,
@@ -24,7 +24,7 @@ impl Changes {
         let hear = move |told: Vec<(String, u32)>| {
             // A file counts once it is closed. The journal stays open, so its writes wake nobody.
             let counts = |(path, what): &(String, u32)| {
-                !path.contains('/') && what & (CREATED | REMOVED | RENAMED | WRITTEN | LOST) != 0
+                !path.contains('/') && what & (CREATED | REMOVED | RENAMED | WRITTEN | LOST | MOVED) != 0
             };
             if told.iter().any(counts) {
                 let _ = tell.send(());

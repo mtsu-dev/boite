@@ -47,7 +47,7 @@ impl<T: Serialize> Waiting<T> {
 
 /// What waits in a conversation of another machine carries `<machine>/` before the id of that, as its line does.
 pub fn named(machine: Option<&String>, item: &impl Serialize) -> Value {
-    let mut item = json!(item);
+    let mut item = api::to_value(item).expect("a record serialises");
     if let (Some(machine), Some(id)) = (machine, item["threadId"].as_str()) {
         item["threadId"] = json!(format!("{machine}/{id}"));
     }

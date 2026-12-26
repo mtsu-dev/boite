@@ -66,7 +66,7 @@ impl Offer {
                 media: media(row),
                 ..Model::default()
             },
-            endpoints: serde_json::from_value(row["supported_endpoint_types"].clone()).ok(),
+            endpoints: api::from_value(&row["supported_endpoint_types"]).ok(),
             budget: some(&thinking["min"]).or(some(&thinking["max"])).is_some() || thinking["dynamic_allowed"] == true,
             refuses_effort,
             context: some(&row["context_length"]).or(some(&row["context_window"])),

@@ -73,11 +73,11 @@ async fn set(Ctx { app, client, .. }: Ctx, SetParams { activity }: SetParams) ->
     }
     let before = wanted.send_replace(Some((client, shown(&activity))));
     if before.is_none() {
-        tokio::spawn(look(app));
+        host::task::spawn(look(app));
     }
     if before.is_none_or(|(owner, _)| owner != client) {
         let left = app.hub.lock().departure(client);
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             left.await;
             app.presence.wanted.send_if_modified(|now| now.take_if(|(owner, _)| *owner == client).is_some());
         });
@@ -136,7 +136,7 @@ async fn look(app: &'static App) {
         for path in host::chat_apps() {
             if !app.presence.found.lock().contains_key(&path) {
                 app.presence.found.lock().insert(path.clone(), None);
-                tokio::spawn(async move {
+                host::task::spawn(async move {
                     match tell(app, &path).await {
                         // It stays among those found, or it would be tried and said again and again.
                         Err(error) if error.kind() == io::ErrorKind::InvalidInput => return log!("{error}"),

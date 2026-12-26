@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_step_of_the_journal_is_a_file_for_the_scripts_that_count_them() {
-        let store = include_str!("../store/mod.rs");
+        let store = include_str!("../store/steps.rs");
         let steps = store.split_once("const STEPS: &[&str] = &[").unwrap().1.split_once("];").unwrap().0;
         assert_eq!(1000 + steps.matches("include_str!(").count(), JOURNAL);
     }

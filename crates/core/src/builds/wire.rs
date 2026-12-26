@@ -349,11 +349,11 @@ mod tests {
     async fn a_ping_goes_all_the_way() {
         let [(to_first, first), (to_second, second), (to_last, last)] = [(); 3].map(|()| duplex(1 << 10));
         for (from, to) in [(first, to_second), (second, to_last)] {
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 carry(&mut Source::Frames(Reader::new(from, None)), &mut Sink::Frames(Writer::new(to, None))).await
             });
         }
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let mut to = Writer::new(to_first, None);
             // Before any of them would say it by itself.
             for _ in 0..10 {

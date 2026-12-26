@@ -49,15 +49,17 @@ async fn a_conversation_links_pull_requests_and_reads_them_again() {
     let left = core.ask::<pulls::Unlink>(json!({ "threadId": id, "url": url(1) })).await;
     assert_eq!(left.iter().map(|pull| pull.number).collect::<Vec<_>>(), [2]);
 
-    // One that is linked is not read again, and there is an end to them.
-    for number in 3..=21 {
+    // One that is linked is not read again, and there is an end to those that are open: the merged one makes room.
+    for number in 3..=22 {
         github.show(&pull(number, json!({})));
         link(&core, id, number).await;
     }
     github.asked();
+    let links = core.ask::<pulls::Linked>(known).await;
+    assert_eq!(links.iter().map(|pull| pull.number).collect::<Vec<_>>(), (3..=22).collect::<Vec<_>>());
     link(&core, id, 3).await;
     let why = core.refused::<pulls::Link>(json!({ "threadId": id, "url": url(1) })).await.message;
-    assert_eq!(why, "a conversation can link at most 20 pull requests");
+    assert_eq!(why, "a conversation can link at most 20 open pull requests");
     core.ask::<threads::Archive>(json!({ "threadId": id, "archived": true })).await;
     let why = core.refused::<pulls::Link>(json!({ "threadId": id, "url": url(3) })).await.message;
     assert_eq!(why, "linkPullRequest needs an active conversation");

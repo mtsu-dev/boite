@@ -136,6 +136,7 @@ async fn route(app: &'static App, asked: Option<Selection>, method: &str) -> Res
                 permission_mode: PermissionMode::BypassPermissions,
             },
             None => refuse!(
+                { "says": "contacts-nobody" },
                 "agents.builtin.{method}: no signed-in account on this machine can run the contacts mochi; sign in to a provider in Settings, then turn it on again"
             ),
         },
@@ -175,7 +176,7 @@ async fn refuse_elsewhere(app: &'static App, kind: Builtin) -> Result<()> {
         && let Some(machine) = machines::elsewhere(app).await?
     {
         refuse!(
-            { "field": "kind", "expected": "a machine of the group with no Contacts mochi elsewhere" },
+            { "says": "contacts-elsewhere", "machine": machine, "field": "kind", "expected": "a machine of the group with no Contacts mochi elsewhere" },
             "agents.builtin.ensure: {machine} runs the group's Contacts mochi; the copy here stays archived"
         );
     }

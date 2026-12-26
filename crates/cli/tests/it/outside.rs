@@ -121,6 +121,13 @@ async fn a_conversation_is_listed_and_brought_in_once() {
     fs::remove_file(file).unwrap();
     assert_eq!(shape().await.shape.status, threads::ShapeStatus::NoTranscript);
 
+    // One that nobody asked anything has nothing to bring in, and says so in the language of the app.
+    let silent = |line: Value| line["payload"]["item"]["type"] != "UserMessage";
+    let silent = codex(&cwd, "x-4", json!("cli")).into_iter().filter(|line| silent(line.clone())).collect::<Vec<_>>();
+    write(&day.join("rollout-2026-09-11T08-00-00-x-4.jsonl"), &silent);
+    let refused = core.refused::<Run>(json!({ "projectId": project, "accountId": codex_id, "sessionId": "x-4" })).await;
+    assert_eq!(refused.data.unwrap()["says"], "import-no-prompt");
+
     let run = json!({ "projectId": project, "accountId": codex_id, "sessionId": "x-1" });
     let thread = core.ask::<Run>(run).await.read().unwrap();
     assert_eq!((&*thread.title, thread.title_source), ("Count the files", threads::TitleSource::Prompt));

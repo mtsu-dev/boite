@@ -44,9 +44,9 @@ fn echo(folder: &Folder) -> String {
     let path = folder.path().join("link.sock");
     let _ = fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 let (mut from, mut to) = stream.into_split();
                 let _ = copy(&mut from, &mut to).await;
                 let _ = to.write_all(b"done").await;
@@ -395,7 +395,7 @@ async fn much_goes_both_ways_through_little_memory() {
     let (mut to, mut from) = (link.0.stdin.take().unwrap(), link.0.stdout.take().unwrap());
     let before = [memory(pair.near.pid()), memory(pair.far.pid())];
     let begun = Instant::now();
-    let writes = tokio::spawn(async move {
+    let writes = host::task::spawn(async move {
         let mut part = vec![0; 1 << 20];
         for at in 0..ALL >> 20 {
             part.fill(at as u8);

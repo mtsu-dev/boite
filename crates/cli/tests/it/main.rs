@@ -13,6 +13,8 @@ mod ahead;
 mod artifacts;
 mod asks;
 mod attachments;
+#[cfg(not(target_os = "macos"))]
+mod behind;
 mod bounds;
 mod brain;
 mod browser;

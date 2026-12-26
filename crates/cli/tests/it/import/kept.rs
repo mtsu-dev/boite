@@ -16,7 +16,8 @@ use api::{
 };
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, time::Duration};
+use tokio::time::timeout;
 
 const DAY: i64 = 24 * 60 * MINUTE;
 
@@ -143,8 +144,12 @@ async fn a_mochi_goes_on_with_all_that_wakes_it() {
     let times = "SELECT json_array(data -> 'fired_at', data -> 'tried_at') FROM documents WHERE id = 'trigger/' || ?1";
     let times = |id: &String| folder.journal().query_row(times, [id], |row| row.get::<_, String>(0)).unwrap();
     assert_eq!([times(&file), times(&hook)], ["[3,null]", "[7,9]"]);
-    fs::write(project.join("page.txt"), "one").unwrap();
-    soon("a file wakes it", async || told("Read the page.").await).await;
+    // Its folder is watched a moment after the start, and what was written before that wakes nobody.
+    soon("a file wakes it", async || {
+        fs::write(project.join("page.txt"), "one").unwrap();
+        timeout(Duration::from_secs(2), soon("this one", async || told("Read the page.").await)).await.is_ok()
+    })
+    .await;
     let opens = fs::read_to_string(folder.data().join("mcp.json")).unwrap();
     assert!(opens.contains("a secret of a webhook"));
     core.stop().await;

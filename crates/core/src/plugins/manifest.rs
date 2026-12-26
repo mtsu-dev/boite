@@ -350,7 +350,7 @@ impl<'a> Place<'a> {
             // Only of one that is installed: `boite` answers to the name itself by now.
             commands.retain(|command| !command.as_object().is_some_and(is_built_in));
         }
-        serde_json::from_value(clean).map_err(|error| self.refusal("(file)", "a manifest", &error.to_string()))
+        api::from_value(&clean).map_err(|error| self.refusal("(file)", "a manifest", &error.to_string()))
     }
 
     /// The manifest of a file.
