@@ -759,7 +759,7 @@ test('a remote child observes the same mochi model restrictions as a local one',
   const spawn = (requestId: string, profileId?: string) => desk.core.delegation.remote.spawn({
     threadId: self, machine, project: 'Notes', task: 'Read.', requestId, profileId,
   });
-  expect(await thrown(spawn('denied'))).toThrow('account/model');
+  expect(await thrown(spawn('denied'))).toThrow('Ada is not allowed to use echo/echo');
   expect((await spawn('allowed', 'helper')).thread.model).toBe('helper');
 }, 30_000);
 

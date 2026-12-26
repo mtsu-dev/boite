@@ -1,6 +1,6 @@
 /** `boite delegate spawn --machine`. The sealed, retryable protocol is in docs/internals/delegation.md. */
 import { createHash, randomUUID } from 'node:crypto';
-import { CONVERSATION_PROFILE_ID, delegationReply, remoteMochiModelAllowed } from '@boite/contracts';
+import { CONVERSATION_PROFILE_ID, delegationReply, mochiModelRefusal, remoteMochiModelAllowed } from '@boite/contracts';
 import type { AgentLetter, CoordinationPeer, ContextPreset, ContextRequest, DelegatedAgent, DelegationConfig, DelegationResultPage, RpcParams, ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
@@ -251,7 +251,7 @@ export class RemoteDelegation {
       // Older hosts refuse the empty legacy scope. Refresh the lease before sending the brief.
       await this.#core.workforce.group.checkProject(parent.id, machineArg(this.#core, peer), ask.project!);
       const agent = this.#core.workforce.projects.botOf(parent.id);
-      if (!agent || agent.builtin || !remoteMochiModelAllowed(this.#core.workforce.resident.config(agent.id).subagents, route)) throw refused('account/model access was withdrawn from this mochi');
+      if (!agent || agent.builtin || !remoteMochiModelAllowed(this.#core.workforce.resident.config(agent.id).subagents, route)) throw refused(mochiModelRefusal(agent?.name ?? 'this mochi', route));
       if (workflow) this.#unpaused(parent.id);
       else this.#host.available(this.#core.threads.require(parent.id));
     }
