@@ -190,8 +190,11 @@ pub fn changed(mut tasks: Vec<Task>, change: Change) -> Result<Vec<Task>> {
         None => refuse!("no task {id}"),
     };
     match change {
-        Change::Add { text } if text.trim().is_empty() => refuse!("A task needs a text."),
-        Change::Add { .. } if tasks.len() >= LONGEST => refuse!("The list is full: {LONGEST} tasks."),
+        Change::Add { text } if text.trim().is_empty() => refuse!({ "says": "task-empty" }, "A task needs a text."),
+        Change::Add { .. } if tasks.len() >= LONGEST => refuse!(
+            { "says": "tasks-full", "max": LONGEST },
+            "The list is full: {LONGEST} tasks."
+        ),
         Change::Add { text } => {
             let last = tasks.iter().filter_map(|task| number(&task.id).parse::<u32>().ok()).max();
             let id = format!("t{}", last.unwrap_or(0) + 1);

@@ -41,7 +41,7 @@ pub struct Call {
 
 pub fn start(app: &'static App, thread: ThreadId) -> UnboundedSender<Order> {
     let (orders, asked) = unbounded_channel();
-    tokio::spawn(act(app, thread, orders.clone(), asked));
+    host::task::spawn(act(app, thread, orders.clone(), asked));
     orders
 }
 

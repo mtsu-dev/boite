@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     error::{Result, refuse},
+    order,
     token::hash,
 };
 use api::{Time, notebooks::Notebook};
@@ -30,7 +31,7 @@ pub fn of(brain: &Path, said: &str, since: Time) -> Result<Shelf> {
     let (mut shown, mut listed, mut room) = (vec![], all(brain)?, CHARACTERS);
     let is_named = |one: &Notebook| quotes::holds(said, &one.name);
     let mut concerned: Vec<_> = listed.iter().filter(|one| one.updated_at > since || is_named(one)).cloned().collect();
-    concerned.sort_by_key(|one| one.updated_at <= since);
+    order::by_key(&mut concerned, |one| one.updated_at <= since);
     for one in concerned {
         if shown.len() < SHOWN && one.characters <= room {
             room -= one.characters;

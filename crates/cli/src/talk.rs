@@ -250,18 +250,19 @@ pub async fn wait(boite: Boite) -> Result<Said> {
     let typed = boite.args.words.first();
     let around = around(&boite, typed.map_or("@", |typed| typed)).await?;
     let from = typed.map(|typed| resolve(typed, &around)).transpose()?;
-    Said::new(answers(&boite, from, &around.own).await?, &())
+    let (lines, letters) = answers(&boite, from, &around.own).await?;
+    Said::new(lines, &letters)
 }
 
-/// The letters that come before the command has waited enough.
-async fn answers(boite: &Boite, from: Option<Address>, own: &Address) -> Result<Vec<String>> {
+/// The letters that come before the command has waited enough, and how they are told.
+async fn answers(boite: &Boite, from: Option<Address>, own: &Address) -> Result<(Vec<String>, Vec<Seen>)> {
     let seconds = patience(boite)?;
     let params = WaitParams { thread_id: boite.thread()?, from, timeout_ms: (seconds * 1000.0).round() as u64 };
     let letters = boite.call::<Wait>(params).await?.letters;
     if letters.is_empty() {
-        return Ok(vec![format!("no answer within {seconds:.0}s; it will arrive later as a message")]);
+        return Ok((vec![format!("no answer within {seconds:.0}s; it will arrive later as a message")], letters));
     }
-    Ok(letters.iter().map(|seen| letter(seen, own)).collect())
+    Ok((letters.iter().map(|seen| letter(seen, own)).collect(), letters))
 }
 
 fn patience(boite: &Boite) -> Result<f64> {
@@ -317,7 +318,7 @@ async fn deliver(boite: &Boite, around: &Around, to: Address, text: String, repl
         ));
     }
     if boite.args.has("--wait") && sent.status != LetterStatus::Rejected {
-        lines.extend(answers(boite, Some(from), &around.own).await?);
+        lines.extend(answers(boite, Some(from), &around.own).await?.0);
     } else {
         lines.push("Delivery is not consent. Wait for an explicit reply before a disruptive action.".into());
     }

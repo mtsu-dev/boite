@@ -23,7 +23,9 @@ const RETENTION = 77;
 const DOOR = 'door-code-of-the-shed-4711';
 
 const must = (truth: unknown, what: string): void => { if (!truth) throw new Error(what); };
-const url = ({ port }: CoreEndpoint): string => `http://127.0.0.1:${port}`;
+const url = ({ host = '127.0.0.1', port }: CoreEndpoint): string => `http://${host}:${port}`;
+/** Whether a secret goes to it: it is on this machine, or on its tailnet. */
+export const isSealed = (host = '127.0.0.1'): boolean => /^(127|100)\./.test(host);
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 12);
 
 /** An MCP server whose version says which secret it was started with. */
@@ -46,9 +48,11 @@ export class Life {
   #account!: AccountId;
   #device!: string;
   #server!: string;
-  #key!: string;
+  #key = '';
+  /** The secret of the MCP server. None travels to a server over a link that is not encrypted. */
+  readonly #door: string;
 
-  private constructor(readonly directory: string, public core: CoreEndpoint, public client: CoreClient) {}
+  private constructor(readonly directory: string, public core: CoreEndpoint, public client: CoreClient) { this.#door = isSealed(core.host) ? DOOR : ''; }
 
   static async begin(directory: string, core: CoreEndpoint): Promise<Life> {
     const life = new Life(directory, core, await connect(url(core), core.token));
@@ -76,10 +80,10 @@ export class Life {
     const script = join(this.directory, 'shed.cjs');
     writeFileSync(script, SERVER);
     this.#server = (await client.call('mcp.save', {
-      name: 'shed', transport: 'stdio', enabled: true, scope: 'global', projectIds: [], command: process.execPath, args: [script], secretEnv: { DOOR_CODE: DOOR },
+      name: 'shed', transport: 'stdio', enabled: true, scope: 'global', projectIds: [], command: process.execPath, args: [script], secretEnv: this.#door ? { DOOR_CODE: DOOR } : {},
     })).id;
     await this.#shed();
-    [this.#key = ''] = (await client.call('secrets.protect', { threadId: this.talk, values: ['a-key-that-was-pasted-1234'], lifetime: 'conversation' })).refs;
+    if (this.#door) [this.#key = ''] = (await client.call('secrets.protect', { threadId: this.talk, values: ['a-key-that-was-pasted-1234'], lifetime: 'conversation' })).refs;
     this.words = await this.#said();
   }
 
@@ -112,18 +116,20 @@ export class Life {
     const asked = await client.call('agents.create', { threadId, name: 'Scribe', domain: 'Keeps the notes in order' });
     const { agent, threadId: thread } = 'agent' in asked ? asked : await client.call('agents.create.approve', { threadId, questionId: asked.questionId });
     must(thread, 'the mochi has no conversation');
-    // It introduces itself in a first turn.
+    // It introduces itself in a first turn, and the agent that asked for it hears of the approval in another.
+    const heard = async (): Promise<boolean> => 'agent' in asked || (await client.call('threads.get', { threadId })).status === 'idle'
+      && (await this.#read(threadId)).some(line => /^assistant: [^]*approved: /.test(line));
     for (const deadline = Date.now() + 30_000; ; await Bun.sleep(100)) {
       const { status, turns } = await client.call('threads.get', { threadId: thread! });
-      if (status === 'idle' && turns.some(turn => turn.status === 'done')) return { id: agent.id, thread: thread! };
-      must(Date.now() < deadline, 'the mochi did not introduce itself');
+      if (status === 'idle' && turns.some(turn => turn.status === 'done') && await heard()) return { id: agent.id, thread: thread! };
+      must(Date.now() < deadline, 'the mochi did not introduce itself, or who asked for it did not hear of it');
     }
   }
 
   async #shed(): Promise<string> {
     const { ok, serverVersion, error } = await this.client.call('mcp.test', { id: this.#server });
-    must(ok && serverVersion === digest(DOOR), `the MCP server was not started with its secret: ${error ?? serverVersion}`);
-    return 'an MCP server starts with its secret';
+    must(ok && serverVersion === digest(this.#door), `the MCP server was not started with its secret: ${error ?? serverVersion}`);
+    return `an MCP server starts with ${this.#door ? 'its' : 'no'} secret`;
   }
 
   async #read(threadId: ThreadId): Promise<string[]> {

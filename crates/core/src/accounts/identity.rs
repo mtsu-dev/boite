@@ -72,7 +72,7 @@ pub async fn signed_in(app: &'static App, id: AccountId) -> Result<Account> {
 /// Finds out who the accounts are that nobody knows yet, one after the other. It begins once a client shows them, for
 /// each starts its agent.
 pub fn learn(app: &'static App) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let unknown =
             |account: &Account| account.identity.is_none() && account.status != AccountStatus::Unauthenticated;
         let Ok(accounts) = app.read(|view| view.rows::<Account>("ORDER BY rowid", [])) else { return };
@@ -139,7 +139,11 @@ async fn ask(app: &'static App, id: AccountId, why: Why) -> Result<Account> {
         let Some(account) = settled else { continue };
         return match said {
             Err(error) if why != Why::Unasked => {
-                refuse!({ "accountId": id }, "connection check failed: {}", error.problem().message)
+                refuse!(
+                    { "says": "account-check", "why": error.problem().message, "accountId": id },
+                    "connection check failed: {}",
+                    error.problem().message
+                )
             }
             _ => Ok(account),
         };
@@ -186,7 +190,7 @@ async fn claude(app: &'static App, account: &Account) -> Result<Known> {
     loop {
         match errand.next().await {
             Said::Line(line) if output.len() + line.len() > MOST => {
-                refuse!("Claude returned too much connection output.")
+                refuse!({ "says": "claude-status-large" }, "Claude returned too much connection output.")
             }
             Said::Line(line) => output += &line,
             Said::Complaint(_) => {}
@@ -195,7 +199,10 @@ async fn claude(app: &'static App, account: &Account) -> Result<Known> {
     }
     let said: Value = serde_json::from_str(&output).unwrap_or_default();
     let Some(is_in) = said["loggedIn"].as_bool() else {
-        refuse!("Claude did not return a connection status. Update Claude and retry.");
+        refuse!(
+            { "says": "claude-status-none" },
+            "Claude did not return a connection status. Update Claude and retry."
+        );
     };
     let email = said["email"].as_str().filter(|_| is_in);
     let status = if is_in { AccountStatus::Ok } else { AccountStatus::Unauthenticated };

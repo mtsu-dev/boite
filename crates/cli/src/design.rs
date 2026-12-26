@@ -6,7 +6,6 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use api::{Method, designs::*, panel::Surface, threads::ThreadParams};
-use serde::Deserialize;
 use serde_json::json;
 use std::env;
 
@@ -127,7 +126,7 @@ pub async fn add_frame(boite: Boite) -> Result<Said> {
     frame.width = args.value("--width")?.map_or(frame.width, Number);
     frame.height = args.value("--height")?.map_or(frame.height, Number);
     if let Some(device) = args.text("--device") {
-        let device = serde_json::from_value(json!(device)).context("--device is desktop, tablet, mobile or none")?;
+        let device = api::from_value(&json!(device)).context("--device is desktop, tablet, mobile or none")?;
         frame.device = Some(device);
     }
     let html_file = args.text("--file").map(from_here).transpose()?;
@@ -191,7 +190,7 @@ pub async fn import(boite: Boite) -> Result<Said> {
             value.into_iter().for_each(|value| asked[name] = value.into());
             asked
         });
-    let made = Imported::deserialize(boite.raw(Import::NAME, asked).await?)?;
+    let made: Imported = api::from_value(&boite.raw(Import::NAME, asked).await?)?;
     let Document { slug, title, .. } = &made.document;
     let Imported { frames_imported, tokens_extracted, assets_imported, .. } = &made;
     let seen = "Passing --token on the command line may expose it in process listings; prefer the FIGMA_TOKEN \

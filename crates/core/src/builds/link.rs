@@ -143,7 +143,7 @@ pub fn accept(app: &'static App, mut request: Request<Incoming>, door: watch::Re
         return refused(StatusCode::INTERNAL_SERVER_ERROR, "This stream has no keys.");
     };
     let stream = upgrade::on(&mut request);
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let Ok(stream) = stream.await else { return };
         let (from_there, to_there) = split(TokioIo::new(stream));
         let (mut reader, writer) = (Reader::new(from_there, Some(&theirs)), Writer::new(to_there, Some(&own)));
@@ -183,7 +183,7 @@ pub fn near(
     }
     let to = percent_decode_str(&request.uri().path()[NEAR.len()..]).decode_utf8_lossy().into_owned();
     let stream = upgrade::on(&mut request);
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let Ok(stream) = stream.await else { return };
         let (from_here, to_here) = split(TokioIo::new(stream));
         let mut from_here = Source::Frames(Reader::new(from_here, None));
@@ -242,7 +242,11 @@ async fn within(
     tokio::select! {
         biased;
         fault = over => Err(fault),
-        _ = door.changed() => Err(Fault::away(format!("Boite ends on {}.", group::own_name()))),
+        _ = door.changed() => {
+            // The door that others come through shuts for what is not allowed any more too, and may be heard first.
+            allowed(app, with, is_lent).map_err(Fault::away)?;
+            Err(Fault::away(format!("Boite ends on {}.", group::own_name())))
+        }
         done = done => done,
     }
 }

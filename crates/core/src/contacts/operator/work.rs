@@ -198,7 +198,7 @@ pub fn decided(tx: &mut Tx, question: QuestionId, work: WorkParams, chosen: Opti
 }
 
 pub fn start_later(app: &'static App, question: String, work: WorkParams) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let outcome = match start(app, work.clone(), Decider::Owner).await {
             Ok(thread) => format!("started thread {thread}"),
             // It ended with this core. Its card is there for the next one.

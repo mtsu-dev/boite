@@ -22,6 +22,7 @@ use api::{
 use host::windows::{Trouble, View, Window};
 use image::RgbImage;
 use parking_lot::Mutex;
+use serde_json::json;
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hasher as _},
@@ -92,7 +93,9 @@ pub async fn watch(ctx: Ctx, asked: WatchParams) -> Result<Watching> {
     active(app, thread.id)?;
     let panel = Panel { window, is_allowed, opened_at: Time::now(), look: Mutex::default() };
     app.windows.panels.0.lock().insert(thread.id, Arc::new(panel));
-    let Some(watch) = app.write(|tx| tell(tx, &thread))? else { refuse!("The panel was closed meanwhile.") };
+    let Some(watch) = app.write(|tx| tell(tx, &thread))? else {
+        refuse!({ "says": "panel-closed" }, "The panel was closed meanwhile.")
+    };
     Ok(Watching { watch })
 }
 
@@ -125,7 +128,11 @@ pub async fn frame(ctx: Ctx, asked: FrameParams) -> Result<Framed> {
     let rights = app.read(|view| Rights::of(view, &thread))?;
     if rights.excludes(&panel.window) || panel.is_allowed && !rights.allows(&panel.window) {
         app.write(|tx| Ok(close(tx, thread.id)))?;
-        refuse!("{} may not be looked at any more.", process(&panel.window));
+        refuse!(
+            { "says": "window-taken-back", "name": process(&panel.window) },
+            "{} may not be looked at any more.",
+            process(&panel.window)
+        );
     }
     in_background(move || {
         let shown = panel.show(app, &thread).inspect_err(|error| {
@@ -153,7 +160,10 @@ pub async fn frame(ctx: Ctx, asked: FrameParams) -> Result<Framed> {
 }
 
 fn not_shown() -> Error {
-    Error::Refused("The panel of this conversation does not show this window.".into())
+    Error::Because(
+        "The panel of this conversation does not show this window.".into(),
+        json!({ "says": "panel-window" }),
+    )
 }
 
 impl Panel {
@@ -211,7 +221,7 @@ impl Panel {
     /// Lets go of the window once nobody has looked for a while.
     fn let_go_later(self: &Arc<Self>) {
         let panel = Arc::downgrade(self);
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let mut left = HELD;
             loop {
                 sleep(left).await;

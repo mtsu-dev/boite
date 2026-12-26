@@ -173,7 +173,7 @@ impl Ear {
                 }
             }
         };
-        Self(tokio::spawn(poll_fn(hear)).abort_handle())
+        Self(host::task::spawn(poll_fn(hear)).abort_handle())
     }
 }
 

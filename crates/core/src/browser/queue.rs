@@ -24,6 +24,8 @@ use tokio::{
 /// A command while it runs.
 pub struct Running {
     action: String,
+    /// The one that it is a step of.
+    pub script: Option<String>,
     since: Time,
     now: Mutex<Now>,
     moved: Notify,
@@ -42,11 +44,11 @@ struct Now {
 }
 
 impl Running {
-    fn new(action: &Action, tab: Option<String>) -> Self {
+    fn new(action: &Action, tab: Option<String>, script: Option<String>) -> Self {
         let (action, now) = (action.kind(), Time::now());
         let until = Instant::now() + patience(&action, Step::Act);
         let step = Now { step: Step::Act, since: now, until, tab, acts: false, opens: None, given_up: false };
-        Self { action, since: now, now: step.into(), moved: Notify::new() }
+        Self { action, script, since: now, now: step.into(), moved: Notify::new() }
     }
 
     /// Begins a step. The late work of a command that was given up goes no further.
@@ -137,7 +139,7 @@ pub async fn run(
     app: &'static App,
     client: ClientId,
     thread: ThreadId,
-    tab: Option<String>,
+    (tab, script): (Option<String>, Option<String>),
     action: Action,
 ) -> Result<Reply> {
     let turn = app.browsers.of.lock().entry(thread).or_default().turn.clone();
@@ -145,11 +147,11 @@ pub async fn run(
     if !app.hub.lock().knows(client) {
         refuse!("whoever asked for this browser {} left before its turn", action.kind());
     }
-    let running = Arc::new(Running::new(&action, tab.clone()));
+    let running = Arc::new(Running::new(&action, tab.clone(), script));
     app.browsers.of.lock().entry(thread).or_default().running = Some(running.clone());
     let mut work = {
         let running = running.clone();
-        tokio::spawn(async move { commands::run(app, thread, tab.as_deref(), action, &running).await })
+        host::task::spawn(async move { commands::run(app, thread, tab.as_deref(), action, &running).await })
     };
     let done = tokio::select! {
         biased;
@@ -179,7 +181,12 @@ pub async fn run(
         // It may still change its page: until it ends, nothing else is done there.
         app.browsers.edit(thread, &tab, |held| held.stuck = Some(Stuck { action: action.clone(), since: now.0 }));
         app.tabs_changed(thread, false);
-        tokio::spawn(async move {
+        let page = app.browsers.held(thread, Some(&tab)).ok();
+        host::task::spawn(async move {
+            // Where a script of the page holds it, nothing of this ends before that one does.
+            if let Some(held) = page {
+                held.tab.lets_go().await;
+            }
             let _ = work.await;
             app.browsers.edit(thread, &tab, |held| held.stuck = None);
             app.tabs_changed(thread, false);
@@ -201,7 +208,7 @@ mod tests {
     async fn a_step_that_begins_as_the_last_one_was_to_end_has_its_own_time() {
         let moment = Duration::from_millis(5);
         for _ in 0..20 {
-            let running = Running::new(&Action::Status, None);
+            let running = Running::new(&Action::Status, None, None);
             running.now.lock().until = Instant::now() + moment;
             let mut stalls = pin!(running.stalls());
             if timeout(Duration::ZERO, &mut stalls).await.is_ok() {

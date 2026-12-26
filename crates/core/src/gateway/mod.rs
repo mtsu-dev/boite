@@ -3,7 +3,8 @@
 //! [`of`] says which one serves an agent now, and [`Gateway::lead`] what that agent starts with to go through it.
 //! Nothing else knows that there is a gateway but what reads its [models](models) and its quotas. An agent at work
 //! keeps the way it was started with: what it starts with is compared before each turn, and another way is another
-//! process.
+//! process. Another [key](KEYS) alone is one too, but for an agent that left something running: that one goes on with
+//! the key it has until the gateway refuses it.
 
 pub mod dsh;
 mod hand;
@@ -51,6 +52,9 @@ const NO_KEY: &str = "boite-subscription-proxy";
 /// The variable that agents read the key from, where their configuration names one. A command line would show it.
 const KEY_VARIABLE: &str = "BOITE_SUBSCRIPTION_PROXY_KEY";
 const MUSE: &str = "muse";
+/// Every variable that holds the key, in one agent or another.
+pub const KEYS: [&str; 5] =
+    ["ANTHROPIC_AUTH_TOKEN", KEY_VARIABLE, "XAI_API_KEY", "AGY_LLM_GATEWAY_API_KEY", "META_API_KEY"];
 /// What an agent of the gateway finds in its environment, and everything it starts with it.
 pub const VARIABLES: [&str; 2] = ["BOITE_SUBSCRIPTION_PROXY_URL", KEY_VARIABLE];
 

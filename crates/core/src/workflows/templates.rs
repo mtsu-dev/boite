@@ -3,6 +3,7 @@
 use super::{asked::root_of, plan};
 use crate::{
     error::{Error, Result, refuse},
+    order,
     store::{Db, Tx, View},
     token,
 };
@@ -43,7 +44,7 @@ pub fn take_over<'a>(tx: &mut Tx, templates: Vec<Template>, moved: impl Iterator
         let name = document(template.project_id);
         let mut all = tx.document::<Vec<Template>>(&name)?;
         all.push(template);
-        all.sort_by(|a, b| a.name.cmp(&b.name));
+        order::by(&mut all, |a, b| a.name.cmp(&b.name));
         tx.put_document(&name, &all)?;
     }
     Ok(())
@@ -88,7 +89,7 @@ pub fn save(tx: &mut Tx, asked: SaveTemplateParams) -> Result<Template> {
         updated_at: tx.now,
     };
     all.push(template.clone());
-    all.sort_by(|a, b| a.name.cmp(&b.name));
+    order::by(&mut all, |a, b| a.name.cmp(&b.name));
     put(tx, thread_id, project_id, &all)?;
     Ok(template)
 }

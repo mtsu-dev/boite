@@ -27,6 +27,7 @@ use api::{
     threads::Thread,
     trace::Vigil,
 };
+use host::task::spawn_blocking;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::{
@@ -39,7 +40,6 @@ use std::{
     sync::Arc,
 };
 use summary::Told;
-use tokio::task::spawn_blocking;
 
 /// How many lines an export has.
 const MOST: usize = 20_000;
@@ -57,7 +57,9 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Export, _>(export);
     routes.call::<ExportFile, _>(|ctx, NoChoice {}| async move {
         let Exported { name, bytes, path, .. } = export(ctx, ExportParams::default()).await?;
-        let Some(path) = path else { refuse!("The report could not be saved on this machine.") };
+        let Some(path) = path else {
+            refuse!({ "says": "report-unsaved" }, "The report could not be saved on this machine.")
+        };
         Ok(ExportedFile { name, bytes, url: tickets::open(ctx.app, path.into(), "text/plain; charset=utf-8") })
     });
     routes.call::<Issue, _>(issue::issue);

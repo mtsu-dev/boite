@@ -1,9 +1,9 @@
 //! Conversations put away: archived, done, or deleted until they are gone for good.
 //!
 //! A deleted one leaves the `threads` table for `trash`, so nothing else has to know that it exists. What was said in it
-//! stays in place until [`tidy`] finds that its time has come: here, or in the journal of the Boite before this one.
+//! stays in place until [its time has come](super::tidy): here, or in the journal of the Boite before this one.
 
-use super::{family, left_with, new::created, row, shown};
+use super::{family, left_with, new::created, row, shown, tidy};
 use crate::{
     agent::{self, door},
     artifacts::previews,
@@ -14,12 +14,9 @@ use crate::{
     moves, panel_apps, plugins, protected, pulls,
     router::Ctx,
     secrets,
-    settings::settings,
     store::{Tx, View},
     team::{self, far},
-    terminals, tickets,
-    timers::{self, Timer},
-    transcripts, turns, usage, windows, workflows, worktrees,
+    terminals, tickets, transcripts, turns, usage, windows, workflows, worktrees,
 };
 use api::{
     DONE, Done, Empty, Json, ThreadId, Time, merge,
@@ -27,9 +24,7 @@ use api::{
     threads::{ArchiveParams, ArchiveReason, Removed, Thread, ThreadParams},
     trash::{DeletedThread, DeletionsUpdated},
 };
-use std::time::Duration;
-
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+use serde_json::json;
 
 /// Off the list, and out of the way of the machine: whatever works in it stops, and in those it started.
 pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
@@ -109,7 +104,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         pulls::restored(tx, &before)?;
         turns::read_letters(tx, thread_id)?;
     }
-    tidy(tx)?;
+    tidy::watch(tx)?;
     let row = row(tx, &tx.get(thread_id)?)?;
     let unheard = if archived { far::unheard(tx, thread_id, None)? } else { None };
     let Some(stops) = unheard else { return Ok(row) };
@@ -136,39 +131,36 @@ pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
     let counts = |sql: &str| Ok::<_, Error>(tx.one::<i64>(sql, [id])?.is_some());
     // Nobody watches a plugin that tidies up, and what a person paused would end with its conversation.
     let is_plugin = plugins::actor(tx).is_some();
-    let reason = if !turns::is_free(tx, id)? {
-        "a turn is still running"
+    let name = &thread.title;
+    let (mut said, reason) = if !turns::is_free(tx, id)? {
+        (json!({ "says": "work-turn", "name": name }), "a turn is still running")
     } else if thread.background_work.is_some() {
-        "background work is still running"
+        (json!({ "says": "work-background", "name": name }), "background work is still running")
     } else if far::summed(tx, id)?.0.is_some_and(|sum| sum.count > sum.watching || sum.asking > 0) {
-        "a subagent on another machine is still running"
+        (json!({ "says": "work-afar", "name": name }), "a subagent on another machine is still running")
     } else if thread.pending_move.is_some() || moves::is_locked(thread) {
-        "a move is still in progress"
+        (json!({ "says": "work-move", "name": name }), "a move is still in progress")
     } else if letters::waits(tx, id)? {
-        "a message is still waiting to be delivered"
+        (json!({ "says": "work-letter", "name": name }), "a message is still waiting to be delivered")
     } else if workflows::is_at_work(tx, id)? || is_plugin && workflows::has_open(tx, id)? {
-        "a workflow is still running"
+        (json!({ "says": "work-workflow", "name": name }), "a workflow is still running")
     } else if tx.app.asides.lock().contains_key(&id) {
-        "a side question is still open"
+        (json!({ "says": "work-aside", "name": name }), "a side question is still open")
     } else if is_plugin && tx.app.hub.lock().is_written_in(id) {
-        "unsent input is still open on a device"
+        (json!({ "says": "work-draft", "name": name }), "unsent input is still open on a device")
     } else if counts("SELECT 1 FROM permissions WHERE thread = ?1 UNION ALL SELECT 1 FROM questions WHERE thread = ?1")?
     {
-        "a permission or question is still waiting for an answer"
+        (json!({ "says": "work-asks", "name": name }), "a permission or question is still waiting for an answer")
     } else {
         return Ok(());
     };
-    let place = if id == root { String::new() } else { format!(" in \"{}\"", thread.title) };
-    refuse!(
-        {
-            "threadId": root,
-            "field": "threadId",
-            "expected": "an idle conversation family without pending input",
-            "activeThreadId": id,
-            "reason": reason
-        },
-        "threadId: {reason}{place}; expected an idle conversation family"
-    );
+    said["threadId"] = json!(root);
+    said["field"] = json!("threadId");
+    said["expected"] = json!("an idle conversation family without pending input");
+    said["activeThreadId"] = json!(id);
+    said["reason"] = json!(reason);
+    let place = if id == root { String::new() } else { format!(" in \"{name}\"") };
+    Err(Error::Because(format!("threadId: {reason}{place}; expected an idle conversation family"), said))
 }
 
 /// Closes what a conversation has open beside its turns.
@@ -204,21 +196,24 @@ pub async fn put_away(ctx: Ctx, asked: ArchiveParams) -> Result<Json<Thread>> {
 fn hide(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.parent_thread_id.is_some() {
-        refuse!({ "threadId": thread_id }, "This conversation belongs to another one. Delete that one instead.");
+        refuse!(
+            { "says": "thread-child", "threadId": thread_id },
+            "This conversation belongs to another one. Delete that one instead."
+        );
     }
     if thread.agent_session_id.is_some() {
-        refuse!("A mochi's thread goes when the mochi is archived.");
+        refuse!({ "says": "thread-mochi" }, "A mochi's thread goes when the mochi is archived.");
     }
     moves::refuse_leaving(&thread)?;
     if thread.incognito {
         incognito::refuse_shared(tx, &thread, &family(tx, thread_id)?)?;
     }
     delete(tx, thread_id)?;
-    tidy(tx)?;
+    tidy::watch(tx)?;
     Ok(DONE)
 }
 
-fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
+pub(super) fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     let now = tx.now;
     let Thread { incognito, cwd, .. } = tx.get(root)?;
     let all = family(tx, root)?.into_iter().map(|id| tx.get::<Thread>(id)).collect::<Result<Vec<_>>>()?;
@@ -226,7 +221,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         tx.edit(thread.id, |thread: &mut Thread| thread.archived = true)?;
     }
     if incognito {
-        transcripts::gone(tx, &all.iter().map(|thread| thread.id).collect::<Vec<_>>())?;
+        transcripts::at_once(tx, all.iter().map(|thread| thread.id).collect())?;
     }
     for thread in all {
         let (id, archived) = (thread.id, thread.archived);
@@ -235,6 +230,8 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
             Thread { archived, done_at: None, snoozed_until: None, ..leave(tx, &thread, "Conversation deleted")? };
         if incognito {
             erase(tx, id)?;
+            messages::remove_all(tx, id)?;
+            usage::forget(tx, id)?;
         } else {
             to_trash(tx, &thread, root, now)?;
         }
@@ -302,7 +299,7 @@ pub fn take_over_deleted(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time)
 
 /// Every incognito conversation leaves with its core.
 pub fn erase_incognito(tx: &mut Tx) -> Result<()> {
-    let all = "SELECT id FROM threads WHERE data ->> 'incognito' AND parent IS NULL";
+    let all = "SELECT id FROM threads INDEXED BY threads_unsettled WHERE data ->> 'incognito' AND parent IS NULL";
     tx.all(all, [], |row| row.get(0))?.into_iter().try_for_each(|id| delete(tx, id))
 }
 
@@ -334,78 +331,20 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
     row(tx, root)
 }
 
-/// Deletes what has been done for long, forgets what was deleted for long, and says when to look again: a minute later
-/// for what is held. The settings count in days, and 0 is never. An archived one keeps what its turns changed a week.
-/// Once the person chose how old conversations are [kept](transcripts), a deleted one leaves that way.
-pub fn tidy(tx: &mut Tx) -> Result<()> {
-    let settings = settings(tx)?;
-    // Which files of an agent another conversation goes on from is known once all of them are here.
-    let keeps = settings.transcript_storage.is_some() || !tx.app.coming.is_empty();
-    let forgets = if keeps { 0 } else { settings.thread_deletion_retention_days.0 };
-    type Leave = fn(&mut Tx, Vec<ThreadId>) -> Result<()>;
-    let kinds: [(u32, &str, Leave); 3] = [
-        (
-            settings.thread_done_retention_days.0,
-            "SELECT id, done AS at FROM threads
-              WHERE done > 0 AND parent IS NULL AND data ->> 'agentSessionId' IS NULL",
-            |tx, ids| {
-                ids.into_iter().try_for_each(|id| {
-                    let is_held = agent::held(tx, &tx.get(id)?)?.is_some();
-                    if is_held { Ok(()) } else { delete(tx, id) }
-                })
-            },
-        ),
-        (forgets, "SELECT id, at FROM trash", |tx, ids| {
-            transcripts::gone(tx, &ids)?;
-            ids.into_iter().try_for_each(|id| forget(tx, id))
-        }),
-        (
-            7,
-            "SELECT id, coalesce(data ->> 'doneAt', data ->> 'archivedAt', data ->> 'updatedAt') AS at FROM threads
-              WHERE id IN (SELECT thread FROM checkpoints) AND data ->> 'archived'",
-            |tx, ids| ids.into_iter().try_for_each(|id| checkpoints::forget(tx, id)),
-        ),
-    ];
-    let mut next: Option<Time> = None;
-    for (days, kind, leave) in kinds.into_iter().filter(|(days, ..)| *days > 0) {
-        let before = tx.now - DAY * days;
-        let old = tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))?;
-        leave(tx, old)?;
-        let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
-        next = next.into_iter().chain(oldest.map(|at| (at + DAY * days).max(tx.now + Duration::from_secs(60)))).min();
-    }
-    next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
-}
-
-/// What was said in a conversation, and all else that is known of it.
-fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+/// All that is known of a conversation but what was said in it.
+pub(super) fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     super::branch::forget(tx, thread)?;
     far::forget(tx, thread)?;
     checkpoints::forget(tx, thread)?;
     moves::forget(tx, thread)?;
     protected::erase(tx, thread);
     contacts::team_changed(tx, thread)?;
-    messages::remove_all(tx, thread)?;
-    usage::forget(tx, thread)?;
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM private WHERE id LIKE '%/' || ?1", [thread])?;
-    tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
+    tx.execute("DELETE FROM documents WHERE replace(id, rtrim(id, replace(id, '/', '')), '') = ?1", [thread])?;
     tx.execute("DELETE FROM workflows WHERE thread = ?1", [thread])?;
     tx.execute("DELETE FROM posts WHERE council IN (SELECT id FROM councils WHERE thread = ?1)", [thread])?;
     tx.execute("DELETE FROM councils WHERE thread = ?1", [thread])?;
     tx.execute("DELETE FROM letters WHERE sender = ?1 OR reader = ?1", [thread]).map(drop)
-}
-
-/// For good: what was said in it goes too, and only what it used is remembered.
-pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    // Or what a rewind still holds would count nowhere.
-    super::branch::forget(tx, thread)?;
-    usage::keep(tx, thread, None)?;
-    erase(tx, thread)?;
-    tx.execute("DELETE FROM trash WHERE id = ?1", [thread])?;
-    tx.then(move |app| app.coming.forget(thread));
-    tx.emit(&Removed { thread_id: thread, undoable: None });
-    tx.emit(&DeletionsUpdated {});
-    Ok(())
 }

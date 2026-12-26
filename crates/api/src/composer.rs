@@ -10,6 +10,7 @@ use crate::{
     call::{events, methods},
     messages::{Attachment, Kind},
     none,
+    projects::ProjectParams,
     rules::given,
     threads::{CreateParams, PermissionMode},
 };
@@ -27,6 +28,8 @@ methods! {
     /// A file for a record to name.
     AssetPut = "composer.asset.put" (AssetPutParams) -> Asset, DEVICE;
     AssetGet = "composer.asset.get" (Asset) -> Attachment, DEVICE;
+    /// Asks the remote of a project what it has now. A new conversation in a worktree is on a screen, and starts from that.
+    Expect = "drafts.expect" (ProjectParams) -> Done, DEVICE;
     /// Makes the folder or the worktree of a conversation while its first message is still being written. Nobody sees it
     /// before [`threads.create`](crate::threads::Create) names the same `preparationId`, and what a connection prepared
     /// goes with it.

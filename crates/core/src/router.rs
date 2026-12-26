@@ -9,12 +9,16 @@
 //!
 //! The first two are quick by contract, for the other requests of the client wait behind them.
 
+mod gate;
+
 use crate::{
-    App, contacts,
-    error::{Error, Result, log, misread, refuse},
-    hub::{ClientId, Frame, To},
+    App,
+    error::{Error, Result, log, misread},
+    hub::{ClientId, Frame, Slot, To, Written},
     logs::story,
-    mochis, plugins, policy,
+    mochis, policy,
+    reading::{Misread, read},
+    resources::give_back,
     store::{Tx, View},
     stub,
 };
@@ -22,14 +26,14 @@ use api::{
     Method, Request, SessionId, ThreadId,
     devices::{Focus, Role},
     merges::Merge,
-    plugins::{GetSettings, permissions::Permissions},
+    plugins::permissions::Permissions,
     policy::Rule,
     secrets,
 };
 use futures_util::{FutureExt, future::BoxFuture};
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{
-    Value, json,
+    json,
     value::{RawValue, to_raw_value},
 };
 use std::{
@@ -100,14 +104,19 @@ pub struct Routes(HashMap<&'static str, Route>);
 type Run = Box<dyn Fn(&Call) -> Result<()> + Send + Sync>;
 
 struct Route {
+    name: &'static str,
     callers: api::Callers,
     /// What an administrator can say to close it.
     closed_by: Option<Rule>,
     run: Run,
 }
 
+/// A request that takes longer is named in the log. It read much, which this process then [gives back](give_back).
+const LONG: Duration = Duration::from_millis(20);
+
 /// One request, and who waits for its answer.
 struct Call<'a> {
+    route: &'static Route,
     app: &'static App,
     caller: Caller,
     client: ClientId,
@@ -145,6 +154,28 @@ const REFUSING: [&str; 11] = [
 /// those are [still to come](crate::import::Coming), a person who opens one does not wait for all of these.
 const LISTING: [&str; 3] = ["sharedProjects.list", "threads.pullRequest", "turns.steps"];
 
+/// The calls whose answer leaves between what else there is to say, once it is long. Whoever asked may hear of a change
+/// first and get the answer from before it after: so only what no event brings, or what a page never puts in place of
+/// something newer.
+const APART: [&str; 13] = [
+    "agents.picture.get",
+    "artifacts.read",
+    "browser.remoteFrame",
+    "composer.asset.get",
+    "devices.frame",
+    "devices.screenshot",
+    "files.changeDiff",
+    "git.diff",
+    "messages.attachment",
+    "projects.files",
+    "usage.history",
+    "usage.thread",
+    "windows.frame",
+];
+
+/// What a method does once it has answered.
+pub type Rest = Option<BoxFuture<'static, ()>>;
+
 /// What a slow method works with.
 #[derive(Clone, Copy)]
 pub struct Ctx {
@@ -165,12 +196,7 @@ impl Routes {
         before: fn(&'static App, ClientId, &M::Params) -> Result<()>,
         run: fn(&View, M::Params) -> Result<M::Answer>,
     ) {
-        self.add::<M>(move |call, params| {
-            before(call.app, call.client, &params)?;
-            let (view, slot) = View::open(call.app, call.caller, |hub| hub.reserve(call.client))?;
-            slot.fill(call.reply.frame(&run(&view, params)));
-            Ok(())
-        });
+        self.add::<M>(open(before, run));
     }
 
     pub fn write<M: Method>(&mut self, run: fn(&mut Tx, M::Params) -> Result<M::Answer>) {
@@ -183,36 +209,89 @@ impl Routes {
         before: fn(&'static App, &mut M::Params) -> Result<()>,
         run: fn(&mut Tx, M::Params) -> Result<M::Answer>,
     ) {
-        self.add::<M>(move |call, mut params| {
-            before(call.app, &mut params)?;
-            call.app.write_for(call.caller, Some(call.client), |tx| {
-                let answer = run(tx, params)?;
-                tx.answer = Some(call.reply.frame(&Ok(answer)));
-                Ok(())
-            })
-        });
+        self.add::<M>(write(before, run));
     }
 
     pub fn call<M: Method, F>(&mut self, run: fn(Ctx, M::Params) -> F)
     where
         F: Future<Output = Result<M::Answer>> + Send + 'static,
     {
-        self.add::<M>(move |call, params| {
-            let (work, reply) =
-                (run(Ctx { app: call.app, caller: call.caller, client: call.client }, params), call.reply.clone());
-            call.answer_later(M::NAME, Box::pin(async move { reply.frame(&work.await) }));
-            Ok(())
-        });
+        self.add::<M>(call(run, |answer| (answer.map(boxed), None)));
     }
 
-    fn add<M: Method>(&mut self, run: impl Fn(&Call, M::Params) -> Result<()> + Send + Sync + 'static) {
-        let run = Box::new(move |call: &Call| {
-            let text = call.params.map_or("{}", RawValue::get);
-            run(call, serde_json::from_str(text).map_err(|_| unread::<M>(text))?)
-        });
-        let known = self.0.insert(M::NAME, Route { callers: M::CALLERS, closed_by: policy::closing(M::NAME), run });
-        assert!(known.is_none(), "{} is registered twice", M::NAME);
+    /// The same, of a method that has more to do once its client has the answer: what that tells comes after it.
+    pub fn call_then<M: Method, F>(&mut self, run: fn(Ctx, M::Params) -> F)
+    where
+        F: Future<Output = Result<(M::Answer, Rest)>> + Send + 'static,
+    {
+        self.add::<M>(call(run, |answer| match answer {
+            Ok((answer, rest)) => (Ok(boxed(answer)), rest),
+            Err(error) => (Err(error), None),
+        }));
     }
+
+    fn add<M: Method>(&mut self, run: Run) {
+        self.insert(Route { name: M::NAME, callers: M::CALLERS, closed_by: policy::closing(M::NAME), run });
+    }
+
+    fn insert(&mut self, route: Route) {
+        let name = route.name;
+        assert!(self.0.insert(name, route).is_none(), "{name} is registered twice");
+    }
+}
+
+// What follows is compiled once for all the methods that take and give the same types, and holds only what needs those.
+
+fn open<P: DeserializeOwned + 'static, A: Serialize + 'static>(
+    before: fn(&'static App, ClientId, &P) -> Result<()>,
+    run: fn(&View, P) -> Result<A>,
+) -> Run {
+    Box::new(move |call| {
+        let params = call.params()?;
+        before(call.app, call.client, &params)?;
+        let (view, slot) = call.view()?;
+        slot.fill(call.reply.frame(said(&run(&view, params))));
+        Ok(())
+    })
+}
+
+fn write<P: DeserializeOwned + 'static, A: Serialize + 'static>(
+    before: fn(&'static App, &mut P) -> Result<()>,
+    run: fn(&mut Tx, P) -> Result<A>,
+) -> Run {
+    Box::new(move |call| {
+        let mut params = call.params()?;
+        before(call.app, &mut params)?;
+        let mut params = Some(params);
+        call.change(&mut |tx| {
+            let answer = run(tx, params.take().expect("a change runs once"))?;
+            tx.answer = Some(call.reply.frame(Ok(&answer)));
+            Ok(())
+        })
+    })
+}
+
+fn call<P: DeserializeOwned + 'static, F: Future + Send + 'static>(
+    run: fn(Ctx, P) -> F,
+    answer: fn(F::Output) -> Answered,
+) -> Run {
+    Box::new(move |call| {
+        let work = run(Ctx { app: call.app, caller: call.caller, client: call.client }, call.params()?);
+        call.answer_later(Box::pin(work.map(answer)));
+        Ok(())
+    })
+}
+
+/// An answer of any type as one type.
+fn said<A: Serialize>(result: &Result<A>) -> Result<&dyn Written, &Error> {
+    result.as_ref().map(|answer| answer as &dyn Written)
+}
+
+/// The same of one that is not there yet, and what there is to do after it.
+type Answered = (Result<Box<dyn Written + Send>>, Rest);
+
+fn boxed<A: Serialize + Send + 'static>(answer: A) -> Box<dyn Written + Send> {
+    Box::new(answer)
 }
 
 #[cfg(test)]
@@ -223,41 +302,64 @@ impl Routes {
 }
 
 impl Call<'_> {
-    fn run(&self, route: &Route) {
-        let (method, started) = (&self.reply.asked.0, Instant::now());
-        let run = || catch_unwind(AssertUnwindSafe(|| (route.run)(self)));
+    fn run(&self) {
+        let (method, started) = (self.route.name, Instant::now());
+        let run = || catch_unwind(AssertUnwindSafe(|| (self.route.run)(self)));
         self.end(tokio::task::block_in_place(run).unwrap_or_else(|_| Err(panicked(method))));
-        if started.elapsed() > Duration::from_millis(50) {
+        if started.elapsed() > LONG {
             log!(Debug, "slow: {method} held its client for {:?}", started.elapsed());
+            give_back();
         }
     }
 
     /// What went well has its answer already, or has it later.
     fn end(&self, done: Result<()>) {
         if let Err(error) = done {
-            self.app.hub.lock().send(To::Client(self.client), self.reply.frame(&Err::<(), _>(error)));
+            self.app.refuse(self.client, &self.reply, &error);
         }
     }
 
-    fn answer_later(&self, method: &'static str, answer: BoxFuture<'static, Frame>) {
-        let (app, client, reply) = (self.app, self.client, self.reply.clone());
-        tokio::spawn(async move {
+    fn params<P: DeserializeOwned>(&self) -> Result<P> {
+        read(self.params.map_or("{}", RawValue::get)).map_err(|wrong| unread(self.route.name, wrong))
+    }
+
+    /// The journal as it is now, and the place of the answer among what its client hears.
+    fn view(&self) -> Result<(View, Slot)> {
+        View::open(self.app, self.caller, |hub| hub.reserve(self.client))
+    }
+
+    fn change(&self, change: &mut dyn FnMut(&mut Tx) -> Result<()>) -> Result<()> {
+        self.app.write_for(self.caller, Some(self.client), change)
+    }
+
+    fn answer_later(&self, answer: BoxFuture<'static, Answered>) {
+        let (app, client, reply, started) = (self.app, self.client, self.reply.clone(), Instant::now());
+        let method = self.route.name;
+        host::task::spawn(async move {
+            let answer = answer.map(|(answer, rest)| {
+                let answer = answer.as_ref().map(|answer| &**answer as &dyn Written);
+                let frame = reply.frame(answer);
+                (if rest.is_none() && APART.contains(&method) { frame.apart() } else { frame }, rest)
+            });
             let answer = AssertUnwindSafe(answer).catch_unwind().await;
-            let answer = answer.unwrap_or_else(|_| reply.frame(&Err::<(), _>(panicked(method))));
+            let (answer, rest) = answer.unwrap_or_else(|_| (reply.frame(Err(&panicked(method))), None));
             app.hub.lock().send(To::Client(client), answer);
+            if started.elapsed() > LONG {
+                give_back();
+            }
+            if let Some(rest) = rest {
+                rest.await;
+            }
         });
     }
 }
 
 impl Reply {
-    fn frame(&self, result: &Result<impl Serialize>) -> Frame {
+    fn frame(&self, result: Result<&dyn Written, &Error>) -> Frame {
         let (method, caller, at) = &self.asked;
-        story::answered(method, *caller, at.elapsed(), result.as_ref().err());
-        let refusal = result.as_ref().err().filter(|_| self.refuses).and_then(Error::as_refusal);
-        let frame = match refusal {
-            Some(refusal) => Frame::answer(&self.id, &Err::<(), _>(refusal)),
-            None => Frame::answer(&self.id, result),
-        };
+        story::answered(method, *caller, at.elapsed(), result.err());
+        let refusal = result.err().filter(|_| self.refuses).and_then(Error::as_refusal);
+        let frame = Frame::answer(&self.id, refusal.as_ref().map_or(result, Err));
         if self.in_pieces { frame.in_pieces(&self.id) } else { frame }
     }
 }
@@ -267,91 +369,23 @@ fn panicked(method: &str) -> Error {
     Error::Internal(anyhow::anyhow!("{method} panicked"))
 }
 
-/// What is wrong in parameters that do not read, and where. A second reading finds the place, for the first is made
-/// for the requests that are right.
-fn unread<M: Method>(text: &str) -> Error {
-    let Err(error) = serde_path_to_error::deserialize::<_, M::Params>(&mut serde_json::Deserializer::from_str(text))
-    else {
-        return Error::Invalid(format!("{}: expected one JSON object", M::NAME));
-    };
-    let (path, reason) = (error.path().to_string(), error.inner().to_string());
-    let field = if path == "." { "" } else { &path };
+/// What is said of parameters that do not read.
+fn unread(method: &str, Misread { path: field, reason }: Misread) -> Error {
     // No row can have such an id, so the answer is the one for a row that is gone.
     if let Some((_, got)) = reason.split_once("expected an id such as ").and_then(|(_, id)| id.split_once(", got ")) {
-        let name = field.rsplit('.').next().unwrap_or(field);
+        let name = field.rsplit('.').next().unwrap_or(&field);
         let got = got.split('"').nth(1).unwrap_or(got);
-        if M::NAME == Merge::NAME && field.starts_with("agentIds") {
+        if method == Merge::NAME && field.starts_with("agentIds") {
             return mochis::absent(got);
         }
         let noun = name.trim_end_matches("Id").to_lowercase();
         return Error::Gone(format!("unknown {noun} {got}"), json!({ name: got, "field": field }));
     }
-    let about = if field.is_empty() && !reason.starts_with("missing field") { M::NAME } else { field };
-    Error::Invalid(misread(about, &reason)).of_call(M::NAME)
-}
-
-/// What a device does with a method and may do no more, when it asks for more: a revision tells what was in a file once,
-/// a fresh reading asks the provider, and a card is of the mochi that drew it.
-fn narrowed(method: &str, params: Option<&RawValue>) -> Option<&'static str> {
-    let is = |name: &str, is: fn(&Value) -> bool| {
-        let params = params.and_then(|params| serde_json::from_str::<Value>(params.get()).ok());
-        params.as_ref().and_then(|params| params.get(name)).is_some_and(is)
-    };
-    match method {
-        "git.diff" => {
-            is("ref", |given| given != "" && given != "HEAD").then_some("compare the working tree with HEAD only")
-        }
-        "quotas.list" | "subscriptionProxy.quotas" => {
-            is("refresh", |given| given == true).then_some("read the last reading; refresh must be false or absent")
-        }
-        "agents.settings.apply" => {
-            is("value", |_| true).then_some("apply a card as it was proposed; value must be absent")
-        }
-        _ => None,
-    }
-}
-
-/// The conversation a request is about.
-fn named(params: Option<&RawValue>) -> Option<ThreadId> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Named {
-        thread_id: ThreadId,
-    }
-    serde_json::from_str::<Named>(params?.get()).ok().map(|named| named.thread_id)
+    let about = if field.is_empty() && !reason.starts_with("missing field") { method } else { &field };
+    Error::Invalid(misread(about, &reason)).of_call(method)
 }
 
 impl App {
-    /// Refuses what is not for its caller.
-    fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
-        if let Caller::Plugin(plugin) = caller {
-            // Whose settings it asks for is looked at with the answer.
-            if method != GetSettings::NAME {
-                plugins::check(plugin, method, params)?;
-            }
-        } else if caller.is_guest()
-            && let Some(what) = narrowed(method, params)
-        {
-            refuse!({ "method": method, "principal": "session" }, "{method}: paired devices {what}");
-        } else if !caller.may(route.callers) {
-            if !caller.is_agent() {
-                refuse!({ "method": method, "principal": "session" }, "{method} is for the owner only");
-            }
-            let may_device = route.callers & api::DEVICE != 0;
-            let who = if may_device { "the owner and paired devices call it" } else { "it is for the owner only" };
-            refuse!({ "method": method, "principal": "agent" }, "{method} is not one of the agent's methods: {who}");
-        }
-        route.closed_by.map_or(Ok(()), policy::check)?;
-        let Caller::Agent(own) = caller else { return Ok(()) };
-        let asked = named(params);
-        if asked != Some(own) {
-            let named = asked.map_or_else(|| "undefined".into(), |asked| asked.to_string());
-            refuse!({ "method": method, "threadId": asked }, "{method} is for thread {own}, not thread {named}");
-        }
-        self.read(|view| mochis::refuse_call(view, own, method))?;
-        contacts::refuse_tool(self, own, method)
-    }
-
     /// Answers one request of a client.
     pub fn dispatch(&'static self, caller: Caller, client: ClientId, request: Request) {
         let id = request.id.unwrap_or_else(|| to_raw_value(&()).expect("null"));
@@ -364,25 +398,45 @@ impl App {
         let asked = (Arc::from(&*request.method), caller, Instant::now());
         let refuses = REFUSING.iter().any(|calls| request.method.starts_with(calls));
         let reply = Reply { id, in_pieces: request.progress, asked, refuses };
-        let call = Call { app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
         let Some(route) = self.routes.0.get(&*request.method) else {
-            return call.end(Err(stub::unknown(&request.method)));
+            return self.refuse(client, &reply, &stub::unknown(&request.method));
         };
         if let Err(error) = self.check(caller, route, (&request.method, request.params)) {
-            return call.end(Err(error));
+            return self.refuse(client, &reply, &error);
         }
+        let call = Call { route, app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
         // Where a person looks is known at once: nothing of it is about what was said there.
         let names = call.params.filter(|_| request.method != Focus::NAME);
         let to_come = self.coming.named(names.map_or("", RawValue::get));
         if to_come.is_empty() {
-            return call.run(route);
+            return call.run();
         }
         // What its client asks of others meanwhile is answered.
         let (reply, params) = (call.reply.clone(), call.params.map(ToOwned::to_owned));
         let is_list = LISTING.contains(&&*request.method);
         self.coming.once_here(to_come, is_list, move |here| {
-            let call = Call { app: self, caller, client, reply, params: params.as_deref() };
-            here.map_or_else(|error| call.end(Err(error)), |()| call.run(route));
+            let call = Call { route, app: self, caller, client, reply, params: params.as_deref() };
+            here.map_or_else(|error| call.end(Err(error)), |()| call.run());
         });
+    }
+
+    fn refuse(&self, client: ClientId, reply: &Reply, error: &Error) {
+        self.hub.lock().send(To::Client(client), reply.frame(Err(error)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_that_an_event_makes_old_keeps_its_place() {
+        let routes = crate::methods::routes();
+        for method in APART {
+            assert!(routes.0.contains_key(method), "{method}");
+        }
+        for method in ["workflows.control", "design.read", "panelApps.read", "files.read"] {
+            assert!(!APART.contains(&method), "{method}");
+        }
     }
 }

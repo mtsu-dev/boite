@@ -202,11 +202,12 @@ fn focus(
     let is_writing = thread_id.is_some_and(|thread| protected_thread_ids.contains(&thread.to_string()));
     let client = tx.client;
     tx.then(move |app| {
-        client.inspect(|client| turns::show(app, *client, thread_id, is_writing));
         if let Some(client) = client {
             let mut hub = app.hub.lock();
             hub.look(client, look);
             hub.writes(client, (!protect_all_threads).then_some(protected_thread_ids));
+            drop(hub);
+            turns::show(app, client, thread_id, is_writing);
         }
         look.inspect(|(thread, _)| designs::look(app, *thread));
         app.news.notify_one();

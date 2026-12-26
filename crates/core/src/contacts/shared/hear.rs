@@ -11,7 +11,7 @@ use crate::{
 };
 use api::shared::{Access, Action, Actor, Asked, Place, ReadAsked, Route, Shared, State, ThreadRef};
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json, to_value};
+use serde_json::{Value, json};
 
 const NO_ENDS: &str = "route: member requests require explicit canonical endpoints";
 
@@ -149,7 +149,7 @@ fn changed(tx: &mut Tx, contact: &str, asked: &Asked) -> Result<()> {
     let mut kept = named(tx, contact, asked)?;
     check_owner(tx, &kept, asked)?;
     kept.check_active(tx)?;
-    let next = asked.params.as_ref().and_then(|params| serde_json::from_value::<Access>(params["access"].clone()).ok());
+    let next = asked.params.as_ref().and_then(|params| api::from_value::<Access>(&params["access"]).ok());
     let is_sound = |next: &Access| {
         let compute = &next.compute;
         next.project == *kept.remote()
@@ -225,23 +225,23 @@ fn source_is_heard(db: &Db, who: &Actor) -> Result<()> {
 }
 
 fn params<T: DeserializeOwned>(method: &str, params: Value) -> Result<T> {
-    serde_json::from_value(params).map_err(|error| Error::Invalid(format!("{method}: {error}")))
+    api::from_value(&params).map_err(|error| Error::Invalid(format!("{method}: {error}")))
 }
 
 async fn run(app: &'static App, asking: &Asking, method: &str, given: Value, request: &str) -> Result<Value> {
     Ok(match method {
-        "view" => to_value(&asking.kept.shared)?,
-        "threads" => to_value(app.read(|view| look::listed(view, asking))?)?,
+        "view" => api::to_value(&asking.kept.shared)?,
+        "threads" => api::to_value(&app.read(|view| look::listed(view, asking))?)?,
         "search" => {
             let look::Words { query } = params(method, given)?;
-            to_value(app.read(|view| look::searched(view, asking, &query))?)?
+            api::to_value(&app.read(|view| look::searched(view, asking, &query))?)?
         }
         "read" => {
             let wanted: ReadAsked = params(method, given)?;
-            to_value(app.read(|view| look::shown(view, asking, &wanted))?)?
+            api::to_value(&app.read(|view| look::shown(view, asking, &wanted))?)?
         }
-        "subscribe" => to_value(watch::wanted(app, asking, &params(method, given)?)?)?,
-        "changed" => to_value(watch::heard(app, asking, params(method, given)?)?)?,
+        "subscribe" => api::to_value(&watch::wanted(app, asking, &params(method, given)?)?)?,
+        "changed" => api::to_value(&watch::heard(app, asking, params(method, given)?)?)?,
         _ => work::hear(app, asking, method, given, request).await?,
     })
 }

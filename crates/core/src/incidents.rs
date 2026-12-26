@@ -11,6 +11,7 @@ use crate::{
     devices::Paired,
     error::{Result, refuse},
     mochis::{self, triggers},
+    order,
     router::Routes,
     server,
     settings::settings,
@@ -161,7 +162,7 @@ fn list(db: &Db, caller: Caller, asked: ListParams) -> Result<Listed> {
             && words.split_whitespace().all(says)
     });
     let next_before_id = asked.before_id.and_then(|before| page(&mut incidents, before));
-    incidents.sort_by_key(|it| match it.status {
+    order::by_key(&mut incidents, |it| match it.status {
         IncidentStatus::Resolved => (true, Priority::P0, Reverse(it.resolved_at)),
         _ => (false, it.priority, Reverse(Some(it.created_at))),
     });
@@ -172,7 +173,7 @@ fn list(db: &Db, caller: Caller, asked: ListParams) -> Result<Listed> {
 /// Keeps the last numbers below one, which no change can move to another page, and says where the next page begins.
 fn page(incidents: &mut Vec<Incident>, before: u32) -> Option<u32> {
     incidents.retain(|it| before == 0 || it.id < before);
-    incidents.sort_by_key(|it| Reverse(it.id));
+    order::by_key(incidents, |it| Reverse(it.id));
     let more = incidents.len() > LISTED;
     incidents.truncate(LISTED);
     incidents.last().filter(|_| more).map(|it| it.id)

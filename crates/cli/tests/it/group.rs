@@ -64,12 +64,17 @@ impl End {
     }
 }
 
+/// A letter as its writer sees it.
+pub async fn stands(core: &Core, from: &End, letter: &str) -> Value {
+    let talk = core.call::<AsItIs<talk::Get>>(api::threads::ThreadParams { thread_id: from.thread }).await;
+    assert_eq!(talk["self"]["coreId"], from.core, "an app knows each machine by its id");
+    talk["messages"].as_array().unwrap().iter().find(|it| it["id"] == letter).unwrap().clone()
+}
+
 /// How a letter stands for whoever wrote it, once it is no longer on its way.
 pub async fn settled(core: &mut Core, from: &End, letter: &str) -> Value {
     loop {
-        let talk = core.call::<AsItIs<talk::Get>>(api::threads::ThreadParams { thread_id: from.thread }).await;
-        assert_eq!(talk["self"]["coreId"], from.core, "an app knows each machine by its id");
-        let found = talk["messages"].as_array().unwrap().iter().find(|it| it["id"] == letter).unwrap().clone();
+        let found = stands(core, from, letter).await;
         if !["queued", "received", "uncertain"].contains(&found["status"].as_str().unwrap()) {
             return found;
         }

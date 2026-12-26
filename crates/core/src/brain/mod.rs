@@ -25,6 +25,7 @@ use api::{
 };
 use folder::Folder;
 pub use folder::INSTRUCTIONS;
+use host::task::spawn_blocking;
 use links::Failure;
 pub use links::Ours;
 use parking_lot::Mutex;
@@ -36,7 +37,6 @@ use std::{
     sync::Arc,
 };
 pub use sync::due;
-use tokio::task::spawn_blocking;
 
 pub const KEPT: &str = "brain";
 const KNOWN: &str = "brain-state";
@@ -91,7 +91,7 @@ pub fn routes(routes: &mut Routes) {
 /// Repairs the links that went while no core ran, and pulls what is new if the person wants that.
 pub fn start(app: &'static App) -> Result<()> {
     let config = app.read(|view| config(view))?;
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let alone = app.brain.alone.lock().await;
         let linked = relink(app).await;
         drop(alone);

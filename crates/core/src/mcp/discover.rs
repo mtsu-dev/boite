@@ -107,7 +107,7 @@ async fn refusal(url: &str, target: &Uri) -> Result<Challenge> {
     };
     if let Some(session) = answer.headers().get(SESSION).cloned() {
         let leave = Request::delete(url).header(SESSION, session).body(vec![])?;
-        tokio::spawn(async move { timeout(Duration::from_secs(1), web::open(leave)).await });
+        host::task::spawn(async move { timeout(Duration::from_secs(1), web::open(leave)).await });
     }
     Ok(if answer.status() == StatusCode::UNAUTHORIZED { challenge(answer.headers()) } else { Challenge::default() })
 }

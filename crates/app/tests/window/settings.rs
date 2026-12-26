@@ -210,8 +210,12 @@ fn a_machine_offers_its_builds_when_it_has_a_fleet() {
         let mut window = core.window();
         window.page("Machines and updates");
         window.see("Conversations from other machines");
-        let builds = window.harness.query_by_role_and_label(Role::Switch, "Builds between machines");
         // The fleet runs on Linux only.
-        assert_eq!(builds.is_some(), has_fleet && cfg!(target_os = "linux"));
+        let offers = has_fleet && cfg!(target_os = "linux");
+        if offers {
+            window.see("Builds between machines");
+        }
+        let builds = window.harness.query_by_role_and_label(Role::Switch, "Builds between machines");
+        assert_eq!(builds.is_some(), offers);
     }
 }

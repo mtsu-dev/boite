@@ -10,7 +10,7 @@
 use super::{Given, is_at_work};
 use crate::{
     App, council, drafts,
-    error::Result,
+    error::{Result, log},
     letters,
     store::{Db, Document, Tx},
     threads, turns, workflows,
@@ -20,21 +20,31 @@ use api::{
     threads::{BackgroundWait, Thread},
     turns::{Turn, TurnStatus},
 };
+use host::task::spawn_blocking;
 
 /// Puts a child away if it is over.
 pub fn look(tx: &mut Tx, id: ThreadId) -> Result<()> {
-    let is_there = |child: &Thread| child.parent_thread_id.is_some() && !child.archived;
-    let Some(child) = tx.find::<Thread>(id)?.filter(is_there) else { return Ok(()) };
-    if is_over(tx, &child)? { threads::finish(tx, &child) } else { Ok(()) }
+    let Some(child) = open(tx, id)? else { return Ok(()) };
+    if is_over(tx, &child)? && !drafts::waits(tx, id)? { threads::finish(tx, &child) } else { Ok(()) }
 }
 
-fn is_over(db: &Tx, child: &Thread) -> Result<bool> {
+fn open(db: &Db, id: ThreadId) -> Result<Option<Thread>> {
+    Ok(db.find::<Thread>(id)?.filter(|child| child.parent_thread_id.is_some() && !child.archived))
+}
+
+/// Whether a [look](look) at it is a change.
+fn is_due(db: &Db, id: ThreadId) -> Result<bool> {
+    open(db, id)?.map_or(Ok(false), |child| is_over(db, &child))
+}
+
+/// Whether nobody has anything more for it to do, but for what waits in its [composer](drafts::waits).
+fn is_over(db: &Db, child: &Thread) -> Result<bool> {
     let expects = is_at_work(child)
         || child.background_work.is_some()
         || child.wake.is_some()
         || child.open_questions > 0
         || !child.pull_request_watches.is_empty();
-    if expects || !turns::is_free(db, child.id)? || drafts::waits(db, child.id)? {
+    if expects || !turns::is_free(db, child.id)? {
         return Ok(false);
     }
     let Given { step, council, pass, kept, .. } = Given::of(db, child.id)?;
@@ -90,15 +100,22 @@ pub fn back(tx: &mut Tx, child: ThreadId) -> Result<bool> {
     Ok(true)
 }
 
-/// The last core may have left before it put some of them away, or have been one that kept them all. That can be
-/// thousands to look at, and whoever changes anything waits for each change.
-pub fn sweep(app: &'static App) -> Result<()> {
-    let open = "SELECT id FROM threads WHERE parent IS NOT NULL AND NOT archived";
-    let open = app.read(|view| view.all(open, [], |row| row.get::<_, ThreadId>(0)))?;
-    open.chunks(50).try_for_each(|some| {
-        app.write(|tx| {
-            some.iter().for_each(|id| tx.look_at(*id));
-            Ok(())
-        })
-    })
+/// The last core may have left before it put some of them away, or have been one that kept them all. All that are open
+/// are read to know, so it goes behind the start, and only one that is over is a change.
+pub fn sweep(app: &'static App) {
+    spawn_blocking(move || {
+        let open = "SELECT id FROM threads WHERE parent IS NOT NULL AND NOT archived";
+        let look = |id| match app.read(|view| is_due(view, id)) {
+            Ok(true) => app.write_aside(|tx| {
+                tx.look_at(id);
+                Ok(())
+            }),
+            looked => Some(looked.map(drop)),
+        };
+        let swept = app.read(|view| view.all(open, [], |row| row.get(0)));
+        let swept = swept.and_then(|open: Vec<ThreadId>| open.into_iter().map_while(look).collect::<Result<()>>());
+        if let Err(error) = swept {
+            log!("team: some that are over stay open until the next start: {error:?}");
+        }
+    });
 }

@@ -50,7 +50,7 @@ pub async fn screenshot(ctx: Ctx, asked: ScreenshotParams) -> Result<Shot> {
         let source = picture::size(&whole);
         let seen = crop.map_or(Ok(whole.clone()), |crop| picture::cut(&whole, crop))?;
         let picture = picture::fit(seen, most);
-        capture.keep(taken(CaptureKind::Screenshot, &capture.window, source), &picture, picture.clone())
+        capture.keep(taken(CaptureKind::Screenshot, &capture.window, source), picture.clone(), picture)
     })
     .await
 }
@@ -78,7 +78,7 @@ pub async fn clip(ctx: Ctx, asked: ClipParams) -> Result<Clipped> {
             sheet.lay(&look(&mut view, window)?, at);
         }
         let taken = Taken { frames: Some(frames), ..taken(CaptureKind::Clip, window, source) };
-        Ok(Clipped { sheet: capture.keep(taken, &sheet.into_picture(), first)?, frames, seconds, fps })
+        Ok(Clipped { sheet: capture.keep(taken, sheet.into_picture(), first)?, frames, seconds, fps })
     })
     .await
 }
@@ -86,8 +86,8 @@ pub async fn clip(ctx: Ctx, asked: ClipParams) -> Result<Clipped> {
 impl Capture {
     /// Writes the picture to its file, and says in the conversation that it was taken: `taken` has the size of the
     /// window, and `shown` is what its card has a small copy of.
-    fn keep(&self, taken: Taken, picture: &RgbImage, shown: RgbImage) -> Result<Shot> {
-        let (source, size, bytes) = (taken.size, picture::size(picture), picture::png(picture)?);
+    fn keep(&self, taken: Taken, picture: RgbImage, shown: RgbImage) -> Result<Shot> {
+        let (source, size, bytes) = (taken.size, picture::size(&picture), picture::png(picture)?);
         write(&self.path, &bytes)?;
         let (id, process) = (taken.window_id, taken.process.clone());
         // Never its title, nor what it shows.
@@ -114,6 +114,7 @@ pub fn look(view: &mut View, window: &Window) -> Result<RgbImage> {
     match RgbImage::from_raw(picture.width, picture.height, picture.pixels) {
         Some(picture) if !is_black => Ok(picture),
         _ => refuse!(
+            { "says": "window-black", "name": process(window) },
             "The picture of {} is black: a game that has the whole screen and a protected film cannot be captured.",
             process(window)
         ),

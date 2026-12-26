@@ -17,9 +17,9 @@ use super::{
 use crate::{
     accounts::{set_status, signed_out},
     agent, asks, background, bounds, browser, checkpoints, desktop, drafts,
-    error::Result,
+    error::{Result, log},
     gateway, goals, letters,
-    logs::story,
+    logs::{pace, story},
     messages, mochis, moves, pulls, push, secrets,
     store::Tx,
     talk, team,
@@ -39,6 +39,8 @@ pub enum End {
     Said(Outcome),
     /// It stopped to go on with the same turn, [under other permissions](live::follow).
     StartsOver,
+    /// The gateway refused it with a key that was changed since: the same turn goes on in a process with the new one.
+    HadOldKey,
     /// It stopped to go on with the same turn, in a [compacted copy](copies::step) of its conversation.
     Swaps,
     /// It was to stop for a message that waits, and failed instead. That message comes next, whatever the reason.
@@ -106,6 +108,10 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             leave_open(tx, &turn)?;
             live::go_on(tx, &turn)
         }
+        End::HadOldKey => {
+            leave_open(tx, &turn)?;
+            resume::say_again(tx, &turn, "The last attempt was refused for a key that has changed since.")
+        }
         End::Swaps => {
             leave_open(tx, &turn)?;
             copies::go_on(tx, &turn)
@@ -145,10 +151,16 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             close(tx, turn, TurnStatus::Error, Some(why))
         }
         End::Cut { why, again } => {
-            resume::after_cut(tx, &turn, again, &why)?;
+            let goes_on = resume::after_cut(tx, &turn, again, &why)?;
             match again {
                 Again::HandedOver(at) => close_as(tx, turn, TurnStatus::Stopped, None, false, at),
                 Again::Closed => {
+                    let now = tx.now;
+                    close_as(tx, turn, TurnStatus::Stopped, None, false, now)
+                }
+                // It goes on at once, so nobody reads that it failed. The log keeps what cut it.
+                Again::AfterCrash if goes_on => {
+                    log!("{}: a turn was cut and goes on: {why}", turn.thread_id);
                     let now = tx.now;
                     close_as(tx, turn, TurnStatus::Stopped, None, false, now)
                 }
@@ -175,7 +187,6 @@ fn left_something(turn: &Turn) -> bool {
 
 /// The agent is done with what it was told, and the turn is not over.
 fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    checkpoints::reopen(tx, turn.id)?;
     asks::withdraw(tx, turn.thread_id, None)?;
     threads::count_asks(tx, turn.thread_id)?;
     messages::close(tx, turn.id, MessageState::Complete)
@@ -216,8 +227,7 @@ fn close_as(
         }
         tx.live(move |live| live.clear(thread));
         let id = turn.id;
-        // It is noted already when its agent said the end itself.
-        tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
+        tx.then(move |app| drop(host::task::spawn(checkpoints::after(app, id))));
     }
     // One that nobody waited for is still to be answered.
     let open = tx.one::<u32>("SELECT count(*) FROM questions WHERE thread = ?1", [thread])?.unwrap_or(0);
@@ -240,6 +250,7 @@ fn close_as(
     let ended = turn.clone();
     tx.then(move |app| {
         story::finished(&ended);
+        pace::ended(&ended);
         app.providers.ended.notify_waiters();
         desktop::computer::rest(app, thread);
         // The agent that asked for it hears no more of it.

@@ -52,7 +52,10 @@ pub async fn watch(ctx: Ctx, WatchParams { thread_id, url }: WatchParams) -> Res
             |watch: &&PullRequestWatch| watch.url == link.url && told.get(&watch.url).is_some_and(|it| !it.over);
         let known = watches.iter().find(goes_on).cloned();
         if known.is_none() && watches.len() >= WATCHES {
-            refuse!("a conversation can watch at most {WATCHES} pull requests");
+            refuse!(
+                { "says": "watches-full", "watches": WATCHES },
+                "a conversation can watch at most {WATCHES} pull requests"
+            );
         }
         Ok(known)
     };
@@ -64,7 +67,11 @@ pub async fn watch(ctx: Ctx, WatchParams { thread_id, url }: WatchParams) -> Res
         answered(ctx.app, reading.link.checked_at)?;
         if reading.link.state != PullState::Open {
             let state = if reading.link.state == PullState::Merged { "merged" } else { "closed" };
-            refuse!("pull request #{} is {state}; there is nothing to watch", address.number);
+            refuse!(
+                { "says": "pull-over", "number": address.number, "state": state },
+                "pull request #{} is {state}; there is nothing to watch",
+                address.number
+            );
         }
     }
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
@@ -197,7 +204,7 @@ pub fn due(tx: &mut Tx, url: String) -> Result<()> {
     let next = tx.now + PACE;
     timers::set(tx, &Timer::Pull(url.clone()), next)?;
     tx.then(move |app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             if let Err(error) = read(app, &url).await {
                 log!("watching {url}: {error:?}");
             }

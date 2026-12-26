@@ -9,6 +9,7 @@ mod responses;
 
 use bytes::Bytes;
 use futures_util::stream::{self, BoxStream};
+use host::task::Task;
 use http_body_util::{BodyExt, Either, Full, StreamBody};
 use hyper::{
     Method, Request, Response,
@@ -27,7 +28,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{net::TcpListener, sync::watch, task::JoinHandle, time::sleep};
+use tokio::{net::TcpListener, sync::watch, time::sleep};
 
 /// Where a real agent is. A test of one that is not installed here has nothing to say, and says so.
 pub fn installed(program: &str) -> Option<PathBuf> {
@@ -68,7 +69,7 @@ pub struct Stage {
     /// Where the agent finds the model, without a path.
     pub url: String,
     play: Arc<Mutex<Play>>,
-    server: JoinHandle<()>,
+    server: Task<()>,
 }
 
 #[derive(Default)]
@@ -169,11 +170,11 @@ impl Stage {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let play = Arc::new(Mutex::new(Play { script: script.into_iter().collect(), ..Play::default() }));
         let playing = play.clone();
-        let server = tokio::spawn(async move {
+        let server = host::task::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let playing = playing.clone();
                 let service = service_fn(move |request| answer(playing.clone(), request));
-                tokio::spawn(http1::Builder::new().serve_connection(TokioIo::new(stream), service));
+                host::task::spawn(http1::Builder::new().serve_connection(TokioIo::new(stream), service));
             }
         });
         Self { url, play, server }

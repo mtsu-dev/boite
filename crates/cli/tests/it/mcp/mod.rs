@@ -137,7 +137,7 @@ async fn post<'a>(
     let (host, path) = url.trim_start_matches("http://").split_once('/').unwrap();
     let stream = TokioIo::new(TcpStream::connect(host).await.unwrap());
     let (mut line, connection) = client::conn::http1::handshake(stream).await.unwrap();
-    tokio::spawn(connection);
+    host::task::spawn(connection);
     let mut request = Request::post(format!("/{path}")).header("host", host).header("content-type", "application/json");
     for (name, value) in headers {
         request = request.header(name, value);

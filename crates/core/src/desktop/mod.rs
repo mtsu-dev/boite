@@ -29,21 +29,22 @@ use api::{
     policy::Rule,
     threads::{Thread, ThreadParams},
 };
-use host::{ChildId, Host, Spec, desktop::Way};
+use host::{
+    ChildId, Host, Spec,
+    desktop::Way,
+    task::{Task, spawn_blocking},
+};
 use parking_lot::Mutex;
 use programs::{Program, follow, ready};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::{
-    sync::watch,
-    task::{JoinHandle, spawn_blocking},
-    time::timeout,
-};
+use tokio::{sync::watch, time::timeout};
 
 /// How long a program has to end by itself.
 const GRACE: Duration = Duration::from_secs(2);
@@ -53,7 +54,7 @@ pub struct Desktops {
     /// One start at a time for each conversation.
     starts: Turnstile<ThreadId>,
     /// What follows each program until it ends.
-    followed: Mutex<HashMap<ChildId, JoinHandle<()>>>,
+    followed: Mutex<HashMap<ChildId, Task<()>>>,
     /// Whose desktop is ending, once for each.
     ending: watch::Sender<Vec<ThreadId>>,
     computer: computer::Computer,
@@ -168,7 +169,8 @@ fn support(system: Option<System>) -> (DesktopSupport, Option<(Kind, Vec<PathBuf
 async fn needed(app: &'static App) -> Result<(Kind, Vec<PathBuf>)> {
     let (support, found) = support(computer::acts_here(app).await?);
     let why = support.support.reason.unwrap_or_default();
-    found.ok_or_else(|| Error::Refused(format!("There is no desktop on this machine: {why}.")))
+    let said = json!({ "says": "desktop-none", "why": why });
+    found.ok_or_else(|| Error::Because(format!("There is no desktop on this machine: {why}."), said))
 }
 
 async fn status(Ctx { app, caller, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<StatusAnswer> {
@@ -247,20 +249,23 @@ async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<D
         Kind::Macos => Ok(("background".into(), (0, 0), BTreeMap::new())),
     };
     let children: Vec<_> = parts.iter().map(|part| part.id).collect();
-    let saved =
-        made.map_err(|error| Error::Refused(format!("The desktop did not start: {error:#}."))).and_then(|made| {
-            let (display, size, mut env) = made;
-            env.insert(MARK.into(), id.clone());
-            env.insert("AGENT_DESKTOP_HOME".into(), folder.join("agent-desktop").to_string_lossy().into_owned());
-            let (started_at, parts, programs) = (Time::now(), children.clone(), vec![]);
-            let desktop = Desktop { id, kind, display, size, started_at, env, parts, programs, older: vec![] };
-            app.write(|tx| {
-                // It may have been put away meanwhile, and nobody would end this.
-                active(tx, thread)?;
-                Some(desktop.clone()).put(tx, thread)
-            })?;
-            Ok(desktop)
-        });
+    let failed = |error| {
+        let said = json!({ "says": "desktop-failed", "error": format!("{error:#}") });
+        Error::Because(format!("The desktop did not start: {error:#}."), said)
+    };
+    let saved = made.map_err(failed).and_then(|made| {
+        let (display, size, mut env) = made;
+        env.insert(MARK.into(), id.clone());
+        env.insert("AGENT_DESKTOP_HOME".into(), folder.join("agent-desktop").to_string_lossy().into_owned());
+        let (started_at, parts, programs) = (Time::now(), children.clone(), vec![]);
+        let desktop = Desktop { id, kind, display, size, started_at, env, parts, programs, older: vec![] };
+        app.write(|tx| {
+            // It may have been put away meanwhile, and nobody would end this.
+            active(tx, thread)?;
+            Some(desktop.clone()).put(tx, thread)
+        })?;
+        Ok(desktop)
+    });
     match &saved {
         Ok(desktop) => parts.into_iter().for_each(|part| programs::hold(app, thread, &desktop.id, part)),
         Err(_) => {
@@ -275,10 +280,16 @@ async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<D
 
 fn active(db: &Db, thread: ThreadId) -> Result<()> {
     if db.get::<Thread>(thread)?.archived {
-        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Restore it to use its desktop.");
+        refuse!(
+            { "says": "archived-desktop", "field": "archived", "expected": false },
+            "This conversation is archived. Restore it to use its desktop."
+        );
     }
     if protected::is_bound(db, thread)? {
-        refuse!("This conversation runs under execution protection: what its desktop starts would run outside of it.");
+        refuse!(
+            { "says": "desktop-protected" },
+            "This conversation runs under execution protection: what its desktop starts would run outside of it."
+        );
     }
     Ok(())
 }
@@ -312,7 +323,7 @@ async fn run(Ctx { app, .. }: Ctx, RunParams { thread_id, command, cwd }: RunPar
     let changed = edit(app, thread_id, &desktop.id, |desktop| desktop.add(program))?;
     let Some(desktop) = changed else {
         app.host.discard(child);
-        refuse!("The desktop was stopped meanwhile.")
+        refuse!({ "says": "desktop-stopped" }, "The desktop was stopped meanwhile.")
     };
     if let Some(followed) = followed {
         follow(app, thread_id, &desktop.id, followed);
@@ -333,7 +344,7 @@ fn close(tx: &mut Tx, thread: ThreadId, is_it: impl FnOnce(&Desktop) -> bool) ->
     tx.then(move |app| pointer::stop(app, thread));
     tx.then(move |app| {
         app.desktops.ending.send_modify(|ending| ending.push(thread));
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             end(app, desktop).await;
             app.desktops.ending.send_modify(|ending| {
                 let at = ending.iter().position(|ended| *ended == thread);

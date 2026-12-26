@@ -5,7 +5,7 @@ use crate::{
     App,
     asks::always,
     context,
-    error::{Error, Result},
+    error::{Result, refuse},
     moves,
     providers::{Provider, models},
     store::{Db, Document, Tx},
@@ -17,7 +17,6 @@ use api::{
     agent::Pick,
     threads::{AfterSwitch, CommandsChanged, Switch, SwitchParams, Thread, TitleSource, TitleState, UpdateParams},
 };
-use serde_json::json;
 use tokio::runtime::Handle;
 
 /// Has the agent list its models when one is chosen that nobody could check. It holds the client that chooses, as its
@@ -37,8 +36,10 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     let before = tx.get::<Thread>(asked.thread_id)?;
     moves::refuse_locked(&before)?;
     if asked.expected_selection_version.is_some_and(|seen| seen != before.selection_version) {
-        let message = "The account or the model of this conversation has just changed. Check them, then choose again.";
-        return Err(Error::Because(message.into(), json!({ "threadId": before.id })));
+        refuse!(
+            { "says": "choice-changed", "threadId": before.id },
+            "The account or the model of this conversation has just changed. Check them, then choose again."
+        );
     }
     let mut thread = before.clone();
     if let Some(title) = asked.title.as_ref().filter(|title| !title.is_empty()) {
@@ -113,9 +114,10 @@ fn choose(tx: &mut Tx, thread: &mut Thread, asked: &UpdateParams) -> Result<()> 
 /// Leaves the session of the conversation for one on another account.
 fn go_to(tx: &mut Tx, thread: &mut Thread, account: &Account, provider: &Provider, wants_saved: bool) -> Result<()> {
     if wants_saved && !turns::can_come_back(tx, thread, account)? {
-        let message = "the saved session can no longer resume; review the account switch again";
-        let data = json!({ "field": "accountId", "expected": "an account with a resumable session" });
-        return Err(Error::Because(message.into(), data));
+        refuse!(
+            { "says": "session-gone", "field": "accountId", "expected": "an account with a resumable session" },
+            "the saved session can no longer resume; review the account switch again"
+        );
     }
     provider.runnable()?;
     if account.provider_id != thread.provider_id {
@@ -145,11 +147,16 @@ pub fn refuse_accountless(db: &Db, thread: &Thread) -> Result<()> {
     if db.find::<Account>(thread.account_id)?.is_some() {
         return Ok(());
     }
-    let message = "accountId: The account of this conversation was removed. Choose another one in it first.";
-    let data = json!({
-        "threadId": thread.id, "accountId": thread.account_id, "field": "accountId", "expected": "an existing account",
-    });
-    Err(Error::Because(message.into(), data))
+    refuse!(
+        {
+            "says": "account-gone",
+            "threadId": thread.id,
+            "accountId": thread.account_id,
+            "field": "accountId",
+            "expected": "an existing account"
+        },
+        "accountId: The account of this conversation was removed. Choose another one in it first."
+    )
 }
 
 /// What a conversation keeps of its agent's memory with another account.

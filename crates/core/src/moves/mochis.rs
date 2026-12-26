@@ -32,9 +32,9 @@ use api::{
     threads::Thread,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
+use host::task::spawn_blocking;
 use serde_json::json;
 use std::collections::HashSet;
-use tokio::task::spawn_blocking;
 
 /// How often it is asked at a time, with the files that lacked or what changed on the way, and how many answers in a
 /// row may take nothing.
@@ -43,7 +43,7 @@ const ROUNDS: usize = 6;
 const TOO_OLD: &str = "operation: expected";
 
 pub fn routes(routes: &mut Routes) {
-    routes.call::<MoveMochi, _>(|ctx, asked| async move { tokio::spawn(go(ctx, asked)).await? });
+    routes.call::<MoveMochi, _>(|ctx, asked| async move { host::task::spawn(go(ctx, asked)).await? });
     routes.write::<QueueMochi>(queue);
     routes.write::<CancelMochi>(|tx, MochiParams { agent_id }| {
         let thread = tx.get::<Mochi>(agent_id)?.thread();
@@ -116,7 +116,10 @@ fn refuse_at_work(db: &Db, thread: ThreadId) -> Result<()> {
 
 fn refuse_archived(mochi: &Mochi) -> Result<()> {
     if mochi.profile.own.status == Standing::Archived {
-        refuse!({ "field": "agentId" }, "agents.move: {} is archived; restore it before moving it", mochi.name());
+        refuse!(
+            { "says": "mochi-archived", "name": mochi.name(), "field": "agentId" },
+            "agents.move: {} is archived; restore it before moving it", mochi.name()
+        );
     }
     Ok(())
 }
@@ -125,7 +128,7 @@ fn refuse_archived(mochi: &Mochi) -> Result<()> {
 pub fn queue(tx: &mut Tx, asked: MochiMoveParams) -> Result<Leaving> {
     let now = wish(tx, asked)?;
     rested(tx, now.thread)?;
-    leaving(&now).ok_or_else(|| Error::Refused("This mochi has moved.".into()))
+    leaving(&now).ok_or_else(|| Error::Because("This mochi has moved.".into(), json!({ "says": "mochi-moved" })))
 }
 
 /// Writes down that a mochi goes to a machine, or finds that it does.

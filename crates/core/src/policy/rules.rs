@@ -11,7 +11,7 @@ use api::{
     telemetry::Mode,
 };
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, env, fs, io::ErrorKind, path::PathBuf};
+use std::{collections::BTreeMap, env, fs, io::ErrorKind, iter, path::PathBuf};
 
 /// Far more than every rule takes.
 const MOST: u64 = 256 << 10;
@@ -45,6 +45,11 @@ fn shape(value: &Value) -> String {
         Value::String(text) if text.chars().count() > 60 => json!(format!("{}...", words::start(text, 60))).to_string(),
         value => value.to_string(),
     }
+}
+
+/// Where they may be: the place of this system, and the one that was named to this core alone.
+pub fn places() -> impl Iterator<Item = PathBuf> {
+    iter::once(host::machine::policy()).chain(env::var_os("BOITE_POLICY_FILE").map(PathBuf::from))
 }
 
 pub fn read() -> Rules {
@@ -198,11 +203,11 @@ impl Rules {
 
     /// How something is updated, if that is decided.
     pub fn update(&self, rule: Rule) -> Option<UpdateRule> {
-        serde_json::from_value(self.held.get(&rule)?.clone()).ok()
+        api::from_value(self.held.get(&rule)?).ok()
     }
 
     pub fn analytics(&self) -> Option<Mode> {
-        serde_json::from_value(self.held.get(&Rule::Analytics)?.clone()).ok()
+        api::from_value(self.held.get(&Rule::Analytics)?).ok()
     }
 
     fn has(&self, rule: Rule, is_it: impl Fn(&str) -> bool) -> Option<bool> {

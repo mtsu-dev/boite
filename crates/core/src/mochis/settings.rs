@@ -210,7 +210,7 @@ fn word(key: Key) -> String {
 }
 
 fn read_as<T: DeserializeOwned>(key: Key, wanted: Value) -> Result<T> {
-    serde_json::from_value(wanted).map_err(|_| unfit(key))
+    api::from_value(&wanted).map_err(|_| unfit(key))
 }
 
 /// A number that a person could give, or null. The refusal names the setting that was asked for, which the check of the

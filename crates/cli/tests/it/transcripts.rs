@@ -6,6 +6,7 @@ use crate::{
     core::{Core, Folder, PIXEL, commands, soon},
     outside::{claude, codex, write},
     stage::Say,
+    threads::purged,
 };
 use api::{
     ThreadId,
@@ -139,6 +140,61 @@ async fn old_ones_are_packed_and_erased_as_the_person_chose() {
     core.stop().await;
 }
 
+/// In the folders of the person's own logins too, for only they know whether they still go back to one in a terminal.
+#[tokio::test]
+async fn what_no_conversation_uses_is_packed_by_itself_if_the_person_says_so() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (home, _) = kept(&folder, &core, &["named", "loose"]).await;
+    let path = folder.path().join("project");
+    let project = core.ask::<projects::Add>(json!({ "path": path })).await.id;
+    let own = async |provider: &str, label: &str| {
+        let asked = json!({ "providerId": provider, "label": label, "useDefaultLocation": true });
+        core.ask::<accounts::Add>(asked).await.id
+    };
+    // Two accounts of the same login: what one of them has a conversation in is no loose end of the other.
+    let (one, _, _) = (own("claude", "one").await, own("claude", "other").await, own("codex", "one").await);
+    let cwd = path.to_string_lossy();
+    let projects = project_home(folder.home().join(".claude"), &path);
+    let [taken, left, recent] = ["taken", "left", "recent"].map(|name| projects.join(format!("{name}.jsonl")));
+    let day = folder.path().join("home/.codex/sessions/2026/09/11");
+    let codexes = [("x-1", json!("cli")), ("x-2", spawned("x-1")), ("x-3", spawned("taken")), ("x-4", spawned("x-3"))];
+    let [alone, child, helper, below] = codexes.map(|(session, source)| {
+        let file = day.join(format!("rollout-2026-09-11T08-00-00-{session}.jsonl"));
+        write(&file, &codex(&cwd, session, source));
+        file
+    });
+    for file in [&taken, &left, &recent] {
+        write(file, &claude(&cwd));
+    }
+    core.ask::<Run>(json!({ "projectId": project, "accountId": one, "sessionId": "taken" })).await;
+    let (named, loose) = (home.join("named.jsonl"), home.join("loose.jsonl"));
+    let long_ago = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    // Codex packs the old ones itself.
+    let old = day.join("rollout-2026-09-11T08-00-00-x-5.jsonl.zst");
+    write(&old, &codex(&cwd, "x-5", spawned("taken")));
+    fs::write(&old, zstd::encode_all(&*fs::read(&old).unwrap(), 3).unwrap()).unwrap();
+    for file in [&named, &loose, &taken, &left, &alone, &child, &helper, &below, &old] {
+        fs::File::options().append(true).open(file).unwrap().set_modified(long_ago).unwrap();
+    }
+
+    assert_eq!(choose(&mut core, json!({ "mode": "classic" })).await.compacted, 0, "nobody said so");
+    let done = choose(&mut core, json!({ "mode": "classic", "unlinked": true })).await;
+    assert_eq!((done.compacted, done.erased), (3, 0), "one that another began goes with it");
+    assert!([&loose, &left, &alone, &child].iter().all(|file| !file.exists()));
+    assert!([&named, &taken, &recent, &helper, &below, &old].iter().all(|file| file.exists()));
+    let packed = folder.data().join("packed");
+    assert!(unpacked(&packed.join("session-left/left/left.jsonl.zst")).contains("List the files"));
+    let forecast = core.ask::<Preview>(json!({ "policy": settings::TranscriptPolicy::default() })).await;
+    assert_eq!(forecast.unlinked.sessions, 1, "the one that is not old yet");
+    core.stop().await;
+}
+
+/// How a Codex says that another began it.
+fn spawned(parent: &str) -> Value {
+    json!({ "subagent": { "thread_spawn": { "parent_thread_id": parent, "depth": 1 } } })
+}
+
 /// Until the person chooses to keep them, and never what another conversation needs or a file of the person's own.
 #[tokio::test]
 async fn what_an_agent_kept_goes_with_a_conversation_that_is_gone() {
@@ -172,10 +228,10 @@ async fn what_an_agent_kept_goes_with_a_conversation_that_is_gone() {
     assert!(all.iter().all(|session| file(session).exists()), "it may come back");
     journal.execute("UPDATE trash SET at = at - ?1", [MONTH]).unwrap();
     core.ask::<settings::Set>(json!({ "threadDeletionRetentionDays": 29 })).await;
-    let left = journal.query_row("SELECT count(*) FROM trash", [], |row| row.get::<_, i64>(0)).unwrap();
+    purged(&folder).await;
     // A core does not end before its work on the disk is done.
     core.stop().await;
-    assert_eq!((left, all.map(|session| file(session).exists())), (0, [false, false, false, true, true]));
+    assert_eq!(all.map(|session| file(session).exists()), [false, false, false, true, true]);
     assert!(!home.join("before").exists());
 }
 
@@ -204,10 +260,10 @@ async fn beside_the_usual_login_only_what_the_person_chose_takes_files() {
 
     delete(&core, "before").await;
     core.ask::<settings::Set>(json!({ "threadDeletionRetentionDays": 29 })).await;
-    let left = journal.query_row("SELECT count(*) FROM trash", [], |row| row.get::<_, i64>(0)).unwrap();
+    purged(&folder).await;
     // A core does not end before its work on the disk is done.
     core.stop().await;
-    assert_eq!((left, all.map(|session| file(session).exists())), (0, [true; 7]), "nobody chose yet");
+    assert_eq!(all.map(|session| file(session).exists()), [true; 7], "nobody chose yet");
 
     core = Core::start(&folder).await;
     delete(&core, "gone").await;

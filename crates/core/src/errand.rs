@@ -60,7 +60,7 @@ impl Accounts {
         all.retain(|_, account| *account.borrow() || account.receiver_count() > 0);
         let account = all.entry(id).or_insert_with(|| watch::Sender::new(false));
         if *account.borrow() {
-            refuse!({ "accountId": id }, "this account is being removed");
+            refuse!({ "says": "account-leaving", "accountId": id }, "this account is being removed");
         }
         Ok(account.subscribe())
     }
@@ -138,6 +138,13 @@ impl Errand {
             && !text.is_empty()
         {
             child.write(text);
+        }
+    }
+
+    /// Ends it now. What it said until then, and how it ended, are still to be heard.
+    pub fn kill(&self) {
+        if let Some(child) = &self.child {
+            child.kill(Duration::ZERO);
         }
     }
 

@@ -180,11 +180,20 @@ fn ready(ctx: Ctx, thread: ThreadId, id: &MobileId) -> Result<Target> {
     check(ctx, thread)?;
     let all = ctx.app.mobiles.all.lock();
     let Some(device) = all.known.get(id).filter(|_| all.shows(thread, id)) else {
-        refuse!({ "deviceId": id }, "{id} is not open in this conversation; open it first");
+        refuse!(
+            { "says": "device-closed", "id": id, "deviceId": id },
+            "{id} is not open in this conversation; open it first"
+        );
     };
     match &device.boot {
         Boot::Done(serial) => Ok(Target { mobile: device.mobile.clone(), serial: serial.clone() }),
-        Boot::Going { .. } => refuse!({ "deviceId": id }, "{} is still starting", device.mobile.name),
+        Boot::Going { .. } => {
+            refuse!(
+                { "says": "device-starting", "name": device.mobile.name, "deviceId": id },
+                "{} is still starting",
+                device.mobile.name
+            )
+        }
         Boot::Failed(why) => refuse!({ "deviceId": id }, "{why}"),
     }
 }
@@ -197,9 +206,13 @@ fn only(ctx: Ctx, asked: &DeviceParams) -> Result<MobileId> {
     let ids: Vec<_> = shown.into_iter().map(|shown| shown.device_id).collect();
     match (&asked.device_id, &ids[..]) {
         (Some(id), _) if ids.contains(id) => Ok(id.clone()),
-        (Some(id), _) => refuse!({ "deviceId": id }, "{id} is not open in this conversation"),
+        (Some(id), _) => {
+            refuse!({ "says": "device-closed", "id": id, "deviceId": id }, "{id} is not open in this conversation")
+        }
         (None, [id]) => Ok(id.clone()),
-        (None, []) => refuse!({ "threadId": asked.thread_id }, "no device is open in this conversation"),
+        (None, []) => {
+            refuse!({ "says": "device-none", "threadId": asked.thread_id }, "no device is open in this conversation")
+        }
         (None, ids) => {
             refuse!({ "threadId": asked.thread_id }, "several devices are open; name one: {}", names(ids))
         }
@@ -276,7 +289,10 @@ async fn open(ctx: Ctx, asked: OpenParams) -> Result<Opened> {
         if !all.shows(thread, &id) {
             let shown = all.shown.entry(thread).or_default();
             if shown.len() >= MOST {
-                refuse!({ "threadId": thread }, "a conversation shows at most {MOST} devices; close one first");
+                refuse!(
+                    { "says": "devices-full", "max": MOST, "threadId": thread },
+                    "a conversation shows at most {MOST} devices; close one first"
+                );
             }
             shown.push((id.clone(), Time::now()));
         }

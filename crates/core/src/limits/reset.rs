@@ -60,7 +60,7 @@ pub fn take_over(tx: &mut Tx, attempts: BTreeMap<String, Value>) -> Result<()> {
 /// Why none was spent, or why nobody knows.
 enum Failed {
     /// None was, so the next attempt is another one.
-    Settled(String),
+    Settled(Error),
     Unsure(Error),
 }
 
@@ -72,12 +72,13 @@ impl From<Error> for Failed {
 
 type Spent = Result<ResetOutcome, Failed>;
 
-fn settled<T>(why: &str) -> Result<T, Failed> {
-    Err(Failed::Settled(why.into()))
+fn settled<T>(said: Value, why: &str) -> Result<T, Failed> {
+    Err(Failed::Settled(Error::Because(why.into(), said)))
 }
 
-fn unsure<T>(why: impl Into<String>) -> Result<T, Failed> {
-    Err(Failed::Unsure(Error::Refused(why.into())))
+fn unsure<T>(name: &str, why: &str) -> Result<T, Failed> {
+    let why = format!("{why} Refresh the limits before trying again.");
+    Err(Failed::Unsure(Error::Because(why, json!({ "says": "reset-unsure", "name": name }))))
 }
 
 /// What an attempt works with.
@@ -117,15 +118,14 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
                 _ => reset.of_claude().await,
             }
         };
-        let late = || unsure("The provider could not confirm the reset. Refresh the limits before trying again.");
+        let late = || unsure(&account.provider_id, "The provider could not confirm the reset.");
         let spent = timeout(PATIENCE, spend).await.unwrap_or_else(|_| late());
         if !matches!(spent, Err(Failed::Unsure(_))) {
             // Before anything else can fail: a second attempt would spend another one.
             app.write(|tx| Attempt::forget(tx, login.clone()))?;
         }
         spent.map_err(|failed| match failed {
-            Failed::Settled(why) => Error::Refused(why),
-            Failed::Unsure(error) => error,
+            Failed::Settled(error) | Failed::Unsure(error) => error,
         })
     };
     let outcome = app.limits.resets.get(login.clone(), spend).await?;
@@ -140,17 +140,24 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
 fn check(app: &'static App, account: &Account) -> Result<Source> {
     let provider = app.providers.get(&account.provider_id)?;
     if !matches!(&*provider.id, "claude" | "codex") {
-        refuse!("Banked resets are not supported for {}.", account.provider_id);
+        refuse!(
+            { "says": "reset-unknown", "name": provider.name },
+            "Banked resets are not supported for {}.",
+            account.provider_id
+        );
     }
     provider.allowed()?;
     let Some(source) = Source::of(&provider, account) else {
-        refuse!("Turn this provider on in Settings > Providers before using a reset.");
+        refuse!(
+            { "says": "reset-off", "name": provider.name },
+            "Turn this provider on in Settings > Providers before using a reset."
+        );
     };
     if account.status == AccountStatus::Unauthenticated {
-        refuse!("Sign in to this account before using a reset.");
+        refuse!({ "says": "reset-signed-out", "name": provider.name }, "Sign in to this account before using a reset.");
     }
     if app.read(|view| is_unwanted(view, account.id))? {
-        refuse!("Enable quota monitoring for this account before using a reset.");
+        refuse!({ "says": "reset-unwatched" }, "Enable quota monitoring for this account before using a reset.");
     }
     Ok(source)
 }
@@ -169,7 +176,10 @@ impl Reset<'_> {
     async fn of_claude(&self) -> Spent {
         let (app, account) = (self.app, self.account);
         if claude::version(app, account).is_none() {
-            return settled("Check the installed Claude version in Providers before using a reset.");
+            return settled(
+                json!({ "says": "reset-version" }),
+                "Check the installed Claude version in Providers before using a reset.",
+            );
         }
         let home = accounts::home(app, account)?;
         // Without a folder of its own, Claude Code keeps it beside the usual one.
@@ -178,24 +188,30 @@ impl Reset<'_> {
         let read = |file: &Path| -> Option<Value> { serde_json::from_slice(&fs::read(file).ok()?).ok() };
         let (Some(login), Some(state)) = (claude::login(app, account)?, read(&beside.join(".claude.json"))) else {
             return settled(
+                json!({ "says": "reset-files" }),
                 "Claude .credentials.json and .claude.json must be readable JSON files for this account. Check its \
                  connection in Providers.",
             );
         };
         let Some(token) = text(&login, "/claudeAiOauth/accessToken") else {
             return settled(
+                json!({ "says": "reset-files" }),
                 "Claude .credentials.json: claudeAiOauth.accessToken must be a non-empty string. Connect this account \
                  in Providers.",
             );
         };
         let Some(organization) = text(&state, "/oauthAccount/organizationUuid") else {
             return settled(
+                json!({ "says": "reset-files" }),
                 "Claude .claude.json: oauthAccount.organizationUuid must be a non-empty string. Connect this account \
                  in Providers.",
             );
         };
         if !organization.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-            return settled("Claude .claude.json: oauthAccount.organizationUuid is not the id of an organization.");
+            return settled(
+                json!({ "says": "reset-files" }),
+                "Claude .claude.json: oauthAccount.organizationUuid is not the id of an organization.",
+            );
         }
         let grant = match self.attempt.credit.clone() {
             Some(grant) => grant,
@@ -216,8 +232,11 @@ impl Reset<'_> {
             Some("not_limited") => Ok(ResetOutcome::NothingToReset),
             Some("already_used") => Ok(ResetOutcome::AlreadyRedeemed),
             Some("ineligible") => Ok(ResetOutcome::NoCredit),
-            Some("cooldown") => settled("Claude resets are cooling down. Try again later."),
-            _ => unsure("The provider could not confirm the reset. Refresh the limits before trying again."),
+            Some("cooldown") => settled(
+                json!({ "says": "reset-later", "name": "Claude" }),
+                "Claude resets are cooling down. Try again later.",
+            ),
+            _ => unsure("Claude", "The provider could not confirm the reset."),
         }
     }
 
@@ -227,34 +246,38 @@ impl Reset<'_> {
         let builder = parts.headers.iter().fold(builder, |builder, (name, value)| builder.header(name, value));
         let request = claude::sign(self.app, self.account, token, builder).body(body).map_err(Error::from)?;
         let Some(answer) = page::send(request).await else {
-            return unsure("Claude could not confirm the reset request. Refresh the limits before trying again.");
+            return unsure("Claude", "Claude could not confirm the reset request.");
         };
         match answer.status() {
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                settled("Sign in to this Claude account again before using a reset.")
-            }
-            StatusCode::TOO_MANY_REQUESTS => settled("Claude is rate limiting resets. Try again later."),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => settled(
+                json!({ "says": "reset-signed-out", "name": "Claude" }),
+                "Sign in to this Claude account again before using a reset.",
+            ),
+            StatusCode::TOO_MANY_REQUESTS => settled(
+                json!({ "says": "reset-later", "name": "Claude" }),
+                "Claude is rate limiting resets. Try again later.",
+            ),
             status if !status.is_success() => {
-                unsure(format!("Claude could not confirm the reset request (HTTP {}).", status.as_u16()))
+                unsure("Claude", &format!("Claude could not confirm the reset request (HTTP {}).", status.as_u16()))
             }
-            _ => serde_json::from_slice(answer.body()).or_else(|_| {
-                unsure("Claude could not confirm the reset response. Refresh the limits before trying again.")
-            }),
+            _ => serde_json::from_slice(answer.body())
+                .or_else(|_| unsure("Claude", "Claude could not confirm the reset response.")),
         }
     }
 
     async fn of_codex(&self) -> Spent {
-        const UNSURE: &str = "Codex could not confirm the reset. Refresh the limits before trying again.";
-        let Ok(mut codex) = codex::Talk::open(self.app, self.account).await else { return unsure(UNSURE) };
+        const UNSURE: &str = "Codex could not confirm the reset.";
+        let Ok(mut codex) = codex::Talk::open(self.app, self.account).await else { return unsure("Codex", UNSURE) };
         let credit = match self.attempt.credit.clone() {
             Some(credit) => credit,
             None => {
                 // Its own words can hold what the server of the account answered.
                 let Ok(Ok(said)) = codex.ask("account/rateLimits/read", json!({})).await else {
-                    return unsure(UNSURE);
+                    return unsure("Codex", UNSURE);
                 };
                 if !is_whole(&said) {
                     return settled(
+                        json!({ "says": "reset-partial", "name": "Codex" }),
                         "Codex did not report all available reset details. Refresh the limits or update Codex before \
                          using a reset.",
                     );
@@ -268,9 +291,8 @@ impl Reset<'_> {
         };
         let spend = json!({ "idempotencyKey": self.attempt.name, "creditId": credit });
         let Ok(Ok(said)) = codex.ask("account/rateLimitResetCredit/consume", spend).await else {
-            return unsure(UNSURE);
+            return unsure("Codex", UNSURE);
         };
-        ResetOutcome::deserialize(&said["outcome"])
-            .or_else(|_| unsure("The provider could not confirm the reset. Refresh the limits before trying again."))
+        api::from_value(&said["outcome"]).or_else(|_| unsure("Codex", "The provider could not confirm the reset."))
     }
 }

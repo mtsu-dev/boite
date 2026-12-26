@@ -20,7 +20,7 @@ const LIMIT: Duration = Duration::from_secs(15);
 /// The settings of a gateway that runs here, whatever a client says of its address.
 pub fn here(enabled: bool, port: u16) -> Result<SubscriptionProxy> {
     let address = format!("http://127.0.0.1:{port}");
-    Ok(serde_json::from_value(json!({
+    Ok(api::from_value(&json!({
         "enabled": enabled, "kind": ProxyKind::Douane, "mode": ProxyMode::Local, "baseUrl": format!("{address}/v1"),
         "dashboardUrl": format!("{address}/admin/"),
     }))?)
@@ -62,7 +62,7 @@ pub async fn ready(app: &'static App) {
 pub fn prepare(tx: &mut Tx) {
     tx.then(|app| {
         if plugins::has_douane(app) {
-            tokio::spawn(make_key(app));
+            host::task::spawn(make_key(app));
         }
     });
 }

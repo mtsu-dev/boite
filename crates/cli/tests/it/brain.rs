@@ -293,7 +293,7 @@ async fn what_comes_in_is_seen_while_others_look() {
     let readers: Vec<_> = (0..4)
         .map(|_| {
             let client = core.client.clone();
-            tokio::spawn(async move { while client.call::<Get>(&Empty {}).await.is_ok() {} })
+            host::task::spawn(async move { while client.call::<Get>(&Empty {}).await.is_ok() {} })
         })
         .collect();
     for name in ["one.md", "two.md", "three.md", "four.md", "five.md", "six.md"] {

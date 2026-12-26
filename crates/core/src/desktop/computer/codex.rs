@@ -209,7 +209,7 @@ fn answer(result: Value) -> Result<Answer, String> {
         #[serde(default)]
         is_error: bool,
     }
-    let Ok(Tool { content, structured_content: structured, is_error }) = serde_json::from_value(result) else {
+    let Ok(Tool { content, structured_content: structured, is_error }) = api::from_value(&result) else {
         return Err("the broker answered without content".into());
     };
     Ok(Answer { content, structured, is_error })

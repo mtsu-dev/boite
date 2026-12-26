@@ -117,10 +117,14 @@ async fn run(app: &'static App, plugin: &Installed, args: Vec<String>) -> Result
     let folder = plugin.dev.clone().unwrap_or_else(|| disk::folder(app, id));
     let ran = command::execute(app, id, &program, args, (env, &folder), (LIMIT, MOST)).await?;
     let Some(status) = ran.status else {
-        refuse!("{id} did not finish within {} seconds.", LIMIT.as_secs());
+        refuse!(
+            { "says": "plugin-slow", "id": id, "seconds": LIMIT.as_secs() },
+            "{id} did not finish within {} seconds.",
+            LIMIT.as_secs()
+        );
     };
     if ran.is_cut {
-        refuse!("{id} output exceeds {} MB.", MOST >> 20);
+        refuse!({ "says": "plugin-long", "id": id, "most": MOST >> 20 }, "{id} output exceeds {} MB.", MOST >> 20);
     }
     if !status.success() {
         let how = status.code().map_or_else(|| "was killed".into(), |code| format!("failed with exit code {code}"));
@@ -148,7 +152,7 @@ impl Changing {
     fn begin(app: &'static App, provider: &str) -> Result<Self> {
         let changing = &mut app.plugins.lock().changing;
         if changing.is_some() {
-            refuse!("Wait for the current plugin operation to finish.");
+            refuse!({ "says": "plugin-busy" }, "Wait for the current plugin operation to finish.");
         }
         *changing = Some(provider.into());
         Ok(Self(app))
@@ -180,7 +184,9 @@ pub async fn change(Ctx { app, .. }: Ctx, asked: AccountParams) -> Result<Vec<Po
         (_, None) => return Err(unfit("email", "an email address", "plugin email must be an email address".into())),
     };
     let known = known(app, &id);
-    let Ok(mut known) = known.try_lock() else { refuse!("Wait for the current plugin operation to finish.") };
+    let Ok(mut known) = known.try_lock() else {
+        refuse!({ "says": "plugin-busy" }, "Wait for the current plugin operation to finish.")
+    };
     let _held = hold::shared(app, &id)?;
     let changing = Changing::begin(app, &provider)?;
     until_free(app, &provider).await?;

@@ -102,9 +102,9 @@ pub async fn list(boite: Boite) -> Result<Said> {
     {
         lines.push("Results arrive as messages: keep working or end your turn, do not poll.".into());
     }
-    let mut value = json!(team);
-    value["workflows"] = json!(runs);
-    value["councils"] = json!(councils);
+    let mut value = api::to_value(&team)?;
+    value["workflows"] = api::to_value(&runs)?;
+    value["councils"] = api::to_value(&councils)?;
     if !detailed {
         let runs = runs
             .iter()
@@ -137,7 +137,7 @@ pub async fn spawn(boite: Boite) -> Result<Said> {
         "worktree": boite.args.has("--worktree"), "context": context(&boite.args)?,
         "machine": own("--machine"), "project": own("--project"),
     });
-    let child = boite.call::<Spawn>(serde_json::from_value(params)?).await?;
+    let child = boite.call::<Spawn>(api::from_value(&params)?).await?;
     let all = rows(std::slice::from_ref(&child))?;
     let (row, thread) = (&all[0], &all[0].thread);
     let by = match &*child.profile_id {
@@ -212,7 +212,7 @@ pub async fn stop(boite: Boite) -> Result<Said> {
     let mut lines = vec![format!("stopped: {}", answer.stopped)];
     let pending = answer.pending.filter(|pending| *pending > 0);
     lines.extend(pending.map(|pending| format!("stops awaiting another machine: {pending}")));
-    let mut value = json!(answer);
+    let mut value = api::to_value(&answer)?;
     if agent_id.is_none() {
         let config = boite.call::<Get>(ThreadParams { thread_id }).await?.config;
         if config.paused {

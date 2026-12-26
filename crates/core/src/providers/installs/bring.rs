@@ -8,6 +8,7 @@ use crate::{
     token,
     web::{self, Heard},
 };
+use host::task::spawn_blocking;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -15,7 +16,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use tokio::{task::spawn_blocking, time::sleep};
+use tokio::time::sleep;
 
 /// How long a server may say nothing.
 const SILENCE: Duration = Duration::from_secs(30);

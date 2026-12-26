@@ -134,7 +134,7 @@ pub fn admit(app: &'static App, client: ClientId, thread: ThreadId) -> Result<()
         let hub = app.hub.lock();
         viewers.0.retain(|(client, thread), _| hub.watches(*client, Audience::Watchers(*thread)));
         if viewers.0.len() >= VIEWERS {
-            refuse!("too many remote browser viewers");
+            refuse!({ "says": "viewers-full" }, "too many remote browser viewers");
         }
         viewers.0.insert(
             (client, thread),
@@ -168,7 +168,7 @@ async fn frame(Ctx { app, client, .. }: Ctx, asked: FrameParams) -> Result<Frame
     let mut screen = held.tab.watch(width, quality).await.map_err(failed)?;
     let (mut until, mut is_same) = (start + FIRST, false);
     while let Ok(picture) = timeout_at(until.into(), screen.next()).await {
-        let Some(picture) = picture else { refuse!("that browser tab is closed") };
+        let Some(picture) = picture else { refuse!({ "says": "tab-closed" }, "that browser tab is closed") };
         match answer(&held, &picture, asked.after.as_deref(), start) {
             FrameAnswer::Same { .. } => {
                 (until, is_same) = (start + SAME, true);
@@ -178,7 +178,9 @@ async fn frame(Ctx { app, client, .. }: Ctx, asked: FrameParams) -> Result<Frame
         }
     }
     // Until Chrome drew the page nobody knows what it shows.
-    let Some(id) = asked.after.filter(|_| is_same) else { refuse!("the page is loading; ask for the next frame") };
+    let Some(id) = asked.after.filter(|_| is_same) else {
+        refuse!({ "says": "page-loading" }, "the page is loading; ask for the next frame")
+    };
     let waited_ms = start.elapsed().as_millis() as u64;
     Ok(FrameAnswer::Same { unchanged: true, id, tab_id: held.name, at: Time::now(), waited_ms })
 }
@@ -213,7 +215,9 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, mut input }: InputPa
     let Some((aim, held)) = aimed(app, viewer, &frame_id)? else {
         // The link of a viewer may stall while they drag: the page is let go of all the same.
         let press = if is_up { app.browsers.presses.lock().lift(viewer) } else { None };
-        let Some(press) = press else { refuse!("refresh the live browser before interacting") };
+        let Some(press) = press else {
+            refuse!({ "says": "page-stale" }, "refresh the live browser before interacting")
+        };
         press.let_go().await;
         return Ok(done);
     };
@@ -229,7 +233,7 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, mut input }: InputPa
         }
     }
     if size_of(&input).is_some_and(|size| size != (aim.width, aim.height)) {
-        refuse!("the browser viewport changed; refresh before tapping");
+        refuse!({ "says": "page-resized" }, "the browser viewport changed; refresh before tapping");
     }
     let there = {
         let page = held.tab.page();
@@ -246,7 +250,7 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, mut input }: InputPa
             | Gesture::Pointer { action: PointerAction::Up, .. }
     );
     if !there && !anywhere {
-        refuse!("the page changed; wait for a fresh frame before interacting");
+        refuse!({ "says": "page-changed" }, "the page changed; wait for a fresh frame before interacting");
     }
     if matches!(
         input,
@@ -299,7 +303,7 @@ async fn selection(
 ) -> Result<SelectionAnswer> {
     admit(app, client, thread_id)?;
     let aimed = aimed(app, (client, thread_id), &frame_id)?;
-    let Some((_, held)) = aimed else { refuse!("refresh the live browser before copying") };
+    let Some((_, held)) = aimed else { refuse!({ "says": "page-stale" }, "refresh the live browser before copying") };
     timeout(FIRST, held.tab.selection()).await.map_err(anyhow::Error::from)?.map_err(failed)
 }
 

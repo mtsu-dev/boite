@@ -79,7 +79,10 @@ fn with_usage(db: &Db, mut run: Run) -> Result<Run> {
 /// The conversation that runs a plan, once it may, and the names its steps can use.
 fn may_plan(db: &Db, thread: ThreadId) -> Result<(Thread, Vec<String>)> {
     if team::paused(db, thread)?.is_some() {
-        refuse!("subagents are paused for this thread; the owner resumes them in Subagents > Settings");
+        refuse!(
+            { "says": "team-paused", "threadId": thread },
+            "subagents are paused for this thread; the owner resumes them in Subagents > Settings"
+        );
     }
     Ok((db.get(thread)?, team::profiles(db, thread)?))
 }
@@ -90,12 +93,15 @@ fn may_start(db: &Db, thread: ThreadId) -> Result<(Thread, Vec<String>)> {
         refuse!("a workflow step or delegated agent cannot start a workflow; ask its parent");
     }
     if root.archived {
-        refuse!("cannot start a workflow on an archived thread");
+        refuse!({ "says": "archived-run", "threadId": thread }, "cannot start a workflow on an archived thread");
     }
     let open = "SELECT count(*) FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused')";
     let open = db.one::<i64>(open, [thread])?.unwrap_or_default();
     if open >= RUNS {
-        refuse!("this thread already has {open} unfinished workflows; stop or finish one first");
+        refuse!(
+            { "says": "runs-full", "open": open, "threadId": thread },
+            "this thread already has {open} unfinished workflows; stop or finish one first"
+        );
     }
     may_plan(db, thread)
 }

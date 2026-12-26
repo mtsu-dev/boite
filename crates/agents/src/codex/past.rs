@@ -27,6 +27,7 @@ impl Reader for File {
                 past.id = string(&body["id"]);
                 past.cwd = body["cwd"].as_str().map(|cwd| cwd.trim_start_matches(r"\\?\").into());
                 past.is_subagent = !(body["source"].is_string() || body["source"].is_null());
+                past.parent = string(&body["source"]["subagent"]["thread_spawn"]["parent_thread_id"]);
             }
             ("turn_context", _) => past.model = string(&body["model"]).or(past.model.take()),
             ("event_msg", "item_completed") => self.item(&body["item"], past, &at),

@@ -200,7 +200,7 @@ pub fn due(tx: &mut Tx) -> Result<()> {
     }
     look(tx)?;
     tx.then(|app| {
-        tokio::spawn(async {
+        host::task::spawn(async {
             looked(app).await;
             let Status { version, pending_move, .. } = status(app);
             let Some((version, PendingMove { install: MoveInstall::Auto, .. })) = version.zip(pending_move) else {
@@ -235,15 +235,18 @@ async fn follow(Ctx { app, .. }: Ctx, FollowParams { channel, consent }: FollowP
     policy::check(Rule::UpdatesServer)?;
     match app.update.place {
         Place::Folder(_) => {}
-        Place::Phone(_) => {
-            refuse!("This Boite follows the channel that the Boite Server app is set to. Change it there.")
-        }
-        Place::Image => {
-            refuse!("This Boite is in a container, which follows its image: pull the nightly or the latest one.")
-        }
-        Place::Elsewhere => {
-            refuse!("Only a server that a systemd user service runs keeps a channel. This Boite follows its own build.")
-        }
+        Place::Phone(_) => refuse!(
+            { "says": "channel-app" },
+            "This Boite follows the channel that the Boite Server app is set to. Change it there."
+        ),
+        Place::Image => refuse!(
+            { "says": "channel-container" },
+            "This Boite is in a container, which follows its image: pull the nightly or the latest one."
+        ),
+        Place::Elsewhere => refuse!(
+            { "says": "channel-systemd" },
+            "Only a server that a systemd user service runs keeps a channel. This Boite follows its own build."
+        ),
     }
     app.write(|tx| {
         let status = step(tx, Event::Follow(channel))?;
@@ -271,7 +274,7 @@ async fn everything(Ctx { app, .. }: Ctx, params: EverythingParams) -> Result<St
     let refused = params.server.and_then(|version| app.write(|tx| install(tx, version)).err());
     let app_error = params.app.as_deref().and_then(|version| app.update.window.refusal(version));
     if let Some(version) = params.app.filter(|_| app_error.is_none()) {
-        tokio::spawn(window::ask(app, version));
+        host::task::spawn(window::ask(app, version));
     }
     Ok(Started {
         agents,
@@ -329,8 +332,12 @@ fn step(tx: &mut Tx, event: Event) -> Result<Status> {
     }
     if other.is_some() || discriminant(&before) != discriminant(&after) {
         let work = match &after {
-            State::Checking(_) => Some(tokio::spawn(work::check(app, updates.chosen.lock().channel)).abort_handle()),
-            State::Downloading(release, _) => Some(tokio::spawn(work::bring_in(app, release.clone())).abort_handle()),
+            State::Checking(_) => {
+                Some(host::task::spawn(work::check(app, updates.chosen.lock().channel)).abort_handle())
+            }
+            State::Downloading(release, _) => {
+                Some(host::task::spawn(work::bring_in(app, release.clone())).abort_handle())
+            }
             // The same work goes on.
             State::Waiting(_) => updates.work.lock().take(),
             _ => None,

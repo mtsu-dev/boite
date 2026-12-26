@@ -74,7 +74,7 @@ pub fn start(app: &'static App) -> Result<()> {
     if !cfg!(target_os = "linux") || is_off || !(socket.exists() || Path::new(SHIM).exists()) {
         return Ok(());
     }
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let mut wait = SOON;
         loop {
             // It is away while the system starts again.
@@ -95,7 +95,7 @@ async fn watch(app: &'static App, socket: &Path, wait: &mut Duration) -> io::Res
     let (answers, mut waiting) = unbounded_channel::<String>();
     answers.send(json!({ "op": "root", "root": { "do": "watch" } }).to_string()).ok();
     *app.root.0.lock() = Some(answers);
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         while let Some(line) = waiting.recv().await {
             if writes.write_all(format!("{line}\n").as_bytes()).await.is_err() {
                 break;
@@ -125,7 +125,7 @@ async fn watch(app: &'static App, socket: &Path, wait: &mut Duration) -> io::Res
 
 fn hear(app: &'static App, mut said: Value) -> Result<()> {
     if let Some(ask) = said.get_mut("ask") {
-        let held = serde_json::from_value::<Held>(ask.take())?;
+        let held = api::from_value::<Held>(&ask.take())?;
         let number = held.id.strip_prefix('r').unwrap_or_default();
         if held.argv.is_empty() || !(1..=20).contains(&number.len()) || !number.bytes().all(|it| it.is_ascii_digit()) {
             log!("the root command {:?} makes no sense", held.id);

@@ -2,7 +2,7 @@
 
 use super::{
     Place, Spending, span, spender,
-    sums::{Models, Sorted, Total, add, over},
+    sums::{Models, Ran, Sorted, Total, add, over, total},
 };
 use crate::{error::Result, projects};
 use api::{
@@ -31,14 +31,15 @@ impl Spending<'_> {
         let is_asked = |place: &Place| may_ask && project_id.is_none_or(|project| project == place.project);
         let Counted { models, days, places } = self.counted(&edges, is_asked)?;
 
-        let wanted = provider_id.as_deref();
+        let (ran, wanted) = (models.ran(&self.prices), provider_id.as_deref());
         let mut by_project = BTreeMap::<Option<ProjectId>, Total>::new();
         let mut incognito = Total::default();
         let mut spenders = vec![];
         for place in &places {
-            by_project.entry(place.project).or_default().join(self.total(&models, &place.sums, None));
+            let all = total(&ran, &place.sums, None);
+            by_project.entry(place.project).or_default().join(all);
             if is_asked(place) {
-                let total = self.total(&models, &place.sums, wanted);
+                let total = if wanted.is_some() { total(&ran, &place.sums, wanted) } else { all };
                 incognito.join(if place.is_incognito { total } else { Total::default() });
                 spenders.extend(place.id.filter(|_| !(self.is_guest && place.is_gone)).map(|id| (id, total)));
             }
@@ -49,7 +50,7 @@ impl Spending<'_> {
             (!(removed && self.is_guest)).then_some(Project { project_id, name, removed, turns, usage })
         });
         Ok(Past {
-            rows: self.rows(&models, &days, wanted),
+            rows: rows(&ran, &days, wanted),
             threads: self.ranked(spenders, wanted)?,
             projects: projects.collect(),
             pricing: self.prices.pricing(),
@@ -81,43 +82,39 @@ impl Spending<'_> {
         Ok(Counted { models, days, places })
     }
 
-    /// A row for each model that ran a turn on a day.
-    fn rows(&self, models: &Models, days: &[Sorted], wanted: Option<&str>) -> Vec<Row> {
-        let mut rows = vec![];
-        for (bucket, sums) in days.iter().enumerate() {
-            for (sums, (provider, model)) in sums.iter().zip(&models.0) {
-                if sums.turns > 0 && wanted.is_none_or(|wanted| wanted == provider) {
-                    let (Total { usage, turns, reported, priced, estimated }, price) =
-                        sums.priced(&self.prices, model.as_deref());
-                    let (provider_id, model) = (provider.clone(), model.clone());
-                    rows.push(Row { bucket, provider_id, model, turns, reported, priced, estimated, usage, price });
-                }
-            }
-        }
-        rows
-    }
-
-    /// All together, or what one provider ran of it.
-    pub(super) fn total(&self, models: &Models, sums: &Sorted, wanted: Option<&str>) -> Total {
-        let mut total = Total::default();
-        for (sums, (provider, model)) in sums.iter().zip(&models.0) {
-            if sums.turns > 0 && wanted.is_none_or(|wanted| wanted == provider) {
-                total.join(sums.priced(&self.prices, model.as_deref()).0);
-            }
-        }
-        total
-    }
-
     /// Those that are first by any of the measures a person can choose.
     fn ranked(&self, all: Vec<(ThreadId, Total)>, wanted: Option<&str>) -> Result<Vec<Spender>> {
         let measures: [fn(&Total) -> f64; 3] =
             [|total| total.usage.tokens() as f64, Total::cost, |total| total.turns as f64];
         let mut first = BTreeSet::new();
         for measure in measures {
-            let mut order: Vec<_> = (0..all.len()).filter(|place| measure(&all[*place].1) > 0.0).collect();
-            order.sort_by(|one, other| measure(&all[*other].1).total_cmp(&measure(&all[*one].1)));
-            first.extend(order.into_iter().take(RANKED));
+            // There are many of them and few that count, so the rest is never put in order.
+            let mut most = Vec::with_capacity(RANKED + 1);
+            for (place, (_, total)) in all.iter().enumerate() {
+                let much = measure(total);
+                let at = most.partition_point(|(more, _)| *more >= much);
+                if much > 0.0 && at < RANKED {
+                    most.insert(at, (much, place));
+                    most.truncate(RANKED);
+                }
+            }
+            first.extend(most.into_iter().map(|(_, place)| place));
         }
         first.into_iter().map(|place| Ok(spender(self.thread(all[place].0)?, all[place].1, wanted))).collect()
     }
+}
+
+/// A row for each model that ran a turn on a day.
+fn rows(ran: &[Ran], days: &[Sorted], wanted: Option<&str>) -> Vec<Row> {
+    let mut rows = vec![];
+    for (bucket, sums) in days.iter().enumerate() {
+        for (sums, Ran { provider, model, quote }) in sums.iter().zip(ran) {
+            if sums.turns > 0 && wanted.is_none_or(|wanted| wanted == *provider) {
+                let Total { usage, turns, reported, priced, estimated } = sums.priced(*quote);
+                let (provider_id, model, price) = (provider.to_string(), model.map(Into::into), sums.price(*quote));
+                rows.push(Row { bucket, provider_id, model, turns, reported, priced, estimated, usage, price });
+            }
+        }
+    }
+    rows
 }

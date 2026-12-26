@@ -104,8 +104,8 @@ pub async fn ask(app: &'static App, id: &str) -> Result<Job> {
             app.write(|tx| lose(tx, id, "Source could not verify project base"))?;
             return Err(error);
         }
-        let mut what = serde_json::to_value(task)?;
-        what["source"] = serde_json::to_value(source)?;
+        let mut what = api::to_value(&task)?;
+        what["source"] = api::to_value(&source)?;
         what["repository"] = json!(repository);
         queue::ask_as(app, &asking, "compute.start", &what, &task.request_id).await
     } else {
@@ -231,7 +231,7 @@ pub fn heard(app: &'static App, asking: &Asking, ids: Vec<String>) -> Result<Don
     if !is_sound || !is_known? {
         refuse!("compute.changed: expected an existing job on the sender host");
     }
-    tokio::spawn(ask_all(app, ids));
+    host::task::spawn(ask_all(app, ids));
     Ok(DONE)
 }
 
@@ -252,7 +252,7 @@ pub fn look_again(app: &'static App, contact: &str) {
     );
     match app.read(|view| view.rows::<Work>(&filter, [contact])) {
         Ok(works) if works.is_empty() => {}
-        Ok(works) => drop(tokio::spawn(ask_all(app, works.into_iter().map(|work| work.job.id).collect()))),
+        Ok(works) => drop(host::task::spawn(ask_all(app, works.into_iter().map(|work| work.job.id).collect()))),
         Err(error) => log!("contacts: {error:?}"),
     }
 }

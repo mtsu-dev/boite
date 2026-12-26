@@ -115,7 +115,7 @@ async fn open(plan: &Plan, config: Option<String>, child: &mut Option<Child>) ->
         .map_err(|_| anyhow!("OpenCode serve did not report its loopback URL within 15 seconds"))?;
     let line = line.ok().flatten().context("OpenCode serve exited before reporting its loopback URL")?;
     // What else it says has to go somewhere.
-    tokio::spawn(async move { while let Ok(Some(_)) = said.next_line().await {} });
+    host::task::spawn(async move { while let Ok(Some(_)) = said.next_line().await {} });
     let url = address(&line).context("OpenCode serve readiness must contain an http://127.0.0.1 URL")?;
     let server = Server { url, key: format!("Basic {}", STANDARD.encode(format!("opencode:{password}"))) };
     let answer = timeout(READY, web::dial(server.request("GET", "/api/event", None)?, None))

@@ -1,6 +1,9 @@
 //! What differs from one system to another. Each file offers the same functions. A phone runs the kernel of Linux, so
 //! `linux` is every Unix but macOS.
 
+// Those of if-watch for Linux weigh a megabyte in the program, to read what nobody here asks.
+#[cfg_attr(target_os = "linux", path = "linux/addresses.rs")]
+mod addresses;
 #[cfg(any(windows, target_os = "macos"))]
 mod came;
 #[cfg(unix)]
@@ -24,6 +27,8 @@ pub use unix::*;
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+
+pub use addresses::Addresses;
 
 pub mod sherpa;
 
@@ -70,6 +75,13 @@ pub enum Wish {
 
 /// Whether to look into a folder, by its path in the one that is watched.
 pub type Enters = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
+/// Whether the system tells of each change of a file, there or not: nobody hears what is done behind a link, nor what
+/// another machine does to its disk.
+pub fn is_told(path: &Path) -> bool {
+    let is_link = |path: &Path| path.symlink_metadata().is_ok_and(|it| it.is_symlink());
+    !path.ancestors().any(is_link) && path.ancestors().find(|path| path.exists()).is_some_and(is_heard)
+}
 
 /// What is at a path, or behind an open file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,4 +237,23 @@ fn short_name(dir: &Path) -> io::Result<String> {
     let mut hash = DefaultHasher::new();
     real(dir)?.hash(&mut hash);
     Ok(format!("{:016x}", hash.finish()))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn nobody_hears_what_is_done_behind_a_link() {
+        let folder = env::temp_dir().join(format!("boite-told-{}", process::id()));
+        fs::create_dir_all(folder.join("real")).unwrap();
+        let folder = real(&folder).unwrap();
+        fs::write(folder.join("real/file"), "").unwrap();
+        symlink("real/file", folder.join("file")).unwrap();
+        symlink("real", folder.join("linked")).unwrap();
+        let told = ["real/file", "real/none/none", "file", "linked/file"].map(|name| is_told(&folder.join(name)));
+        assert_eq!(told, [true, true, false, false]);
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

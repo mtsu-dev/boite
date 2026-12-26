@@ -9,12 +9,14 @@ use super::macos as system;
 pub use system::mouse;
 pub(super) mod family;
 mod files;
+mod keeper;
 mod look;
 mod terminal;
 mod wish;
 
 pub use family::{Table, begin};
 pub use files::*;
+pub use keeper::Keeper;
 pub use look::{look, look_at, make_file, open_itself};
 pub use system::{SIMULATORS, Walls, computer, desktop, view};
 pub use terminal::{Screen, conpty, open, sandbox_path, shell};
@@ -23,7 +25,7 @@ pub use wish::told_to_end;
 use super::{Driven, Moved, Process, Usage, short_name};
 use crate::{
     command::locate,
-    frame::{Bounds, Exit, News},
+    frame::{Bounds, Exit},
 };
 use anyhow::{Context, Result};
 use family::{Family, lead};
@@ -48,8 +50,8 @@ use std::{
     time::Duration,
 };
 pub use system::{
-    Changes, FOLLOWS, METERS, Orphans, Tree, adapters, certificates, documents, fence, graphics, launcher, machine,
-    read_once, share_memory, start_key,
+    Changes, FOLLOWS, METERS, Orphans, Tree, adapters, certificates, documents, fence, give_back_memory, graphics,
+    is_heard, launcher, machine, read_once, share_memory, start_key,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -222,19 +224,6 @@ pub fn detached(program: &Path, dir: &Path) -> io::Result<Option<std::process::C
     lead(&mut command).spawn().map(Some)
 }
 
-/// These systems hold a program to nothing that another asks for. What takes too much memory is ended by the core.
-pub struct Keeper;
-
-impl Keeper {
-    pub fn new(_tell: impl Fn(News)) -> io::Result<Self> {
-        Ok(Self)
-    }
-
-    pub fn hold(&self, _bounds: Bounds) {}
-
-    pub fn end(&self) {}
-}
-
 /// A child and everything it started, as one thing.
 pub struct Group {
     family: Family,
@@ -243,8 +232,12 @@ pub struct Group {
 }
 
 impl Group {
+    /// Starts it, as an agent that somebody keeps or as anything else.
     pub fn spawn(command: &mut Command, agent: Option<(&Keeper, &str)>) -> io::Result<(Child, Self)> {
         lead(command.as_std_mut());
+        if let Some((keeper, _)) = agent {
+            keeper.take(command.as_std_mut());
+        }
         let (child, family) = Family::spawn(command, agent.is_some())?;
         Ok((child, Self { family, polite: Signal::TERM }))
     }

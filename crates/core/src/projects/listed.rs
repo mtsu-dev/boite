@@ -204,7 +204,9 @@ fn blank(now: Time, name: String, path: String) -> Project {
 
 /// The project of the conversations that are about none, made when first asked for.
 pub fn drafts(ctx: Ctx) -> Result<Project> {
-    let Some(folder) = drafts_folder() else { refuse!("This machine has no home folder: set BOITE_DRAFTS_DIR.") };
+    let Some(folder) = drafts_folder() else {
+        refuse!({ "says": "home-none" }, "This machine has no home folder: set BOITE_DRAFTS_DIR.")
+    };
     if let Err(error) = fs::create_dir_all(&folder) {
         refuse!({ "path": folder }, "the drafts folder cannot be made: {error}");
     }

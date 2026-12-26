@@ -4,6 +4,7 @@ use super::{Mochi, all, profile, settings::meant};
 use crate::{
     App, disk,
     error::{Error, Result, refuse},
+    order,
     router::Ctx,
     store::Tx,
     token::hash,
@@ -168,7 +169,7 @@ fn forget_unworn(app: &'static App) -> Result<()> {
             unworn.push((file.metadata()?.modified()?, file.path()));
         }
     }
-    unworn.sort_by(|one, other| other.cmp(one));
+    order::by(&mut unworn, |one, other| other.cmp(one));
     let is_old = |at: &SystemTime| SystemTime::now().duration_since(*at).unwrap_or_default() > UNWORN;
     for (_, (_, path)) in unworn.iter().enumerate().filter(|(at, (since, _))| *at >= SPARE || is_old(since)) {
         fs::remove_file(path)?;

@@ -3,7 +3,7 @@
 use crate::error::{Error, Result, refuse};
 use api::windows::{Crop, Size, Thumbnail, USUAL, Unit};
 use base64::prelude::{BASE64_STANDARD, Engine};
-use image::{GenericImageView as _, ImageFormat, Rgb, RgbImage, codecs::jpeg::JpegEncoder, imageops};
+use image::{DynamicImage, GenericImageView as _, ImageFormat, Rgb, RgbImage, codecs::jpeg::JpegEncoder, imageops};
 use std::io::Cursor;
 
 /// The longest side a picture may be asked for in, and that of the small one of a card.
@@ -72,9 +72,9 @@ pub fn cut(picture: &RgbImage, crop: Crop) -> Result<RgbImage> {
     Ok(imageops::crop_imm(picture, x, y, wide, high).to_image())
 }
 
-pub fn png(picture: &RgbImage) -> Result<Vec<u8>> {
+pub fn png(picture: RgbImage) -> Result<Vec<u8>> {
     let mut bytes = Cursor::new(vec![]);
-    picture.write_to(&mut bytes, ImageFormat::Png)?;
+    DynamicImage::from(picture).write_to(&mut bytes, ImageFormat::Png)?;
     Ok(bytes.into_inner())
 }
 

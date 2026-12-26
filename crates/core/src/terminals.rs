@@ -194,7 +194,10 @@ fn attach(
 ) -> Result<()> {
     let mut shells = app.terminals.shells.lock();
     match shells.get(&id) {
-        Some(shell) if shell.closing => refuse!("This terminal is still closing. Open it again in a moment."),
+        Some(shell) if shell.closing => refuse!(
+            { "says": "terminal-closing" },
+            "This terminal is still closing. Open it again in a moment."
+        ),
         Some(shell) => drop(shell.asks.send(Ask::Resize(size))),
         None => {
             let (spec, shell) = start()?;
@@ -215,13 +218,17 @@ fn place(db: &Db, thread: ThreadId) -> Result<String> {
     let thread = db.get::<Thread>(thread)?;
     if thread.archived {
         refuse!(
-            { "threadId": thread.id, "field": "archived", "expected": false },
+            { "says": "archived-terminals", "threadId": thread.id, "field": "archived", "expected": false },
             "This conversation is archived. Restore it to use its terminals."
         );
     }
     moves::refuse_locked(&thread)?;
     if !Path::new(&thread.cwd).is_dir() {
-        refuse!("The working directory {} does not exist any more.", thread.cwd);
+        refuse!(
+            { "says": "terminal-folder", "folder": thread.cwd },
+            "The working directory {} does not exist any more.",
+            thread.cwd
+        );
     }
     Ok(thread.cwd)
 }
@@ -280,7 +287,7 @@ pub async fn are_back(app: &App) {
 /// Starts the task of a shell. Whoever calls this holds the list, which the task needs to say anything.
 fn follow(app: &'static App, id: TerminalId, child: Child) -> Running {
     let (asks, mut asked) = unbounded_channel();
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let exit_code = serve(app, id, child, &mut asked).await;
         let mut shells = app.terminals.shells.lock();
         if let Err(error) = app.write(|tx| tx.remove::<Saved>(id)) {
@@ -367,7 +374,7 @@ async fn end(app: &App, id: TerminalId) -> Result<Done> {
         shell.asks.clone()
     };
     if timeout(Duration::from_secs(5), ends.closed()).await.is_err() {
-        refuse!("The terminal does not end.");
+        refuse!({ "says": "terminal-stuck" }, "The terminal does not end.");
     }
     Ok(DONE)
 }

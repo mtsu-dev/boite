@@ -6,14 +6,16 @@ use crate::{
     git::{Git, records},
 };
 use api::projects::Files;
+use host::task::spawn_blocking;
+use parking_lot::Mutex;
 use std::{
     cmp::Reverse,
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
-use tokio::task::spawn_blocking;
 
 /// How many files outside a repository are looked at, and how many of a repository, whose list costs git little.
 const WALKED: usize = 20_000;
@@ -30,8 +32,36 @@ pub struct Names {
     capped: bool,
 }
 
-/// The files of a project that answer a query, the best first.
+/// How long an answer does before the first letter of a name.
+const RECENT: Duration = Duration::from_secs(60);
+
+/// What a project answered last before the first letter of a name and when, by the folder and how many were asked for.
+pub type Openings = Mutex<HashMap<(PathBuf, usize), (Instant, Files)>>;
+
+/// The files of a project that answer a query, the best first. Git takes its time in a large project: before the first
+/// letter a [recent](RECENT) answer does, and the next one is made meanwhile, with the list the letters are looked for in.
 pub async fn files(app: &'static App, root: PathBuf, query: String, limit: usize) -> Result<Files> {
+    if !query.trim().is_empty() {
+        return ranked(app, root, query, limit).await;
+    }
+    let opening = (root, limit);
+    let is_there = tokio::fs::metadata(&opening.0).await.is_ok();
+    let last = {
+        let mut openings = app.openings.lock();
+        openings.retain(|_, (at, _)| at.elapsed() < RECENT);
+        openings.get(&opening).filter(|_| is_there).map(|(_, files)| files.clone())
+    };
+    let next = async move {
+        let files = ranked(app, opening.0.clone(), query, limit).await?;
+        app.openings.lock().insert(opening, (Instant::now(), files.clone()));
+        Ok(files)
+    };
+    let Some(last) = last else { return next.await };
+    host::task::spawn(next);
+    Ok(last)
+}
+
+async fn ranked(app: &'static App, root: PathBuf, query: String, limit: usize) -> Result<Files> {
     let names = app.names.keep(root.clone(), KEPT, async { Ok(Arc::new(names(root, LISTED).await?)) }).await?;
     let rank = move || {
         let words: Vec<_> = query.to_lowercase().split_whitespace().map(String::from).collect();

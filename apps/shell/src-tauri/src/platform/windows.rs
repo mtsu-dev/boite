@@ -69,7 +69,7 @@ pub(crate) fn idle_ms() -> Option<u64> {
 
 /// Whether the window in front belongs to `window`: itself or a dialog it owns.
 /// A webview's own focus can stay true behind other windows; this cannot.
-pub(crate) fn foreground(window: &tauri::Window) -> bool {
+pub(crate) fn foreground<R: tauri::Runtime>(window: &tauri::Window<R>) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, GA_ROOTOWNER};
     let Ok(hwnd) = window.hwnd() else { return false };
     // SAFETY: neither call takes a pointer it keeps; a null foreground (the lock screen) is handled.

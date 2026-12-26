@@ -7,9 +7,9 @@ use crate::{
     router::Ctx,
 };
 use api::git::{DiffParams, GitChangeStatus, GitDiff};
+use host::task::spawn_blocking;
 use serde_json::{Value, json};
 use std::path::Path;
-use tokio::task::spawn_blocking;
 
 const PATH: &str = "git.diff path";
 
@@ -67,7 +67,7 @@ pub(super) async fn diff(ctx: Ctx, asked: DiffParams) -> Result<GitDiff> {
         (Side::Large, _) | (_, Side::Large) => {
             let most = files::COMPARED;
             refuse!(
-                { "path": path, "ref": revision, "ceilingBytes": most },
+                { "says": "diff-large", "most": most >> 20, "path": path, "ref": revision, "ceilingBytes": most },
                 "git.diff will not read {path}: it is over {} MB on one side",
                 most >> 20
             );

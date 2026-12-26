@@ -1,5 +1,6 @@
 //! Why turns failed, each under the few causes that can be told from what was said.
 
+use crate::order;
 use api::{
     ThreadId, TurnId,
     logs::{Origin, Record, TurnTrouble},
@@ -75,7 +76,7 @@ pub fn of(records: &[Record]) -> Vec<TurnTrouble> {
         } += 1;
     }
     let mut told: Vec<_> = causes.into_values().map(|(_, trouble)| trouble).collect();
-    told.sort_by_key(|trouble| Reverse((trouble.failed, trouble.threads)));
+    order::by_key(&mut told, |trouble| Reverse((trouble.failed, trouble.threads)));
     told
 }
 

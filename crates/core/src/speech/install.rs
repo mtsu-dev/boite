@@ -18,6 +18,7 @@ use api::{
     Empty,
     speech::{Backend, Config, Engine, InstallParams, Status, UninstallParams},
 };
+use host::task::Task;
 use parking_lot::Mutex;
 use std::{
     env::consts::{ARCH, OS},
@@ -28,7 +29,7 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
     },
 };
-use tokio::{sync::Notify, task::JoinHandle};
+use tokio::sync::Notify;
 
 #[derive(Default)]
 pub struct Installs {
@@ -55,7 +56,7 @@ struct Going {
     whole: u64,
     stop: Arc<Notify>,
     /// `None` once somebody waits for its end.
-    work: Option<JoinHandle<()>>,
+    work: Option<Task<()>>,
 }
 
 /// A model, and the path that won over it.
@@ -111,7 +112,7 @@ fn kind(id: &str) -> Option<Backend> {
 /// Refuses while somebody dictates, for the model of that dictation would go.
 fn check_free(app: &App, what: &str) -> Result<()> {
     if !app.speech.asked.lock().is_empty() || app.speech.installs.removes.load(Relaxed) {
-        refuse!("Wait for the current operation to finish before {what}.");
+        refuse!({ "says": "speech-busy" }, "Wait for the current operation to finish before {what}.");
     }
     Ok(())
 }
@@ -146,13 +147,16 @@ pub async fn install(Ctx { app, .. }: Ctx, InstallParams { model, url }: Install
 fn begin(app: &'static App, shelf: &Shelf, id: &str, added: Option<Added>) -> Result<bool> {
     let (needed, runtime) = (kind(id), Runtime::of(kind(id), OS, ARCH));
     if needed.is_some() && runtime.is_none() {
-        refuse!("Boite has nothing that runs this model on {OS} with {ARCH}.");
+        refuse!(
+            { "says": "speech-system", "os": OS, "arch": ARCH },
+            "Boite has nothing that runs this model on {OS} with {ARCH}."
+        );
     }
     let runtime = runtime.filter(|_| !shelf.runs(needed));
     let had_model = shelf.has(id);
     let mut state = app.speech.installs.state.lock();
     if state.going.is_some() {
-        refuse!("A download is already running. Wait for it, or cancel it.");
+        refuse!({ "says": "speech-downloading" }, "A download is already running. Wait for it, or cancel it.");
     }
     (state.error, state.landed) = (None, None);
     if runtime.is_none() && had_model {
@@ -167,7 +171,7 @@ fn begin(app: &'static App, shelf: &Shelf, id: &str, added: Option<Added>) -> Re
     // The size of a link is only known once its server says it.
     let whole =
         if added.is_some() && !had_model { 0 } else { steps.iter().map(|step| step.archive.archive_bytes).sum() };
-    let work = tokio::spawn(work(app, id.into(), added.filter(|_| !had_model), steps, stop.clone()));
+    let work = host::task::spawn(work(app, id.into(), added.filter(|_| !had_model), steps, stop.clone()));
     state.going = Some(Going { id: id.into(), has_runtime, far: 0, whole, stop, work: Some(work) });
     Ok(false)
 }
@@ -201,7 +205,7 @@ async fn work(app: &'static App, id: String, added: Option<Added>, steps: Vec<St
     let (shelf, before) = (shelf(app), app.speech.kept.lock().file.config.clone());
     let is_new = !shelf.has(&id);
     // On its own, so that whatever goes wrong with it is heard of here.
-    let mut brings = tokio::spawn(bring(app, added, steps));
+    let mut brings = host::task::spawn(bring(app, added, steps));
     let done = tokio::select! {
         done = &mut brings => Some(done.map_err(Error::from).flatten()),
         () = stop.notified() => {

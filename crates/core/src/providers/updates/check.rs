@@ -69,7 +69,7 @@ pub fn due(tx: &mut Tx) -> Result<()> {
     timers::set(tx, &Timer::Updates, tx.now + if waits { SOON } else { EVERY })?;
     if !is_off && !waits {
         tx.then(move |app| {
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 let done = async {
                     if !is_recent {
                         look(app).await?;
@@ -105,7 +105,7 @@ pub async fn check(app: &'static App) -> Result<()> {
 /// Reads every agent, once for all who ask meanwhile.
 pub async fn look(app: &'static App) -> Result<()> {
     // It goes on when whoever asked first is gone.
-    app.providers.checks.get((), async { tokio::spawn(read_all(app)).await? }).await
+    app.providers.checks.get((), async { host::task::spawn(read_all(app)).await? }).await
 }
 
 async fn read_all(app: &'static App) -> Result<()> {

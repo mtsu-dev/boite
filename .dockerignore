@@ -29,6 +29,8 @@
 **/*.db*
 **/test
 **/tests
+!.cargo/
+!.cargo/**
 !Cargo.toml
 !Cargo.lock
 !crates/

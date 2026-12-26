@@ -94,7 +94,7 @@ pub fn record(tx: &mut Tx, kept: &Kept, who: &Actor, action: Action, what: What,
 
 /// How something is written for the other side and the clients.
 fn word<T: serde::Serialize>(of: &T) -> Result<String> {
-    Ok(serde_json::from_value(serde_json::to_value(of)?)?)
+    Ok(api::from_value(&api::to_value(&of)?)?)
 }
 
 /// Rows of JSON, as what they are.

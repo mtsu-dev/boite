@@ -4,9 +4,9 @@
 //! leaves the journal once its pack has what was said in it. A pack is a folder, `packed/<conversation>/`, which says by
 //! itself what it is [about](About).
 //!
-//! Only the files of one conversation are ever touched. What an agent keeps beside the login it has by itself may be of
-//! what the person has in a terminal too, or in another Boite: there, only what the person chose takes files away, and
-//! only those of a session that a conversation here names.
+//! Of a conversation, only its own files are ever touched. What an agent keeps beside the login it has by itself may be
+//! of what the person has in a terminal too, or in another Boite: there, only what the person chose takes files away. It
+//! takes those of a session that no conversation here names only if they asked for that by itself.
 
 mod contents;
 mod gone;
@@ -16,12 +16,12 @@ mod read;
 mod work;
 
 pub use contents::{Session, take_over};
-pub use gone::{Gone, erase, gone, leave};
+pub use gone::{Gone, at_once, erase_last, gone, leave, named};
 
 use crate::{
     App, accounts, attachments,
     error::{Result, refuse},
-    import,
+    import, order,
     outside::{self, Kept},
     router::{Ctx, Routes},
     settings::settings,
@@ -39,11 +39,11 @@ use api::{
 };
 use pack::{Seen, all, weight};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{BufRead as _, BufReader, Read as _},
+    io::Read as _,
+    iter,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -53,8 +53,6 @@ pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// A deletion may be taken back for this long, even when it is packed at once.
 const REGRET: Duration = Duration::from_secs(60);
 pub const ABOUT: &str = "about.json";
-/// How much of a file its first line may be.
-const HEAD: u64 = 1 << 20;
 /// How many files a forecast packs a piece of, and how large a piece.
 const SAMPLE: (usize, u64) = (6, 1 << 20);
 
@@ -86,6 +84,11 @@ pub fn policy(db: &Db) -> Result<Option<TranscriptPolicy>> {
         TranscriptMode::Storage => after([Some(30), Some(30), None, None]),
         TranscriptMode::Custom => chosen.custom.unwrap_or_else(|| after([None, None, usual, None])),
     }))
+}
+
+/// Whether the person has what no conversation names packed by itself, and in their own folders too.
+fn takes_unlinked(db: &Db) -> Result<bool> {
+    Ok(settings(db)?.transcript_storage.as_ref().is_some_and(|chosen| chosen.unlinked))
 }
 
 /// The person chose otherwise. The first look is after so long.
@@ -159,11 +162,11 @@ impl Old {
 
 /// A session of an agent, under the folder of the login that has it: none for the one that an agent has by itself, which
 /// several accounts may be.
-type Owned = (Option<String>, String);
+pub type Owned = (Option<String>, String);
 
 struct Plan {
     old: Vec<Old>,
-    /// What no conversation names, beside the logins of this core.
+    /// What no conversation names. Beside the login that an agent has by itself, only if the person asked for it.
     unlinked: HashMap<Owned, Vec<Seen>>,
     bytes: u64,
 }
@@ -210,7 +213,7 @@ fn on_disk(app: &'static App, whose: Whose) -> Result<HashMap<Owned, Vec<Seen>>>
         kept.retain(|kept| host::real(&kept.file).is_ok_and(|file| file.starts_with(&within)));
         let above = if protocol == Protocol::Codex { above(&kept) } else { HashMap::new() };
         // The one of the conversation itself comes first.
-        kept.sort_by_key(|kept| above.contains_key(&kept.session));
+        order::by_key(&mut kept, |kept| above.contains_key(&kept.session));
         for Kept { file, session } in kept {
             let session = above.get(&session).cloned().unwrap_or(session);
             let beside = all(&file.with_extension(""));
@@ -221,30 +224,49 @@ fn on_disk(app: &'static App, whose: Whose) -> Result<HashMap<Owned, Vec<Seen>>>
     Ok(found)
 }
 
+/// The session whose agent began the one of this file. Only Codex keeps both side by side.
+fn parent(file: &Path) -> Option<String> {
+    file.file_name()?.to_str().filter(|name| name.starts_with("rollout-"))?;
+    outside::parent(pack::open(file).ok()?)
+}
+
 /// Codex keeps what each agent did that another one started in a file like any other. Here are those it is packed and
 /// erased with: the session at the top, as far as its file is here.
 fn above(kept: &[Kept]) -> HashMap<String, String> {
     let parent = |Kept { file, session }: &Kept| {
-        let mut line = vec![];
-        BufReader::new(pack::open(file).ok()?.take(HEAD)).read_until(b'\n', &mut line).ok()?;
-        let about = serde_json::from_slice::<Value>(&line).ok()?;
-        let parent = about.pointer("/payload/source/subagent/thread_spawn/parent_thread_id")?.as_str()?;
-        let is_here = parent != session && kept.iter().any(|kept| kept.session == parent);
-        is_here.then(|| (session.clone(), parent.to_string()))
+        let parent = parent(file)?;
+        let is_here = parent != *session && kept.iter().any(|kept| kept.session == parent);
+        is_here.then(|| (session.clone(), parent))
     };
     let parents: HashMap<_, _> = kept.iter().filter_map(parent).collect();
     let top = |session: &String| {
         // No more steps than there are, should two name each other.
-        let line = std::iter::successors(parents.get(session), |above| parents.get(*above));
+        let line = iter::successors(parents.get(session), |above| parents.get(*above));
         line.take(parents.len()).last().filter(|top| *top != session).cloned()
     };
     parents.keys().filter_map(|session| Some((session.clone(), top(session)?))).collect()
 }
 
+/// Those that no conversation names, whatever the account, and whose agent was begun by none that one names.
+fn unnamed(mut disk: HashMap<Owned, Vec<Seen>>, named: &[Owned]) -> HashMap<Owned, Vec<Seen>> {
+    let named: HashSet<&str> = named.iter().map(|(_, session)| &**session).collect();
+    disk.retain(|(_, session), _| !named.contains(&**session));
+    let parents: HashMap<_, _> = disk
+        .iter()
+        .filter_map(|((_, session), files)| Some((session.clone(), parent(&files.first()?.path)?)))
+        .collect();
+    disk.retain(|(_, session), _| {
+        let mut above = iter::successors(parents.get(session), |above| parents.get(*above)).take(parents.len());
+        !above.any(|above| named.contains(&**above))
+    });
+    disk
+}
+
 fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Plan> {
     let mut disk = on_disk(app, Whose::Ours)?;
+    let (is_beside, takes_unlinked) = app.read(|view| Ok((import::is_beside(view)?, takes_unlinked(view)?)))?;
     // Beside a Boite that may still be at work, it is what the conversations of that one go on from.
-    if !app.read(|view| import::is_beside(view))? {
+    if !is_beside {
         disk.extend(on_disk(app, Whose::Theirs)?);
     }
     let bytes = disk.values().map(weight).sum();
@@ -259,7 +281,7 @@ fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Plan> {
             .into_iter()
             .map(|(data, at)| Ok((serde_json::from_str(&data)?, Some(at))))
             .collect::<Result<Vec<_>>>()?;
-        Ok((view.rows::<Thread>("true", [])?, gone, gone::owned(view)?, gone::named(view, "true", [])?))
+        Ok((view.rows::<Thread>("true", [])?, gone, gone::owned(view)?, named(view, "true", [])?))
     })?;
     let is_old = |(thread, deleted): &(Thread, Option<Time>)| match deleted {
         Some(_) => is_due(*deleted, policy.deleted_compact_days) || is_due(*deleted, policy.deleted_erase_days),
@@ -279,9 +301,9 @@ fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Plan> {
             (deleted.is_some() || !sessions.is_empty()).then_some(Old { thread, deleted, sessions })
         });
     let old = old.collect();
-    named.iter().for_each(|key| drop(disk.remove(key)));
-    disk.retain(|(folder, _), _| folder.is_some());
-    Ok(Plan { old, unlinked: disk, bytes })
+    let mut unlinked = unnamed(disk, &named);
+    unlinked.retain(|(folder, _), _| folder.is_some() || takes_unlinked);
+    Ok(Plan { old, unlinked, bytes })
 }
 
 /// One that ended in an error is as old as any other.

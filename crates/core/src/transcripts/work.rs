@@ -5,7 +5,7 @@ use super::{
     contents::{Contents, RECORDS},
     folders, is_at_rest, is_due, is_image,
     pack::{self, Seen, all, pack, strip, weight},
-    packed, plan, policy,
+    packed, plan, policy, takes_unlinked,
 };
 use crate::{
     App, attachments,
@@ -16,10 +16,13 @@ use crate::{
     threads, turns,
 };
 use api::{ThreadId, Time, settings::TranscriptPolicy, threads::Thread, transcripts::Progress};
-use serde_json::{Value, json};
 use std::{collections::HashSet, fs, path::Path};
 
-/// Does what is due, unless that is being done. What no conversation names is packed when the person asked for it.
+/// How long nobody wrote to what no conversation names when it is packed by itself, in days.
+const QUIET: u32 = 7;
+
+/// Does what is due, unless that is being done. What no conversation names is packed when the person asked for it, now
+/// or for good.
 pub fn start(app: &'static App, unlinked: Option<u32>) -> Progress {
     let mut progress = app.packing.lock();
     if progress.running {
@@ -27,7 +30,7 @@ pub fn start(app: &'static App, unlinked: Option<u32>) -> Progress {
     }
     *progress = Progress { running: true, ..Progress::default() };
     app.hub.lock().emit(&*progress);
-    tokio::task::spawn_blocking(move || {
+    host::task::spawn_blocking(move || {
         let done = work(app, unlinked);
         tell(app, |progress| {
             (progress.running, progress.remaining, progress.finished_at) = (false, 0, Some(Time::now()));
@@ -47,12 +50,19 @@ fn tell(app: &'static App, change: impl FnOnce(&mut Progress)) {
 }
 
 fn work(app: &'static App, unlinked: Option<u32>) -> Result<()> {
-    if let Some(days) = unlinked {
-        for ((_, session), files) in plan(app, &TranscriptPolicy::default())?.unlinked {
+    let is_wanted = || Ok::<_, Error>(unlinked.is_some() || app.read(|view| takes_unlinked(view))?);
+    if is_wanted()? {
+        let mut quiet = plan(app, &TranscriptPolicy::default())?.unlinked;
+        quiet.retain(|_, files| {
             let written = files.iter().filter_map(|file| file.written.elapsed().ok()).min();
-            if written.is_some_and(|ago| ago >= DAY * days) {
-                step(app, 0, || put_away_unlinked(app, &session, &files));
+            written.is_some_and(|ago| ago >= DAY * unlinked.unwrap_or(QUIET))
+        });
+        let many = quiet.len();
+        for (index, ((_, session), files)) in quiet.into_iter().enumerate() {
+            if !is_wanted()? {
+                break;
             }
+            step(app, many - index, || put_away_unlinked(app, &session, &files));
         }
     }
     let mut last = None;
@@ -207,11 +217,10 @@ fn pack_journal(app: &'static App, thread: ThreadId, folder: &Path) -> Result<u6
         let mut lines: Vec<_> = turns.iter().map(|turn| format!(r#"{{"k":"turn","turn":{turn}}}"#)).collect();
         let said = "SELECT seq, data FROM messages WHERE thread = ?1 ORDER BY seq";
         for (seq, head) in view.all(said, [thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))? {
-            let head: Value = serde_json::from_str(&head)?;
-            let line = json!({ "k": "message", "message": head, "parts": messages::parts(view, seq)? });
-            lines.push(line.to_string());
+            let parts = serde_json::to_string(&messages::parts(view, seq)?)?;
+            lines.push(format!(r#"{{"k":"message","message":{head},"parts":{parts}}}"#));
         }
-        let held = attachments::all_held(view, "message IN (SELECT seq FROM messages WHERE thread = ?1)", thread)?;
+        let held = attachments::all_held(view, "message IN (SELECT seq FROM messages WHERE thread = ?1)", [thread])?;
         let files = held.iter().map(|id| attachments::Stored::find(view, id)).collect::<Result<Vec<_>>>()?;
         Ok((lines, files.into_iter().flatten().map(|file| file.path(app)).collect::<Vec<_>>()))
     })?;

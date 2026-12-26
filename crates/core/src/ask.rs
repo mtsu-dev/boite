@@ -33,7 +33,11 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
     let account = app.read(|view| view.get::<Account>(account))?;
     let provider = app.providers.get(&account.provider_id)?;
     if !provider.runnable()?.0.answers_bare() {
-        refuse!("{} cannot answer a question apart from a conversation.", provider.name);
+        refuse!(
+            { "says": "ask-apart", "name": provider.name },
+            "{} cannot answer a question apart from a conversation.",
+            provider.name
+        );
     }
     if provider.protocol == Some(Protocol::Dsh) {
         return gateway::dsh::ask(app, &provider, Question { account: account.id, model, effort, prompt, limit }).await;
@@ -56,7 +60,13 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
     };
     match timeout(limit, answer).await {
         Ok(answer) => answer,
-        Err(_) => refuse!("{} did not answer within {} s.", provider.name, limit.as_secs()),
+        Err(_) => {
+            let (name, seconds) = (&provider.name, limit.as_secs());
+            refuse!(
+                { "says": "ask-late", "name": name, "seconds": seconds },
+                "{name} did not answer within {seconds} s."
+            )
+        }
     }
 }
 
@@ -192,9 +202,17 @@ impl Apart {
         loop {
             match self.next().await? {
                 Event::Text(text) => answer += &text,
-                Event::Ask(_) => refuse!("{} wanted to act rather than answer.", self.name),
+                Event::Ask(_) => {
+                    refuse!(
+                        { "says": "ask-acted", "name": self.name },
+                        "{} wanted to act rather than answer.",
+                        self.name
+                    )
+                }
                 Event::Done(Outcome::Done) => return Ok(answer),
-                Event::Done(Outcome::Stopped) => refuse!("{} stopped before it answered.", self.name),
+                Event::Done(Outcome::Stopped) => {
+                    refuse!({ "says": "ask-stopped", "name": self.name }, "{} stopped before it answered.", self.name)
+                }
                 Event::Done(Outcome::Failed { message, .. }) => refuse!("{message}"),
                 _ => {}
             }

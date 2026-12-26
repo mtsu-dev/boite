@@ -51,7 +51,10 @@ pub fn for_cohere<'a>(chosen: &'a str, interface: Option<&'a str>) -> Result<&'a
 pub fn for_whistle<'a>(chosen: &'a str, heard: Option<&'a str>) -> Result<Option<&'a str>> {
     if !chosen.is_empty() && !WHISTLE.contains(&chosen) {
         let all = WHISTLE.join(", ");
-        refuse!("Whistle supports {all}; choose one of these languages or automatic detection.");
+        refuse!(
+            { "says": "speech-languages", "all": all },
+            "Whistle supports {all}; choose one of these languages or automatic detection."
+        );
     }
     let known = |language: &&str| WHISTLE.contains(language);
     Ok(Some(chosen).filter(known).or(heard.filter(known)))

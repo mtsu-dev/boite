@@ -74,7 +74,7 @@ mod tests {
 
         // The one that waits has the file open while the first takes it away.
         let folder = dir.clone();
-        let waits = tokio::spawn(async move { Lock::take(&folder, None).await });
+        let waits = host::task::spawn(async move { Lock::take(&folder, None).await });
         sleep(Duration::from_millis(100)).await;
         drop(first);
         let second = waits.await.unwrap().unwrap();

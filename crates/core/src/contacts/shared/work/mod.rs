@@ -44,7 +44,7 @@ const LIVE: &str = "status NOT IN ('done', 'failed', 'cancelled', 'revoked')";
 /// A job, with what only this side knows of it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Work {
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "api::apart")]
     job: Job,
     /// Whether it is done here.
     is_here: bool,
@@ -375,7 +375,7 @@ pub fn thread_changed(tx: &mut Tx, id: ThreadId, thread: Option<&Thread>) -> Res
     let works = tx.rows::<Work>(&filter, [id.to_string()])?;
     if works.iter().any(|work| thread.is_none_or(|thread| here::is_lost(work, thread))) {
         tx.then(|app| {
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 if let Err(error) = app.write(|tx| settle(tx, None)) {
                     log!("contacts: jobs of a changed conversation: {error:?}");
                 }

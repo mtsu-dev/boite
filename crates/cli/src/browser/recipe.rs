@@ -136,7 +136,7 @@ async fn save(boite: &Boite, mut words: Words) -> Result<Said> {
     sites.extend(end.and_then(|tab| host(tab["url"].as_str()?)));
     let sites = sites.into_iter().take(SITES).collect();
     let kept = boite.act(None, draft(&about, &usage, &source, sites)).await?;
-    let kept: Recipe = serde_json::from_value(kept.value.unwrap_or_default())?;
+    let kept: Recipe = api::from_value(&kept.value.unwrap_or_default())?;
     lines.push(format!("✓ Kept recipe {name}"));
     lines.extend(told(&kept).into_iter().skip(1));
     Said::new(lines, &json!({ "recipe": kept, "run": value }))
@@ -168,12 +168,12 @@ async fn run(boite: &Boite, name: &str, args: &[String], tab: Option<String>) ->
 impl Boite {
     async fn recipes(&self) -> Result<Vec<Recipe>> {
         let listed = self.act(None, Action::Recipes).await?.value.unwrap_or_default();
-        Ok(serde_json::from_value(listed["recipes"].clone())?)
+        Ok(api::from_value(&listed["recipes"])?)
     }
 
     async fn recipe(&self, name: &str) -> Result<Recipe> {
         let found = self.act(None, Action::RecipeGet { name: name.into() }).await?;
-        Ok(serde_json::from_value(found.value.unwrap_or_default())?)
+        Ok(api::from_value(&found.value.unwrap_or_default())?)
     }
 
     /// The recipes kept for a site that an agent opens: it runs one rather than drive its pages again.

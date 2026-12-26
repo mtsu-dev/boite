@@ -9,11 +9,15 @@ mod stops;
 mod terminal;
 
 use self::queue::item;
-use crate::core::{Core, Folder, soon};
+use crate::{
+    core::{Core, Folder, soon},
+    threads::purged,
+};
 use api::{
     Json, ThreadId, code,
     composer::{self, Asset, AssetPutParams, Key, Named, PageParams, PutAnswer, Record, Section, Standing, Updated},
     messages::{Attachment, Kind},
+    settings,
     threads::{self, Thread, ThreadParams},
     turns::{self, Turn},
 };
@@ -226,8 +230,8 @@ async fn a_file_stays_for_as_long_as_what_is_written_names_it() {
     put(&core.client, &input, 2, value.clone()).await;
     core.call::<threads::Remove>(ThreadParams { thread_id: thread }).await;
     folder.journal().execute("UPDATE trash SET at = 1", []).unwrap();
-    let other = core.thread(&folder).await.id;
-    core.call::<threads::Remove>(ThreadParams { thread_id: other }).await;
+    core.ask::<settings::Set>(json!({ "threadDeletionRetentionDays": 20 })).await;
+    purged(&folder).await;
     let refused = try_put(&core.client, &input, 0, value).await.unwrap_err();
     assert_eq!((refused.code, &refused.data.unwrap()["reason"]), (code::NOT_FOUND, &json!("thread-deleted")));
     let left = || fs::read_dir(folder.data().join("files")).unwrap().count();

@@ -5,7 +5,7 @@ use crate::{
     asks,
     error::{Error, Result},
     mochis::{Mochi, pass, words::text},
-    moves,
+    moves, order,
     store::Db,
     threads,
 };
@@ -54,7 +54,7 @@ pub fn check(db: &Db, asked: &MergeParams) -> Result<Vec<MochiId>> {
     let refused = |field: &str, why: String| Error::Because(format!("{field}: {why}"), json!({ "field": field }));
     text("name", &asked.name, 100, true)?;
     let mut ids = asked.agent_ids.clone();
-    ids.sort_by_key(|id| *id != asked.into);
+    order::by_key(&mut ids, |id| *id != asked.into);
     if !(2..=MOST).contains(&ids.len()) || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
         return Err(refused("agentIds", "expected two or more mochis of this machine, each once".into()));
     }

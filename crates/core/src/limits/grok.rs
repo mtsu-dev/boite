@@ -9,6 +9,7 @@ use crate::{
     App,
     disk::write_private,
     error::{Result, refuse},
+    order,
 };
 use api::accounts::{Account, Limits, Window};
 use jiff::Timestamp;
@@ -20,6 +21,8 @@ const ISSUER: &str = "https://auth.x.ai";
 const RENEWS: &str = "https://auth.x.ai/oauth2/token";
 const OLD_SCOPE: &str = "https://accounts.x.ai/sign-in";
 const PAGE: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
+/// What a person runs for a new one.
+const LOGIN: &str = "grok login --device-auth";
 /// What tells whether a login is still the one that was read.
 const MARKS: [&str; 4] = ["key", "refresh_token", "expires_at", "create_time"];
 
@@ -44,7 +47,7 @@ pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
         (_, Some(said)) => said,
         (refused, None) => match read(token(app, &file, Some(&refused)).await?).await?.1 {
             Some(said) => said,
-            None => refuse!("{}", page::expired("Grok")),
+            None => return page::expired("Grok"),
         },
     };
     Ok(Limits { windows: credits(&said).into_iter().collect(), ..Limits::default() })
@@ -67,7 +70,10 @@ fn credits(said: &Value) -> Option<Window> {
 }
 
 fn unread<T>() -> Result<T> {
-    refuse!("Grok login could not be read. Connect the account in Providers.")
+    refuse!(
+        { "says": "limits-signed-out", "name": "Grok" },
+        "Grok login could not be read. Connect the account in Providers."
+    )
 }
 
 fn logins(file: &Path) -> Result<Login> {
@@ -103,13 +109,16 @@ async fn token(app: &App, file: &Path, refused: Option<&Token>) -> Result<Token>
     let logins = logins(file)?;
     let mut mine: Vec<_> = logins.iter().filter(|(scope, _)| is_new(scope) || *scope == OLD_SCOPE).collect();
     mine.retain(|(scope, _)| refused.is_none_or(|token| token.scope == **scope));
-    mine.sort_by_key(|(scope, _)| !is_new(scope));
+    order::by_key(&mut mine, |(scope, _)| !is_new(scope));
     let key = refused.map(|token| &*token.key);
     if let Some((scope, login)) = mine.iter().find(|(_, login)| is_current(login, key)) {
         return Ok(Token { scope: scope.to_string(), key: text(login, "key").unwrap_or_default().into() });
     }
     let Some((scope, login)) = mine.into_iter().find(|(_, login)| is_renewable(login)) else {
-        refuse!("Grok login is missing or expired. Run grok login --device-auth, then refresh.");
+        refuse!(
+            { "says": "limits-command", "name": "Grok", "command": LOGIN },
+            "Grok login is missing or expired. Run {LOGIN}, then refresh."
+        );
     };
     let renewed = renew(login).await?;
     Ok(Token { scope: scope.clone(), key: keep(file, scope, login, renewed)? })
@@ -125,15 +134,23 @@ async fn renew(login: &Value) -> Result<Login> {
     ];
     fields.extend(["principal_type", "principal_id"].iter().filter_map(|field| Some((*field, text(login, field)?))));
     let Some(answer) = page::send(page::form(RENEWS, &fields)?).await else {
-        refuse!("Grok login renewal failed. Check the connection and retry.");
+        refuse!(
+            { "says": "limits-offline", "name": "Grok" },
+            "Grok login renewal failed. Check the connection and retry."
+        );
     };
     let status = answer.status().as_u16();
     if !answer.status().is_success() {
-        let next = match status {
-            400 | 401 => "Run grok login --device-auth, then refresh.",
-            _ => "Retry in five minutes.",
-        };
-        refuse!("Grok login renewal returned HTTP {status}. {next}");
+        if matches!(status, 400 | 401) {
+            refuse!(
+                { "says": "limits-command", "name": "Grok", "command": LOGIN },
+                "Grok login renewal returned HTTP {status}. Run {LOGIN}, then refresh."
+            );
+        }
+        refuse!(
+            { "says": "limits-http", "name": "Grok", "status": status },
+            "Grok login renewal returned HTTP {status}. Retry in five minutes."
+        );
     }
     let said: Value = serde_json::from_slice(answer.body()).unwrap_or_default();
     let now = Timestamp::now();
@@ -148,7 +165,7 @@ async fn renew(login: &Value) -> Result<Login> {
         token => text(&said, "refresh_token").map(|_| token),
     };
     let (Some(key), Some(expires), Some(refresh)) = (text(&said, "access_token"), expires, refresh) else {
-        refuse!("Grok login renewal returned an invalid response.");
+        refuse!({ "says": "limits-unreadable", "name": "Grok" }, "Grok login renewal returned an invalid response.");
     };
     let renewed = [json!(key), refresh.clone(), expires, json!(now.to_string())];
     Ok(MARKS.map(String::from).into_iter().zip(renewed).collect())
@@ -163,14 +180,20 @@ fn keep(file: &Path, scope: &str, before: &Value, renewed: Login) -> Result<Stri
         if is_current(login, None) {
             return Ok(text(login, "key").unwrap_or_default().into());
         }
-        refuse!("Grok login changed during renewal. Refresh to read the current login.");
+        refuse!(
+            { "says": "limits-changed", "name": "Grok" },
+            "Grok login changed during renewal. Refresh to read the current login."
+        );
     }
     let key = renewed["key"].as_str().unwrap_or_default().to_string();
     if let Some(Value::Object(login)) = logins.get_mut(scope) {
         login.extend(renewed);
     }
     if write_private(file, &serde_json::to_vec_pretty(&logins)?).is_err() {
-        refuse!("Grok login renewal could not save auth.json. Check its permissions and refresh.");
+        refuse!(
+            { "says": "limits-unsaved", "name": "Grok" },
+            "Grok login renewal could not save auth.json. Check its permissions and refresh."
+        );
     }
     Ok(key)
 }

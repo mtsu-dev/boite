@@ -26,7 +26,7 @@ pub fn write(tx: &mut Tx, asked: WriteParams) -> Result<Post> {
         }
     }
     if !matches!(council.status, Status::Running | Status::Waiting) {
-        refuse!({ "councilId": council.id, "status": council.status }, "the council is over");
+        refuse!({ "says": "council-over", "councilId": council.id, "status": council.status }, "the council is over");
     }
     let to = words::mentioned(&text, &council.members).map(|member| member.id.clone());
     let blank = blank(tx, &council, OWNER, text);

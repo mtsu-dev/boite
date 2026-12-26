@@ -41,7 +41,12 @@ impl View {
 impl App {
     /// Reads the journal, on behalf of the core itself. Right here too: a long read belongs in `spawn_blocking`.
     pub fn read<T>(&'static self, read: impl FnOnce(&View) -> Result<T>) -> Result<T> {
-        read(&View::open(self, Caller::Core, |_| ())?.0)
+        read(&self.view()?)
+    }
+
+    /// Apart from [`App::read`], which is compiled for each of the hundreds of closures that are given to it.
+    fn view(&'static self) -> Result<View> {
+        Ok(View::open(self, Caller::Core, |_| ())?.0)
     }
 }
 

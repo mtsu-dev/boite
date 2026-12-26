@@ -42,7 +42,10 @@ while read -r line; do
 done"#;
 
 async fn played(threshold: &str, begins: &str) -> (Folder, Core) {
-    let folder = Folder::new();
+    play(Folder::new(), threshold, begins).await
+}
+
+async fn play(folder: Folder, threshold: &str, begins: &str) -> (Folder, Core) {
     let notes = sh(&folder.path().join("notes"));
     let text = PLAYED.replace("THRESHOLD", threshold).replace("BEGINS", begins).replace("NOTES", &notes);
     let program = script(&folder.path().join("played"), &text);
@@ -60,6 +63,27 @@ fn notes(folder: &Folder) -> Vec<String> {
 
 fn log(folder: &Folder) -> String {
     fs::read_to_string(folder.data().join("logs/core.ndjson")).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn it_starts_while_the_files_are_copied_and_is_told_after_that() {
+    // A copy ends once the agent started, or gives up on it.
+    let git = r#"
+        case "$*" in *write-tree*)
+            tries=0
+            until grep -q start "NOTES" || [ $tries = 250 ]; do tries=$((tries + 1)); sleep 0.02; done
+            echo copied >> "NOTES";;
+        esac
+        exec "GIT" "$@""#;
+    let folder = Folder::new();
+    let (notes_at, real) = (sh(&folder.path().join("notes")), sh(&host::locate("git").unwrap()));
+    fs::write(&notes_at, "").unwrap();
+    script(&folder.path().join("bin/git"), &git.replace("NOTES", &notes_at).replace("GIT", &real));
+    let (folder, mut core) = play(folder, "$((window - 33000))", ":").await;
+    let thread = core.thread_with(&folder, "played").await.id;
+    assert_eq!(core.turn(thread, "hello").await.status, TurnStatus::Done);
+    assert_eq!(notes(&folder)[..3], ["start 233000", "copied", "prompt 233000"]);
+    core.stop().await;
 }
 
 #[tokio::test]

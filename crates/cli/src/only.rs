@@ -1,5 +1,5 @@
-//! The commands that read some options and no other. One that is left out in silence is taken for done: a council meets
-//! without the role that was given to a member, and is paid for.
+//! The commands that read some options and words and no other. One that is left out in silence is taken for done: a
+//! council meets without the role that was given to a member, and is paid for.
 
 use crate::{
     args::{Args, COMMON, wrong},
@@ -65,8 +65,45 @@ const ONLY: &[(&str, &[&str])] = &[
     ("design resolve", &["--reopen"]),
 ];
 
-/// Refuses the first option that the command which was called does not read.
+/// How many words these read. The others say it themselves, or have a text that takes all of them.
+const WORDS: &[(&str, usize)] = &[
+    ("threads inbox", 0),
+    ("threads read", 1),
+    ("threads log", 1),
+    ("threads wait", 1),
+    ("threads contacts", 0),
+    ("thread show", 1),
+    ("thread stop", 1),
+    ("thread done", 1),
+    ("thread archive", 1),
+    ("thread unarchive", 1),
+    ("thread remove", 1),
+    ("contacts view", 0),
+    ("contacts list", 0),
+    ("contacts chat", 2),
+    ("contacts connect", 2),
+    ("questions", 1),
+    ("permissions", 1),
+    ("allow", 2),
+    ("deny", 2),
+    ("mochi routines", 0),
+    ("mochi unschedule", 1),
+    ("mochi triggers", 0),
+    ("mochi untrigger", 1),
+    ("mochi trigger-test", 1),
+    ("mochi watch", 1),
+    ("mochi unwatch", 1),
+    ("server check", 0),
+    ("server update", 0),
+    ("server cancel", 0),
+];
+
+/// Refuses the first word or option that the command which was called does not read.
 pub fn check(args: &Args, called: &str) -> Result<()> {
+    let most = WORDS.iter().find(|(names, _)| *names == called).map(|(_, most)| *most);
+    if let Some(word) = most.and_then(|most| args.words.get(most)) {
+        return Err(wrong(format!("{called} does not take {word:?}")));
+    }
     let Some((_, read)) = ONLY.iter().find(|(names, _)| *names == called) else { return Ok(()) };
     match args.names().find(|name| !read.contains(name) && !COMMON.contains(name)) {
         Some(name) => Err(wrong(refusal(called, name, read))),
@@ -95,7 +132,7 @@ mod tests {
     use crate::commands::is_command;
 
     #[test]
-    fn an_option_that_a_command_does_not_read_is_refused() {
+    fn what_a_command_does_not_read_is_refused() {
         for (called, typed, told) in [
             (
                 "delegate council again",
@@ -109,6 +146,9 @@ mod tests {
             ("secret run", "r --as K --timeout 3", Some("secret run: unknown flag --timeout (expected: --as)")),
             ("transcripts", "--query x --last 3", Some("unknown flag --last; boite transcripts help lists them")),
             ("task add", "x --title y", None),
+            ("thread remove", "thr_a thr_b", Some("thread remove does not take \"thr_b\"")),
+            ("threads inbox", "all", Some("threads inbox does not take \"all\"")),
+            ("allow", "thr_a req_a", None),
         ] {
             let (mut args, read) = Args::read(format!("{called} {typed}").split(' ').map(String::from));
             read.unwrap_or_else(|error| panic!("{called} {typed}: {error}"));
@@ -120,7 +160,7 @@ mod tests {
                 .map_or(said.is_none() && told.is_none(), |(said, told)| said.starts_with(told));
             assert!(is_told, "{called} {typed}: {said:?}");
         }
-        for (called, _) in ONLY {
+        for called in ONLY.iter().map(|(called, _)| called).chain(WORDS.iter().map(|(called, _)| called)) {
             assert!(is_command(&called.split(' ').map(String::from).collect::<Vec<_>>()), "{called}");
         }
     }

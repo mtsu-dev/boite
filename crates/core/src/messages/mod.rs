@@ -14,7 +14,7 @@ mod told;
 
 pub use diffs::edited;
 pub use history::{Since, beside, excerpt, fits, tell_the_rest};
-pub use moves::{copy_through, move_from, remove_all, remove_former};
+pub use moves::{copy_through, move_from, remove_all, remove_former, remove_some};
 pub use shown::{live, show, written};
 pub use stopped::is_command;
 pub use told::{expanded, handover, prompt, request};
@@ -38,7 +38,7 @@ use api::{
 };
 use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(|view, asked| pages::asked(view, &asked));
@@ -55,7 +55,7 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.read::<ThinkingText>(|view, asked| match whole(view, asked.message_id, asked.part_index)? {
         Part::Thinking(thinking) => Ok(ThinkingAnswer { text: thinking.text }),
-        _ => Err(Error::NotFound("There is no reasoning there.".into())),
+        _ => Err(Error::Gone("There is no reasoning there.".into(), json!({ "says": "part-reasoning" }))),
     });
 }
 
@@ -284,7 +284,8 @@ fn whole(db: &Db, message: MessageId, index: usize) -> Result<Part> {
 pub fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
     let sql = format!("SELECT head, body FROM parts WHERE {which}");
     let found = db.all(&sql, params, |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<Vec<u8>>>(1)?)))?.pop();
-    let (head, body) = found.ok_or_else(|| Error::NotFound("This part of the message is gone.".into()))?;
+    let (head, body) =
+        found.ok_or_else(|| Error::Gone("This part of the message is gone.".into(), json!({ "says": "part-gone" })))?;
     unpack(&head, body)
 }
 
@@ -336,7 +337,7 @@ pub fn is_native(call: &Tool) -> bool {
 /// Those of a conversation, whole, and their turns.
 pub fn native_calls(db: &Db, thread: ThreadId) -> Result<Vec<(TurnId, Tool)>> {
     let sql = format!(
-        "SELECT turn, head, body FROM parts JOIN messages ON message = messages.seq
+        "SELECT turn, head, body FROM parts INDEXED BY parts_native JOIN messages ON message = messages.seq
           WHERE thread = ?1 AND {NATIVE} ORDER BY messages.seq, idx"
     );
     let found = db.all(&sql, [thread], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)))?;

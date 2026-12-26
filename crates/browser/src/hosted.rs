@@ -23,7 +23,7 @@ impl Chrome {
     pub fn hosted(orders: UnboundedSender<String>, told: UnboundedSender<Told>) -> Arc<Self> {
         let (root, events) = Wire::new(orders).session("");
         let chrome = Arc::new(Self::of(root, None, told));
-        tokio::spawn(chrome.clone().follow(events));
+        host::task::spawn(chrome.clone().follow(events));
         chrome
     }
 
@@ -101,7 +101,7 @@ impl Chrome {
             return;
         }
         let (chrome, joins) = (self.clone(), self.joins());
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             // One that closes itself at once is no tab.
             let Ok(tab) = chrome.take(target.target_id.clone()).await else { return };
             // It may have gone on before it was known, and nobody tells that twice.

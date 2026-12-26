@@ -239,7 +239,10 @@ pub async fn connect(ctx: Ctx, asked: ConnectParams) -> Result<Connecting> {
         return Err(Error::Because(why, data));
     }
     let Some(url) = standing.url else {
-        return Err(Error::Unavailable(format!("The sign-in of {} could not begin.", server.name)));
+        return Err(Error::Away(
+            format!("The sign-in of {} could not begin.", server.name),
+            json!({ "says": "mail-sign-in", "name": server.name }),
+        ));
     };
     app.mail.awaited.lock().insert(id);
     Ok(Connecting { mailbox, url: Some(url) })

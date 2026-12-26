@@ -24,8 +24,8 @@ use api::{
     },
     threads::{Thread, ThreadParams},
 };
+use host::task::spawn_blocking;
 use serde_json::json;
-use tokio::task::spawn_blocking;
 
 pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Known>> {
     let own = view.get::<Thread>(thread_id)?;

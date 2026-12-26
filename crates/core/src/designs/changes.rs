@@ -11,14 +11,14 @@ use api::{
     Audience, ThreadId, Time,
     designs::{ROOT, Updated},
 };
-use host::Tree;
+use host::{Tree, task::spawn_blocking};
 use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::{select, task::spawn_blocking, time::sleep};
+use tokio::{select, time::sleep};
 
 /// The folders that all the designs of a conversation have, at most.
 const FOLDERS: usize = 1024;
@@ -50,7 +50,7 @@ impl Changes {
     fn hear(&mut self, app: &'static App, cwd: &Path) {
         if let Some(known) = self.0.get_mut(cwd).filter(|known| !known.is_heard && root(cwd).is_some()) {
             known.is_heard = true;
-            tokio::spawn(hear(app, cwd.into()));
+            host::task::spawn(hear(app, cwd.into()));
         }
     }
 

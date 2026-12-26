@@ -8,7 +8,7 @@ use crate::{
     Attachment, Command, Event, Failure, Out, Outcome, Prompt,
     read::{string, words},
 };
-use api::messages::Part;
+use api::{messages::Part, threads::Phase};
 use serde_json::{Value, json};
 use std::mem::take;
 
@@ -30,6 +30,7 @@ impl Pi {
             match self.waiting.remove(0) {
                 Command::Prompt(prompt) => {
                     self.order("prompt", said(prompt), Asked::Prompt, out);
+                    out.event(Event::phase(Phase::Waiting));
                     self.state = State::Starting;
                 }
                 Command::Compact => {

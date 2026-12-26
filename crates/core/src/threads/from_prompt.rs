@@ -3,6 +3,7 @@
 use super::{new::create as add, request::Request};
 use crate::{
     error::{Error, Result, refuse},
+    order,
     providers::{Provider, models::known},
     router::Ctx,
     store::{Db, View},
@@ -12,7 +13,7 @@ use api::{
     TurnId,
     accounts::{Account, AccountStatus},
     projects::Project,
-    threads::{CreateParams, FromPrompt, FromPromptParams, PermissionMode, Thread},
+    threads::{CreateParams, FromPrompt, FromPromptParams, PermissionMode, Thread, TitleSource},
     turns::{StartParams, Turn},
 };
 use std::sync::Arc;
@@ -25,6 +26,8 @@ pub async fn create(ctx: Ctx, mut asked: FromPromptParams) -> Result<FromPrompt>
     if let Some(turn) = app.read(|view| request.made(view))? {
         return app.read(|view| answer(view, turn));
     }
+    // The title of a new conversation is a guess at its first words, unless it was given.
+    let is_named = asked.title.is_some();
     let new = app.read(|view| {
         let project = project(view, &asked.project)?;
         let base = base(view, &asked, &project)?;
@@ -32,6 +35,9 @@ pub async fn create(ctx: Ctx, mut asked: FromPromptParams) -> Result<FromPrompt>
     })?;
     let mut made = None;
     add(ctx, new, None, |tx, thread_id| {
+        if is_named {
+            tx.edit(thread_id, |thread: &mut Thread| thread.title_source = TitleSource::User)?;
+        }
         let first = StartParams {
             thread_id,
             prompt: asked.prompt,
@@ -73,7 +79,8 @@ fn base(db: &Db, asked: &FromPromptParams, project: &Project) -> Result<Option<T
     if let Some(source) = asked.source_thread_id {
         return db.get(source).map(Some);
     }
-    let last = "WHERE parent IS NULL ORDER BY project = ?1 DESC, updated DESC LIMIT 1";
+    let last = "WHERE id = (SELECT id FROM threads INDEXED BY threads_placed WHERE parent IS NULL
+        ORDER BY project = ?1 DESC, updated DESC LIMIT 1)";
     Ok(db.rows::<Thread>(last, [project.id])?.pop())
 }
 
@@ -113,6 +120,7 @@ fn choose(db: &View, asked: &mut FromPromptParams, project: &Project, base: Opti
         client_request_id: None,
         preparation_id: None,
         subscribe: false,
+        first: None,
     })
 }
 
@@ -140,7 +148,7 @@ fn account(db: &View, agent: Option<&Provider>, model: Option<&str>, base: Optio
         let is_base = base.is_some_and(|base| base.account_id == account.id);
         (!is_base, account.status != AccountStatus::Ok, account.isolation_dir.is_some())
     };
-    fit.sort_by_key(rank);
+    order::by_key(&mut fit, rank);
     if fit.is_empty() {
         let what = match (agent, model) {
             (Some(agent), _) => format!(" for {}", agent.id),

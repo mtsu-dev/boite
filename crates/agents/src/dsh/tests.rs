@@ -61,7 +61,7 @@ impl Talk {
     /// In a turn that began, in a conversation of this name.
     fn running(session: &Session) -> (Self, String) {
         let mut talk = Self::open(session);
-        talk.tell(prompt("go"));
+        assert_eq!(talk.tell(prompt("go")).0, [Event::phase(Phase::Waiting)]);
         let id = talk.asked("session/prompt")["sessionId"].as_str().unwrap().to_string();
         talk.does("session/prompt", json!({ "messageId": "m" }));
         (talk, id)
@@ -89,7 +89,7 @@ impl Talk {
     }
 
     fn hear(&mut self, told: Value) -> Said {
-        self.dsh = serde_json::from_value(self.dsh.save()).unwrap();
+        self.dsh = serde_json::from_str(self.dsh.save().get()).unwrap();
         let mut out = Out::default();
         self.dsh.line(&told.to_string(), &mut out);
         self.said(out)

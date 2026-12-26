@@ -43,6 +43,7 @@ use api::{
 pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
 pub use find::behind;
 use find::{Unsure, Version, Versions};
+use host::task::spawn_blocking;
 pub use installs::{Shelf, bring, names, tidy, unpack, unzip};
 use loaded::Loaded;
 use parking_lot::Mutex;
@@ -61,7 +62,7 @@ use std::{
 };
 use tokio::{
     sync::{Notify, watch},
-    task::{JoinSet, spawn_blocking},
+    task::JoinSet,
     time::timeout,
 };
 
@@ -155,7 +156,7 @@ pub fn once_known(app: &'static App) {
         return;
     }
     let mut learning = app.providers.learning.subscribe();
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let _ = learning.wait_for(|under_way| *under_way == 0).await;
         if let Err(error) = app.write(go_on) {
             log!("the mochis of the agents that are known now: {error:?}");
@@ -206,7 +207,7 @@ pub fn reload(app: &'static App) -> Result<()> {
     }
     app.providers.learned.store(true, Relaxed);
     app.providers.learning.send_modify(|under_way| *under_way += 1);
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         if let Err(error) = learn(app, unsure).await {
             log!("versions of the agents: {error:?}");
         }

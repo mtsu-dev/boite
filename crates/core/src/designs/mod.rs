@@ -15,7 +15,7 @@ use crate::{
     contacts,
     error::{Error, Result, refuse},
     files::{self, Reader},
-    markup,
+    markup, order,
     router::{Ctx, Routes},
     settings::experiments,
     token,
@@ -30,9 +30,9 @@ use api::{
 };
 use changes::Changes;
 use folder::Folder;
+use host::task::spawn_blocking;
 use parking_lot::{Mutex, MutexGuard};
 use std::path::PathBuf;
-use tokio::task::spawn_blocking;
 
 const ADDS: &str = "Paired devices can only add to what is said of a design.";
 
@@ -99,7 +99,7 @@ impl Desk {
         let folders = folder::all((self.ctx.app, &self.reader), &self.cwd)?;
         // One that is damaged, or not written yet, is not one.
         let mut list: Vec<_> = folders.iter().filter_map(|folder| folder.read().ok()).map(summary).collect();
-        list.sort_by_key(|design| std::cmp::Reverse(design.updated_at));
+        order::by_key(&mut list, |design| std::cmp::Reverse(design.updated_at));
         self.ctx.app.designs.lock().changes.follow(self.ctx.app, &self.cwd);
         Ok(list)
     }
@@ -155,7 +155,11 @@ impl Desk {
             Some(slug) => {
                 let folder = self.folder(slug.trim())?;
                 if folder.has_design() {
-                    refuse!("The design {} already exists.", folder.slug);
+                    refuse!(
+                        { "says": "design-exists", "name": folder.slug },
+                        "The design {} already exists.",
+                        folder.slug
+                    );
                 }
                 folder
             }
@@ -231,7 +235,10 @@ impl Desk {
         let author = self.author();
         self.change(&slug, |folder, known, document| {
             if asked.updated_at != document.updated_at {
-                refuse!("This design changed since it was opened. Load it again and make the change once more.");
+                refuse!(
+                    { "says": "design-changed" },
+                    "This design changed since it was opened. Load it again and make the change once more."
+                );
             }
             let said = std::mem::take(&mut document.annotations);
             if author == Author::User {

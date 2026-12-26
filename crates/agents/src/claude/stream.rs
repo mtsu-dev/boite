@@ -95,7 +95,11 @@ impl Claude {
         match words(&line["subtype"]) {
             "init" => self.starts(line, out),
             "status" => {
-                let phase = if line["status"] == "compacting" { Phase::Compacting } else { Phase::Working };
+                let phase = match words(&line["status"]) {
+                    "compacting" => Phase::Compacting,
+                    "requesting" => Phase::Waiting,
+                    _ => Phase::Working,
+                };
                 self.progress(phase, None, out);
             }
             "thinking_tokens" => self.progress(Phase::Thinking, None, out),

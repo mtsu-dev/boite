@@ -40,6 +40,8 @@ export interface CoreInfo {
     composerPages?: boolean;
     /** Answers a request that carries `progress` in counted slices (`RPC_CHUNK_MARK`). */
     chunkedAnswers?: boolean;
+    /** Takes a long request in pieces, and says back that it has each (`RPC_CHUNK_MARK`). */
+    chunkedRequests?: boolean;
     /** `threads.get` takes `around` and `compactImages`; `messages.list` takes `after`. */
     readingPages?: boolean;
     /** Pages say where they sit (`messageOffset`, `offset`) and `messages.list` reads from a position (`from`). */
@@ -56,6 +58,8 @@ export interface CoreInfo {
     catalogDrops?: boolean;
     /** Connection-owned attachment uploads resolved by turns.start. */
     attachmentUploads?: boolean;
+    /** The id a file gets from `attachments.upload` is also its `composer.asset.put` one: it is sent once. */
+    sharedUploads?: boolean;
     chunkedUploads?: boolean;
     /** Durable per-record composer CAS, shared assets and core-owned queue delivery. */
     composerPersistence?: boolean;
@@ -104,6 +108,10 @@ export interface CoreInfo {
     listChanges?: boolean;
     /** `threads.listChanges` can return the full list in byte-bounded pages. */
     threadListPages?: boolean;
+    /** `threads.archived`: the archive is read without the threads that a client has already. */
+    archivedThreads?: boolean;
+    /** `Settings.transcriptStorage.unlinked`: sessions no conversation uses are compacted by themselves. */
+    unlinkedSessions?: boolean;
     /** `threads.search` searches the text of conversations on this machine. */
     messageSearch?: boolean;
     /** `threads.subscribe` and an opening `threads.get` take `channels`: a client leaves live command output, or more, on the core. */

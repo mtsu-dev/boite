@@ -82,7 +82,7 @@ mod tests {
         }
         assert_eq!(said(far.rest()), [" two three", "aside"]);
         assert!(far.take(more(0, " four")).is_empty());
-        let answer = Frame::answer(RawValue::NULL, &Ok(json!(code::NOT_FOUND)));
+        let answer = Frame::answer(RawValue::NULL, Ok(&json!(code::NOT_FOUND)));
         assert_eq!(said(far.take(answer)), [" four", "answer"], "in the order they were said");
 
         let mut near = Pace::new(true);

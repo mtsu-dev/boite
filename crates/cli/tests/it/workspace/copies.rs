@@ -6,14 +6,18 @@ use crate::{
     core::{Core, Folder, git, repository, script, sh, soon, write},
 };
 use api::{
-    ThreadId, TurnId,
+    ThreadId,
     branches::{self, FilesStatus},
     messages::Role,
     questions, threads,
-    turns::TurnStatus,
+    turns::{self, Turn, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, UNIX_EPOCH},
+};
 
 #[tokio::test]
 async fn what_a_turn_changed_is_kept_apart_from_what_the_person_does() {
@@ -31,7 +35,7 @@ async fn what_a_turn_changed_is_kept_apart_from_what_the_person_does() {
 
     let trees = "SELECT data ->> '$.before.tree', data ->> '$.after.tree' FROM checkpoints WHERE id = ?1";
     let (from, to): (String, String) =
-        folder.journal().query_row(trees, [turn.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        folder.journal().query_row(trees, [turn.id.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
     assert_eq!(git(&path, &["diff-tree", "-r", "--name-status", &from, &to]), "A\tmade.txt");
     assert_eq!(git(&path, &["show", &format!("{from}:src/main.rs")]), "the person's");
     fs::remove_file(path.join("made.txt")).unwrap();
@@ -41,14 +45,153 @@ async fn what_a_turn_changed_is_kept_apart_from_what_the_person_does() {
 }
 
 /// A turn whose agent does `something` to the files.
-async fn work(core: &mut Core, thread: ThreadId, something: impl FnOnce()) -> TurnId {
+async fn work(core: &mut Core, thread: ThreadId, something: impl FnOnce()) -> Turn {
     let turn = core.prompt(thread, "/ask go on?").await;
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
     something();
     let answer = json!({ "threadId": thread, "questionId": asked.id, "optionIds": [], "text": "yes" });
     core.ask::<questions::Answer>(answer).await;
-    core.finished(turn.id).await;
-    turn.id
+    core.finished(turn.id).await
+}
+
+/// Nobody waits for the copy of the files. A core that is killed before it is made has the next one make it, and what
+/// the person wrote meanwhile stays.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_turn_is_over_before_its_files_are_noted() {
+    let folder = Folder::new();
+    let (path, held) = (repository(&folder), folder.path().join("held"));
+    let real = host::locate("git").unwrap();
+    let slow = "case \"$*\" in *write-tree*) while [ -e \"$HELD\" ]; do sleep 0.02; done ;; esac";
+    script(&folder.path().join("bin/git"), &format!("{slow}\nexec '{}' \"$@\"", sh(&real)));
+    let env = || [("HELD", sh(&held))];
+    let mut core = Core::start_with(&folder, env()).await;
+    let id = core.thread(&folder).await.id;
+    let turn = work(&mut core, id, || {
+        write(&path, "made.txt", "by the agent");
+        fs::write(&held, "").unwrap();
+    })
+    .await;
+    assert!(core.said_by(Role::Assistant, id).await.len() == 1);
+    core.crash().await;
+
+    let over = UNIX_EPOCH + Duration::from_millis(turn.finished_at.unwrap().0 as u64);
+    let is_since = || {
+        write(&path, "mine.txt", "mine");
+        fs::metadata(path.join("mine.txt")).unwrap().modified().unwrap() > over + Duration::from_millis(1)
+    };
+    soon("the clock goes on", async || is_since()).await;
+    // One that is moved there keeps the time it was written at.
+    write(&path, "old.txt", "mine too");
+    fs::File::options().append(true).open(path.join("old.txt")).unwrap().set_modified(UNIX_EPOCH).unwrap();
+    fs::remove_file(&held).unwrap();
+    let core = Core::start_with(&folder, env()).await;
+    let back = core.rewind(id, core.said_by(Role::User, id).await[0]).await.files.unwrap();
+    let mut refused = back.git.unwrap().refused_paths;
+    refused.sort();
+    assert_eq!(
+        (back.status, back.count, refused),
+        (FilesStatus::Restored, 1, vec!["mine.txt".into(), "old.txt".into()])
+    );
+    assert!(!path.join("made.txt").exists() && path.join("mine.txt").exists() && path.join("old.txt").exists());
+    core.stop().await;
+}
+
+/// What a turn starts from has its own time to be copied in, however long the copy after the last turn takes.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_slow_copy_costs_the_next_turn_none_of_its_own() {
+    let folder = Folder::new();
+    let (path, slow) = (repository(&folder), folder.path().join("slow"));
+    let real = host::locate("git").unwrap();
+    let waits = "case \"$*\" in *write-tree*) [ -e \"$SLOW\" ] && sleep 4 ;; esac";
+    script(&folder.path().join("bin/git"), &format!("{waits}\nexec '{}' \"$@\"", sh(&real)));
+    let mut core = Core::start_with(&folder, [("SLOW", sh(&slow))]).await;
+    let id = core.thread(&folder).await.id;
+    work(&mut core, id, || {
+        write(&path, "one.txt", "one");
+        fs::write(&slow, "").unwrap();
+    })
+    .await;
+    work(&mut core, id, || {
+        fs::remove_file(&slow).unwrap();
+        write(&path, "two.txt", "two");
+    })
+    .await;
+    let back = core.rewind(id, core.said_by(Role::User, id).await[1]).await.files.unwrap();
+    assert_eq!((back.status, back.count), (FilesStatus::Restored, 1));
+    assert!(path.join("one.txt").exists() && !path.join("two.txt").exists());
+    core.stop().await;
+}
+
+/// Two projects of one repository, whose copies are made one at a time.
+#[cfg(unix)]
+async fn neighbours(core: &Core, path: &Path) -> [ThreadId; 2] {
+    let one = async |name: &str| {
+        write(path, &format!("{name}/first.txt"), "first");
+        converse(core, &add_project(core, &path.join(name)).await, json!({})).await.unwrap().id
+    };
+    [one("a").await, one("b").await]
+}
+
+/// How long a neighbour of the same repository is at it says nothing of a folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_slow_neighbour_costs_a_turn_none_of_its_own_time() {
+    let folder = Folder::new();
+    let (path, slow) = (repository(&folder), folder.path().join("slow"));
+    let real = host::locate("git").unwrap();
+    let waits = "case \"$*\" in *write-tree*) [ -e \"$SLOW\" ] && sleep 4 ;; esac";
+    script(&folder.path().join("bin/git"), &format!("{waits}\nexec '{}' \"$@\"", sh(&real)));
+    let mut core = Core::start_with(&folder, [("SLOW", sh(&slow))]).await;
+    let [one, other] = neighbours(&core, &path).await;
+    work(&mut core, one, || {
+        write(&path, "a/one.txt", "one");
+        fs::write(&slow, "").unwrap();
+    })
+    .await;
+    work(&mut core, other, || {
+        fs::remove_file(&slow).unwrap();
+        write(&path, "b/two.txt", "two");
+    })
+    .await;
+    let back = core.rewind(other, core.said_by(Role::User, other).await[0]).await.files.unwrap();
+    assert_eq!((back.status, back.count), (FilesStatus::Restored, 1));
+    assert!(path.join("a/one.txt").exists() && !path.join("b/two.txt").exists());
+    core.stop().await;
+}
+
+/// A prompt leaves without a copy when those before it take too long, and the next one has its own again.
+#[cfg(unix)]
+#[tokio::test]
+async fn copies_that_hang_hold_a_prompt_for_no_longer_than_one_does() {
+    let folder = Folder::new();
+    let (path, held) = (repository(&folder), folder.path().join("held"));
+    let real = host::locate("git").unwrap();
+    let hangs = "case \"$*\" in *write-tree*) while [ -e \"$HELD\" ]; do sleep 0.02; done ;; esac";
+    script(&folder.path().join("bin/git"), &format!("{hangs}\nexec '{}' \"$@\"", sh(&real)));
+    let mut core = Core::start_with(&folder, [("HELD", sh(&held))]).await;
+    let above = core.thread(&folder).await.id;
+    let [one, other] = neighbours(&core, &path).await;
+    let turns = [core.prompt(one, "/ask go on?").await, core.prompt(other, "/ask go on?").await];
+    let mut questions = vec![];
+    for _ in &turns {
+        questions.push(core.hear::<questions::Asked>(|_| true).await.0);
+    }
+    fs::write(&held, "").unwrap();
+    for asked in questions {
+        let answer = json!({ "threadId": asked.thread_id, "questionId": asked.id, "optionIds": [], "text": "yes" });
+        core.ask::<questions::Answer>(answer).await;
+    }
+    for _ in turns {
+        core.hear::<turns::Finished>(|_| true).await;
+    }
+    work(&mut core, above, || fs::remove_file(&held).unwrap()).await;
+    work(&mut core, above, || write(&path, "made.txt", "by the agent")).await;
+    let back = core.rewind(above, core.said_by(Role::User, above).await[1]).await.files.unwrap();
+    assert_eq!((back.status, back.count), (FilesStatus::Restored, 1));
+    assert!(!path.join("made.txt").exists());
+    core.stop().await;
 }
 
 #[tokio::test]

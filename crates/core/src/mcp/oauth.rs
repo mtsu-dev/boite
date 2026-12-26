@@ -106,7 +106,7 @@ pub async fn register(desk: &Desk, redirect: &str) -> Result<Option<Client>> {
         Err(refusal) => refuse!("The authorization server refused Boite's registration ({refusal})"),
     };
     let text = |field: &str| said[field].as_str().filter(|text| (1..=2048).contains(&text.len())).map(str::to_string);
-    let auth_method = serde_json::from_value(said["token_endpoint_auth_method"].clone()).unwrap_or(way);
+    let auth_method = api::from_value(&said["token_endpoint_auth_method"]).unwrap_or(way);
     let client_secret = text("client_secret");
     let Some(client_id) = text("client_id") else { refuse!("The registration returned no client ID") };
     if auth_method != Method::None && client_secret.is_none() {

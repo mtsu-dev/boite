@@ -13,6 +13,7 @@ use api::{
     installs::ProviderParams,
     providers::{Added, Listing, LocalAgent},
 };
+use host::task::spawn_blocking;
 use parking_lot::Mutex;
 use serde_json::json;
 use std::{
@@ -20,7 +21,6 @@ use std::{
     iter::successors,
     path::{MAIN_SEPARATOR, Path, PathBuf},
 };
-use tokio::task::spawn_blocking;
 use unicode_normalization::UnicodeNormalization;
 
 fn folder(app: &App) -> PathBuf {
@@ -76,7 +76,10 @@ pub async fn add(ctx: Ctx, asked: LocalAgent) -> Result<Added> {
         let id = id(&agent.name);
         let path = folder(ctx.app).join(format!("{id}.json"));
         if ctx.app.providers.get(&id).is_ok() || path.exists() {
-            let data = json!({ "field": "name", "expected": "a name no other provider uses", "providerId": id });
+            let data = json!({
+                "says": "provider-exists", "id": id,
+                "field": "name", "expected": "a name no other provider uses", "providerId": id
+            });
             return Err(Error::Wrong(format!("a provider with the id {id} already exists"), data));
         }
         startable(&agent.command)?;
@@ -115,14 +118,22 @@ pub async fn remove(ctx: Ctx, asked: ProviderParams) -> Result<Listing> {
         };
         let Some(path) = &provider.own else {
             refuse!(
-                { "providerId": id, "field": "providerId", "expected": "a provider added on this machine" },
-                "{} ships with Boite and cannot be removed; turn it off instead", provider.name
+                {
+                    "says": "provider-ships", "name": provider.name, "providerId": id, "field": "providerId",
+                    "expected": "a provider added on this machine"
+                },
+                "{} ships with Boite and cannot be removed; turn it off instead",
+                provider.name
             );
         };
         let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
                     AND provider = ?1 LIMIT 1";
         if ctx.app.read(|view| view.one::<i64>(busy, [&id]))?.is_some() {
-            refuse!({ "providerId": id }, "a turn of {} is still running: stop it first", provider.name);
+            refuse!(
+                { "says": "provider-busy", "name": provider.name, "providerId": id },
+                "a turn of {} is still running: stop it first",
+                provider.name
+            );
         }
         let aside = aside(path);
         let path = if path.exists() { path } else { &aside };

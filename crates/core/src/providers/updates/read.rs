@@ -13,10 +13,10 @@ use crate::{
         reload, remember,
     },
 };
-use host::{Spec, capture};
+use host::{Spec, capture, task::spawn_blocking};
 use serde_json::Value;
 use std::time::{Duration, Instant};
-use tokio::{process::Command, task::spawn_blocking};
+use tokio::process::Command;
 
 /// How long a question may take.
 pub const PATIENCE: Duration = Duration::from_secs(20);

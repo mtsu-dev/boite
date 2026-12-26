@@ -56,7 +56,7 @@ impl ToSql for Word {
 
 impl FromSql for Word {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        serde_json::from_value(json!(value.as_str()?)).map(Self).map_err(|error| FromSqlError::Other(error.into()))
+        api::from_value(&json!(value.as_str()?)).map(Self).map_err(|error| FromSqlError::Other(error.into()))
     }
 }
 

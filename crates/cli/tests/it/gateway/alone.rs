@@ -22,9 +22,13 @@ async fn start(folder: &Folder, gateway: &Stage) -> Core {
 }
 
 async fn lead(core: &Core, gateway: &Stage, kind: &str) {
+    lead_with(core, gateway, kind, "key-one").await;
+}
+
+pub async fn lead_with(core: &Core, gateway: &Stage, kind: &str, key: &str) {
     let url = &gateway.url;
     let proxy = json!({ "enabled": true, "kind": kind, "baseUrl": format!("{url}/v1"), "dashboardUrl": url });
-    core.ask::<gateway::Configure>(json!({ "subscriptionProxy": proxy, "key": "key-one" })).await;
+    core.ask::<gateway::Configure>(json!({ "subscriptionProxy": proxy, "key": key })).await;
 }
 
 async fn add(core: &Core, provider: &str) -> Account {

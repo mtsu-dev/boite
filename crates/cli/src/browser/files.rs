@@ -115,7 +115,7 @@ impl Boite {
     /// Takes a download out of where the core keeps it, which keeps it no longer.
     pub(super) async fn save(&self, id: &str, output: Option<&str>) -> Result<(Value, Vec<String>)> {
         let listed = self.act(None, Action::Downloads).await?.value.unwrap_or_default();
-        let all: Vec<Download> = serde_json::from_value(listed["downloads"].clone())?;
+        let all: Vec<Download> = api::from_value(&listed["downloads"])?;
         let found = all.into_iter().find(|download| download.id == id);
         let download = found
             .with_context(|| format!("no download {id} in this conversation; boite browser downloads lists them"))?;
@@ -136,7 +136,7 @@ impl Boite {
         let _ = self.act(None, Action::DownloadDiscard { download_id: id.into() }).await;
         let mut lines = vec![format!("✓ Saved {} to {}", download.name, path.display())];
         lines.extend(told::download(&download).into_iter().skip(1));
-        let mut value = json!(download);
+        let mut value = api::to_value(&download)?;
         value["path"] = json!(path);
         Ok((value, lines))
     }
@@ -167,7 +167,7 @@ impl Boite {
         };
         self.fetch(&path, recording.bytes, tab.as_deref(), part, is_kind).await?;
         let _ = self.act(tab.clone(), Action::RecordingDiscard { recording_id: recording.id.clone() }).await;
-        let mut value = json!(recording);
+        let mut value = api::to_value(&recording)?;
         value["path"] = json!(shown(&path)?);
         value["tabId"] = json!(tab);
         // It plays to its end either way.

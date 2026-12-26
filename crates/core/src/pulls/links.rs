@@ -16,6 +16,7 @@ use api::{
 };
 use futures_util::future::join_all;
 
+/// The oldest that is over makes room for one more.
 const LINKS: usize = 20;
 
 /// The links of a conversation, read again if they are old.
@@ -90,10 +91,16 @@ pub async fn link(ctx: Ctx, thread: ThreadId, address: &Address) -> Result<Linke
         if db.get::<Thread>(thread)?.archived {
             refuse!("{refusal}");
         }
-        let pulls = Pulls::of(db, thread)?;
+        let mut pulls = Pulls::of(db, thread)?;
         let link = pulls.find(address).cloned();
         if link.is_none() && pulls.links.len() >= LINKS {
-            refuse!("a conversation can link at most {LINKS} pull requests");
+            let Some(over) = pulls.links.iter().position(|link| link.state != PullState::Open) else {
+                refuse!(
+                    { "says": "pulls-full", "links": LINKS },
+                    "a conversation can link at most {LINKS} open pull requests"
+                );
+            };
+            pulls.links.remove(over);
         }
         Ok((pulls, link))
     };

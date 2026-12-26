@@ -18,6 +18,8 @@ use rusqlite::params;
 use serde_json::json;
 
 const DAY: i64 = 24 * 60 * MINUTE;
+/// Longer than work goes on after by itself.
+pub(super) const LONG: i64 = 8 * DAY;
 const COUNCIL: &str = "cnl_00000000000000000001";
 
 /// Whether a page has something with these words to show in place of a prompt.
@@ -183,8 +185,8 @@ async fn after_a_long_absence_a_subagent_waits_with_its_team() {
     let folder = Folder::new();
     let before = Before::in_place(&folder);
     let (parent, child, _) = before.cut_a_subagent();
-    before.keep("restart-handoff", &json!({ "at": Time::now().0 - DAY, "turns": [] }));
-    before.ended(DAY);
+    before.keep("restart-handoff", &json!({ "at": Time::now().0 - LONG, "turns": [] }));
+    before.ended(LONG);
     before.left();
     let core = Core::start(&folder).await;
     all_here(&folder).await;
@@ -256,7 +258,7 @@ async fn after_a_long_absence_a_round_is_over() {
     let (parent, member) = before.family();
     before.convened(parent, &[member]);
     before.turn(member, 1, "running", "Is it good?");
-    before.ended(DAY);
+    before.ended(LONG);
     before.left();
     let core = Core::start(&folder).await;
     all_here(&folder).await;

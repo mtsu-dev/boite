@@ -653,6 +653,19 @@ export const SCENARIOS: Record<string, Scenario> = {
     const data = await refusedWith(env.call('drafts.images', { ...params, accountId: account.id }), RpcErrorCode.InvalidParams, ['field', 'expected']);
     same(data, { field: 'accountId', expected: setup.provider.id }, 'the refused account');
   },
+  'drafts.expect takes the project whose next worktree is on screen': async env => {
+    const { projectId } = await echo(env);
+    same(await env.call('drafts.expect', { projectId }), { ok: true }, 'the answer');
+  },
+  'threads.archived lists the archived conversations alone, of one project or of all': async env => {
+    const setup = await echo(env);
+    const living = await thread(env, setup, 'living');
+    const archived = await thread(env, setup, 'archived');
+    await env.call('threads.archive', { threadId: archived.id });
+    same((await env.call('threads.archived', { projectId: setup.projectId })).map(row => row.id), [archived.id], 'the archive of the project');
+    const all = (await env.call('threads.archived', {})).map(row => row.id);
+    if (!all.includes(archived.id) || all.includes(living.id)) throw new Error('the whole archive misses the archived conversation, or has a living one');
+  },
   'banked resets require confirmation and reject missing or unsupported accounts': async env => {
     const account = (await env.call('accounts.list', {})).find(account => account.providerId === 'echo')!;
     const invalid = await refusedWith(env.call('quotas.reset', { accountId: account.id, confirmed: false } as unknown as RpcParams<'quotas.reset'>), RpcErrorCode.InvalidParams, ['field', 'expected']);

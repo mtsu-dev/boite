@@ -1,7 +1,7 @@
 //! A command at work, and what it answers.
 
 use crate::{args::Args, usage};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Error, Result, anyhow, bail};
 use api::{Method, Problem, ThreadId, core::Principal};
 use client::Client;
 use serde::Serialize;
@@ -18,8 +18,13 @@ pub struct Said {
 
 impl Said {
     pub fn new(lines: impl IntoIterator<Item = String>, value: &impl Serialize) -> Result<Self> {
-        let output = lines.into_iter().map(|line| line + "\n").collect();
-        Ok(Self { output, errors: String::new(), code: 0, value: serde_json::to_value(value)? })
+        Self::of(&mut lines.into_iter(), api::to_value(value))
+    }
+
+    /// What is the same for every command, so that the program holds it once.
+    fn of(lines: &mut dyn Iterator<Item = String>, value: serde_json::Result<Value>) -> Result<Self> {
+        let output = lines.map(|line| line + "\n").collect();
+        Ok(Self { output, errors: String::new(), code: 0, value: value? })
     }
 
     /// The answer is that something is wrong: it is printed whole, and the command ends as one that failed.
@@ -44,17 +49,17 @@ pub struct Boite {
 
 impl Boite {
     pub async fn call<M: Method>(&self, params: M::Params) -> Result<M::Answer> {
-        self.ask::<M>(&params).await.map_err(|problem| anyhow!(problem.message))
+        self.ask::<M>(&params).await.map_err(refused)
     }
 
     /// The same for whoever does something else when the core says no.
-    pub async fn ask<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
-        self.client.call::<M>(params).await
+    pub fn ask<M: Method>(&self, params: &M::Params) -> impl Future<Output = Result<M::Answer, Problem>> {
+        self.client.call::<M>(params)
     }
 
     /// A method of which this command reads only a part, or prints all.
     pub async fn raw(&self, method: &str, params: Value) -> Result<Value> {
-        self.client.raw(method, &params).await.map_err(|problem| anyhow!(problem.message))
+        self.client.raw(method, &params).await.map_err(refused)
     }
 
     pub fn is_owner(&self) -> bool {
@@ -94,7 +99,7 @@ impl Boite {
 
     /// The conversation that its first word names.
     pub fn named_thread(&self) -> Result<ThreadId> {
-        self.word(0, "a thread id (boite threads lists them)")?.parse().map_err(anyhow::Error::msg)
+        self.word(0, "a thread id (boite threads lists them)")?.parse().map_err(Error::msg)
     }
 
     /// The name of what it asks for, so that asking twice does it once: the one that was typed, or a new one.
@@ -109,6 +114,11 @@ impl Boite {
             None => Ok(()),
         }
     }
+}
+
+/// What the core says no with.
+pub fn refused(problem: Problem) -> Error {
+    anyhow!(problem.message)
 }
 
 pub fn no_thread(args: &Args, called: &str) -> String {

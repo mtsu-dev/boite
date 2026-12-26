@@ -21,7 +21,7 @@ use api::{
     triggers::{Event, Source, Trigger, Unwatched},
     turns::{Turn, TurnStatus},
 };
-use host::{Tree, identity};
+use host::{Tree, identity, task::spawn_blocking};
 use parking_lot::Mutex;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -32,7 +32,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    task::{AbortHandle, spawn_blocking},
+    task::AbortHandle,
     time::{Instant, sleep, timeout_at},
 };
 
@@ -90,7 +90,7 @@ pub fn follow(app: &'static App) {
     watches.retain(|id, watch| wanted.get(id) == Some(&watch.what));
     for (id, what) in wanted {
         watches.entry(id).or_insert_with(|| {
-            let task = tokio::spawn(watch(app, id, what.clone())).abort_handle();
+            let task = host::task::spawn(watch(app, id, what.clone())).abort_handle();
             Watch { what, task }
         });
     }

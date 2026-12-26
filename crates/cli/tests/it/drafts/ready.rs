@@ -97,7 +97,6 @@ fn at_work(folder: &Path) -> Vec<String> {
 async fn an_agent_starts_while_its_first_message_is_written() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
-    core.keep_agents().await;
     let drafts = core.call::<Drafts>(Empty {}).await;
     let place = host::real(&drafts.path).unwrap();
     let choice = with(&chosen(&core, drafts.id, "with-an-agent").await, "subscribe", true);
@@ -114,11 +113,12 @@ async fn an_agent_starts_while_its_first_message_is_written() {
     // A program of the core has its name until it is started. Another agent would stay.
     soon("no other agent is there", async || at_work(&there) == agent).await;
     assert_eq!(running(&core, sent.id).await, 1, "it is told once");
-    // It goes on like any other.
-    let said = core.answer(sent.id, "Good morning").await;
-    assert!(said.contains("Good morning"), "{said}");
+    // Its turn was over before any screen showed the conversation, and it stayed for the one that will.
+    let said = core.answer(sent.id, "/shell echo $PPID").await;
+    assert!(said.contains(&agent[0]), "{said} is no longer {agent:?}");
 
     // Another choice in the message than in what was prepared has an agent of its own.
+    core.keep_agents().await;
     core.ask::<Prepare>(with(&choice, "preparationId", "with-another")).await;
     let other = inside(&place).into_iter().map(|name| place.join(name)).find(|one| *one != there).unwrap();
     soon("the second runs", async || at_work(&other).len() == 1).await;

@@ -108,7 +108,7 @@ impl Old {
             crate::error::log!("import: {file} makes no sense and stays there");
             BTreeMap::new()
         });
-        Ok(all.into_iter().filter_map(|(id, one)| Some((id, serde_json::from_value(one).ok()?))).collect())
+        Ok(all.into_iter().filter_map(|(id, one)| Some((id, api::from_value(&one).ok()?))).collect())
     }
 
     /// What the servers are given. That Boite writes the next ones beside those, and says in the journal which of the

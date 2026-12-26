@@ -4,7 +4,7 @@
 //! one leaves its owner: names, paths and addresses become placeholders, the same ones each time on this machine, so
 //! that a story can still be followed.
 
-use crate::{App, error::Result, logs::story::PRINTED, server, store::View, token};
+use crate::{App, error::Result, logs::story::PRINTED, order, server, store::View, token};
 use api::{
     accounts::Account,
     logs::{Origin, Record},
@@ -82,7 +82,10 @@ fn keyless(text: &str) -> String {
 }
 
 fn secretless(text: &str, whole: bool) -> String {
-    let is_said = |name: &str| SAID.iter().any(|said| name.to_ascii_lowercase().ends_with(said));
+    let is_said = |name: &str| {
+        let end = |said: &str| name.as_bytes().rchunks(said.len()).next();
+        SAID.iter().any(|said| end(said).is_some_and(|end| end.eq_ignore_ascii_case(said.as_bytes())))
+    };
     // The next word is one: after `Bearer`, or after the name of a secret and its colon.
     let (mut named, mut next) = (false, false);
     words(&keyless(text), |word| {
@@ -171,7 +174,7 @@ impl Veil {
         for name in [server::hostname(), server::machine_name()] {
             veil.word(&name, "<host>".into());
         }
-        veil.names.values_mut().for_each(|names| names.sort_by_key(|(name, _)| std::cmp::Reverse(name.len())));
+        veil.names.values_mut().for_each(|names| order::by_key(names, |(name, _)| std::cmp::Reverse(name.len())));
         Ok(veil)
     }
 

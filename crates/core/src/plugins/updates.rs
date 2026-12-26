@@ -100,7 +100,7 @@ pub fn start(app: &'static App) {
     for id in sourced() {
         app.plugins.lock().looks.entry(id.into()).or_default().next = Some(first);
     }
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         loop {
             // One after the other: never two of them at once.
             for id in sourced() {

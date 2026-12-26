@@ -23,6 +23,7 @@ impl Old {
     pub(super) fn room(&self) -> Result<()> {
         if host::room(&self.app.dir).is_some_and(|(free, _)| free < ROOM) {
             refuse!(
+                { "says": "import-disk", "megabytes": ROOM >> 20 },
                 "The disk is full, so what was said before in your conversations cannot come in. Free {} MB, and it does.",
                 ROOM >> 20
             );

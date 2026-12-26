@@ -179,8 +179,8 @@ pub fn covers(db: &Db, machine: &str, from: &api::letters::End, to: &Thread) -> 
 
 /// The letters of the mochis that may look after nothing here any more go nowhere.
 pub fn recall(tx: &mut Tx, why: &str) -> Result<()> {
-    let unread = "WHERE status IN ('received', 'uncertain') AND data ->> 'origin' = 'resident'
-        AND data ->> '$.from.coreId' <> ?1 ORDER BY seq";
+    let unread = "WHERE status IN ('queued', 'received', 'uncertain') AND status <> 'queued'
+        AND data ->> 'origin' = 'resident' AND data ->> '$.from.coreId' <> ?1 ORDER BY seq";
     for letter in letters::all(tx, unread, [HERE])? {
         let Some(to) = letter.to.thread_id.thread().map(|to| tx.find::<Thread>(to)).transpose()?.flatten() else {
             continue;
