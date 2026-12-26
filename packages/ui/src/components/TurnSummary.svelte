@@ -291,6 +291,8 @@
   .details { display: none; }
   @media (hover: none) {
     .summary.settled .metas { display: none; }
+    /* No "i" on a turn that failed or was stopped: what it says at rest goes under the buttons rather than be cut. */
+    .summary:is([data-status='stopped'], [data-status='error']) .metas { flex: 0 1 auto; }
     .details { display: inline-flex; }
     /* The row starts where the answer's text does. */
     .summary.settled:not(.compacting) { margin-left: 0; }

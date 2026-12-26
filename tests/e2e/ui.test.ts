@@ -737,8 +737,9 @@ test(
 
       await page.click(testid('permission-allow'));
       expect((await finished).status).toBe('done');
+      await openSteps(page);
       await page.waitFor(
-        `document.querySelector('${testid('permission-card')}').dataset.decision === 'allow'`,
+        `document.querySelector('${testid('permission-card')}')?.dataset.decision === 'allow'`,
         30_000,
       );
     } finally {

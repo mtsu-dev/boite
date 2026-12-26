@@ -297,7 +297,7 @@ async fn its_last_words_say_whether_a_turn_of_its_own_is_quiet() {
         ("/shell echo - The blue tray is empty.\n/tool look\n/say [quiet] The tray.", Some(false)),
         ("/shell echo [quiet] The tray.\n/tool look\n/say The tray is full.", None),
         ("/say [quiet] [spotted] An empty tray.", None),
-        ("/ask Which tray?\n/say [quiet] The tray.", Some(false)),
+        ("/ask Which tray?\n/tool look\n/say [quiet] The tray.", Some(false)),
     ] {
         let due = routine(&core, id, hourly.clone(), prompt).await;
         let turn = core.runs(&due).await;
@@ -319,7 +319,7 @@ async fn its_last_words_say_whether_a_turn_of_its_own_is_quiet() {
     assert!(!core.row(own).await.unread);
 
     // A person who writes in a turn of its own waits for an answer.
-    let due = routine(&core, id, hourly.clone(), "/hear\n/say [quiet] The tray.").await;
+    let due = routine(&core, id, hourly.clone(), "/hear\n/tool look\n/say [quiet] The tray.").await;
     let turn = core.runs(&due).await;
     let asked = json!({ "threadId": own, "turnId": turn, "prompt": "And the toner?", "clientRequestId": "toner" });
     assert!(core.ask::<api::turns::Steer>(asked).await.accepted);
