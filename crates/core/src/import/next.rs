@@ -237,6 +237,7 @@ impl Old {
         if is_apart && self.app.read(|view| moved(view, id))?.is_some() {
             self.app.coming.wake(id);
         }
+        turns::came(self.app, id);
         Ok(())
     }
 

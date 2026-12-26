@@ -23,7 +23,7 @@ fn shown(thread_id: Option<ThreadId>, is_writing: bool) -> FocusParams {
 }
 
 /// Shows a conversation, or none.
-async fn look(core: &Core, thread_id: Option<ThreadId>, is_writing: bool) {
+pub async fn look(core: &Core, thread_id: Option<ThreadId>, is_writing: bool) {
     core.call::<Focus>(shown(thread_id, is_writing)).await;
 }
 
@@ -34,7 +34,7 @@ fn at_work(folder: &Folder, thread: ThreadId) -> Option<Value> {
     run.map(|run| serde_json::from_str::<Value>(&run).unwrap()["child"].clone())
 }
 
-async fn ready(folder: &Folder, thread: ThreadId) -> Value {
+pub async fn ready(folder: &Folder, thread: ThreadId) -> Value {
     soon("an agent is ready", async || at_work(folder, thread).is_some()).await;
     folder.agent()
 }

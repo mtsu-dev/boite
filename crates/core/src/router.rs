@@ -20,7 +20,7 @@ use crate::{
 };
 use api::{
     Method, Request, SessionId, ThreadId,
-    devices::Role,
+    devices::{Focus, Role},
     merges::Merge,
     plugins::{GetSettings, permissions::Permissions},
     policy::Rule,
@@ -140,6 +140,10 @@ const REFUSING: [&str; 11] = [
     "threads.snooze",
     "transcripts.",
 ];
+
+/// What an interface asks by itself of every conversation that it lists, or has open somewhere. While the words of
+/// those are [still to come](crate::import::Coming), a person who opens one does not wait for all of these.
+const LISTING: [&str; 3] = ["sharedProjects.list", "threads.pullRequest", "turns.steps"];
 
 /// What a slow method works with.
 #[derive(Clone, Copy)]
@@ -367,13 +371,16 @@ impl App {
         if let Err(error) = self.check(caller, route, (&request.method, request.params)) {
             return call.end(Err(error));
         }
-        let to_come = self.coming.named(call.params.map_or("", RawValue::get));
+        // Where a person looks is known at once: nothing of it is about what was said there.
+        let names = call.params.filter(|_| request.method != Focus::NAME);
+        let to_come = self.coming.named(names.map_or("", RawValue::get));
         if to_come.is_empty() {
             return call.run(route);
         }
         // What its client asks of others meanwhile is answered.
         let (reply, params) = (call.reply.clone(), call.params.map(ToOwned::to_owned));
-        self.coming.once_here(to_come, move |here| {
+        let is_list = LISTING.contains(&&*request.method);
+        self.coming.once_here(to_come, is_list, move |here| {
             let call = Call { app: self, caller, client, reply, params: params.as_deref() };
             here.map_or_else(|error| call.end(Err(error)), |()| call.run(route));
         });
