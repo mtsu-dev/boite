@@ -4,6 +4,7 @@ import { RpcFailure } from './rpc-error';
 import { uploadFile } from './large-file';
 import { isNativeFile } from './native-drop';
 import { checkpoint, replaceInHistory } from './composer-history';
+import { copiedFrom } from './composer-clipboard';
 import { closeDraftUndo } from './composer-editing';
 import { insertImageReference, removeImageReferences } from './composer-images';
 import type { ComposerState } from './composer-queue';
@@ -11,6 +12,7 @@ import { loadedFrom, readSettled, readyAttachments, tileKey, type DraftAttachmen
 import { bytes } from './format';
 import { IMAGE_SOURCE_MAX_BYTES, isReducible, prepareImageAway, type ImageCodec } from './image-prepare';
 import { fill, strings } from './strings';
+import { errorText } from './errors';
 import { fitTurn, fitting, queued, type Fitted } from './turn-fit';
 
 import type { Store } from './store.svelte';
@@ -27,6 +29,22 @@ export function takePastedFiles(event: ClipboardEvent, take: (files: File[]) => 
   if (!files.length) return false;
   event.preventDefault();
   take(files);
+  return true;
+}
+
+/**
+ * Text longer than this is pasted as a file. The browser lays out a whole line
+ * of the field again for each key, and a megabyte without a break held the page
+ * for over a minute; an agent reads a file by parts as well.
+ */
+const PASTED_TEXT_MAX = 50_000;
+
+/** A pasted text too long for the box, as the file it goes in. Our own copy of a prompt with its pictures stays text. */
+export function takeLongText(event: ClipboardEvent, take: (files: File[]) => void): boolean {
+  const text = event.clipboardData?.getData?.('text/plain') ?? '';
+  if (text.length <= PASTED_TEXT_MAX || copiedFrom(event.clipboardData)) return false;
+  event.preventDefault();
+  take([new File([text], strings.composer.pastedText, { type: 'text/plain' })]);
   return true;
 }
 
@@ -236,7 +254,7 @@ export function receiveFiles(
           } catch (error) {
             const reason = error instanceof RpcFailure ? (error.data as { inlineOnly?: unknown })?.inlineOnly : null;
             if (selected()) refuse(reason === 'incognito' || reason === 'shared' ? inlineLimit(file, reason)
-              : error instanceof Error ? error.message : fill(strings.composer.attachReadError, { name: file.name }));
+              : error instanceof Error ? errorText(error) : fill(strings.composer.attachReadError, { name: file.name }));
           }
           receiver.settle(placeholder, ready);
           admitWaiting();

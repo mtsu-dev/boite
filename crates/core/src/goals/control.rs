@@ -30,7 +30,10 @@ pub fn set_on(tx: &mut Tx, asked: SetActivityParams, choice: Option<&Choice>) ->
     let SetActivityParams { thread_id: id, goal, r#loop: repeated, attachments } = asked;
     let thread = tx.get::<Thread>(id)?;
     if thread.archived {
-        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to give it a goal or a loop.");
+        refuse!(
+            { "says": "archived-goal", "field": "archived", "expected": false },
+            "This conversation is archived. Bring it back to give it a goal or a loop."
+        );
     }
     moves::refuse_locked(&thread)?;
     let mut now = activity(tx, id)?;
@@ -71,10 +74,13 @@ fn comes_next(tx: &mut Tx, id: ThreadId) -> Result<()> {
 
 fn new_goal(NewGoal { objective, only_if_missing, review }: NewGoal, has_one: bool) -> Result<Goal> {
     if review {
-        refuse!({ "field": "goal.review", "expected": "absent or false" }, "Reviewed goals were removed. Start a plain /goal instead.");
+        refuse!(
+            { "says": "goal-review", "field": "goal.review", "expected": "absent or false" },
+            "Reviewed goals were removed. Start a plain /goal instead."
+        );
     }
     if only_if_missing && has_one {
-        refuse!("This conversation already has a goal. Open it to review the goal.");
+        refuse!({ "says": "goal-exists" }, "This conversation already has a goal. Open it to review the goal.");
     }
     let objective = objective.trim().to_string();
     if objective.is_empty() {
@@ -111,20 +117,24 @@ pub fn control(tx: &mut Tx, ControlParams { thread_id: id, kind, action }: Contr
     let is_retired = now.goal.as_ref().is_some_and(|goal| goal.retired);
     let Some(course) = now.course(kind) else {
         match kind {
-            ActivityKind::Goal => refuse!("This conversation has no goal."),
-            ActivityKind::Loop => refuse!("This conversation has no loop."),
+            ActivityKind::Goal => refuse!({ "says": "goal-none" }, "This conversation has no goal."),
+            ActivityKind::Loop => refuse!({ "says": "loop-none" }, "This conversation has no loop."),
         }
     };
     let iteration = course.iterations;
     match (action, kind) {
-        (Control::Pause, _) if course.status == CourseStatus::Complete => refuse!("It is complete: nothing to pause."),
+        (Control::Pause, _) if course.status == CourseStatus::Complete => refuse!(
+            { "says": "activity-complete" },
+            "It is complete: nothing to pause."
+        ),
         (Control::Pause, _) => (course.status, course.error) = (CourseStatus::Paused, None),
-        (Control::Resume, _) if tx.get::<Thread>(id)?.archived => {
-            refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to go on.")
-        }
+        (Control::Resume, _) if tx.get::<Thread>(id)?.archived => refuse!(
+            { "says": "archived-resume", "field": "archived", "expected": false },
+            "This conversation is archived. Bring it back to go on."
+        ),
         (Control::Resume, ActivityKind::Goal) if is_retired => refuse!({ "reason": "retired" }, "{RETIRED}"),
         (Control::Resume, ActivityKind::Loop) if is_over => {
-            refuse!("This loop has finished all its iterations. Start a new one.")
+            refuse!({ "says": "loop-finished" }, "This loop has finished all its iterations. Start a new one.")
         }
         (Control::Resume, _) => {
             (course.status, course.error) = (CourseStatus::Active, None);

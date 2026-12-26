@@ -1,27 +1,38 @@
 //! What waits on a person: a permission, as a card in the conversation, and a question, above the box they type in.
 
+pub mod answers;
+pub mod decision;
+mod permission;
+pub mod pill;
+mod plan;
+
+pub use permission::{Verdict, command, permission};
+
 use crate::{
     app::{Order, Shown},
-    decision,
-    sheet::{Look, Setter, Sheet, meta},
+    sheet::{Act, Look, Setter, Sheet, meta},
     store::Request,
-    texts::{ALLOW_ONCE, ALWAYS_ALLOW, DENY, OPEN, SKIP, Text},
+    texts::{OPEN, SKIP, Text},
     theme::{Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
     tool,
     words::Words,
 };
 use api::{
     ThreadId,
-    messages::{Decision, Tool},
-    permissions::{self, Permission},
-    questions::{Question, Skip, SkipParams},
+    messages::Tool,
+    permissions::Permission,
+    questions::{OpenPage, Question, Skip, SkipParams},
     threads::Thread,
     windows::{Answer, Ask, CaptureKind, Consent, ConsentParams},
 };
-use egui::{Align2, Color32, CornerRadius, Key, Modifiers, Rect, Vec2, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Rect, Vec2, pos2, vec2};
+use permission::Choice;
 
 const ALLOW_WHAT: Text = Text("Allow or deny: {}", "Autoriser ou refuser : {}");
 const ANSWER_WHAT: Text = Text("Answer: {}", "Répondre : {}");
+/// The room of the buttons at the foot of a card.
+const FOOT: f32 = 47.0;
+const OPEN_PAGE: Text = Text("Open the page", "Ouvrir la page");
 const WAITING_APPROVAL: Text = Text("Waiting for approval", "En attente d'approbation");
 
 /// The call an agent waits to make, in a line.
@@ -38,59 +49,6 @@ pub fn about(words: &Words, asked: &Request) -> String {
     }
 }
 
-/// The call an agent waits to make, and the answers to it.
-pub fn permission(set: &Setter, asked: &Permission, width: f32) -> Sheet {
-    let title = decision::title(set.words, asked);
-    let answers = Verdict::all(asked).map(|(name, look, order)| (set.words.say(name), look, order));
-    card(set, (icon::TERMINAL, &title, &call(asked)), answers, width)
-}
-
-/// What a person can answer to a call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict {
-    Once,
-    /// The same call is made without asking for the rest of the conversation.
-    Always,
-    Deny,
-}
-
-impl Verdict {
-    /// What a key says while nothing is written. A command run as root is allowed on its card only, which shows all of
-    /// it.
-    pub fn typed(asked: &Permission, key: Key, held: Modifiers) -> Option<Self> {
-        let verdict = match (key, held) {
-            (Key::Enter, Modifiers::NONE) => Self::Once,
-            (Key::Enter, Modifiers::SHIFT) => Self::Always,
-            (Key::Escape, Modifiers::NONE) => Self::Deny,
-            _ => return None,
-        };
-        (verdict == Self::Deny || !decision::is_root(asked)).then_some(verdict)
-    }
-
-    /// What there is to press. The core refuses to allow for good what runs as root.
-    pub fn all(asked: &Permission) -> impl Iterator<Item = (Text, Look, Order)> {
-        let all = [
-            (Self::Once, ALLOW_ONCE, Look::Primary),
-            (Self::Always, ALWAYS_ALLOW, Look::Outline),
-            (Self::Deny, DENY, Look::Outline),
-        ];
-        let suits = |verdict| verdict != Self::Always || !decision::is_root(asked);
-        let all = all.into_iter().filter(move |(verdict, ..)| suits(*verdict));
-        all.map(|(verdict, name, look)| (name, look, verdict.on(asked)))
-    }
-
-    pub fn on(self, asked: &Permission) -> Order {
-        let decision = if self == Self::Deny { Decision::Deny } else { Decision::Allow };
-        let always = self == Self::Always;
-        Order::tell::<permissions::Answer>(permissions::AnswerParams {
-            request_id: asked.id,
-            decision,
-            always,
-            scope: None,
-        })
-    }
-}
-
 /// A program that an agent waits to look at, and the answers to it.
 pub fn window(set: &Setter, agent: &str, thread: ThreadId, asked: &Ask, width: f32) -> Sheet {
     let title = set.words.say(CAPTURES).replacen("{}", agent, 1).replacen("{}", &asked.process, 1);
@@ -101,8 +59,10 @@ pub fn window(set: &Setter, agent: &str, thread: ThreadId, asked: &Ask, width: f
     };
     let waits = set.words.fill(WAITS, set.words.moment(asked.expires_at));
     let said = format!("{}\n{}\n{waits}", set.words.say(kind), asked.path);
-    let answers = looks(thread, asked).map(|(name, look, order)| (set.words.say(name), look, order));
-    card(set, (icon::MONITOR, &title, &said), answers, width)
+    let mut sheet = card(set, (icon::MONITOR, &title), None, &well(set, &said, width - 26.0), width);
+    let choices = looks(thread, asked).map(|(name, look, order)| Choice::plain(set.words.say(name), look, order));
+    answers(set, &mut sheet, width, choices);
+    sheet
 }
 
 /// What a person can answer to an agent that wants to look at a program.
@@ -126,21 +86,26 @@ pub fn looked(words: &Words, asked: &Ask) -> Option<String> {
     Some(words.fill(said, &asked.process))
 }
 
-const ASKED_BY: Text = Text("Asked by {}", "Demandé par {}");
+pub const ASKED_BY: Text = Text("Asked by {}", "Demandé par {}");
 const CAPTURES: Text = Text("{} wants to capture {}", "{} veut capturer {}");
 const WAITS: Text = Text("The capture waits until {}.", "La capture attend votre réponse jusqu'à {}.");
 
-/// A card on which a person answers: its sign, its title and what it is about, then the answers from the right.
-fn card<'a>(
-    set: &Setter,
-    (sign, title, about): (char, &str, &str),
-    answers: impl IntoIterator<Item = (&'a str, Look, Order)>,
-    width: f32,
-) -> Sheet {
+/// What a card is about, as it is written.
+fn well(set: &Setter, about: &str, width: f32) -> Sheet {
+    let about = set.text(about, Theme::text(Face::Mono, TEXT_META, set.theme.foreground), width - 22.0);
+    let mut sheet = Sheet::default();
+    let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, about.size().y + 16.5));
+    sheet.fill(ground, RADIUS_SM, set.theme.surface_2, set.theme.border);
+    sheet.text(pos2(11.0, 8.0), about);
+    sheet
+}
+
+/// A card on which a person answers: its sign and its title, what is behind its `i`, what it is about, and the foot
+/// where the [`answers`] go.
+fn card(set: &Setter, (sign, title): (char, &str), raw: Option<String>, body: &Sheet, width: f32) -> Sheet {
     let theme = set.theme;
-    let about = set.text(about, Theme::text(Face::Mono, TEXT_META, theme.foreground), width - 48.0);
-    let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, about.size().y + 116.0));
-    let foot = ground.bottom() - 47.0;
+    let foot = 40.5 + body.size.y + 12.0;
+    let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, foot + FOOT));
 
     let mut sheet = Sheet::default();
     sheet.fill(ground, RADIUS_LG, theme.card, theme.border);
@@ -153,22 +118,28 @@ fn card<'a>(
     let tile = Rect::from_min_size(pos2(13.0, 8.0), Vec2::splat(26.0));
     sheet.fill(tile, RADIUS_SM, theme.live_soft, Color32::TRANSPARENT);
     sheet.mark(Align2::CENTER_CENTER, tile.center(), set.icon(sign, 15.0, theme.live));
+    let mut right = width - 13.0;
+    if let Some(raw) = raw {
+        sheet.tool(set, pos2(right - 11.0, 20.5), icon::INFO, raw, Act::Tells);
+        right -= 28.0;
+    }
     let state = meta(set, set.words.say(WAITING_APPROVAL), theme.muted);
-    let dot = pos2(width - 13.0 - state.size().x - 9.0, 20.5);
+    let dot = pos2(right - state.size().x - 9.0, 20.5);
     sheet.fill(Rect::from_center_size(dot, Vec2::splat(6.0)), 3, theme.live, Color32::TRANSPARENT);
-    sheet.mark(Align2::RIGHT_CENTER, pos2(width - 13.0, 20.5), state);
+    sheet.mark(Align2::RIGHT_CENTER, pos2(right, 20.5), state);
     let title = set.line(title, Theme::text(Face::Title, TEXT_BODY, theme.foreground), dot.x - 60.0);
     sheet.text(pos2(47.0, 20.5 - title.size().y / 2.0), title);
-
-    let well = Rect::from_min_max(pos2(13.0, 40.5), pos2(width - 13.0, foot - 12.0));
-    sheet.fill(well, RADIUS_SM, theme.surface_2, theme.border);
-    sheet.text(well.min + vec2(11.0, 8.0), about);
-
-    let mut right = width - 13.0;
-    for (name, look, order) in answers {
-        right = sheet.button(set, right, foot + 24.0, name, look, order) - 8.0;
-    }
+    sheet.place(body, vec2(13.0, 40.5));
+    sheet.size = ground.size();
     sheet
+}
+
+/// The buttons in the foot of a card, from the right.
+fn answers(set: &Setter, sheet: &mut Sheet, width: f32, choices: impl IntoIterator<Item = Choice>) {
+    let (mut right, middle) = (width - 13.0, sheet.size.y - FOOT + 24.0);
+    for Choice { name, whole, hint, look, order } in choices {
+        right = sheet.answer(set, right, middle, (&name, &whole, &hint), look, order) - 8.0;
+    }
 }
 
 /// The question at the top of the box, with what can be picked. `picked` are the options chosen so far.
@@ -217,39 +188,16 @@ pub fn question(set: &Setter, asked: &Question, of: Option<&Thread>, picked: &[S
         }
         top = row.bottom();
     }
-    let skip = Order::tell::<Skip>(SkipParams { thread_id: asked.thread_id, question_id: asked.id });
-    sheet.button(set, width - 14.0, top + 29.0, set.words.say(SKIP), Look::Outline, skip);
+    let this = SkipParams { thread_id: asked.thread_id, question_id: asked.id };
+    let skip = Order::tell::<Skip>(this);
+    let left = sheet.button(set, width - 14.0, top + 29.0, set.words.say(SKIP), Look::Outline, skip);
+    // What the person has to do there comes before their answer.
+    if let Some(page) = &asked.open {
+        let show = Order::tell::<OpenPage>(this);
+        sheet.button(set, left - 8.0, top + 29.0, set.words.say(OPEN_PAGE), Look::Outline, show);
+        sheet.hint(&page.url);
+    }
     let line = Rect::from_min_size(pos2(14.0, top + 60.0), vec2(width - 28.0, 1.0));
     sheet.fill(line, 0, theme.border, Color32::TRANSPARENT);
     sheet
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use api::{RequestId, Time, TurnId};
-
-    #[test]
-    fn a_key_answers_the_call_that_waits() {
-        let asked = |tool: &str| Permission {
-            id: RequestId::new(),
-            thread_id: ThreadId::new(),
-            turn_id: TurnId::new(),
-            tool_name: tool.into(),
-            input: serde_json::Value::Null,
-            description: None,
-            created_at: Time(0),
-            folder: None,
-        };
-        let bash = asked("Bash");
-        assert_eq!(Verdict::typed(&bash, Key::Enter, Modifiers::NONE), Some(Verdict::Once));
-        assert_eq!(Verdict::typed(&bash, Key::Enter, Modifiers::SHIFT), Some(Verdict::Always));
-        assert_eq!(Verdict::typed(&bash, Key::Escape, Modifiers::NONE), Some(Verdict::Deny));
-        assert_eq!(Verdict::typed(&bash, Key::Enter, Modifiers::ALT), None);
-        // Its card alone shows the whole of it.
-        let root = asked("RootCommand");
-        assert_eq!(Verdict::typed(&root, Key::Enter, Modifiers::NONE), None);
-        assert_eq!(Verdict::typed(&root, Key::Escape, Modifiers::NONE), Some(Verdict::Deny));
-        assert_eq!((Verdict::all(&bash).count(), Verdict::all(&root).count()), (3, 2));
-    }
 }

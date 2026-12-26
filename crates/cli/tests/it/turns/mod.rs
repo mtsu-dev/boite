@@ -45,6 +45,16 @@ fn wind(folder: &Folder) {
     folder.journal().execute("UPDATE timers SET at = 0", []).unwrap();
 }
 
+/// As if what is in the journal had happened so many minutes before.
+fn minutes_ago(folder: &Folder, minutes: i64) {
+    let ago = minutes * 60_000;
+    let sql = format!(
+        "UPDATE turns SET data = json_set(data, '$.queuedAt', data ->> 'queuedAt' - {ago});
+         UPDATE runs SET data = json_set(data, '$.seen', data ->> 'seen' - {ago})"
+    );
+    folder.journal().execute_batch(&sql).unwrap();
+}
+
 /// Waits until the core plans to try again, and tells what it shows.
 async fn planned(core: &mut Core) -> Thread {
     shown(&core.hear::<Updated>(|updated| shown(updated).retry.is_some()).await)
@@ -280,14 +290,16 @@ async fn what_an_accident_cut_goes_on_alone() {
     core.hear::<PartChanged>(|_| true).await;
     core.crash().await;
     folder.goes_down();
+    // Nobody was there to bring the machine back before.
+    minutes_ago(&folder, 50);
     let mut core = Core::reopen(&folder, thread.id).await;
-    let cut = core.row(thread.id).await;
-    let recovery = cut.recovery.unwrap();
-    assert_eq!((recovery.kind, recovery.turn_id), (RecoveryKind::Interrupted, turn.id));
-    assert_eq!(cut.retry.unwrap().kind, RetryKind::AutoContinue);
-    let next = core.hear::<Started>(|_| true).await.0;
+    // It goes on before anybody can look, and nobody reads that it failed.
+    let [cut, next] = &turns(&core, thread.id).await[..] else { panic!("one turn takes up the other") };
+    assert_eq!((cut.id, cut.status, &cut.error), (turn.id, TurnStatus::Stopped, &None));
     assert_eq!(next.execution.operation, Some(Operation::Resume));
-    core.finished(next.id).await;
+    let row = core.row(thread.id).await;
+    assert_eq!((row.retry, row.recovery), (None, None));
+    core.finished_since(next).await;
     assert!(core.last_words(thread.id).await.starts_with("Boite stopped unexpectedly"));
     core.stop().await;
 }
@@ -322,11 +334,12 @@ async fn an_old_prompt_asks_before_it_goes() {
     let kept = core.turn(thread.id, "still wanted").await;
     let dropped = core.turn(thread.id, "no longer").await;
     core.stop().await;
-    // As if the agent had been held for an update when the core left, hours ago.
-    let long_ago = "UPDATE turns SET data = json_remove(json_set(data, '$.status', 'queued',
-        '$.queuedAt', json_extract(data, '$.queuedAt') - 7200000), '$.startedAt', '$.finishedAt')";
-    folder.journal().execute(long_ago, []).unwrap();
-    folder.journal().execute("DELETE FROM runs", []).unwrap();
+    // As if the agent had been held for an update when the core left, over an hour ago.
+    let waits =
+        "UPDATE turns SET data = json_remove(json_set(data, '$.status', 'queued'), '$.startedAt', '$.finishedAt');
+        DELETE FROM runs";
+    folder.journal().execute_batch(waits).unwrap();
+    minutes_ago(&folder, 70);
 
     let mut core = Core::reopen(&folder, thread.id).await;
     let waiting = core.call::<api::scheduler::Get>(Default::default()).await.queued;

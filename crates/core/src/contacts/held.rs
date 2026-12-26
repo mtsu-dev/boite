@@ -313,8 +313,8 @@ pub fn trust(tx: &mut Tx, ThreadParams { thread_id: thread }: ThreadParams) -> R
 
 /// The letters of contacts that no agent read yet, the oldest first.
 fn waiting(db: &Db, of: &str, one: String) -> Result<Vec<Letter>> {
-    let sql =
-        "WHERE status = 'received' AND data ->> '$.to.coreId' = 'local' AND data ->> '$.contact.coreId' IS NOT NULL";
+    let sql = "WHERE status IN ('queued', 'received', 'uncertain') AND status = 'received'
+        AND data ->> '$.to.coreId' = 'local' AND data ->> '$.contact.coreId' IS NOT NULL";
     let mut all = letters::all(db, &format!("{sql} AND {of} ORDER BY seq"), [one])?;
     let now = Time::now();
     all.retain(|letter| letter.expires_at > now);

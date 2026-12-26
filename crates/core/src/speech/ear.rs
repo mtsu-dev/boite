@@ -124,12 +124,14 @@ impl Line {
         wanted.0 = None;
         match said {
             Ok(Some(text)) => Ok(text),
-            Ok(None) => {
-                refuse!("The model failed on this recording. If it goes on, install it again in the Voice settings.")
-            }
-            Err(_) => {
-                refuse!("The model ended before it was done. Try again, or take a smaller one if memory is short.")
-            }
+            Ok(None) => refuse!(
+                { "says": "speech-failed" },
+                "The model failed on this recording. If it goes on, install it again in the Voice settings."
+            ),
+            Err(_) => refuse!(
+                { "says": "speech-ended" },
+                "The model ended before it was done. Try again, or take a smaller one if memory is short."
+            ),
         }
     }
 

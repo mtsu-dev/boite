@@ -1,7 +1,10 @@
 //! What is in the trash of the Boite before this one stays in its journal until somebody asks for it.
 
 use super::{Before, next::all_here, work::started_a_run};
-use crate::core::{Core, Folder, soon};
+use crate::{
+    core::{Core, Folder, soon},
+    threads::purged,
+};
 use api::{
     Empty, ThreadId, Time, projects,
     pulls::{Linked, LookParams},
@@ -218,7 +221,8 @@ async fn what_is_packed_out_of_the_trash_has_its_words() {
     soon("nobody reads it any more", async || fs::remove_file(&journal).is_ok()).await;
     assert_eq!(pack_after(&mut core, 3).await, None);
     assert!(words(last).contains("\"k\":\"turn\"") && !words(last).contains("words of 2"));
-    assert_eq!((in_the_trash(&core).await, here(&folder, [first, last])), (0, [(0, 0); 2]));
+    purged(&folder).await;
+    assert_eq!(here(&folder, [first, last]), [(0, 0); 2]);
     core.stop().await;
 }
 

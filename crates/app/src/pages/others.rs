@@ -1,36 +1,29 @@
 //! What the pages show besides settings: what is spent, what runs, the servers, the machines and the log.
 
-use super::{Page, accounts, hooks, quotas};
+use super::{Page, accounts, archived, browser, hooks, keyboard, limits, policy, reach, secrets, usage};
 use crate::{
     app::Order,
-    chords,
     form::{Field, Form},
     popover::meter,
     sheet::Look,
     store::Store,
-    texts::{BACK, COPY, FORWARD, MEMORY, OPEN, Text},
+    texts::{COPY, INSTALL_IT, MEMORY, OPEN, Text},
     updates,
     words::Words,
 };
 use api::{
-    Method, Refresh, Time,
+    Method, Refresh,
     brain::{self, Config},
-    installs, keybindings,
+    installs,
     logs::{self, Level},
+    policy::Rule,
     resources,
     update::{self, Phase},
-    usage::{self, HistoryParams},
 };
 use egui::{Rect, vec2};
-use std::collections::BTreeMap;
 
-const DAY: i64 = 86_400_000;
 const ONE_READY: Text = Text("{} ready", "{} prêt");
 const READY: Text = Text("{} ready", "{} prêts");
-const SPENT: Text = Text("Last 30 days", "30 derniers jours");
-const NO_TURN: Text = Text("No turn finished in the last 30 days.", "Aucun tour terminé sur les 30 derniers jours.");
-const TURNS: Text = Text("{} turns", "{} tours");
-const TOKENS: Text = Text("{}k tokens", "{} k jetons");
 const FOLDER: Text = Text("Brain folder", "Dossier du cerveau");
 const FOLDER_HINT: Text = Text("Folder path", "Chemin du dossier");
 const SHARE: Text = Text("Share instructions automatically", "Partager les instructions automatiquement");
@@ -40,12 +33,15 @@ const SHARE_ABOUT: Text = Text(
 );
 const VERSION: Text = Text("Version", "Version");
 const SYSTEM: Text = Text("OS", "Système");
-const NAME: Text = Text("Machine name", "Nom de la machine");
+pub const NAME: Text = Text("Machine name", "Nom de la machine");
 const LOOK: Text = Text("Check for updates", "Rechercher des mises à jour");
-const INSTALL: Text = Text("Install {}", "Installer {}");
 const BLOCKED: Text = Text(
     "This version cannot read the data of the newer one yet.",
     "Cette version ne sait pas encore lire les données de la nouvelle.",
+);
+const UPDATES_OFF: Text = Text(
+    "App updates are turned off by your organization.",
+    "Les mises à jour de l'app sont désactivées par votre organisation.",
 );
 const LIVE: Text = Text("Running now", "En cours");
 const IDLE: Text = Text("Nothing is running right now.", "Rien ne tourne en ce moment.");
@@ -60,27 +56,41 @@ pub fn above(form: &mut Form, page: Page) {
     match page {
         Page::Home => home(form),
         Page::Accounts => accounts::show(form),
-        Page::Limits => quotas(form),
-        Page::Usage => learned::<usage::History>(form, SPENT, spent),
+        Page::Limits => limits::show(form),
+        Page::Usage => usage::show(form),
         Page::Brain => learned::<brain::Get>(form, page.name(), brain),
-        Page::Keyboard => learned::<keybindings::Get>(form, page.name(), keys),
+        Page::Keyboard => keyboard::show(form),
+        Page::Browser => browser::show(form),
         Page::Resources => learned::<resources::Machine>(form, MEMORY, memory),
         Page::Machines => learned::<update::Get>(form, updates::TITLE, boite),
         Page::Diagnostics => learned::<logs::Logs>(form, LOG, |form, all| log(form, all)),
-        Page::General | Page::Mcp | Page::Appearance | Page::Advanced | Page::Experiments => {}
+        Page::General
+        | Page::Archived
+        | Page::Mcp
+        | Page::Voice
+        | Page::Appearance
+        | Page::Advanced
+        | Page::Experiments => {}
     }
 }
 
 /// And what stands under them.
 pub fn below(form: &mut Form, page: Page) {
     match page {
+        Page::General => policy::show(form),
+        Page::Archived => archived::show(form),
+        Page::Accounts => secrets::show(form),
         Page::Brain => hooks::show(form),
+        Page::Limits => limits::gateway::configure(form),
         Page::Resources => learned::<resources::List>(form, LIVE, |form, all| running(form, all)),
-        Page::Advanced => learned::<resources::Machine>(form, SYSTEM, |form, machine| {
-            let os = machine.os_label.as_ref().unwrap_or(&machine.os);
-            form.fact(form.view.set.words.say(SYSTEM), os);
-            form.fact(form.view.set.words.say(NAME), &machine.hostname);
-        }),
+        Page::Advanced => {
+            reach::show(form);
+            learned::<resources::Machine>(form, SYSTEM, |form, machine| {
+                let os = machine.os_label.as_ref().unwrap_or(&machine.os);
+                form.fact(form.view.set.words.say(SYSTEM), os);
+                form.fact(form.view.set.words.say(NAME), &machine.hostname);
+            });
+        }
         _ => {}
     }
 }
@@ -100,7 +110,11 @@ fn home(form: &mut Form) {
     let ready = store.providers.iter().filter(|agent| agent.enabled && agent.available).count();
     let left = crate::limits::shown(store).into_iter().filter_map(|quota| {
         let window = crate::limits::first(quota)?;
-        Some(format!("{} {}", quota.label, words.fill(crate::texts::LEFT, words.share(crate::limits::left(window)))))
+        Some(format!(
+            "{} {}",
+            words.account(&quota.label),
+            words.fill(crate::texts::LEFT, words.share(crate::limits::left(window)))
+        ))
     });
     let limits = left.collect::<Vec<_>>().join(" · ");
     form.card("", |form| {
@@ -123,32 +137,6 @@ fn version(store: &Store) -> Option<String> {
     Some(format!("Boite {}", store.facts.known::<update::Get>()?.current_version))
 }
 
-/// The last thirty days, as one.
-pub fn month() -> HistoryParams {
-    let now = Time::now();
-    HistoryParams { edges: vec![Time(now.0 - 30 * DAY), now], provider_id: None, project_id: None }
-}
-
-fn spent(form: &mut Form, past: &usage::Past) {
-    let words = form.view.set.words;
-    let mut agents: BTreeMap<&str, (u64, u64, f64)> = BTreeMap::new();
-    for row in &past.rows {
-        let (turns, tokens, cost) = agents.entry(&row.provider_id).or_default();
-        let used = &row.usage;
-        *turns += row.turns;
-        *tokens += used.input_tokens + used.output_tokens + used.cache_read_tokens + used.cache_write_tokens;
-        *cost += used.cost_usd_equivalent.unwrap_or_default();
-    }
-    if agents.is_empty() {
-        return form.note(words.say(NO_TURN), form.view.set.theme.muted);
-    }
-    for (agent, (turns, tokens, cost)) in agents {
-        let cost = words.either(format!("${cost:.2}"), format!("{cost:.2} $").replace('.', ","));
-        let said = [words.fill(TURNS, turns), words.fill(TOKENS, tokens.div_ceil(1000)), cost].join(" · ");
-        form.fact(form.view.store.agent(agent), &said);
-    }
-}
-
 fn brain(form: &mut Form, status: &brain::Status) {
     let (words, now) = (form.view.set.words, &status.config);
     let field = Field { wide: 420.0, hint: words.say(FOLDER_HINT), ..Field::default() };
@@ -165,26 +153,20 @@ fn brain(form: &mut Form, status: &brain::Status) {
     });
 }
 
-/// The commands of the window and their keys, then what the file of a person says that makes no sense.
-fn keys(form: &mut Form, chosen: &keybindings::Keybindings) {
-    let words = form.view.set.words;
-    for command in chords::ALL {
-        let keys = form.view.store.chords.label(command.id, words.french);
-        form.fact(words.say(command.name), keys.as_deref().unwrap_or("-"));
-    }
-    for (name, keys) in [(words.say(BACK), "Alt \u{2190}"), (words.say(FORWARD), "Alt \u{2192}")] {
-        form.fact(name, keys);
-    }
-    chosen.errors.iter().for_each(|error| form.note(error, form.view.set.theme.danger));
-}
-
 /// The version of Boite that runs, and the newer one when there is one.
 fn boite(form: &mut Form, status: &update::Status) {
     let words = form.view.set.words;
     form.fact(words.say(VERSION), &status.current_version);
+    if policy::forbids(form.view.store, Rule::UpdatesServer) {
+        form.part("off", true, |form| {
+            form.lock(policy::lock(&form.view, &[Rule::UpdatesServer]));
+            form.told(words.say(UPDATES_OFF), "", "", 0.0);
+        });
+        return;
+    }
     let newer = status.version.clone().filter(|_| matches!(status.phase, Phase::Available | Phase::Error));
     if let Some(version) = newer {
-        if form.button(&words.fill(INSTALL, &version), "", words.say(updates::ALL), Look::Primary) {
+        if form.button(&words.fill(INSTALL_IT, &version), "", words.say(updates::ALL), Look::Primary) {
             form.orders.push(Order::tell::<update::Install>(update::InstallParams { version }));
         }
     } else if form.button(words.say(LOOK), "", words.say(LOOK), Look::Outline) {
@@ -194,7 +176,7 @@ fn boite(form: &mut Form, status: &update::Status) {
     if status.blocked.is_some() {
         form.note(words.say(BLOCKED), form.view.set.theme.muted);
     }
-    status.error.iter().for_each(|problem| form.note(problem, form.view.set.theme.danger));
+    status.error.iter().for_each(|problem| form.note(&form.view.set.words.kept(problem), form.view.set.theme.danger));
 }
 
 fn memory(form: &mut Form, machine: &resources::MachineSnapshot) {

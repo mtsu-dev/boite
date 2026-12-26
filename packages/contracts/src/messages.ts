@@ -629,9 +629,14 @@ export interface MessagesRpcMethods {
   'push.kinds': { params: { kinds: NotificationKind[]; phoneKinds?: NotificationKind[] }; result: { ok: true } };
   'push.unsubscribe': { params: Record<string, never>; result: { ok: true } };
   'push.test': { params: Record<string, never>; result: { ok: true } };
+  /**
+   * A new conversation in a worktree of this project is on screen: the core asks the project's remote what its default
+   * branch has now, so that a message pasted and sent at once starts from that and waits for nobody.
+   */
+  'drafts.expect': { params: { projectId: ProjectId }; result: { ok: true } };
   /** Reserve the final workspace and initialize a native session without publishing a conversation or sending text. */
   'drafts.prepare': {
-    params: Omit<RpcMethods['threads.create']['params'], 'title' | 'preparationId' | 'subscribe' | 'clientRequestId'> & { preparationId: string };
+    params: Omit<RpcMethods['threads.create']['params'], 'title' | 'preparationId' | 'subscribe' | 'clientRequestId' | 'first'> & { preparationId: string };
     result: { preparationId: string; threadId: ThreadId };
   };
   /** Release only the named reservation owned by this connection, including preparation still in flight. */

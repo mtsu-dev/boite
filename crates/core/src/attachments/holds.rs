@@ -48,7 +48,7 @@ pub fn hold(tx: &mut Tx, Place { message, index }: Place, part: &Part) -> Result
 /// What has this name holds these files from here on, by their ids, and no other. It lets one go when its prompt is sent,
 /// which may name the file a moment later.
 pub fn hold_all(tx: &mut Tx, name: &str, files: &HashSet<&str>) -> Result<()> {
-    let before = all_held(tx, "name = ?1", name)?;
+    let before = all_held(tx, "name = ?1", [name])?;
     for id in files.iter().filter(|id| !before.iter().any(|held| held == *id)) {
         tx.execute("INSERT INTO holds (file, name) VALUES (?1, ?2)", (id, name))?;
         tx.execute("UPDATE files SET until = NULL WHERE id = ?1", [id])?;
@@ -62,7 +62,7 @@ pub fn hold_all(tx: &mut Tx, name: &str, files: &HashSet<&str>) -> Result<()> {
 
 /// A conversation is gone for good, and what was named after it.
 pub fn forget_thread(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let files = all_held(tx, "name LIKE '%/' || ?1", thread)?;
+    let files = all_held(tx, "name LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM holds WHERE name LIKE '%/' || ?1", [thread])?;
     let_go(tx, files)
 }
@@ -90,8 +90,8 @@ pub fn hold_too(tx: &mut Tx, message: i64, copy: i64) -> Result<()> {
 }
 
 /// The files that `what` holds, a condition on the rows of `holds`.
-pub fn all_held(db: &Db, what: &str, id: impl rusqlite::ToSql) -> Result<Vec<String>> {
-    db.all(&format!("SELECT DISTINCT file FROM holds WHERE {what}"), [id], |row| row.get(0))
+pub fn all_held(db: &Db, what: &str, params: impl rusqlite::Params) -> Result<Vec<String>> {
+    db.all(&format!("SELECT DISTINCT file FROM holds WHERE {what}"), params, |row| row.get(0))
 }
 
 /// Gives a file that nobody holds a day more, for the prompt that is about to name it.

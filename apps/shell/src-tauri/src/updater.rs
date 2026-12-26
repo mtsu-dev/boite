@@ -516,7 +516,7 @@ async fn install(app: AppHandle, state: State<'_, AppUpdater>, quiet: bool) -> R
     let _operation = state.begin()?;
     if state.snapshot.lock().unwrap().phase != "ready" { return Err("Download and verify an update before installing".into()); }
     // A window on screen may be in use, even with nothing running: its restart would take it away.
-    if quiet && crate::window::main_window(&app).is_some_and(|window| window.is_visible().unwrap_or(true)) { return Ok(false); }
+    if quiet && !crate::window::in_tray(&app) { return Ok(false); }
     let pending = state.pending.lock().unwrap().take().ok_or("No downloaded update")?;
     let bytes = pending.length().ok_or("Missing verified update payload")?;
     if !state.install.lock().unwrap().start() {
@@ -532,7 +532,7 @@ async fn install(app: AppHandle, state: State<'_, AppUpdater>, quiet: bool) -> R
         // Checked again right before the core is asked: a window restored from the tray meanwhile calls it off.
         Some(engine) => engine.wait_for_install(&control, quiet, locks_data, || {
             app_updates_blocked(quiet)?;
-            Ok(!quiet || !crate::window::main_window(&core).is_some_and(|window| window.is_visible().unwrap_or(true)))
+            Ok(!quiet || crate::window::in_tray(&core))
         }, || {
             core.state::<AppUpdater>().change(&core, |s| { s.phase = "installing".into(); s.error = None; });
         }),

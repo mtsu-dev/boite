@@ -2,7 +2,7 @@ import type { Translation } from '../../i18n.svelte';
 
 export const fr: Translation = {
   devicePanel: {
-    cover: 'Cet agent contrôle un appareil sur {machine}', coverHint: 'Rien n’est diffusé vers cet appareil avant que vous l’affichiez.',
+    cover: 'Cet agent contrôle un appareil sur {machine}', coverHint: 'Rien n\'est diffusé vers cet appareil avant que vous l\'affichiez.',
     show: 'Afficher', hide: 'Masquer', hideHint: 'Arrêter de regarder et recouvrir la vue',
     empty: "Aucun appareil n'est ouvert dans cette conversation. Appuyez sur Ouvrir sur un appareil ci-dessous, ou demandez à l'agent d'en ouvrir un.",
     emptyNone: "Aucun appareil n'est ouvert dans cette conversation.",

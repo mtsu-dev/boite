@@ -158,6 +158,40 @@ printf '\033]133;D;2\033\\'
     window.see("The last command failed (exit 2)");
 }
 
+#[test]
+fn a_shell_that_ends_takes_the_keys_that_were_for_it() {
+    let Some(core) = Core::among("ended", 0, plain) else { return };
+    core.rests(core.conversation("Done before", "Hello"));
+    core.conversation("Cleans", "/allow rm -rf target\n/choose");
+    let mut window = core.window();
+    window.click("Cleans");
+    window.see("Allow once");
+    window.drawer();
+    // Ctrl+Z is for the program, whatever could be taken back in the window.
+    window.hover("Done before");
+    window.click("Mark done");
+    window.see("Undo");
+    let shell = |window: &Harness<App>| Some(window.query_by_role_and_label(Role::Terminal, "Terminal 1")?.rect());
+    window.hit("the shell", shell);
+    window.types("cat");
+    window.key(Modifiers::COMMAND, Key::Z);
+    window.wait();
+    assert!(core.threads().iter().all(|thread| thread.title != "Done before"), "it stays away");
+    window.key(Modifiers::COMMAND, Key::D);
+    window.types("exit 0");
+    // One that has a job left says so first.
+    window.types("exit 0");
+    window.until("the end of the shell", |window| shell(window).is_none());
+    window.harness.step();
+    for key in [Key::Enter, Key::Escape] {
+        window.key(Modifiers::NONE, key);
+    }
+    window.wait();
+    window.see("Allow once");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.see("Which shape should the echo take?");
+}
+
 /// How long a file of 50 MB takes to go by, and what a frame costs meanwhile: `--ignored --nocapture`, best alone.
 #[test]
 #[ignore = "it measures"]

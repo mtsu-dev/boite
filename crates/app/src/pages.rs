@@ -1,38 +1,59 @@
 //! The settings: their pages by family in the place of the list, the search of them all, and each page as cards of
 //! lines. Most lines are of a table; what is no setting has a file of its own.
 
-mod accounts;
+pub mod accounts;
+mod appearance;
+pub mod archived;
+pub mod browser;
+mod buttons;
+pub mod colours;
+mod found;
 mod hooks;
+pub mod keyboard;
+pub mod limits;
 mod lines;
-mod machines;
+pub mod machines;
 pub mod mcp;
 mod others;
-mod table;
+pub mod policy;
+mod reach;
+pub mod roster;
+mod secrets;
+pub mod sights;
+pub mod table;
+pub mod usage;
+pub mod voice;
 
 use crate::{
     app::{Order, Shown, View},
     ask::Ask,
-    form::{self, Form, Written, named},
-    limits,
+    form::{self, Written, named},
     sheet::{Look, icon_button, press},
-    texts::{SETTINGS, Text},
+    texts::{BROWSER, SETTINGS, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
 };
-use api::{Empty, accounts::QuotasParams, installs, resources, update};
+use api::{Empty, accounts::QuotasParams, devices, installs, resources, update};
 use egui::{Frame, Id, Key, Margin, Rect, ScrollArea, Sense, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2};
+use found::PLACES;
 use lines::CARDS;
 
 const TAB: f32 = 34.0;
 const BACK: Text = Text("Back to conversations", "Retour aux conversations");
 const SEARCH: Text = Text("Search settings", "Rechercher un réglage");
-const OURS: Text = Text("This computer", "Cet ordinateur");
+pub const OURS: Text = Text("This computer", "Cet ordinateur");
 const NOTHING: Text = Text("No setting matches", "Aucun réglage ne correspond");
 const HERE: Text = Text("Saved on this device", "Réglages enregistrés sur cet appareil");
-const THERE: Text = Text("Agent settings apply on {}", "Les réglages des agents s'appliquent sur {}");
+const THERE: Text = Text("Agent settings on {}", "Réglages des agents sur {}");
+const LIMITS_THERE: Text = Text("Account limits of {}", "Limites des comptes de {}");
+const KEYS_THERE: Text = Text("Shortcuts saved on {}", "Raccourcis enregistrés sur {}");
 
 const ACCOUNTS: Text = Text(
     "An agent is the AI program that works in your conversations, such as Claude Code or Codex; each provider here brings one. An agent already signed in on this computer is picked up on its own.",
     "Un agent est le programme d'IA qui travaille dans vos conversations, comme Claude Code ou Codex\u{a0}; chaque fournisseur ici en apporte un. Un agent déjà connecté sur cet ordinateur est repris tout seul.",
+);
+const KEYBOARD: Text = Text(
+    "Click a shortcut, then press the keys you want instead. It applies at once on this machine. Where it works limits a shortcut to a terminal or to outside one. In a terminal, the terminal's own shortcuts come before those set to Everywhere.",
+    "Cliquez sur un raccourci, puis appuyez sur les touches voulues. Le changement s'applique aussitôt sur cette machine. Où il fonctionne réserve un raccourci au terminal ou au reste de l'app. Dans un terminal, les raccourcis du terminal passent avant ceux réglés sur Partout.",
 );
 const USAGE: Text = Text(
     "Spent through Boite. A turn is one message sent to an agent and its whole reply. Tokens include cache reads and writes. Costs are the tokens at each model's public API rates, from models.dev. A model with no listed rate uses the cost its agent reported. On a subscription this is not an invoice.",
@@ -44,6 +65,10 @@ const MACHINES: Text = Text(
 );
 const EXPERIMENTS: Text =
     Text("These are unfinished and can change or disappear.", "Ce n'est pas fini et peut changer ou disparaître.");
+const VOICE: Text = Text(
+    "Record up to two minutes. Boite turns your speech into text.",
+    "Enregistrez deux minutes au maximum. Boite transforme votre voix en texte.",
+);
 const DIAGNOSTICS: Text = Text(
     "What this machine recorded about its own problems. An export or an issue is anonymized: paths, names and addresses become placeholders, conversation ids stay.",
     "Ce que cette machine a noté de ses propres problèmes. Un export ou un ticket est anonymisé\u{a0}: chemins, noms et adresses deviennent des marqueurs, les identifiants de conversation restent.",
@@ -53,13 +78,16 @@ const DIAGNOSTICS: Text = Text(
 pub enum Page {
     Home,
     General,
+    Archived,
     Appearance,
     Keyboard,
+    Voice,
     Accounts,
     Limits,
     Usage,
     Mcp,
     Brain,
+    Browser,
     Machines,
     Advanced,
     Resources,
@@ -70,9 +98,9 @@ pub enum Page {
 /// The pages in the order they are listed, under the name of what they are about.
 const FAMILIES: [(Option<Text>, &[Page]); 5] = [
     (None, &[Page::Home]),
-    (Some(Text("App", "Application")), &[Page::General, Page::Keyboard, Page::Appearance]),
+    (Some(Text("App", "Application")), &[Page::General, Page::Archived, Page::Keyboard, Page::Voice, Page::Appearance]),
     (Some(Text("Agents", "Agents")), &[Page::Accounts, Page::Mcp, Page::Brain, Page::Limits, Page::Usage]),
-    (Some(Text("Connections", "Connexions")), &[Page::Machines]),
+    (Some(Text("Connections", "Connexions")), &[Page::Browser, Page::Machines]),
     (Some(Text("Advanced", "Avancé")), &[Page::Advanced, Page::Resources, Page::Experiments, Page::Diagnostics]),
 ];
 
@@ -81,13 +109,16 @@ impl Page {
         match self {
             Self::Home => Text("Home", "Accueil"),
             Self::General => Text("General", "Général"),
+            Self::Archived => archived::TITLE,
             Self::Appearance => Text("Appearance", "Apparence"),
             Self::Keyboard => Text("Keyboard", "Clavier"),
+            Self::Voice => Text("Voice", "Voix"),
             Self::Accounts => Text("Providers", "Fournisseurs"),
             Self::Limits => Text("Limits", "Limites"),
             Self::Usage => Text("Usage", "Consommation"),
             Self::Mcp => Text("MCP servers", "Serveurs MCP"),
             Self::Brain => Text("Instructions and skills", "Instructions et compétences"),
+            Self::Browser => BROWSER,
             Self::Machines => Text("Machines and updates", "Machines et mises à jour"),
             Self::Advanced => Text("System", "Système"),
             Self::Resources => Text("Memory and processes", "Mémoire et processus"),
@@ -100,17 +131,20 @@ impl Page {
     const fn about(self) -> Option<Text> {
         Some(match self {
             Self::Accounts => ACCOUNTS,
+            Self::Archived => archived::INTRO,
+            Self::Voice => VOICE,
             Self::Usage => USAGE,
+            Self::Keyboard => KEYBOARD,
             Self::Machines => MACHINES,
             Self::Experiments => EXPERIMENTS,
             Self::Diagnostics => DIAGNOSTICS,
             Self::Home
             | Self::General
             | Self::Appearance
-            | Self::Keyboard
             | Self::Limits
             | Self::Mcp
             | Self::Brain
+            | Self::Browser
             | Self::Advanced
             | Self::Resources => return None,
         })
@@ -120,13 +154,16 @@ impl Page {
         match self {
             Self::Home => icon::HOUSE,
             Self::General => icon::SLIDERS,
+            Self::Archived => icon::ARCHIVE,
             Self::Appearance => icon::PALETTE,
             Self::Keyboard => icon::KEYBOARD,
+            Self::Voice => icon::MIC,
             Self::Accounts => icon::KEY,
             Self::Limits => icon::GAUGE,
             Self::Usage => icon::CHART,
             Self::Mcp => icon::PLUG,
             Self::Brain => icon::BRAIN,
+            Self::Browser => icon::GLOBE,
             Self::Machines => icon::MONITOR,
             Self::Advanced => icon::WRENCH,
             Self::Resources => icon::CPU,
@@ -139,19 +176,36 @@ impl Page {
     pub fn asks(self) -> Vec<Ask> {
         let machine = || Ask::learn::<resources::Machine>(Empty {});
         match self {
-            Self::Home | Self::General | Self::Appearance | Self::Experiments => Vec::new(),
-            Self::Keyboard => vec![Ask::learn::<api::keybindings::Get>(Empty {})],
-            Self::Accounts => vec![Ask::learn::<installs::Updates>(api::Refresh { refresh: false })],
-            Self::Limits => {
-                vec![Ask::learn::<api::accounts::Quotas>(QuotasParams { refresh: true, request_id: None })]
+            // What was spent is asked for by its page, which knows of what period.
+            Self::Home | Self::General | Self::Appearance | Self::Usage | Self::Browser | Self::Experiments => {
+                Vec::new()
             }
-            Self::Usage => vec![Ask::learn::<api::usage::History>(others::month())],
+            Self::Keyboard => vec![Ask::learn::<api::keybindings::Get>(Empty {})],
+            Self::Archived => archived::asks(),
+            Self::Voice => voice::asks(),
+            Self::Accounts => {
+                let held = Ask::learn::<api::secrets::Held>(Default::default());
+                vec![Ask::learn::<installs::Updates>(api::Refresh { refresh: false }), held]
+            }
+            Self::Limits => {
+                let quotas = Ask::learn::<api::accounts::Quotas>(QuotasParams { refresh: true, request_id: None });
+                vec![quotas, Ask::learn::<api::gateway::Quotas>(api::Refresh { refresh: true })]
+            }
             Self::Mcp => vec![Ask::learn::<api::mcp::List>(Empty {})],
             Self::Brain => vec![Ask::learn::<api::brain::Get>(Empty {}), Ask::learn::<api::hooks::Read>(Empty {})],
-            Self::Machines => {
-                vec![Ask::learn::<api::group::Get>(Empty {}), Ask::learn::<update::Get>(api::Refresh { refresh: true })]
-            }
-            Self::Advanced => vec![machine()],
+            Self::Machines => vec![
+                Ask::learn::<api::group::Get>(Empty {}),
+                Ask::learn::<devices::List>(Empty {}),
+                Ask::learn::<devices::TailnetStatus>(Empty {}),
+                Ask::learn::<devices::FirewallStatus>(Empty {}),
+                Ask::learn::<api::policy::Get>(Empty {}),
+                Ask::learn::<update::Get>(api::Refresh { refresh: true }),
+            ],
+            Self::Advanced => vec![
+                machine(),
+                Ask::learn::<devices::TailnetStatus>(Empty {}),
+                Ask::learn::<devices::FirewallStatus>(Empty {}),
+            ],
             Self::Resources => vec![machine(), Ask::learn::<resources::List>(Empty {})],
             Self::Diagnostics => vec![Ask::learn::<api::logs::Logs>(Default::default())],
         }
@@ -165,6 +219,9 @@ pub struct Pages {
     sought: String,
     servers: mcp::Servers,
     machines: machines::Machines,
+    pub voice: voice::Voice,
+    /// Why a program was not added to those no agent sees.
+    refused: Option<String>,
     /// The line that a link leads to, until it is in view.
     pub goal: Option<&'static str>,
 }
@@ -188,7 +245,7 @@ impl Pages {
                 if self.sought.trim().is_empty() {
                     tabs(ui, view, orders);
                 } else {
-                    self.found(ui, view, orders);
+                    found::show(ui, view, &self.sought, orders);
                 }
             });
         });
@@ -217,45 +274,25 @@ impl Pages {
         }
     }
 
-    /// The settings whose words say what is looked for. Enter opens the first.
-    fn found(&self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
-        let words = view.set.words;
-        let sought = self.sought.trim().to_lowercase();
-        let pages = FAMILIES.iter().flat_map(|(_, pages)| *pages);
-        let pages = pages.map(|page| (*page, page.name(), None));
-        let lines = CARDS.iter().flat_map(|card| card.lines.iter().map(|line| (card.page, line)));
-        let named = pages.filter(|(_, name, _)| words.say(*name).to_lowercase().contains(&sought));
-        let known = lines
-            .filter(|(_, line)| line.is_there(view.store) && line.says(words, &sought))
-            .map(|(page, line)| (page, line.name, Some(line.key)));
-        let all: Vec<_> = named.chain(known).collect();
-        if all.is_empty() {
-            let text = Theme::text(Face::Text, TEXT_META, view.set.theme.muted);
-            let said = view.set.line(words.say(NOTHING), text, ui.available_width());
-            let room = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover()).0;
-            ui.painter().galley(room.min + vec2(10.0, 10.0), said, view.set.theme.muted);
-        }
-        let enter = ui.input(|input| input.key_pressed(Key::Enter));
-        for (nth, (page, name, key)) in all.into_iter().enumerate() {
-            let under = key.map(|_| words.say(page.name()));
-            if tab(ui, view, page.icon(), (words.say(name), under), false, (nth, key)) || (enter && nth == 0) {
-                orders.push(Order::Setting(page, key));
-            }
-        }
-    }
-
     pub fn show(&mut self, ui: &mut Ui, view: &View, place: Rect, page: Page, orders: &mut Vec<Order>) {
         let words = view.set.words;
         let mut goal = self.goal.take();
         form::page(ui, *view, (place, form::WIDE, ("settings", page)), (&mut self.written, orders), |form| {
+            let there = |text| (icon::MONITOR, words.fill(text, &view.store.machine));
             let scope = match page {
-                Page::Appearance => words.say(HERE).into(),
-                _ => words.fill(THERE, &view.store.machine),
+                Page::Appearance => (icon::MONITOR, words.say(HERE).into()),
+                Page::Usage => (icon::MONITOR, String::new()),
+                Page::Limits => there(LIMITS_THERE),
+                Page::Keyboard => there(KEYS_THERE),
+                _ => there(THERE),
             };
             page.about().into_iter().for_each(|about| form.about(words.say(about)));
-            form.title(words.say(page.name()), &scope);
+            form.title(words.say(page.name()), (scope.0, &scope.1));
+            policy::faults(form);
+            form.goal = PLACES.iter().find(|(.., card)| goal == Some(card.0)).map(|(.., card)| words.say(*card));
             match page {
                 Page::Mcp => self.servers.show(form),
+                Page::Voice => self.voice.show(form),
                 Page::Machines if self.machines.is_on_updates(form, goal.is_some()) => {
                     return others::above(form, page);
                 }
@@ -264,6 +301,13 @@ impl Pages {
             }
             CARDS.iter().filter(|card| card.page == page).for_each(|card| card.show(form, &mut goal));
             others::below(form, page);
+            if page == Page::Machines {
+                sights::show(form, &mut self.refused);
+            }
+            // The card is where it stays once what is above it came.
+            if page == Page::Machines && view.store.facts.of::<api::group::Get>().is_none() {
+                self.goal = goal;
+            }
         });
     }
 }
@@ -316,16 +360,4 @@ fn tab(
     }
     ui.painter().galley(at, name, ink);
     pressed.clicked()
-}
-
-/// What is left of each subscription, all of it.
-fn quotas(form: &mut Form) {
-    let words = form.view.set.words;
-    let shown = limits::shown(form.view.store);
-    if shown.is_empty() {
-        return form.card("", |form| form.note(words.say(limits::EMPTY), form.view.set.theme.muted));
-    }
-    for quota in shown {
-        form.card(&quota.label, |form| limits::card(form, quota));
-    }
 }

@@ -12,7 +12,7 @@ use crate::{
     terminals::TerminalState,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
-use serde_json::{Number, Value};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -126,6 +126,9 @@ pub struct Quota {
     pub source: Option<Observation>,
     pub checked_at: Option<Time>,
     pub error: Option<String>,
+    /// The code of that error and what it names, for a client that has its own words for it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub said: Option<Value>,
     #[serde(flatten)]
     pub limits: Limits,
     #[serde(default, skip_serializing_if = "none")]
@@ -244,9 +247,9 @@ fn shares<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
             format!("another value, expected a list of at most {MOST_SHARES} whole percentages left, from 0 to 99");
         D::Error::custom(what)
     };
-    let mut shares = Vec::<Number>::deserialize(from).map_err(|_| wrong())?;
-    let share = |share: Number| share.as_u64().and_then(|share| u8::try_from(share).ok()).filter(|share| *share <= 99);
-    let shares = shares.drain(..).map(share).collect::<Option<BTreeSet<u8>>>();
+    let given = Value::deserialize(from)?;
+    let share = |share: &Value| share.as_u64().and_then(|share| u8::try_from(share).ok()).filter(|share| *share <= 99);
+    let shares = given.as_array().and_then(|shares| shares.iter().map(share).collect::<Option<BTreeSet<u8>>>());
     let shares = shares.filter(|shares| shares.len() <= MOST_SHARES).ok_or_else(wrong)?;
     Ok(shares.into_iter().rev().collect())
 }

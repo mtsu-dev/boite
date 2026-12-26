@@ -61,6 +61,7 @@ mod mobiles;
 mod mochis;
 mod moves;
 pub mod opencode;
+mod order;
 mod origin;
 mod outside;
 mod panel;
@@ -75,6 +76,7 @@ mod protected;
 mod providers;
 mod pulls;
 mod push;
+mod reading;
 mod references;
 mod requests;
 mod resources;
@@ -124,11 +126,12 @@ pub use plugins::{NAMED as COMMAND_NAMED, is_name as is_command_name};
 pub use settings::experiments::has as has_experiment;
 
 use accounts::logins::Logins;
+use anyhow::Context as _;
 use api::{RequestId, ThreadId, announcements::Section, git::GitStatus, messages::Decision};
 use awake::Wake;
 use devices::Door;
 use error::{Error, Result};
-use find::Names;
+use find::{Names, Openings};
 use host::{Host, Status};
 use hub::Hub;
 use import::{Coming, Import};
@@ -213,6 +216,7 @@ pub struct App {
     /// The state of a repository and the files of a project, for as long as somebody asks.
     statuses: Shared<PathBuf, GitStatus>,
     names: Shared<PathBuf, Arc<Names>>,
+    openings: Openings,
     disks: projects::Disks,
     /// What GitHub said last.
     pulls: pulls::Kept,
@@ -278,7 +282,10 @@ impl App {
         channel: String,
         import: Option<Import<'_>>,
     ) -> anyhow::Result<&'static Self> {
-        let store = Store::open(&dir.join("boite.db")).map_err(Error::into_anyhow)?;
+        let journal = dir.join("boite.db");
+        let store = Store::open(&journal)
+            .map_err(Error::into_anyhow)
+            .with_context(|| format!("could not open the journal {}", journal.display()))?;
         // Whoever knows this core by its key would not know it by another.
         let known = "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM documents WHERE id = 'group' AND data <> 'null'";
         let here = store.reader().map_err(Error::into_anyhow)?;
@@ -332,6 +339,7 @@ impl App {
             previews: Mutex::default(),
             statuses: Shared::default(),
             names: Shared::default(),
+            openings: Openings::default(),
             disks: projects::Disks::default(),
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
@@ -394,6 +402,7 @@ impl App {
         root::start(self)?;
         protected::start(self);
         turns::recover(self, survivors)?;
+        checkpoints::recover(self)?;
         agent::distrust(self)?;
         secrets::recover(self)?;
         windows::recover(self)?;
@@ -411,7 +420,7 @@ impl App {
         brain::start(self)?;
         push::start(self);
         team::recover(self)?;
-        team::sweep(self)?;
+        team::sweep(self);
         group::start(self)?;
         contacts::start(self)?;
         moves::start(self)?;

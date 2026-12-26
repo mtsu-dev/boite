@@ -83,9 +83,9 @@ impl Upload {
 }
 
 /// Has the core keep a file under the name of its bytes.
-fn put(link: &Link, place: Place, attachment: Attachment) {
+fn put(link: &Link, place: Place, attachment: Attachment, incognito: bool) {
     let named = attachment.clone();
-    link.try_ask::<AssetPut>(AssetPutParams { attachment, incognito: false }, move |answer| match answer {
+    link.try_ask::<AssetPut>(AssetPutParams { attachment, incognito }, move |answer| match answer {
         Ok(Asset { asset_id }) => {
             let Attachment { kind, mime_type, name, .. } = named;
             Heard::File(place, Named { kind, mime_type, name, asset_id }).into()
@@ -102,11 +102,12 @@ impl Composer {
             Heard::Given(shown, given) => self.attach(link, shown, given),
             Heard::Put(shown, answer) => self.drafts.kept(shown, answer),
             Heard::Read(place, mut read) => {
+                let private = self.drafts.holding(place.1).is_some_and(|written| written.private);
                 if let Some(file) = self.file(place) {
                     file.show(ctx, &mut read);
                     match read.bytes {
                         Some(bytes) => Upload::begin(link, place, read.file, bytes),
-                        None => put(link, place, read.file),
+                        None => put(link, place, read.file, private),
                     }
                 }
             }
@@ -119,20 +120,22 @@ impl Composer {
             Heard::File(place, named) => {
                 if let Some(file) = self.file(place) {
                     file.keep(named);
-                    self.drafts.of(place.0).typed(0.0);
                 }
+                // It may have gone to another draft with the rest.
+                self.drafts.holding(place.1).into_iter().for_each(|written| written.typed(0.0));
             }
-            Heard::NoFile((shown, number), why) => {
-                self.drafts.of(shown).files.retain(|file| file.number != number);
+            Heard::NoFile((_, number), why) => {
+                let holds = self.drafts.holding(number);
+                holds.into_iter().for_each(|written| written.files.retain(|file| file.number != number));
                 return Some(why);
             }
-            Heard::Found(query, found) => self.suggest.found(&query, found.files),
+            Heard::Found(query, found) => self.suggest.found(&query, found),
         }
         None
     }
 
-    fn file(&mut self, (shown, number): Place) -> Option<&mut File> {
-        self.drafts.of(shown).files.iter_mut().find(|file| file.number == number)
+    fn file(&mut self, (_, number): Place) -> Option<&mut File> {
+        self.drafts.holding(number)?.files.iter_mut().find(|file| file.number == number)
     }
 
     /// Puts files in the box, each read away from the window.

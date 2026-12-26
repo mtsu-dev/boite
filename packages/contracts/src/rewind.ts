@@ -36,7 +36,8 @@ export const REWIND_GIT_PATHS = 20;
  * them. `kept`: only that operation changed the file, so its incoming content
  * stays. `refused`: the operation and another edit (a commit made in the turn,
  * an edit after it) both changed the file; restoring it would undo the
- * operation, so it is left as it is. `refusedPaths` names the first
+ * operation, so it is left as it is. So is a file written after the last turn
+ * was over and before its files were saved. `refusedPaths` names the first
  * `REWIND_GIT_PATHS` of those, relative to the thread's folder.
  */
 export interface RewindGitFiles { kept: number; refused: number; refusedPaths: string[] }

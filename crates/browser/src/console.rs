@@ -79,7 +79,7 @@ impl Tab {
             let asked = json!({ "targetId": self.id, "flatten": true });
             let Attached { session_id } = self.root.ask("Target.attachToTarget", asked).await?;
             let (session, events) = self.root.sibling(&session_id);
-            tokio::spawn(self.clone().follow(events));
+            host::task::spawn(self.clone().follow(events));
             session
         };
         drop(session.send("Runtime.enable", json!({})));

@@ -57,7 +57,7 @@ impl<K: Hash + Eq, T: Clone + Send + Sync + 'static> Shared<K, T> {
         let fresh = !cell.initialized();
         let found = cell.get_or_try_init(|| find).await?.clone();
         if fresh {
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 sleep(time).await;
                 drop(cell);
             });

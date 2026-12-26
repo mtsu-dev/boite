@@ -1,11 +1,9 @@
-import type { Project, ThreadSummary } from '@boite/contracts';
+import type { Project, ProjectId, ThreadSummary } from '@boite/contracts';
 import { projectKey, projectView, type ProjectEntry } from './project-view.svelte';
 import { projectName } from './format';
 import type { Store } from './store.svelte';
 import { groupWorkingThread, recentPreferences, workingThread } from './recent.svelte';
-import { threadOrder } from './thread-order';
-import { rowAsks } from './status-order';
-import { threadState } from './thread-state';
+import { listEntry, rankedEntries, type ListEntry } from './list-entry';
 import { hasUnsentDraft } from './composer-queue';
 import type { ProjectHold } from './project-hold.svelte';
 import { categorize, categorizedOrder, categoriesShown } from './project-categories.svelte';
@@ -41,7 +39,7 @@ export function toggleProjectGroup(entry: ProjectEntry, kind: ProjectThreadKind,
 }
 
 /** Unfolding a project whose only rows are folded working ones opens them too, so the fold never comes up empty. */
-export function toggleProject(entry: ProjectEntry, lists: ThreadLists, drafts: number): void {
+export function toggleProject(entry: ProjectEntry, lists: Record<keyof ThreadLists, readonly unknown[]>, drafts: number): void {
   const store = entry.machine.store;
   const unfolding = store.isCollapsed(entry.project.id);
   store.toggleProject(entry.project.id);
@@ -53,30 +51,30 @@ export function toggleProject(entry: ProjectEntry, lists: ThreadLists, drafts: n
 /** A conversation or draft keeps its project visible, including folded working rows. The open draft counts before it has text, though it lists no row yet. */
 export function activeProject(entry: ProjectEntry): boolean {
   const store = entry.machine.store;
-  return store.threadsOf(entry.project.id).length > 0
+  return store.glancesOf(entry.project.id).length > 0
     || store.draft?.projectId === entry.project.id
     || store.draftEntries.some(draft => draft.projectId === entry.project.id);
 }
 
-/** Nothing runs in it and nothing there is for the user: no news, question or failure, no pin, no unsent text. */
-function restingThread(store: Store, thread: ThreadSummary): boolean {
-  if (thread.pinned || hasUnsentDraft(store.composerStates[thread.id])) return false;
-  return threadState(thread, rowAsks(store, thread.id)) === null;
+/** A conversation of the project holds text not sent yet. */
+function draftWaits(store: Store, projectId: ProjectId): boolean {
+  return Object.keys(store.composerStates).some(id => hasUnsentDraft(store.composerStates[id]) && store.glances.of(id)?.projectId === projectId);
 }
 
 /**
  * Working: every conversation it holds is at work and nothing there holds the user's input (a pin, unsent text in a
  * conversation, a new draft open or holding text), so a folded section never hides what waits on the user.
- * Paused: conversations, every one at rest (restingThread), no new draft and none of them on screen, so folding it
+ * Paused: conversations, every one at rest (nothing runs, no news, question or failure, no pin, no unsent text), no new draft and none of them on screen, so folding it
  * hides nothing either, and a card never leaves the reader for Inactive when the turn they watch ends.
  * Open: any other conversation or draft. Idle: no conversation at all; archived and done ones live in its row's history.
  */
 function projectSection(entry: ProjectEntry): ProjectSection {
   const store = entry.machine.store;
-  const threads = store.threadsOf(entry.project.id);
+  const threads = store.glancesOf(entry.project.id);
   const drafting = store.draft?.projectId === entry.project.id || store.draftEntries.some(draft => draft.projectId === entry.project.id);
   if (threads.length > 0 && !drafting && threads.every(thread => groupWorkingThread(store, thread))) return 'working';
-  if (threads.length > 0 && !drafting && store.openThread?.projectId !== entry.project.id && threads.every(thread => restingThread(store, thread))) return 'paused';
+  if (threads.length > 0 && !drafting && store.openThread?.projectId !== entry.project.id && threads.every(thread => !thread.pinned && thread.listed === null)
+    && !draftWaits(store, entry.project.id)) return 'paused';
   return activeProject(entry) ? 'open' : 'idle';
 }
 
@@ -110,20 +108,20 @@ export function listedOrder(entries: readonly ProjectEntry[]): ProjectEntry[] {
 }
 
 /** Protected working rows stay visible while folded and appear only once when unfolded. */
-function projectThreadLists(entry: ProjectEntry, threads: ThreadSummary[], workingOpen: boolean, hold?: ProjectHold): {
-  working: ThreadSummary[]; attention: ThreadSummary[];
+function projectThreadLists(entry: ProjectEntry, workingOpen: boolean, hold?: ProjectHold): {
+  working: ListEntry<Project>[]; attention: ListEntry<Project>[];
 } {
-  const store = entry.machine.store;
-  const ranked = threads.slice().sort(threadOrder(thread => rowAsks(store, thread.id)));
-  const pins = ranked.filter(thread => thread.pinned).map(thread => thread.id).join();
-  const sorted = hold ? hold.order(projectKey(entry), ranked, thread => thread.id, pins) : ranked;
+  const { machine, project } = entry, { store } = machine;
+  const ranked = rankedEntries(store.glancesOf(project.id).map(glance => listEntry(machine, project, glance)));
+  const pins = ranked.filter(({ glance }) => glance.pinned).map(({ key }) => key).join();
+  const sorted = hold ? hold.order(projectKey(entry), ranked, ({ key }) => key, pins) : ranked;
   const lists = {
-    working: sorted.filter(thread => workingThread(entry.machine.store, thread)),
+    working: sorted.filter(({ glance }) => workingThread(glance)),
     attention: recentPreferences.groupWorking
-      ? sorted.filter(thread => workingOpen ? !workingThread(entry.machine.store, thread) : !groupWorkingThread(entry.machine.store, thread))
+      ? sorted.filter(({ glance }) => workingOpen ? !workingThread(glance) : !groupWorkingThread(store, glance))
       : sorted
   };
-  return hold ? hold.groups(projectKey(entry), sorted, lists, thread => thread.id, JSON.stringify([pins, recentPreferences.groupWorking, workingOpen])) : lists;
+  return hold ? hold.groups(projectKey(entry), sorted, lists, ({ key }) => key, JSON.stringify([pins, recentPreferences.groupWorking, workingOpen])) : lists;
 }
 
 type ThreadLists = ReturnType<typeof projectThreadLists>;
@@ -132,7 +130,9 @@ type ThreadLists = ReturnType<typeof projectThreadLists>;
 export class ProjectLists {
   readonly entry: ProjectEntry;
   readonly #hold: ProjectHold | undefined;
-  readonly lists: ThreadLists = $derived.by(() => projectThreadLists(this.entry, this.entry.machine.store.threadsOf(this.entry.project.id), projectGroupOpen(this.entry, 'working'), this.#hold));
+  readonly lists: ThreadLists = $derived.by(() => projectThreadLists(this.entry, projectGroupOpen(this.entry, 'working'), this.#hold));
+  /** Its rows in drawn order, as one word to compare. */
+  readonly layout: string = $derived([...this.lists.attention, ...this.lists.working].map(({ key }) => key).join());
   constructor(entry: ProjectEntry, hold?: ProjectHold) { this.entry = entry; this.#hold = hold; }
 }
 

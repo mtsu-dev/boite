@@ -26,8 +26,8 @@ use crate::{
 use api::{
     Event, Json, ThreadId, Time,
     composer::{
-        Asset, AssetGet, AssetPut, Enqueue, Get, Key, List, ListPage, Named, Page, PageParams, Prepare, Put, PutAnswer,
-        PutParams, Record, Release, Revised, Section, Updated, Value,
+        Asset, AssetGet, AssetPut, Enqueue, Expect, Get, Key, List, ListPage, Named, Page, PageParams, Prepare, Put,
+        PutAnswer, PutParams, Record, Release, Revised, Section, Updated, Value,
     },
     messages::Attachment,
 };
@@ -49,6 +49,7 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.write::<Put>(put);
     routes.write::<Enqueue>(terminal::say);
+    routes.call::<Expect, _>(ready::expect);
     routes.call::<Prepare, _>(ready::prepare);
     routes.call::<Release, _>(ready::release);
     routes.call::<AssetPut, _>(|ctx, asked| {
@@ -176,7 +177,9 @@ fn refuse_deleted(tx: &Tx, key: &Key) -> Result<()> {
     let there = "SELECT 1 FROM threads WHERE id = ?1 UNION ALL SELECT 1 FROM trash WHERE id = ?1
                  UNION ALL SELECT 1 FROM shelved WHERE id = ?1";
     if key.section == Section::Inputs && tx.one::<i64>(there, [&key.id])?.is_none() {
-        let why = json!({ "field": "composer.id", "reason": "thread-deleted", "threadId": key.id });
+        let why = json!({
+            "says": "draft-thread-gone", "field": "composer.id", "reason": "thread-deleted", "threadId": key.id
+        });
         return Err(Error::Gone("This conversation was deleted.".into(), why));
     }
     Ok(())

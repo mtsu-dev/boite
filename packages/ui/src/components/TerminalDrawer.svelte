@@ -447,7 +447,7 @@
           {/each}
         </div>
       {:else}
-        <p class="loading muted" role="status">{strings.app.loading}</p>
+        <p class="loading muted loading-notice" role="status">{strings.app.loading}</p>
       {/if}
     </div>
   </div>

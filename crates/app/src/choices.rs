@@ -1,5 +1,7 @@
 //! The row under the box: what the next prompt runs on, and the cards that change it.
 
+mod held;
+
 use crate::{
     app::{Order, View},
     chip::{self, Chip, Sign},
@@ -11,6 +13,7 @@ use crate::{
     theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
+    accounts::{Account, AccountStatus},
     composer::Choice,
     providers::Model,
     threads::{PermissionMode, Thread},
@@ -82,14 +85,21 @@ pub fn put(thread: &mut Thread, choice: Choice) {
     (thread.speed, thread.permission_mode) = (choice.speed.flatten(), choice.permission_mode);
 }
 
-/// What a new conversation runs on until the person chooses: what the last one did, or the first agent that can.
+/// What a new conversation runs on until the person chooses: what the last one did, or the first agent that can. One
+/// that is off, or whose accounts are all signed out, never is.
 pub fn first(store: &Store) -> Option<Choice> {
-    let can = |id: &str| store.provider(id).is_some_and(|agent| agent.available);
+    let signed = |account: &&Account| account.status != AccountStatus::Unauthenticated;
+    let can = |id: &str| store.provider(id).is_some_and(|agent| agent.enabled && agent.available);
     if let Some(last) = store.last().filter(|last| can(&last.provider_id)) {
-        return Some(of(last));
+        let own = store.accounts.iter().filter(signed).find(|account| account.id == last.account_id);
+        if let Some(account) = own.or_else(|| store.account(&last.provider_id).filter(signed)) {
+            return Some(Choice { account_id: account.id, ..of(last) });
+        }
     }
-    let agents = store.providers.iter().filter(|agent| agent.available);
-    let account = agents.filter_map(|agent| store.account(&agent.id)).next()?;
+    // One that is signed in goes before one that may be, and the agent that only repeats comes last.
+    let ready = store.providers.iter().filter(|agent| store.is_ready(agent) && agent.protocol != "echo");
+    let others = store.providers.iter().filter(|agent| can(&agent.id));
+    let account = ready.chain(others).find_map(|agent| store.account(&agent.id).filter(signed))?;
     Some(Choice {
         provider_id: account.provider_id.clone(),
         account_id: account.id,
@@ -137,7 +147,10 @@ pub fn show(
         ink: theme.muted,
         name: format!("{}: {name}", words.say(MODEL)),
         hint: words.say(PICKER).into(),
+        card: true,
     }];
+    let held = held::of(view, choice);
+    chips.extend(held.iter().map(|held| held.chip(theme)));
     let levels = known.and_then(|model| Levels::of(model, choice));
     let tier = known.and_then(|model| speed(model, choice));
     let fast = tier.is_some_and(|(_, on)| on);
@@ -159,6 +172,7 @@ pub fn show(
             ink: theme.muted,
             name: format!("{}: {level}", words.say(EFFORT)),
             hint: format!("{}: {level}. {}", words.say(EFFORT), words.say(EFFORT_HINT)),
+            card: true,
         });
     }
     let mode = choice.permission_mode;
@@ -174,8 +188,12 @@ pub fn show(
         ink,
         name: format!("{}: {}", words.say(PERMISSION), name),
         hint: format!("{}: {}", name, words.say(line)),
+        card: true,
     });
-    let pressed = chip::row(ui, set, &chips, at, room);
+    let mut pressed = chip::row(ui, set, &chips, at, room);
+    if let Some(held) = &held {
+        held.act(&pressed.remove(1), orders);
+    }
     picker.under(ui, view, &pressed[0], (top, choice), orders);
     if let (Some(model), Some(button)) = (known.filter(|_| level.is_some()), pressed.get(1)) {
         effort::card(ui, view, button, top, model, choice, orders);
@@ -217,4 +235,45 @@ fn permission(ui: &mut Ui, view: &View, mode: PermissionMode, on: bool) -> bool 
         ui.painter().galley(end.min, check, theme.accent_text);
     }
     pressed.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::AccountId;
+    use serde_json::{from_value, json};
+
+    /// The agent that a new conversation runs on, among these: whether each is on and there, and how its account is.
+    fn first_of(agents: &[(&str, bool, bool, &str)]) -> Option<String> {
+        let account = |(id, .., status): &(&str, bool, bool, &str)| {
+            from_value(json!({
+                "id": AccountId::new(), "providerId": id, "label": id, "isolationDir": null, "status": status,
+                "identity": null, "createdAt": 0,
+            }))
+        };
+        let agent = |(id, enabled, available, _): &(&str, bool, bool, &str)| {
+            from_value(json!({
+                "id": id, "name": id, "shortName": id, "protocol": id, "available": available, "enabled": enabled,
+                "models": [],
+            }))
+        };
+        let store = Store {
+            accounts: agents.iter().map(account).collect::<Result<_, _>>().unwrap(),
+            providers: agents.iter().map(agent).collect::<Result<_, _>>().unwrap(),
+            ..Store::default()
+        };
+        first(&store).map(|choice| choice.provider_id)
+    }
+
+    #[test]
+    fn a_new_conversation_runs_on_an_agent_that_is_on_and_signed_in() {
+        let echo = ("echo", true, true, "ok");
+        let of = |agents: &[_]| first_of(agents);
+        assert_eq!(of(&[echo, ("one", false, true, "ok"), ("two", true, true, "ok")]).as_deref(), Some("two"));
+        assert_eq!(of(&[("one", true, true, "unauthenticated"), ("two", true, true, "ok")]).as_deref(), Some("two"));
+        assert_eq!(of(&[("one", true, true, "unknown"), ("two", true, true, "ok")]).as_deref(), Some("two"));
+        assert_eq!(of(&[("one", true, true, "unknown")]).as_deref(), Some("one"), "its account may do");
+        assert_eq!(of(&[("one", true, false, "ok"), ("two", true, true, "unauthenticated")]), None);
+        assert_eq!(of(&[("one", true, false, "ok"), echo]).as_deref(), Some("echo"));
+    }
 }

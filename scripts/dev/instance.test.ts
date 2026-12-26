@@ -54,6 +54,18 @@ const stampSchema = (devDir: string, version: number): void => {
   db.close();
 };
 
+/** Leaves the journal of the version before this branch's: the steps of a Rust one can only be done once. */
+function makeOlder(devDir: string): void {
+  if (!RUST) return stampSchema(devDir, BRANCH_SCHEMA - 1);
+  const store = join(import.meta.dir, '../../crates/core/src/store');
+  const steps = [...readFileSync(join(store, 'steps.rs'), 'utf8').matchAll(/^ {4}include_str!\("(.+)"\),$/gm)].map(([, name]) => name!).slice(0, -1);
+  for (const file of ['', '-wal', '-shm']) rmSync(join(devDir, JOURNAL + file), { force: true });
+  const db = new Database(join(devDir, JOURNAL));
+  for (const step of steps) db.run(readFileSync(join(store, step), 'utf8'));
+  db.run(`PRAGMA user_version = ${steps.length}`);
+  db.close();
+}
+
 const temporaryDir = (out: string): string => /^data\s+(\S+)/m.exec(out)?.[1] ?? '';
 
 afterEach(async () => {
@@ -324,7 +336,7 @@ describe('bun run dev:instance', () => {
     const box = fresh();
     await instance(box);
     await instance(box, 'stop');
-    stampSchema(box.devDir, BRANCH_SCHEMA - 1);
+    makeOlder(box.devDir);
     expect(schemaState(box.devDir, BRANCH_SCHEMA)).toEqual({ kind: 'older', found: BRANCH_SCHEMA - 1, branch: BRANCH_SCHEMA });
 
     const refused = await instance(box);

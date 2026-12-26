@@ -35,6 +35,11 @@ fn a_person_changes_what_waits_and_what_was_written_stays() {
         let field = window.query_by_role(Role::MultilineTextInput);
         field.is_some_and(|field| field.value().as_deref() == Some("Then this"))
     });
+    // They go on from its end.
+    other.harness.get_by_role(Role::MultilineTextInput).type_text(" too");
+    other.harness.step();
+    let written = other.harness.get_by_role(Role::MultilineTextInput).value();
+    assert_eq!(written.as_deref(), Some("Then this too"));
 }
 
 #[test]
@@ -91,7 +96,7 @@ fn a_person_sends_files_and_a_command() {
 }
 
 /// Drops a file of the project on the window.
-fn give(window: &mut Window, core: &Core, name: &str) {
+pub fn give(window: &mut Window, core: &Core, name: &str) {
     window.harness.input_mut().dropped_files.push(Arc::new(Dropped(core.folder.join("site").join(name))));
     window.harness.step();
     window.see(&format!("Remove {name}"));
@@ -138,7 +143,7 @@ fn a_message_that_cannot_be_sent_again_comes_back_with_its_file() {
 
 /// A file as the system of a person gives it.
 #[derive(Debug)]
-struct Dropped(PathBuf);
+pub struct Dropped(pub PathBuf);
 
 impl DroppedFile for Dropped {
     fn path(&self) -> &Path {

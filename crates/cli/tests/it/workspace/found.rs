@@ -1,7 +1,7 @@
 //! The files of a project that a person finds by some letters of their names.
 
 use super::add_project;
-use crate::core::{Core, Folder, git, repository, write};
+use crate::core::{Core, Folder, git, repository, soon, write};
 use api::{ProjectId, files, projects};
 use serde_json::json;
 use std::{
@@ -107,5 +107,24 @@ async fn a_link_of_a_message_finds_its_file() {
         let found = core.ask::<files::Locate>(json!({ "threadId": id, "path": link })).await;
         assert_eq!(found, wanted, "{link}");
     }
+    core.stop().await;
+}
+
+/// The first files it shows are there at once the next time, but not those of a folder that is gone.
+#[tokio::test]
+async fn a_folder_that_is_gone_shows_no_files() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    assert!(!found(&core, project.id, "").await.is_empty());
+    fs::rename(&path, folder.path().join("elsewhere")).unwrap();
+    let asked = json!({ "projectId": project.id, "query": "" });
+    let is_gone = async || match core.attempt::<projects::ListFiles>(asked.clone()).await {
+        Ok(found) => found.files.is_empty(),
+        Err(_) => true,
+    };
+    // The names it read are good for a few seconds more.
+    soon("its files are gone too", is_gone).await;
     core.stop().await;
 }

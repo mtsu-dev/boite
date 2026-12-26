@@ -114,6 +114,8 @@
   function collapse(): void {
     try { stage?.hidePopover(); } catch { /* already closed */ }
   }
+  // Settings opens over the conversation this belongs to, and its press on the page closes no popover.
+  $effect(() => { if (store.page === 'settings') collapse(); });
   function toggled(event: ToggleEvent): void {
     expanded = event.newState === 'open';
     if (!expanded) stage?.removeAttribute('popover');

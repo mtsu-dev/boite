@@ -141,6 +141,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'accounts.list',
   // The threads themselves.
   'threads.list',
+  'threads.archived',
   'threads.listChanges', // The same list after a reconnect, only the rows changed since: what a phone on a poor link reads.
   'threads.pullRequest', // Read-only branch metadata shown on the same phone thread cards.
   'threads.pullRequests', // Read-only conversation links, including dependency order, on phones.
@@ -163,7 +164,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'windows.list', 'windows.frame', 'windows.close', 'windows.consent',
   'threads.create',
   // Composing a phone draft uses the same creation authority, with no prompt or arbitrary executable.
-  'drafts.prepare', 'drafts.release',
+  'drafts.expect', 'drafts.prepare', 'drafts.release',
   // Only this phone connection's bounded attachment bytes, with the same validation as Send.
   // A paired phone may stream its own files to the composer. The core chooses every path.
   'attachments.begin', 'attachments.append', 'attachments.cancel',

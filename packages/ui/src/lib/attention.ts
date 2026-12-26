@@ -1,4 +1,5 @@
 import { ATTENTION_IDLE_MS } from '@boite/contracts';
+import { REST_BEAT_MS } from './beat';
 import { desktopShell } from './shell-platform';
 
 /**
@@ -10,7 +11,7 @@ import { desktopShell } from './shell-platform';
 export interface Presence { idleMs: number | null; foreground: boolean }
 export type PresenceSource = () => Promise<Presence>;
 
-/** How often the shell is asked while the page is shown. */
+/** How often the shell is asked while somebody looks at the page. */
 export const PRESENCE_POLL_MS = 5_000;
 
 /** What the desktop shell emits when its window gains or loses the focus. */
@@ -76,6 +77,7 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
   let native: Presence | null = null;
   let source = initialSource;
   let poll: ReturnType<typeof setInterval> | undefined;
+  let pace = 0;
   let settle: ReturnType<typeof setTimeout> | undefined;
   let askGen = 0;
   let stopped = false;
@@ -84,6 +86,7 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
     if (attentive !== sub.current) {
       sub.current = attentive;
       sub.report(attentive);
+      keepPoll();
     }
   };
 
@@ -99,6 +102,7 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
 
   const checkAll = () => {
     for (const sub of [...subscribers]) checkOne(sub);
+    keepPoll();
   };
 
   const allAttentive = () => {
@@ -114,7 +118,12 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
       if (sub.current) sub.active(usedAt);
     }
   };
-  const used = () => use(Date.now());
+  const used = (event: Event) => {
+    // A key or a press reached a page the shell last saw behind another window: it has come in front since. The
+    // wheel says nothing of it, Windows turns it for the window under the pointer.
+    if (native && !native.foreground && event.type !== 'wheel') ask();
+    use(Date.now());
+  };
   // WebKit sends a pointermove to a resting pointer whenever the page moves under it (a clock's tick, a
   // scroll): only a pointer that left its place is use, or a PC left alone over the window never rests.
   let pointer = '';
@@ -129,20 +138,21 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
   };
 
   const stopPoll = () => {
-    if (poll !== undefined) {
-      clearInterval(poll);
-      poll = undefined;
-    }
+    clearInterval(poll);
+    pace = 0;
   };
-  const startPoll = () => {
-    if (poll === undefined && source && document.visibilityState === 'visible') {
-      poll = setInterval(ask, PRESENCE_POLL_MS);
-    }
+  // The window's focus events and the page's own input tell of a return at once; the poll only covers what neither says.
+  const keepPoll = () => {
+    if (!source || document.visibilityState !== 'visible') return stopPoll();
+    const next = [...subscribers].some((sub) => sub.current) ? PRESENCE_POLL_MS : REST_BEAT_MS;
+    if (next === pace) return;
+    clearInterval(poll);
+    pace = next;
+    poll = setInterval(ask, pace);
   };
 
   // Leaving the page may give no visibility change before iOS suspends it.
   const leaving = () => {
-    stopPoll();
     clearTimeout(settle);
     settle = undefined;
     for (const sub of [...subscribers]) {
@@ -150,6 +160,7 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
       sub.timer = undefined;
       set(sub, false);
     }
+    stopPoll();
   };
 
   const ask = () => {
@@ -169,7 +180,6 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
       // An older shell without the command: the page's own signals stand.
       source = null;
       native = null;
-      stopPoll();
       clearTimeout(settle);
       settle = undefined;
       checkAll();
@@ -177,15 +187,11 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
   };
 
   const shown = () => {
-    if (document.visibilityState === 'visible') {
-      startPoll();
-      checkAll();
-      ask();
-    } else {
-      stopPoll();
+    checkAll();
+    if (document.visibilityState === 'visible') ask();
+    else {
       clearTimeout(settle);
       settle = undefined;
-      checkAll();
     }
   };
 
@@ -214,7 +220,6 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
   for (const name of inputs) window.addEventListener(name, used, { capture: true, passive: true });
   window.addEventListener('pointermove', moved, { capture: true, passive: true });
   window.addEventListener('pagehide', leaving);
-  startPoll();
   ask();
 
   const destroy = () => {

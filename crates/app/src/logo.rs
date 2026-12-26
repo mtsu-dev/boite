@@ -1,15 +1,16 @@
 //! The marks of the providers, whose shapes are letters of the icon font: `fonts/make.py` draws them in this order.
 
 use crate::{
+    pictures,
     sheet::Setter,
     theme::{Face, Theme},
 };
-use egui::{Color32, Pos2, Rect, Ui, Vec2};
+use egui::{Color32, Context, Id, Pos2, Rect, TextureHandle, TextureId, TextureOptions, Ui, Vec2, pos2};
 
 /// A shape of a mark: its letter, then its colour on dark and on light.
 type Shape = (char, u32, u32);
 
-const MARKS: [(&str, &[Shape]); 7] = [
+const MARKS: [(&str, &[Shape]); 9] = [
     ("claude", &[('\u{e100}', 0xd97757, 0xd97757)]),
     ("codex", &[('\u{e101}', 0xffffff, 0x000000)]),
     ("opencode", &[('\u{e102}', 0x4b4646, 0xcfcecd), ('\u{e103}', 0xf1ecec, 0x211e1e)]),
@@ -26,6 +27,8 @@ const MARKS: [(&str, &[Shape]); 7] = [
         ],
     ),
     ("openrouter", &[('\u{e10d}', 0xffffff, 0x000000)]),
+    ("muse", &[('\u{e10e}', 0x0467df, 0x0467df)]),
+    ("dsh", &[('\u{e10f}', 0x4d6bfe, 0x4d6bfe)]),
 ];
 
 /// Draws the mark of a provider, or the first letter of its name when it has none.
@@ -33,6 +36,20 @@ pub fn show(ui: &Ui, set: &Setter, provider: &str, name: &str, center: Pos2, siz
     // Another version of an agent has its mark: `opencode-v2`, `opencode-2`.
     let base =
         provider.trim_end_matches(|letter: char| letter.is_ascii_digit()).trim_end_matches("-v").trim_end_matches('-');
+    // What a gateway calls the same services.
+    let base = match base {
+        "vibe" => "mistral",
+        "deepseek" => "dsh",
+        "meta" => "muse",
+        "opencode_go" | "opencode-go" => "opencode",
+        "xai" => "grok",
+        base => base,
+    };
+    if base == "antigravity" {
+        let place = Rect::from_center_size(center, Vec2::splat(size));
+        ui.painter().image(tile(ui.ctx()), place, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        return;
+    }
     let Some((base, shapes)) = MARKS.iter().find(|(known, _)| *known == base) else {
         let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
         let letter = set.line(letter, Theme::text(Face::Title, size * 0.72, set.theme.foreground), f32::INFINITY);
@@ -47,4 +64,17 @@ pub fn show(ui: &Ui, set: &Setter, provider: &str, name: &str, center: Pos2, siz
         let shape = set.icon(*letter, size, Color32::from_rgb(red, green, blue));
         ui.painter().galley(center - shape.size() / 2.0, shape, Color32::PLACEHOLDER);
     }
+}
+
+/// The one mark that is a picture. It is read once, the first time that something shows it.
+fn tile(ctx: &Context) -> TextureId {
+    let id = Id::unique("antigravity");
+    let known = ctx.data(|data| data.get_temp::<TextureHandle>(id));
+    let known = known.unwrap_or_else(|| {
+        let picture = pictures::read(include_bytes!("../marks/antigravity.png"), 128).unwrap_or_default();
+        let made = ctx.load_texture("antigravity", picture, TextureOptions::LINEAR);
+        ctx.data_mut(|data| data.insert_temp(id, made.clone()));
+        made
+    });
+    known.id()
 }

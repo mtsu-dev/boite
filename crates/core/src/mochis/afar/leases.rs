@@ -13,6 +13,7 @@ use crate::{
         ask::{self, OUT},
     },
     mochis::{self, Mochi, household},
+    order,
     store::{Db, Document, Tx},
     team::far,
     words::{line, short},
@@ -73,7 +74,7 @@ pub fn of(db: &Db, mochi: &Mochi, machine: &str, v: i64) -> Result<Lease> {
 fn all(db: &Db, machine: &str, v: i64) -> Result<Vec<Lease>> {
     let mochis = mochis::all(db)?.into_iter().filter(is_one);
     let mut leases = mochis.map(|mochi| of(db, &mochi, machine, v)).collect::<Result<Vec<_>>>()?;
-    leases.sort_by_key(|lease| lease.watched.is_empty() && lease.touched.is_empty());
+    order::by_key(&mut leases, |lease| lease.watched.is_empty() && lease.touched.is_empty());
     let (mut size, mut taken) = (0, 0);
     for lease in &leases {
         size += serde_json::to_string(lease)?.len() + 1;
@@ -98,7 +99,7 @@ fn cards(db: &Db) -> Result<Vec<Card>> {
     };
     let mochis = mochis::all(db)?.into_iter().filter(|mochi| mochi.profile.own.status != Standing::Archived);
     let mut cards: Vec<_> = mochis.map(card).collect();
-    cards.sort_by_key(|card| card.name.to_lowercase());
+    order::by_key(&mut cards, |card| card.name.to_lowercase());
     cards.truncate(CARDS);
     Ok(cards)
 }

@@ -5,7 +5,7 @@ use super::{
     archive,
     away::{leave, removed},
     new::created,
-    updated,
+    tidy, updated,
 };
 use crate::{error::Result, import, mochis, panel_apps, store::Tx};
 use api::{
@@ -61,5 +61,5 @@ pub fn unshelve(tx: &mut Tx, project: ProjectId, open: &[ThreadId]) -> Result<()
             archive(tx, ArchiveParams { thread_id, archived: Some(false), only_if_idle: false })?;
         }
     }
-    super::away::tidy(tx)
+    tidy::hasten(tx)
 }

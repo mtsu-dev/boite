@@ -1,8 +1,14 @@
 //! What the window asks of the core for a person: a method, what goes with it and what its answer becomes. An [`Order`]
 //! carries one from where a person asked it to the link.
 
-use crate::{app::Order, facts::Fact, link::Link, store::News};
-use api::{Json, Method, MochiId, Problem, mcp::SignIn, threads::Thread};
+use crate::{
+    app::Order,
+    facts::{Fact, Mark},
+    link::Link,
+    store::News,
+};
+use api::{Json, Method, MochiId, Problem, mcp::SignIn, settings, threads::Thread};
+use serde_json::Value;
 use std::{fmt, sync::Arc};
 
 /// Something to ask of the core, once more each time it runs.
@@ -68,6 +74,28 @@ impl Order {
 
     pub fn learn<M: Method<Params: Clone + Sync>>(params: M::Params) -> Self {
         Self::Ask(Ask::learn::<M>(params))
+    }
+
+    /// Asks what a page shows of one of several.
+    pub fn learn_to<M: Method<Params: Clone + Sync>>(mark: Mark, params: M::Params) -> Self {
+        Self::Ask(Ask::of::<M>(params, move |answer| News::Learned(Fact::of::<M>(answer).to(mark))))
+    }
+
+    /// Hands over what a person wrote. The mark says whether the core took it, and a refusal is said.
+    pub fn hands<M: Method<Params: Clone + Sync>>(
+        mark: Mark,
+        params: M::Params,
+        news: impl Fn(M::Answer) -> News + Clone + Send + Sync + 'static,
+    ) -> Self {
+        Self::Ask(Ask::of::<M>(params, move |answer| {
+            News::Handed(mark, answer.is_ok(), Box::new(News::or_refused(answer, &news)))
+        }))
+    }
+
+    /// Changes a setting for a page that hears what became of it: until then nothing is known of the last change.
+    pub fn sets(key: &str, value: Value) -> [Self; 2] {
+        let params = [(key.to_string(), value)].into_iter().collect();
+        [Self::Unlearn(|facts| facts.forget::<settings::Set>()), Self::learn::<settings::Set>(params)]
     }
 
     /// Makes a conversation from another one, and goes to it.

@@ -348,3 +348,22 @@ test('a phone menu closed from its rows\' rows leaves on them, and says it close
   query<HTMLButtonElement>('[data-testid=mode]').click(); await settle();
   expect(ids()).toEqual(['rename', 'more']);
 });
+
+test('a menu asks for its rows when it opens, not while it waits closed on its row of a list', async () => {
+  let asked = 0;
+  running = mount(Menu, {
+    target: document.body,
+    props: {
+      get items() { asked += 1; return ITEMS; },
+      label: 'Permission mode',
+      testid: 'mode',
+      children: createRawSnippet(() => ({ render: () => '<span>Ask</span>' }))
+    }
+  });
+  await settle();
+  expect(asked).toBe(0);
+  query<HTMLButtonElement>('[data-testid="mode"]').click();
+  await settle();
+  expect(asked).toBeGreaterThan(0);
+  expect(items()).toHaveLength(ITEMS.length);
+});

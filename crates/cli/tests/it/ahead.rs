@@ -114,6 +114,34 @@ async fn an_agent_that_only_repeats_is_not_made_ready() {
     core.stop().await;
 }
 
+#[tokio::test]
+async fn another_agent_is_ready_after_a_stop_for_whoever_writes() {
+    let script = [vec![Say::Text("One"), Say::Hold], vec![Say::Text("Two"), Say::Hold], vec![Say::Text("Three.")]];
+    let Some(mut scene) = claude::scene(script).await else { return };
+    let thread = scene.thread.id;
+
+    // What was typed before the stop is still there, and no screen says so again.
+    look(&scene.core, Some(thread), true).await;
+    let first = ready(&scene.folder, thread).await;
+    let turn = scene.core.prompt(thread, "one").await;
+    scene.core.writes().await;
+    scene.core.stop_turn(&turn).await;
+    let is_another = async || at_work(&scene.folder, thread).is_some_and(|now| now != first);
+    soon("another one is ready", is_another).await;
+
+    // Whoever only reads what was said has none, until they write.
+    look(&scene.core, Some(thread), false).await;
+    let turn = scene.core.prompt(thread, "two").await;
+    scene.core.writes().await;
+    scene.core.stop_turn(&turn).await;
+    soon("it left", async || at_work(&scene.folder, thread).is_none()).await;
+    look(&scene.core, Some(thread), true).await;
+    let last = ready(&scene.folder, thread).await;
+    assert_eq!(scene.core.answer(thread, "three").await, "Three.");
+    assert_eq!(scene.folder.agent(), last, "the one that was ready has it");
+    scene.core.stop().await;
+}
+
 /// It would sit in there like a git that puts the rest of the files, which a prompt waits for.
 #[tokio::test]
 async fn an_agent_is_not_made_ready_in_half_a_worktree() {
@@ -132,7 +160,7 @@ async fn an_agent_is_not_made_ready_in_half_a_worktree() {
     let begun = slow_checkout(&path, 20);
     let client = core.client.clone();
     let asked = serde_json::from_value(json!({ "threadId": half.id, "prompt": "hello" })).unwrap();
-    let asking = tokio::spawn(async move { client.call::<turns::Start>(&asked).await.map(drop) });
+    let asking = host::task::spawn(async move { client.call::<turns::Start>(&asked).await.map(drop) });
     soon("its folder comes back", async || begun.exists()).await;
     core.hand_over().await;
     assert!(asking.await.unwrap().is_err());

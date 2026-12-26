@@ -7,4 +7,6 @@ disallowed-methods = [
     { path = "std::fs::canonicalize", reason = "use host::real" },
     { path = "std::path::Path::canonicalize", reason = "use host::real" },
     { path = "tokio::fs::canonicalize", reason = "use host::real", allow-invalid = true },
+    { path = "tokio::spawn", reason = "use host::task::spawn, which is compiled once", allow-invalid = true },
+    { path = "tokio::task::spawn_blocking", reason = "use host::task::spawn_blocking", allow-invalid = true },
 ]

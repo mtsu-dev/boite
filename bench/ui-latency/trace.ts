@@ -46,6 +46,8 @@ export async function profiled<T>(page: BrowserPage, dir: string | undefined, na
       timer = setTimeout(() => reject(new Error('Chrome did not finish tracing')), 30_000);
     })]).finally(() => clearTimeout(timer));
     if (!stream) throw new Error('Chrome finished tracing without a stream');
+    // A writer keeps the rest of a longer file it writes over.
+    await Bun.write(path + '.trace.json', '');
     const file = Bun.file(path + '.trace.json').writer();
     try {
       for (;;) {
@@ -67,6 +69,7 @@ export async function profiled<T>(page: BrowserPage, dir: string | undefined, na
       ] },
     });
     await page.send('Profiler.enable', {});
+    await page.send('Profiler.setSamplingInterval', { interval: 200 });
     await page.send('Profiler.start', {});
     try {
       return await measure();

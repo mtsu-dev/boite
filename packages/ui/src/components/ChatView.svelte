@@ -37,6 +37,7 @@
   import { backdropEntry } from '../lib/backdrop-entry.svelte';
   import { machineMoveLocks } from '@boite/contracts';
   import { provideComposerReach } from '../lib/composer-reach';
+  import { provideDrawn } from '../lib/arrival';
 
   /**
    * `locked`: the conversation reads but takes nothing more, said in place of the composer (an archived agent's).
@@ -55,7 +56,7 @@
   let discussion = $state<HTMLElement>();
   /** Ctrl+A with the caret in the conversation takes the conversation alone, not the sidebar and the composer's chips around it. */
   function selectConversation(event: KeyboardEvent): void {
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'a' || event.defaultPrevented) return;
+    if (covered || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'a' || event.defaultPrevented) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     const selection = getSelection(), anchor = selection?.anchorNode;
     if (!discussion || !selection || !anchor || !discussion.contains(anchor) || target?.isContentEditable || target?.closest('input, textarea')) return;
@@ -118,6 +119,10 @@
     const id = threadId;
     if (id && !openingThread && !agentSession && !councilChat) untrack(() => void store.loadCoordination(id, false));
   });
+  // Set once what the conversation holds has mounted, so only what comes to it later arrives.
+  let drawnId: string | undefined;
+  provideDrawn(() => drawnId !== undefined && drawnId === untrack(() => threadId));
+  $effect(() => { drawnId = openingThread && messages.length === 0 ? undefined : threadId; });
   let project = $derived(store.openProject);
   /** The machine the draft's project is on: the heading ends with it, one machine or several. */
   let machine = $derived(workspace.machinesOr(store).find((entry) => entry.store === store) ?? null);
@@ -145,7 +150,7 @@
 
 <svelte:window onkeydown={selectConversation} />
 
-{#if !thread && !store.draft && !store.loadingThreadId && store.connection !== 'ready' && store.projects.length === 0}
+{#if !thread && !store.draft && !store.loadingThreadId && store.connectionShown !== 'ready' && store.projects.length === 0}
   <!-- Nothing read yet: the pane waits with the sidebar's list (Sidebar.svelte `loading`) rather than ask to pick from it. -->
   <div class="none loading" data-testid="no-thread-loading" role="status"><Spinner size={14} /><span class="ui-label">{strings.sidebar.loadingProjects}</span></div>
 {:else if !thread && !store.draft && !store.loadingThreadId}
@@ -215,7 +220,7 @@
           </h1>
           <!-- The one thing the composer does not say: the folder the agent works in, whole, as a path. Without a
                project there is no folder to name, and the composer's placeholder already says what to type. -->
-          {#if project}<p class="start-hint" data-testid="draft-hint">{strings.thread.startIn} <code class="path">{project.path}</code></p>{/if}
+          {#if project}<p class="start-hint" data-testid="draft-hint">{store.draft?.worktree ? strings.thread.startInWorktree : strings.thread.startIn} <code class="path">{project.path}</code></p>{/if}
         </div>
     {/if}
 
@@ -287,6 +292,8 @@
   /* The machine reads as part of the sentence: no outline, since nothing opens from it. */
   .on-machine { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
   .machine { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+  /* A long name gives way, never the word before it: shrunk to nothing, it was drawn over the name. */
+  .on-machine > .ui-label { flex: none; }
   .machine .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .locked {
     width: min(calc(100% - 40px), var(--content));
@@ -305,7 +312,7 @@
     padding: 40px;
     text-align: center;
     color: var(--color-muted-foreground);
-    animation: rise var(--dur-3) var(--ease-out-quint);
+    animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
 
   .none.loading { display: flex; align-items: center; gap: var(--space-2); }
@@ -346,7 +353,7 @@
     align-items: flex-end;
     justify-content: center;
     padding: 24px 20px 20px;
-    animation: rise var(--dur-3) var(--ease-out-quint);
+    animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
 
   .draft-tail {

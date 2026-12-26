@@ -153,7 +153,6 @@ async fn written(core: &Core, turn: &Turn) -> String {
     its.map(|said| json!(said.parts).to_string()).collect()
 }
 
-/// The host of a core that is gone ends, and its agents with it.
 /// What an agent writes, and what its call prints, is with the host alone until the next thing it does. The host ends
 /// too when a person closes Boite, or the machine shuts down.
 #[tokio::test]

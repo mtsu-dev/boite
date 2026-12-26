@@ -34,8 +34,8 @@ export const fr: Translation = {
     addHint: 'Un dépôt git avec un boite-plugin.json à sa racine : son URL https, n\'importe quelle page du dépôt, ou owner/repo pour GitHub. La page d\'un tag ou d\'une branche choisit cette ref. Boite montre ce qu\'il téléchargerait avant d\'installer quoi que ce soit.',
     urlLabel: 'URL du dépôt',
     urlPlaceholder: 'https://github.com/owner/repo',
-    urlInvalid: 'Saisissez l’adresse https d’un dépôt Git, ou owner/repo pour un dépôt GitHub.',
-    fetchUnreachable: 'Boite n’a pas pu lire ce dépôt. Vérifiez l’adresse, et que le dépôt est public.',
+    urlInvalid: 'Saisissez l\'adresse https d\'un dépôt Git, ou owner/repo pour un dépôt GitHub.',
+    fetchUnreachable: 'Boite n\'a pas pu lire ce dépôt. Vérifiez l\'adresse, et que le dépôt est public.',
     fetchTimeout: 'Le dépôt a mis trop de temps à répondre. Réessayez dans un instant.',
     fetchGitMissing: 'Ajouter une extension depuis une adresse demande Git sur cette machine. Installez Git, puis réessayez.',
     refLabel: 'Branche, tag ou commit',
@@ -161,7 +161,7 @@ export const fr: Translation = {
     /** The recommended plugins Boite ships, by id: their manifests say it in English. */
     recommendedDescriptions: {
       bots: 'De petits robots sur votre bureau qui suivent vos agents Boite, répondent à vos questions et vous tiennent compagnie pendant que vous travaillez.',
-      douane: 'Passerelle locale pour les abonnements de code par IA : elle regroupe les comptes Claude, Codex, Grok, Copilot et à clé d’API derrière un seul point d’accès compatible OpenAI et Anthropic, avec le suivi des quotas et un tableau de bord.',
+      douane: 'Passerelle locale pour les abonnements de code par IA : elle regroupe les comptes Claude, Codex, Grok, Copilot et à clé d\'API derrière un seul point d\'accès compatible OpenAI et Anthropic, avec le suivi des quotas et un tableau de bord.',
     },
     chipAccounts: 'Comptes',
     chipProgram: 'Programme',

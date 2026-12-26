@@ -7,8 +7,9 @@
   import { quotaReader, shownQuotas, quotaAccountName, quotaCredits, remainingPercent, quotaTone } from '../lib/quota-reader.svelte';
   import { pinnedQuotaRows } from '../lib/pinned-quota-target';
   import { pinnedQuotas, PINNED_QUOTA_WIDTH, type QuotaPosition } from '../lib/pinned-quotas.svelte';
+  import { saidText } from '../lib/errors';
   import { fill, strings } from '../lib/strings';
-  import { quotaWindowName, quotaResetTime, tenth } from '../lib/format';
+  import { quotaWindowName, quotaResetTime, percent } from '../lib/format';
   import type { Store } from '../lib/store.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
   import QuotaLoadState from './QuotaLoadState.svelte';
@@ -74,7 +75,7 @@
     const priority = new Map((store.settings?.quotaOrder ?? []).map((id, index) => [id, index]));
     return [...rows].sort((a, b) => (priority.get(a.accountId) ?? Infinity) - (priority.get(b.accountId) ?? Infinity));
   });
-  let connected = $derived(store.connection === 'ready');
+  let connected = $derived(store.connectionShown === 'ready');
 
   function refresh(force = false) {
     if (store.client && connected && !reader.loading) void reader.read(store.client, force && store.owner).catch(() => {});
@@ -144,11 +145,11 @@
             <div class="window" title={window.resetsAt === null ? strings.quotas.noReset : fill(strings.quotas.resets, { time: quotaResetTime(window.resetsAt) })}>
               <span class="name ui-label" title={quotaWindowName(window.label)}>{quotaWindowName(window.label)}</span>
               <span class="track" role="meter" aria-label={`${quotaAccountName(row)} ${quotaWindowName(window.label)}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} aria-busy={reader.busy && !reader.landed.includes(row.accountId)} data-tone={quotaTone(window.usedPercent)}><span class="fill" style:width={`${left}%`}></span></span>
-              <span class="amount" data-tone={quotaTone(window.usedPercent)}>{tenth(left)}%</span>
+              <span class="amount" data-tone={quotaTone(window.usedPercent)}>{percent(left, true)}</span>
             </div>
           {/each}
           <QuotaExtras {row} compact />
-          {#if row.error}<p class="error" role="status">{row.error}</p>
+          {#if row.error}<p class="error" role="status">{saidText(row.error, row.said)}</p>
           {:else if row.windows.length === 0 && quotaCredits(row) === null}<p>{strings.quotas.noReading}</p>{/if}
         </article>
       {/each}

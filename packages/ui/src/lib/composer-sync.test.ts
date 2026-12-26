@@ -139,6 +139,21 @@ test('typing on one device reaches the other in place, in one put for a burst, a
   expect((await recordOf(desk.client, 'inputs', 't-trace'))?.value).toBeNull();
 });
 
+test('what is written while the machine is away is unsent until its core has it', async () => {
+  const desk = await device('desk', new FakeClient({ delayMs: 0 }));
+  await desk.store.open('t-trace');
+  desk.store.editComposerText('t-trace', 'Written at home');
+  await vi.waitFor(() => expect(putsOf(desk, 't-trace')).toHaveLength(1));
+  await vi.waitFor(() => expect(desk.store.unsent).toBe(false));
+  desk.client.drop();
+  expect(desk.store.unsent).toBe(false);
+  desk.store.editComposerText('t-trace', 'Written on the train');
+  await vi.waitFor(() => expect(desk.store.unsent).toBe(true));
+  await desk.client.restore();
+  await vi.waitFor(() => expect(desk.store.unsent).toBe(false));
+  expect((await recordOf(desk.client, 'inputs', 't-trace'))?.value?.input.text).toBe('Written on the train');
+});
+
 test('an attachment is uploaded once however often its box is saved, and fetched only when shown', async () => {
   const desk = await device('desk', new FakeClient({ delayMs: 0 }));
   const phone = await device('phone', desk.client.composerPeer({ delayMs: 0, principal: 'session' }));

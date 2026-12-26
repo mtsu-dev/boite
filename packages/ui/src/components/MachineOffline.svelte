@@ -15,7 +15,7 @@
     testid?: string;
     reconnectTestid?: string;
   } = $props();
-  const connecting = $derived(store.connection === 'connecting');
+  const connecting = $derived(store.connectionShown === 'connecting');
 </script>
 
 <p class="machine-offline" data-testid={testid} data-state={connecting ? 'connecting' : 'offline'}>

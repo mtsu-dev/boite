@@ -101,7 +101,7 @@ async fn value(boite: &Boite, key: Key) -> Result<Value> {
 pub async fn request(boite: Boite) -> Result<Said> {
     let reason = reason(&boite)?;
     let key = boite.word(0, &format!("a key: {}", keys()))?;
-    let Ok(key) = serde_json::from_value(json!(key)) else {
+    let Ok(key) = api::from_value(&json!(key)) else {
         usage!("settings mochi: unknown key {key}; the keys are {}", keys());
     };
     let value = value(&boite, key).await?;

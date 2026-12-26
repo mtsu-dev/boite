@@ -1,7 +1,7 @@
 //! What waits for a client: the frames, in the order it has to read them.
 
 use crate::error::Error;
-use api::{Event, PIECE, PIECE_MARK, close, messages::Delta};
+use api::{Bit, Event, PACED_PIECE, PIECE, PIECE_MARK, close, messages::Delta};
 use bytes::Bytes;
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -20,12 +20,25 @@ use tokio::sync::{mpsc, oneshot};
 /// A client that lets this much pile up is not keeping up. It is disconnected, and starts over from an answer.
 const BEHIND: usize = 32 << 20;
 
+/// A value of whatever type, written as JSON: what is around it is compiled once and not for each type.
+pub trait Written {
+    fn write(&self, to: &mut Vec<u8>);
+}
+
+impl<T: Serialize> Written for T {
+    fn write(&self, to: &mut Vec<u8>) {
+        serde_json::to_writer(to, self).expect("what crosses the wire serialises");
+    }
+}
+
 /// One message for a client, written once however many receive it.
 #[derive(Clone, Debug)]
 pub struct Frame {
     bytes: Bytes,
     /// Which request it answers, when a long answer to that one leaves in pieces.
     pieces_of: Option<Box<RawValue>>,
+    /// Whether what comes after it may overtake it: it tells nothing that an event changes.
+    is_apart: bool,
     /// What it says of a text that grows.
     pub more: Option<Arc<Delta>>,
 }
@@ -40,19 +53,28 @@ impl Frame {
         Self::new(format_args!(r#"{{"jsonrpc":"2.0","method":"{}","params":"#, E::NAME), event)
     }
 
-    pub fn answer(id: &RawValue, result: &Result<impl Serialize, Error>) -> Self {
+    pub fn answer(id: &RawValue, result: Result<&dyn Written, &Error>) -> Self {
         match result {
             Ok(answer) => Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"result":"#), answer),
             Err(error) => Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"error":"#), &error.problem()),
         }
     }
 
-    fn new(start: std::fmt::Arguments, value: &impl Serialize) -> Self {
+    /// That a piece of a long request is there.
+    pub fn taken(bit: &Bit) -> Self {
+        Self::written(format_args!("{PIECE_MARK}"), bit, '\n')
+    }
+
+    fn new(start: std::fmt::Arguments, value: &dyn Written) -> Self {
+        Self::written(start, value, '}')
+    }
+
+    fn written(start: std::fmt::Arguments, value: &dyn Written, end: char) -> Self {
         let mut text = Vec::with_capacity(256);
         write!(text, "{start}").expect("memory takes every write");
-        serde_json::to_writer(&mut text, value).expect("what crosses the wire serialises");
-        text.push(b'}');
-        Self { bytes: text.into(), pieces_of: None, more: None }
+        value.write(&mut text);
+        text.push(end as u8);
+        Self { bytes: text.into(), pieces_of: None, is_apart: false, more: None }
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
@@ -63,8 +85,21 @@ impl Frame {
         Self { pieces_of: Some(id.to_owned()), ..self }
     }
 
+    pub fn apart(self) -> Self {
+        Self { is_apart: true, ..self }
+    }
+
+    /// Whether its pieces leave between what else there is to say.
+    pub fn gives_way(&self) -> bool {
+        self.is_apart && self.pieces_of.is_some() && self.bytes.len() > PIECE
+    }
+
     /// What is sent, in order: all of it, or its pieces.
-    pub fn sent(self) -> impl Iterator<Item = Bytes> {
+    pub fn sent(self) -> impl Iterator<Item = Bytes> + Send {
+        self.cut(PIECE, "")
+    }
+
+    fn cut(self, most: usize, paced: &'static str) -> impl Iterator<Item = Bytes> + Send {
         let Self { bytes: mut rest, pieces_of, .. } = self;
         let total = rest.len();
         let id = pieces_of.filter(|_| total > PIECE);
@@ -72,8 +107,9 @@ impl Frame {
             let Some(id) = &id else { return Some(take(&mut rest)).filter(|all| !all.is_empty()) };
             // Each piece is text by itself: no letter is cut in two.
             let goes_on = |at: &usize| rest.get(*at).is_some_and(|byte| byte & 0xC0 == 0x80);
-            let end = (0..=rest.len().min(PIECE)).rev().find(|at| !goes_on(at)).filter(|end| *end > 0)?;
-            let mut piece = format!("{PIECE_MARK}{{\"id\":{id},\"bytes\":{end},\"total\":{total}}}\n").into_bytes();
+            let end = (0..=rest.len().min(most)).rev().find(|at| !goes_on(at)).filter(|end| *end > 0)?;
+            let mut piece =
+                format!("{PIECE_MARK}{{\"id\":{id},\"bytes\":{end},\"total\":{total}{paced}}}\n").into_bytes();
             piece.extend_from_slice(&rest.split_to(end));
             Some(piece.into())
         })
@@ -88,6 +124,7 @@ pub fn channel() -> (Outbox, Outgoing) {
         items: rest,
         slot: None,
         ready: VecDeque::new(),
+        long: VecDeque::new(),
         waiting: waiting.clone(),
         end: (close::ENDING, "Boite is closing."),
     };
@@ -148,6 +185,8 @@ pub struct Outgoing {
     slot: Option<oneshot::Receiver<Vec<Frame>>>,
     /// What came in it and did not leave yet.
     ready: VecDeque<Frame>,
+    /// Long answers that nothing hangs on, each with how much of it is left, and that.
+    long: VecDeque<(usize, Box<dyn Iterator<Item = Bytes> + Send>)>,
     waiting: Arc<AtomicUsize>,
     /// What the client is told when there is nothing left.
     pub end: (u16, &'static str),
@@ -179,11 +218,40 @@ impl Outgoing {
         }
     }
 
+    /// Keeps a long answer for when there is nothing else to say. `is_paced`: its client says when it has a piece.
+    pub fn keep(&mut self, frame: Frame, is_paced: bool) {
+        let all = frame.bytes.len();
+        self.waiting.fetch_add(all, Relaxed);
+        self.long.push_back((
+            all,
+            if is_paced { Box::new(frame.cut(PACED_PIECE, r#","paced":true"#)) } else { Box::new(frame.sent()) },
+        ));
+    }
+
+    pub fn keeps(&self) -> bool {
+        !self.long.is_empty()
+    }
+
+    /// The next piece of a long answer. Several take turns.
+    pub fn piece(&mut self) -> Option<Bytes> {
+        while let Some((left, mut pieces)) = self.long.pop_front() {
+            let piece = pieces.next();
+            // The line before each piece makes the whole a little longer.
+            let gone = piece.as_ref().map_or(left, |piece| left.min(piece.len()));
+            self.waiting.fetch_sub(gone, Relaxed);
+            if piece.is_some() {
+                self.long.push_back((left - gone, pieces));
+                return piece;
+            }
+        }
+        None
+    }
+
     pub fn is_behind(&self) -> bool {
         self.waiting.load(Relaxed) >= BEHIND
     }
 
-    /// Whether [`next`](Self::next) has nothing left to give, ever.
+    /// Whether [`next`](Self::next) has nothing left to give, ever. The rest of a long answer is not waited for.
     pub fn is_closed(&self) -> bool {
         self.is_behind()
             || self.items.is_closed() && self.items.is_empty() && self.slot.is_none() && self.ready.is_empty()
@@ -192,15 +260,15 @@ impl Outgoing {
 
 #[cfg(test)]
 mod tests {
-    use super::Frame;
-    use api::{PIECE, PIECE_MARK};
+    use super::{BEHIND, Frame, channel};
+    use api::{PACED_PIECE, PIECE, PIECE_MARK};
     use serde_json::{Value, json, value::to_raw_value};
 
     #[test]
     fn a_long_answer_leaves_in_pieces_of_text() {
         let id = to_raw_value(&7).unwrap();
         for (letter, count, pieces) in [("a", 9, 1), ("\u{20ac}", PIECE, 4), ("a", 3 * PIECE, 4)] {
-            let whole = Frame::answer(&id, &Ok(letter.repeat(count)));
+            let whole = Frame::answer(&id, Ok(&letter.repeat(count)));
             let sent = whole.clone().in_pieces(&id).sent().map(|piece| String::from_utf8(piece.into()).unwrap());
             let sent = sent.collect::<Vec<_>>();
             let whole = whole.sent().map(|all| String::from_utf8(all.into()).unwrap()).collect::<Vec<_>>();
@@ -217,5 +285,27 @@ mod tests {
             });
             assert_eq!(texts.collect::<String>(), whole[0]);
         }
+    }
+
+    #[test]
+    fn long_answers_take_turns_and_count_for_what_is_left() {
+        let (_outbox, mut outgoing) = channel();
+        let long = |id: u32, count| {
+            let id = to_raw_value(&id).unwrap();
+            Frame::answer(&id, Ok(&"a".repeat(count))).in_pieces(&id).apart()
+        };
+        outgoing.keep(long(1, 2 * PIECE), false);
+        outgoing.keep(long(2, PIECE), false);
+        let mut order = vec![];
+        while let Some(piece) = outgoing.piece() {
+            order.push(piece[PIECE_MARK.len_utf8() + 6] - b'0');
+        }
+        assert_eq!((order, outgoing.keeps(), outgoing.is_behind()), (vec![1, 2, 1, 2, 1], false, false));
+        outgoing.keep(long(3, BEHIND), true);
+        assert!(outgoing.is_behind());
+        let piece = outgoing.piece().unwrap();
+        let line = format!(r#"{PIECE_MARK}{{"id":3,"bytes":{PACED_PIECE},"total":{},"paced":true}}"#, BEHIND + 36);
+        assert_eq!(piece.split(|byte| *byte == b'\n').next(), Some(line.as_bytes()));
+        assert!(!outgoing.is_behind(), "it is on its way");
     }
 }

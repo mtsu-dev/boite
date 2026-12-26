@@ -1,7 +1,7 @@
 //! The form of a server: a new one, one that is there, or one that many have, which asks only what is left to fill in.
 
 use super::{
-    ADD_CUSTOM, EVERYWHERE, GONE,
+    ADD_CUSTOM, GONE,
     entry::{self, Entry, typed},
     told,
 };
@@ -9,7 +9,7 @@ use crate::{
     app::Order,
     form::{Field, Form, button, button_wide},
     sheet::Look,
-    texts::{CANCEL, SAVE, Text},
+    texts::{ADD_VARIABLE, ALL_PROJECTS, ARGS, ARGS_HINT, CANCEL, COMMAND, FILL_IN, SAVE, Text},
     words::Words,
 };
 use api::{
@@ -21,13 +21,9 @@ const ADD_ONE: Text = Text("Add {}", "Ajouter {}");
 const EDIT_ONE: Text = Text("Edit {}", "Modifier {}");
 const NAME: Text = Text("Server name", "Nom du serveur");
 const TRANSPORT: Text = Text("Transport", "Transport");
-const COMMAND: Text = Text("Command", "Commande");
-const ARGS: Text = Text("Arguments", "Arguments");
-const ARGS_HINT: Text = Text("One argument per line.", "Un argument par ligne.");
 const URL: Text = Text("Server URL", "URL du serveur");
 const ENV: Text = Text("Environment variables", "Variables d'environnement");
 const HEADERS: Text = Text("HTTP headers", "En-têtes HTTP");
-const ADD_VARIABLE: Text = Text("Add variable", "Ajouter une variable");
 const ADD_HEADER: Text = Text("Add header", "Ajouter un en-tête");
 const WHERE: Text = Text("Available in", "Disponible dans");
 const CHOSEN: Text = Text("Selected projects", "Projets sélectionnés");
@@ -49,7 +45,6 @@ const MOVED: Text = Text(
     "Saving clears the previous address's secret headers. Enter the credentials for the new address.",
     "L'enregistrement efface les en-têtes secrets de l'ancienne adresse. Saisissez ceux de la nouvelle adresse.",
 );
-const FILL_IN: Text = Text("Fill in {}.", "Renseignez le champ {}.");
 const NO_ADDRESS: Text = Text(
     "{} must be a full address, such as https://example.com/mcp.",
     "{} doit être une adresse complète, comme https://example.com/mcp.",
@@ -121,6 +116,10 @@ impl Edit {
             Way::Stdio { command, args } => (self.command, self.args) = (command, args.join("\n")),
             Way::Http { url, oauth } => (self.is_http, self.url, self.oauth) = (true, url, oauth),
         }
+    }
+
+    pub const fn is_new(&self) -> bool {
+        self.id.is_none()
     }
 
     /// Draws it. Says whether the person is done with it.
@@ -215,7 +214,7 @@ impl Edit {
     /// The projects that have it.
     fn scope(&mut self, form: &mut Form) {
         let (words, store) = (form.view.set.words, form.view.store);
-        let ways = [(true, words.say(EVERYWHERE).to_string()), (false, words.say(CHOSEN).to_string())];
+        let ways = [(true, words.say(ALL_PROJECTS).to_string()), (false, words.say(CHOSEN).to_string())];
         if let Some(everywhere) = form.pick(words.say(WHERE), "", &ways, self.projects.is_none()) {
             self.projects = (!everywhere).then(Vec::new);
         }

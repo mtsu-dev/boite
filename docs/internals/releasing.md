@@ -46,7 +46,7 @@ What a build with the Rust core holds:
   machine starts on a glibc like yours or newer. `androidCore()` links the
   phone's with the NDK that `ANDROID_NDK_HOME` names, for Android 7 and later.
 - A release counts its journals from 1000 on (`journal_schema` in `latest.json`):
-  1000 and the number of steps in `crates/core/src/store/mod.rs`. A Rust core is
+  1000 and the number of steps in `crates/core/src/store/steps.rs`. A Rust core is
   offered to every installed Boite, and a TypeScript one never to the data of a
   Rust one. So going back is for the next build, not for a machine that has the
   Rust core already.
@@ -116,10 +116,12 @@ A published shell is built with fat LTO over one codegen unit:
 `desktop.yml` sets `CARGO_PROFILE_RELEASE_LTO=fat` and
 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` when `sign-updates` is on, and
 neither otherwise. The core has the release profile of the root `Cargo.toml`
-instead (thin LTO, two codegen units), which `build-core.ts` keeps these variables
-away from. `BOITE_CORE_PROFILE=quick` builds it in less than half the time, for a
-package that nobody installs ([CI](ci.md#the-rust-core)). Local builds and pull requests of the shell keep Cargo's release
-defaults, since that final step is serial ([CI](ci.md#build-cost)). Published
+instead (fat LTO over two units, its own code for size), which `build-core.ts`
+keeps these variables away from. `BOITE_CORE_PROFILE=quick` builds it in less
+than half the time, for a package that nobody installs
+([CI](ci.md#the-rust-core)). Local builds and pull requests of the shell keep
+Cargo's release defaults, since that final step is serial
+([CI](ci.md#build-cost)). Published
 builds restore a Rust cache of their own, so only the shell crate pays for
 LTO; thin LTO was measured again on 2026-12-04 and kept out for its size. `panic` stays `unwind`, which the update
 commands' `catch_unwind` needs, and nothing is stripped: the Windows symbols
@@ -179,6 +181,29 @@ and a new one, on a machine of a workflow. It installs the first, has a life in 
 the second as the shell's updater does, updates that one over itself and goes back.
 After each step everything is there and works, and no process of the old core is
 left. No workflow runs it yet, and the signature of the update is not checked by it.
+
+Three more do this for a server, from the last release to a new one, to a newer one
+and back, each on a machine of a workflow and by the words of its page:
+`scripts/ci/server-upgrade.ts` for the systemd service (by the button, by
+`boite server update` and by hand, with a restart of the machine, a power cut at
+several moments, updates that fail, a disk that is full, two machines of one group),
+`server-upgrade-docker.ts` for `compose.yaml` and `server-upgrade-termux.ts` for a
+phone's Termux, in the container its makers publish. The first and the last answer in
+the name of GitHub with releases they sign themselves: before their archives are
+built, `bun scripts/ci/server-upgrade-feed.ts key <file>...` puts that key in the
+files that name the one of Boite. No workflow runs them yet.
+
+`scripts/ci/desktop-doors.ts --from <package> --to <package>` runs two versions of
+the app side by side on such a machine, each with folders of its own, and opens
+every door between the window, its core and its agents: the app is closed with an
+agent at work, its core is killed three times or stops answering, a script of the
+core before stays there, the disk is full, files are saved, an agent opens the
+browser. It prints what each app did and marks each thing they do not do alike,
+which somebody reads: some are meant. `--only quit,killed` takes some of the doors
+(`scripts/ci/desktop-doors-list.ts`), `--older <package>` adds an app of the version
+before, whose core is at work when the other opens, and `--pictures <folder>` keeps
+the window. It drives the page on Windows and Linux; on macOS nothing drives the
+page of a release, so the doors that need it say so. No workflow runs it.
 
 macOS requires 13.0 or newer. The bundle still has the JIT entitlements of the
 [compiled Bun runtime](https://bun.sh/docs/bundler/executables), for a build with
@@ -544,8 +569,11 @@ General settings can also start the shell at login with `--autostart`: a
 quoted `Run` value named after the product under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, an XDG
 `<identifier>.desktop` (the `$APPIMAGE` file for an AppImage) or a LaunchAgent
-`<identifier>.plist`. That start runs the core and keeps the window in the tray;
-with no tray, or after an update restart, the window shows. On Windows the
+`<identifier>.plist`. That start runs the core and keeps the window in the tray,
+and the program in front keeps the keys: a window built with the focus takes
+them on Windows even while it is not shown, so this one is built without and its
+page gets them the first time it shows (`bench/shown-windows.ts` watches both).
+With no tray, or after an update restart, the window shows. On Windows the
 installer restarts the shell with its old arguments, `--autostart` included,
 and adds `--after-update`, which shows the window. The switch reads
 off when the entry names another executable or Task Manager disabled it, and
@@ -568,8 +596,8 @@ core attach, spawn, readiness, exits and restarts, window and tray actions,
 updater steps, panics and, on Windows, WebView2 `ProcessFailed` events. A
 command that holds the main thread over 250 ms is a `debug` line, over 2 s a
 `warn`. A watchdog posts a no-op to the main thread every second while the window
-is visible or a hang episode is open, and every 10 s while minimized or hidden
-in the tray (`src/watchdog.rs`). When 5 s pass without an answer it writes one
+is in front or a hang episode is open, and every 10 s while it is behind another
+program, minimized or hidden in the tray (`src/watchdog.rs`). When 5 s pass without an answer it writes one
 `shell.main-thread.blocked` error naming the running command or the last
 window event, plus `IsHungAppWindow` on Windows and the main thread's id. While
 the thread stays blocked it writes `shell.main-thread.still-blocked` errors at

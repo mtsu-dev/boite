@@ -1,9 +1,9 @@
 //! How a setting is drawn: from what its line says of it, whether this window keeps it or the core.
 
-use super::Page;
+use super::{Page, policy};
 use crate::{
     app::{Order, View},
-    form::{Field, Form},
+    form::{Field, Form, Signs},
     store::Store,
     texts::Text,
 };
@@ -26,6 +26,7 @@ pub enum Tips {
     Title(Option<Text>),
 }
 
+#[derive(Clone, Copy)]
 pub struct Line {
     /// Where it is in the settings: names with a dot between them.
     pub key: &'static str,
@@ -34,19 +35,31 @@ pub struct Line {
     pub about: Option<Text>,
     /// What it is for is written under its name, and not behind an `i`.
     is_written: bool,
+    /// What is written under its name beside the `i`.
+    under: Option<Text>,
+    /// What comes of each choice, written under the name of the line in the place of what it is for.
+    says: &'static [Text],
+    /// Drawn before the name of each choice.
+    signs: Option<Signs>,
     /// The key of another that must be on, or chosen, for this one to do anything.
     needs: Option<&'static str>,
-    /// What the core must have for there to be this one at all.
+    /// The key of another that must be on for there to be this one at all, then what the core must have.
+    under_key: Option<&'static str>,
     feature: Option<&'static str>,
+    /// Drawn before its name.
+    sign: Option<char>,
 }
 
 /// What a person sets it with. Values are written as JSON.
+#[derive(Clone, Copy)]
 pub enum Control {
     Switch,
     /// On is this value, off is none.
     Given(&'static str),
     /// Whether a list has this word.
     Holds(&'static str),
+    /// Whether a list does not have it.
+    Lacks(&'static str),
     Number(u32, u32, Text),
     Choice(&'static [(&'static str, Text)]),
     /// A few words, with what they look like.
@@ -54,10 +67,25 @@ pub enum Control {
     /// One on each line.
     Lines(&'static str),
     Prose,
+    /// What no line can say: it draws itself.
+    Drawn(fn(&mut Form, &'static str)),
 }
 
 pub const fn line(key: &'static str, control: Control, name: Text, about: Option<Text>) -> Line {
-    Line { key, control, name, about, is_written: false, needs: None, feature: None }
+    Line {
+        key,
+        control,
+        name,
+        about,
+        is_written: false,
+        under: None,
+        says: &[],
+        signs: None,
+        needs: None,
+        under_key: None,
+        feature: None,
+        sign: None,
+    }
 }
 
 impl Line {
@@ -65,8 +93,21 @@ impl Line {
         Self { needs: Some(key), ..self }
     }
 
+    /// One of those that show below a switch while it is on.
+    pub const fn below(self, key: &'static str, sign: char) -> Self {
+        Self { under_key: Some(key), sign: Some(sign), ..self }
+    }
+
     pub const fn with(self, feature: &'static str) -> Self {
         Self { feature: Some(feature), ..self }
+    }
+
+    pub const fn says(self, says: &'static [Text], signs: Signs) -> Self {
+        Self { says, signs: Some(signs), ..self }
+    }
+
+    pub const fn under(self, said: Text) -> Self {
+        Self { under: Some(said), ..self }
     }
 
     pub const fn written(self) -> Self {
@@ -78,9 +119,23 @@ const NOTHING: Value = Value::Null;
 
 /// What a setting is, or nothing when the core does not know it.
 pub fn value<'a>(view: &View<'a>, key: &str) -> &'a Value {
+    kept(view.store, key)
+}
+
+fn kept<'a>(store: &'a Store, key: &str) -> &'a Value {
     let mut parts = key.split('.');
-    let top = parts.next().and_then(|top| view.store.settings.get(top));
+    let top = parts.next().and_then(|top| store.settings.get(top));
     parts.try_fold(top.unwrap_or(&NOTHING), |at, part| at.get(part)).unwrap_or(&NOTHING)
+}
+
+/// One line by itself, after a sign, where another surface sets the same: only its name and its choices.
+pub fn one(form: &mut Form, key: &str, sign: Option<char>) {
+    let Some(line) = super::lines::CARDS.iter().flat_map(|card| card.lines).find(|line| line.key == key) else {
+        return;
+    };
+    sign.into_iter().for_each(|sign| form.sign(sign));
+    form.lock(policy::holds(&form.view, line.key));
+    Line { says: &[], signs: None, ..*line }.show(form, true);
 }
 
 impl Card {
@@ -98,6 +153,7 @@ impl Card {
             for line in self.lines.iter().filter(|line| line.is_there(form.view.store)) {
                 let top = form.ui.cursor();
                 form.part(line.name.0, line.is_of_use(&form.view), |form| {
+                    form.lock(policy::holds(&form.view, line.key));
                     line.show(form, matches!(self.tips, Tips::Each))
                 });
                 if goal.take_if(|goal| *goal == line.key).is_some() {
@@ -110,16 +166,13 @@ impl Card {
 
 impl Line {
     pub fn is_there(&self, store: &Store) -> bool {
-        self.feature.is_none_or(|feature| store.features.get(feature) == Some(&Value::Bool(true)))
+        let is_on = |value: Option<&Value>| value == Some(&Value::Bool(true));
+        self.feature.is_none_or(|feature| is_on(store.features.get(feature)))
+            && self.under_key.is_none_or(|key| is_on(Some(kept(store, key))))
     }
 
     fn is_of_use(&self, view: &View) -> bool {
         self.needs.is_none_or(|key| !matches!(value(view, key), Value::Null | Value::Bool(false)))
-    }
-
-    /// Whether what is looked for is in its words.
-    pub fn says(&self, words: &crate::words::Words, sought: &str) -> bool {
-        [Some(self.name), self.about].into_iter().flatten().any(|text| words.say(text).to_lowercase().contains(sought))
     }
 
     /// `explains` when it has the `i` that says what it is for.
@@ -129,8 +182,10 @@ impl Line {
         if explains && !self.is_written {
             form.explain(about.map(|about| ("", about)));
         }
-        let about = about.filter(|_| self.is_written).unwrap_or_default();
+        let under = self.under.map(|under| words.say(under));
+        let about = under.or(about.filter(|_| self.is_written)).unwrap_or_default();
         let text = at.as_str().unwrap_or_default();
+        self.sign.into_iter().for_each(|sign| form.sign(sign));
         let to = match self.control {
             Control::Switch => {
                 let on = at.as_bool().unwrap_or_default();
@@ -139,11 +194,12 @@ impl Line {
             Control::Given(value) => form
                 .switch(name, about, !at.is_null())
                 .then(|| if at.is_null() { serde_json::from_str(value).unwrap_or_default() } else { Value::Null }),
-            Control::Holds(word) => {
+            Control::Holds(word) | Control::Lacks(word) => {
                 let held = at.as_array().cloned().unwrap_or_default();
-                let on = held.iter().any(|one| one == word);
+                let has = held.iter().any(|one| one == word);
                 let rest = held.into_iter().filter(|one| one != word);
-                form.switch(name, about, on).then(|| rest.chain((!on).then(|| word.into())).collect())
+                let on = has == matches!(self.control, Control::Holds(_));
+                form.switch(name, about, on).then(|| rest.chain((!has).then(|| word.into())).collect())
             }
             Control::Number(least, most, unit) => {
                 let now = if at.is_null() { String::new() } else { at.to_string() };
@@ -154,9 +210,17 @@ impl Line {
             }
             Control::Choice(all) => {
                 let all: Vec<_> = all.iter().map(|(value, text)| (*value, words.say(*text).to_string())).collect();
-                form.pick(name, about, &all, &at.to_string()).and_then(|chosen| serde_json::from_str(chosen).ok())
+                let now = at.to_string();
+                let nth = all.iter().position(|(value, _)| *value == now).unwrap_or_default();
+                let about = self.says.get(nth).map_or(about, |says| words.say(*says));
+                self.signs.into_iter().for_each(|signs| form.signs(signs));
+                form.pick(name, about, &all, &now).and_then(|chosen| serde_json::from_str(chosen).ok())
             }
             Control::Words(hint) => form.field(name, about, text, Field { hint, ..Field::default() }).map(written),
+            Control::Drawn(draw) => {
+                draw(form, words.say(self.name));
+                None
+            }
             Control::Prose => form.prose(name, about, text, "").map(written),
             Control::Lines(hint) => {
                 let lines: Vec<_> = at.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -188,7 +252,7 @@ mod tests {
         all["window"] = serde_json::to_value(Kept::default()).expect("the window's");
         all["cacheKeepalive"] = serde_json::json!({ "hours": 4 });
         for line in CARDS.iter().flat_map(|card| card.lines) {
-            for key in [Some(line.key), line.needs].into_iter().flatten() {
+            for key in [Some(line.key), line.needs, line.under_key].into_iter().flatten() {
                 let found = key.split('.').try_fold(&all, |at, part| at.get(part));
                 assert!(found.is_some(), "{key} is no setting");
             }

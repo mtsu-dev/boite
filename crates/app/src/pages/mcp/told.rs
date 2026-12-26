@@ -110,7 +110,7 @@ pub fn failure(words: &Words, server: &Server, probe: &Probe) -> String {
             );
         }
         None => {
-            return probe.error.clone().unwrap_or_else(|| words.say(FAILED).into());
+            return probe.error.as_ref().map_or_else(|| words.say(FAILED).into(), |why| words.kept(why));
         }
     };
     words.fill(said, &server.name)

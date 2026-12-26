@@ -110,7 +110,7 @@ pub fn tell_forward(tx: &mut Tx, request: &Request) -> Result<()> {
     let Ok(member) = group::member(tx, &request.from.core_id) else { return Ok(()) };
     let hand = Hand::Forwarded { id: request.id.clone(), contact: request.contact.clone() };
     tx.then(move |app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             if let Err(error) = ask::<machines::ContactHand>(app, &member, &hand).await {
                 log!(Info, "contacts: {} does not know who is asked: {error:?}", member.card.name);
             }

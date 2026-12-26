@@ -121,7 +121,7 @@ fn known(command: &str) -> Result<(), String> {
 fn set(tx: &mut Tx, SetParams { command, chord }: SetParams) -> Result<Keybindings> {
     known(&command).map_err(|why| Error::Invalid(format!("command: {why}")))?;
     let keys = keys(&command, &chord).map_err(|why| Error::Invalid(format!("chord: {why}")))?;
-    let keys = serde_json::to_value(keys)?;
+    let keys = api::to_value(&keys)?;
     edit(tx, |entries| drop(entries.insert(command, keys)))
 }
 

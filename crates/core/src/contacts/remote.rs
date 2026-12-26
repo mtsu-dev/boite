@@ -13,6 +13,7 @@ use crate::{
     App,
     error::{Error, Result, refuse},
     group::ask::Operation,
+    order,
     store::{Db, View},
     talk::{self, abroad, directory, read},
     words::start,
@@ -107,7 +108,7 @@ fn open(db: &Db, app: &App, known: &Known) -> Result<Vec<(Thread, Contact)>> {
             found.push((thread, Contact { core_id, machine: machine.clone(), title, ..contact }));
         }
     }
-    found.sort_by_key(|(_, contact)| std::cmp::Reverse(contact.active_at));
+    order::by_key(&mut found, |(_, contact)| std::cmp::Reverse(contact.active_at));
     found.truncate(directory::LISTED);
     Ok(found)
 }
@@ -126,7 +127,7 @@ pub async fn listed(app: &'static App, from: Known, asked: Asked) -> Result<List
         open(view, app, &copies::again(view, &from)?)
     })?;
     found.extend(own.into_iter().map(|(_, contact)| contact));
-    found.sort_by_key(|contact| std::cmp::Reverse(contact.active_at));
+    order::by_key(&mut found, |contact| std::cmp::Reverse(contact.active_at));
     Ok(Listed::new(&asked, found, silent))
 }
 

@@ -47,6 +47,35 @@ test('shows resolved automatic limits, live totals and largest conversations fir
   expect([...document.querySelectorAll<HTMLElement>('[data-testid=resource-row]')].map(row => row.dataset.threadId)).toEqual(['large', 'small']);
 });
 
+test('the page takes the room of its figures before the machine has read them, and shows none it has not', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client);
+  await store.connect();
+  const call = client.call.bind(client);
+  let answer = () => {};
+  const read = new Promise<void>(resolve => { answer = resolve; });
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    if (method.startsWith('resources.')) await read;
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  mounted = mount(ResourcesPage, { target: document.body, props: { store } });
+  const refreshed = store.refreshResources();
+  await settle();
+  const limits = document.querySelector('#settings-limits')!, status = document.querySelector('[data-testid=memory-status]')!;
+  // The lines and blocks that stand, by name: a row that came with the answer would push all that is under it.
+  const standing = () => [...limits.querySelectorAll<HTMLElement>('[data-testid], .key, .gb')].map(node => node.dataset.testid ?? node.className).concat([...status.querySelectorAll('dt')].map(node => node.textContent!));
+  const before = standing();
+  expect(before).toEqual(expect.arrayContaining(['memory-bar', 'memory-budget-gb', 'memory-budget-resolved', 'memory-cap-auto', 'memory-reserve-auto']));
+  expect(limits.classList.contains('unread')).toBe(true);
+  expect(limits.querySelector('[data-testid=memory-budget-resolved]')!.textContent!.trim()).toBe('');
+  expect([...status.querySelectorAll('dd')].map(node => node.textContent)).toEqual(Array(3).fill(strings.resources.unknown));
+  answer();
+  await refreshed; await settle();
+  expect(standing()).toEqual(before);
+  expect(limits.classList.contains('unread')).toBe(false);
+  expect(status.textContent).toContain(strings.resources.states.ok);
+});
+
 test('saves a percentage by itself and can return the quota and reserve to auto', async () => {
   await setup();
   const field = document.querySelector<HTMLInputElement>('[data-testid=memory-budget]')!;

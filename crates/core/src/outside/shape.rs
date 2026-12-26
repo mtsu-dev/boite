@@ -8,6 +8,7 @@ use crate::{
     accounts,
     attachments::in_background,
     error::{Result, refuse},
+    order,
     router::Ctx,
 };
 use agents::Protocol;
@@ -152,7 +153,7 @@ fn shown((request, form): (Value, Value)) -> Shape {
     };
     let mut tools: Vec<_> = list(&shape["tools"]).iter().filter(|it| it.is_object()).map(tool).collect();
     chars.tools = tools.iter().map(|tool| tool.chars).sum();
-    tools.sort_by(|a, b| (Reverse(a.chars), &a.name).cmp(&(Reverse(b.chars), &b.name)));
+    order::by(&mut tools, |a, b| (Reverse(a.chars), &a.name).cmp(&(Reverse(b.chars), &b.name)));
     omitted.tools = tools.split_off(tools.len().min(LISTED)).len();
 
     let at = request["timestamp"].as_str().and_then(|at| at.parse::<jiff::Timestamp>().ok());

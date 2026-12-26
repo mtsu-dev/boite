@@ -10,7 +10,7 @@ use crate::{
     App,
     devices::firewall,
     error::{Error, Result},
-    group, policy,
+    group, order, policy,
     server::rank,
     store::Db,
 };
@@ -51,7 +51,7 @@ impl Drop for Hold {
 fn networks() -> Vec<Address> {
     let mut found = host::network::addresses().unwrap_or_default();
     found.retain(|address| address.leads == Leads::Home);
-    found.sort_by_key(|address| rank(&address.ip));
+    order::by_key(&mut found, |address| rank(&address.ip));
     found
 }
 

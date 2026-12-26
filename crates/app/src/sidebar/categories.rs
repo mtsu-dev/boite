@@ -7,14 +7,15 @@ use crate::{
     experiments::Experiment,
     menu,
     naming::Named,
-    order::{Card, Display, State},
+    order::{Card, Display, Row, State},
     phrases::Counted,
     sheet::Setter,
     texts::Text,
     theme::{Face, RADIUS_LG, TEXT_META, Theme, icon},
 };
-use api::projects::{
-    CategoryParams, OrderCategories, OrderParams, Project, RemoveCategory, SetCategory, SetCategoryParams,
+use api::{
+    ProjectId,
+    projects::{CategoryParams, OrderCategories, OrderParams, Project, RemoveCategory, SetCategory, SetCategoryParams},
 };
 use egui::{Id, Pos2, Rect, Role, Sense, Ui, WidgetInfo, containers::menu::SubMenu, pos2, vec2};
 
@@ -77,6 +78,7 @@ impl Sidebar {
     fn group(&mut self, ui: &mut Ui, view: &View, group: &Group, orders: &mut Vec<Order>) {
         let (set, open) = (view.set, !self.kept.shut.contains(group.id));
         let place = line(ui);
+        self.over_category(ui, view, (!group.id.is_empty()).then_some(group.id), place);
         ui.painter().hline(place.x_range(), place.top(), Theme::hairline(set.theme.border));
         if self.naming.as_ref().is_some_and(|naming| naming.what == Named::Category(group.id.into())) {
             self.name(ui, set, place, orders);
@@ -136,9 +138,9 @@ fn head(ui: &mut Ui, view: &View, group: &Group, (place, open): (Rect, bool), or
 
 /// How many conversations under a closed fold need the person, or work when none does. It ends at `right`.
 fn needs(ui: &Ui, set: &Setter, group: &Group, right: Pos2) {
-    let count =
-        |is: fn(State) -> bool| group.cards.iter().flat_map(|card| &card.rows).filter(|row| is(row.state)).count();
-    let (failed, needs, works) = (count(|state| state == State::Failed), count(State::needs), count(State::is_busy));
+    let count = |is: fn(&Row) -> bool| group.cards.iter().flat_map(|card| &card.rows).filter(|row| is(row)).count();
+    let (failed, needs, works) =
+        (count(|row| row.state == State::Failed && row.needs()), count(Row::needs), count(|row| row.state.is_busy()));
     let theme = set.theme;
     let (count, what, ink, ground) = match needs {
         0 if works == 0 => return,
@@ -191,6 +193,11 @@ fn actions(ui: &mut Ui, view: &View, group: &Group, orders: &mut Vec<Order>) {
     });
 }
 
+/// Puts a project in a category, or in none.
+pub(super) fn placed(project_id: ProjectId, category_id: Option<String>) -> Order {
+    Order::tell::<SetCategory>(SetCategoryParams { project_id, category_id })
+}
+
 /// The line of the menu of a project that puts it in a category.
 pub fn choose(ui: &mut Ui, view: &View, project: &Project, orders: &mut Vec<Order>) {
     let (set, words) = (view.set, view.set.words);
@@ -199,8 +206,7 @@ pub fn choose(ui: &mut Ui, view: &View, project: &Project, orders: &mut Vec<Orde
         let known = view.store.categories.iter().map(|category| (&*category.name, Some(&category.id)));
         for (name, id) in [(words.say(LOOSE), None)].into_iter().chain(known) {
             if menu::choice(ui, set, project.category.as_ref() == id, name, None) {
-                let params = SetCategoryParams { project_id: project.id, category_id: id.cloned() };
-                orders.push(Order::tell::<SetCategory>(params));
+                orders.push(placed(project.id, id.cloned()));
                 ui.close();
             }
         }

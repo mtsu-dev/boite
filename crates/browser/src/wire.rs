@@ -78,7 +78,7 @@ impl Wire {
     ) -> Arc<Self> {
         let (orders, mut ordered) = unbounded_channel::<String>();
         let wire = Self::new(orders);
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             while let Some(order) = ordered.recv().await {
                 if to.write_all(&(order + "\0").into_bytes()).await.is_err() {
                     break;
@@ -86,7 +86,7 @@ impl Wire {
             }
         });
         let heard = wire.clone();
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let (mut from, mut said) = (BufReader::with_capacity(256 << 10, from), vec![]);
             while from.read_until(0, &mut said).await.is_ok_and(|read| read > 0) {
                 said.pop();

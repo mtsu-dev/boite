@@ -24,7 +24,7 @@ export const strings = {
     /** A problem's kind in one sentence, by the event the machine logged; an event missing here shows the machine's own line. */
     events: {
       'account.status': 'An account is no longer signed in, or its sign-in stopped working.',
-      'account.auth-rejected': 'A provider refused an account’s sign-in.',
+      'account.auth-rejected': 'A provider refused an account\'s sign-in.',
       'account.login.failed': 'A sign-in did not finish.',
       'account.fallback': 'A turn moved to another account of the same provider.',
       'connection.closed': 'A connection to this machine closed unexpectedly.',
@@ -33,7 +33,7 @@ export const strings = {
       'browser.start-failed': 'The agent browser did not start.',
       'browser.tab-crashed': 'A tab of the agent browser crashed.',
       'browser.command-stalled': 'The agent browser stopped answering a command.',
-      'core.stall': 'This machine’s Boite was busy and answered late.',
+      'core.stall': 'This machine\'s Boite was busy and answered late.',
       'delegation.spawn-failed': 'A subagent could not be started.',
       'driver.process.spawn-failed': 'An agent program could not be started.',
       'git.failed': 'A Git command failed.',
@@ -43,10 +43,10 @@ export const strings = {
       'provider.rejected': 'A provider file could not be loaded.',
       'provider.version-failed': 'The version of an agent program could not be read.',
       'push.failed': 'A notification could not be sent to a device.',
-      'quota.read-failed': 'An account’s usage limits could not be read.',
+      'quota.read-failed': 'An account\'s usage limits could not be read.',
       'rpc.failed': 'A request to this machine failed.',
       'rpc.slow': 'A request to this machine took a long time.',
-      'skills.write-failed': 'A skill could not be written to an agent’s folder.',
+      'skills.write-failed': 'A skill could not be written to an agent\'s folder.',
       'startup.listen-failed': 'Boite could not open its port at startup.',
       'turn.failed.stderr': 'An agent stopped with an error.',
       'turn.settlement.abandoned': 'A finished turn could not be recorded completely.',
@@ -60,7 +60,7 @@ export const strings = {
     /** The same sentences naming the provider of the account, when the machine's line names one: `{provider}` is its name. */
     providerEvents: {
       'account.status': 'A {provider} account is no longer signed in, or its sign-in stopped working.',
-      'account.auth-rejected': '{provider} refused an account’s sign-in.',
+      'account.auth-rejected': '{provider} refused an account\'s sign-in.',
       'account.login.failed': 'A {provider} sign-in did not finish.',
       'quota.read-failed': 'The usage limits of a {provider} account could not be read.',
     },

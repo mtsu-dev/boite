@@ -33,7 +33,8 @@ impl Talk {
     }
 
     fn starts(&mut self) -> String {
-        let (_, asked) = self.tell(prompt("go"));
+        let (events, asked) = self.tell(prompt("go"));
+        assert_eq!(events, [Event::phase(Phase::Waiting)]);
         let turn = text(&asked[0]["params"]["commandId"]);
         self.hear([notice("turn/started", json!({ "turnId": turn }))]);
         turn
@@ -43,7 +44,7 @@ impl Talk {
     fn hear(&mut self, lines: impl IntoIterator<Item = Value>) -> (Vec<Event>, Vec<Value>) {
         let mut out = Out::default();
         for line in lines {
-            self.0 = serde_json::from_value(self.0.save()).unwrap();
+            self.0 = serde_json::from_str(self.0.save().get()).unwrap();
             self.0.line(&line.to_string(), &mut out);
         }
         said(out)
@@ -326,7 +327,7 @@ fn the_next_prompt_waits_for_a_summary() {
     assert_eq!(talk.tell(Command::Interrupt).0, [Event::Done(Outcome::Stopped)]);
     assert_eq!(talk.tell(prompt("go")), (vec![], vec![]), "Muse still summarises");
     let (events, asked) = talk.hear([summary("3", "completed", "compacted")]);
-    assert_eq!((events, methods(&asked)), (vec![context()], vec!["turn/start"]));
+    assert_eq!((events, methods(&asked)), (vec![context(), Event::phase(Phase::Waiting)], vec!["turn/start"]));
 
     let (mut talk, ..) = Talk::open(in_mode(PermissionMode::Default));
     let (_, asked) = talk.tell(Command::Compact);

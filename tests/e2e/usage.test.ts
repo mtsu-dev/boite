@@ -373,7 +373,8 @@ test('quotas expose banked resets, a confirmed budget and Codex credit balances 
   await page.evaluate(`localStorage.setItem('boite.locale', 'fr')`);
   await page.navigate(`${origin}/?fake=1&quotaExtras=1&view=quotas`);
   await page.waitFor(`document.documentElement.lang === 'fr' && document.querySelector('[data-testid=quota-popup] [data-provider=claude] .paid-label')?.textContent === 'Crédits utilisés'`);
-  expect(await page.text('[data-testid=quota-popup] [data-provider=claude] .paid-amount')).toBe('75%');
+  // French sets a space that never breaks before the sign.
+  expect(await page.text('[data-testid=quota-popup] [data-provider=claude] .paid-amount')).toBe('75\u00a0%');
   expect(await page.evaluate(`[...document.querySelectorAll('[data-testid=quota-popup] .paid-label, [data-testid=quota-popup] .paid-amount')].every(el => el.scrollWidth <= el.clientWidth)`)).toBe(true);
   await capture('quota-extras-compact-fr.png');
   await page.evaluate(`localStorage.setItem('boite.locale', 'en')`);

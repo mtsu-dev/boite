@@ -12,15 +12,18 @@ afterEach(() => { store?.detach(); client?.close(); localStorage.clear(); });
 
 test('working grouping retains attention for pins, drafts, questions and failures, including idle background work', async () => {
   client = new FakeClient({ delayMs: 0 }); store = new Store(); store.attach(client); await store.connect();
-  const base = { ...store.threads.find(thread => thread.id === 't-trace')!, pinned: false, unread: false, backgroundWork: null };
-  const working = { ...base, status: 'running' as const };
-  expect(groupWorkingThread(store, working)).toBe(true);
-  expect(groupWorkingThread(store, { ...base, status: 'queued' })).toBe(true);
-  expect(groupWorkingThread(store, { ...base, status: 'idle', backgroundWork: { kinds: ['monitor'], since: 1 } })).toBe(true);
-  expect(groupWorkingThread(store, { ...working, pinned: true })).toBe(false);
-  for (const status of ['waiting', 'error', 'idle'] as ThreadSummary['status'][]) expect(groupWorkingThread(store, { ...base, status })).toBe(false);
-  store.composerStates[base.id] = { text: 'Follow up', attachments: [], queued: [], sending: false, paused: false };
-  expect(groupWorkingThread(store, working)).toBe(false);
+  const row = store.threads.find(thread => thread.id === 't-trace')!;
+  const grouped = (fields: Partial<ThreadSummary>) => {
+    Object.assign(row, { pinned: false, unread: false, backgroundWork: null }, fields);
+    return groupWorkingThread(store, store.glances.of(row.id)!);
+  };
+  expect(grouped({ status: 'running' })).toBe(true);
+  expect(grouped({ status: 'queued' })).toBe(true);
+  expect(grouped({ status: 'idle', backgroundWork: { kinds: ['monitor'], since: 1 } })).toBe(true);
+  expect(grouped({ status: 'running', pinned: true })).toBe(false);
+  for (const status of ['waiting', 'error', 'idle'] as const) expect(grouped({ status })).toBe(false);
+  store.composerStates[row.id] = { text: 'Follow up', attachments: [], queued: [], sending: false, paused: false };
+  expect(grouped({ status: 'running' })).toBe(false);
 });
 
 test('Mark done accepts a draft synchronized from another device', async () => {

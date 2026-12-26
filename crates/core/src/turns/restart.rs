@@ -1,7 +1,8 @@
 //! From one core to the next: how one leaves, and what the other makes of what it finds.
 //!
 //! An agent that survived is followed from the byte where the last core stopped. The turn of one that did not is
-//! [cut](super::ends::End::Cut), and goes on by itself only if that was an accident, and a recent one.
+//! [cut](super::ends::End::Cut), and goes on by itself unless somebody closed Boite, or nobody was there for longer
+//! than an [`ABSENCE`].
 
 use super::{
     after::Cause,
@@ -35,7 +36,8 @@ use serde_json::json;
 use std::{collections::HashMap, time::Duration};
 use tokio::time::timeout;
 
-/// A turn waits for a person after an absence this long: what it was about may be long settled.
+/// What was under way or waited goes on by itself unless Boite was away for longer: what it was about may be long
+/// settled then, and a person says so.
 pub const ABSENCE: Duration = Duration::from_secs(60 * 60);
 /// The document a core leaves when it was told to end: whether somebody closed it, or the next one goes on.
 const CLOSED: &str = "closed";
@@ -219,7 +221,7 @@ fn unheard(tx: &mut Tx, thread: ThreadId, prompt: String, goes: bool) -> Result<
         log!("import: an answer to the agent of {thread} stays there: {}", error.problem().message);
         return Ok(());
     }
-    let asked = serde_json::from_value(json!({ "threadId": thread, "prompt": prompt }))?;
+    let asked = api::from_value(&json!({ "threadId": thread, "prompt": prompt }))?;
     let turn = put_prompt(tx, asked, "", None, None)?;
     let hold = QueueHold { reason: HoldReason::CoreRestarted, since: tx.now };
     if goes { Ok(()) } else { tx.edit(turn.id, |turn: &mut Turn| turn.queue_hold = Some(hold)).map(drop) }
@@ -229,9 +231,10 @@ fn unheard(tx: &mut Tx, thread: ThreadId, prompt: String, goes: bool) -> Result<
 fn hold_old_prompts(tx: &mut Tx, one: Option<ThreadId>) -> Result<()> {
     let now = tx.now;
     let old = now - ABSENCE;
-    let waiting = "WHERE status = 'queued' AND data ->> 'queueHold' IS NULL AND thread = coalesce(?2, thread)
-        AND thread NOT IN
-        (SELECT id FROM runs WHERE data ->> 'seen' > ?1 UNION SELECT thread FROM turns WHERE queued > ?1)";
+    let waiting = "AS waiting INDEXED BY turns_active
+        WHERE status = 'queued' AND data ->> 'queueHold' IS NULL AND thread = coalesce(?2, thread)
+        AND NOT EXISTS (SELECT 1 FROM runs WHERE id = waiting.thread AND data ->> 'seen' > ?1)
+        AND NOT EXISTS (SELECT 1 FROM turns WHERE thread = waiting.thread AND queued > ?1)";
     for turn in tx.rows::<Turn>(waiting, (old, one))? {
         // How long the Boite before this one was away is looked at when it comes in.
         if one.is_none() && import::is_coming(tx, turn.thread_id)? {

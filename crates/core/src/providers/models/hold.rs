@@ -12,6 +12,7 @@ use api::{
     accounts::Account,
     providers::{Catalog, Model},
 };
+use serde_json::json;
 use tokio::time::timeout;
 
 /// What an agent only says of a model once it is on it. Gives the list as it is then, or `None` where there is nothing to
@@ -77,6 +78,11 @@ async fn hold_older(app: &'static App, account: &Account, model: &str) -> Result
 /// The list of an agent that is started on a model.
 async fn ask_on(app: &'static App, account: &Account, model: &str) -> Result<Vec<Model>> {
     let provider = app.providers.get(&account.provider_id)?;
-    let late = || Error::Refused(format!("{} did not say what {model} takes.", provider.name));
+    let late = || {
+        Error::Because(
+            format!("{} did not say what {model} takes.", provider.name),
+            json!({ "says": "model-silent", "name": provider.name, "model": model }),
+        )
+    };
     timeout(patience(&provider.quirks), ask(app, account, Some(model.into()), None)).await.map_err(|_| late())?
 }

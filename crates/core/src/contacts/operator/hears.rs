@@ -24,7 +24,7 @@ const SHOWN: usize = 2000;
 
 /// How a value is written on the wire, which is also the word for it.
 fn word(value: impl Serialize) -> Result<String> {
-    Ok(serde_json::to_value(value)?.as_str().unwrap_or_default().into())
+    Ok(api::to_value(&value)?.as_str().unwrap_or_default().into())
 }
 
 /// An agent here asks for something, and names no contact: the Operator chooses one.

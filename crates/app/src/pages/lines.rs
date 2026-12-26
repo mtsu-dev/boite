@@ -2,23 +2,33 @@
 //! with `window.` is kept by this window, any other by the core.
 
 use super::{
-    Page,
+    Page, appearance, buttons, colours,
     table::{
         Card,
-        Control::{Choice, Given, Holds, Lines, Number, Prose, Switch, Words},
+        Control::{Choice, Drawn, Given, Holds, Lacks, Lines, Number, Prose, Switch, Words},
         Tips::{Each, Title},
         line,
     },
 };
-use crate::texts::Text;
+use crate::{
+    composer::cold::{AS_IT_IS, COMPACT_FIRST},
+    desk::setting,
+    texts::Text,
+    theme::icon,
+};
 
 #[rustfmt::skip]
 pub static CARDS: &[Card] = &[
     Card { page: Page::General, title: Some(Text("Conversation list", "Liste des conversations")), tips: Each, lines: &[
         line("window.display.recent", Choice(&[("false", Text("Projects", "Projets")), ("true", Text("Recent", "Récent"))]), Text("Order", "Ordre"), None),
-        line("window.display.group_working", Switch, Text("Group working conversations", "Regrouper les conversations en cours"), None),
-        line("window.display.group_idle", Switch, Text("Group inactive projects", "Regrouper les projets inactifs"), None),
+        line("window.display.group_working", Switch, Text("Group working conversations", "Regrouper les conversations en cours"), None).under(Text("Conversations at work fold under Working, so the ones that need you stay in view", "Les conversations au travail se replient sous En cours, celles qui vous attendent restent en vue")),
+        line("window.display.group_idle", Switch, Text("Group inactive projects", "Regrouper les projets inactifs"), None).under(Text("Projects where nothing runs fold under Inactive, those without a conversation under No conversations", "Les projets où rien ne tourne se replient dans Inactifs, ceux sans conversation dans Aucune conversation")),
         line("window.display.done", Switch, Text("Show done conversations", "Afficher les conversations terminées"), None),
+    ] },
+    Card { page: Page::General, title: Some(Text("Workspace", "Espace de travail")), tips: Each, lines: &[
+        line("window.habits.start", Choice(&[("\"drafts\"", Text("Drafts", "Brouillons")), ("\"project\"", Text("The last project", "Le dernier projet"))]), Text("The app opens on", "L'appli s'ouvre sur"), None),
+        line("window.habits.panel", Choice(&[("\"launcher\"", Text("Its menu", "Son menu")), ("\"files\"", Text("Files", "Fichiers")), ("\"changes\"", Text("Changes", "Modifications"))]), Text("The side panel opens on", "Le panneau latéral s'ouvre sur"), None),
+        line("window.toured", Drawn(buttons::tour), Text("Getting started", "Prise en main"), None),
     ] },
     Card { page: Page::General, title: Some(Text("Agent replies", "Réponses des agents")), tips: Each, lines: &[
         line("asyncQuestions", Switch, Text("Let agents ask without stopping", "Laisser les agents poser des questions sans s'arrêter"), None),
@@ -32,11 +42,27 @@ pub static CARDS: &[Card] = &[
         line("contacts", Switch, Text("Contacts", "Contacts"), Some(Text("Agents work with other people's Boites, and Contacts shows in the rail", "Les agents travaillent avec les Boites d'autres personnes, et Contacts apparaît dans la barre latérale"))).written(),
         line("agentLogAccess", Switch, Text("Agents can read anonymized logs", "Les agents peuvent lire les journaux anonymisés"), None),
     ] },
+    Card { page: Page::General, title: Some(Text("In the conversation", "Dans la conversation")), tips: Each, lines: &[
+        line("window.cold", Choice(&[("\"ask\"", Text("Ask each time", "Demander à chaque fois")), ("\"compact\"", COMPACT_FIRST), ("\"send\"", AS_IT_IS)]), Text("Resuming a long conversation", "Reprendre une longue conversation"), Some(Text("From 60k tokens, once the provider dropped its cached copy, the next message makes the agent read the whole conversation again uncached. Compacting first sends a summary instead: that turn costs a little more, every later one less.", "À partir de 60k jetons, une fois que le fournisseur a jeté sa copie en cache, le message suivant fait relire toute la conversation à l'agent hors cache. Compacter d'abord envoie un résumé à la place\u{a0}: ce tour coûte un peu plus, chacun des suivants moins."))).under(Text("What a message does when a long conversation resumes after its prompt cache expired", "Ce que fait un message quand une longue conversation reprend après l'expiration de son cache de prompt")),
+        line("window.spelling.on", Switch, Text("Check spelling", "Vérifier l'orthographe"), Some(Text("The message box underlines the words that no dictionary of this system knows. A right click on one offers others. On Linux, install the Hunspell dictionaries of your languages.", "La zone de message souligne les mots qu'aucun dictionnaire de ce système ne connaît. Un clic droit sur l'un d'eux en propose d'autres. Sous Linux, installez les dictionnaires Hunspell de vos langues."))),
+    ] },
+    Card { page: Page::General, title: Some(Text("Notifications", "Notifications")), tips: Each, lines: &[
+        line("window.notices.on", Switch, Text("Notify me when a conversation finishes or asks something", "Me prévenir quand une conversation se termine ou pose une question"), Some(Text("An alert when a conversation you are not looking at needs you", "Une alerte quand une conversation que vous ne regardez pas a besoin de vous"))).written(),
+        line("window.notices.muted", Lacks("approvals"), Text("Approvals", "Approbations"), Some(Text("A permission, a plan or a change waits for your go", "Une permission, un plan ou un changement attend votre accord"))).written().below("window.notices.on", icon::ALLOWED),
+        line("window.notices.muted", Lacks("questions"), Text("Questions", "Questions"), Some(Text("An agent asks you something", "Un agent vous pose une question"))).written().below("window.notices.on", icon::ASKS),
+        line("window.notices.muted", Lacks("finished"), Text("Finished", "Terminés"), Some(Text("A turn ends", "Un tour se termine"))).written().below("window.notices.on", icon::CIRCLE_CHECK),
+        line("window.notices.muted", Lacks("errors"), Text("Errors", "Erreurs"), Some(Text("A turn fails", "Un tour échoue"))).written().below("window.notices.on", icon::ALERT),
+        line("window.notices.muted", Lacks("limits"), Text("Limits", "Limites"), Some(Text("An alert set in Limits is reached", "Une alerte réglée dans Limites est atteinte"))).written().below("window.notices.on", icon::GAUGE),
+    ] },
     Card { page: Page::General, title: Some(Text("Windows and sound", "Fenêtres et son")), tips: Title(Some(Text("Focus, audio and resource limits apply on the Windows host.", "La mise au second plan, le son et les limites de ressources s'appliquent sur un hôte Windows."))), lines: &[
         line("focusGuard", Switch, Text("Keep agent windows out of the foreground", "Garder les fenêtres des agents en arrière-plan"), Some(Text("Works only on a Windows machine.", "Fonctionne uniquement sur une machine Windows."))).written(),
         line("muteAgents", Switch, Text("Mute agent audio", "Couper le son des agents"), Some(Text("Works only on a Windows machine.", "Fonctionne uniquement sur une machine Windows."))).written(),
     ] },
-    Card { page: Page::General, title: Some(Text("Archived conversations", "Conversations archivées")), tips: Title(Some(Text("The agent of an archived conversation stops. It starts again with the first message after a restore.", "L'agent d'une conversation archivée s'arrête. Il repart au premier message après une restauration."))), lines: &[
+    Card { page: Page::General, title: Some(Text("Boite on this computer", "Boite sur cet ordinateur")), tips: Each, lines: &[
+        line("window.stays", Drawn(setting::stays), Text("Keep Boite running when the window closes", "Garder Boite en marche quand la fenêtre se ferme"), None),
+        line("window.login", Drawn(setting::login), Text("Start Boite when I sign in", "Lancer Boite à l'ouverture de session"), None),
+    ] },
+    Card { page: Page::Archived, title: None, tips: Each, lines: &[
         line("threadDoneRetentionDays", Number(0, 3650, Text("days", "jours")), Text("Delete done conversations after", "Supprimer les conversations terminées après"), Some(Text("Counted from Mark done, an automatic archive after a PR merge or a plugin's archive. 3 days by default; 0 disables deletion. Manual archives are kept. Deleted conversations remain recoverable for the configured deletion retention.", "À compter du passage en terminé, de l'archivage automatique après une fusion de PR ou de l'archivage par un plugin. 3 jours par défaut ; 0 désactive la suppression. Les archives manuelles sont conservées. Les conversations supprimées restent récupérables pendant le délai configuré."))),
         line("threadDeletionRetentionDays", Number(0, 3650, Text("days", "jours")), Text("Keep deleted conversations for", "Garder les conversations supprimées"), Some(Text("Counted from deletion. 0 keeps conversations indefinitely. Shortening the delay also applies to conversations already deleted.", "À compter de la suppression. 0 conserve les conversations sans limite. Réduire le délai concerne aussi les conversations déjà supprimées."))),
     ] },
@@ -46,14 +72,22 @@ pub static CARDS: &[Card] = &[
     ] },
     Card { page: Page::Appearance, title: Some(Text("Display", "Affichage")), tips: Each, lines: &[
         line("window.look.language", Choice(&[("\"system\"", Text("System", "Système")), ("\"english\"", Text("English", "English")), ("\"french\"", Text("Français", "Français"))]), Text("Language", "Langue"), None),
-        line("window.look.theme", Choice(&[("\"system\"", Text("System", "Système")), ("\"dark\"", Text("Dark", "Sombre")), ("\"light\"", Text("Light", "Clair"))]), Text("Theme", "Thème"), None),
-        line("window.look.accent", Choice(&[("0", Text("Blue", "Bleu")), ("1", Text("Violet", "Violet")), ("2", Text("Rose", "Rose")), ("3", Text("Orange", "Orange")), ("4", Text("Amber", "Ambre")), ("5", Text("Green", "Vert")), ("6", Text("Teal", "Turquoise"))]), Text("Accent color", "Couleur d'accent"), None),
-        line("window.look.zoom", Choice(&[("80", Text("80%", "80\u{a0}%")), ("90", Text("90%", "90\u{a0}%")), ("100", Text("100%", "100\u{a0}%")), ("110", Text("110%", "110\u{a0}%")), ("125", Text("125%", "125\u{a0}%")), ("150", Text("150%", "150\u{a0}%"))]), Text("Interface size", "Taille de l'interface"), None),
+        line("window.look.hours", Choice(&[("\"system\"", Text("System", "Système")), ("\"twelve\"", Text("12-hour", "12 heures")), ("\"twentyFour\"", Text("24-hour", "24 heures"))]), Text("Time format", "Format de l'heure"), None),
+        line("window.look.theme", Choice(&[("\"system\"", Text("System", "Système")), ("\"dark\"", Text("Dark", "Sombre")), ("\"light\"", Text("Light", "Clair"))]), Text("Theme", "Thème"), None).says(&[Text("Follows this device, light or dark as it is set.", "Suit cet appareil, clair ou sombre selon son réglage."), Text("Light text on dark grounds, easier at night.", "Texte clair sur fond sombre, plus reposant le soir."), Text("Dark text on light grounds, easier in daylight.", "Texte sombre sur fond clair, plus lisible en plein jour.")], appearance::ground),
+        line("window.look.dark", Drawn(colours::show), Text("Colors", "Couleurs"), Some(Text("Light and dark keep separate colors. Saved on this device.", "Les modes clair et sombre gardent leurs propres couleurs. Enregistré sur cet appareil."))),
+        line("window.look.width", Drawn(appearance::width), Text("Chat width", "Largeur du chat"), None),
+    ] },
+    Card { page: Page::Appearance, title: Some(Text("Buttons", "Boutons")), tips: Title(Some(Text("Pick a set at the top, or turn a button below on or off by itself. A hidden button stays reachable from the command palette and the keyboard shortcuts.", "Choisissez un ensemble en haut, ou activez et masquez un bouton ci-dessous, un par un. Un bouton masqué reste accessible depuis la palette de commandes et les raccourcis clavier."))), lines: &[
+        line("window.habits.hidden", Drawn(buttons::show), Text("Show", "Afficher"), None),
+    ] },
+    Card { page: Page::Appearance, title: Some(Text("Reading", "Lecture")), tips: Each, lines: &[
+        line("window.look.zoom", Drawn(appearance::zoom), Text("Interface size", "Taille de l'interface"), None),
     ] },
     Card { page: Page::Experiments, title: Some(Text("This window", "Cette fenêtre")), tips: Each, lines: &[
         line("window.experiments", Holds("wave"), Text("Wave", "Onde"), Some(Text("The work of a turn as a wave: one mark a step, as long as it took.", "Le travail d'un tour en onde\u{a0}: un trait par étape, à sa durée."))),
         line("window.experiments", Holds("score"), Text("Score", "Partition"), Some(Text("Subagents as lines on one clock, one under the other.", "Les sous-agents en lignes l'une sous l'autre, à la même horloge."))),
         line("window.experiments", Holds("categories"), Text("Project categories", "Catégories de projets"), Some(Text("In your own order, put your projects in categories you name and fold. Categories live on this machine, so your other devices and your agents see them.", "Dans l'ordre personnel, rangez vos projets dans des catégories que vous nommez et repliez. Elles vivent sur cette machine\u{a0}: vos autres appareils et vos agents les voient."))),
+        line("window.experiments", Holds("sessionImport"), Text("Session import", "Import de sessions"), Some(Text("Open a Claude Code or Codex session started outside Boite as a conversation, from the menu of its project. Not ready for everyday use.", "Ouvrez comme une conversation une session Claude Code ou Codex lancée hors de Boite, depuis le menu de son projet. Pas encore prêt pour un usage quotidien."))),
     ] },
     Card { page: Page::Experiments, title: Some(Text("This machine", "Cette machine")), tips: Each, lines: &[
         line("incidents", Switch, Text("Incidents", "Incidents"), Some(Text("See incidents across projects on one page. The conversation panel shows only those its agent reported or resolved. Write !12 in a message to point at one. Applies to this machine. Not ready for everyday use", "Retrouvez les incidents de tous les projets sur une page. Le panneau de la conversation montre ceux que son agent a signalés ou résolus. Écrivez !12 dans un message pour en désigner un. S'applique à cette machine. Pas encore prêt pour un usage quotidien"))),
@@ -63,7 +97,7 @@ pub static CARDS: &[Card] = &[
         line("dexterPointerUrl", Words("ws://"), Text("Server address", "Adresse du serveur"), Some(Text("The ws:// or wss:// address of dexter-server serve, such as ws://192.0.2.10:8765/ws.", "L'adresse ws:// ou wss:// de dexter-server serve, par exemple ws://192.0.2.10:8765/ws."))).needs("dexterPointer"),
     ] },
     Card { page: Page::Limits, title: None, tips: Each, lines: &[
-        line("autoResumeLimitedThreads", Switch, Text("Resume conversations after a usage limit", "Reprendre les conversations après une limite d'usage"), Some(Text("After a reset, Boite waits a minute and resumes once per usage window. Stop or a new message cancels the resume.", "Après la réinitialisation, Boite attend une minute et reprend une fois par fenêtre de quota. Stop ou un nouveau message annule la reprise."))),
+        line("autoResumeLimitedThreads", Switch, Text("Resume conversations after a usage limit", "Reprendre les conversations après une limite d'usage"), Some(Text("After a reset, Boite waits a minute and resumes once per usage window. Stop or a new message cancels the resume.", "Après la réinitialisation, Boite attend une minute et reprend une fois par fenêtre de quota. Stop ou un nouveau message annule la reprise."))).under(Text("A conversation stopped by a usage limit resumes after the reset or when you switch to an account, model or provider with quota left", "Une conversation arrêtée par une limite d'usage reprend après la réinitialisation ou si vous choisissez un compte, modèle ou fournisseur qui a du quota")),
     ] },
     Card { page: Page::Accounts, title: Some(Text("Agent updates", "Mises à jour des agents")), tips: Title(Some(Text("Each machine checks its own agents every six hours.", "Chaque machine vérifie ses agents toutes les six heures."))), lines: &[
         line("autoUpdateHarnesses", Switch, Text("Update agents automatically", "Mettre les agents à jour automatiquement"), Some(Text("An agent updates with nobody connected: a running conversation pauses after its tool call and goes on once the update is done", "Un agent se met à jour sans que personne ne soit connecté : une conversation en cours se met en pause après son appel d'outil et reprend une fois la mise à jour faite"))),
@@ -84,6 +118,7 @@ pub static CARDS: &[Card] = &[
     ] },
     Card { page: Page::Advanced, title: Some(Text("Connection", "Connexion")), tips: Each, lines: &[
         line("listenOnLan", Switch, Text("Reachable on the local network", "Accessible sur le réseau local"), Some(Text("Lets a phone on the same network reach this computer. Running agents keep working when you change it. A --host or --lan flag wins over it.", "Permet à un téléphone du même réseau d'atteindre cet ordinateur. Les agents en cours continuent quand vous le changez. Une option --host ou --lan l'emporte."))),
+        line("publicUrl", Words("https://boite.example.com"), Text("Public HTTPS address", "Adresse HTTPS publique"), Some(Text("The HTTPS origin of your reverse proxy, which must forward the page and /rpc to this core. Links to add a device use it.", "L'origine HTTPS de votre reverse proxy, qui doit transmettre la page et /rpc à ce cœur. Les liens pour ajouter un appareil passent par elle."))),
         line("browserOrigins", Lines("https://"), Text("Allowed browser origins", "Origines navigateur autorisées"), Some(Text("Machines of the group, and the addresses they are served at, are allowed on their own. Add here only a page served by something outside the group. One exact http(s) origin per line.", "Les machines du groupe, et les adresses où elles sont servies, sont autorisées toutes seules. N'ajoutez ici qu'une page servie par quelque chose hors du groupe. Une origine http(s) exacte par ligne."))),
     ] },
     Card { page: Page::Machines, title: Some(Text("Machines", "Machines")), tips: Each, lines: &[

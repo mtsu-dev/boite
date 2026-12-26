@@ -69,7 +69,7 @@
 
   function reconcile(summary: ThreadSummary) {
     const held = rows.has(summary.id);
-    const keep = !removed.has(summary.id) && (!summary.parentThreadId || projectThread(summary, store.threads.find(t => t.id === summary.parentThreadId))) &&
+    const keep = !removed.has(summary.id) && (!summary.parentThreadId || projectThread(summary, store.rowOf(summary.parentThreadId))) &&
       (summary.archived || (held && (lock.restoring === summary.id || lock.deleting === summary.id || restored.includes(summary.id))));
     reads.change(summary.id, keep ? summary : null);
     if (threads === null) return;

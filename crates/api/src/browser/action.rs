@@ -198,7 +198,7 @@ pub enum Action {
 impl Action {
     /// The word a client asks for it by.
     pub fn kind(&self) -> String {
-        let told = serde_json::to_value(self).unwrap_or_default();
+        let told = crate::to_value(self).unwrap_or_default();
         told["kind"].as_str().unwrap_or("unknown").into()
     }
 }

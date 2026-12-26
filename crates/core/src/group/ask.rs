@@ -15,7 +15,7 @@ use super::{bridge, keep, quota::Turn, roster, roster::Member, seal, visits};
 use crate::{
     App,
     error::{Error, Result, log},
-    keys, policy, token, web,
+    keys, order, policy, token, web,
 };
 use anyhow::{Context, anyhow};
 use api::{Time, policy::Rule};
@@ -242,7 +242,7 @@ async fn put(
     let ((body, answer), nonce) = (&sealed, &asked.nonce);
     let known = app.read(|view| roster(view)).map_err(Error::into_anyhow)?;
     let mut addresses = known.map_or_else(Vec::new, |roster| roster.addresses(to));
-    addresses.sort_by_key(|address| Some(address) != last.as_ref());
+    order::by_key(&mut addresses, |address| Some(address) != last.as_ref());
     let tries = addresses.iter().map(|address| async move {
         let request = Request::post(format!("{address}{ROUTE}")).header(PEER, own).body(body.clone())?;
         let (status, text) = send(request, answer, limit).await?;

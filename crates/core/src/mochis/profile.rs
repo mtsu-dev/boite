@@ -53,7 +53,7 @@ pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Profile> {
 
 /// Some fields of a mochi are no longer what they were.
 pub fn change(tx: &mut Tx, before: Mochi, seen: u64, given: Map<String, Value>) -> Result<Profile> {
-    let draft = read(serde_json::to_value(&before.profile.own)?, given)?;
+    let draft = read(api::to_value(&before.profile.own)?, given)?;
     refuse_older(&before, seen)?;
     builtin::refuse_words(&before, &draft)?;
     let draft = checked(tx, draft, Some(&before))?;
@@ -89,7 +89,7 @@ fn read(before: Value, given: Map<String, Value>) -> Result<Draft> {
     let Value::Object(mut fields) = before else { return Err(Error::Invalid("value: expected an object".into())) };
     fields.extend(given);
     fields.retain(|_, value| !value.is_null());
-    serde_json::from_value(Value::Object(fields)).map_err(|error| Error::Invalid(format!("value: {error}")))
+    api::from_value(&Value::Object(fields)).map_err(|error| Error::Invalid(format!("value: {error}")))
 }
 
 /// What a new one may do, until its person says otherwise.
@@ -175,7 +175,11 @@ fn runnable(tx: &Tx, wanted: Selection, before: Option<&Selection>) -> Result<Se
     let provider = tx.app.providers.get(&wanted.provider_id)?;
     let account = tx.get::<Account>(wanted.account_id)?;
     if account.provider_id != provider.id {
-        refuse!("The account {} is not one of {}.", account.label, provider.name);
+        refuse!(
+            { "says": "account-provider", "account": account.label, "name": provider.name },
+            "The account {} is not one of {}.",
+            account.label, provider.name
+        );
     }
     let Some(offered) = models::offered(tx, &provider, account.id)? else { return Ok(wanted) };
     let found = match &wanted.model {

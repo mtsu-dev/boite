@@ -14,13 +14,13 @@ use crate::{
     agent::{self, door},
     attachments, background,
     error::Result,
-    logs::story,
+    logs::{pace, story},
     moves, plugins, processes,
     providers::updates,
     secrets::mask::Mask,
     store::Tx,
     turns::{
-        LEAVE, active,
+        LEAVE, active, ahead,
         alone::slip_letters,
         copies::{self, Step},
         left, live,
@@ -81,19 +81,23 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Starts a process for the prompt that waits, or [ahead](ahead) of one that a person may write, unless one is there.
+    /// Starts a process for the prompt that waits, or [ahead](ahead) of one that is held or that a person may write,
+    /// unless one is there.
     pub fn start(app: &'static App, thread: ThreadId) -> Result<Option<Self>> {
         let mut prepared = prepared::take_one(app, thread);
         let started = app.write(|tx| {
+            // One that is held still finds its agent on the way.
+            let opening =
+                format!("SELECT seq, held IS NULL FROM commands WHERE thread = ?1 AND {OPENING} ORDER BY seq");
+            let opening = tx.all(&opening, [thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)))?;
+            let (first, is_free) = opening.first().copied().unzip();
             // Whatever comes before a prompt was for an agent that is already gone.
-            let opening = format!("SELECT min(seq) FROM ready WHERE thread = ?1 AND {OPENING}");
-            let first = tx.one::<Option<i64>>(&opening, [thread])?.flatten();
             let gone = format!(
                 "DELETE FROM commands
                   WHERE seq IN (SELECT seq FROM ready WHERE thread = ?1 AND seq < ?2 AND NOT {STEER})"
             );
             tx.execute(&gone, (thread, first.unwrap_or(i64::MAX)))?;
-            if !app.ahead.lock().take(thread) && first.is_none() {
+            if !ahead::is_due(app, tx, thread)? && is_free != Some(true) {
                 return Ok(None);
             }
             let about = tx.get::<Thread>(thread)?;
@@ -123,15 +127,20 @@ impl Agent {
             Ok(Some((run, begun)))
         });
         if let Some(prepared) = prepared {
-            tokio::spawn(prepared.discard());
+            host::task::spawn(prepared.discard());
         }
         let Some((run, begun)) = started? else { return Ok(None) };
+        pace::comes(thread, if begun.child.is_ok() { "ready" } else { "new" });
+        pace::mark(thread, pace::Step::Dressed);
         // Its servers are there before it asks for them. One that was prepared may have them open.
         if begun.child.is_err() {
             app.mcp.begin(run.thread, begun.env);
         }
+        let is_ahead = begun.child.is_ok();
         let child = begun.child.unwrap_or_else(|spec| app.host.spawn(run.child, spec));
         let mut agent = Self::new(app, run, child, begun.token, Err(begun.program), begun.codec);
+        // Its turn may be over before a screen says that it shows the conversation.
+        agent.is_ahead = is_ahead;
         (agent.unread, agent.line) = (begun.said, begun.line);
         agent.commit(|_, _, _| Ok(begun.out))?;
         Ok(Some(agent))
@@ -147,7 +156,7 @@ impl Agent {
 
     /// Takes back a process the last core started.
     pub fn adopt(app: &'static App, mut run: Run, status: Status) -> Result<Self> {
-        let codec = run.protocol.resume(take(&mut run.codec))?;
+        let codec = run.protocol.resume(&run.codec)?;
         let token = app.write(|tx| {
             run.recall(tx)?;
             door::open(tx, run.thread)
@@ -251,8 +260,7 @@ impl Agent {
                         full = true;
                         goes = if codec.hears() { (!is_leaving).then_some(GOES) } else { Some(Duration::ZERO) };
                         run.goes(tx)?;
-                        // Another one is ready once its person writes again.
-                        app.ahead.lock().forget(run.thread);
+                        ahead::goes(tx, run.thread);
                     }
                     continue;
                 }
@@ -271,9 +279,10 @@ impl Agent {
                         }
                         let turn = active(tx, run.thread)?.into_iter().next();
                         if let Some(turn) = &turn {
-                            story::attempted(turn, &thread, serde_json::to_value(run.protocol)?);
+                            story::attempted(turn, &thread, api::to_value(&run.protocol)?);
                         }
                         run.takes_up(tx, turn.as_ref())?;
+                        pace::mark(run.thread, pace::Step::Told);
                     }
                     // Its turn was over first.
                     Command::Interrupt if run.turn.is_none() => {
@@ -332,11 +341,13 @@ impl Agent {
     pub async fn hear(&mut self, output: Output) -> Result<()> {
         match output {
             Output::Started { pid } => {
+                pace::mark(self.run.thread, pace::Step::Process);
                 if let Err((program, line)) = replace(&mut self.process, Ok(pid)) {
                     self.app.write(|tx| processes::begin(tx, self.run.thread, pid, program, line))?;
                 }
             }
             Output::Wrote { bytes, received, .. } => {
+                pace::mark(self.run.thread, pace::Step::Line);
                 self.run.spoke.get_or_insert_with(Time::now);
                 self.line.extend_from_slice(&bytes);
                 let sure = self.run.unsure.len().saturating_sub(self.run.written.saturating_sub(received) as usize);

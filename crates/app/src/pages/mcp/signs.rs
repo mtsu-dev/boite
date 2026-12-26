@@ -4,7 +4,8 @@ use crate::{
     app::Order,
     form::{Field, Form, button, button_wide},
     sheet::Look,
-    texts::{CANCEL, CONNECT, COPY, SIGN_IN_PAGE, Text},
+    store::News,
+    texts::{CANCEL, CONNECT, CONNECTED, COPY, SEND, SIGN_IN_PAGE, Text},
 };
 use api::{
     ById,
@@ -23,7 +24,6 @@ const PASTE: Text = Text(
     "On another device? Paste the localhost address the sign-in page ends on",
     "Sur un autre appareil\u{a0}? Collez l'adresse localhost où la page de connexion s'arrête",
 );
-const CONNECTED: Text = Text("Connected", "Connecté");
 const DISCONNECT: Text = Text("Disconnect", "Déconnecter");
 const RECONNECT: Text = Text("Reconnect", "Reconnecter");
 const EXPIRED: Text = Text(
@@ -79,7 +79,7 @@ pub fn show(form: &mut Form, server: &Server, client: &mut (String, String)) {
             }
         }
     }
-    sign.error.iter().for_each(|problem| form.note(problem, set.theme.danger));
+    sign.error.iter().for_each(|problem| form.note(&set.words.kept(problem), set.theme.danger));
 }
 
 /// The page is open: the way back to it, and where its last address goes when it is on another device.
@@ -95,9 +95,9 @@ fn pending(form: &mut Form, server: &Server, sign: &SignIn) {
     }
     if sign.redirect_uri.is_some() {
         let look = Field { wide: 380.0, hint: "http://localhost", secret: true, ..Field::default() };
-        if let Some(callback) = form.field(words.say(PASTE), "", "", look).filter(|text| !text.trim().is_empty()) {
-            let params = CompleteParams { id: server.id.clone(), callback: callback.trim().into() };
-            form.orders.push(Order::sign::<Complete>(params));
+        if let Some(callback) = form.sends(words.say(PASTE), "", "", look, words.say(SEND)) {
+            let (mark, params) = (form.entrust(words.say(PASTE)), CompleteParams { id: server.id.clone(), callback });
+            form.orders.push(Order::hands::<Complete>(mark, params, News::Sign));
         }
     }
     if form.button("", "", words.say(CANCEL), Look::Outline) {

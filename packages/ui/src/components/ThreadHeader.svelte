@@ -37,7 +37,7 @@
   let { store }: { store: Store } = $props();
   let thread = $derived(store.openThread);
   const mobile = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
-  const wait = $derived(store.connection === 'ready' ? threadWait(thread, store) : null);
+  const wait = $derived(store.connectionShown === 'ready' ? threadWait(thread, store) : null);
   /** Under a phone's title: where the conversation lives, its machine once there are two. */
   let place = $derived.by(() => {
     if (!thread) return null;
@@ -128,7 +128,7 @@
   /** The agent this thread was entrusted to, if any. */
   let carrier = $derived(thread ? agentDirectory(store).entrustmentOf(thread.id) : null);
   /** A subagent's header starts with the conversation that started it: "parent / subagent". */
-  let parentTitle = $derived(thread?.parentThreadId ? store.threads.find(entry => entry.id === thread!.parentThreadId)?.title ?? strings.delegation.parent : null);
+  let parentTitle = $derived(thread?.parentThreadId ? store.rowOf(thread.parentThreadId)?.title ?? strings.delegation.parent : null);
 
   /** Only a direct handoff gives this thread a mochi in its menu. */
   let identity = $derived<MenuItem[]>(carrier ? [{
@@ -166,7 +166,7 @@
 
   /** The view's own tool, first on the menu. A phone has no Ctrl+F or Ctrl+K: these rows are its way to the find bar and the palette. */
   /** A thread that handed work out also opens its Subagents tab from here, as from the button beside Stop. */
-  let handedOut = $derived(!!thread && (store.threads.some(row => row.parentThreadId === thread.id) || store.workflowsOf(thread.id).length > 0));
+  let handedOut = $derived(!!thread && (store.glances.all.some(row => row.parentThreadId === thread!.id) || store.workflowsOf(thread.id).length > 0));
   let tools = $derived.by((): MenuItem[] => thread ? [
     { id: 'find', preload: 'find', label: strings.palette.find, glyph: Search },
     ...(mobile.current ? [{ id: 'palette', preload: 'palette', label: strings.palette.searchAll, glyph: TextSearch }] : []),
@@ -471,12 +471,14 @@
     .title-menu { order: 1; }
     /* Full touch target on phone so the thread menu is easy to hit with a thumb. */
     .title-menu :global(.trigger.icon-button) { width: var(--touch-target); height: var(--touch-target); min-width: var(--touch-target); min-height: var(--touch-target); margin: 0; }
-    .title-lines { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; overflow: hidden; line-height: 1.25; font-weight: 600; color: var(--color-foreground); }
+    .title-lines { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; padding: 2px 6px 0 0; margin-top: -2px; overflow: hidden; line-height: 1.25; font-weight: 600; color: var(--color-foreground); }
     .title-lines ~ .spacer { display: none; }
     .title-lines.waiting { line-height: 1.1; }
-    /* A long title takes a second line rather than losing its end. */
-    .title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-width: 100%; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+    /* A long title takes a second line rather than losing its end; the 2 px keep a capital's accent inside the clip. */
+    .title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-width: 100%; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; padding-top: 2px; margin-top: -2px; }
     .title-place { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; white-space: nowrap; font-size: var(--text-xs); font-weight: 400; color: var(--color-muted-foreground); }
+    /* With what it waits on and its project under it, the bar has room for one line of title: two were cut at both ends. */
+    .title-lines.waiting:has(.title-place) .title-text { -webkit-line-clamp: 1; line-clamp: 1; }
     /* The machine label stays whole (its root is `MachinePlace`'s, hence global); the project name gives way. */
     .place-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .title-place > :global(:not(.place-project)) { flex: none; }

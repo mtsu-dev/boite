@@ -303,3 +303,21 @@ test('a panel width dragged wide comes back after the window shrinks and grows a
     if (width) Object.defineProperty(window, 'innerWidth', width);
   }
 });
+
+test('a card\'s letter opens it while the pointer is on the launcher, not from Settings over the conversation', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  store.panel.closeAll();
+  mountPanel();
+  await settle();
+  query('aside.panel')!.dispatchEvent(new PointerEvent('pointerenter'));
+  const letter = offeredCards().find(card => card.kind === 'files')!.key;
+  const type = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: letter, bubbles: true, cancelable: true }));
+  store.page = 'settings';
+  type();
+  expect(store.panel.surfaces).toHaveLength(0);
+  store.page = 'chat';
+  type();
+  expect(store.panel.surfaces.map(surface => surface.kind)).toEqual(['files']);
+});

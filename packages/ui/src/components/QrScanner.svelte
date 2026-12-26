@@ -69,7 +69,7 @@
 </div>
 
 <style>
-  .scanner { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: var(--color-background); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); animation: fade var(--dur-2) var(--ease-out-quint); }
+  .scanner { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: var(--color-background); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   header { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 16px; }
   h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-md); }
   header .icon { width: var(--touch-target); min-height: var(--touch-target); }

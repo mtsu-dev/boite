@@ -121,7 +121,7 @@ impl Old {
         Ok(Choices {
             is_off: self.lives_on() || self.kept("plugin-off", id)?,
             // A permission that this core does not know opens nothing.
-            grants: grants.map(|all| all.into_iter().filter_map(|one| serde_json::from_value(one).ok()).collect()),
+            grants: grants.map(|all| all.into_iter().filter_map(|one| api::from_value(&one).ok()).collect()),
             values: self.kept("plugin-settings", id)?,
             app: runs(&folder.join("app.json")),
             gateway: runs(&folder.join("gateway.json")),

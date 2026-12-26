@@ -1,169 +1,179 @@
-//! The agents: their accounts and how each signs in, those that can be installed, and those that are turned off.
+//! The agents: those that answer, those to add and those that are turned off. A line offers the next step of its agent,
+//! and holds its accounts once it is open.
+
+mod account;
+mod art;
+mod body;
+mod local;
+mod methods;
+mod row;
+mod setup;
+mod signing;
+
+pub(super) use local::TITLE as LOCAL;
+
+pub use account::{begin_rename, masked, rename};
+pub use row::USE;
+pub use setup::{READY, is_free, own};
 
 use crate::{
     app::Order,
-    form::{Field, Form},
-    popover::meter,
-    sheet::Look,
+    facts::Mark,
+    form::{self, Form},
     store::{News, Store},
-    texts::{CANCEL, FAILED, REMOVE, SIGN_IN_PAGE, Text},
+    texts::Text,
 };
 use api::{
-    accounts::{
-        self, Account, AccountStatus, Add, AddParams, CheckParams, InputParams, Login, LoginState, Named, RenameParams,
-    },
-    installs::{self, InstallState, UpdateState},
+    AccountId,
+    accounts::Account,
+    installs::{Install, InstallState, ProviderParams},
     providers::{self, Provider},
 };
-use egui::{Rect, vec2};
+use egui::{Context, Event, Id};
 use serde_json::Value;
+use setup::Step;
+use std::collections::{HashMap, HashSet};
 
-const MINE: Text = Text("My accounts", "Mes comptes");
 const MORE: Text = Text("Add an agent", "Ajouter un agent");
-const OFF: Text = Text("Turned off", "Désactivés");
-const USE: Text = Text("Use {}", "Utiliser {}");
-const TURN_ON: Text = Text("Turn on", "Activer");
-const INSTALL: Text = Text("Install", "Installer");
-const ABSENT: Text = Text("Not installed", "Pas installé");
-const VERIFYING: Text = Text("Checking the download", "Vérification de l'archive");
-const EXTRACTING: Text = Text("Unpacking", "Décompression");
-const GUIDE: Text = Text(
-    "Not installed. It comes with its own installer: run it, and Boite finds it on its own.",
-    "Pas installé. Il vient avec son propre installateur\u{a0}: lancez-le, et Boite le trouve tout seul.",
+const OFF_ONES: Text = Text("Turned off", "Désactivés");
+const OFF_HINT: Text = Text(
+    "Off, Boite starts nothing of this provider and no list offers it. Its accounts and conversations are kept.",
+    "Désactivé, Boite ne lance rien de ce fournisseur et aucune liste ne le propose. Ses comptes et ses conversations sont conservés.",
 );
-const NAME: Text = Text("Account name", "Nom du compte");
-const CHECK: Text = Text("Check connection", "Vérifier la connexion");
 const SIGN_IN: Text = Text("Sign in", "Se connecter");
-const AGAIN: Text = Text("Sign in again", "Se reconnecter");
-const ANOTHER: Text = Text("Add another account", "Ajouter un autre compte");
-const EARLIER: Text = Text("Show its limits first", "Afficher ses limites en premier");
-const FIRST: Text = Text("Move to the top", "Mettre en tête");
-const UPDATE: Text = Text("Update", "Mettre à jour");
-const LATEST: Text = Text("Version {} is available", "Version {} disponible");
-const UNINSTALL: Text = Text("Uninstall", "Désinstaller");
-const RELEASE: Text = Text("Installed by Boite", "Installé par Boite");
-const STARTING: Text = Text("Starting the sign-in", "Démarrage de la connexion");
-const FINISH: Text = Text(
-    "Finish in your browser. This turns ready on its own.",
-    "Terminez dans votre navigateur. La connexion passera prête toute seule.",
-);
-const CODE: Text = Text("Code or address the page ends on", "Code ou adresse sur laquelle la page se termine");
-const PASTE: Text = Text("Paste it here", "Collez-le ici");
-const COUNT: Text = Text("{} accounts", "{} comptes");
-const FREE: Text = Text("Ready on its free models", "Prêt avec ses modèles gratuits");
 
-const fn status(status: AccountStatus) -> Text {
-    match status {
-        AccountStatus::Unknown => Text("Not checked yet", "Pas encore vérifié"),
-        AccountStatus::Ok => Text("Ready", "Prêt"),
-        AccountStatus::Unauthenticated => Text("Not signed in", "Non connecté"),
-        AccountStatus::Error => Text("Error", "Erreur"),
-    }
+const HAND: &str = "accounts";
+
+/// What a person has open on the page, and what goes on by itself once something they asked for is done.
+#[derive(Clone, Default)]
+struct Hand {
+    open: HashSet<String>,
+    /// The agent that one more account is being added to.
+    adds: Option<String>,
+    renames: Option<AccountId>,
+    /// The one that is about to go, and the question of who still uses it.
+    removes: Option<(AccountId, Mark)>,
+    reveals: HashSet<AccountId>,
+    /// The accounts that sign in from a terminal.
+    terminals: HashSet<AccountId>,
+    /// The sign-ins that failed and were read.
+    closed: HashSet<AccountId>,
+    /// The agents that sign in as soon as they are installed, with the install that was asked for.
+    chained: HashMap<String, Mark>,
+    /// The one that is being added by its command.
+    local: Option<local::Local>,
 }
 
-fn own<'a>(store: &'a Store, agent: &Provider) -> Vec<&'a Account> {
-    store.accounts.iter().filter(|account| account.provider_id == agent.id).collect()
+/// Signs in an account that was just added for that.
+pub fn enter(ctx: &Context, store: &Store, account: &Account) -> Option<Order> {
+    let agent = store.provider(&account.provider_id)?;
+    let mut hand: Hand = form::hand(ctx, store, Id::unique(HAND));
+    hand.open.insert(family(&agent.id).into());
+    let order = signing::enter_new(&mut hand, agent, account);
+    form::keep(ctx, store, Id::unique(HAND), hand);
+    order
+}
+
+/// The files of an agent that is being repaired are gone: it is installed again, whatever the person looks at now.
+pub fn cleared(ctx: &Context, store: &Store, agent: &str, state: &InstallState) -> Option<Order> {
+    let agent = store.provider(agent).filter(|_| matches!(state, InstallState::Absent { .. }))?;
+    let mut hand: Hand = form::hand(ctx, store, Id::unique(HAND));
+    let order = install(store, &mut hand, agent);
+    form::keep(ctx, store, Id::unique(HAND), hand);
+    Some(order)
+}
+
+/// Installs an agent, and has it sign in after that when nothing else says who it works for.
+fn install(store: &Store, hand: &mut Hand, agent: &Provider) -> Order {
+    let mark = Mark::next();
+    if agent.sign_in_optional != Some(true) && setup::through(store, agent).is_none() {
+        hand.chained.insert(agent.id.clone(), mark);
+    }
+    Order::hands::<Install>(mark, ProviderParams { provider_id: agent.id.clone() }, |_| News::Done)
+}
+
+/// Unfolds the line of an agent, for when the page shows.
+pub fn open(ctx: &Context, agent: &str) {
+    ctx.data_mut(|data| {
+        let hand = data.get_temp_mut_or_default::<Hand>(Id::unique(HAND));
+        hand.open.insert(family(agent).into())
+    });
+}
+
+/// The one of which an agent is another version: they share a line.
+fn family(agent: &str) -> &str {
+    if agent == "opencode-v2" { "opencode" } else { agent }
 }
 
 pub fn show(form: &mut Form) {
-    let words = form.view.set.words;
-    let agents = &form.view.store.providers;
-    let (on, off): (Vec<_>, Vec<_>) = agents.iter().partition(|agent| agent.enabled);
-    let (here, absent): (Vec<_>, Vec<_>) = on.into_iter().partition(|agent| agent.available);
-    form.card(words.say(MINE), |form| here.iter().for_each(|agent| known(form, agent)));
-    if !absent.is_empty() {
-        form.card(words.say(MORE), |form| absent.iter().for_each(|agent| missing(form, agent)));
+    let (words, store, id) = (form.view.set.words, form.view.store, Id::unique(HAND));
+    let mut hand: Hand = form::hand(form.ui.ctx(), form.view.store, id);
+    follow(form, &mut hand);
+    let mut rows: Vec<Vec<&Provider>> = Vec::new();
+    for agent in &store.providers {
+        match rows.iter_mut().find(|row| family(&row[0].id) == family(&agent.id)) {
+            Some(row) if agent.id == family(&agent.id) => row.insert(0, agent),
+            Some(row) => row.push(agent),
+            None => rows.push(vec![agent]),
+        }
     }
-    if !off.is_empty() {
-        form.card(words.say(OFF), |form| {
-            for agent in off {
-                if form.button(&agent.name, "", words.say(TURN_ON), Look::Outline) {
-                    form.orders.push(turn(agent, true));
-                }
+    let is_ready = |agent: &&Provider| agent.enabled && Step::of(store, &hand, agent) == Step::Ready;
+    let (off, on): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.iter().all(|agent| !agent.enabled));
+    let (here, rest): (Vec<_>, Vec<_>) = on.into_iter().partition(|row| row.iter().any(is_ready));
+    let more = if here.is_empty() { "" } else { words.say(MORE) };
+    for (title, rows) in [("", here), (more, rest), (words.say(OFF_ONES), off)] {
+        if rows.is_empty() {
+            continue;
+        }
+        if title == words.say(OFF_ONES) {
+            form.about(words.say(OFF_HINT));
+        }
+        form.card(title, |form| {
+            let last = rows.len() - 1;
+            for (nth, row) in rows.iter().enumerate() {
+                form.part(&row[0].id, true, |form| row::show(form, &mut hand, row, (nth == 0, nth == last)));
             }
         });
     }
+    local::show(form, &mut hand);
+    form::keep(form.ui.ctx(), form.view.store, id, hand);
 }
 
-fn turn(agent: &Provider, enabled: bool) -> Order {
-    Order::tell::<providers::SetEnabled>(providers::SetEnabledParams { provider_id: agent.id.clone(), enabled })
-}
-
-/// An agent that can run, and all that a person can do with it once its line is open.
-fn known(form: &mut Form, agent: &Provider) {
-    let (words, store) = (form.view.set.words, form.view.store);
-    let accounts = own(store, agent);
-    let updates = store.facts.known::<installs::Updates>();
-    let newer = updates.and_then(|all| all.iter().find(|update| update.provider_id == agent.id && update.pending));
-    let under = match (newer.and_then(|newer| newer.latest.as_ref()), &*accounts) {
-        (Some(version), _) => words.fill(LATEST, version),
-        (None, _) if agent.sign_in_optional == Some(true) => words.say(FREE).into(),
-        (None, []) => words.say(status(AccountStatus::Unauthenticated)).into(),
-        (None, [one]) => format!("{} · {}", words.account(&one.label), words.say(status(one.status))),
-        (None, all) => words.fill(COUNT, all.len()),
-    };
-    if !form.fold(&agent.id, &agent.name, &under) {
-        return;
+/// Goes on with what waited for something, and looks again when a person comes back from an installer.
+fn follow(form: &mut Form, hand: &mut Hand) {
+    let store = form.view.store;
+    for agent in &store.providers {
+        if agent.available && hand.chained.remove(&agent.id).is_some() && Step::of(store, hand, agent) == Step::SignIn {
+            form.orders.extend(methods::sign_in(form, hand, agent, false));
+        }
+        let is_refused = hand.chained.get(&agent.id).is_some_and(|mark| store.facts.taken(*mark) == Some(false));
+        if is_refused || matches!(agent.install, Some(InstallState::Failed { .. })) {
+            hand.chained.remove(&agent.id);
+        }
     }
-    if let Some(newer) = newer
-        && form.button(&under, "", words.say(UPDATE), Look::Primary)
-        && newer.state != UpdateState::Updating
-    {
-        form.orders.push(Order::tell::<installs::Update>(installs::ProviderParams { provider_id: agent.id.clone() }));
-    }
-    for account in &accounts {
-        self::account(form, account);
-    }
-    if form.button(words.say(ANOTHER), "", words.say(SIGN_IN), Look::Outline) {
-        let label = format!("{} {}", agent.short_name, accounts.len() + 1);
-        let params =
-            AddParams { provider_id: agent.id.clone(), label, use_default_location: false, antigravity_cli: None };
-        form.orders.push(Order::ask::<Add>(params, News::Joined));
-    }
-    if form.switch(&words.fill(USE, &agent.name), "", true) {
-        form.orders.push(turn(agent, false));
-    }
-    if let Some(InstallState::Installed { .. }) = agent.install
-        && form.sure(words.say(RELEASE), words.say(UNINSTALL))
-    {
-        form.orders
-            .push(Order::tell::<installs::Uninstall>(installs::ProviderParams { provider_id: agent.id.clone() }));
+    let comes_back = form.ui.input(|input| input.events.contains(&Event::WindowFocused(true)));
+    let waits = |agent: &Provider| agent.enabled && Step::of(store, hand, agent) == Step::Manual;
+    if comes_back && store.providers.iter().any(waits) {
+        form.orders.push(Order::tell::<providers::Reload>(api::Empty {}));
     }
 }
 
-fn account(form: &mut Form, account: &Account) {
-    let (words, account_id) = (form.view.set.words, account.id);
-    let login = form.view.store.logins.iter().find(|login| login.account_id == account_id);
-    form.part(account_id, true, |form| {
-        let said = [account.identity.as_deref(), Some(words.say(status(account.status)))];
-        let said = said.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        if let Some(login) = login.filter(|login| login.state == LoginState::Running) {
-            return signing(form, account, login);
-        }
-        let field = Field { hint: words.say(NAME), ..Field::default() };
-        if let Some(label) = form.field(words.say(NAME), &said, words.account(&account.label), field) {
-            form.orders.push(Order::tell::<accounts::Rename>(RenameParams { account_id, label }));
-        }
-        if let Some(failed) = login.filter(|login| login.state == LoginState::Failed) {
-            form.note(failed.output.trim(), form.view.set.theme.danger);
-        }
-        if form.button(&said, "", words.say(CHECK), Look::Outline) {
-            form.orders.push(Order::tell::<accounts::Check>(CheckParams { account_id, refresh: true }));
-        }
-        let (name, look) = match account.status {
-            AccountStatus::Unauthenticated | AccountStatus::Error => (SIGN_IN, Look::Primary),
-            AccountStatus::Ok | AccountStatus::Unknown => (AGAIN, Look::Outline),
-        };
-        if form.button(words.account(&account.label), "", words.say(name), look) {
-            form.orders.push(Order::tell::<accounts::SignIn>(Named { account_id }));
-        }
-        if form.view.store.accounts.len() > 1 && form.button(words.say(EARLIER), "", words.say(FIRST), Look::Bare) {
-            form.orders.push(Order::Set("quotaOrder", order(form.view.store, account)));
-        }
-        if form.sure(&words.fill(Text("Account {}", "Compte {}"), words.account(&account.label)), words.say(REMOVE)) {
-            form.orders.push(Order::tell::<accounts::Remove>(Named { account_id }));
-        }
+/// The one a line speaks for: one that answers, or else one whose next step Boite can take.
+fn lead<'a>(store: &Store, hand: &Hand, row: &[&'a Provider]) -> &'a Provider {
+    let mut on: Vec<_> = row.iter().filter(|agent| agent.enabled).collect();
+    on.sort_by_key(|agent| {
+        let step = Step::of(store, hand, agent);
+        (step != Step::Ready, agent.deprecated.is_some(), step == Step::Manual)
     });
+    on.first().copied().copied().unwrap_or(row[0])
+}
+
+/// The order of the accounts, once those that show have a new one. Those that do not show keep their place after them.
+pub fn ordered(store: &Store, mut shown: Vec<String>) -> Value {
+    let before = store.settings.get("quotaOrder").and_then(Value::as_array).into_iter().flatten();
+    let hidden: Vec<_> = before.filter_map(Value::as_str).filter(|id| !shown.iter().any(|one| one == id)).collect();
+    shown.extend(hidden.into_iter().map(Into::into));
+    shown.into()
 }
 
 /// Every account, this one first.
@@ -172,61 +182,5 @@ fn order(store: &Store, first: &Account) -> Value {
     let first = first.id.to_string();
     all.retain(|id| *id != first);
     all.insert(0, first);
-    all.into()
-}
-
-/// The sign-in of an account that runs: where it is done, and what it asks for.
-fn signing(form: &mut Form, account: &Account, login: &Login) {
-    let (words, account_id) = (form.view.set.words, account.id);
-    let last = login.output.trim().lines().rev().take(3).collect::<Vec<_>>();
-    let said = last.into_iter().rev().collect::<Vec<_>>().join("\n");
-    form.note(if said.is_empty() { words.say(STARTING) } else { &said }, form.view.set.theme.muted);
-    if let Some(url) = &login.url {
-        if form.button(words.say(FINISH), "", words.say(SIGN_IN_PAGE), Look::Primary) {
-            form.orders.push(Order::Visit(url.clone()));
-        }
-    } else {
-        form.wait();
-    }
-    let field = Field { hint: words.say(PASTE), secret: true, ..Field::default() };
-    if let Some(text) = form.field(words.say(CODE), "", "", field) {
-        form.orders.push(Order::tell::<accounts::SignInInput>(InputParams { account_id, text }));
-    }
-    if form.button(words.account(&account.label), "", words.say(CANCEL), Look::Outline) {
-        form.orders.push(Order::tell::<accounts::CancelSignIn>(Named { account_id }));
-    }
-}
-
-/// An agent that is not on this machine: how to have it, or how far that is.
-fn missing(form: &mut Form, agent: &Provider) {
-    let (set, words) = (form.view.set, form.view.set.words);
-    let provider_id = agent.id.clone();
-    let (under, done, error) = match &agent.install {
-        None => (words.say(GUIDE).into(), None, None),
-        Some(InstallState::Absent { archive_bytes, .. }) => {
-            (format!("{} · {}", words.say(ABSENT), words.weight(*archive_bytes)), None, None)
-        }
-        Some(InstallState::Downloading { received_bytes, total_bytes, .. }) => {
-            let share = *received_bytes as f32 / (*total_bytes).max(1) as f32;
-            (format!("{} / {}", words.weight(*received_bytes), words.weight(*total_bytes)), Some(share), None)
-        }
-        Some(InstallState::Verifying { .. }) => (words.say(VERIFYING).into(), Some(1.0), None),
-        Some(InstallState::Extracting { .. }) => (words.say(EXTRACTING).into(), Some(1.0), None),
-        Some(InstallState::Installed { version, .. }) => (version.clone(), None, None),
-        Some(InstallState::Failed { message, .. }) => (words.say(FAILED).into(), None, Some(message)),
-    };
-    let rect = form.told(&agent.name, "", &under, 180.0);
-    if let Some(share) = done {
-        let track = Rect::from_center_size(rect.center(), vec2(rect.width(), 7.0));
-        meter(form.ui, set.theme, track, share, set.theme.accent, &format!("{}: {under}", agent.name));
-    } else if agent.install.is_some() {
-        let wide = crate::form::button_wide(set, words.say(INSTALL));
-        let place = rect.with_min_x(rect.right() - wide);
-        if crate::form::button(form.ui, set, place, (&agent.name, words.say(INSTALL)), Look::Outline) {
-            form.orders.push(Order::tell::<installs::Install>(installs::ProviderParams { provider_id }));
-        }
-    }
-    if let Some(error) = error {
-        form.note(error, set.theme.danger);
-    }
+    ordered(store, all)
 }

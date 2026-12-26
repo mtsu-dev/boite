@@ -1,6 +1,7 @@
 //! The panel beside a conversation: its agents, its files, its browser, each in a tab, and which of them were open.
 
 mod agents;
+mod aim;
 mod browser;
 mod card;
 mod changes;
@@ -8,17 +9,30 @@ mod council;
 mod desk;
 mod file;
 mod files;
+mod float;
 mod frame;
+mod layout;
 mod letters;
+mod offered;
 mod page;
+mod strip;
+mod switcher;
 pub mod tasks;
 mod trace;
 mod window;
 
+pub use aim::brings;
+pub use browser::is_in_page;
+pub use file::{SAVE, Saving, Typed, is_in_file, saves};
+use layout::Tabs;
+pub use layout::{Layout, Wish};
+pub use page::dropped;
+use switcher::Switcher;
+
 use crate::{
     link::Link,
     store::{News, Store},
-    texts::{ACTIVITY, COUNCIL, CREW_OF, TASKS, Text},
+    texts::{ACTIVITY, BROWSER, CHANGES, COUNCIL, CREW_OF, TASKS, Text},
     theme::icon,
     words::Words,
 };
@@ -28,17 +42,13 @@ use egui::{Key, Ui};
 use serde::{Deserialize, Serialize};
 use std::any::Any;
 
-const BROWSER: Text = Text("Browser", "Navigateur");
-const CHANGED_FILES: Text = Text("Changes", "Modifications");
-const EXPLORER: Text = Text("Files", "Fichiers");
+pub const EXPLORER: Text = Text("Files", "Fichiers");
 const MESSAGES: Text = Text("Messages", "Messages");
 const TRACE: Text = Text("Processes", "Processus");
 const WIDE: f32 = 420.0;
 /// The narrowest it is, and the narrowest a conversation is beside it: with less, it goes over the conversation.
 const LEAST: f32 = 300.0;
 const BESIDE: f32 = 452.0;
-/// Of how many conversations the tabs are remembered.
-const MOST: usize = 100;
 
 /// What a tab shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,7 +88,7 @@ impl Surface {
     pub fn card(&self, words: &Words) -> (char, String, Option<Key>) {
         let (icon, name, key) = match self {
             Self::Agents => (icon::BOT, words.say(CREW_OF), Key::A),
-            Self::Changes => (icon::COMPARE, words.say(CHANGED_FILES), Key::C),
+            Self::Changes => (icon::COMPARE, words.say(CHANGES), Key::C),
             Self::Files => (icon::TREE, words.say(EXPLORER), Key::F),
             Self::File(path) => {
                 return (icon::FILE, path.rsplit(['/', '\\']).next().unwrap_or(path).into(), None);
@@ -112,6 +122,11 @@ impl Surface {
         }
     }
 
+    /// The one of the list it belongs to: a file is one of the files.
+    fn listed(&self) -> Self {
+        if let Self::File(_) = self { Self::Files } else { self.clone() }
+    }
+
     fn pane(&self) -> Box<dyn Pane> {
         match self {
             Self::Agents => Box::<agents::Agents>::default(),
@@ -136,6 +151,10 @@ trait Pane: Any {
     fn ask(&mut self, asks: &Asks);
     /// An event that one of the surfaces follows.
     fn told(&mut self, _: &Told, _: &Asks) {}
+    /// Goes to this place in it.
+    fn aim(&mut self, _: &str, _: &Asks) {}
+    /// How the panel was left, before each frame.
+    fn heed(&mut self, _: &Layout) {}
     /// Opens or closes what has this name in it.
     fn flip(&mut self, key: &str, asks: &Asks);
     fn show(&mut self, ui: &mut Ui, view: &crate::app::View, orders: &mut Vec<crate::app::Order>);
@@ -204,99 +223,6 @@ impl Asks<'_> {
     }
 }
 
-/// How the panel was left: how wide, and with which tabs in each conversation, the last one shown at the end.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Layout {
-    wide: f32,
-    of: Vec<(ThreadId, Tabs)>,
-}
-
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-struct Tabs {
-    open: bool,
-    surfaces: Vec<Surface>,
-    /// The one in front. After the last one, the launcher.
-    at: usize,
-}
-
-impl Default for Layout {
-    fn default() -> Self {
-        Self { wide: WIDE, of: Vec::new() }
-    }
-}
-
-impl Layout {
-    fn tabs(&self, thread: ThreadId) -> Option<&Tabs> {
-        self.of.iter().find(|(of, _)| *of == thread).map(|(_, tabs)| tabs)
-    }
-
-    pub fn is_open(&self, thread: ThreadId) -> bool {
-        self.tabs(thread).is_some_and(|tabs| tabs.open)
-    }
-
-    pub fn shows(&self, thread: ThreadId, surface: &Surface) -> bool {
-        self.tabs(thread).is_some_and(|tabs| tabs.open && tabs.front() == Some(surface))
-    }
-
-    fn change(&mut self, thread: ThreadId, wish: Wish) {
-        let known = self.of.iter().position(|(of, _)| *of == thread).map(|at| self.of.remove(at));
-        let (_, mut tabs) = known.unwrap_or_else(|| (thread, Tabs::default()));
-        tabs.change(wish);
-        self.of.push((thread, tabs));
-        self.of.drain(..self.of.len().saturating_sub(MOST));
-    }
-}
-
-impl Tabs {
-    fn front(&self) -> Option<&Surface> {
-        self.surfaces.get(self.at)
-    }
-
-    fn change(&mut self, wish: Wish) {
-        match wish {
-            Wish::Toggle => self.open = !self.open,
-            Wish::Key(surface) if self.open && self.front() == Some(&surface) => self.open = false,
-            Wish::Key(surface) | Wish::Show(surface) => {
-                self.open = true;
-                self.at = self.surfaces.iter().position(|one| *one == surface).unwrap_or_else(|| {
-                    self.surfaces.push(surface);
-                    self.surfaces.len() - 1
-                });
-            }
-            Wish::Launch => (self.open, self.at) = (true, self.surfaces.len()),
-            Wish::Close(tab) if tab < self.surfaces.len() => {
-                self.surfaces.remove(tab);
-                if self.at > tab || self.at == self.surfaces.len() {
-                    self.at = self.at.saturating_sub(1);
-                }
-                self.open = !self.surfaces.is_empty();
-            }
-            Wish::Shut if self.at < self.surfaces.len() => self.change(Wish::Close(self.at)),
-            Wish::Close(_) | Wish::Shut => self.open = false,
-            Wish::Grow | Wish::Flip(_) => {}
-        }
-    }
-}
-
-/// What a person wants of the panel.
-#[derive(Clone, Debug)]
-pub enum Wish {
-    Toggle,
-    Show(Surface),
-    /// The same by its key, which puts away what is in front already.
-    Key(Surface),
-    Launch,
-    Close(usize),
-    /// Closes the one in front.
-    Shut,
-    /// All of the page for it, or its own side again.
-    Grow,
-    /// Opens or closes a part of what is in front.
-    Flip(String),
-}
-
 #[derive(Default)]
 pub struct Panel {
     thread: Option<ThreadId>,
@@ -304,21 +230,26 @@ pub struct Panel {
     /// The surface in front that asked for its data.
     asked: Option<Surface>,
     grown: bool,
+    float: float::Float,
     /// The launcher was asked for, so it takes the keyboard: its letters are not for the box.
     called: bool,
+    switcher: Switcher,
     /// It lies over the conversation, for want of room.
     pub over: bool,
 }
 
 impl Panel {
     pub fn grant(&mut self, wish: Wish, layout: &mut Layout, on: (&Link, &Store), thread: ThreadId) {
+        let (wish, line) = aim::at_line(wish);
         match &wish {
             Wish::Grow => self.grown = !self.grown,
-            Wish::Launch | Wish::Toggle => self.called = true,
+            Wish::Float => (self.float.on, self.grown) = (!self.float.on, false),
+            Wish::Toggle => self.called = true,
             Wish::Flip(key) => self.front(on, |pane, asks| pane.flip(key, asks)),
             _ => {}
         }
-        layout.change(thread, wish);
+        let held = layout.tabs(thread).and_then(|tabs| tabs.holds(&wish, on.1, thread));
+        layout.go(thread, held.map_or(wish, Wish::Show), line);
         let tabs = layout.tabs(thread).map(|tabs| &*tabs.surfaces).unwrap_or_default();
         self.panes.retain(|(surface, _)| tabs.contains(surface));
     }
@@ -348,34 +279,5 @@ impl Panel {
         if let Some((of, pane)) = self.panes.iter_mut().find(|(surface, _)| surface == front) {
             what(&mut **pane, &Asks { link, store, thread, of });
         }
-    }
-}
-
-/// The surface that an agent wants a person to see with this event, and where.
-pub fn brings(told: &Told) -> Option<(ThreadId, Surface)> {
-    let changed = told.read::<api::windows::Changed>().ok()?;
-    changed.watch.map(|_| (changed.thread_id, Surface::Window))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_key_opens_a_surface_and_puts_it_away() {
-        let mut tabs = Tabs::default();
-        for wish in [Wish::Key(Surface::Files), Wish::Key(Surface::Changes), Wish::Key(Surface::Files)] {
-            tabs.change(wish);
-        }
-        assert_eq!((tabs.open, tabs.at, tabs.surfaces.len()), (true, 0, 2), "a surface has one tab");
-        tabs.change(Wish::Key(Surface::Files));
-        assert!(!tabs.open);
-        tabs.change(Wish::Toggle);
-        assert_eq!((tabs.open, tabs.front()), (true, Some(&Surface::Files)), "it opens as it was left");
-        tabs.change(Wish::Show(Surface::Changes));
-        tabs.change(Wish::Close(1));
-        assert_eq!(tabs.front(), Some(&Surface::Files), "the one before the one that closes comes in front");
-        tabs.change(Wish::Close(0));
-        assert!(!tabs.open);
     }
 }

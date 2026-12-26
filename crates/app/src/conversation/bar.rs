@@ -49,7 +49,7 @@ impl Timeline {
         }
     }
 
-    pub(super) fn jump(&mut self, ui: &Ui, set: &Setter, view: Rect) {
+    pub(super) fn jump(&mut self, ui: &Ui, set: &Setter, view: Rect, open: &Conversation) {
         if self.place == Place::End {
             return;
         }
@@ -62,7 +62,8 @@ impl Timeline {
         }
         (0..4).for_each(|corner| band.add_triangle(corner, corner + 1, corner + 2));
         ui.painter().add(band);
-        let name = meta(set, set.words.say(JUMP), set.theme.foreground);
+        let said = self.news(set, open).unwrap_or_else(|| set.words.say(JUMP).into());
+        let name = meta(set, &said, set.theme.foreground);
         let size = vec2(name.size().x + 43.0, 26.0);
         let rect = Rect::from_center_size(pos2(view.center().x, view.bottom() - 22.0), size);
         ui.painter().rect(rect, 13, set.theme.surface_2, Theme::hairline(set.theme.edge), StrokeKind::Inside);
@@ -77,7 +78,7 @@ impl Timeline {
             name,
             Color32::PLACEHOLDER,
         );
-        if press(ui, ui.scope_id().with("jump"), rect, set.words.say(JUMP), Look::Link, set.theme).clicked() {
+        if press(ui, ui.scope_id().with("jump"), rect, &said, Look::Link, set.theme).clicked() {
             self.go_to_end();
         }
     }

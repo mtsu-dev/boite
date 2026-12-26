@@ -8,9 +8,10 @@ use crate::{
     app::{Order, View},
     order::State,
     sheet::{Act, Sign},
-    store::Doing,
+    store::{Conversation, Doing},
     texts::{DONE, PAUSE, PAUSED, RESUME, TAKE_OUT, Text},
     theme::icon,
+    undo,
     words::Words,
 };
 use api::{
@@ -28,6 +29,8 @@ use std::collections::HashMap;
 
 const CONFLICT: Text = Text("Conflicts with {}", "En conflit avec {}");
 const GOAL_AND_LOOP: Text = Text("Goal and loop", "Objectif et boucle");
+const STOP_LOOP: Text = Text("Stop the turn and pause the loop", "Arrêter le tour et mettre la boucle en pause");
+const FINISH: Text = Text("Mark complete", "Marquer terminée");
 const BEHIND: Text = Text("In the background", "En arrière-plan");
 const STOP_PROCESSES: Text =
     Text("Stop the processes of this conversation", "Arrêter les processus de cette conversation");
@@ -99,22 +102,28 @@ impl Pane for Tasks {
         };
         let (list, foot) = ui.max_rect().split_top_bottom_at_y(ui.max_rect().bottom() - 50.0);
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
-            self.page.show(ui, view, self.revision + open.doing.revision, orders, |rows| {
-                goals(rows, view, thread_id, &open.doing);
-                background(rows, view, thread_id, &self.outputs);
-                let watches = view.store.thread(thread_id).map_or(&[][..], |thread| &thread.pull_request_watches);
-                if !watches.is_empty() && rows.section(view.set.words.say(WATCHED), watches.len()) {
-                    watches.iter().for_each(|watch| watched(rows, view, thread_id, watch));
-                }
-                planned(rows, view, &open.doing);
-                if rows.section(view.set.words.say(PROJECT_TASKS), 0) {
-                    match &self.todos {
-                        Some(todos) if todos.is_empty() => rows.none(view.set.words.say(NO_TASKS)),
-                        Some(todos) => todos.iter().for_each(|todo| project(rows, view, thread_id, todo)),
-                        None => rows.missing(self.problem.as_ref()),
+            self.page.show(
+                ui,
+                view,
+                (self.revision + open.doing.revision) * 2 + u64::from(view.store.leaving.is_some()),
+                orders,
+                |rows| {
+                    goals(rows, view, open);
+                    background(rows, view, thread_id, &self.outputs);
+                    let watches = view.store.thread(thread_id).map_or(&[][..], |thread| &thread.pull_request_watches);
+                    if !watches.is_empty() && rows.section(view.set.words.say(WATCHED), watches.len()) {
+                        watches.iter().for_each(|watch| watched(rows, view, thread_id, watch));
                     }
-                }
-            });
+                    planned(rows, view, &open.doing);
+                    if rows.section(view.set.words.say(PROJECT_TASKS), 0) {
+                        match &self.todos {
+                            Some(todos) if todos.is_empty() => rows.none(view.set.words.say(NO_TASKS)),
+                            Some(todos) => todos.iter().for_each(|todo| project(rows, view, thread_id, todo)),
+                            None => rows.missing(self.problem.as_ref()),
+                        }
+                    }
+                },
+            );
         });
         let place = Rect::from_center_size(foot.center(), foot.size() - vec2(20.0, 16.0));
         if page::field(ui, view.set, place, (icon::PLUS, view.set.words.say(ADD_TASK)), &mut self.written) {
@@ -124,17 +133,20 @@ impl Pane for Tasks {
     }
 }
 
-fn goals(rows: &mut Rows, view: &View, thread_id: ThreadId, doing: &Doing) {
+fn goals(rows: &mut Rows, view: &View, open: &Conversation) {
     let (words, theme) = (view.set.words, view.set.theme);
-    let (goal, again) = (&doing.activity.goal, &doing.activity.r#loop);
+    let stays = |kind| view.store.leaving != Some((open.thread, kind));
+    let activity = &open.doing.activity;
+    let goal = activity.goal.as_ref().filter(|_| stays(ActivityKind::Goal));
+    let again = activity.r#loop.as_ref().filter(|_| stays(ActivityKind::Loop));
     if goal.is_none() && again.is_none() {
         return;
     }
     if !rows.section(words.say(GOAL_AND_LOOP), 0) {
         return;
     }
-    let goal = goal.as_ref().map(|goal| (ActivityKind::Goal, &goal.objective, &goal.course, None));
-    let again = again.as_ref().map(|again| (ActivityKind::Loop, &again.prompt, &again.course, again.next_run_at));
+    let goal = goal.map(|goal| (ActivityKind::Goal, &goal.objective, &goal.course, None));
+    let again = again.map(|again| (ActivityKind::Loop, &again.prompt, &again.course, again.next_run_at));
     for (kind, text, course, next) in goal.into_iter().chain(again) {
         let Course { status, iterations, error, .. } = course.clone();
         let state = match status {
@@ -144,13 +156,13 @@ fn goals(rows: &mut Rows, view: &View, thread_id: ThreadId, doing: &Doing) {
         };
         let next = next.map(|at| words.goes_on(at));
         let count = (iterations > 0).then(|| words.iterations(iterations));
-        let under = [state.map(str::to_string), count, next, error];
+        let under = [state.map(str::to_string), count, next, error.map(|why| words.kept(&why))];
         let mark = if kind == ActivityKind::Goal { icon::CIRCLE_CHECK } else { icon::AGAIN };
         rows.row(Row {
             mark: Some(Mark::Icon(mark, theme.accent_text)),
             title: text.clone(),
             under: under.into_iter().flatten().collect::<Vec<_>>().join(", "),
-            tools: controls(words, thread_id, kind, status),
+            tools: controls(words, open, kind),
             tip: text.clone(),
             ..Row::default()
         });
@@ -158,22 +170,28 @@ fn goals(rows: &mut Rows, view: &View, thread_id: ThreadId, doing: &Doing) {
 }
 
 /// What a person can have a goal or a loop do.
-pub fn controls(
-    words: &Words,
-    thread_id: ThreadId,
-    kind: ActivityKind,
-    status: CourseStatus,
-) -> Vec<(char, String, Act)> {
-    let control = |mark, name: &str, action| {
-        let params = ControlParams { thread_id, kind, action };
-        (mark, name.to_string(), Act::Does(Order::tell::<ControlActivity>(params)))
+pub fn controls(words: &Words, open: &Conversation, kind: ActivityKind) -> Vec<(char, String, Act)> {
+    let Some(course) = open.doing.course(kind) else {
+        return Vec::new();
     };
-    let first = match status {
-        CourseStatus::Active => Some(control(icon::MOON, words.say(PAUSE), Control::Pause)),
-        CourseStatus::Paused => Some(control(icon::PLAY, words.say(RESUME), Control::Resume)),
+    let is_goal = kind == ActivityKind::Goal;
+    // From a Boite whose goals other agents reviewed: it can only be read, completed or removed.
+    let is_retired = is_goal && open.doing.activity.goal.as_ref().is_some_and(|goal| goal.retired);
+    let control = |action| Order::tell::<ControlActivity>(ControlParams { thread_id: open.thread, kind, action });
+    let pause = || undo::pause(open, kind, None);
+    let first = match course.status {
+        CourseStatus::Active if !is_goal && open.running().is_some() => Some((icon::SQUARE, STOP_LOOP, pause())),
+        CourseStatus::Active => Some((icon::MOON, PAUSE, control(Control::Pause))),
+        CourseStatus::Paused => Some((icon::PLAY, RESUME, control(Control::Resume))),
         CourseStatus::Complete => None,
     };
-    first.into_iter().chain([control(icon::TRASH, words.say(TAKE_OUT), Control::Remove)]).collect()
+    let ends = is_goal && course.status != CourseStatus::Complete;
+    let ways = [
+        first.filter(|_| !is_retired),
+        ends.then(|| (icon::CHECK, FINISH, control(Control::Complete))),
+        undo::give_up(words, open, kind).map(|order| (icon::TRASH, TAKE_OUT, order)),
+    ];
+    ways.into_iter().flatten().map(|(mark, name, order)| (mark, words.say(name).into(), Act::Does(order))).collect()
 }
 
 fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashMap<String, String>) {
@@ -273,7 +291,7 @@ fn project(rows: &mut Rows, view: &View, thread_id: ThreadId, todo: &Todo) {
         TodoStatus::Claimed => (icon::CIRCLE, theme.live, words.say(CONFIRM_DONE), TodoStatus::Done),
         TodoStatus::Done => (icon::CIRCLE_CHECK, theme.success, words.say(TO_DO_AGAIN), TodoStatus::Open),
     };
-    let remove = Order::tell::<todos::Remove>(todos::RemoveParams { thread_id, todo_id: todo.id.clone() });
+    let remove = undo::remove_task(words, thread_id, todo);
     let claimed = todo.status == TodoStatus::Claimed;
     rows.row(Row {
         mark: Some(Mark::Tick(mark, ink, format!("{name}: {}", todo.text), put(next))),

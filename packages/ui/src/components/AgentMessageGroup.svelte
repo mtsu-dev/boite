@@ -60,15 +60,17 @@
       <AgentAvatar title={discussion.title} providerId={discussion.providerId} status={discussion.status} resident={discussion.resident} agent={discussion.agent} size={22} />
       <span class="body">
         <span class="top">
-          <span class="kicker" data-testid="agent-discussion-way">
-            {#if way === 'out'}<Forward size={13} strokeWidth={2} aria-hidden="true" />
-            {:else if way === 'in'}<CornerDownLeft size={13} strokeWidth={2} aria-hidden="true" />
-            {:else}<ArrowLeftRight size={13} strokeWidth={2} aria-hidden="true" />{/if}
-            <span>{kicker(way, discussion)}</span>
+          <span class="who">
+            <span class="kicker" data-testid="agent-discussion-way">
+              {#if way === 'out'}<Forward size={13} strokeWidth={2} aria-hidden="true" />
+              {:else if way === 'in'}<CornerDownLeft size={13} strokeWidth={2} aria-hidden="true" />
+              {:else}<ArrowLeftRight size={13} strokeWidth={2} aria-hidden="true" />{/if}
+              <span>{kicker(way, discussion)}</span>
+            </span>
+            <!-- A title that only says the message again is kept for a screen reader's name and the tooltip, not drawn twice. -->
+            <strong class="title" class:visually-hidden={said && (!!tag || !!where)} data-testid="agent-discussion-title" title={discussion.title}>{discussion.title}</strong>
+            {#if discussion.contact}<RemoteChip name={discussion.contact} human={discussion.entries.every(entry => entry.letter.origin === 'contact-human')} />{/if}
           </span>
-          <!-- A title that only says the message again is kept for a screen reader's name and the tooltip, not drawn twice. -->
-          <strong class="title" class:visually-hidden={said && (!!tag || !!where)} data-testid="agent-discussion-title" title={discussion.title}>{discussion.title}</strong>
-          {#if discussion.contact}<RemoteChip name={discussion.contact} human={discussion.entries.every(entry => entry.letter.origin === 'contact-human')} />{/if}
           {#if tag}<span class="tag" data-relation={tag}>{strings.agentMessages.relation[tag]}</span>{/if}
           {#if where}<span class="where">{where}</span>{/if}
         </span>
@@ -114,16 +116,18 @@
   .discussion.in:hover { background: color-mix(in oklch, var(--color-accent) 10%, var(--received)); border-color: var(--color-accent); }
   .discussion.resident { border-color: color-mix(in oklch, var(--color-resident) 45%, transparent); }
   .body { min-width: 0; display: grid; gap: 3px; }
-  /* Which way and with whom, on one line at every width: the place and the tag give way first, then the name. */
-  .top { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); line-height: 18px; }
+  /* Which way and with whom, on one line at every width: the place gives way first, then the tag, then the name. What finds
+     no room wraps out of sight whole, so a phone never reads "P." for a parent; the place keeps at least 7ch. */
+  .top { min-width: 0; height: 18px; display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 6px; overflow: hidden; font-size: var(--text-xs); line-height: 18px; }
+  .who { flex: 0 1 auto; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; }
   .kicker { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--color-muted-foreground); font-weight: 600; white-space: nowrap; }
   .kicker :global(svg) { flex: none; }
   /* The accent turned toward the ink, so the word reads on the tint under it (the accent alone measured 1.6:1 there). */
   .in .kicker { color: color-mix(in oklch, var(--color-accent) 45%, var(--color-foreground)); }
   .title { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-foreground); font-weight: 600; }
-  .tag { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border-radius: var(--radius-full); background: var(--color-active); color: var(--color-muted-foreground); font-weight: 500; }
+  .tag { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border-radius: var(--radius-full); background: var(--color-active); color: var(--color-muted-foreground); font-weight: 500; }
   .resident .tag { background: var(--color-resident-soft); color: var(--color-resident); }
-  .where { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .where { flex: 1 1 7ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The message is the content: full ink at the reading size of a row, two lines at most. */
   .preview { min-width: 0; display: flex; align-items: baseline; gap: 4px; color: var(--color-foreground); font-size: var(--text-sm); line-height: 1.45; }
   .preview :global(svg) { flex: none; align-self: center; color: var(--color-muted-foreground); }
