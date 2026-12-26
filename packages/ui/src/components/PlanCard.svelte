@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copyText } from '../lib/clipboard';
   import { errorText } from '../lib/errors';
   import { Check, Copy, Download, Ellipsis, FolderDown } from '@lucide/svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -45,13 +46,9 @@
   }
 
   async function copy(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(plan);
-    } catch {
-      return;
-    }
-    copied = true;
+    copied = await copyText(plan);
     clearTimeout(reset);
+    if (!copied) { store.reportError(strings.errors.clipboard, 'minor'); return; }
     reset = window.setTimeout(() => { copied = false; }, 1500);
   }
 

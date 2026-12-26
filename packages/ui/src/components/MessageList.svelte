@@ -783,7 +783,7 @@
             <MessageTurnSummary {store} {threadId} {turn} {carded} turns={shownTurns} message={source ?? message} {messages} pointed={pointed === turn.id || focused === turn.id} tucked={!(reveal.showsTurn(turn.id) || reveal.shows(message) || (store.openThread?.turns.at(-1)?.id === turn.id && (turn.status === 'stopped' || (turn.status === 'error' && !carded))))} resting={restingShown === turn.id}
               {...marks} changes={merged ? onLine : undefined}>
               {#snippet actions()}
-                <MessageActions
+                <MessageActions {store}
                   text={hasTurnAnswer(messages, turn.id, copiedText) ? () => turnAnswer(messages, turn.id, copiedText) : ''}
                   retry={atRest && !carded && store.openThread?.turns.at(-1)?.id === turn.id && messages.some(current => current.turnId === turn.id && current.role === 'user') ? () => void retry(turn.id) : undefined}
                   fork={!narrow.current && forkable && !store.openThread?.incognito && source && source.state !== 'streaming' ? (worktree) => void store.fork(source.id, { worktree }) : undefined}
