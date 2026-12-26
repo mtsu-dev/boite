@@ -12,6 +12,13 @@ test('copy lint names nested sentences and array entries, including a bare dash'
   expect(copyViolations({ hint: 'Ready: go', steps: ['Wait, then go.', 'A-B'], count: 2, empty: null })).toEqual([]);
 });
 
+test('copy lint holds one apostrophe, in sentences and in what builds them', () => {
+  const line = "one-apostrophe-copy: write the apostrophe as ', not U+2019";
+  expect(copyViolations({ hint: 'L\u2019agent', steps: ["L'agent"], count: (n: number) => `${n} d\u2019avance`, escaped: () => '\u{2019}' }))
+    .toEqual([`hint: ${line}`, `count: ${line}`, `escaped: ${line}`]);
+  expect(copyViolations({ both: 'L\u2019agent \u2014 pr\u00eat' })).toHaveLength(2);
+});
+
 test('copy-producing functions are checked without calling them', () => {
   const neverCall = () => { throw new Error('copy lint must not execute functions'); };
   expect(copyViolations({ count: (n: number) => `${n}\u2014ready`, escaped: () => '\u{2014}', safe: neverCall })).toEqual([

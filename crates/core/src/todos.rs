@@ -4,7 +4,7 @@
 use crate::{
     error::{Error, Result, refuse},
     hub::To,
-    plugins,
+    order, plugins,
     router::Routes,
     store::{Db, Document, Tx},
     token,
@@ -49,7 +49,7 @@ pub fn take_over(tx: &mut Tx, project: ProjectId, todos: Vec<Todo>, moved: &[&st
 
 /// The open ones first and the newest of each first, which is how everybody sees them.
 fn put(tx: &mut Tx, project_id: ProjectId, mut todos: Vec<Todo>) -> Result<()> {
-    todos.sort_by_key(|todo| (todo.status, std::cmp::Reverse(todo.created_at)));
+    order::by_key(&mut todos, |todo| (todo.status, std::cmp::Reverse(todo.created_at)));
     todos.put(tx, project_id)?;
     let updated = Updated { project_id, todos };
     tx.emit(&updated);

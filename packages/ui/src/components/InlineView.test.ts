@@ -5,6 +5,7 @@ import InlineView from './InlineView.svelte';
 import { viewHeights } from '../lib/inline-view';
 import { chatCovers } from '../lib/keep-screen-on.svelte';
 import type { Store } from '../lib/store.svelte';
+import { reactive } from '../test/reactive.svelte';
 
 let running: Record<string, unknown> | null = null;
 afterEach(() => {
@@ -149,4 +150,15 @@ test('a page open full screen hides the conversation until it closes, leaves its
   expect(chatCovers.open).toBe(1);
   unmount(running!, { outro: false }); running = null;
   expect(chatCovers.open).toBe(0);
+});
+
+test('Settings opening over the conversation closes the full screen page', async () => {
+  const store = reactive({ readArtifact: served('http://core.test/view/ticket-1'), page: 'chat' });
+  running = mount(InlineView, { target: document.body, props: { part, store: store as unknown as Store, threadId: 't1', messageId: 'm1', partIndex: 0 } });
+  flushSync();
+  const hidden = vi.fn();
+  stage().hidePopover = hidden;
+  store.page = 'settings';
+  flushSync();
+  expect(hidden).toHaveBeenCalledOnce();
 });

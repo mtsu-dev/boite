@@ -5,23 +5,25 @@
 //! [`Tx::then`] was given acts on the world.
 
 mod document;
+#[cfg(test)]
+mod plan;
 mod row;
+mod steps;
 mod tx;
 mod view;
 
 pub use document::Document;
 pub use row::Row;
+pub use steps::{VERSION, take_back};
 pub use tx::Tx;
 pub use view::View;
 
 use crate::error::{Error, Result, log};
-use anyhow::{Context, ensure};
 use api::{Json, Time};
 use parking_lot::{Mutex, MutexGuard};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, config::DbConfig, types::FromSql};
 use serde::de::DeserializeOwned;
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::{
         OnceLock,
@@ -31,22 +33,17 @@ use std::{
     thread,
     time::Duration,
 };
+use steps::{STEPS, migrate};
 use tokio::task::block_in_place;
 
-/// What makes a journal, in order: the first step from nothing, each other from the version before it. Once a person
-/// lives on this core, none of them changes any more: a new shape is one more file at the end, an `include_str!` each,
-/// as `scripts/ci/core-kind.ts` counts them.
-const STEPS: &[&str] = &[
-    // One a line, which they also count on.
-    include_str!("schema.sql"),
-];
-/// The version of the journal this program reads and writes.
-pub const VERSION: usize = STEPS.len();
 /// How many pages of 4 KiB the file keeps for what is written next, when something large was erased. The others go back
 /// to the disk, so many at a time, with a pause in which others write.
 const SPARE: i64 = 4096;
 const PIECE: i64 = 1024;
 const PAUSE: Duration = Duration::from_millis(50);
+/// What the log may cost. A commit survives a crash of the core without waiting for the disk. A power cut can lose the
+/// last ones, never tear the file. After a burst the log gives its room back, as the next start reads all of it.
+const LOG: &str = "PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 16777216;";
 /// How long whoever asks for something waits while another program holds the journal.
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -61,13 +58,9 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        // A commit survives a crash of the core without waiting for the disk. A power cut can lose the last ones,
-        // never tear the file. After a burst the log gives its room back, as the next start reads all of it.
-        let writer = Db::open(
-            path,
-            "PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 0;
-             PRAGMA journal_size_limit = 16777216; PRAGMA foreign_keys = ON; PRAGMA cache_size = -4000;",
-        )?;
+        let own = "PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
+            PRAGMA foreign_keys = ON; PRAGMA cache_size = -4000;";
+        let writer = Db::open(path, &format!("{own} {LOG}"))?;
         migrate(&writer, STEPS)?;
         writer.0.execute_batch(include_str!("private.sql"))?;
         Ok(Self {
@@ -82,7 +75,7 @@ impl Store {
     /// This program stays. Until then all it changed is in the log alone, and [`take_back`] undoes it.
     pub fn keep(&self) -> Result<()> {
         let (wrote, written) = mpsc::sync_channel(1);
-        let db = Db::open(&self.path, "")?;
+        let db = Db::open(&self.path, LOG)?;
         thread::Builder::new().name("checkpoint".into()).spawn(move || checkpoint(&db, &written))?;
         let _ = wrote.try_send(());
         let _ = self.wrote.set(wrote);
@@ -140,7 +133,7 @@ fn checkpoint(db: &Db, written: &mpsc::Receiver<()>) {
     while written.recv().is_ok() {
         thread::sleep(Duration::from_secs(2));
         loop {
-            match db.checkpoint().and_then(|()| db.shrink()) {
+            match db.tidy() {
                 Ok(true) => thread::sleep(PAUSE),
                 Ok(false) => break,
                 Err(error) => {
@@ -150,49 +143,6 @@ fn checkpoint(db: &Db, written: &mpsc::Receiver<()>) {
             }
         }
     }
-}
-
-/// Brings a journal to the version of `steps`, each in one change with its number. One that somebody lives on first has
-/// its log moved into the file: what [`take_back`] goes back to.
-fn migrate(Db(db): &Db, steps: &[&str]) -> anyhow::Result<()> {
-    let version = version(db)?;
-    ensure!(
-        version <= steps.len(),
-        "this journal has version {version}, this build reads up to {}: install the newer Boite again",
-        steps.len()
-    );
-    if version > 0 && version < steps.len() {
-        let is_busy: bool = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-        ensure!(!is_busy, "another program has the journal open");
-    }
-    for (step, version) in steps.iter().zip(1..).skip(version) {
-        db.execute_batch(&format!("BEGIN; {step}; PRAGMA user_version = {version}; COMMIT;"))
-            .with_context(|| format!("the journal could not be brought to version {version}"))?;
-    }
-    Ok(())
-}
-
-fn version(db: &Connection) -> rusqlite::Result<usize> {
-    db.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0)).map(|version| version as usize)
-}
-
-/// Undoes what a newer program that did not [stay](Store::keep) made of the journal at `path`, unless this one can read
-/// it. No core may run.
-pub fn take_back(path: &Path) -> Result<()> {
-    undo(path, STEPS)
-}
-
-fn undo(path: &Path, steps: &[&str]) -> Result<()> {
-    if version(&Db::open(path, "")?.0)? <= steps.len() {
-        return Ok(());
-    }
-    for log in ["-wal", "-shm"] {
-        let log = PathBuf::from(format!("{}{log}", path.display()));
-        if log.exists() {
-            fs::remove_file(log)?;
-        }
-    }
-    Ok(migrate(&Db::open(path, "")?, steps)?)
 }
 
 fn held() -> Error {
@@ -213,14 +163,6 @@ impl Db {
         db.execute_batch("PRAGMA temp_store = MEMORY;")?;
         db.execute_batch(settings)?;
         Ok(Self(db))
-    }
-
-    /// A journal with nothing in it, for the tests of a query.
-    #[cfg(test)]
-    pub fn empty() -> Self {
-        let db = Self::open(Path::new(":memory:"), "").unwrap();
-        migrate(&db, STEPS).unwrap();
-        db
     }
 
     /// Begins a change. While another program holds the journal, the other tasks of this thread go on, and what the core
@@ -248,6 +190,18 @@ impl Db {
             while !begin()? {}
             Ok(true)
         })
+    }
+
+    /// Moves the log into the file, and gives the disk back a piece of what that does not use. Whether there may be more.
+    fn tidy(&self) -> Result<bool> {
+        self.checkpoint()?;
+        if self.shrink()? {
+            return Ok(true);
+        }
+        // The first change after that waits for the disk, as it begins the log again. It would be that of a person who
+        // comes back to Boite, so here is one, which changes nothing.
+        self.0.execute_batch("PRAGMA application_id = 0")?;
+        Ok(false)
     }
 
     fn checkpoint(&self) -> Result<()> {
@@ -312,9 +266,26 @@ impl Db {
         &self,
         sql: &str,
         params: impl Params,
-        read: impl FnMut(&rusqlite::Row) -> rusqlite::Result<T>,
+        mut read: impl FnMut(&rusqlite::Row) -> rusqlite::Result<T>,
     ) -> Result<Vec<T>> {
-        Ok(self.0.prepare_cached(sql)?.query_map(params, read)?.collect::<rusqlite::Result<_>>()?)
+        let mut all = vec![];
+        self.each(sql, params, &mut |row| read(row).map(|one| all.push(one)))?;
+        Ok(all)
+    }
+
+    /// Its loop, which is the same for all that is read.
+    fn each(
+        &self,
+        sql: &str,
+        params: impl Params,
+        read: &mut dyn FnMut(&rusqlite::Row) -> rusqlite::Result<()>,
+    ) -> Result<()> {
+        let mut statement = self.0.prepare_cached(sql)?;
+        let mut rows = statement.query(params)?;
+        while let Some(row) = rows.next()? {
+            read(row)?;
+        }
+        Ok(())
     }
 
     /// The document of this name, or its default while nobody has written it. One that there are many of, each for a
@@ -328,11 +299,7 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// What `store` says of itself: its version, and the words in it.
-    fn told(db: &Db) -> (usize, Vec<String>) {
-        (version(&db.0).unwrap(), db.all("SELECT * FROM said", [], |row| row.get(0)).unwrap())
-    }
+    use std::fs;
 
     #[test]
     fn nothing_is_put_aside_on_the_disk() {
@@ -359,6 +326,24 @@ mod tests {
     }
 
     #[test]
+    fn nobody_who_comes_back_waits_for_the_disk() {
+        let folder = std::env::temp_dir().join(format!("boite-rest-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let store = Store::open(&folder.join("journal")).unwrap();
+        // How many times the log began: that is when the disk is waited for.
+        let begun = || fs::read(folder.join("journal-wal")).unwrap()[12..16].to_vec();
+        let write = |id: &str| store.writer.lock().0.execute("INSERT INTO documents VALUES (?1, '{}')", [id]).unwrap();
+        write("one");
+        let first = begun();
+        assert!(!Db::open(&store.path, LOG).unwrap().tidy().unwrap());
+        let rested = begun();
+        write("two");
+        assert_eq!((rested != first, begun()), (true, rested));
+        drop(store);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn the_disk_gets_back_what_was_erased() {
         let folder = std::env::temp_dir().join(format!("boite-room-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
@@ -377,44 +362,6 @@ mod tests {
         assert!(whole > 3 * SPARE * 4096 / 2 && bytes() < SPARE * 4096 * 11 / 10, "from {whole} to {}", bytes());
         drop(writer);
         drop(store);
-        fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_journal_goes_through_the_steps_it_lacks_and_back() {
-        let folder = std::env::temp_dir().join(format!("boite-steps-{}", std::process::id()));
-        fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("journal");
-        let open = || Db::open(&path, "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;").unwrap();
-        let say = |db: &Db, word: &str| db.0.execute("INSERT INTO said VALUES (?1)", [word]).unwrap();
-        let first = "CREATE TABLE said (word TEXT)";
-        let second = "UPDATE said SET word = word || '!'";
-
-        let db = open();
-        migrate(&db, &[first]).unwrap();
-        say(&db, "one");
-        drop(db);
-        // A step that fails leaves nothing of itself, and those before it stay.
-        let db = open();
-        let wrong = "INSERT INTO said VALUES ('half'); INSERT INTO nowhere VALUES (1)";
-        assert!(format!("{:#}", migrate(&db, &[first, second, wrong]).unwrap_err()).contains("version 3"));
-        drop(db);
-        assert_eq!(told(&open()), (2, vec!["one!".into()]));
-        assert!(
-            migrate(&open(), &[first])
-                .unwrap_err()
-                .to_string()
-                .contains("reads up to 1: install the newer Boite again")
-        );
-
-        // Here is the program from before the second step.
-        say(&open(), "two");
-        undo(&path, &[first]).unwrap();
-        assert_eq!(told(&open()), (1, vec!["one".into()]));
-        // What a newer program said in the same shape is not lost.
-        say(&open(), "three");
-        undo(&path, &[first]).unwrap();
-        assert_eq!(told(&open()), (1, vec!["one".into(), "three".into()]));
         fs::remove_dir_all(folder).unwrap();
     }
 }

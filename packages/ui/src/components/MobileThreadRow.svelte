@@ -78,7 +78,7 @@
   const named = $derived(bot && bot.name !== thread.title ? bot : null);
   /** A dot when the user must act or a turn failed, the arc for work, each with its word; "Done" for news; the time alone otherwise (ThreadState draws it then). */
   const form = $derived(stateForm(kind));
-  const away = $derived(owner.connection !== 'ready');
+  const away = $derived(owner.connectionShown !== 'ready');
   const showWork = $derived(reason === undefined && !away && (kind === 'waiting' || form === 'work') && experimentOn('work-details') && workEntry);
   const pr = trackThreadPullRequest(() => ({ owner, thread, hidden: hidden || reason !== undefined }));
   /** A list row's pull request; Activity's cards keep their own lines. */
@@ -130,7 +130,7 @@
   </span>
 {/snippet}
 
-<div class="row" out:collapseRow|global={() => !owner.threads.some(entry => entry.id === thread.id)} class:reason={reason !== undefined} class:tiled={tile !== undefined} class:two-marks={tile !== undefined && bot !== null} data-row-card={reason !== undefined ? '' : undefined} data-testid="mobile-row" data-thread-id={thread.id} data-machine-id={machine.id}>
+<div class="row" out:collapseRow|global={() => owner.rowOf(thread.id) === undefined} class:reason={reason !== undefined} class:tiled={tile !== undefined} class:two-marks={tile !== undefined && bot !== null} data-row-card={reason !== undefined ? '' : undefined} data-testid="mobile-row" data-thread-id={thread.id} data-machine-id={machine.id}>
   <!-- Under the row, for a finger that slides it left; the long press offers the same to everyone else. -->
   {#if pin || archive}
     <div class="swipe-actions" data-swipe-actions aria-hidden="true">

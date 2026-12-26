@@ -34,6 +34,7 @@ pub enum Awaited {
 /// What it was asked while it worked.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Change {
+    /// Nobody waits for this answer any more. The state that an older core saved can have it.
     Effort(Option<String>),
     Speed(Option<String>),
     /// In its own words, which are fewer than ours.
@@ -95,13 +96,9 @@ impl Claude {
         true
     }
 
-    /// In a turn. It takes its flags at once, and which request first has them is for it to say: 2.1.355 keeps a new
-    /// effort for the next turn. A word of the prompt cannot be taken back, and nothing but a new turn makes it fast.
+    /// In a turn. Nothing but a new one makes it fast, or has it work harder or less: 2.1.357 says that it took an effort,
+    /// and the requests of the turn go on with the old one.
     pub(super) fn turns_to(&mut self, from: &Session, to: &Session, out: &mut Out) {
-        if from.effort != to.effort && to.effort.as_deref() != Some(ULTRATHINK) {
-            let asked = set(out, &json!({ "effortLevel": level(to) }));
-            self.changes.insert(asked, Change::Effort(to.effort.clone()));
-        }
         if from.speed != to.speed && !fast(to) {
             let asked = set(out, &json!({ "fastMode": false }));
             self.changes.insert(asked, Change::Speed(to.speed.clone()));
@@ -166,7 +163,6 @@ impl Claude {
 
     fn changed(&mut self, change: Change, is_taken: bool, out: &mut Out) {
         match change {
-            Change::Effort(effort) if is_taken => out.event(Event::Effort(effort)),
             Change::Speed(speed) if is_taken => out.event(Event::Speed(speed)),
             // It is for the next turn then.
             Change::Effort(_) | Change::Speed(_) => {}

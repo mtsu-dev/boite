@@ -2,6 +2,8 @@
 import { RpcErrorCode, SUBSCRIBED_EVENTS, StreamGate, agentHearsEvent, eventThreadId, mayHearEvent, projectLiveMessage, projectLivePart, type MessagePart, type Principal, type RpcEventName, type RpcEvents, type StreamChannel, type ThreadId, type TransportOptions } from '@boite/contracts';
 import { RpcFailure, droppedFailure, type ClientState, type EventHandler } from '../client';
 
+const REQUEST_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>(['permission.requested', 'permission.resolved', 'question.asked', 'question.answered']);
+
 export class FakeBus {
   state: ClientState = 'idle';
   readonly handlers = new Map<string, Set<(payload: unknown) => void>>();
@@ -29,9 +31,10 @@ export class FakeBus {
    * `agent` is the thread an agent's token names, how to read a thread's
    * project and which project todos that agent reads: what the core's
    * broadcast narrows an agent socket's events to. `partType` names the part a
-   * delta lands on, which a socket's stream channels sort it by.
+   * delta lands on, which a socket's stream channels sort it by. `familyOf`
+   * says who else watches what a thread asks.
    */
-  constructor(public principal: Principal, private readonly agent: { threadId(): ThreadId | null; projectOf(threadId: ThreadId): string | null; partType?(threadId: ThreadId, messageId: string, partIndex: number): MessagePart['type'] | undefined } = { threadId: () => null, projectOf: () => null }) {}
+  constructor(public principal: Principal, private readonly agent: { threadId(): ThreadId | null; projectOf(threadId: ThreadId): string | null; partType?(threadId: ThreadId, messageId: string, partIndex: number): MessagePart['type'] | undefined; familyOf?(threadId: ThreadId): { parentThreadId: ThreadId | null; mochi: boolean } } = { threadId: () => null, projectOf: () => null }) {}
 
   onState(handler: (state: ClientState) => void): () => void {
     this.stateHandlers.add(handler);
@@ -80,6 +83,12 @@ export class FakeBus {
     for (const handler of this.stateHandlers) handler(state);
   }
 
+  /** The core's `hearers`: a request goes where its conversation or the parent of it is open, a mochi's question everywhere. */
+  private watchesRequestsOf(threadId: ThreadId, event: RpcEventName): boolean {
+    const family = this.agent.familyOf?.(threadId);
+    return this.subscribed.has(threadId) || (!!family?.parentThreadId && this.subscribed.has(family.parentThreadId)) || (!!family?.mochi && event.startsWith('question.'));
+  }
+
   /** What reaches the app's handlers once the core has emitted an event. */
   deliver<E extends RpcEventName>(event: E, payload: RpcEvents[E]): void {
     for (const handler of [...(this.observers.get(event) ?? [])]) handler(payload);
@@ -94,6 +103,7 @@ export class FakeBus {
     if (this.principal === 'agent' && !agentHearsEvent(event, payload, agentThreadId, this.agent.projectOf)) return;
     const templateChange = event === 'workflows.changed' && (payload as RpcEvents['workflows.changed']).templatesProjectId !== undefined;
     if (SUBSCRIBED_EVENTS.has(event) && !templateChange && !this.subscribed.has(eventThreadId(payload) ?? '')) return;
+    if (REQUEST_EVENTS.has(event) && !this.watchesRequestsOf(eventThreadId(payload) ?? '', event)) return;
     if (event === 'message.part' || event === 'message.delta') {
       const threadId = eventThreadId(payload) ?? '';
       const gated = this.streams.filter(event, payload, (messageId, partIndex) => this.agent.partType?.(threadId, messageId, partIndex));

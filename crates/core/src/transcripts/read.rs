@@ -11,6 +11,7 @@ use super::{
 use crate::{
     App, attachments,
     error::{Error, Result},
+    order,
     router::{Ctx, Routes},
 };
 use api::{
@@ -55,7 +56,7 @@ fn list(app: &App, asked: &ListParams) -> Result<Vec<Packed>> {
     let is_asked =
         |one: &Packed| has(&one.title) || one.project_path.as_deref().is_some_and(&has) || one.thread_id == query;
     let mut found = known.filter(|one| one.sessions > 0 && is_asked(one)).collect::<Vec<_>>();
-    found.sort_by_key(|one| Reverse(one.updated_at.unwrap_or(one.compacted_at)));
+    order::by_key(&mut found, |one| Reverse(one.updated_at.unwrap_or(one.compacted_at)));
     found.truncate(asked.limit.unwrap_or(50).clamp(1, 500));
     Ok(found)
 }
@@ -70,7 +71,7 @@ fn failures(app: &App, asked: &FailuresParams) -> Result<Vec<Failure>> {
         folders.iter().filter(|folder| folder.about.failures > 0).flat_map(|folder| contents::failures(&folder.path));
     let is_asked = |one: &Failure| has(&one.text) || has(&one.kind) || one.tool.as_deref().is_some_and(&has);
     let mut found = all.filter(is_asked).collect::<Vec<_>>();
-    found.sort_by_key(|one| Reverse(one.at));
+    order::by_key(&mut found, |one| Reverse(one.at));
     found.truncate(asked.limit.unwrap_or(100).clamp(1, 1000));
     Ok(found)
 }

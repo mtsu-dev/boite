@@ -29,8 +29,8 @@ use api::{
     threads::Thread,
 };
 use attachments::Stored;
+use host::task::spawn_blocking;
 use std::{fs, io::Read as _, path::Path};
-use tokio::task::spawn_blocking;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Publish, _>(publish);
@@ -177,7 +177,7 @@ fn find(view: &View, asked: &ReadParams) -> Result<(Stored, Artifact)> {
     });
     let Some(artifact) = shown else { return Err(Error::missing("published file", &asked.artifact_id)) };
     let Some(file) = Stored::find(view, &artifact.id)? else {
-        refuse!("This file is no longer on this machine.");
+        refuse!({ "says": "artifact-gone" }, "This file is no longer on this machine.");
     };
     Ok((file, artifact))
 }

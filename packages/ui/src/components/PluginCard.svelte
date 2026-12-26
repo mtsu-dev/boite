@@ -2,7 +2,9 @@
   import { Download, ExternalLink, Puzzle, RefreshCw, Settings } from '@lucide/svelte';
   import type { PluginState } from '@boite/contracts';
   import { hasFiles, isOn, pluginAuthor, pluginChips, pluginDescription } from '../lib/plugin-card';
+  import { percent } from '../lib/format';
   import { fill, strings } from '../lib/strings';
+  import { keptText } from '../lib/kept-words';
   import InfoTip from './InfoTip.svelte';
 
   /**
@@ -34,11 +36,11 @@
 
   /** The one line a card spends on its state, worst first; null when there is nothing to say. */
   const status = $derived.by((): { text: string; tone: 'bad' | 'live' | 'muted' | 'ok'; tip?: string } | null => {
-    if (plugin.status === 'installing') return { text: `${t.stateInstalling} · ${plugin.progress}%`, tone: 'live' };
+    if (plugin.status === 'installing') return { text: `${t.stateInstalling} · ${percent(plugin.progress)}`, tone: 'live' };
     if (plugin.status === 'rejected') return { text: t.stateRejected, tone: 'bad', tip: plugin.rejected?.message };
-    if (plugin.status === 'error') return { text: t.stateError, tone: 'bad', tip: plugin.error ?? undefined };
+    if (plugin.status === 'error') return { text: t.stateError, tone: 'bad', tip: keptText(plugin.error ?? '') || undefined };
     if (hasFiles(plugin) && !on) return { text: t.stateOff, tone: 'muted', tip: t.offHint };
-    if (crashed) return { text: `${crashed} · ${t.appCrashedSignal}`, tone: 'bad', tip: plugin.app?.error ?? plugin.gateway?.error ?? undefined };
+    if (crashed) return { text: `${crashed} · ${t.appCrashedSignal}`, tone: 'bad', tip: keptText(plugin.app?.error ?? plugin.gateway?.error ?? '') || undefined };
     if (update) return { text: fill(t.updateAvailable, { version: `v${update}` }), tone: 'ok' };
     return null;
   });
@@ -117,7 +119,7 @@
     border-radius: var(--radius-lg);
     background: var(--card-fill);
     transition: opacity var(--motion-duration) var(--motion-curve);
-    animation: rise var(--motion-duration) var(--motion-curve);
+    animation: rise var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
   /* Off reads as resting, not broken: the words fade, the switch stays sharp. */
   .plugin-card.off :is(.who, .description, .chips) { opacity: .6; }

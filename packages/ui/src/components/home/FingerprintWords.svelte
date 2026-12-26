@@ -34,7 +34,7 @@
     background: linear-gradient(to bottom, var(--color-surface-3), var(--color-surface-2));
     box-shadow: var(--shadow-e1);
     animation: rise var(--dur-3) var(--ease-out-quint) both;
-    animation-delay: calc(var(--i) * 40ms);
+    animation-delay: calc(var(--motion-lead) + var(--i) * 40ms);
   }
   .n { position: absolute; top: 3px; left: 6px; color: var(--color-subtle); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .w { font-family: var(--font-mono); font-size: var(--text-base); font-weight: 600; letter-spacing: 0.02em; color: var(--color-foreground); }

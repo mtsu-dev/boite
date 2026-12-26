@@ -1,4 +1,5 @@
 import { harnessOffered, type HarnessUpdate, type ServerUpdateStatus } from '@boite/contracts';
+import { keptText } from './kept-words';
 
 /**
  * What one row of the machine list says about its updates: Boite on that
@@ -22,10 +23,10 @@ const BUSY = ['downloading', 'waiting', 'installing'];
 
 export function machineUpdateFailures({ server, app, agents }: MachineUpdates) {
   return [
-    ...(server?.phase === 'error' ? [{ source: 'server', reason: server.error ?? null } as const] : []),
+    ...(server?.phase === 'error' ? [{ source: 'server', reason: server.error ? keptText(server.error) : null } as const] : []),
     ...(app?.phase === 'error' ? [{ source: 'app', reason: app.error ?? null } as const] : []),
     ...agents.filter(update => update.state === 'failed')
-      .map(agent => ({ source: 'agent' as const, name: agent.name, phase: agent.failedPhase, reason: agent.message })),
+      .map(agent => ({ source: 'agent' as const, name: agent.name, phase: agent.failedPhase, reason: agent.message && keptText(agent.message) })),
   ];
 }
 

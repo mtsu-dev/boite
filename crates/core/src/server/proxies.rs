@@ -33,7 +33,7 @@ pub fn passed(headers: &HeaderMap) -> String {
 fn named(set: &str) -> Vec<String> {
     static TOLD: Once = Once::new();
     let all = set.split(',').map(|one| one.trim().to_string()).filter(|one| !one.is_empty());
-    let (ours, bad): (Vec<_>, Vec<_>) = all.partition(|one| serde_json::from_value::<Network>((&**one).into()).is_ok());
+    let (ours, bad): (Vec<_>, Vec<_>) = all.partition(|one| api::from_value::<Network>(&one.as_str().into()).is_ok());
     if !bad.is_empty() {
         TOLD.call_once(|| {
             log!("{NAMED}: {bad:?} ignored; expected IP addresses or ranges, such as 127.0.0.1 or 10.0.0.0/8");

@@ -2,15 +2,20 @@
 
 use super::{
     super::{Process as Shown, Usage},
+    Group,
     system::{handed, is_app_of, is_shared, memory, of, prepare, processes, shown},
 };
-use rustix::process::{
-    Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit, setsid, test_kill_process_group,
+use rustix::{
+    io::Errno,
+    process::{Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit, setsid, test_kill_process_group},
 };
 use std::{
+    fs::File,
     io,
+    mem::zeroed,
     os::unix::process::CommandExt,
     process,
+    ptr::null,
     sync::{Mutex, MutexGuard, PoisonError},
     thread::sleep,
     time::{Duration, Instant},
@@ -27,6 +32,18 @@ pub fn begin() {
         let more = Rlimit { current: Some(most), ..limit };
         if limit.current.is_none_or(|now| now >= most) || setrlimit(Resource::Nofile, more).is_ok() {
             break;
+        }
+    }
+    // What a script starts in its background ignores Ctrl+C, and all that starts here would ignore it as well. One that
+    // is heard, if only to do nothing, is not handed on.
+    extern "C" fn nothing(_: libc::c_int) {}
+    for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM] {
+        // SAFETY: `now` is made of numbers alone, and what hears the signal does nothing, which it may at any moment.
+        unsafe {
+            let mut now: libc::sigaction = zeroed();
+            if libc::sigaction(signal, null(), &mut now) == 0 && now.sa_sigaction == libc::SIG_IGN {
+                libc::signal(signal, nothing as extern "C" fn(libc::c_int) as libc::sighandler_t);
+            }
         }
     }
 }
@@ -226,6 +243,26 @@ fn grown(mut fresh: Vec<Process>, mut rest: Vec<Process>, enters: impl Fn(&Proce
     }
     found.retain(|process| !process.dead);
     found
+}
+
+impl Group {
+    /// Starts a command that is soon over. A child that begins a session is first a copy of this program, and all that
+    /// a core does waits while its memory is copied, at each `git status`. Where there is no terminal to find, a group
+    /// is enough, and that needs no copy.
+    pub fn brief(command: &mut Command) -> io::Result<(Child, Self)> {
+        if File::open("/dev/tty").is_ok() {
+            return Self::spawn(command, None);
+        }
+        let started = Family::spawn(command.process_group(0), false).or_else(|error| {
+            if error.raw_os_error() != Some(Errno::NOEXEC.raw_os_error()) {
+                return Err(error);
+            }
+            // A script that names no shell. The system hands it to one from a copy only, which this asks for.
+            // SAFETY: it does nothing between fork and exec.
+            Family::spawn(unsafe { command.pre_exec(|| Ok(())) }, false)
+        });
+        started.map(|(child, family)| (child, Self { family, polite: Signal::TERM }))
+    }
 }
 
 #[cfg(test)]

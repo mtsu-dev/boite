@@ -12,7 +12,8 @@
   import { parts } from '../lib/deferred-parts';
   import InfoTip from './InfoTip.svelte';
   import DecisionActions from './DecisionActions.svelte';
-  import { arrive } from '../lib/arrival';
+  import { arrival } from '../lib/arrival';
+  import { focusComposer, focusWithin } from '../lib/focus';
   import { verdictReceipt, type Verdict } from '../lib/verdict-word';
   import { folderButtonHint, folderButtonWords, permissionKeyChoice, type PermissionAlways } from '../lib/permission-choice';
 
@@ -38,11 +39,14 @@
     /** A subagent's ask drawn over its parent's composer (`ComposerFoot`): who asks, and the way into its conversation. Such a card is no row of the timeline, so the way back to a row out of view never counts it. */
     asker?: { title: string; open: () => void };
   } = $props();
+  const arrive = arrival();
 
   /**
    * The decision out to the core: both buttons stay down until it lands, so a
-   * second tap sends nothing and the row shows its answer was taken.
+   * second tap sends nothing and the row shows its answer was taken. A button
+   * going down drops the focus it held: the message box takes it.
    */
+  let card = $state<HTMLElement>();
   let sending = $state<'allow' | 'deny' | null>(null);
 
   /** A root command on BoiteOS is allowed once or denied: the core refuses always for it. */
@@ -52,6 +56,7 @@
     if (sending !== null || decision !== null || (choice === 'allow' && previewMissing)) return;
     if (always && onceOnly) return;
     if (always === 'folder' && !request?.folder) return;
+    if (focusWithin(card)) focusComposer();
     sending = choice;
     if ((await (always ? answer(choice, always) : answer(choice))) === false) sending = null;
   }
@@ -101,7 +106,7 @@
 
 {#if decision === null}
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class="permission card" data-testid="permission-card" data-decision="pending" data-family={described.family} role="group" aria-label={sentence} tabindex="-1"
+<div bind:this={card} class="permission card" data-testid="permission-card" data-decision="pending" data-family={described.family} role="group" aria-label={sentence} tabindex="-1"
   {@attach keys} {@attach asker ? undefined : watchDecision} {@attach arrive}>
   <div class="head">
     <span class="glyph" aria-hidden="true"><Family size={15} strokeWidth={1.75} /></span>

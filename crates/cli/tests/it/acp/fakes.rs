@@ -13,9 +13,9 @@ use api::{
     threads::{Compact, PermissionMode},
     turns::{Finished, Started, Turn, TurnStatus},
 };
+use host::task::spawn_blocking;
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt};
-use tokio::task::spawn_blocking;
 
 /// Writes down each line it hears beside it. It has no command, and one that is `slow` only ends when it is told to: with
 /// a `step`, it first runs a tool until the test writes in its pipe. It `holds` its end until then as well. With `one

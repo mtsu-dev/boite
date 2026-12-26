@@ -12,7 +12,8 @@
     items: T[];
     keyOf: (item: T) => string;
     row: Snippet<[T]>;
-    scrollRoot?: HTMLElement;
+    /** What scrolls the list. Bound after it is built, so undefined at first: no row is drawn until it is there. */
+    scrollRoot: HTMLElement | undefined;
     /** A selection outside the window must have a row for scrollIntoView. */
     retainKey?: string | null;
     estimate?: number;
@@ -51,7 +52,8 @@
   const range = $derived.by(() => {
     if (!active) return { start: 0, end: 0 };
     if (whole && !windowed) return { start: 0, end: items.length };
-    if (scrollRoot && !located) return { start: 0, end: 0 };
+    // The scroller is often bound after its lists: drawn before, each list of a long page would build a viewport of rows and drop it.
+    if (!located) return { start: 0, end: 0 };
     if (top + height < 0 || top > sums[items.length]!) return { start: 0, end: 0 };
     if (!windowed) return { start: 0, end: items.length };
     const first = atOrBefore(sums, items.length, Math.max(0, top));

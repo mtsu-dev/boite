@@ -43,7 +43,7 @@ impl Old {
             let mut cards = vec![];
             // A version long ago wrote some in another shape, which stay there alone.
             for card in self.kept::<Vec<serde_json::Value>>("todos", id)? {
-                match serde_json::from_value(card) {
+                match api::from_value(&card) {
                     Ok(card) => cards.push(card),
                     Err(error) => self.stays(format!("todos:{id}"), error.into())?,
                 }

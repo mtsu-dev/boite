@@ -180,7 +180,10 @@ pub async fn dev(Ctx { app, .. }: Ctx, DevParams { path }: DevParams) -> Result<
     }
     if let Some(plugin) = disk::look(app, id).installed().filter(|plugin| plugin.dev.is_none()) {
         let from = plugin.source.map(|source| format!(" from {}", source.url)).unwrap_or_default();
-        refuse!("{id} is installed{from}; remove it before running it from a folder.");
+        refuse!(
+            { "says": "plugin-installed", "id": id, "from": from },
+            "{id} is installed{from}; remove it before running it from a folder."
+        );
     }
     let held = hold::alone(app, id, Act::Install, "reloading")?;
     // Its names are taken from here on.

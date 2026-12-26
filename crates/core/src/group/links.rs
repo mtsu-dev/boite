@@ -39,8 +39,8 @@ const DOCUMENT: &str = "group.links";
 /// How many machines are linked at most.
 const MOST: usize = 32;
 /// All that a linked machine may ask for. The rest is between the machines of a group.
-const OPERATIONS: [&str; 5] =
-    [ask::Directory::NAME, ask::Deliver::NAME, ask::Stands::NAME, ask::Search::NAME, ask::Read::NAME];
+const OPERATIONS: [&str; 6] =
+    [ask::Directory::NAME, ask::Deliver::NAME, ask::Stands::NAME, ask::Stood::NAME, ask::Search::NAME, ask::Read::NAME];
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Identity>(|view, _| {

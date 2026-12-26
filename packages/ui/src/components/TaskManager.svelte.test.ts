@@ -6,6 +6,7 @@ import { strings } from '../lib/strings';
 import { bytes, percent } from '../lib/format';
 import { test } from '../test/fake-client';
 import { workspace } from '../lib/workspace.svelte';
+import { lose } from '../test/lost';
 import TaskManager from './TaskManager.svelte';
 import MobileSettings from './MobileSettings.svelte';
 
@@ -313,7 +314,7 @@ test('one machine is plain content, its storage reads free of total, and a recon
   expect(card.querySelector('[data-testid="task-manager-machine-memory"]')!.textContent).toContain(strings.taskManager.machine.agents(bytes(machine.memory.agentBytes)));
   expect(rows().length).toBeGreaterThan(0);
   // The same machine's link drops and comes back: its card and list keep their last reading meanwhile.
-  store.connection = 'connecting'; await settle();
+  lose(store); await settle();
   expect(card.querySelector('[data-testid="task-manager-machine-cpu"]')).not.toBeNull();
   expect(card.textContent).toContain(strings.taskManager.machine.connecting);
   expect(rows().length).toBeGreaterThan(0);
@@ -321,6 +322,24 @@ test('one machine is plain content, its storage reads free of total, and a recon
   expect(card.querySelector('[data-testid="task-manager-machine-cpu"]')).not.toBeNull();
   expect(card.textContent).not.toContain(strings.taskManager.machine.reading);
   expect(rows().length).toBeGreaterThan(0);
+});
+
+test('a machine\'s rows are there before it answers, and its last reading as the page comes back', async ({ store, client }) => {
+  visibility();
+  const original = client.call.bind(client);
+  let answer!: () => void;
+  vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'resources.machine' ? new Promise(resolve => { answer = () => resolve(original(method, params as never)); }) as ReturnType<typeof client.call> : original(method, params as never));
+  const lines = () => [...element('[data-testid="task-manager-machine"]').querySelectorAll('.metric > .line')].length;
+  mounted = mount(TaskManager, { target: document.body, props: { store } }); await settle();
+  expect(lines()).toBe(4);
+  expect(element('[data-testid="task-manager-machine"]').textContent).toContain(strings.taskManager.machine.reading);
+  answer(); await settle();
+  expect(lines()).toBe(4);
+  expect(element('[data-testid="task-manager-machine"]').textContent).toContain('C:');
+  await unmount(mounted);
+  mounted = mount(TaskManager, { target: document.body, props: { store } }); await settle();
+  expect(element('[data-testid="task-manager-machine"]').textContent).toContain('C:');
+  expect(document.querySelector('.overview')!.textContent).not.toContain(strings.resources.unknown);
 });
 
 test('a search with nothing running keeps saying nothing runs, and the chosen order stays for the session', async ({ store, client }) => {

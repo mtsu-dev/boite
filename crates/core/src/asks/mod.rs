@@ -368,7 +368,7 @@ fn told(
         if let Some(turn) = turns::running(tx, thread_id)? {
             turns::say_in_as(tx, &turn, prompt, &typed, vec![], &[], None)?;
         } else {
-            let asked = serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?;
+            let asked = api::from_value(&json!({ "threadId": thread_id, "prompt": prompt }))?;
             turns::start_with(tx, asked, &typed, None)?;
         }
     }

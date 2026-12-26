@@ -43,5 +43,5 @@ fn asked(script: &str) -> Value {
 }
 
 fn read<T: DeserializeOwned>(answer: Evaluated) -> Result<T> {
-    Ok(serde_json::from_value(answer.read()?.value())?)
+    Ok(api::from_value(&answer.read()?.value())?)
 }

@@ -57,7 +57,7 @@ function inputCharsOf(input: unknown): number {
 }
 
 /** The characters a part holds, read from its strings rather than from a JSON copy of it. */
-function partChars(part: MessagePart): number {
+export function partChars(part: MessagePart): number {
   switch (part.type) {
     case 'text':
       return part.text.length + (part.displayText?.length ?? 0);
@@ -139,18 +139,32 @@ export class ReadingCache {
       && rendererBytes + bytes <= READING_CACHE_GLOBAL_BYTES && rendererEntries.size < 4 * READING_CACHE_THREADS;
   }
 
-  /** Prepare a visit after the destination can paint. A quick return can still use the page. */
-  defer(thread: Thread, bytes: number, page: (thread: Thread) => Thread, copy: (held: Thread) => Thread, settle: () => boolean): boolean {
+  /**
+   * Prepare a visit after the destination can paint, each message made `light`, as many per idle period as it has
+   * room for: a long page at once would hold what the reader does next. A quick return finishes it and uses it.
+   */
+  defer(thread: Thread, bytes: number, light: (message: Message) => Message, copy: (held: Thread) => Thread, settle: () => boolean): boolean {
     const id = thread.id;
     this.delete(id);
     if (bytes > READING_CACHE_BYTES) return false;
-    const prepare = () => {
+    const page = thread.messages, messages: Message[] = [];
+    let chars = 0, lighter = false;
+    const prepare = (left?: () => number) => {
       const pending = this.#pending.get(id);
       if (pending?.prepare !== prepare) return;
       pending.cancel();
+      while (messages.length < page.length) {
+        const message = page[messages.length]!, held = light(message);
+        messages.push(held);
+        chars += messageChars(held);
+        lighter ||= held !== message;
+        if (left && messages.length < page.length && left() < 1) {
+          this.#pending.set(id, { prepare, cancel: whenIdle(prepare) });
+          return;
+        }
+      }
       this.#pending.delete(id);
-      const projected = page(thread);
-      this.#store(id, projected, readingCacheBytes(projected.messages), copy, settle);
+      this.#store(id, lighter ? { ...thread, messages } : thread, chars * 2, copy, settle);
     };
     this.#pending.set(id, { prepare, cancel: whenIdle(prepare) });
     this.#retain(id, bytes);

@@ -9,14 +9,14 @@ use crate::{
     App, contacts,
     devices::firewall::{self, Gate},
     error::log,
-    group, policy,
+    group, order, policy,
     settings::settings,
 };
 use anyhow::{Context, Result};
 use api::{Time, devices::NetworkChanged, policy::Rule};
-use futures_util::{FutureExt, StreamExt};
-use host::network::{Address, Leads};
-use if_watch::tokio::IfWatcher;
+use futures_util::FutureExt;
+use host::network::{Address, Leads, Own};
+use host::task::Task;
 use parking_lot::Mutex;
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
@@ -27,7 +27,7 @@ use std::{
 use tokio::{
     net::{TcpListener, lookup_host},
     sync::{Notify, watch},
-    task::{JoinHandle, JoinSet},
+    task::JoinSet,
     time::{sleep, timeout},
 };
 
@@ -130,7 +130,7 @@ impl Reach {
     /// they know one another by their keys, and a phone would send its own to whoever its network says has the name.
     pub fn all(&self, here: &str) -> Vec<String> {
         let mut open = self.open.lock().clone();
-        open.sort_by_key(|(_, leads)| *leads);
+        order::by_key(&mut open, |(_, leads)| *leads);
         // An address of a guest of this machine is one only if there is no other.
         if open.first().is_some_and(|(_, leads)| *leads != Leads::Elsewhere) {
             open.retain(|(_, leads)| *leads != Leads::Elsewhere);
@@ -152,18 +152,18 @@ impl Reach {
 /// Listens for as long as it is kept.
 pub struct Listening {
     open: watch::Sender<()>,
-    ended: JoinHandle<()>,
+    ended: Task<()>,
 }
 
 impl Listening {
     pub fn open(server: &'static Server, listener: TcpListener, door: Door) -> Self {
         let (open, mut closed) = watch::channel(());
         let mut ending = server.app.ending.subscribe();
-        let ended = tokio::spawn(async move {
+        let ended = host::task::spawn(async move {
             loop {
                 tokio::select! {
                     accepted = listener.accept() => match accepted {
-                        Ok((stream, from)) => drop(tokio::spawn(server.connect(stream, from.ip(), closed.clone(), door))),
+                        Ok((stream, from)) => drop(host::task::spawn(server.connect(stream, from.ip(), closed.clone(), door))),
                         // Too many files are open, most likely: that passes.
                         Err(_) => sleep(BREATH).await,
                     },
@@ -186,7 +186,7 @@ impl Listening {
 /// other door opens.
 pub async fn follow(server: &'static Server, is_told: bool) {
     let app = server.app;
-    let mut network = match IfWatcher::new() {
+    let mut network = match Own::open() {
         Ok(network) => network,
         Err(error) => {
             app.reach.grouped.send_replace(true);
@@ -200,9 +200,8 @@ pub async fn follow(server: &'static Server, is_told: bool) {
     let mut asked = JoinSet::new();
     loop {
         // Several addresses change together.
-        while network.next().now_or_never().flatten().is_some_and(|change| change.is_ok()) {}
-        let addresses: BTreeSet<IpAddr> =
-            network.iter().map(|net| net.addr()).filter(|address| !address.is_loopback()).collect();
+        while network.changed().now_or_never().is_some_and(|change| change.is_ok()) {}
+        let addresses: BTreeSet<IpAddr> = network.now().collect();
         let is_grouped = group::is_in(app) || group::is_entering(app);
         let is_group = is_grouped && !policy::forbids(Rule::NetworkGroups);
         let mut open = wanted(app, only, is_group);
@@ -216,7 +215,7 @@ pub async fn follow(server: &'static Server, is_told: bool) {
                 now.open.retain(|address| doors.open.contains_key(address));
             });
         }
-        open.sort_by_key(|(address, leads)| (is_group && *leads != Leads::Tailnet, rank(address)));
+        order::by_key(&mut open, |(address, leads)| (is_group && *leads != Leads::Tailnet, rank(address)));
         let now = Some((addresses, open));
         if now != told {
             let (addresses, open) = now.as_ref().expect("it was just read");
@@ -235,7 +234,7 @@ pub async fn follow(server: &'static Server, is_told: bool) {
         app.reach.grouped.send_replace(is_grouped);
         group::moved(app);
         tokio::select! {
-            Some(change) = network.next() => {
+            change = network.changed() => {
                 app.reach.gate.close();
                 asked = JoinSet::new();
                 told = None;

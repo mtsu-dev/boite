@@ -4,6 +4,7 @@ use crate::{
     commands::boite,
     core::{Core, Folder, commands, holds, soon, write},
     internet::Internet,
+    workspace::{add_project, converse},
 };
 use api::{
     Empty,
@@ -15,8 +16,13 @@ use api::{
     trash,
 };
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
-use tokio::time::sleep;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
+use tokio::time::{sleep, timeout};
 
 async fn start(folder: &Folder, internet: &Internet) -> Core {
     let core = Core::start_with(folder, [("BOITE_WEB", internet.address.clone())]).await;
@@ -160,6 +166,10 @@ async fn a_source_shows_only_once_allowed_and_stays_true() {
     write(project.as_ref(), "items.json", r#"{"items":[2]}"#);
     let mut core = start(&folder, &internet).await;
     soon("a file is read again", async || value(&core, 1).await == Some(json!({ "items": [2] }))).await;
+    // It is heard when it changes: it is not read again before a minute.
+    write(project.as_ref(), "items.json", r#"{"items":[3]}"#);
+    let heard = soon("it changed", async || value(&core, 1).await == Some(json!({ "items": [3] })));
+    timeout(Duration::from_secs(30), heard).await.expect("a file that changes is heard");
     core.ask::<Revoke>(with(json!({ "sourceId": all[1].id }))).await;
     assert_eq!(core.ask::<Read>(with(json!({}))).await.sources.len(), 2);
 
@@ -173,6 +183,62 @@ async fn a_source_shows_only_once_allowed_and_stays_true() {
         one.error.as_deref() == Some("unavailable") && one.value.is_none()
     })
     .await;
+    core.stop().await;
+}
+
+/// One that never rests is read once a second, not at each of its changes.
+#[tokio::test]
+async fn a_file_that_never_rests_is_read_now_and_then() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let mut core = start(&folder, &internet).await;
+    let own = core.thread(&folder).await;
+    let app = core.ask::<Create>(clock(&own)).await;
+    write(own.cwd.as_ref(), "items.json", "[0]");
+    let asked = core.ask::<Ask>(of(&own, &app, json!({ "spec": { "kind": "file", "path": "items.json" } }))).await;
+    core.ask::<Allow>(of(&own, &app, json!({ "sourceId": asked.sources[0].id }))).await;
+    let value = async |core: &Core| core.ask::<Read>(of(&own, &app, json!({}))).await.sources[0].value.clone();
+    soon("it is read", async || value(&core).await.is_some()).await;
+    core.heard();
+    let since = Instant::now();
+    for i in 1..=60 {
+        write(own.cwd.as_ref(), "items.json", format!("[{i}]"));
+        sleep(Duration::from_millis(50)).await;
+    }
+    let most = since.elapsed().as_secs() as usize + 2;
+    let read = core.heard().iter().filter(|told| told.is::<Changed>()).count();
+    assert!((1..=most).contains(&read), "{read} times");
+    let last = async || value(&core).await == Some(json!([60]));
+    soon("the last change is read too", last).await;
+    core.stop().await;
+}
+
+/// The system tells nothing of a folder that a link leads to once the link leads elsewhere.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_source_behind_a_link_is_read_often() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let [work, one, two] = ["work", "one", "two"].map(|name| folder.path().join(name));
+    for (place, items) in [(&work, "[1]"), (&two, "[2]")] {
+        write(place, "site/items.json", items);
+    }
+    let core = start(&folder, &internet).await;
+    let project = add_project(&core, &work.join("site")).await;
+    let own = converse(&core, &project, json!({})).await.unwrap();
+    let app = core.ask::<Create>(clock(&own)).await;
+    let asked = core.ask::<Ask>(of(&own, &app, json!({ "spec": { "kind": "file", "path": "items.json" } }))).await;
+    core.ask::<Allow>(of(&own, &app, json!({ "sourceId": asked.sources[0].id }))).await;
+    core.stop().await;
+    fs::rename(&work, &one).unwrap();
+    symlink(&one, &work).unwrap();
+    let core = start(&folder, &internet).await;
+    let value = async || core.ask::<Read>(of(&own, &app, json!({}))).await.sources[0].value.clone();
+    soon("it is read", async || value().await == Some(json!([1]))).await;
+    // As long as it takes to be watched.
+    sleep(Duration::from_secs(2)).await;
+    fs::remove_file(&work).unwrap();
+    symlink(&two, &work).unwrap();
+    let elsewhere = soon("it is another", async || value().await == Some(json!([2])));
+    timeout(Duration::from_secs(30), elsewhere).await.expect("it is read before its minute is over");
     core.stop().await;
 }
 

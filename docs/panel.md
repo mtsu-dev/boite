@@ -51,7 +51,7 @@ settings. A paired device can have fewer choices than the owner.
 | --- | --- |
 | [Incidents](#incidents) | Incidents this conversation's agent created or resolved. Requires the Incidents experiment. |
 | Changes | The working tree's changed files, or the files the agent changed in a folder without Git. Click one to see its diff. |
-| Files | The working directory as a tree, with a Loaded rows filter field that searches the open folders (Escape clears it). If nothing matches, Search the whole project checks names in the working directory. It skips `.git`, `.boite` and `node_modules`. Choose Continue search after each 400 folders or Cancel to stop. It reads the folders again when a turn ends, so files the agent wrote appear; Refresh does it at any time. Press the folder name, Drafts for a draft, to read its whole path. |
+| Files | The working directory as a tree, with a Filter files field that searches the open folders (Escape clears it). If nothing matches, Search the whole project checks names in the working directory. It skips `.git`, `.boite` and `node_modules`. Choose Continue search after each 400 folders or Cancel to stop. It reads the folders again when a turn ends, so files the agent wrote appear; Refresh does it at any time. Press the folder name, Drafts for a draft, to read its whole path. |
 | File | One file: a text editor, an image viewer, or a video or sound player. |
 | Goal and todos | Goal and loop, Pull request watches, Agent tasks, Project todos. |
 | Processes | The processes of this conversation ([task manager](task-manager.md)). The menu lists it once Customize shows it. |

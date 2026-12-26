@@ -232,8 +232,10 @@ shown; the invalid file is left untouched until then.
 
 Capture uses Web Audio and a same-origin AudioWorklet, with mono 16 kHz PCM WAV
 sent over authenticated RPC. The UI and server both enforce the size limit.
-The microphone is never played through speakers. No browser speech-recognition
-service is used.
+The browser fetches the worklet's file once the composer's microphone is there
+and the page idle, so a first press during a short cut does not need the core
+for it. The microphone is never played through speakers. No browser
+speech-recognition service is used.
 
 Browser microphone access requires the [secure origin](phone.md#https-and-installation)
 used for phone setup; a LAN HTTP address does not qualify, while localhost does

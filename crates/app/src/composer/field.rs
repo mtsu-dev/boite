@@ -10,10 +10,10 @@ use crate::{
 };
 use api::composer::Choice;
 use egui::{
-    Color32, Context, FontId, Frame, Id, Key, KeyboardShortcut, Margin, Modifiers, Rect, RichText, ScrollArea,
+    Color32, Context, FontId, Frame, Id, Key, KeyboardShortcut, Margin, Modifiers, Popup, Rect, RichText, ScrollArea,
     TextBuffer, TextEdit, Ui, UiBuilder,
     text::{CCursor, CCursorRange},
-    text_edit::TextEditState,
+    text_edit::{TextEditOutput, TextEditState},
 };
 
 const DECLINE: Text = Text("Or decline, tell {} what to do", "Ou refusez, dites à {} quoi faire");
@@ -28,6 +28,16 @@ const OR_TYPE_ANSWER: Text = Text("Or type your own answer", "Ou écrivez votre 
 /// Where a person writes when they write nowhere else.
 pub fn field() -> Id {
     Id::unique("composer")
+}
+
+/// Whether the keys are for the box. Escape takes the keyboard from it before anything is drawn, and it comes back
+/// unless something is over it.
+pub(super) fn is_here(ui: &Ui) -> bool {
+    let free = !Popup::is_any_open(ui.ctx());
+    ui.memory(|memory| match memory.focused() {
+        Some(focused) => focused == field(),
+        None => free && memory.top_modal_layer().is_none(),
+    })
 }
 
 /// What the box says while it is empty.
@@ -58,19 +68,25 @@ pub(super) fn reading(ink: Color32) -> egui::TextFormat {
 }
 
 /// How many letters are before the caret.
-pub(super) fn caret(ui: &Ui) -> usize {
-    let state = TextEditState::load(ui.ctx(), field());
+pub(super) fn caret(ctx: &Context) -> usize {
+    let state = TextEditState::load(ctx, field());
     state.and_then(|state| state.cursor.char_range()).map_or(0, |range| range.primary.index.0)
 }
 
-pub(super) fn put_caret(ctx: &Context, at: usize) {
+pub fn put_caret(ctx: &Context, at: usize) {
     let mut state = TextEditState::load(ctx, field()).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
     state.store(ctx, field());
 }
 
-/// The text itself. Says whether Enter was pressed; with Shift it starts a line.
-pub(super) fn write(ui: &mut Ui, set: &Setter, place: Rect, text: &mut String, hint: String) -> bool {
+/// The text itself, which can have the Tab key for what is offered over it. Says whether Enter was pressed; with Shift it
+/// starts a line. Then what was drawn.
+pub(super) fn write(
+    ui: &mut Ui,
+    set: &Setter,
+    place: Rect,
+    (text, hint, tab): (&mut String, String, bool),
+) -> (bool, TextEditOutput) {
     let id = field();
     let entered = ui.memory(|memory| memory.has_focus(id))
         && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
@@ -78,10 +94,12 @@ pub(super) fn write(ui: &mut Ui, set: &Setter, place: Rect, text: &mut String, h
     let mut layouter = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
         Setter { ctx: ui.ctx(), ..*set }.text(text.as_str(), reading(ink), width)
     };
-    ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("field"), |ui| {
-        ScrollArea::vertical().max_height(place.height()).show(ui, |ui| {
-            let edit = TextEdit::multiline(text)
+    let shown = ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("field"), |ui| {
+        let area = ScrollArea::vertical().max_height(place.height());
+        area.show(ui, |ui| {
+            TextEdit::multiline(text)
                 .id(id)
+                .lock_focus(tab)
                 .hint_text(
                     RichText::new(hint)
                         .color(set.theme.suggestion)
@@ -95,12 +113,12 @@ pub(super) fn write(ui: &mut Ui, set: &Setter, place: Rect, text: &mut String, h
                 .desired_width(place.width())
                 .desired_rows(1)
                 .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-                .layouter(&mut layouter);
-            ui.add(edit);
-        });
+                .layouter(&mut layouter)
+                .show(ui)
+        })
     });
     if ui.memory(|memory| memory.focused().is_none()) {
         ui.memory_mut(|memory| memory.request_focus(id));
     }
-    entered
+    (entered, shown.inner.inner)
 }

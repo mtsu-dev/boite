@@ -1,0 +1,158 @@
+//! Whether Boite starts when the person signs in, as the system itself keeps it: they may change it there too.
+
+use std::{env, io, path::PathBuf};
+
+/// Given to a window that starts by itself, and waits beside the clock.
+pub const ALONE: &str = "--autostart";
+
+/// This program, wherever it was put. One in an image is known by the image.
+fn own() -> io::Result<PathBuf> {
+    env::var_os("APPIMAGE").map_or_else(env::current_exe, |image| Ok(image.into()))
+}
+
+pub fn is_on() -> bool {
+    own().is_ok_and(|own| system::is_on(&own))
+}
+
+pub fn set(on: bool) -> io::Result<()> {
+    if on { system::add(&own()?) } else { system::remove() }
+}
+
+#[cfg(windows)]
+mod system {
+    use super::ALONE;
+    use std::{io, path::Path};
+    use windows_registry::CURRENT_USER;
+
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    /// Where the task manager writes down what was turned off there.
+    const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    const NAME: &str = "Boite";
+
+    pub fn is_on(own: &Path) -> bool {
+        // Read as the system keeps it: what a program prints of it has the letters of the console.
+        let line = CURRENT_USER.open(RUN).and_then(|key| key.get_string(NAME));
+        let names = |line: String| line.to_lowercase().contains(&own.display().to_string().to_lowercase());
+        // Its first byte is odd when it is off.
+        let approved = CURRENT_USER.open(APPROVED).and_then(|key| key.get_value(NAME));
+        let is_off = approved.is_ok_and(|kept| kept.first().is_some_and(|first| first % 2 == 1));
+        line.is_ok_and(names) && !is_off
+    }
+
+    pub fn add(own: &Path) -> io::Result<()> {
+        CURRENT_USER.create(RUN)?.set_string(NAME, format!("\"{}\" {ALONE}", own.display()))?;
+        // It may have been turned off there.
+        remove_from(APPROVED)
+    }
+
+    pub fn remove() -> io::Result<()> {
+        remove_from(RUN)
+    }
+
+    fn remove_from(key: &str) -> io::Result<()> {
+        let removed = CURRENT_USER.options().read().write().open(key).and_then(|key| key.remove_value(NAME));
+        match removed.map_err(io::Error::from) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_path_with_accents_is_known_again() {
+            // The registry is that of the account, so only a machine of a try is changed.
+            if std::env::var_os("CI").is_none() {
+                return;
+            }
+            let own = Path::new(r"C:\Users\Élodie Œuvré\Boite\boite-app.exe");
+            add(own).unwrap();
+            assert!(is_on(own));
+            assert!(!is_on(Path::new(r"C:\Users\Elodie\Boite\boite-app.exe")));
+            // As the task manager does.
+            let off = [3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+            let approved = CURRENT_USER.create(APPROVED).unwrap();
+            approved.set_bytes(NAME, windows_registry::Type::Bytes, &off).unwrap();
+            assert!(!is_on(own), "it was turned off there");
+            add(own).unwrap();
+            assert!(is_on(own));
+            remove().unwrap();
+            assert!(!is_on(own));
+            remove().unwrap();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod system {
+    use super::ALONE;
+    use std::{
+        env, fs, io,
+        path::{Path, PathBuf},
+    };
+
+    fn entry() -> io::Result<PathBuf> {
+        let home = env::var_os("HOME").map(PathBuf::from).ok_or(io::ErrorKind::NotFound)?;
+        if cfg!(target_os = "macos") {
+            return Ok(home.join("Library/LaunchAgents/com.boite.two.plist"));
+        }
+        let settings = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
+        Ok(settings.unwrap_or_else(|| home.join(".config")).join("autostart/com.boite.two.desktop"))
+    }
+
+    /// What starts it, as each system writes it.
+    fn line(own: &Path) -> String {
+        let own = own.display().to_string();
+        if cfg!(target_os = "macos") {
+            return own.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        }
+        let mut quoted = String::from("Exec=\"");
+        for letter in own.chars() {
+            match letter {
+                '"' | '`' | '$' => quoted.extend(['\\', '\\', letter]),
+                '\\' => quoted.push_str(r"\\\\"),
+                '%' => quoted.push_str("%%"),
+                _ => quoted.push(letter),
+            }
+        }
+        quoted + "\" " + ALONE
+    }
+
+    pub fn is_on(own: &Path) -> bool {
+        let Some(found) = entry().ok().and_then(|entry| fs::read_to_string(entry).ok()) else { return false };
+        let off = ["Hidden=true", "X-GNOME-Autostart-enabled=false"];
+        found.contains(&line(own)) && !found.lines().any(|line| off.contains(&line.trim()))
+    }
+
+    pub fn add(own: &Path) -> io::Result<()> {
+        let (entry, line) = (entry()?, line(own));
+        fs::create_dir_all(entry.parent().ok_or(io::ErrorKind::NotFound)?)?;
+        let written = if cfg!(target_os = "macos") {
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.boite.two</string>
+  <key>ProgramArguments</key><array><string>{line}</string><string>{ALONE}</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+"#
+            )
+        } else {
+            format!("[Desktop Entry]\nType=Application\nName=Boite\n{line}\nTerminal=false\n")
+        };
+        fs::write(entry, written)
+    }
+
+    pub fn remove() -> io::Result<()> {
+        match fs::remove_file(entry()?) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+}

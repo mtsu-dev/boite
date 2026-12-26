@@ -107,7 +107,7 @@ pub fn settle(app: &'static App) {
         }
     }
     for id in to_call {
-        tokio::spawn(call::keep(app, id));
+        host::task::spawn(call::keep(app, id));
     }
 }
 
@@ -305,7 +305,7 @@ fn heard(app: &'static App, id: &str, number: u64, out: &mpsc::UnboundedSender<O
     match frame {
         Frame::Req { id: named, body, signature } => {
             let (id, out) = (id.to_string(), out.clone());
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 let Said { status, body, is_sealed } =
                     ask::answer(app, &id, signature == SEALED, body.as_bytes()).await;
                 let body = String::from_utf8(body).unwrap_or_default();

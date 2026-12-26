@@ -1,0 +1,708 @@
+The connection to Boite is closed.	The connection to Boite is closed.	La connexion avec Boite est coupée.
+{what}: blocked by your organization's policy, key {key} in {file}	Managed by your organization. The key {key} in {file} sets this, and only an administrator can change it.	Géré par votre organisation. La clé {key} de {file} fixe ce réglage, seul un administrateur peut la changer.
+{name} is turned off on this machine. Turn it on in Settings > Providers to use it	{name} is turned off on this machine. Turn it on in Settings, Providers to use it.	{name} est désactivé sur cette machine. Activez-le dans Réglages, Fournisseurs pour l'utiliser.
+the account {label} is not logged in	{providerName} is not signed in on this machine. Sign in to it in Settings, Providers to use it.	{providerName} n'est pas connecté sur cette machine. Connectez-le dans Réglages, Fournisseurs pour l'utiliser.
+#cwd-gone	This conversation's folder is gone. Nothing runs here until it works in a folder again.	Le dossier de cette conversation a disparu. Rien ne s'exécute ici tant qu'il ne travaille pas de nouveau dans un dossier.
+{name} is signed out. Sign in again, then resume this conversation.	{name} is signed out. Sign in again, then resume this conversation.	{name} est déconnecté. Reconnectez-vous, puis reprenez cette conversation.
+Douane requires a valid client API key (HTTP 401). Set it in the subscription proxy settings. In local mode, remove the saved key to let Boite create one.	Douane requires a valid client API key (HTTP 401). Set it in the subscription proxy settings. In local mode, remove the saved key to let Boite create one.	Douane demande une clé d'API client valide (HTTP 401). Indiquez-la dans les réglages du proxy d'abonnement. En mode local, retirez la clé enregistrée pour que Boite en crée une.
+CLIProxyAPI does not accept the key Boite has for it (HTTP 401). Give it another one in Settings > Providers.	CLIProxyAPI does not accept the key Boite has for it (HTTP 401). Give it another one in Settings > Providers.	CLIProxyAPI n'accepte pas la clé que Boite a pour lui (HTTP 401). Donnez-lui-en une autre dans Réglages > Fournisseurs.
+Boite was updated, and the agent did not survive it.	Boite was updated, and the agent did not survive it.	Boite a été mis à jour, et l'agent s'est arrêté avec l'ancienne version.
+Boite was restarted, and the agent did not survive it.	Boite was restarted, and the agent did not survive it.	Boite a redémarré, et l'agent s'est arrêté avec lui.
+the {name} agent exited with code {code}: {said}	the {name} agent exited with code {code}: {said}	L'agent {name} s'est arrêté avec le code {code} : {said}
+the {name} agent exited with code {code}	the {name} agent exited with code {code}	L'agent {name} s'est arrêté avec le code {code}.
+the {name} agent was ended by signal {signal}: {said}	the {name} agent was ended by signal {signal}: {said}	L'agent {name} a été arrêté par le signal {signal} : {said}
+the {name} agent was ended by signal {signal}	the {name} agent was ended by signal {signal}	L'agent {name} a été arrêté par le signal {signal}.
+Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Large instruction files in the thread's folder and its parents, likely in every request: {files}. Shrink it, then write to the thread.	Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Large instruction files in the thread's folder and its parents, likely in every request: {files}. Shrink it, then write to the thread.	Claude n'a pas pu compacter cette conversation : ce que porte chaque requête a rempli la limite de compaction en moins de trois tours, trois fois de suite, donc Boite ne la reprend pas. Un gros fichier d'instructions, dans le dossier de la conversation ou au-dessus, part sans doute avec chaque requête : {files}. Raccourcissez-le, puis écrivez dans la conversation.
+Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Large instruction files in the thread's folder and its parents, likely in every request: {files}. Shrink them, then write to the thread.	Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Large instruction files in the thread's folder and its parents, likely in every request: {files}. Shrink them, then write to the thread.	Claude n'a pas pu compacter cette conversation : ce que porte chaque requête a rempli la limite de compaction en moins de trois tours, trois fois de suite, donc Boite ne la reprend pas. De gros fichiers d'instructions, dans le dossier de la conversation ou au-dessus, partent sans doute avec chaque requête : {files}. Raccourcissez-les, puis écrivez dans la conversation.
+The selected account or model has no confirmed quota left.	The selected account or model has no confirmed quota left.	Rien ne confirme qu'il reste du quota au compte ou au modèle choisi.
+Two turns ran concurrently in this folder.	Two turns ran concurrently in this folder.	Deux tours ont eu lieu en même temps dans ce dossier.
+The usage limit of this account was reached. Send it again once it is back.	The usage limit of this account was reached. Send it again once it is back.	La limite d'usage de ce compte est atteinte. Renvoyez-le une fois le quota revenu.
+This account is signed out. Sign in again, then send it.	This account is signed out. Sign in again, then send it.	Ce compte est déconnecté. Reconnectez-vous, puis renvoyez-le.
+Turn stopped. Resume to continue.	Turn stopped. Resume to continue.	Tour arrêté. Reprenez pour continuer.
+Core restarted. Resume to continue.	Core restarted. Resume to continue.	Boite a redémarré. Reprenez pour continuer.
+The core restarted. Resume to continue.	The core restarted. Resume to continue.	Boite a redémarré. Reprenez pour continuer.
+Subagents are paused for this thread. Resume to continue.	Subagents are paused for this thread. Resume to continue.	Les sous-agents de cette conversation sont en pause. Reprenez pour continuer.
+Paused after {count} turns without a completion claim. Resume to continue.	Paused after {count} turns without a completion claim. Resume to continue.	En pause après {count} tours sans que l'agent dise avoir fini. Reprenez pour continuer.
+The agent reported a blocker. Reply to resume.	The agent reported a blocker. Reply to resume.	L'agent est bloqué. Répondez-lui pour reprendre.
+Reviewed goals were removed. Remove this goal or start a new /goal.	Reviewed goals were removed. Remove this goal or start a new /goal.	Les objectifs avec relecture n'existent plus. Retirez cet objectif ou commencez-en un avec /goal.
+Its conversation was deleted. Open it to begin a new one.	Its conversation was deleted. Open it to begin a new one.	Sa conversation a été supprimée. Ouvrez-le pour en commencer une autre.
+Its account is gone; choose another account for {name}.	Its account is gone; choose another account for {name}.	Son compte n'est plus là ; choisissez un autre compte pour {name}.
+{provider} no longer lists {model}; choose another model for {name} in its settings.	{provider} no longer lists {model}; choose another model for {name} in its settings.	{provider} ne propose plus {model} ; choisissez un autre modèle pour {name} dans ses réglages.
+{provider} is turned off on this machine; turn it on in Settings > Providers, or choose another model for {name} in its settings.	{provider} is turned off on this machine; turn it on in Settings > Providers, or choose another model for {name} in its settings.	{provider} est désactivé sur cette machine ; activez-le dans Réglages > Fournisseurs, ou choisissez un autre modèle pour {name} dans ses réglages.
+{provider} is blocked by your organization's policy; choose another model for {name} in its settings.	{provider} is blocked by your organization's policy; choose another model for {name} in its settings.	{provider} est bloqué par la politique de votre organisation ; choisissez un autre modèle pour {name} dans ses réglages.
+Not moved yet: {why}. It goes once {machine} answers, unless the move is cancelled.	Not moved yet: {why}. It goes once {machine} answers, unless the move is cancelled.	Pas encore déplacée : {why}. Elle part dès que {machine} répond, sauf si le déplacement est annulé.
+{file} cannot be read ({why}). Reinstall {id}.	{file} cannot be read ({why}). Reinstall {id}.	{file} est illisible ({why}). Réinstallez {id}.
+{file} is not readable JSON ({why}). Reinstall {id}.	{file} is not readable JSON ({why}). Reinstall {id}.	{file} n'est pas du JSON lisible ({why}). Réinstallez {id}.
+{file} is missing. Reinstall {id}.	{file} is missing. Reinstall {id}.	{file} n'est plus là. Réinstallez {id}.
+{why}; starting it again.	{why}; starting it again.	{why} ; Boite le relance.
+{why}; starting it again in {seconds} s.	{why}; starting it again in {seconds} s.	{why} ; Boite le relance dans {seconds} s.
+{why} {times} times in {minutes} minutes; start it again from Settings > Plugins.	{why} {times} times in {minutes} minutes; start it again from Settings > Plugins.	{why} {times} fois en {minutes} minutes ; relancez-le dans Réglages > Plugins.
+{why}; it failed {times} times in {minutes} minutes. Start it again from Settings > Plugins.	{why}; it failed {times} times in {minutes} minutes. Start it again from Settings > Plugins.	{why} ; il a échoué {times} fois en {minutes} minutes. Relancez-le dans Réglages > Plugins.
+{id} {version} starts once the requests in flight end	{id} {version} starts once the requests in flight end	{id} {version} démarre dès que les requêtes en cours sont finies
+This core runs without a desktop (neither DISPLAY nor WAYLAND_DISPLAY is set), so it cannot open the app's window.	This core runs without a desktop (neither DISPLAY nor WAYLAND_DISPLAY is set), so it cannot open the app's window.	Boite tourne ici sans bureau (ni DISPLAY ni WAYLAND_DISPLAY), donc il ne peut pas ouvrir la fenêtre de l'application.
+The sign-in took too long. Start it again.	The sign-in took too long. Start it again.	La connexion a pris trop de temps. Recommencez-la.
+Sign-in cancelled	Sign-in cancelled	Connexion annulée
+The sign-in ended, but the agent is not signed in. Try again.	The sign-in ended, but the agent is not signed in. Try again.	La connexion est terminée, mais l'agent n'est pas connecté. Réessayez.
+The sign-in finished but the account is not connected. Retry the connection.	The sign-in finished but the account is not connected. Retry the connection.	La connexion est terminée, mais le compte n'est pas relié. Réessayez.
+Codex finished signing in but the account is not connected. Retry the connection.	Codex finished signing in but the account is not connected. Retry the connection.	Codex a fini de se connecter, mais le compte n'est pas relié. Réessayez.
+{file} makes no sense. Choose an engine and save to write it again.	{file} makes no sense. Choose an engine and save to write it again.	{file} n'a pas de sens. Choisissez un moteur et enregistrez pour le réécrire.
+Boite {version} did not start, so this one goes on: {why}.	Boite {version} did not start, so this one goes on: {why}.	Boite {version} n'a pas démarré, donc celui-ci continue : {why}.
+Boite could not learn which release is its last: {why}.	Boite could not learn which release is its last: {why}.	Boite n'a pas pu savoir quelle est sa dernière version : {why}.
+GitHub did not answer within {seconds} seconds.	GitHub did not answer within {seconds} seconds.	GitHub n'a pas répondu en {seconds} secondes.
+The GitHub CLI is not installed. Install `gh`, then run `gh auth login`.	The GitHub CLI is not installed. Install `gh`, then run `gh auth login`.	GitHub CLI n'est pas installé. Installez `gh`, puis lancez `gh auth login`.
+Something went wrong. Try again.	Something went wrong. Try again.	Quelque chose s'est mal passé. Réessayez.
+A group holds at most {count} devices. Remove one that is not used any more.	A group holds at most {count} devices. Remove one that is not used any more.	Un groupe contient au plus {count} appareils. Retirez-en un qui ne sert plus.
+This group has listed {count} devices over its life and takes no new one.	This group has listed {count} devices over its life and takes no new one.	Ce groupe a vu passer {count} appareils et n'en prend plus de nouveau.
+A group holds at most {count} machines.	A group holds at most {count} machines.	Un groupe contient au plus {count} machines.
+This group has listed {count} machines over its life and takes no new one.	This group has listed {count} machines over its life and takes no new one.	Ce groupe a vu passer {count} machines et n'en prend plus de nouvelle.
+The clocks of this device and of this machine are more than two minutes apart. Set the wrong one.	The clocks of this device and of this machine are more than two minutes apart. Set the wrong one.	Les horloges de cet appareil et de cette machine ont plus de deux minutes d'écart. Réglez celle qui est fausse.
+The invitation is for another group.	The invitation is for another group.	L'invitation est pour un autre groupe.
+The invitation was already used, and the machine it let in was removed since. Ask for a new one.	The invitation was already used, and the machine it let in was removed since. Ask for a new one.	L'invitation a déjà servi, et la machine qu'elle a fait entrer a été retirée depuis. Demandez-en une nouvelle.
+This machine belongs to no group.	This machine belongs to no group.	Cette machine n'est dans aucun groupe.
+This machine belongs to another group.	This machine belongs to another group.	Cette machine est dans un autre groupe.
+{name} gives no such address that a key may be sent to.	{name} gives no such address that a key may be sent to.	{name} ne donne pas cette adresse, ou une clé ne peut pas y être envoyée.
+The Git work exceeds {most} MiB in a machine move. Push the local commits or reduce the uncommitted changes before trying again.	The Git work exceeds {most} MiB in a machine move. Push the local commits or reduce the uncommitted changes before trying again.	Le travail Git dépasse {most} Mio pour un déplacement entre machines. Poussez les commits locaux ou réduisez les changements non commités, puis réessayez.
+The brain of {who} cannot go: {why}. Change it in {folder}, then move {again} again.	The brain of {who} cannot go: {why}. Change it in {folder}, then move {again} again.	Le brain de {who} ne peut pas partir : {why}. Corrigez-le dans {folder}, puis déplacez {again} à nouveau.
+The brain of {who} changed while it was read: {why}. Move {again} again.	The brain of {who} changed while it was read: {why}. Move {again} again.	Le brain de {who} a changé pendant sa lecture : {why}. Déplacez {again} à nouveau.
+This device was removed from the group. It needs a new key.	This device was removed from the group. It needs a new key.	Cet appareil a été retiré du groupe. Il lui faut une nouvelle clé.
+{here} could not verify the agent link to {name} at {url}. Check that both machines can reach each other's HTTPS address.	{here} could not verify the agent link to {name} at {url}. Check that both machines can reach each other's HTTPS address.	{here} n'a pas pu vérifier le lien des agents vers {name} à {url}. Vérifiez que chaque machine atteint l'adresse HTTPS de l'autre.
+This machine does not know {operation}. Update it.	This machine does not know {operation}. Update it.	Cette machine ne connaît pas {operation}. Mettez-la à jour.
+That machine does not answer.	That machine does not answer.	Cette machine ne répond pas.
+This client and this core are too far apart. Update the older one.	This client and this core are too far apart. Update the older one.	Cette application et ce Boite ont trop de versions d'écart. Mettez à jour le plus ancien.
+The agent added the project {name} ({path}).	The agent added the project {name} ({path}).	L'agent a ajouté le projet {name} ({path}).
+The agent added the project {name} ({path}) on {machine}.	The agent added the project {name} ({path}) on {machine}.	L'agent a ajouté le projet {name} ({path}) sur {machine}.
+{count} older messages stayed on the machine this thread came from.	{count} older messages stayed on the machine this thread came from.	{count} messages plus anciens sont restés sur la machine d'où vient cette conversation.
+{count} older messages stayed on the machine this mochi came from.	{count} older messages stayed on the machine this mochi came from.	{count} messages plus anciens sont restés sur la machine d'où vient ce mochi.
+Put in Done by its agent.	Put in Done by its agent.	Mise dans Terminé par son agent.
+The agent asked to put this thread in Done; it stays open: {reason}	The agent asked to put this thread in Done; it stays open: {reason}	L'agent a demandé de mettre cette conversation dans Terminé ; elle reste ouverte : {reason}
+The move to project {project} the agent asked for did not happen: {why}	The move to project {project} the agent asked for did not happen: {why}	Le déplacement vers le projet {project}, demandé par l'agent, n'a pas eu lieu : {why}
+The move to project {project} the user asked for did not happen: {why}	The move to project {project} the user asked for did not happen: {why}	Le déplacement vers le projet {project}, que vous aviez demandé, n'a pas eu lieu : {why}
+Moved to {machine}	Moved to {machine}	Déplacé vers {machine}
+Skipped a wake: today's turns cost ${spent}, past the daily budget of ${budget}. Wakes resume tomorrow; your messages still run.	Skipped a wake: today's turns cost ${spent}, past the daily budget of ${budget}. Wakes resume tomorrow; your messages still run.	Réveil sauté : les tours du jour ont coûté {spent} $, au-delà du budget de {budget} $ par jour. Les réveils reprennent demain ; vos messages passent toujours.
+Skipped a trigger: today's turns cost ${spent}, past the daily budget of ${budget}. Wakes resume tomorrow; your messages still run.	Skipped a trigger: today's turns cost ${spent}, past the daily budget of ${budget}. Wakes resume tomorrow; your messages still run.	Déclencheur sauté : les tours du jour ont coûté {spent} $, au-delà du budget de {budget} $ par jour. Les réveils reprennent demain ; vos messages passent toujours.
+Skipped Routine · {name}: today's turns cost ${spent}, past the daily budget of ${budget}. Wakes resume tomorrow; your messages still run.	Skipped Routine · {name}: today's turns cost ${spent}, past the daily budget of ${budget}. Wakes resume tomorrow; your messages still run.	Routine {name} sautée : les tours du jour ont coûté {spent} $, au-delà du budget de {budget} $ par jour. Les réveils reprennent demain ; vos messages passent toujours.
+Event dropped: more than {count} arrived this hour. {event}	Event dropped: more than {count} arrived this hour. {event}	Événement ignoré : plus de {count} sont arrivés cette heure. {event}
+More events were dropped this hour; they are not listed.	More events were dropped this hour; they are not listed.	D'autres événements ont été ignorés cette heure ; ils ne sont pas listés.
+Held {what}: {name} is paused. It runs once {again} resumes.	Held {what}: {name} is paused. It runs once {again} resumes.	En attente, {what} : {name} est en pause. Cela part dès que {again} reprend.
+Held {what}: mochis are paused. It runs once mochis resume.	Held {what}: mochis are paused. It runs once mochis resume.	En attente, {what} : les mochis sont en pause. Cela part dès qu'ils reprennent.
+Held {what}: {name} is archived. It will not run.	Held {what}: {name} is archived. It will not run.	En attente, {what} : {name} est archivé. Cela ne partira pas.
+Held {what}: {provider} is turned off on this machine. It runs once {again} is turned on in Settings > Providers, or {name} moves to another model.	Held {what}: {provider} is turned off on this machine. It runs once {again} is turned on in Settings > Providers, or {name} moves to another model.	En attente, {what} : {provider} est désactivé sur cette machine. Cela part dès que {again} est activé dans Réglages > Fournisseurs, ou que {name} change de modèle.
+Held {what}: today's turns cost ${spent}, past the daily budget of ${budget}. It runs tomorrow, or once the budget is raised.	Held {what}: today's turns cost ${spent}, past the daily budget of ${budget}. It runs tomorrow, or once the budget is raised.	En attente, {what} : les tours du jour ont coûté {spent} $, au-delà du budget de {budget} $ par jour. Cela part demain, ou dès que le budget est relevé.
+the turn its background work asked for	the turn its background work asked for	le tour demandé par son travail en arrière-plan
+a message from another thread	a message from another thread	un message d'une autre conversation
+the results of its subagents or a workflow	the results of its subagents or a workflow	les résultats de ses sous-agents ou d'un workflow
+news of a pull request	news of a pull request	des nouvelles d'une pull request
+the next turn of its goal	the next turn of its goal	le prochain tour de son objectif
+GitHub shows no pull request #{number} in {repository} to this login.	GitHub shows no pull request #{number} in {repository} to this login.	GitHub ne montre aucune pull request n° {number} dans {repository} à ce compte.
+GitHub gave an answer that Boite does not understand.	GitHub gave an answer that Boite does not understand.	GitHub a donné une réponse que Boite ne comprend pas.
+the core is stopping; reconnect before sending another prompt	the core is stopping; reconnect before sending another prompt	Boite s'arrête sur cette machine. Envoyez à nouveau une fois la connexion revenue.
+{name} does not answer: {error}	{name} does not answer: {error}	{name} ne répond pas : {error}
+git {what} did not answer within {seconds} s	git {what} did not answer within {seconds} s	git {what} n'a pas répondu en {seconds} s
+thread "{title}" ({id}) works there: archive it first ({folder})	thread "{title}" ({id}) works there: archive it first ({folder})	la conversation « {title} » ({id}) y travaille : archivez-la d'abord ({folder})
+thread "{title}" ({id}) is still running there: wait for it to finish ({folder})	thread "{title}" ({id}) is still running there: wait for it to finish ({folder})	la conversation « {title} » ({id}) y tourne encore : attendez sa fin ({folder})
+git worktree remove failed for {folder}: {why}	git worktree remove failed for {folder}: {why}	git n'a pas pu supprimer le worktree {folder} : {why}
+a turn carries at most {most} attachments, this one has {count}	a turn carries at most {most} attachments, this one has {count}	un message porte au plus {most} pièces jointes, celui-ci en a {count}
+the attachments weigh {size} MB together, over the {most} MB one turn may carry	the attachments weigh {size} MB together, over the {most} MB one turn may carry	les pièces jointes pèsent {size} Mo en tout, plus que les {most} Mo que porte un message
+{label}: {size} MB is over the {most} MB a file may weigh	{label}: {size} MB is over the {most} MB a file may weigh	{label} : {size} Mo, plus que les {most} Mo que peut peser un fichier
+{label}: {type} is not an image format an agent reads ({formats})	{label}: {type} is not an image format an agent reads ({formats})	{label} : {type} n'est pas un format d'image qu'un agent lit ({formats})
+This file is too large to open here. It is on the machine of the conversation: {path}	This file is too large to open here. It is on the machine of the conversation: {path}	Ce fichier est trop gros pour être ouvert ici. Il est sur la machine de la conversation : {path}
+{path} cannot be read: {error}	{path} cannot be read: {error}	{path} ne peut pas être lu : {error}
+the agent browser cannot start on {machine}: {reason}	the agent browser cannot start on {machine}: {reason}	le navigateur des agents ne peut pas démarrer sur {machine} : {reason}
+the agent browser could not start on {machine}: {error}	the agent browser could not start on {machine}: {error}	le navigateur des agents n'a pas pu démarrer sur {machine} : {error}
+the browser refused these cookies: {error}	the browser refused these cookies: {error}	le navigateur a refusé ces cookies : {error}
+the recording was discarded because the agent's turn ended while it was running: stop it with recording-stop in the turn that started it	the recording was discarded because the agent's turn ended while it was running: stop it with recording-stop in the turn that started it	l'enregistrement a été jeté : le tour de l'agent a fini pendant qu'il tournait
+the recording was thrown away: its tab showed a Google Cloud console page while it ran, and pictures of the console are off, as they can show an OAuth client secret; record again away from the console, and read the console with browser snapshot	the recording was thrown away: its tab showed a Google Cloud console page while it ran, and pictures of the console are off, as they can show an OAuth client secret; record again away from the console, and read the console with browser snapshot	l'enregistrement a été jeté : son onglet a montré une page de la console Google Cloud, dont Boite ne garde aucune image car elle peut afficher un secret OAuth
+Tailscale is not running on this machine; start it, then invite again	Tailscale is not running on this machine; start it, then invite again	Tailscale ne tourne pas sur cette machine ; lancez-le, puis invitez à nouveau
+Tailscale is not connected on this machine; sign in, then invite again	Tailscale is not connected on this machine; sign in, then invite again	Tailscale n'est pas connecté sur cette machine ; connectez-le, puis invitez à nouveau
+Tailscale Funnel needs a tailscale.com tailnet, and this machine is on another one (Headscale has no Funnel); ask the other owner to invite you, or invite them onto your tailnet	Tailscale Funnel needs a tailscale.com tailnet, and this machine is on another one (Headscale has no Funnel); ask the other owner to invite you, or invite them onto your tailnet	Tailscale Funnel demande un tailnet de tailscale.com, et cette machine est sur un autre (Headscale n'a pas de Funnel) ; demandez à l'autre personne de vous inviter, ou invitez-la sur votre tailnet
+the tailscale command was not found on this machine; install Tailscale to invite someone from another network	the tailscale command was not found on this machine; install Tailscale to invite someone from another network	la commande tailscale est introuvable sur cette machine ; installez Tailscale pour inviter quelqu'un d'un autre réseau
+Tailscale already serves something else on ports 8443 and 10000 of this machine, the ones Funnel offers besides 443	Tailscale already serves something else on ports 8443 and 10000 of this machine, the ones Funnel offers besides 443	Tailscale sert déjà autre chose sur les ports 8443 et 10000 de cette machine, ceux que Funnel propose en plus du 443
+Tailscale Funnel needs HTTPS certificates; turn them on at {page}, then invite again	Tailscale Funnel needs HTTPS certificates; turn them on at {page}, then invite again	Tailscale Funnel demande des certificats HTTPS ; activez-les sur {page}, puis invitez à nouveau
+the tailnet policy does not give this machine the "funnel" node attribute; add it in the Tailscale admin console, then invite again	the tailnet policy does not give this machine the "funnel" node attribute; add it in the Tailscale admin console, then invite again	la politique du tailnet ne donne pas à cette machine l'attribut « funnel » ; ajoutez-le dans la console d'administration de Tailscale, puis invitez à nouveau
+Tailscale refused to change what this machine serves; run "tailscale set --operator=$USER" as an administrator, then invite again	Tailscale refused to change what this machine serves; run "tailscale set --operator=$USER" as an administrator, then invite again	Tailscale a refusé de changer ce que sert cette machine ; lancez « tailscale set --operator=$USER » en administrateur, puis invitez à nouveau
+at most {most} contacts; remove one first	at most {most} contacts; remove one first	au plus {most} contacts ; retirez-en un d'abord
+at most {most} open invitations; cancel them or wait for one to be used or to expire	at most {most} open invitations; cancel them or wait for one to be used or to expire	au plus {most} invitations ouvertes ; annulez-en une, ou attendez qu'une serve ou expire
+{name} refused the join: {who}'s clock and this machine's are {apart} apart; turn automatic time on on both machines, then join again	{name} refused the join: {who}'s clock and this machine's are {apart} apart; turn automatic time on on both machines, then join again	{name} a refusé : l'horloge de {who} et celle de cette machine ont {apart} d'écart ; activez l'heure automatique sur les deux machines, puis réessayez
+{name} refused the join ({status}: {said})	{name} refused the join ({status}: {said})	{name} a refusé ({status} : {said})
+{name} refused the join: {why}	{name} refused the join: {why}	{name} a refusé : {why}
+{name} answered with keys other than its invitation's	{name} answered with keys other than its invitation's	{name} a répondu avec d'autres clés que celles de son invitation
+{name} answered the join with something it did not sign	{name} answered the join with something it did not sign	{name} a répondu par quelque chose qu'il n'a pas signé
+{name} answered another join	{name} answered another join	{name} a répondu à une autre demande
+{name} did not answer ({why}); open its project while it is on	{name} did not answer ({why}); open its project while it is on	{name} n'a pas répondu ({why}) ; ouvrez son projet pendant qu'il est allumé
+Could not start the sign-in to {name}: {why}	Could not start the sign-in to {name}: {why}	La connexion à {name} n'a pas pu commencer : {why}
+Could not reach the MCP server at {address}	Could not reach the MCP server at {address}	Le serveur MCP {address} est injoignable
+Could not reach the sign-in of {name}: {why}	Could not reach the sign-in of {name}: {why}	La connexion de {name} est injoignable : {why}
+Could not reach {address}	Could not reach {address}	{address} est injoignable
+{server} publishes no authorization server metadata	{server} publishes no authorization server metadata	{server} ne dit pas comment s'y connecter
+The authorization server sent an oversized answer	The authorization server sent an oversized answer	Le serveur d'autorisation a envoyé une réponse trop longue
+The server's metadata name no authorization server	The server's metadata name no authorization server	Le serveur ne nomme aucun serveur d'autorisation
+The server's metadata describe {name}, not {target}	The server's metadata describe {name}, not {target}	Le serveur décrit {name}, et non {target}
+The authorization server's metadata name another issuer than {issuer}	The authorization server's metadata name another issuer than {issuer}	Le serveur d'autorisation se dit autre que {issuer}
+{server} does not offer PKCE with S256, which an MCP sign-in requires	{server} does not offer PKCE with S256, which an MCP sign-in requires	{server} ne propose pas PKCE avec S256, qu'une connexion MCP exige
+The authorization server offers no client authentication Boite supports	The authorization server offers no client authentication Boite supports	Le serveur d'autorisation ne propose aucune authentification que Boite connaît
+The authorization server refused Boite's registration ({refusal})	The authorization server refused Boite's registration ({refusal})	Le serveur d'autorisation a refusé d'enregistrer Boite ({refusal})
+The registration returned no client ID	The registration returned no client ID	L'enregistrement n'a donné aucun identifiant client
+The registration returned no client secret for a confidential client	The registration returned no client secret for a confidential client	L'enregistrement n'a donné aucun secret pour un client confidentiel
+The sign-in page came back from another authorization server	The sign-in page came back from another authorization server	La page de connexion est revenue d'un autre serveur d'autorisation
+The sign-in did not complete ({code})	The sign-in did not complete ({code})	La connexion n'a pas abouti ({code})
+The sign-in did not complete	The sign-in did not complete	La connexion n'a pas abouti
+The sign-in page came back without a code	The sign-in page came back without a code	La page de connexion est revenue sans code
+The authorization server returned no usable access token	The authorization server returned no usable access token	Le serveur d'autorisation n'a donné aucun jeton utilisable
+The authorization server returned a token type other than Bearer	The authorization server returned a token type other than Bearer	Le serveur d'autorisation a donné un jeton d'un autre type que Bearer
+port {port} is taken by another program, and the sign-in comes back to {address} only, the redirect address of your own client: close that program, then sign in again	port {port} is taken by another program, and the sign-in comes back to {address} only, the redirect address of your own client: close that program, then sign in again	le port {port} est pris par un autre programme, et la connexion ne revient que sur {address}, l'adresse de retour de votre client : fermez ce programme, puis reconnectez-vous
+The server changed while its sign-in started	The server changed while its sign-in started	Le serveur a changé pendant que la connexion commençait
+The authorization server needs a client secret	The authorization server needs a client secret	Le serveur d'autorisation demande un secret client
+The authorization server takes no client secret Boite can send	The authorization server takes no client secret Boite can send	Le serveur d'autorisation n'accepte aucun secret client que Boite sache envoyer
+The sign-in of {name} takes no client secret Boite can send	The sign-in of {name} takes no client secret Boite can send	La connexion de {name} n'accepte aucun secret client que Boite sache envoyer
+The authorization server refused the token request ({refusal})	The authorization server refused the token request ({refusal})	Le serveur d'autorisation a refusé de donner un jeton ({refusal})
+The sign-in was cancelled or the server changed while it completed	The sign-in was cancelled or the server changed while it completed	La connexion a été annulée, ou le serveur a changé avant sa fin
+xcrun simctl boot failed: {why}	xcrun simctl boot failed: {why}	le simulateur n'a pas démarré : {why}
+xcrun simctl bootstatus failed: {why}	xcrun simctl bootstatus failed: {why}	le simulateur n'a pas fini de démarrer : {why}
+{path} has no readable name	{path} has no readable name	{path} n'a pas de nom lisible
+{path} is in too many folders	{path} is in too many folders	{path} est sous trop de dossiers
+{path} is a link or something else that is no file: replace it with one	{path} is a link or something else that is no file: replace it with one	{path} est un lien, ou autre chose qu'un fichier : remplacez-le par un fichier
+{path} is not text, and the machine it goes to takes nothing else; update Boite there	{path} is not text, and the machine it goes to takes nothing else; update Boite there	{path} n'est pas du texte, et la machine d'arrivée ne prend rien d'autre ; mettez Boite à jour là-bas
+No agent is signed in on {machine}	No agent is signed in on {machine}	Aucun agent n'est connecté sur {machine}
+The destination folder no longer matches the source project	The destination folder no longer matches the source project	Le dossier d'arrivée ne correspond plus au projet de départ
+The destination project changed during the move	The destination project changed during the move	Le projet d'arrivée a changé pendant le déplacement
+The destination checkout changed during the move	The destination checkout changed during the move	Les fichiers d'arrivée ont changé pendant le déplacement
+{machine} did not say that it has the mochi ({reason}); it is asked again until it does, and the mochi waits here	{machine} did not say that it has the mochi ({reason}); it is asked again until it does, and the mochi waits here	{machine} n'a pas dit avoir reçu le mochi ({reason}) ; Boite redemande jusqu'à sa réponse, et le mochi attend ici
+The mochi has not moved	The mochi has not moved	Le mochi n'a pas été déplacé
+{name} comes to {weight} bytes, more than a move carries; shorten its instructions first	{name} comes to {weight} bytes, more than a move carries; shorten its instructions first	{name} pèse {weight} octets, plus qu'un déplacement n'en porte ; raccourcissez d'abord ses instructions
+First update Boite on {machine} to move {name} there: its brain holds more than its memory and rules, and that one takes nothing else	First update Boite on {machine} to move {name} there: its brain holds more than its memory and rules, and that one takes nothing else	Mettez d'abord Boite à jour sur {machine} pour y déplacer {name} : son brain contient plus que sa mémoire et ses règles, et cette version ne prend rien d'autre
+Update Boite on {machine}: it cannot take a mochi from another machine yet	Update Boite on {machine}: it cannot take a mochi from another machine yet	Mettez Boite à jour sur {machine} : cette version ne sait pas recevoir un mochi d'une autre machine
+{machine} takes none of the files of the mochi	{machine} takes none of the files of the mochi	{machine} ne prend aucun des fichiers du mochi
+{machine} already has its own contacts mochi; reset or pause one of them, a machine runs one of each built-in mochi	{machine} already has its own contacts mochi; reset or pause one of them, a machine runs one of each built-in mochi	{machine} a déjà son propre mochi des contacts ; réinitialisez ou mettez en pause l'un des deux, une machine n'en fait tourner qu'un de chaque sorte
+remoteAccess is off. Turn on Remote access in Settings, Experiments.	remoteAccess is off. Turn on Remote access in Settings, Experiments.	L'accès distant est désactivé. Activez-le dans Réglages, Expériences.
+the folder {folder} of project {name} does not exist	the folder {folder} of project {name} does not exist	le dossier {folder} du projet {name} n'existe pas
+Cancel the move to another machine before moving this thread to another project	Cancel the move to another machine before moving this thread to another project	Annulez le déplacement vers une autre machine avant de changer cette conversation de projet
+thread {id} is already in project {name}	thread {id} is already in project {name}	la conversation {id} est déjà dans le projet {name}
+sub-thread {id} has a turn running or queued; stop it before moving the thread	sub-thread {id} has a turn running or queued; stop it before moving the thread	le sous-agent {id} de cette conversation travaille ou attend ; arrêtez-le avant de la déplacer
+thread {id} moved to {folder} meanwhile	thread {id} moved to {folder} meanwhile	la conversation {id} est passée dans {folder} entre-temps
+a mochi's thread stays its own and cannot move to a project	a mochi's thread stays its own and cannot move to a project	la conversation d'un mochi reste la sienne et ne va dans aucun projet
+a sub-thread moves with its parent; move the parent thread instead	a sub-thread moves with its parent; move the parent thread instead	un sous-agent se déplace avec sa conversation ; déplacez plutôt celle-ci
+cannot move an archived thread	cannot move an archived thread	une conversation archivée ne se déplace pas
+an incognito conversation cannot be moved: it is erased when it is left	an incognito conversation cannot be moved: it is erased when it is left	une conversation privée ne se déplace pas : elle est effacée quand on la quitte
+Cancel the move to another project before moving this thread to another machine	Cancel the move to another project before moving this thread to another machine	Annulez le déplacement vers un autre projet avant de changer cette conversation de machine
+Only an active project conversation can move between machines	Only an active project conversation can move between machines	Seule une conversation active d'un projet change de machine
+This conversation has no available project to move	This conversation has no available project to move	Cette conversation n'a pas de projet qui puisse changer de machine
+Send or clear the queued messages before moving this thread	Send or clear the queued messages before moving this thread	Envoyez ou effacez les messages en attente avant de déplacer cette conversation
+Close the open terminals before moving this thread	Close the open terminals before moving this thread	Fermez les terminaux ouverts avant de déplacer cette conversation
+Stop the background work, subagents or other move before moving this thread	Stop the background work, subagents or other move before moving this thread	Arrêtez le travail en arrière-plan, les sous-agents ou l'autre déplacement avant de déplacer cette conversation
+The owner already chose a destination	The owner already chose a destination	Une destination a déjà été choisie
+{machine} does not let the other machines of its group send it conversations: that is a switch in its settings	{machine} does not let the other machines of its group send it conversations: that is a switch in its settings	{machine} n'accepte pas les conversations des autres machines de son groupe : cela s'active dans ses réglages
+The destination returned an unreadable project list	The destination returned an unreadable project list	La machine d'arrivée a donné une liste de projets illisible
+The destination did not prepare a thread	The destination did not prepare a thread	La machine d'arrivée n'a pas préparé de conversation
+The destination no longer has a matching project	The destination no longer has a matching project	La machine d'arrivée n'a plus de projet correspondant
+The thread is working in a different Git repository from its project	The thread is working in a different Git repository from its project	La conversation travaille dans un autre dépôt Git que celui de son projet
+Finish or undo the merge in this folder before moving this thread	Finish or undo the merge in this folder before moving this thread	Terminez ou annulez la fusion dans ce dossier avant de déplacer cette conversation
+Commit and push the changes of the submodules before moving this thread	Commit and push the changes of the submodules before moving this thread	Commitez et poussez les changements des sous-modules avant de déplacer cette conversation
+The name of {name} is not text: rename it before moving this thread	The name of {name} is not text: rename it before moving this thread	Le nom de {name} n'est pas du texte : renommez-le avant de déplacer cette conversation
+{name} is a Git repository of its own: move it out of this folder before moving this thread	{name} is a Git repository of its own: move it out of this folder before moving this thread	{name} est un dépôt Git à part : sortez-le de ce dossier avant de déplacer cette conversation
+This move has a branch here already	This move has a branch here already	Ce déplacement a déjà une branche ici
+The Git work did not arrive whole	The Git work did not arrive whole	Le travail Git n'est pas arrivé entier
+The commits that arrived are not those that were announced	The commits that arrived are not those that were announced	Les commits arrivés ne sont pas ceux annoncés
+{path} was changed since it came, so it stays	{path} was changed since it came, so it stays	{path} a changé depuis son arrivée, et reste donc
+not enough free space for {name}: {needed} needed, {free} free	not enough free space for {name}: {needed} needed, {free} free	pas assez de place pour {name} : il faut {needed}, il reste {free}
+the disk is full at {far} of {whole} of {name}; make some room, then install again to resume	the disk is full at {far} of {whole} of {name}; make some room, then install again to resume	le disque est plein après {far} sur {whole} de {name} ; faites de la place, puis relancez pour reprendre
+{error} at {far} of {whole}, and {tries} retries did not get past it; install again to resume	{error} at {far} of {whole}, and {tries} retries did not get past it; install again to resume	{error} après {far} sur {whole}, malgré {tries} essais ; relancez pour reprendre
+{id} has nothing Boite installed	{id} has nothing Boite installed	Boite n'a rien installé pour {id}
+an install of {id} is already running	an install of {id} is already running	{id} est déjà en cours d'installation
+an install of {id} is running	an install of {id} is running	{id} est en cours d'installation
+{id} is running {count} process right now	{id} is running {count} process right now	{id} fait tourner {count} processus en ce moment
+{id} is running {count} processes right now	{id} is running {count} processes right now	{id} fait tourner {count} processus en ce moment
+{id} requires {arch}; this machine is {here}	{id} requires {arch}; this machine is {here}	{id} demande {arch} ; cette machine est {here}
+{name} has nothing for Boite to install on this platform	{name} has nothing for Boite to install on this platform	{name} n'a rien que Boite puisse installer sur ce système
+{name} is being updated or removed	{name} is being updated or removed	{name} est en cours de mise à jour ou de suppression
+{id} is up to date on {version}	{id} is up to date on {version}	{id} est à jour, en {version}
+the download was cancelled	the download was cancelled	le téléchargement a été annulé
+{name} is already updating	{name} is already updating	{name} se met déjà à jour
+{name} is already on its newest known version	{name} is already on its newest known version	{name} est déjà à sa dernière version connue
+{name} has no update Boite can run on this machine	{name} has no update Boite can run on this machine	{name} n'a pas de mise à jour que Boite puisse lancer sur cette machine
+{name} runs from {program}, a copy no installer owns, and {user} cannot write {folder} ({error}), so Boite cannot put {version} in its place. Let {owner} write that folder, or replace the program by hand with {member} from the npm package {package}.	{name} runs from {program}, a copy no installer owns, and {user} cannot write {folder} ({error}), so Boite cannot put {version} in its place. Let {owner} write that folder, or replace the program by hand with {member} from the npm package {package}.	{name} tourne depuis {program}, une copie qu'aucun installeur ne gère, et {user} ne peut pas écrire dans {folder} ({error}) : Boite ne peut donc pas y mettre {version}. Donnez à {owner} le droit d'écrire dans ce dossier, ou remplacez le programme à la main par {member} du paquet npm {package}.
+{name} runs from {program}, a copy no installer owns, and the npm registry has no {what} to put in its place: no {version} program is published for this system. Install {again} with its own installer, which Boite then updates through it.	{name} runs from {program}, a copy no installer owns, and the npm registry has no {what} to put in its place: no {version} program is published for this system. Install {again} with its own installer, which Boite then updates through it.	{name} tourne depuis {program}, une copie qu'aucun installeur ne gère, et le registre npm n'a pas {what} : aucun programme {version} n'est publié pour ce système. Installez {again} avec son propre installeur, par lequel Boite le mettra ensuite à jour.
+the npm registry answered {status} for {what}	the npm registry answered {status} for {what}	le registre npm a répondu {status} pour {what}
+the npm registry answered another package than {what}	the npm registry answered another package than {what}	le registre npm a répondu un autre paquet que {what}
+the npm registry named {archive} as the tarball of {what}, outside {registry}	the npm registry named {archive} as the tarball of {what}, outside {registry}	le registre npm donne {archive} comme archive de {what}, hors de {registry}
+the npm registry gave no SHA-512 integrity for {what}	the npm registry gave no SHA-512 integrity for {what}	le registre npm n'a donné aucune empreinte SHA-512 pour {what}
+{archive} hashes to sha512-{found}, the npm registry named sha512-{digest}	{archive} hashes to sha512-{found}, the npm registry named sha512-{digest}	{archive} a pour empreinte sha512-{found}, et le registre npm annonçait sha512-{digest}
+the npm registry named no version for {what}	the npm registry named no version for {what}	le registre npm n'a donné aucune version pour {what}
+not enough free space to update {name}: {needed} MB needed in {folder}, {free} MB free	not enough free space to update {name}: {needed} MB needed in {folder}, {free} MB free	pas assez de place pour mettre à jour {name} : il faut {needed} Mo dans {folder}, il reste {free} Mo
+{path} is reached through a link	{path} is reached through a link	{path} passe par un lien
+{program} could not be moved aside ({error}), so it was not replaced	{program} could not be moved aside ({error}), so it was not replaced	{program} n'a pas pu être mis de côté ({error}) et n'a donc pas été remplacé
+{version} could not take the place of {program} ({error}); the copy that ran before stays	{version} could not take the place of {program} ({error}); the copy that ran before stays	{version} n'a pas pu prendre la place de {program} ({error}) ; la copie d'avant reste
+`apt-get update` could not read the package index: {why}	`apt-get update` could not read the package index: {why}	`apt-get update` n'a pas pu lire la liste des paquets : {why}
+apt names no release of {name} in {folder}	apt names no release of {name} in {folder}	apt ne connaît aucune version de {name} dans {folder}
+Boite was closed before it was done	Boite was closed before it was done	Boite a été fermée avant la fin
+{name} ran its updater and still reports {version}: {why}	{name} ran its updater and still reports {version}: {why}	{name} a lancé sa mise à jour et se dit toujours en {version} : {why}
+{name} ran its updater and still reports {version}	{name} ran its updater and still reports {version}	{name} a lancé sa mise à jour et se dit toujours en {version}
+there is no npm any more	there is no npm any more	npm n'est plus là
+{broken}; Boite put back {before}, which reports {now}; {skips}	{broken}; Boite put back {before}, which reports {now}; {skips}	{broken} ; Boite a remis {before}, qui se dit en {now} ; {skips}
+{broken}; Boite put back {before}; {skips}	{broken}; Boite put back {before}; {skips}	{broken} ; Boite a remis {before} ; {skips}
+{broken}, and Boite did not know the version to put back; {skips}	{broken}, and Boite did not know the version to put back; {skips}	{broken}, et Boite ne savait pas quelle version remettre ; {skips}
+{broken}, and putting back {before} failed: {why}; {skips}	{broken}, and putting back {before} failed: {why}; {skips}	{broken}, et {before} n'a pas pu être remis : {why} ; {skips}
+{broken}, and {before} put back does not start either ({why}); {skips}	{broken}, and {before} put back does not start either ({why}); {skips}	{broken}, et {before}, remis en place, ne démarre pas non plus ({why}) ; {skips}
+`{label}` left {name} unable to start ({why})	`{label}` left {name} unable to start ({why})	après `{label}`, {name} ne démarre plus ({why})
+Boite skips {version} until a newer release	Boite skips {version} until a newer release	Boite passe {version} jusqu'à une version plus récente
+{name} did not answer `{label}` within {seconds} s	{name} did not answer `{label}` within {seconds} s	{name} n'a pas répondu à `{label}` en {seconds} s
+`{label}` exited with a signal: {why}	`{label}` exited with a signal: {why}	`{label}` a été arrêté par un signal : {why}
+`{label}` exited with a signal	`{label}` exited with a signal	`{label}` a été arrêté par un signal
+`{label}` exited with {code}: {why}	`{label}` exited with {code}: {why}	`{label}` s'est arrêté avec le code {code} : {why}
+`{label}` exited with {code}	`{label}` exited with {code}	`{label}` s'est arrêté avec le code {code}
+{name} is not on this machine any more	{name} is not on this machine any more	{name} n'est plus sur cette machine
+{name} printed no version	{name} printed no version	{name} n'a donné aucune version
+{name} named no latestVersion when asked for updates	{name} named no latestVersion when asked for updates	{name} n'a pas dit quelle est sa dernière version
+{name}, which this plugin runs with, could not be downloaded: {why}	{name}, which this plugin runs with, could not be downloaded: {why}	{name}, dont ce plugin a besoin, n'a pas pu être téléchargé : {why}
+could not remove {folder}: another program still uses it ({why}).	could not remove {folder}: another program still uses it ({why}).	{folder} n'a pas pu être supprimé : un autre programme s'en sert encore ({why}).
+git init failed in {folder}: {why}	git init failed in {folder}: {why}	git n'a pas pu préparer {folder} : {why}
+git could not fetch {at} from {url}: {why}	git could not fetch {at} from {url}: {why}	git n'a pas pu télécharger {at} depuis {url} : {why}
+{file} at {commit} is {size} bytes, past the {most} a manifest may take	{file} at {commit} is {size} bytes, past the {most} a manifest may take	{file} en {commit} fait {size} octets, plus que les {most} permis
+git could not read {path} at {commit}: {why}	git could not read {path} at {commit}: {why}	git n'a pas pu lire {path} en {commit} : {why}
+the folder {folder} does not exist any more: it was deleted, moved or renamed	the folder {folder} does not exist any more: it was deleted, moved or renamed	le dossier {folder} n'existe plus : il a été supprimé, déplacé ou renommé
+git {what} failed: {why}	git {what} failed: {why}	git {what} a échoué : {why}
+{folder} is not inside a git repository: {why}	{folder} is not inside a git repository: {why}	{folder} n'est pas dans un dépôt git : {why}
+files.write path could not be saved: {path}: {error}	files.write path could not be saved: {path}: {error}	{path} n'a pas pu être enregistré : {error}
+the attachment upload expired: send its bytes again	the attachment upload expired: send its bytes again	la pièce jointe a mis trop longtemps à arriver : ajoutez-la à nouveau
+{name} is an experiment, which this build of Boite does not have.	{name} is an experiment, which this build of Boite does not have.	{name} est une expérience que cette version de Boite n'a pas.
+this agent has not listed its commands yet	this agent has not listed its commands yet	cet agent n'a pas encore donné la liste de ses commandes
+a template named {name} already exists in this project; save the plan under a new name	a template named {name} already exists in this project; save the plan under a new name	un modèle nommé {name} existe déjà dans ce projet ; enregistrez le plan sous un autre nom
+no subscription proxy is configured: the owner sets one up in Settings > Providers > Subscription proxy	no subscription proxy is configured: the owner sets one up in Settings > Providers > Subscription proxy	aucun proxy d'abonnement n'est configuré : il se règle dans Réglages > Fournisseurs > Proxy d'abonnement
+{id} provides {name} but ships no executable.	{id} provides {name} but ships no executable.	{id} propose {name} mais n'apporte aucun programme.
+{id} ships no executable.	{id} ships no executable.	{id} n'apporte aucun programme.
+{id} provides no {what}.	{id} provides no {what}.	{id} n'apporte pas de {what}.
+the live stream of {name} ended	the live stream of {name} ended	l'image en direct de {name} s'est arrêtée
+the live stream of {name} ended before its clipboard was set	the live stream of {name} ended before its clipboard was set	l'image en direct de {name} s'est arrêtée avant que son presse-papiers soit rempli
+{name} did not confirm its clipboard	{name} did not confirm its clipboard	{name} n'a pas confirmé son presse-papiers
+the device clipboard needs an Android device: {why}	the device clipboard needs an Android device: {why}	le presse-papiers demande un appareil Android : {why}
+the device clipboard needs the live stream: {how}	the device clipboard needs the live stream: {how}	le presse-papiers demande l'image en direct : {how}
+{folder} is not a git repository: it has no worktrees	{folder} is not a git repository: it has no worktrees	{folder} n'est pas un dépôt git : il n'a pas de worktrees
+{tries} worktrees already carry the generated name {name}: try creating the thread again	{tries} worktrees already carry the generated name {name}: try creating the thread again	{tries} worktrees portent déjà le nom {name} : créez à nouveau la conversation
+cannot name {name}: {tries} branches already carry the name {slug}	cannot name {name}: {tries} branches already carry the name {slug}	{name} ne peut pas être nommée : {tries} branches portent déjà le nom {slug}
+{path} has files that are not committed	{path} has files that are not committed	{path} a des fichiers qui ne sont pas commités
+This conversation is not that of a mochi	This conversation is not that of a mochi	Cette conversation n'est pas celle d'un mochi
+no install of {id} is running	no install of {id} is running	aucune installation de {id} n'est en cours
+{machine} no longer looks after the projects of this machine	{machine} no longer looks after the projects of this machine	{machine} ne s'occupe plus des projets de cette machine
+the {name} agent could not run: {said}	the {name} agent could not run: {said}	L'agent {name} n'a pas pu tourner : {said}
+the {name} agent could not run	the {name} agent could not run	L'agent {name} n'a pas pu tourner
+the host ended	the host ended	le programme de Boite qui porte les agents s'est arrêté
+The MCP server could not run: {error}	The MCP server could not run: {error}	Le serveur MCP n'a pas pu tourner : {error}
+{host} cannot be reached: {why}	{host} cannot be reached: {why}	{host} est injoignable : {why}
+The MCP server wrote an oversized response	The MCP server wrote an oversized response	Le serveur MCP a écrit une réponse trop longue
+Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Shrink the instruction files the agent loads (AGENTS.md, CLAUDE.md) or what it reads at once, or raise the token limit in Settings, Advanced, Automatic compaction, then write to the thread.	Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Shrink the instruction files the agent loads (AGENTS.md, CLAUDE.md) or what it reads at once, or raise the token limit in Settings, Advanced, Automatic compaction, then write to the thread.	Claude n'a pas pu compacter cette conversation : ce que porte chaque demande a rempli la limite de compactage en trois tours, trois fois de suite, donc Boite ne la reprend pas. Raccourcissez les fichiers d'instructions que l'agent charge (AGENTS.md, CLAUDE.md) ou ce qu'il lit d'un coup, ou relevez la limite de jetons dans Réglages, Avancé, Compactage automatique, puis écrivez dans la conversation.
+Claude could not authenticate this account. Sign in again to reconnect.	Claude could not authenticate this account. Sign in again to reconnect.	Claude n'a pas reconnu ce compte. Reconnectez-le.
+Claude refused this request; the account is still signed in.	Claude refused this request; the account is still signed in.	Claude a refusé cette demande ; le compte reste connecté.
+The organisation of this login does not allow Claude Code.	The organisation of this login does not allow Claude Code.	L'organisation de ce compte n'autorise pas Claude Code.
+This Claude account is on hold.	This Claude account is on hold.	Ce compte Claude est suspendu.
+Claude reported a billing problem on this account.	Claude reported a billing problem on this account.	Claude signale un problème de paiement sur ce compte.
+This {vendor} account has hit its rate limit.	This {vendor} account has hit its rate limit.	Ce compte {vendor} a atteint sa limite de débit.
+Claude is overloaded and refused the request.	Claude is overloaded and refused the request.	Claude est surchargé et a refusé la demande.
+Claude refused the request as invalid.	Claude refused the request as invalid.	Claude a refusé la demande, jugée invalide.
+The model this thread asks for does not exist.	The model this thread asks for does not exist.	Le modèle que demande cette conversation n'existe pas.
+The answer reached the model output limit.	The answer reached the model output limit.	La réponse a atteint la longueur maximale du modèle.
+Claude returned a server error.	Claude returned a server error.	Le serveur de Claude a répondu par une erreur.
+Claude stopped on an API error and gave no reason.	Claude stopped on an API error and gave no reason.	Claude s'est arrêté sur une erreur de l'API, sans dire pourquoi.
+Claude stopped on an API error ({error}).	Claude stopped on an API error ({error}).	Claude s'est arrêté sur une erreur de l'API ({error}).
+the turn ended on an API error	the turn ended on an API error	le tour a fini sur une erreur de l'API
+{name} no longer has this conversation ({reason}). Send the message again: Boite starts a new session that carries the conversation so far.	{name} no longer has this conversation ({reason}). Send the message again: Boite starts a new session that carries the conversation so far.	{name} n'a plus cette conversation ({reason}). Renvoyez le message : Boite ouvre une nouvelle session qui porte la conversation jusqu'ici.
+{name} could not open this conversation ({reason}). The session is kept: send the message again to retry.	{name} could not open this conversation ({reason}). The session is kept: send the message again to retry.	{name} n'a pas pu ouvrir cette conversation ({reason}). La session est gardée : renvoyez le message pour réessayer.
+The agent wrote no summary, so the conversation was not compacted.	The agent wrote no summary, so the conversation was not compacted.	L'agent n'a écrit aucun résumé, la conversation n'a donc pas été compactée.
+the agent stopped: {why}	the agent stopped: {why}	l'agent s'est arrêté : {why}
+{name} takes no images: send the prompt without them	{name} takes no images: send the prompt without them	{name} n'accepte pas d'images : envoyez la demande sans elles
+Antigravity has reached its quota or request limit.	Antigravity has reached its quota or request limit.	Antigravity a atteint son quota ou sa limite de demandes.
+The Antigravity connection was lost.	The Antigravity connection was lost.	La connexion d'Antigravity a été perdue.
+The Antigravity account for this conversation is temporarily unavailable.	The Antigravity account for this conversation is temporarily unavailable.	Le compte Antigravity de cette conversation est indisponible pour le moment.
+Antigravity timed out waiting for the server.	Antigravity timed out waiting for the server.	Antigravity a attendu le serveur trop longtemps.
+Antigravity lost its network connection.	Antigravity lost its network connection.	Antigravity a perdu le réseau.
+Antigravity stopped because of an error.	Antigravity stopped because of an error.	Antigravity s'est arrêté sur une erreur.
+Muse failed the turn and gave no reason	Muse failed the turn and gave no reason	Muse a échoué sans dire pourquoi
+Muse Code is not signed in: sign this account in from Providers ({said})	Muse Code is not signed in: sign this account in from Providers ({said})	Muse Code n'est pas connecté : connectez ce compte dans Fournisseurs ({said})
+The Muse host speaks MSP envelope version {other}, and Boite version {own}. Update Muse Code or Boite.	The Muse host speaks MSP envelope version {other}, and Boite version {own}. Update Muse Code or Boite.	Muse parle la version {other} du protocole MSP, et Boite la version {own}. Mettez à jour Muse Code ou Boite.
+Muse closed the session: {reason}	Muse closed the session: {reason}	Muse a fermé la session : {reason}
+Muse could not compact the context	Muse could not compact the context	Muse n'a pas pu compacter le contexte
+the codex agent failed the turn	the codex agent failed the turn	l'agent codex a échoué
+the pi agent failed the turn	the pi agent failed the turn	l'agent pi a échoué
+pi gave up retrying the request	pi gave up retrying the request	pi a cessé de réessayer la demande
+Claude Code did not start	Claude Code did not start	Claude Code n'a pas démarré
+the host has ended	the host has ended	le programme de Boite qui porte les agents s'est arrêté
+could not run {program}	could not run {program}	{program} n'a pas pu être lancé
+#archived-aside	This conversation is archived. Bring it back to ask about it.	Cette conversation est archivée. Restaurez-la pour poser une question à son sujet.
+#aside-unknown	{name} does not answer side questions.	{name} ne répond pas aux questions à part.
+#aside-busy	A side question is already being answered in this conversation.	Une question à part reçoit déjà sa réponse dans cette conversation.
+#aside-empty	Nothing was said here yet.	Rien n'a encore été dit ici.
+#aside-silent	The agent wrote no answer.	L'agent n'a rien répondu.
+#aside-gone	The answer to this side question is no longer there. Ask it again.	La réponse à cette question n'est plus là. Posez-la à nouveau.
+#file-gone	This file is no longer on this machine. Attach it again.	Ce fichier n'est plus sur cette machine. Joignez-le à nouveau.
+#file-changed	{file}: missing or changed upload on this machine. Attach the file again.	{file} : l'envoi manque ou a changé sur cette machine. Joignez le fichier à nouveau.
+#file-large	{name} is over the {max} MB a file may weigh.	{name} dépasse les {max} Mo qu'un fichier peut peser.
+#uploads-full	Cannot start another upload now.	Impossible de commencer un autre envoi pour le moment.
+#draft-agent	Choose an agent for this prompt, then send it again.	Choisissez un agent pour ce message, puis envoyez-le à nouveau.
+#draft-gone	This draft was sent, or taken back, in the meantime.	Ce brouillon a été envoyé ou repris entre-temps.
+#draft-private-over	The connection of this private message box is over.	La connexion de ce message privé est terminée.
+#activity-references	Activity commands do not accept page references.	Un objectif ou une boucle n'accepte pas de références de page.
+#archived-goal	This conversation is archived. Bring it back to give it a goal or a loop.	Cette conversation est archivée. Restaurez-la pour lui donner un objectif ou une boucle.
+#goal-review	Reviewed goals were removed. Start a plain /goal instead.	Les objectifs relus ont été retirés. Lancez un simple /goal.
+#goal-exists	This conversation already has a goal. Open it to review the goal.	Cette conversation a déjà un objectif. Ouvrez-la pour le relire.
+#goal-none	This conversation has no goal.	Cette conversation n'a pas d'objectif.
+#loop-none	This conversation has no loop.	Cette conversation n'a pas de boucle.
+#activity-complete	It is complete: nothing to pause.	C'est terminé : il n'y a rien à mettre en pause.
+#archived-resume	This conversation is archived. Bring it back to go on.	Cette conversation est archivée. Restaurez-la pour continuer.
+#loop-finished	This loop has finished all its iterations. Start a new one.	Cette boucle a fait toutes ses itérations. Lancez-en une nouvelle.
+#thread-child	This conversation belongs to another one. Delete that one instead.	Cette conversation dépend d'une autre. Supprimez plutôt celle-là.
+#thread-mochi	A mochi's thread goes when the mochi is archived.	La conversation d'un mochi part quand le mochi est archivé.
+#archived-write	This conversation is archived. Bring it back to write in it.	Cette conversation est archivée. Restaurez-la pour y écrire.
+#archived-project	The project of this conversation is archived. Bring it back to write in it.	Le projet de cette conversation est archivé. Restaurez-le pour y écrire.
+#edit-other	Only a message you sent can be edited.	Seul un message que vous avez envoyé peut être modifié.
+#fork-project	Only a conversation of a project can be forked into a worktree.	Seule la conversation d'un projet peut être dupliquée dans un worktree.
+#fork-commit	{folder} has no commit to start from.	{folder} n'a aucun commit d'où partir.
+#fork-writing	This message is still being written. Fork once it is complete.	Ce message est encore en cours d'écriture. Dupliquez la conversation une fois qu'il est terminé.
+#archived-fork	This conversation is archived. Bring it back to go on from it.	Cette conversation est archivée. Restaurez-la pour repartir d'elle.
+#fork-incognito	An incognito conversation cannot be forked: the copy would outlive it.	Une conversation incognito ne peut pas être dupliquée : la copie lui survivrait.
+#fork-mochi	The conversation of a mochi has no project to fork into.	La conversation d'un mochi n'a pas de projet où la dupliquer.
+#thread-running	{name} is running. Stop it first.	{name} est en cours. Arrêtez-la d'abord.
+#selection-changed	The account or the model of this conversation has just changed. Check them, then send it again.	Le compte ou le modèle de cette conversation vient de changer. Vérifiez-les, puis envoyez à nouveau.
+#account-removed	The account of this message was removed. Choose another one, then write it again.	Le compte de ce message a été supprimé. Choisissez-en un autre, puis écrivez-le à nouveau.
+#prompt-gone	This prompt no longer waits for you.	Ce message ne vous attend plus.
+#thread-moved	This conversation moved to {folder} meanwhile.	Entre-temps, cette conversation est passée dans {folder}.
+#worktree-not	{folder} is no worktree.	{folder} n'est pas un worktree.
+#files-middle	There is no copy of the files from the middle of a turn.	Il n'y a pas de copie des fichiers au milieu d'un tour.
+#files-folder-gone	The working directory {folder} is not there any more.	Le dossier de travail {folder} n'existe plus.
+#files-busy	An agent is working in this folder.	Un agent travaille dans ce dossier.
+#files-no-copy	These turns have no copy of the files they started from: the last {max} of a conversation keep one.	Ces tours n'ont pas de copie des fichiers de leur départ : seuls les {max} derniers d'une conversation en gardent une.
+#files-other-folder	The conversation works in another folder since these turns.	La conversation travaille dans un autre dossier depuis ces tours.
+#files-unnoted	Nobody noted the files the last turn ended with.	Personne n'a noté dans quel état le dernier tour a laissé les fichiers.
+#files-other-repository	The folder became another repository during these turns.	Le dossier est devenu un autre dépôt pendant ces tours.
+#files-large	{name} had a version over the {max} MiB checkpoint limit, which has no copy.	Une version de {name} dépassait la limite de {max} Mio et n'a pas de copie.
+#files-filtered	{name} is converted by a filter of git, and has no copy.	{name} est converti par un filtre de git et n'a pas de copie.
+#git-none	Git did not start ({why}): install it, or put it on PATH.	Git n'a pas démarré ({why}) : installez-le, ou ajoutez-le au PATH.
+#git-where	Git could not say where this folder stands.	Git n'a pas pu dire où en est ce dossier.
+#git-head	HEAD names no commit and no branch.	HEAD ne désigne ni commit ni branche.
+#git-stash	Git could not list what is in the stash, so nobody knows what came back out of it.	Git n'a pas pu lister le stash : personne ne sait ce qui en est ressorti.
+#git-head-gone	HEAD is on no commit any more.	HEAD n'est plus sur aucun commit.
+#git-came-back	Git moved and came back, and does not say where it was.	Git a bougé puis est revenu, et ne dit pas où il était.
+#git-moves	Git moved {count} times, and {max} at most are read.	Git a bougé {count} fois, et {max} au plus sont lues.
+#git-log-bytes	The log of git grew by {length} bytes, and {max} at most are read.	Le journal de git a grandi de {length} octets, et {max} au plus sont lus.
+#git-log-entries	The log of git grew by {count} entries, and {max} at most are read.	Le journal de git a grandi de {count} entrées, et {max} au plus sont lues.
+#files-repository-changed	The folder is in another repository now.	Le dossier est maintenant dans un autre dépôt.
+#git-moved	Git moved while the files of the turn were read.	Git a bougé pendant la lecture des fichiers du tour.
+#git-start	Git did not say where this folder stood as the turn began.	Git n'a pas dit où en était ce dossier au début du tour.
+#files-no-repository	The folder is in no repository any more.	Le dossier n'est plus dans aucun dépôt.
+#files-copy-damaged	The copy of {name} is missing or damaged.	La copie de {name} manque ou est abîmée.
+#files-vast	{folder} holds too much to keep a copy.	{folder} contient trop de fichiers pour en garder une copie.
+#files-flood	Too much changed at once in {folder} to keep a copy.	Trop de choses ont changé d'un coup dans {folder} pour en garder une copie.
+#task-empty	A task needs a text.	Une tâche a besoin d'un texte.
+#tasks-full	The list is full: {max} tasks.	La liste est pleine : {max} tâches.
+#terminal-closing	This terminal is still closing. Open it again in a moment.	Ce terminal est encore en train de se fermer. Rouvrez-le dans un instant.
+#archived-terminals	This conversation is archived. Restore it to use its terminals.	Cette conversation est archivée. Restaurez-la pour utiliser ses terminaux.
+#terminal-folder	The working directory {folder} does not exist any more.	Le dossier de travail {folder} n'existe plus.
+#terminal-stuck	The terminal does not end.	Le terminal ne se termine pas.
+#commands-full	A conversation runs at most {max} commands at once. Stop one first.	Une conversation lance au plus {max} commandes à la fois. Arrêtez-en une d'abord.
+#claude-status-large	Claude returned too much connection output.	Claude a trop répondu sur sa connexion.
+#claude-status-none	Claude did not return a connection status. Update Claude and retry.	Claude n'a pas donné l'état de sa connexion. Mettez Claude à jour et réessayez.
+#login-one	{name} has one login on this machine, the one it already uses.	{name} n'a qu'une connexion sur cette machine, celle qu'il utilise déjà.
+#artifact-gone	This file is no longer on this machine.	Ce fichier n'est plus sur cette machine.
+#brain-folder	{root}: the folder of your instructions cannot be read. Choose it again in the settings.	{root} : le dossier de vos instructions est illisible. Choisissez-le à nouveau dans les réglages.
+#brain-checkout	The brain has to be the root of a Git checkout to synchronize.	Le brain doit être la racine d'un dépôt Git pour être synchronisé.
+#brain-changes	Brain has local file changes. Commit or resolve them before synchronizing; Boite leaves them untouched.	Le brain a des fichiers modifiés ici. Validez-les ou réglez-les avant de synchroniser ; Boite n'y touche pas.
+#brain-moved	Brain branch, upstream or HEAD changed during synchronization. Retry from the intended branch.	La branche, l'amont ou le HEAD du brain a changé pendant la synchronisation. Réessayez depuis la bonne branche.
+#brain-diverged	Brain has local changes or diverging commits. Resolve them before synchronizing; Boite does not merge conflicts.	Le brain a des modifications ici ou des commits qui divergent. Réglez-les avant de synchroniser ; Boite ne fusionne pas les conflits.
+#design-slug	Invalid design slug: {slug}. It takes small letters, digits, - and _.	Nom de design invalide : {slug}. Il prend des lettres minuscules, des chiffres, - et _.
+#design-large	The design {name} is over 2 MB.	Le design {name} dépasse 2 Mo.
+#design-larger	The design {name} would be over 2 MB.	Le design {name} dépasserait 2 Mo.
+#design-file-larger	{file} would be over 1 MB.	{file} dépasserait 1 Mo.
+#import-figma-file	Give the file of Figma to import, or its path.	Donnez le fichier Figma à importer, ou son chemin.
+#import-kind	A design is made from an HTML page, an SVG, a picture, a .fig or a .zip, and {path} is none of them.	Un design se fait à partir d'une page HTML, d'un SVG, d'une image, d'un .fig ou d'un .zip, et {path} n'est rien de tout cela.
+#import-page	Give the page to import, or its path.	Donnez la page à importer, ou son chemin.
+#import-picture	{path} is not a picture that Boite can read.	{path} n'est pas une image que Boite sait lire.
+#import-nothing	Nothing was pasted.	Rien n'a été collé.
+#import-size	{path} is not a file of {max} MB at the most.	{path} n'est pas un fichier de {max} Mo au plus.
+#import-empty	The file is empty.	Le fichier est vide.
+#import-large	The file is over {max} MB.	Le fichier dépasse {max} Mo.
+#import-cut	The file did not arrive whole: {error}.	Le fichier n'est pas arrivé entier : {error}.
+#design-exists	The design {name} already exists.	Le design {name} existe déjà.
+#design-changed	This design changed since it was opened. Load it again and make the change once more.	Ce design a changé depuis son ouverture. Rechargez-le et refaites la modification.
+#import-archive-page	The archive has no .html page to import.	L'archive n'a aucune page .html à importer.
+#import-frames-large	A frame of a design is at most 1 MB of HTML, and what is imported has none that fits.	Un cadre d'un design fait au plus 1 Mo de HTML, et rien de ce qui est importé n'y tient.
+#figma-address	{url} is not an address of figma.com.	{url} n'est pas une adresse de figma.com.
+#figma-file	{url} names no file of Figma: its address is https://www.figma.com/design/<file>/<name>.	{url} ne désigne aucun fichier Figma : son adresse est https://www.figma.com/design/<file>/<name>.
+#figma-token	Figma asks who reads its files: give a personal access token, or set FIGMA_TOKEN for the core.	Figma demande qui lit ses fichiers : donnez un jeton d'accès personnel, ou définissez FIGMA_TOKEN pour le cœur.
+#figma-token-wrong	That is not a token of Figma.	Ce n'est pas un jeton de Figma.
+#figma-silent	Figma does not answer: {error}.	Figma ne répond pas : {error}.
+#figma-http	Figma answers HTTP {status} for this file.	Figma répond HTTP {status} pour ce fichier.
+#figma-unreadable	What Figma answers cannot be read: {error}.	La réponse de Figma est illisible : {error}.
+#figma-nothing	Figma has nothing at this address.	Figma n'a rien à cette adresse.
+#figma-frames	The file of Figma has no frame that shows.	Le fichier Figma n'a aucun cadre visible.
+#fig-error	Boite could not decode any frames from this .fig file: {error}.	Boite n'a pu décoder aucun cadre de ce fichier .fig : {error}.
+#fig-frames	Boite could not decode any frames from this .fig file.	Boite n'a pu décoder aucun cadre de ce fichier .fig.
+#import-archive	The archive cannot be opened: {error}.	L'archive ne peut pas être ouverte : {error}.
+#archived-desktop	This conversation is archived. Restore it to use its desktop.	Cette conversation est archivée. Restaurez-la pour utiliser son bureau.
+#desktop-protected	This conversation runs under execution protection: what its desktop starts would run outside of it.	Cette conversation est sous protection d'exécution : ce que son bureau lance tournerait hors d'elle.
+#desktop-stopped	The desktop was stopped meanwhile.	Le bureau a été arrêté entre-temps.
+#desktop-none	There is no desktop on this machine: {why}.	Il n'y a pas de bureau sur cette machine : {why}.
+#desktop-failed	The desktop did not start: {error}.	Le bureau n'a pas démarré : {error}.
+#program-refused	{name} did not start: {why}.	{name} n'a pas démarré : {why}.
+#program-failed	{name} did not start: {error}.	{name} n'a pas démarré : {error}.
+#window-card	This card is closed. The agent asks again if it still has to see the window.	Cette carte est fermée. L'agent redemande s'il doit encore voir la fenêtre.
+#window-closed	This window closed. List them again.	Cette fenêtre s'est fermée. Relisez la liste.
+#window-capture	The window could not be captured: {why}.	La fenêtre n'a pas pu être capturée : {why}.
+#panel-closed	The panel was closed meanwhile.	Le panneau a été fermé entre-temps.
+#window-taken-back	{name} may not be looked at any more.	{name} ne peut plus être regardé.
+#panel-window	The panel of this conversation does not show this window.	Le panneau de cette conversation ne montre pas cette fenêtre.
+#window-black	The picture of {name} is black: a game that has the whole screen and a protected film cannot be captured.	L'image de {name} est noire : un jeu qui occupe tout l'écran ou un film protégé ne peut pas être capturé.
+#plugin-installed	{id} is installed already; remove it before running it from a folder.	{id} est déjà installé ; retirez-le avant de le lancer depuis un dossier.
+#plugin-off	{id} was turned off.	{id} a été désactivé.
+#plugin-late	{id} download did not finish within {minutes} minutes.	Le téléchargement de {id} n'a pas fini en {minutes} minutes.
+#plugin-sha	{id} download sha256 does not match the one its manifest publishes.	Le sha256 du téléchargement de {id} n'est pas celui que publie son manifeste.
+#plugin-failed	{id} download failed: {error}.	Le téléchargement de {id} a échoué : {error}.
+#plugin-http	{id} download returned HTTP {status}.	Le téléchargement de {id} a répondu HTTP {status}.
+#plugin-large	{id} download is {size} bytes, past the 64 MB a plugin may take.	Le téléchargement de {id} pèse {size} octets, au-delà des 64 Mo permis à un plugin.
+#plugin-stalled	{id} download stalled: no data for {seconds} seconds after {size} bytes.	Le téléchargement de {id} s'est figé : aucune donnée pendant {seconds} secondes après {size} octets.
+#plugin-broke	{id} download broke after {size} bytes: {error}.	Le téléchargement de {id} s'est coupé après {size} octets : {error}.
+#plugin-larger	{id} download exceeds the 64 MB a plugin may take.	Le téléchargement de {id} dépasse les 64 Mo permis à un plugin.
+#plugin-busy-before	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les plugins.
+#plugin-busy	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les plugins.
+#plugin-manifest	{id} has no manifest to reinstall from. Remove it, then add it again from its URL.	{id} n'a plus de manifeste d'où le réinstaller. Retirez-le, puis ajoutez-le à nouveau par son URL.
+#plugin-install-first	Install {id} first: only an installed plugin turns off and on.	Installez d'abord {id} : seul un plugin installé s'active et se désactive.
+#plugin-settings-first	Install {id} first: its settings come from its manifest.	Installez d'abord {id} : ses réglages viennent de son manifeste.
+#plugin-first	Install {id} first.	Installez d'abord {id}.
+#plugin-runtime	There is no {runtime} for {os} on {arch}, which this plugin runs with.	Il n'y a pas de {runtime} pour {os} sur {arch}, dont ce plugin a besoin.
+#panel-apps	Panel apps are an experiment of the Nightly.	Les apps de panneau sont une expérience de la Nightly.
+#draft-folder	The folder of this draft cannot be made in {folder}: {error}.	Le dossier de ce brouillon ne peut pas être créé dans {folder} : {error}.
+#provider-unknown	This version of Boite cannot run {name} yet.	Cette version de Boite ne sait pas encore lancer {name}.
+#models-late	{name} did not list its models within {seconds} s.	{name} n'a pas donné la liste de ses modèles en {seconds} s.
+#models-moved	{name} has its models from somewhere else since. Ask for them again.	Les modèles de {name} viennent d'ailleurs depuis. Demandez-les à nouveau.
+#update-prefix	{name} is installed under {prefix}, and {user} cannot write {closed}, so its updater cannot replace it. Install it under an npm prefix {user} owns and put that prefix's bin directory first on the core's PATH.	{name} est installé sous {prefix}, et {user} ne peut pas écrire {closed} : son programme de mise à jour ne peut pas le remplacer. Installez-le sous un préfixe npm qui appartient à {user} et mettez le dossier bin de ce préfixe en tête du PATH du cœur.
+#key-expired	This protected key expired or belongs to another conversation. Paste it again here.	Cette clé protégée a expiré ou appartient à une autre conversation. Collez-la ici à nouveau.
+#speech-failed	The model failed on this recording. If it goes on, install it again in the Voice settings.	Le modèle a échoué sur cet enregistrement. Si cela continue, réinstallez-le dans les réglages Voix.
+#speech-ended	The model ended before it was done. Try again, or take a smaller one if memory is short.	Le modèle s'est arrêté avant la fin. Réessayez, ou prenez-en un plus petit si la mémoire manque.
+#speech-gone	The model is gone, or the program that runs it. See the Voice settings.	Le modèle a disparu, ou le programme qui le fait tourner. Voyez les réglages Voix.
+#speech-changed	The voice model changed meanwhile. Say it again.	Le modèle vocal a changé entre-temps. Dites-le à nouveau.
+#speech-busy	Wait for the current operation to finish.	Attendez la fin de l'opération en cours.
+#speech-system	Boite has nothing that runs this model on {os} with {arch}.	Boite n'a rien qui fasse tourner ce modèle sur {os} avec {arch}.
+#speech-downloading	A download is already running. Wait for it, or cancel it.	Un téléchargement est déjà en cours. Attendez-le ou annulez-le.
+#speech-languages	Whistle supports {all}; choose one of these languages or automatic detection.	Whistle connaît {all} ; choisissez une de ces langues ou la détection automatique.
+#speech-short	This file is too short to be a model. Boite takes a whisper.cpp model such as ggml-base-q5_1.bin.	Ce fichier est trop court pour être un modèle. Boite prend un modèle whisper.cpp comme ggml-base-q5_1.bin.
+#speech-not-whisper	This is a ggml file but not a Whisper model. Boite takes a whisper.cpp model such as ggml-base-q5_1.bin.	Ce fichier ggml n'est pas un modèle Whisper. Boite prend un modèle whisper.cpp comme ggml-base-q5_1.bin.
+#speech-gguf	This is a GGUF file, which whisper.cpp does not load. Boite takes a whisper.cpp model such as ggml-base-q5_1.bin.	Ce fichier est au format GGUF, que whisper.cpp ne charge pas. Boite prend un modèle whisper.cpp comme ggml-base-q5_1.bin.
+#speech-page	This link leads to a web page, not to the file itself: on Hugging Face, take the link that says "resolve".	Ce lien mène à une page web, pas au fichier : sur Hugging Face, prenez le lien qui contient « resolve ».
+#speech-not-model	This file does not begin as a model does. Boite takes a whisper.cpp model such as ggml-base-q5_1.bin.	Ce fichier ne commence pas comme un modèle. Boite prend un modèle whisper.cpp comme ggml-base-q5_1.bin.
+#speech-length	{link} does not say how long the file is.	{link} ne dit pas la taille du fichier.
+#speech-large	{link} has {size} MB, and a Whisper model {max} at most.	{link} pèse {size} Mo, et un modèle Whisper {max} au plus.
+#speech-no-model	{link} gave no model: {why}.	{link} n'a donné aucun modèle : {why}.
+#speech-nemotron	Select and install Nemotron Streaming in the Voice settings first.	Choisissez et installez d'abord Nemotron Streaming dans les réglages Voix.
+#speech-model-gone	The model is gone. See the Voice settings.	Le modèle a disparu. Voyez les réglages Voix.
+#speech-cancelled	The dictation was cancelled.	La dictée a été annulée.
+#speech-no-text	What came back is no text of a dictation.	Ce qui est revenu n'est pas le texte d'une dictée.
+#speech-unready	Dictation is not ready: configure the selected engine in the Voice settings first.	La dictée n'est pas prête : réglez d'abord le moteur choisi dans les réglages Voix.
+#speech-settings	The Voice settings changed during the recording. Record it again.	Les réglages Voix ont changé pendant l'enregistrement. Enregistrez à nouveau.
+#speech-writing	There is another transcription being written. Try again in a moment.	Une autre transcription est en cours. Réessayez dans un instant.
+#speech-late	The text took more than {minutes} minutes and was given up.	Le texte a pris plus de {minutes} minutes et a été abandonné.
+#speech-key	No service has a key that works. See the Voice settings.	Aucun service n'a de clé qui marche. Voyez les réglages Voix.
+#speech-status	{name} failed ({status}). See it and its model in the Voice settings.	{name} a échoué ({status}). Voyez-le avec son modèle dans les réglages Voix.
+#whistle-status	Whistle failed ({status}). Install it again in the Voice settings.	Whistle a échoué ({status}). Réinstallez-le dans les réglages Voix.
+#whistle-no-text	Whistle answered something that is no text.	Whistle a répondu autre chose que du texte.
+#group-other	This machine already belongs to the group {name}. Leave it before joining another.	Cette machine fait déjà partie du groupe {name}. Quittez-le avant d'en rejoindre un autre.
+#group-same	This machine already belongs to the group {name}.	Cette machine fait déjà partie du groupe {name}.
+#group-unreached	No machine accepted the invitation at {at}. It is off or out of reach from here, or the invitation expired, was used, or is of another machine.	Aucune machine n'a accepté l'invitation à {at}. Elle est éteinte ou injoignable d'ici, ou l'invitation a expiré, a servi, ou vient d'une autre machine.
+#group-mismatch	The machine that answered gave another group than that of the invitation.	La machine qui a répondu a donné un autre groupe que celui de l'invitation.
+#group-meanwhile	This machine entered another group in the meantime.	Cette machine est entrée dans un autre groupe entre-temps.
+#group-start	This machine already belongs to the group {name}. Leave it before starting another.	Cette machine fait déjà partie du groupe {name}. Quittez-le avant d'en créer un autre.
+#group-self	One machine removes another. This one can leave its group.	Une machine en retire une autre. Celle-ci peut quitter son groupe.
+#push-off	Turn on the notifications of this device first.	Activez d'abord les notifications de cet appareil.
+#push-failed	The notification could not be delivered: {why}.	La notification n'a pas pu être remise : {why}.
+#report-unsaved	The report could not be saved on this machine.	Le rapport n'a pas pu être enregistré sur cette machine.
+#update-large	Boite {version} is larger than any Boite ever was, so it is not downloaded.	Boite {version} est plus lourd qu'aucun Boite ne l'a jamais été : il n'est pas téléchargé.
+#update-old	Boite {version} is too old for the journal of this one. A later one of its channel may follow it.	Boite {version} est trop ancien pour le journal de celui-ci. Une version suivante de son canal pourra le remplacer.
+#update-other	Boite {version} is not what is offered now. Look again, then install that.	Boite {version} n'est pas ce qui est proposé maintenant. Regardez à nouveau, puis installez cette version.
+#update-late	It is too late to stop: Boite comes back in a moment.	Il est trop tard pour arrêter : Boite revient dans un instant.
+#update-busy	An update to {version} is under way: cancel it before changing the channel.	Une mise à jour vers {version} est en cours : annulez-la avant de changer de canal.
+#channel-app	This Boite follows the channel that the Boite Server app is set to. Change it there.	Ce Boite suit le canal réglé dans l'app Boite Server. Changez-le là-bas.
+#channel-container	This Boite is in a container, which follows its image: pull the nightly or the latest one.	Ce Boite est dans un conteneur, qui suit son image : récupérez la nightly ou la latest.
+#channel-systemd	Only a server that a systemd user service runs keeps a channel. This Boite follows its own build.	Seul un serveur lancé par un service systemd de l'utilisateur garde un canal. Ce Boite suit sa propre version.
+#part-reasoning	There is no reasoning there.	Il n'y a pas de réflexion à cet endroit.
+#part-gone	This part of the message is gone.	Cette partie du message n'existe plus.
+#import-disk	The disk is full, so what was said before in your conversations cannot come in. Free {megabytes} MB, and it does.	Le disque est plein : ce qui a été dit avant dans vos conversations ne peut pas entrer. Libérez {megabytes} Mo, et cela entre.
+#moves-full	This machine is receiving too many moves. Try again shortly.	Cette machine reçoit trop de déplacements. Réessayez dans un instant.
+#moving	This conversation is moving now.	Cette conversation est en train d'être déplacée.
+#move-back	This move was taken back.	Ce déplacement a été annulé.
+#mochi-moved	This mochi has moved.	Ce mochi a été déplacé.
+#mochi-archived	{name} is archived.	{name} est archivé.
+#remote-mochi	A remote access stays with its mochi. Make another one.	Un accès distant reste avec son mochi. Créez-en un autre.
+#remote-full	{name} has {max} remote accesses, the most a mochi can have.	{name} a déjà {max} accès distants, le maximum pour un mochi.
+#remote-notify	Set a notify URL before testing it.	Donnez une URL de notification avant de l'essayer.
+#mail-sign-in	The sign-in of {name} could not begin.	La connexion de {name} n'a pas pu commencer.
+#setting-folder	{folder} is not the path of a folder on this machine.	{folder} n'est pas le chemin d'un dossier de cette machine.
+#thread-deleted	The conversation of this request was deleted since.	La conversation de cette demande a été supprimée depuis.
+#limits-signed-out	{name} is not signed in to a subscription, or its sign-in is over. Sign in again in Settings, Providers.	{name} n'est pas connecté à un abonnement, ou sa connexion est terminée. Reconnectez-le dans Réglages, Fournisseurs.
+#limits-command	{name} is not signed in to a subscription. Run {command}, then refresh.	{name} n'est pas connecté à un abonnement. Lancez {command}, puis actualisez.
+#limits-offline	Boite could not reach {name} to read these limits. It asks again within five minutes.	Boite n'a pas pu joindre {name} pour lire ces limites. Nouvel essai dans les cinq minutes.
+#limits-busy	{name} gets too many requests about its limits. Boite asks again within five minutes.	{name} reçoit trop de demandes sur ses limites. Nouvel essai dans les cinq minutes.
+#limits-http	{name} answered HTTP {status} when Boite asked for these limits. It asks again within five minutes.	{name} a répondu HTTP {status} quand Boite a demandé ces limites. Nouvel essai dans les cinq minutes.
+#limits-unreadable	{name} gave these limits in a form Boite does not know. It asks again within five minutes.	{name} a donné ces limites sous une forme que Boite ne connaît pas. Nouvel essai dans les cinq minutes.
+#limits-none	{name} gave no limits for this account. Boite asks again within five minutes.	{name} n'a donné aucune limite pour ce compte. Nouvel essai dans les cinq minutes.
+#limits-late	{name} did not give its limits within {seconds} seconds. Boite asks again within five minutes.	{name} n'a pas donné ses limites en {seconds} secondes. Nouvel essai dans les cinq minutes.
+#limits-ended	{name} stopped before it gave its limits. {why}	{name} s'est arrêté avant de donner ses limites. {why}
+#limits-refused	{name} could not read the limits of this account: {why}	{name} n'a pas pu lire les limites de ce compte : {why}
+#limits-changed	{name} was signed in again meanwhile. Refresh to read the limits of the new sign-in.	{name} a été reconnecté entre-temps. Actualisez pour lire les limites de la nouvelle connexion.
+#limits-unsaved	The new sign-in of {name} could not be saved in auth.json. Check the permissions of that file, then refresh.	La nouvelle connexion de {name} n'a pas pu être enregistrée dans auth.json. Vérifiez les droits de ce fichier, puis actualisez.
+#reset-unsure	{name} did not confirm this reset. Refresh the limits before you try again.	{name} n'a pas confirmé cette réinitialisation. Actualisez les limites avant de réessayer.
+#reset-later	{name} takes no reset for now. Try again later.	{name} ne prend aucune réinitialisation pour le moment. Réessayez plus tard.
+#reset-signed-out	{name} is not signed in with this account. Sign in again in Settings, Providers, then use the reset.	{name} n'est pas connecté avec ce compte. Reconnectez-le dans Réglages, Fournisseurs, puis utilisez la réinitialisation.
+#reset-files	The files where Claude keeps the sign-in of this account cannot be read, or lack what a reset needs. Connect the account in Settings, Providers.	Les fichiers où Claude garde la connexion de ce compte sont illisibles, ou il y manque ce qu'une réinitialisation demande. Connectez le compte dans Réglages, Fournisseurs.
+#reset-version	Boite cannot tell which Claude Code is installed. Check it in Settings, Providers, then use the reset.	Boite ne sait pas quel Claude Code est installé. Vérifiez-le dans Réglages, Fournisseurs, puis utilisez la réinitialisation.
+#reset-partial	{name} did not say all there is to know of these resets. Refresh the limits or update {name}, then use the reset.	{name} n'a pas tout dit de ces réinitialisations. Actualisez les limites ou mettez {name} à jour, puis utilisez la réinitialisation.
+#reset-unknown	{name} has no reset to use.	{name} n'a pas de réinitialisation à utiliser.
+#reset-off	{name} is turned off on this machine. Turn it on in Settings, Providers, then use the reset.	{name} est désactivé sur cette machine. Activez-le dans Réglages, Fournisseurs, puis utilisez la réinitialisation.
+#reset-unwatched	Boite does not read the limits of this account. Turn that on first, then use the reset.	Boite ne lit pas les limites de ce compte. Activez d'abord leur lecture, puis utilisez la réinitialisation.
+#linked-gateway	Turn off the Antigravity gateway before using its CLI account.	Désactivez la passerelle d'Antigravity avant d'utiliser le compte de son CLI.
+#linked-again	Reconnect the Antigravity CLI account in Providers.	Reconnectez le compte du CLI Antigravity dans Fournisseurs.
+#linked-off	Enable Antigravity without a gateway before adding its CLI account.	Activez Antigravity sans passerelle avant d'ajouter le compte de son CLI.
+#linked-already	The Antigravity CLI account is already connected.	Le compte du CLI Antigravity est déjà connecté.
+#ask-apart	{name} cannot answer a question apart from a conversation.	{name} ne sait pas répondre à une question hors d'une conversation.
+#ask-late	{name} did not answer within {seconds} s.	{name} n'a pas répondu en {seconds} s.
+#ask-acted	{name} wanted to act rather than answer.	{name} a voulu agir au lieu de répondre.
+#ask-stopped	{name} stopped before it answered.	{name} s'est arrêté avant de répondre.
+#plugin-startless	{id} provides no desktop app, service or gateway to start with Boite.	{id} n'apporte ni application, ni service, ni passerelle à lancer avec Boite.
+#plugin-slow	{id} did not finish within {seconds} seconds.	{id} n'a pas fini en {seconds} secondes.
+#plugin-long	{id} output exceeds {most} MB.	{id} a écrit plus de {most} Mo.
+#account-provider	The account {account} is not one of {name}.	Le compte {account} n'est pas un compte de {name}.
+#model-silent	{name} did not say what {model} takes.	{name} n'a pas dit ce que {model} accepte.
+#web-signin	{server} answers HTTP {status}: the link needs a sign-in, which Boite does not send.	{server} répond HTTP {status} : ce lien demande une connexion, que Boite n'envoie pas.
+#web-status	{server} answers HTTP {status}.	{server} répond HTTP {status}.
+#brain-git	Git could not {what}. Check the upstream of the brain and how git signs in on this machine.	Git n'a pas pu faire {what}. Vérifiez le dépôt distant du brain et la connexion de git sur cette machine.
+#import-nightly	This version of Boite does not bring in conversations yet: only the Nightly does.	Cette version de Boite n'importe pas encore les conversations : seule la Nightly le fait.
+#home-none	This machine has no home folder: set BOITE_DRAFTS_DIR.	Cette machine n'a pas de dossier personnel : définissez BOITE_DRAFTS_DIR.
+#draft-thread-gone	This conversation was deleted.	Cette conversation a été supprimée.
+#login-no-terminal	{name} does not sign in from a terminal.	{name} ne se connecte pas depuis un terminal.
+#login-no-command	Boite cannot start the sign-in of {name}.	Boite ne sait pas lancer la connexion de {name}.
+#login-own-place	{account} uses the own location of {name}. Sign it in with your {cli} CLI, outside Boite.	{account} utilise l'emplacement propre à {name}. Connectez-le avec votre CLI {cli}, hors de Boite.
+#account-folder-stays	The account is removed, but {place} could not be deleted: {error}	Le compte est retiré, mais {place} n'a pas pu être supprimé : {error}
+#account-of-mochi	A mochi uses this account. Choose another account in its settings first.	Un mochi utilise ce compte. Choisissez d'abord un autre compte dans ses réglages.
+#account-at-work	An agent is at work with this account. Stop it or wait for it, then remove the account.	Un agent travaille avec ce compte. Arrêtez-le ou attendez sa fin, puis retirez le compte.
+#account-check	The connection could not be checked: {why}	La connexion n'a pas pu être vérifiée : {why}
+#account-leaving	This account is being removed.	Ce compte est en cours de suppression.
+#profile-id	A browser profile already has {name} as its id. Choose another name.	Un profil de navigateur a déjà {name} pour identifiant. Choisissez un autre nom.
+#profiles-full	This machine already has {max} browser profiles. Remove one in Settings.	Cette machine a déjà {max} profils de navigateur. Retirez-en un dans les réglages.
+#profile-private	A private tab keeps nothing: copy sign-ins into a named profile or the default one.	Un onglet privé ne garde rien : copiez les connexions dans un profil nommé ou dans celui par défaut.
+#take-running	A recording is already running in this tab.	Un enregistrement est déjà en cours dans cet onglet.
+#take-kept	Download or discard the previous recording first.	Téléchargez ou supprimez d'abord l'enregistrement précédent.
+#tab-closed	That browser tab is closed.	Cet onglet du navigateur est fermé.
+#take-none	No recording has started in this tab.	Aucun enregistrement n'a commencé dans cet onglet.
+#take-gone	This recording is not in this tab any more.	Cet enregistrement n'est plus dans cet onglet.
+#tabs-full	A conversation has at most {most} browser tabs. Close one first.	Une conversation a au plus {most} onglets de navigateur. Fermez-en un d'abord.
+#tabs-all-full	The browser of the agents has {all} tabs open on this machine. Close one first.	Le navigateur des agents a {all} onglets ouverts sur cette machine. Fermez-en un d'abord.
+#viewers-full	Too many viewers watch this browser from afar already.	Trop de personnes regardent déjà ce navigateur à distance.
+#page-loading	The page is loading.	La page se charge.
+#page-stale	The picture of the page is out of date. Refresh it, then try again.	L'image de la page n'est plus à jour. Actualisez-la, puis réessayez.
+#page-resized	The size of the browser changed. Refresh the picture, then try again.	La taille du navigateur a changé. Actualisez l'image, puis réessayez.
+#page-changed	The page changed. Try again on the new picture.	La page a changé. Réessayez sur la nouvelle image.
+#douane-login	Douane at {origin} answered with a sign-in page. Enter its management token, or reach it at an address without that login.	Douane, à {origin}, répond par une page de connexion. Entrez son jeton de gestion, ou joignez-le à une adresse sans cette connexion.
+#douane-refused	Douane at {origin} refused the request (HTTP {code}). Check its management token.	Douane, à {origin}, a refusé la demande (HTTP {code}). Vérifiez son jeton de gestion.
+#douane-old	{origin} has no account import of Douane. Check the API URL, or update Douane.	{origin} n'a pas l'import de comptes de Douane. Vérifiez l'URL de l'API, ou mettez Douane à jour.
+#douane-away	Douane at {origin} could not be reached.	Douane est injoignable à {origin}.
+#douane-odd	Douane at {origin} answered HTTP {code}, which Boite does not understand.	Douane, à {origin}, a répondu HTTP {code}, que Boite ne comprend pas.
+#douane-moving	A move to Douane is already running.	Un déplacement vers Douane est déjà en cours.
+#douane-stopped	Start the Douane plugin first: it has to run to take the sign-ins.	Démarrez d'abord l'extension Douane : elle doit tourner pour recevoir les connexions.
+#douane-none	Set up a Douane gateway first to move the sign-ins there.	Configurez d'abord une passerelle Douane pour y déplacer les connexions.
+#douane-only	{name} runs only through Douane. Turn it on in Settings to list its models.	{name} ne passe que par Douane. Activez-le dans les réglages pour voir ses modèles.
+#diff-large	{path} is over {most} MB on one side, too much to show its changes.	{path} dépasse {most} Mo d'un côté, trop pour en montrer les différences.
+#device-phone	Boite does not power off a connected phone. Close it without shutting it down.	Boite n'éteint pas un téléphone branché. Fermez-le sans l'éteindre.
+#device-off	{name} could not be powered off: {why}	{name} n'a pas pu être éteint : {why}
+#device-closed	{id} is not open in this conversation.	{id} n'est pas ouvert dans cette conversation.
+#device-starting	{name} is still starting.	{name} démarre encore.
+#device-none	No device is open in this conversation.	Aucun appareil n'est ouvert dans cette conversation.
+#devices-full	A conversation shows at most {max} devices. Close one first.	Une conversation montre au plus {max} appareils. Fermez-en un d'abord.
+#device-screen	The screen of {name} could not be captured: {why}	L'écran de {name} n'a pas pu être capturé : {why}
+#device-ios	iOS Simulators are view-only here: the agent drives them with xcrun simctl.	Les simulateurs iOS se regardent seulement ici : l'agent les pilote avec xcrun simctl.
+#device-turn	Without the live stream, only an emulator rotates from here.	Sans l'image en direct, seul un émulateur pivote d'ici.
+#brain-revised	This brain changed meanwhile. Reload it before saving.	Ce brain a changé entre-temps. Rechargez-le avant d'enregistrer.
+#brains-at-work	Agents are at work. Move their brains once they finish.	Des agents travaillent. Déplacez leurs brains une fois qu'ils ont fini.
+#routine-busy	{name} is at work. Run the routine once it is free.	{name} travaille. Lancez la routine quand il a fini.
+#tidy-busy	{name} is at work, or reviews its memory. Run the tidy once it ends.	{name} travaille ou revoit sa mémoire. Lancez le rangement ensuite.
+#tidy-pass	A review of the memory is running. Undo the tidy once it ends.	La mémoire est en cours de révision. Annulez le rangement ensuite.
+#tidy-undone	That tidy was undone already.	Ce rangement a déjà été annulé.
+#tidy-nothing	That tidy wrote nothing to undo.	Ce rangement n'a rien écrit à annuler.
+#provider-exists	A provider {id} exists already.	Un fournisseur {id} existe déjà.
+#provider-ships	{name} ships with Boite and cannot be removed. Turn it off instead.	{name} vient avec Boite et ne peut pas être retiré. Désactivez-le plutôt.
+#provider-busy	{name} is still at work. Stop it first.	{name} travaille encore. Arrêtez-le d'abord.
+#model-none	The provider does not offer this model.	Le fournisseur ne propose pas ce modèle.
+#effort-none	The model does not offer this reasoning effort.	Le modèle ne propose pas ce niveau de réflexion.
+#models-restless	The agent or its models changed twice while they were read. Refresh the models.	L'agent ou la configuration de ses modèles a changé deux fois pendant la lecture. Actualisez les modèles.
+#images-none	{name} takes no images. Send the prompt without them.	{name} n'accepte pas d'images. Envoyez la demande sans elles.
+#title-empty	This conversation has no prompt to write a title from.	Cette conversation n'a pas encore de message dont tirer un titre.
+#title-busy	A title is already being written for this conversation.	Un titre est déjà en cours d'écriture pour cette conversation.
+#title-nobody	No agent here writes titles.	Aucun agent n'écrit de titres ici.
+#title-odd	{name} wrote no usable title.	{name} n'a pas écrit de titre utilisable.
+#turn-running	An agent is at work in this conversation. Wait for its end, or stop it.	Un agent travaille dans cette conversation. Attendez sa fin, ou arrêtez-le.
+#resumed-model	This prompt already went on with another model.	Ce message a déjà repris avec un autre modèle.
+#resumed-effort	This prompt already went on with another reasoning effort.	Ce message a déjà repris avec un autre niveau de réflexion.
+#undo-none	Nothing to put back: the conversation changed since this undo.	Rien à remettre : la conversation a changé depuis cette annulation.
+#branch-default	No default branch in {path}: a worktree starts from a commit, and there is none.	Aucune branche principale dans {path} : un worktree part d'un commit, et il n'y en a pas.
+#worktree-git	{folder} is not a Git repository, and a worktree needs one.	{folder} n'est pas un dépôt Git, et un worktree en demande un.
+#worktree-add	Git could not make the worktree in {project}: {why}	Git n'a pas pu créer le worktree dans {project} : {why}
+#branch-taken	The branch {branch} already exists. Choose another name.	La branche {branch} existe déjà. Choisissez un autre nom.
+#branch-folder	{folder} already exists. Choose another branch name.	{folder} existe déjà. Choisissez un autre nom de branche.
+#branch-spaces	"{branch}" is not a branch name: no spaces, not empty.	« {branch} » n'est pas un nom de branche : ni vide, ni avec des espaces.
+#branch-odd	Git does not take "{branch}" as a branch name.	Git ne prend pas « {branch} » comme nom de branche.
+#run-not-running	This workflow is not running.	Ce workflow n'est pas en cours.
+#run-not-paused	This workflow is not paused.	Ce workflow n'est pas en pause.
+#run-over	This workflow is over already.	Ce workflow est déjà terminé.
+#run-finished	This workflow finished. Start it again instead.	Ce workflow est terminé. Lancez-le à nouveau.
+#run-no-retry	There is no failed or stopped step to retry.	Aucune étape échouée ou arrêtée à relancer.
+#run-no-continue	Only a running or paused workflow continues.	Seul un workflow en cours ou en pause peut continuer.
+#run-unheld	No checkpoint holds this workflow.	Aucun point d'arrêt ne retient ce workflow.
+#step-continued	The step {step} was continued already.	L'étape {step} a déjà continué.
+#step-retry	Retry the step {step} first.	Relancez d'abord l'étape {step}.
+#run-no-change	Only a running or paused workflow can be changed.	Seul un workflow en cours ou en pause peut être modifié.
+#step-started	The step {id} has started and changes no more.	L'étape {id} a déjà commencé et ne change plus.
+#step-loop	The step {id} runs in the loop of {loop} and stays as planned.	L'étape {id} fait partie de la boucle de {loop} et reste comme prévu.
+#pulls-full	A conversation links at most {links} open pull requests.	Une conversation suit au plus {links} pull requests ouvertes.
+#watches-full	A conversation watches at most {watches} pull requests.	Une conversation surveille au plus {watches} pull requests.
+#pull-over	The pull request #{number} is over: there is nothing to watch.	La pull request #{number} est terminée : rien à surveiller.
+#category-taken	A category is already called {name}.	Une catégorie s'appelle déjà {name}.
+#icon-slow	The folder of the project did not answer in time. Its icon stays the same.	Le dossier du projet n'a pas répondu à temps. Son icône reste la même.
+#import-no-prompt	This session has no prompt to import.	Cette session ne contient aucun message à importer.
+#import-account	Only a Claude or Codex account keeps sessions Boite can import.	Seuls les comptes Claude et Codex gardent des sessions que Boite sait importer.
+#translate-nobody	No agent is available here to translate.	Aucun agent n'est disponible ici pour traduire.
+#push-home	Notifications of this device come through {home}, the machine it was paired with. Enable them there.	Les notifications de cet appareil passent par {home}, la machine avec laquelle il a été associé. Activez-les là-bas.
+#voice-ended	The dictation engine ended before it was done. Try again.	Le moteur de dictée s'est arrêté avant la fin. Réessayez.
+#voice-mute	The dictation engine gave no text. See its model in the Voice settings.	Le moteur de dictée n'a rendu aucun texte. Vérifiez son modèle dans les réglages de la voix.
+#plugin-platform	{id} has no program for {platform}.	{id} n'existe pas pour {platform}.
+#plugin-platform-version	{id} {version} has no program for {platform}.	{id} {version} n'existe pas pour {platform}.
+#plugin-pages	{id} {version} brings an interface, which only a plugin added from its repository can.	{id} {version} apporte une interface. Seule une extension ajoutée depuis son dépôt peut le faire.
+#plugin-commit	{at} names no commit of {url}.	{at} ne désigne aucun commit de {url}.
+#secret-answered	This request for a secret was answered already.	Cette demande de secret a déjà reçu une réponse.
+#work-turn	An agent is still at work in "{name}". Wait for its end, or stop it.	Un agent travaille encore dans « {name} ». Attendez sa fin, ou arrêtez-le.
+#work-background	Something still runs in the background of "{name}". Wait for its end, or stop it.	Une tâche tourne encore en arrière-plan de « {name} ». Attendez sa fin, ou arrêtez-la.
+#work-afar	A subagent of "{name}" is still at work on another machine. Wait for its end, or stop it.	Un sous-agent de « {name} » travaille encore sur une autre machine. Attendez sa fin, ou arrêtez-le.
+#work-move	"{name}" is still moving. Wait for the end of the move, or cancel it.	« {name} » est en cours de déplacement. Attendez la fin du déplacement, ou annulez-le.
+#work-letter	A message has yet to reach "{name}". Try again in a moment.	Un message doit encore arriver dans « {name} ». Réessayez dans un instant.
+#work-workflow	A workflow of "{name}" is still running. Wait for its end, or stop it.	Un workflow de « {name} » est encore en cours. Attendez sa fin, ou arrêtez-le.
+#work-aside	A side question is still open in "{name}". Close it first.	Une question de côté est encore ouverte dans « {name} ». Fermez-la d'abord.
+#work-draft	Something unsent is still written in "{name}" on a device. Send or clear it first.	Un texte non envoyé est encore écrit dans « {name} » sur un appareil. Envoyez-le ou effacez-le d'abord.
+#work-asks	An agent waits for your answer in "{name}". Give it first.	Un agent attend votre réponse dans « {name} ». Donnez-la d'abord.
+#archived-snooze	This conversation is archived. Bring it back to hide it until later.	Cette conversation est archivée. Restaurez-la pour la masquer jusqu'à plus tard.
+#archived-team	This conversation is archived. Bring it back to let its subagents go on.	Cette conversation est archivée. Restaurez-la pour que ses sous-agents continuent.
+#archived-run	This conversation is archived. Bring it back to start a workflow in it.	Cette conversation est archivée. Restaurez-la pour y lancer un workflow.
+#snooze-when	Choose a moment within a year from now.	Choisissez un moment dans l'année qui vient.
+#move-none	This conversation has no move left to cancel.	Cette conversation n'a plus de déplacement à annuler.
+#move-background	The agent still runs work in the background. Stop it, then move the conversation.	L'agent a encore du travail en arrière-plan. Arrêtez-le, puis déplacez la conversation.
+#folder-there	The folder {folder} is there. There is nothing to recover.	Le dossier {folder} est là. Il n'y a rien à récupérer.
+#folder-mochi	A mochi keeps its folder. Put it back, then check again.	Un mochi garde son dossier. Remettez-le en place, puis vérifiez à nouveau.
+#project-folder	The folder {folder} of the project {name} does not exist.	Le dossier {folder} du projet {name} n'existe pas.
+#worktree-gone	{path} is no longer a worktree of this project.	{path} n'est plus un worktree de ce projet.
+#worktree-main	{path} is the folder of the project itself, not a worktree to remove.	{path} est le dossier du projet lui-même, pas un worktree à supprimer.
+#compact-empty	There is nothing to compact yet. Say something in this conversation first.	Il n'y a encore rien à compacter. Écrivez d'abord dans cette conversation.
+#resume-late	This conversation went on since. There is nothing left to resume.	Cette conversation a continué depuis. Il n'y a plus rien à reprendre.
+#choice-changed	The account or the model of this conversation has just changed. Check them, then choose again.	Le compte ou le modèle de cette conversation vient de changer. Vérifiez-les, puis choisissez à nouveau.
+#session-gone	The saved session can no longer go on. Check the change of account again.	La session enregistrée ne peut plus continuer. Vérifiez à nouveau le changement de compte.
+#account-gone	The account of this conversation was removed. Choose another one in it first.	Le compte de cette conversation a été supprimé. Choisissez-en d'abord un autre.
+#team-paused	The subagents of this conversation are paused. Resume them in the Subagents tab first.	Les sous-agents de cette conversation sont en pause. Reprenez-les d'abord dans l'onglet Sous-agents.
+#runs-full	This conversation already has {open} unfinished workflows. Stop or finish one first.	Cette conversation a déjà {open} workflows inachevés. Arrêtez ou terminez-en un d'abord.
+#routine-moving	{name} is moving to another machine. Run the routine there once it arrives.	{name} part vers une autre machine. Lancez la routine là-bas à son arrivée.
+#routine-running	{name} is still running. Run it again once it ends.	{name} est encore en cours. Relancez-la quand elle a fini.
+#login-none	This sign-in is over. Start it again.	Cette connexion est terminée. Recommencez-la.
+#login-running	A sign-in is already running for {name}.	Une connexion est déjà en cours pour {name}.
+#council-over	This council is over.	Ce conseil est terminé.
+#file-room	{name}: there is not enough free space on this machine.	{name} : il n'y a pas assez de place libre sur cette machine.
+#contacts-nobody	No signed-in account on this machine can run the Contacts mochi. Sign in to a provider in Settings, then turn it on again.	Aucun compte connecté sur cette machine ne peut faire tourner le mochi Contacts. Connectez un fournisseur dans les Paramètres, puis réactivez-le.
+#contacts-elsewhere	{machine} already runs the Contacts mochi of the group.	{machine} fait déjà tourner le mochi Contacts du groupe.

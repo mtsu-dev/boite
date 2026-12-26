@@ -337,10 +337,10 @@
               {#if nameRefused === machine.id}<span class="name-refused" id="machine-name-refused-{machine.id}" role="alert" data-testid="machine-rename-empty">{fill(strings.machines.nameEmpty, { machine: machineName(machine) })}</span>
               {:else if nameFull === machine.id}<span class="name-full" role="status" data-testid="machine-rename-full">{fill(strings.machines.nameMax, { count: String(NAME_MAX) })}</span>{/if}
               <span class="meta" title={machine.store.localCore ? undefined : carrier !== undefined ? fill(strings.group.through, { machine: machineName(carrier) }) : machine.id}>
-                <span class="dot" class:ready={machine.store.connection === 'ready'} aria-hidden="true"></span>
-                <span class="status ui-label" class:ready={machine.store.connection === 'ready'} data-testid="machine-card-status">{machine.store.pairingRequired ? strings.mobile.pairingRequired : findingRoute && machine.store.connection !== 'ready' ? strings.group.connecting : gone ? fill(strings.machines.offlineLine, { machine: machineName(machine) }) : carrier !== undefined && machine.store.connection === 'ready' ? fill(strings.group.relayed, { machine: machineName(carrier) }) : strings.connection[machine.store.connection]}</span>
+                <span class="dot" class:ready={machine.store.connectionShown === 'ready'} aria-hidden="true"></span>
+                <span class="status ui-label" class:ready={machine.store.connectionShown === 'ready'} data-testid="machine-card-status">{machine.store.pairingRequired ? strings.mobile.pairingRequired : findingRoute && machine.store.connectionShown !== 'ready' ? strings.group.connecting : gone ? fill(strings.machines.offlineLine, { machine: machineName(machine) }) : carrier !== undefined && machine.store.connectionShown === 'ready' ? fill(strings.group.relayed, { machine: machineName(carrier) }) : strings.connection[machine.store.connectionShown]}</span>
                 {#if gone && !findingRoute && lastSeenAt !== undefined}<time class="last-seen" datetime={new Date(lastSeenAt).toISOString()}>{fill(strings.group.memberLastSeen, { date: relativeTime(lastSeenAt) })}</time>{/if}
-                {#if machine.store.connection === 'ready' && machine.store.core?.version && machine.store.core.version !== headVersion}<span class="version" data-testid="machine-version">{machine.store.core.version}</span>{/if}
+                {#if machine.store.connectionShown === 'ready' && machine.store.core?.version && machine.store.core.version !== headVersion}<span class="version" data-testid="machine-version">{machine.store.core.version}</span>{/if}
                 <!-- A current machine shows a quiet check, its words for a screen reader: a word on every row
                      repeated the Updates tab's "Up to date". Other states say themselves and open that tab. -->
                 {#if state === 'current'}<span class="updates" data-testid="machine-updates-state" data-state={state} title={strings.serverUpdate.current}><Check size={14} aria-hidden="true" /><span class="visually-hidden">{updateLabels[state]}</span></span>
@@ -351,7 +351,7 @@
             <div class="actions">
               {#if machine.store.pairingRequired}
                 <button class="ghost small" data-testid="machine-repair" onclick={() => void repair()}><ScanLine size={15} /><span class="ui-label">{strings.mobile.pairAgain}</span></button>
-              {:else if machine.store.connection === 'closed' || gone}
+              {:else if machine.store.connectionShown === 'closed' || gone}
                 <!-- The remedy beside an offline state: a closed client opens again, one waiting out its backoff tries now; the row comes back by itself. -->
                 <MachineReconnect store={machine.store} testid="machine-reconnect" inline />
               {/if}

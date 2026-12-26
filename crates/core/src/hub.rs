@@ -9,7 +9,7 @@ mod pace;
 mod stream;
 
 pub use live::{Live, Running};
-pub use outbox::{Frame, Outgoing, Slot};
+pub use outbox::{Frame, Outgoing, Slot, Written};
 pub use pace::Pace;
 pub use stream::{Changed, Ear, Look, Piece};
 

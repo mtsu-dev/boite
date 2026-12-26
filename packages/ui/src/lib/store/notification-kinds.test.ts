@@ -4,6 +4,7 @@ const { invoke } = vi.hoisted(() => ({ invoke: vi.fn<(command: string, args?: Re
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 import { test } from '../../test/fake-client';
+import { QUESTION_TEXT } from '../fake-client/conversation';
 import { PUSH_HOME_STORAGE_KEY, setPushHomeClient } from '../notify';
 import { strings } from '../strings';
 import { setLocaleSetting } from '../i18n.svelte';
@@ -117,4 +118,55 @@ test('a refused notification permission is a notice about the device, in the lan
   expect(shown.store.error).not.toBe(english);
   shown.store.error = 'the core stopped';
   expect(shown.store.errorDevice).toBe(false);
+});
+
+test('a request of a conversation this page has not open raises one notice, and none once it is answered', async ({ ready }) => {
+  localStorage.clear();
+  const { store, client } = await ready();
+  await store.open('t-scheduler');
+  store.visible = false;
+  (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke: () => undefined };
+  invoke.mockResolvedValue(true);
+  const notices = (body: string) => invoke.mock.calls.filter(([command, args]) => command === 'notify' && args?.threadId === 't-trace' && args.body === body).length;
+  const permission = () => store.pendingPermissions.find(row => row.threadId === 't-trace');
+  const question = () => store.pendingQuestions.find(row => row.threadId === 't-trace');
+
+  await client.call('turns.start', { threadId: 't-trace', prompt: '[permission]' });
+  await vi.waitFor(() => expect(notices('Write a file inside the working directory')).toBe(1));
+  // The row changes again beside the open request: nothing new is asked.
+  await client.call('threads.update', { threadId: 't-trace', title: 'Renamed' });
+  await client.call('permissions.answer', { requestId: permission()!.id, decision: 'allow' });
+  await vi.waitFor(() => expect(permission()).toBeUndefined());
+  await client.settled();
+  expect(notices('Write a file inside the working directory')).toBe(1);
+
+  // A kind that is off stays silent, though the request is known here.
+  store.setNotificationKind('questions', false);
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'a question' });
+  await vi.waitFor(() => expect(question()).toBeDefined());
+  expect(notices(question()!.text)).toBe(0);
+
+  // One that is answered before this page has read it is no news any more.
+  store.setNotificationKind('questions', true);
+  await client.call('questions.answer', { threadId: 't-trace', questionId: question()!.id, optionIds: [], text: 'Yes' });
+  await client.settled();
+  const call = client.call.bind(client);
+  let release = (): void => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  client.call = (async (method: string, params: { threadId?: string }) => {
+    const answer = await call(method as never, params as never);
+    if (method === 'questions.list' && params.threadId === 't-trace') await gate;
+    return answer;
+  }) as typeof call;
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'a question' });
+  let asked: string | undefined;
+  await vi.waitFor(async () => expect(asked = (await call('questions.list', { threadId: 't-trace' }))[0]?.id).toBeDefined());
+  await client.call('questions.answer', { threadId: 't-trace', questionId: asked!, optionIds: [], text: 'Yes' });
+  await client.settled();
+  const before = invoke.mock.calls.length;
+  release();
+  // The notice of the finished turn waits for that reading, and is the only one.
+  await vi.waitFor(() => expect(invoke.mock.calls.length).toBeGreaterThan(before));
+  expect(question()).toBeUndefined();
+  expect(notices(QUESTION_TEXT)).toBe(0);
 });

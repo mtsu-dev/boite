@@ -48,7 +48,7 @@ impl Drop for Live {
 /// Refuses what no stream can do now.
 fn check(app: &App, id: &str, revision: &str) -> Result<()> {
     if !turn::check(app, id, revision)?.models.streaming {
-        refuse!("Select and install Nemotron Streaming in the Voice settings first.");
+        refuse!({ "says": "speech-nemotron" }, "Select and install Nemotron Streaming in the Voice settings first.");
     }
     Ok(())
 }
@@ -59,10 +59,10 @@ pub async fn start(ctx: Ctx, StreamParams { request_id: id, revision }: StreamPa
     let turn = Turn::take(app, client, id.clone(), Engine::Local)?;
     let config = app.speech.kept.lock().file.config.clone();
     let Some(program) = Program::of(&shelf(app), &config) else {
-        refuse!("The model is gone. See the Voice settings.")
+        refuse!({ "says": "speech-model-gone" }, "The model is gone. See the Voice settings.")
     };
     let begins = async {
-        let model = tokio::spawn(app.speech.slot.take(app, program)).await??;
+        let model = host::task::spawn(app.speech.slot.take(app, program)).await??;
         if let Way::Line(line) = &model.way {
             line.ask(What::Begin { language: config.language }, &[]).await?;
         }
@@ -73,7 +73,7 @@ pub async fn start(ctx: Ctx, StreamParams { request_id: id, revision }: StreamPa
     let (stop, gone) = (turn.stop.clone(), app.hub.lock().departure(client));
     *app.speech.live.lock() =
         Some(Live { id: id.clone(), turn, model, next: 0, far: 0, is_busy: false, _watched: watched });
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         tokio::select! {
             _ = watches => return,
             () = stop.notified() => {}
@@ -115,7 +115,9 @@ pub async fn more(ctx: Ctx, asked: ChunkParams, is_last: bool) -> Result<Written
     // What goes wrong from here on ends it: nobody knows how much of the piece was heard.
     let text = line.ask(if is_last { What::End } else { What::More }, &sound).await;
     let mut kept = app.speech.live.lock();
-    let Some(live) = kept.as_mut().filter(is_it) else { refuse!("The dictation was cancelled.") };
+    let Some(live) = kept.as_mut().filter(is_it) else {
+        refuse!({ "says": "speech-cancelled" }, "The dictation was cancelled.")
+    };
     (live.next, live.far, live.is_busy) = (live.next + 1, far, false);
     if is_last || text.as_ref().map_or(true, |text| text.len() > LONGEST_TEXT) {
         kept.take();

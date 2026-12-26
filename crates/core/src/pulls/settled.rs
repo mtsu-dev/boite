@@ -146,7 +146,7 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     timers::set(tx, &Timer::Settled(id), next)?;
     if !goes_on(tx, &thread)? {
         tx.then(move |app| {
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 if let Err(error) = ask(app, &thread).await {
                     log!(Info, "whether {} is done: {}", thread.id, error.problem().message);
                 }

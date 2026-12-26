@@ -1,6 +1,11 @@
 //! What an agent asks to do, by its act and its object: `Pousser main`, `Lancer npm`. The command itself stays under it.
 
-use crate::{runs::file, texts::Text, tool, words::Words};
+use crate::{
+    runs::file,
+    texts::{OPEN_IT, Text},
+    tool,
+    words::Words,
+};
 use api::{messages::Tool, permissions::Permission, steps::Deed};
 
 const ROOT: Text = Text("Run a command as root on this machine", "Lancer une commande en root sur cette machine");
@@ -41,7 +46,7 @@ pub fn title(words: &Words, asked: &Permission) -> String {
         (Some(Deed::Search), Some(what)) => {
             words.fill(Text("Search the files for {}", "Chercher {} dans les fichiers"), what)
         }
-        (Some(Deed::Web), Some(url)) if url.starts_with("http") => words.fill(Text("Open {}", "Ouvrir {}"), host(url)),
+        (Some(Deed::Web), Some(url)) if url.starts_with("http") => words.fill(OPEN_IT, host(url)),
         (Some(Deed::Web), Some(what)) => words.fill(Text("Search the web for {}", "Chercher {} sur le web"), what),
         _ => words.fill(Text("Use the {} tool", "Utiliser l'outil {}"), &call.name),
     }

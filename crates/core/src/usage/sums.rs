@@ -1,11 +1,15 @@
 //! What turns used, added up: by what ran them, since each model has its own price.
 
-use crate::{error::Result, prices::Table, store::Db};
+use crate::{
+    error::Result,
+    prices::{Quote, Table},
+    store::Db,
+};
 use api::{Time, turns::Usage, usage::Price};
-use rusqlite::Params;
+use rusqlite::{Params, Row};
 
 /// What some turns of one model used.
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Sums {
     pub(super) usage: Usage,
     pub(super) turns: u64,
@@ -32,14 +36,18 @@ impl Sums {
     }
 
     /// The public price when there is one, so that all agents are counted alike. Else what the agent said.
-    pub(super) fn priced(&self, prices: &Table, model: Option<&str>) -> (Total, Option<Price>) {
-        let Self { mut usage, turns, reported, mut priced, estimated, tokenless } = self.clone();
-        let quote = model.filter(|_| reported > 0).and_then(|model| prices.cost(model, &usage));
-        if let Some((cost, _)) = &quote {
-            usage.cost_usd_equivalent = Some(cost + tokenless);
+    pub(super) fn priced(&self, quote: Option<Quote>) -> Total {
+        let Self { mut usage, turns, reported, mut priced, estimated, tokenless } = *self;
+        if let Some(quote) = quote.filter(|_| reported > 0) {
+            usage.cost_usd_equivalent = Some(quote.cost(&usage) + tokenless);
             priced = reported;
         }
-        (Total { usage, turns, reported, priced, estimated }, quote.map(|(_, price)| price))
+        Total { usage, turns, reported, priced, estimated }
+    }
+
+    /// That public price.
+    pub(super) fn price(&self, quote: Option<Quote>) -> Option<Price> {
+        quote.filter(|_| self.reported > 0).map(|quote| quote.price(&self.usage))
     }
 }
 
@@ -69,9 +77,16 @@ impl Total {
 
 /// What ran the turns. There are few of them, so each has a number, and sums are a list with one place for each.
 #[derive(Default)]
-pub(super) struct Models(pub(super) Vec<(String, Option<String>)>);
+pub(super) struct Models(Vec<(String, Option<String>)>);
 
 pub(super) type Sorted = Vec<Sums>;
+
+/// One of them, and its public price if it has one: looked up once, and not for each sum.
+pub(super) struct Ran<'a> {
+    pub(super) provider: &'a str,
+    pub(super) model: Option<&'a str>,
+    pub(super) quote: Option<Quote<'a>>,
+}
 
 impl Models {
     pub(super) fn number(&mut self, turn: &Over) -> usize {
@@ -82,6 +97,25 @@ impl Models {
             self.0.len() - 1
         })
     }
+
+    pub(super) fn ran<'a>(&'a self, prices: &'a Table) -> Vec<Ran<'a>> {
+        let ran = |(provider, model): &'a (String, Option<String>)| {
+            let model = model.as_deref();
+            Ran { provider, model, quote: model.and_then(|model| prices.quote(model)) }
+        };
+        self.0.iter().map(ran).collect()
+    }
+}
+
+/// All together, or what one provider ran of it.
+pub(super) fn total(ran: &[Ran], sums: &Sorted, wanted: Option<&str>) -> Total {
+    let mut total = Total::default();
+    for (sums, ran) in sums.iter().zip(ran) {
+        if sums.turns > 0 && wanted.is_none_or(|wanted| wanted == ran.provider) {
+            total.join(sums.priced(ran.quote));
+        }
+    }
+    total
 }
 
 pub(super) fn add(sums: &mut Sorted, model: usize, used: Option<Usage>) {
@@ -103,31 +137,56 @@ pub(super) struct Over<'a> {
 
 /// Each turn that is over, of those a condition selects.
 pub(super) fn over(db: &Db, which: &str, params: impl Params, mut tell: impl FnMut(&Over)) -> Result<()> {
-    let sql = format!(
-        "SELECT finished, thread, provider, model, input, output, cached, wrote, kept, cost, sure FROM turns
-          WHERE finished IS NOT NULL AND {which}"
-    );
-    let read = |row: &rusqlite::Row| {
-        let count = |place| row.get(place).map(i64::cast_unsigned);
-        let used = row.get::<_, Option<i64>>(4)?.map(|input| -> rusqlite::Result<_> {
-            Ok(Usage {
-                input_tokens: input.cast_unsigned(),
-                output_tokens: count(5)?,
-                cache_read_tokens: count(6)?,
-                cache_write_tokens: count(7)?,
-                cache_write_hour_tokens: row.get::<_, Option<i64>>(8)?.map(i64::cast_unsigned),
-                cost_usd_equivalent: row.get(9)?,
-                buckets: row.get(10)?,
-            })
-        });
+    each(db, "thread, finished, provider, model", which, params, |row, used| {
         tell(&Over {
-            at: row.get(0)?,
-            thread: row.get_ref(1)?.as_str_or_null()?.unwrap_or_default().trim_start_matches("out:"),
-            provider: row.get_ref(2)?.as_str()?,
-            model: row.get_ref(3)?.as_str_or_null()?,
-            used: used.transpose()?,
+            at: row.get(8)?,
+            thread: counts_in(row)?,
+            provider: row.get_ref(9)?.as_str()?,
+            model: row.get_ref(10)?.as_str_or_null()?,
+            used,
         });
         Ok(())
+    })
+}
+
+/// What each of them used, and in which conversation. The totals read every turn there is, so they ask for no more.
+pub(super) fn used(db: &Db, which: &str, params: impl Params, mut tell: impl FnMut(&str, Usage)) -> Result<()> {
+    each(db, "thread", which, params, |row, used| {
+        tell(counts_in(row)?, used.unwrap_or_default());
+        Ok(())
+    })
+}
+
+/// The conversation of a turn, also after a rewind took it out of there.
+fn counts_in<'a>(row: &'a Row) -> rusqlite::Result<&'a str> {
+    Ok(row.get_ref(7)?.as_str_or_null()?.unwrap_or_default().trim_start_matches("out:"))
+}
+
+fn each(
+    db: &Db,
+    also: &str,
+    which: &str,
+    params: impl Params,
+    mut tell: impl FnMut(&Row, Option<Usage>) -> rusqlite::Result<()>,
+) -> Result<()> {
+    let sql = format!(
+        "SELECT input, output, cached, wrote, kept, cost, sure, {also} FROM turns
+          WHERE finished IS NOT NULL AND {which}"
+    );
+    let read = |row: &Row| {
+        let count = |place| row.get(place).map(i64::cast_unsigned);
+        let used = row.get::<_, Option<i64>>(0)?.map(|input| -> rusqlite::Result<_> {
+            Ok(Usage {
+                input_tokens: input.cast_unsigned(),
+                output_tokens: count(1)?,
+                cache_read_tokens: count(2)?,
+                cache_write_tokens: count(3)?,
+                cache_write_hour_tokens: row.get::<_, Option<i64>>(4)?.map(i64::cast_unsigned),
+                cost_usd_equivalent: row.get(5)?,
+                buckets: row.get(6)?,
+            })
+        });
+        tell(row, used.transpose()?)
     };
     db.all(&sql, params, read).map(drop)
 }

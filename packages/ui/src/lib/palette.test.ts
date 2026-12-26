@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { paletteSections, rankItems, scoreFields, scoreMatch, threadGroup, type PaletteItem } from './palette';
+import { SearchText } from './palette-search';
 
 describe('scoreMatch', () => {
   test('a prefix beats a word start, which beats a substring, which beats scattered letters', () => {
@@ -164,7 +165,7 @@ describe('paletteSections', () => {
     // A council's salon and its members' threads: the members' prompts came after the salon was made.
     const row = (id: string, at: number, title: string, parent?: string): PaletteItem => ({
       id, kind: 'thread', label: title, section: 'finished', at,
-      fields: [{ field: 'title', text: title }, ...(parent ? [{ field: 'parent' as const, text: parent }] : [])]
+      fields: [new SearchText('title', title), ...(parent ? [new SearchText('parent', parent)] : [])]
     });
     const rows = [
       row('salon', 10, 'Council · Review the checkout flow'),

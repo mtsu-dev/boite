@@ -24,6 +24,18 @@ pub fn boite(folder: &Folder, words: &[&str]) -> Result<String, String> {
     if ran.status.success() { Ok(text(ran.stdout)) } else { Err(text(ran.stderr)) }
 }
 
+/// A core that starts instead would refuse the port: it was one on the port of every day, with the folder of every day.
+#[test]
+fn a_help_flag_of_the_core_prints_the_help_and_starts_nothing() {
+    let folder = Folder::new();
+    for words in
+        [&["core", "--help", "--port", "none"][..], &["core", "--port", "none", "-h"], &["core", "pair", "--help"]]
+    {
+        assert!(boite(&folder, words).unwrap().starts_with("Usage: boite <command>"), "{words:?}");
+    }
+    assert!(!folder.data().exists());
+}
+
 /// An agent may work on Boite itself, and what it starts would open the folder of its owner.
 #[tokio::test]
 async fn an_agent_is_not_told_the_folder_of_its_core() {
@@ -105,6 +117,9 @@ async fn the_owner_leads_a_conversation_from_a_terminal() {
     let last = read.strip_prefix("user: /ask ready?\nassistant: ").unwrap();
     assert!(last.contains("yes"), "{last}");
     assert!(boite(&["thread", "show", &id]).unwrap().ends_with(&format!("\nlast answer: {last}")));
+    let nobody = "thr_00000000000000000000";
+    let missing = format!("error: no thread {nobody}; boite threads lists them");
+    assert_eq!(boite(&["thread", "show", nobody]).unwrap_err(), missing);
     assert_eq!(boite(&["thread", "done", &id]).unwrap(), format!("done: {id}"));
     assert_eq!(boite(&["threads"]).unwrap(), "threads: none");
     assert_eq!(
@@ -117,6 +132,28 @@ async fn the_owner_leads_a_conversation_from_a_terminal() {
     assert!(boite(&["contacts"]).unwrap().starts_with("Contacts mochi (only its own thread):"));
     assert!(boite(&["ask", "Which?"]).unwrap_err().contains("--thread"));
     assert!(boite(&["ask", "Which?", "--loud"]).unwrap_err().contains("unknown flag --loud"));
+}
+
+#[tokio::test]
+async fn an_agent_reads_a_question_of_its_own() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let turn = core.prompt(thread.id, "/run boite ask Which? Red Blue").await;
+    let asked = core.hear::<Asked>(|_| true).await.0;
+    core.finished(turn.id).await;
+
+    let mut say = async |command: &str| {
+        let turn = core.prompt(thread.id, &format!("/run boite ask {command}")).await;
+        core.finished(turn.id).await;
+        core.last_words(thread.id).await
+    };
+    let shown = say(&format!("show {}", asked.id)).await;
+    assert!(shown.starts_with(&format!("question {} ({}, ", asked.id, thread.id)), "{shown}");
+    assert!(shown.contains(": Which?\n") && shown.contains(": Blue"), "{shown}");
+    let unknown = say("show qst_0").await;
+    assert!(unknown.contains("no question qst_0 waits in this conversation; boite ask list has"), "{unknown}");
+    assert!(say("list").await.contains(": Which?"), "to look at a question asks nothing and closes none");
 }
 
 /// What `boite-core` answers a machine with no window, whatever it ends with: its output, and what it says beside it.

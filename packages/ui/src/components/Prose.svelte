@@ -8,6 +8,7 @@
   import type { Store } from '../lib/store.svelte';
   import { fileChecks, linkMenu as fileMenu, openLink, type LinkContext } from '../lib/file-open.svelte';
   import { glides } from '../lib/motion';
+  import Draft from './Draft.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
   import { selectionClicks } from '../lib/selection-clicks';
   import { longPress } from '../lib/long-press';
@@ -40,7 +41,6 @@
   const directLinks = $derived(featureOn('open-chat-links'));
   const rich = $derived(featureOn('chat-artifacts') || directLinks);
   let opening = false;
-  const copyLabel = $derived(live ? undefined : strings.common.copy);
   function follow(event: MouseEvent): void {
     const button = event.target;
     if (button instanceof HTMLButtonElement && button.matches('.code-block > .copy')) {
@@ -114,8 +114,8 @@
   const scan = new ParagraphScan();
   const answer = $derived(answerText(text, live));
   let blocks = $derived(scan.blocks(answer, live, revision));
-  // Completed blocks keep their DOM; only the unfinished paragraph changes on a delta.
-  // It stays plain text until complete, so partial Markdown cannot rebuild earlier blocks.
+  // Completed blocks keep their DOM, and in the unfinished one only the last lines change on a delta.
+  // Its text stays plain until complete, so partial Markdown cannot rebuild earlier blocks.
 
   type Group = { kind: 'text'; key: string; blocks: Array<{ key: string; block: string }> } | { kind: 'view'; key: string; message: Message; caption: string };
   /**
@@ -142,18 +142,12 @@
   /** A diagram, formula or view being written shows as a placeholder, not as its source. */
   const drafting = $derived.by(() => {
     void blocks;
-    if (!live) return { text: '', drawing: false };
-    const draft = scan.drafting(answer, rich);
+    if (!live) return { parts: [], drawing: false };
+    const draft = scan.draft(answer, rich);
     // A partial page link waits until its view can replace it.
-    return views?.length && !draft.drawing && /^ {0,3}!\[[^\n]*$/.test(draft.text) ? { text: '', drawing: false } : draft;
+    return views?.length && !draft.drawing && /^ {0,3}!\[[^\n]*$/.test(draft.text) ? { parts: [], drawing: false } : draft;
   });
-  const hasPending = $derived(drafting.text.length > 0 || drafting.drawing);
-  /**
-   * The paragraph still being written, cut at its closed `code` spans (odd
-   * pieces): those show as code at once, rather than as raw backticks until
-   * the paragraph ends. An open span stays text until its backtick closes it.
-   */
-  const draftingPieces = $derived(drafting.text.split(/(`[^`\n]+`)/));
+  const hasPending = $derived(drafting.parts.length > 0 || drafting.drawing);
 
   let host = $state<HTMLDivElement>();
 
@@ -209,7 +203,7 @@
   }
 </script>
 
-{#snippet writing()}{#if drafting.text}<p class="pending" data-testid="paragraph-pending">{#each draftingPieces as piece, index (index)}{#if index % 2}<code>{piece.slice(1, -1)}</code>{:else}{piece}{/if}{/each}</p>{/if}{#if drafting.drawing}<div class="drawing-pending" role="status" aria-label={strings.chat.drawingPending} data-testid="drawing-pending"></div>{/if}{#if typing && text.trim().length > 0}<TypingIndicator />{/if}{/snippet}
+{#snippet writing()}{#if drafting.parts.length}{#key blocks.length}<div class="draft" data-testid="paragraph-pending"><Draft parts={drafting.parts} /></div>{/key}{/if}{#if drafting.drawing}<div class="drawing-pending" role="status" aria-label={strings.chat.drawingPending} data-testid="drawing-pending"></div>{/if}{#if typing && text.trim().length > 0}<TypingIndicator />{/if}{/snippet}
 
 {#if groups && store && threadId}
   {@const end = groups.at(-1)}
@@ -231,7 +225,7 @@
         <!-- A slice of a cut answer joins the slices around it at its continuous ends: its first and its last run of text. -->
         <div class="prose" class:live class:answer-plain={bubble === 'plain'} class:answer-bubble={bubble === true} class:joined-above={joined?.above && group === groups[0]} class:joined-below={joined?.below && group === end} data-testid="text-run">
           {#each group.blocks as piece (piece.key)}
-            <div class="paragraph" data-testid="paragraph">{@html renderBlock(piece.block, rich, copyLabel)}</div>
+            <div class="paragraph" data-testid="paragraph">{@html renderBlock(piece.block, rich, strings.common.copy)}</div>
           {/each}{#if group === end}{@render writing()}{/if}
         </div>
       {/if}
@@ -245,7 +239,7 @@
   <div class="prose" class:live class:answer-plain={bubble === 'plain' && (blocks.length > 0 || hasPending)} class:answer-bubble={bubble === true && (blocks.length > 0 || hasPending)} class:joined-above={joined?.above} class:joined-below={joined?.below} data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} use:incidentLinks={mentionLinks} onclick={follow} oncontextmenu={linkMenu}>
     {#each blocks as block, index (index)}
       <!-- Completed Markdown blocks stay mounted while the pending paragraph changes. -->
-      <div class="paragraph" data-testid="paragraph">{@html renderBlock(block, rich, copyLabel)}</div>
+      <div class="paragraph" data-testid="paragraph">{@html renderBlock(block, rich, strings.common.copy)}</div>
     {/each}{@render writing()}
   </div>
 {/if}
@@ -380,9 +374,11 @@
   }
 
   /* A touch screen has no hover to reveal it: the button stays in view, on the
-     block's own fill so the first line of code does not show through it. */
+     block's own fill so the first line of code does not show through it. As tall
+     as a block of one line, it stands within its edge, and the code scrolls out from under it. */
   @media (hover: none) {
-    .prose :global(.code-block .copy) { opacity: 1; background: var(--color-code-background); }
+    .prose :global(.code-block .copy) { top: 1px; right: 1px; opacity: 1; background: var(--color-code-background); }
+    .prose :global(.code-block pre) { padding-right: 76px; }
   }
 
   .prose :global(pre code) {
@@ -499,7 +495,7 @@
     border-bottom: none;
   }
 
-  .paragraph + .paragraph { margin-top: var(--chat-block-gap); }
+  .paragraph + :is(.paragraph, .draft) { margin-top: var(--chat-block-gap); }
   /* A long answer cut in rows (lib/timeline-rows.ts) stays one bubble: a slice
      drops the edge it shares with the next one and reaches up through the
      block gap between their rows, where the paragraph gap would have been.
@@ -521,10 +517,14 @@
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
   }
-  /* Only a paragraph the answer is writing now eases in. One mounted from the
-     history, as a scroll brings its message back into the window, is already
-     there: animating it made every scroll restyle each paragraph it reached. */
-  .live .paragraph { animation: paragraph-in var(--dur-3) var(--ease-out-quint); }
+  /* Only a paragraph the answer starts to write eases in. One it completes, or
+     one mounted from the history as a scroll brings its message back into the
+     window, is already there: animating it hid what was being read, and made
+     every scroll restyle each paragraph it reached. */
+  .draft { animation: paragraph-in var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   @keyframes paragraph-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
-  @media (prefers-reduced-motion: reduce) { .live .paragraph { animation: none; } }
+  /* Four paragraphs a second ease in without a pause, each at the full rate of the monitor: not beside a game. As a
+     duration, or the one being written would ease in again for the reader who comes back. */
+  :global([data-at-rest]) .draft { animation-duration: 0s; }
+  @media (prefers-reduced-motion: reduce) { .draft { animation: none; } }
 </style>

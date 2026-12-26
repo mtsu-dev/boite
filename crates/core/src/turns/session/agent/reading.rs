@@ -5,14 +5,12 @@ use crate::{
     artifacts::answers,
     drafts,
     error::Result,
-    logs::story,
-    store::Tx,
-    turns::{
-        now::can_be_cut,
-        pause,
-        run::Run,
-        session::{look::look, over::note_files},
+    logs::{
+        pace::{self, Step},
+        story,
     },
+    store::Tx,
+    turns::{now::can_be_cut, pause, run::Run, session::look::look},
     words,
 };
 use agents::{Codec, Command, Event, Out, TOKEN};
@@ -84,13 +82,19 @@ impl Agent {
             self.codec.line(&line, &mut out);
         }
         self.run.read += lines.len() as u64;
+        let thread = self.run.thread;
+        if out.events.iter().any(says) {
+            pace::mark(thread, Step::Word);
+            pace::mark(thread, Step::Last);
+        }
         // What it is about to look up is how its prompt ended.
         if self.codec.looks().is_some() || out.events.iter().any(|event| matches!(event, Event::Done(_))) {
-            note_files(self.app, self.run.turn).await;
+            pace::mark(thread, Step::Over);
         }
         self.run.pictures = answers::pictures(self.app, &self.run, &out.events).await;
         self.commit(|run, codec, tx| {
             if codec.is_heard() {
+                pace::mark(thread, Step::Heard);
                 run.is_heard(tx)?;
             }
             Ok(out)
@@ -178,4 +182,9 @@ impl Agent {
         }
         self.settle()
     }
+}
+
+/// Whether a person sees something of the answer by it.
+fn says(event: &Event) -> bool {
+    matches!(event, Event::Text(_) | Event::Thinking(_) | Event::Tool(_) | Event::Part(_))
 }

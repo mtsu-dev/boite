@@ -21,7 +21,7 @@ import type { DeletedThreadSummary } from './settings';
 import type { StreamChannel } from './stream-channels';
 import type { MessageSync } from './thread-sync';
 import type { ThreadMachineMove, ThreadMoveRpcMethods } from './thread-moves';
-import type { ThreadRecovery, Turn } from './turns';
+import type { ThreadRecovery, Turn, TurnsRpcMethods } from './turns';
 
 export * from './journal-inspection';
 export * from './context-use';
@@ -554,6 +554,8 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods, ThreadMoveR
   'threads.tasks.change': { params: AgentTaskChange & { threadId: ThreadId }; result: ThreadActivity };
 
   'threads.list': { params: { projectId?: ProjectId; includeArchived?: boolean }; result: ThreadSummary[] };
+  /** The archived ones alone, for a client that holds the others (`features.archivedThreads`). */
+  'threads.archived': { params: { projectId?: ProjectId }; result: ThreadSummary[] };
   /**
    * The sidebar's list, `threads.list({})`, read again after a reconnect:
    * whole without `since`, else only what changed since that answer
@@ -608,6 +610,13 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods, ThreadMoveR
        * Kept in memory: a core restart forgets it. An older core ignores it.
        */
       clientRequestId?: string;
+      /**
+       * The first prompt, in the same trip: its turn starts once the answer
+       * is on its way. Ask for that turn with `turns.start` all the same,
+       * under the same `clientRequestId`: the answer is the turn it became,
+       * or why there is none. An older core ignores this and starts it then.
+       */
+      first?: Omit<TurnsRpcMethods['turns.start']['params'], 'threadId' | 'expectedSelectionVersion'>;
     };
     result: ThreadSummary;
   };

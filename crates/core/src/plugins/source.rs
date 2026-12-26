@@ -186,7 +186,7 @@ impl Copy {
         let commit = self.inside(&["rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}"]).await?;
         let commit = String::from_utf8_lossy(&commit.stdout).trim().to_string();
         if commit.len() < 40 {
-            refuse!("{at} of {url} does not name a commit");
+            refuse!({ "says": "plugin-commit", "at": at, "url": url }, "{at} of {url} does not name a commit");
         }
         let source = Source { url: url.clone(), at, commit };
         let place = Place::repository();

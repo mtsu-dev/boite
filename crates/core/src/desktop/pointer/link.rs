@@ -10,9 +10,10 @@ use super::{
 use crate::web;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt as _, StreamExt as _, stream::SplitStream};
+use host::task::Task;
 use hyper::{Request, header::AUTHORIZATION};
 use std::time::Duration;
-use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
+use tokio::{sync::mpsc, time::timeout};
 use yawc::{Frame, OpCode, Options, WebSocket, WebSocketError, close::CloseCode};
 
 /// The largest message of a server, whose rows are few.
@@ -28,7 +29,7 @@ pub struct Link {
     pub session: String,
     out: mpsc::Sender<Vec<u8>>,
     from: SplitStream<WebSocket<web::Stream>>,
-    writes: JoinHandle<()>,
+    writes: Task<()>,
 }
 
 impl Link {
@@ -59,7 +60,7 @@ impl Link {
         };
         let (mut to, from) = socket.split();
         let (out, mut said) = mpsc::channel::<Vec<u8>>(WAITING);
-        let writes = tokio::spawn(async move {
+        let writes = host::task::spawn(async move {
             while let Some(message) = said.recv().await {
                 if to.send(Frame::binary(message)).await.is_err() {
                     return;

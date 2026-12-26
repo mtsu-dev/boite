@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import PlanCard from './PlanCard.svelte';
 import { phoneWidth } from '../test/phone-width';
+import { threadList } from '../test/thread-list';
 
 let running: Record<string, unknown> | null = null;
 
@@ -15,7 +16,7 @@ afterEach(() => {
 const PLAN = '# Trace tab\n\n1. Read `trace.get`.';
 
 function draw(owner: boolean, call = vi.fn()) {
-  const store = { owner, connection: 'ready', error: null as string | null, client: { call }, threads: [] };
+  const store = { owner, connection: 'ready', error: null as string | null, client: { call }, ...threadList([]) };
   running = mount(PlanCard, { target: document.body, props: { store: store as never, threadId: 't-1', plan: PLAN } });
   flushSync();
   return { card: document.body.querySelector<HTMLElement>('[data-testid=plan-card]')!, store, call };
@@ -54,7 +55,7 @@ test('saving writes the next free plan file at the root of the thread folder', a
 });
 
 test('ticked steps count in the head', () => {
-  const store = { owner: false, connection: 'ready', error: null, client: { call: vi.fn() }, threads: [] };
+  const store = { owner: false, connection: 'ready', error: null, client: { call: vi.fn() }, ...threadList([]) };
   running = mount(PlanCard, { target: document.body, props: { store: store as never, threadId: 't-1', plan: '## Plan\n\n- [x] Read\n- [ ] Write\n- [ ] Test' } });
   flushSync();
   const card = document.body.querySelector<HTMLElement>('[data-testid=plan-card]')!;

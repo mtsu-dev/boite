@@ -25,11 +25,12 @@ use crate::shell_log::{self, seconds, Level};
 const SLOW_COMMAND: Duration = Duration::from_millis(250);
 /// And this long, a `warn`: the window stopped painting for that time.
 const STALLED_COMMAND: Duration = Duration::from_secs(2);
-/// How often the watchdog posts its no-op to the main thread while visible.
+/// How often the watchdog posts its no-op to the main thread while the window is in front.
 const PING_EVERY: Duration = Duration::from_secs(1);
-/// How often the watchdog checks while the main window is hidden in the tray
-/// or minimized: fewer idle wakeups while still catching a blocked thread.
-const HIDDEN_PING_EVERY: Duration = Duration::from_secs(10);
+/// How often it does while the window is behind another program, minimized or
+/// in the tray: a window left open all day must not wake the PC each second.
+/// A blocked thread is still caught, up to this much later.
+const QUIET_PING_EVERY: Duration = Duration::from_secs(10);
 /// How long the main thread may leave a ping unanswered before it counts as blocked.
 const BLOCKED_AFTER: Duration = Duration::from_secs(5);
 /// Extra delay beyond the scheduled sleep before treating a gap as an OS suspend.
@@ -259,15 +260,15 @@ impl Watch {
     }
 
     /// How long the watchdog sleeps before its next check: slower while the
-    /// window is hidden in the tray or minimized, back to `PING_EVERY` once an
-    /// episode is open or the window is visible.
+    /// window is not in front, back to `PING_EVERY` once an episode is open or
+    /// the window is in front again.
     fn sleep_interval(&self, quiet: bool) -> Duration {
-        if quiet && self.episode.is_none() { HIDDEN_PING_EVERY } else { PING_EVERY }
+        if quiet && self.episode.is_none() { QUIET_PING_EVERY } else { PING_EVERY }
     }
 
     /// Reconciles the clock after sleeping: an OS suspend rebases both in-flight
     /// pings and open episodes, while an early wakeup from quiet mode resets an
-    /// unanswered pre-quiet ping so a suspend shorter than `HIDDEN_PING_EVERY`
+    /// unanswered pre-quiet ping so a suspend shorter than `QUIET_PING_EVERY`
     /// cannot look like a hang without discarding any open episode.
     fn after_sleep(&mut self, now: Instant, gap: Duration, scheduled: Duration, woken_early: bool) {
         if let Some(slept) = suspend_slept(gap, scheduled) {
@@ -431,7 +432,7 @@ fn quiet_state() -> &'static (Mutex<bool>, Condvar) {
 }
 
 /// Switches the watchdog between its active cadence and a slower one while the
-/// main window is hidden in the tray or minimized. Turning quiet off wakes the
+/// main window is not in front. Turning quiet off wakes the
 /// watchdog thread immediately so active hang checks resume without delay.
 pub(crate) fn set_quiet(quiet: bool) {
     let (lock, wake) = quiet_state();
@@ -439,6 +440,11 @@ pub(crate) fn set_quiet(quiet: bool) {
     if *guard == quiet { return; }
     *guard = quiet;
     if !quiet { wake.notify_all(); }
+}
+
+/// Quiet unless `window` is on the screen and in front.
+pub(crate) fn follow<R: Runtime>(window: &tauri::Window<R>) {
+    set_quiet(window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(true) || !platform::foreground(window));
 }
 
 /// Starts the watchdog thread. On Windows it also asks whether Windows
@@ -491,14 +497,9 @@ pub(crate) fn start<R: Runtime>(app: AppHandle<R>) {
                 let posted = app.run_on_main_thread(move || {
                     ANSWERED_AT.store(start.elapsed().as_millis() as u64, Ordering::Release);
                     ANSWERED_SEQ.store(seq, Ordering::Release);
-                    // Catches native Dock miniaturization on macOS where Tao omits Resized.
-                    if let Some(window) = crate::window::main_window(&main) {
-                        if window.is_minimized().unwrap_or(false) {
-                            set_quiet(true);
-                        } else if window.is_visible().unwrap_or(false) {
-                            set_quiet(false);
-                        }
-                    }
+                    // The one place that also sees what no event tells: a window put in the Dock on macOS, where Tao
+                    // omits Resized, a locked screen, a switch that was still running when its event came.
+                    if let Some(window) = crate::window::main_window(&main) { follow(&window); }
                 });
                 // The event loop is gone: the app is exiting.
                 if posted.is_err() { break; }
@@ -643,13 +644,13 @@ mod tests {
         let mut watch = Watch::new();
         let t0 = Instant::now();
         assert_eq!(watch.sleep_interval(false), PING_EVERY);
-        assert_eq!(watch.sleep_interval(true), HIDDEN_PING_EVERY);
-        // An early wakeup after a 7 s OS suspend (< HIDDEN_PING_EVERY) rebases the
+        assert_eq!(watch.sleep_interval(true), QUIET_PING_EVERY);
+        // An early wakeup after a 7 s OS suspend (< QUIET_PING_EVERY) rebases the
         // pre-quiet ping instead of firing a false blocked verdict, while a real hang
         // after waking is still reported once BLOCKED_AFTER elapses.
         assert_eq!(watch.next_ping(t0), Some(1));
         let t_wake = t0 + Duration::from_secs(7);
-        watch.after_sleep(t_wake, Duration::from_secs(7), HIDDEN_PING_EVERY, true);
+        watch.after_sleep(t_wake, Duration::from_secs(7), QUIET_PING_EVERY, true);
         assert!(matches!(watch.tick(t_wake, (0, None), idle), Verdict::Nothing));
         assert!(matches!(watch.tick(t_wake + BLOCKED_AFTER, (0, None), idle), Verdict::Blocked(d, _) if d == BLOCKED_AFTER));
         // An open blocked episode returns immediately to the 1 s cadence even while quiet,
@@ -663,7 +664,7 @@ mod tests {
         ));
         assert_eq!(suspend_slept(Duration::from_secs(3), PING_EVERY), None);
         assert_eq!(suspend_slept(Duration::from_secs(4), PING_EVERY), Some(Duration::from_secs(3)));
-        assert_eq!(suspend_slept(Duration::from_secs(12), HIDDEN_PING_EVERY), None);
-        assert_eq!(suspend_slept(Duration::from_secs(25), HIDDEN_PING_EVERY), Some(Duration::from_secs(15)));
+        assert_eq!(suspend_slept(Duration::from_secs(12), QUIET_PING_EVERY), None);
+        assert_eq!(suspend_slept(Duration::from_secs(25), QUIET_PING_EVERY), Some(Duration::from_secs(15)));
     }
 }

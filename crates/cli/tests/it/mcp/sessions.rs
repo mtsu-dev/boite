@@ -84,7 +84,7 @@ impl Stream {
         let host = agent.url.trim_start_matches("http://");
         let stream = TokioIo::new(TcpStream::connect(host).await.unwrap());
         let (mut line, connection) = client::conn::http1::handshake(stream).await.unwrap();
-        tokio::spawn(connection);
+        host::task::spawn(connection);
         let mut request = Request::builder().method(method).uri(format!("/mcp/{server}")).header("host", host);
         for (name, value) in agent.headers(server) {
             request = request.header(name, value);

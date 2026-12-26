@@ -40,12 +40,12 @@
     border: 1px solid var(--overlay-edge);
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
     pointer-events: none;
   }
 
   .quit-hint.closing {
-    animation: pop-out var(--dur-2) var(--ease-out-quint);
+    animation: pop-out var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .quit-hint .text {

@@ -266,6 +266,19 @@ export function sameView(previous: WindowView | undefined, next: WindowView): Wi
     && previous.above === next.above && previous.below === next.below ? previous : next;
 }
 
+/**
+ * How many rows a selection holds in the window. Past it the window lets go of
+ * them: words left selected at the top of a turn that goes on for hours would
+ * draw every row written since.
+ */
+const HELD_ROWS = 200;
+
+/** `range`, widened to the rows the selection ends in: a row that leaves the page takes the selection, and what it held, with it. */
+export function holding(range: { start: number; end: number }, held: number[]): { start: number; end: number } {
+  const start = Math.min(range.start, ...held), end = Math.max(range.end, ...held.map(at => at + 1));
+  return end - start <= HELD_ROWS ? { start, end } : range;
+}
+
 /** The last message whose top is at or above `at`. The totals only ever grow. */
 export function atOrBefore(total: number[], count: number, at: number): number {
   let low = 0;
@@ -291,17 +304,25 @@ export function reaches(total: number[], count: number, from: number, at: number
 }
 
 /**
- * Where the rows drawn at the bottom of the list start: up to `rows` above the
- * first one on screen, `first`, but no further once `room` pixels are drawn
- * above the view's top, `top`. A row as tall as several screens, a long turn's
- * row of paragraphs and calls, is overscan enough on its own: the rows above it
- * would be thousands of pixels of offscreen DOM, built for nothing on every
- * open (docs/internals/performance.md, "A long turn is many rows").
+ * Where the rows drawn start: up to `rows` above the first one on screen,
+ * `first`, but no further once `room` pixels are drawn above the view's top,
+ * `top`. A row as tall as several screens, a slice of a long answer or a long
+ * turn's row of paragraphs and calls, is overscan enough on its own: the rows
+ * above it would be thousands of pixels of offscreen DOM, built for nothing on
+ * every open, and all in one frame as a reader leaves the bottom
+ * (docs/internals/performance.md, "A long turn is many rows").
  */
 export function overscanAbove(total: number[], first: number, top: number, room: number, rows: number): number {
   let start = first;
   while (start > 0 && first - start < rows && top - (total[start] ?? 0) < room) start -= 1;
   return start;
+}
+
+/** Where they end, by the same two bounds, `last` the first row under the view and `bottom` the view's end. */
+export function overscanBelow(total: number[], count: number, last: number, bottom: number, room: number, rows: number): number {
+  let end = last;
+  while (end < count && end - last < rows && (total[end] ?? 0) - bottom < room) end += 1;
+  return end;
 }
 
 /** Keeps in each of `held` only the ids `lists` still carry: the heights and rises of rows `releaseOlder` took off the head go. */

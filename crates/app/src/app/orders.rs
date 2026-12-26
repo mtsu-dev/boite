@@ -1,54 +1,62 @@
 //! What a person can ask for, and what comes of it.
 
-use super::{App, Shown};
+use super::{App, Shown, With};
 use crate::{
     aside::Aside,
     ask::Ask,
-    back, choices,
-    composer::Composer,
-    edits,
+    back,
+    composer::{self, Composer, cold},
+    desk, drafts, edits,
     export::{self, Export},
     facts::Facts,
     files::Given,
+    habits::Profile,
+    imports::Imports,
     kept::Kept,
+    menu::Later,
     mochis::{Sheet, What},
-    naming::{Named, Naming, same},
+    naming::{Named, Naming},
     pages::Page,
     panel,
-    pictures::Picture,
+    pictures::{Picture, Viewer},
     portraits,
     runs::Fold,
-    search::{Search, Sought},
+    search::Sought,
+    secret,
+    shown::{Want, Which},
     store::{Change, News},
     strip::Open as Unfolded,
     terminal,
     texts::Text,
+    undo::Offer,
+    voice,
     waiting::Wish,
 };
 use api::{
-    MessageId, ProjectId, ThreadId, Time, TurnId,
+    MessageId, ProjectId, ThreadId, TurnId,
     composer::{Choice, Queued},
-    projects,
-    rules::{Items, Name},
-    settings::{self, FavoriteModel, ModelFavorite, ModelFavorites},
+    moves::Machines,
+    projects, settings,
     terminals::MOST,
-    threads::{self, UpdateParams},
-    turns,
+    threads, turns,
 };
 use egui::Context;
 use serde_json::Value;
 
-const NO_AGENT: Text =
-    Text("No agent is ready: sign in to one first", "Aucun agent n'est prêt : connectez-vous d'abord à l'un d'eux");
-
 /// What a person asked for, wherever they did.
 #[derive(Clone, Debug)]
 pub enum Order {
+    /// What stands there. For the draft of a project, an empty one.
     Show(Shown),
+    Draft(drafts::Wish),
+    /// About a message for a conversation that its provider forgot.
+    Cold(cold::Wish),
     /// One of the commands, by its name.
     Run(String),
     /// Opens the search of a conversation, or of a project.
     Seek(Sought),
+    /// Finds words in the conversation on screen.
+    FindHere,
     /// A prompt, for when the conversation is free, or in the place of what runs.
     Send(Shown, Box<Queued>, bool),
     /// What the next prompt runs on.
@@ -60,9 +68,17 @@ pub enum Order {
     /// Asks something beside the turn, or puts its answer away.
     Aside(String),
     Unaside,
+    /// About a key that an agent asked for.
+    Secret(secret::Wish),
+    /// Begins to write what the person says, or ends it.
+    Voice(voice::Wish),
     /// Why nothing came of what the person asked, until they put it away.
     Say(Text),
     Dismiss,
+    /// Shows for a few seconds the way back from what was just done, goes that way, or lets it go.
+    Offer(Offer),
+    TakeBack,
+    LetGo,
     /// Asks which files go with the prompt, or which folder of them.
     Files {
         folder: bool,
@@ -70,10 +86,16 @@ pub enum Order {
     Attach(Vec<Given>),
     /// Names a file in what is being written.
     Mention(String),
+    /// Writes something under what is being written.
+    Write(String),
     TakeOut(u64),
     Waiting(Wish),
     /// Looks for the files of a project.
     Find(ProjectId, String),
+    /// Goes to the end of what was said.
+    ToEnd,
+    /// Goes to the box, to write.
+    Reply,
     Stop,
     Back,
     Forward,
@@ -81,16 +103,26 @@ pub enum Order {
     Pick(String),
     /// Puts a project a place higher in the list, or lower.
     Shift(ProjectId, bool),
+    /// Has the window start as this person likes to.
+    Profile(Profile),
     /// Opens a conversation at one of its messages.
     Read(ThreadId, MessageId),
-    /// Asks for the conversations of a project that were put away.
-    PutAway(ProjectId),
+    /// Asks for the conversations of a project that were put away, or for those of all.
+    PutAway(Option<ProjectId>),
     /// Shows the folders in one of the machine, to choose that of a new project.
     Browse(Option<String>),
+    /// Opens the dialog that brings in a conversation from outside.
+    Import(ProjectId),
     /// Asks for another name, from the one it has.
     Name(Named, String),
+    /// Asks when a conversation that is put off comes back.
+    Later(ThreadId),
+    /// Asks which machines a conversation can go to.
+    Targets(ThreadId),
     /// Asks what the list does not say of a conversation that is on screen.
     Learn(ThreadId),
+    /// A word that is right although no dictionary has it.
+    Accept(String),
     Older(ThreadId, MessageId),
     /// Opens a turn as far as this.
     Unfold(TurnId, Unfolded),
@@ -103,6 +135,9 @@ pub enum Order {
     Setting(Page, Option<&'static str>),
     /// Takes back a prompt, to write it again.
     Edit(MessageId),
+    /// Brings the files of a prompt in the box that is to replace it, and replaces it.
+    Bring(MessageId),
+    Replace(MessageId),
     /// Gives back what was taken.
     PutBack(MessageId),
     /// The same prompt once more.
@@ -120,30 +155,41 @@ pub enum Order {
     Portrait(String),
     /// Shows a picture large, by its name.
     Look(Picture, String),
+    /// The same for a diagram, by its source.
+    Enlarge(String),
+    /// Has a picture as it was made: in the downloads, or else in the clipboard.
+    Take(Picture, String, bool),
     Copy(String),
+    /// Goes to a file by the path that a text gives it.
+    Linked(String, With),
+    /// Opens a page that an answer has in its text.
+    Page(String),
+    /// Has a file of the conversation here.
+    File(Which, Want),
     /// Reads all of a conversation, then copies or keeps it as a text.
     Export(ThreadId, export::To),
     Visit(String),
+    /// Something of the window itself, or of the core behind it.
+    Desk(desk::Wish),
 }
 
 impl App {
     /// Does what a person asked for, unless what it is about went away.
     pub(super) fn obey(&mut self, ctx: &Context, order: Order) -> Option<()> {
         match order {
-            Order::Show(to) => self.visit(to),
+            Order::Show(to) => self.visit(self.vacant(to)),
+            Order::Draft(wish) => self.draft(wish)?,
+            Order::Cold(wish) => self.cold(ctx, wish)?,
             Order::Read(thread, message) => {
                 self.visit(Shown::Thread(thread));
                 self.timeline.goal = Some(message);
             }
             Order::Run(id) => self.run(ctx, &id)?,
             Order::Seek(sought) => self.seek(sought),
-            Order::Send(Shown::Draft(project), prompt, _) => self.begin(project, *prompt),
-            // It has nowhere to go yet.
-            Order::Send(Shown::Nothing, prompt, _) => {
-                self.composer.drafts.of(Shown::Nothing).back(*prompt);
-                self.obey(ctx, Order::Browse(None))?;
-            }
+            Order::FindHere => self.find_here(ctx),
+            Order::Send(shown, prompt, _) if shown.draft().is_some() => self.begin(shown, *prompt),
             Order::Send(shown, prompt, now) => {
+                let prompt = self.keep_early(shown, prompt, now)?;
                 self.timeline.go_to_end();
                 self.composer.drafts.of(shown).send(*prompt, now);
             }
@@ -153,17 +199,27 @@ impl App {
             Order::Aside(question) => {
                 let thread = self.shown.thread()?;
                 self.obey(ctx, Order::Unaside);
-                self.store.problem = None;
                 self.composer.aside = Some(Aside::ask(&self.link, thread, question));
             }
+            Order::Voice(wish) => {
+                let microphone = &self.sidebar.kept.voice.microphone;
+                self.composer.speak(ctx, &self.link, (microphone, self.words), (self.shown, wish));
+            }
+            Order::Secret(wish) => self.composer.secret.grant(ctx, &self.link, wish),
             Order::Unaside => self.composer.aside.take()?.leave(&self.link),
-            Order::Say(text) => self.store.problem = Some(self.words.say(text).into()),
-            Order::Dismiss => self.store.problem = None,
+            Order::Say(text) => self.store.problems.say(self.words.say(text)),
+            Order::Dismiss => self.store.problems.put_away(),
+            Order::Offer(offer) => self.offer(ctx, offer),
+            Order::TakeBack => self.take_back(ctx),
+            Order::LetGo => drop(self.let_go()),
+            Order::Desk(wish) => self.wish(ctx, wish),
             Order::Files { folder } => self.composer.choose(&self.link, self.shown, folder),
             Order::Attach(given) => self.composer.attach(&self.link, self.shown, given),
             Order::TakeOut(number) => self.composer.drafts.of(self.shown).take_out(number),
             Order::Waiting(wish) => self.composer.drafts.of(self.shown).grant(wish),
             Order::Find(project, query) => Composer::find(&self.link, project, query),
+            Order::ToEnd => self.timeline.go_to_end(),
+            Order::Reply => ctx.memory_mut(|memory| memory.request_focus(composer::field())),
             Order::Stop => self.stop()?,
             Order::Back => self.back(),
             Order::Forward => self.forward(),
@@ -174,13 +230,23 @@ impl App {
             }
             Order::Shift(project, up) => self.sidebar.shift(project, up),
             Order::Mention(path) => self.composer.mention(ctx, self.shown, &path),
+            Order::Write(text) => self.composer.add(ctx, self.shown, &text),
             Order::PutAway(project) => self.put_away(project),
             Order::Browse(path) => {
                 self.folders.get_or_insert_default();
                 self.link.ask::<projects::Browse>(projects::BrowseParams { path }, News::Browsed);
             }
+            Order::Import(project) => self.imports = Some(Imports::of(project)),
             Order::Name(what, name) => self.sidebar.naming = Some(Naming::of(what, name)),
+            Order::Later(thread) => self.sidebar.later = Some(Later::of(thread)),
+            Order::Targets(thread_id) => {
+                self.store.targets = Some((thread_id, None));
+                self.link.try_ask::<Machines>(threads::ThreadParams { thread_id }, move |answer| {
+                    News::Targets(thread_id, answer.map_err(|problem| problem.message))
+                });
+            }
             Order::Learn(thread) => self.learn(thread),
+            Order::Accept(word) => drop(self.sidebar.kept.spelling.words.insert(word)),
             Order::Older(thread, before) => self.older(thread, before),
             Order::Unfold(turn, open) => {
                 self.timeline.unfold(turn, open);
@@ -196,11 +262,20 @@ impl App {
             }
             Order::Ask(ask) => ask.run(&self.link),
             Order::Set(key, value) => self.set(ctx, key, value)?,
+            Order::Profile(profile) => self.profile(profile),
             Order::Setting(page, key) => {
                 self.pages.goal = key;
+                if self.shown == Shown::Settings(page) {
+                    self.ask_page();
+                }
                 self.visit(Shown::Settings(page));
             }
             Order::Edit(message) => back::take(&self.link, self.shown.thread()?, message, true),
+            Order::Bring(message) => self.composer.bring(&self.link, self.store.open.as_ref()?, message)?,
+            Order::Replace(message) => {
+                let pictures = self.composer.drafts.of(self.shown).has_pictures();
+                back::replace(&self.link, self.shown.thread()?, message, pictures);
+            }
             Order::Again(turn) => {
                 let prompt = self.store.open.as_ref()?.prompt(turn)?;
                 back::take(&self.link, self.shown.thread()?, prompt, false);
@@ -211,24 +286,19 @@ impl App {
             Order::Terminal(wish) => self.terminal(ctx, wish),
             Order::Mochi(what) => self.open_sheet(what),
             Order::Unlearn(what) => what(&mut self.store.facts),
-            Order::Fetch(picture) => picture.fetch(&self.link, self.store.open.as_ref()?),
+            Order::Fetch(picture) => picture.fetch(ctx, &self.link, self.store.open.as_ref()?),
             Order::Portrait(avatar) => portraits::fetch(&self.link, avatar),
-            Order::Look(picture, name) => {
-                let side = ctx.content_rect().size().max_elem();
-                self.looked = Some((picture.at(side, ctx.pixels_per_point()), name));
-            }
+            Order::Look(picture, name) => self.looked = Some(Viewer::new(self.store.open.as_ref(), picture, name)),
+            Order::Enlarge(source) => self.looked = Some(Viewer::chart(source, self.words)),
+            Order::Take(picture, name, saves) => picture.take(&self.link, self.store.open.as_ref()?, name, saves),
             Order::Copy(text) => ctx.copy_text(text),
             Order::Export(thread, to) => Export::of(thread, to).read(&self.link, None),
-            Order::Visit(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            Order::Page(html) => self.page(html),
+            Order::File(which, want) => self.have(ctx, which, want)?,
+            Order::Linked(path, with) => self.follow(ctx, path, with)?,
+            Order::Visit(url) => self.leave(ctx, url),
         }
         Some(())
-    }
-
-    fn seek(&mut self, sought: Sought) {
-        self.search = Some(Search::of(sought));
-        // Those that were put away are found too.
-        let params = threads::ListParams { project_id: None, include_archived: true };
-        self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::PutAway));
     }
 
     fn stop(&self) -> Option<()> {
@@ -254,8 +324,10 @@ impl App {
         }
         let before = self.sidebar.kept.display.done;
         self.sidebar.kept = serde_json::from_value::<Kept>(whole).ok()?;
+        self.sign_in(key);
         self.wear(ctx);
         self.try_out();
+        self.try_notices(key);
         if self.sidebar.kept.display.done != before {
             self.list();
         }
@@ -269,96 +341,15 @@ impl App {
         self.ask_page();
     }
 
-    fn grant(&mut self, wish: panel::Wish) -> Option<()> {
+    pub(super) fn grant(&mut self, wish: panel::Wish) -> Option<()> {
         let thread = self.shown.thread()?;
+        let wish = self.opening(wish, thread);
         self.panel.grant(wish, &mut self.sidebar.kept.panel, (&self.link, &self.store), thread);
         Some(())
     }
 
     fn terminal(&mut self, ctx: &Context, wish: terminal::Wish) {
         let problem = self.drawer.grant(ctx, wish, &mut self.sidebar.kept.shells, &self.store.shells);
-        self.store.problem = problem.map(|text| self.words.fill(text, MOST)).or(self.store.problem.take());
-    }
-
-    /// What the next prompt runs on: of the conversation in view, or of the one that begins here.
-    fn choose(&mut self, choice: Choice) {
-        let Shown::Thread(id) = self.shown else {
-            return self.composer.drafts.of(self.shown).choose(choice);
-        };
-        let Some(thread) = self.store.threads.get_mut(id) else {
-            return;
-        };
-        let was = choices::of(thread);
-        let params = UpdateParams {
-            account_id: (was.account_id != choice.account_id).then_some(choice.account_id),
-            model: (was.model != choice.model).then(|| choice.model.clone()),
-            effort: (was.effort != choice.effort).then(|| choice.effort.clone()),
-            speed: choice.speed.clone().filter(|speed| was.speed.as_ref() != Some(speed)),
-            permission_mode: (was.permission_mode != choice.permission_mode).then_some(choice.permission_mode),
-            ..same(id)
-        };
-        // It is what the person sees at once; the core says it again, or what it is in its place.
-        if was.provider_id == choice.provider_id {
-            choices::put(thread, choice.clone());
-            let (left, last) = self.store.choosing.entry(id).or_insert_with(|| (0, choice.clone()));
-            (*left, *last) = (*left + 1, choice);
-            self.link.try_ask::<threads::Update>(params, move |answer| {
-                News::Chosen(id, answer.err().map(|problem| problem.message))
-            });
-        } else {
-            self.tell::<threads::Update>(params);
-        }
-    }
-
-    /// Every device has the same stars: the list that changed last is the one they keep.
-    fn star(&mut self, agent: String, id: String, name: String) {
-        let stars = &mut self.store.favorites;
-        let before = stars.len();
-        stars.retain(|star| star.provider_id.0 != agent || star.model.id.0 != id);
-        if stars.len() == before {
-            let model = FavoriteModel { id: Name(id), name: Name(name) };
-            stars.push(ModelFavorite { provider_id: Name(agent), model, account: None });
-        }
-        let list = ModelFavorites { at: Time::now().0.unsigned_abs(), items: Items(stars.clone()) };
-        if let Ok(list) = serde_json::to_value(list) {
-            self.tell::<settings::Set>([("modelFavorites".to_string(), list)].into_iter().collect());
-        }
-    }
-
-    /// Creates the conversation of a draft, whose prompt follows it.
-    fn begin(&mut self, project_id: ProjectId, prompt: Queued) {
-        let shown = Shown::Draft(project_id);
-        let written = self.composer.drafts.of(shown);
-        let worktree = written.worktree.take().filter(|on| *on).map(|_| threads::NewWorktree::default());
-        let chosen = written.choice.take().or_else(|| choices::first(&self.store));
-        let Some(Choice { provider_id, account_id, permission_mode, model, effort, speed }) = chosen else {
-            self.composer.drafts.of(shown).back(prompt);
-            self.store.problem = Some(self.words.say(NO_AGENT).into());
-            return;
-        };
-        let params = threads::CreateParams {
-            project_id,
-            provider_id,
-            account_id,
-            title: None,
-            cwd: None,
-            worktree,
-            model,
-            effort,
-            speed: speed.flatten(),
-            permission_mode: Some(permission_mode),
-            incognito: false,
-            context: None,
-            client_request_id: None,
-            preparation_id: None,
-            subscribe: false,
-        };
-        self.link.try_ask::<threads::Create>(params, move |answer| {
-            let made = answer.map_err(|problem| problem.message);
-            match made.and_then(|thread| thread.read().map_err(|error| error.to_string())) {
-                Ok(thread) => News::Created(Box::new(thread), Some(prompt)),
-                Err(reason) => News::NotSent(shown, prompt, reason),
-            }
-        });
+        problem.into_iter().for_each(|text| self.store.problems.say(self.words.fill(text, MOST)));
     }
 }

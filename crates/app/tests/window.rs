@@ -13,9 +13,9 @@ use client::Client;
 use egui::{Event, Key, Modifiers, PointerButton, Rect, accesskit::Role};
 use egui_kittest::{
     Harness,
-    kittest::{self, NodeT, Queryable},
+    kittest::{self, Queryable},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
@@ -23,40 +23,112 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{Receiver, channel},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(unix)]
+#[path = "window/asked.rs"]
+mod asked;
+#[path = "window/browser.rs"]
+mod browser;
 #[path = "window/categories.rs"]
 mod categories;
+#[path = "window/changes.rs"]
+mod changes;
+#[path = "window/cold.rs"]
+mod cold;
 #[path = "window/commands.rs"]
 mod commands;
 #[path = "window/composer.rs"]
 mod composer;
+#[path = "window/context.rs"]
+mod context;
 #[path = "window/conversations.rs"]
 mod conversations;
+#[path = "window/desk.rs"]
+mod desk;
+#[path = "window/givesup.rs"]
+mod givesup;
+#[path = "window/held.rs"]
+mod held;
+#[path = "window/incidents.rs"]
+mod incidents;
 #[cfg(unix)]
+#[path = "window/early.rs"]
+mod early;
 #[path = "window/links.rs"]
 mod links;
+#[path = "window/list.rs"]
+mod list;
+#[path = "window/mention.rs"]
+mod mention;
 #[path = "window/mochis.rs"]
 mod mochis;
+#[path = "window/nearest.rs"]
+mod nearest;
+#[path = "window/open.rs"]
+mod open;
+#[path = "window/pages.rs"]
+mod pages;
 #[path = "window/panel.rs"]
 mod panel;
 #[cfg(unix)]
+#[path = "window/programs.rs"]
+mod programs;
+#[path = "window/reach.rs"]
+mod reach;
+#[path = "window/read.rs"]
+mod read;
+#[path = "window/recall.rs"]
+mod recall;
+#[path = "window/regions.rs"]
+mod regions;
+#[path = "window/rows.rs"]
+mod rows;
 #[path = "window/settings.rs"]
 mod settings;
 #[path = "window/speed.rs"]
 mod speed;
+#[cfg(target_os = "linux")]
+#[path = "window/spelling.rs"]
+mod spelling;
+#[cfg(unix)]
+#[path = "window/spoken.rs"]
+mod spoken;
+#[path = "window/switches.rs"]
+mod switches;
 #[cfg(unix)]
 #[path = "window/terminal.rs"]
 mod terminal;
+#[path = "window/told.rs"]
+mod told;
+#[path = "window/unsent.rs"]
+mod unsent;
+#[path = "window/voice.rs"]
+mod voice;
+#[path = "window/welcome.rs"]
+mod welcome;
 #[cfg(target_os = "linux")]
 #[path = "window/windows.rs"]
 mod windows;
 #[path = "window/work.rs"]
 mod work;
+#[path = "window/written.rs"]
+mod written;
 
 /// Far more than any of this takes on a machine that does ten other things: it only ends a test that is stuck.
 const STUCK: Duration = Duration::from_secs(60);
+
+/// Somebody worked in this window before, unless a test says how it was left.
+fn known(folder: &Path) {
+    let kept = folder.join("data/window.json");
+    let mut left: Value = fs::read(&kept).map_or(json!({}), |left| serde_json::from_slice(&left).unwrap());
+    let parts = left.as_object_mut().unwrap();
+    parts.entry("habits").or_insert(json!({ "settled": true }));
+    parts.entry("toured").or_insert(json!(8));
+    fs::create_dir_all(folder.join("data")).unwrap();
+    fs::write(kept, left.to_string()).unwrap();
+}
 
 struct Core {
     child: Child,
@@ -65,6 +137,16 @@ struct Core {
     client: Client,
     token: String,
     address: String,
+}
+
+/// Where it is between one and two in the afternoon. What is due at eight or nine is hours away there.
+fn afternoon() -> String {
+    let hours = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 3600;
+    // West of Greenwich has a plus in these names.
+    match (hours % 24) as i64 - 13 {
+        0 => "UTC".into(),
+        behind => format!("Etc/GMT{behind:+}"),
+    }
 }
 
 /// The program of the same build. Where Cargo puts a test, below the folder of the programs, is its own affair.
@@ -96,24 +178,31 @@ impl Core {
         Self::among(name, pace, |_| Vec::new())
     }
 
-    /// One on a machine where something was put first, with what is said to the core of it.
+    /// The same on a machine where something was put first, with what is said to the core of it.
     fn among(name: &str, pace: u32, put: impl FnOnce(&Path) -> Vec<(&'static str, String)>) -> Option<Self> {
-        let program = program()?;
+        Some(Self::of(&program()?, name, pace, put))
+    }
+
+    fn of(program: &Path, name: &str, pace: u32, put: impl FnOnce(&Path) -> Vec<(&'static str, String)>) -> Self {
         let folder = env::temp_dir().join(format!("boite-app-{name}-{}", std::process::id()));
         // Two tests with one name would stop each other's core.
         fs::create_dir(&folder).unwrap();
         fs::create_dir(folder.join("site")).unwrap();
         let env = put(&folder);
+        known(&folder);
         let mut child = Command::new(program)
             .args(["core", "--port", "0"])
             // The agents of this machine are real, and the core waits for the version of each before it names any.
             .env("BOITE_HOST_AGENTS", "0")
-            .envs(env)
+            .env("TZ", afternoon())
             .env("HOME", &folder)
             .env("USERPROFILE", &folder)
             .env("BOITE_DATA_DIR", folder.join("data"))
+            // What the team has to say is asked for at once, and no test goes to the internet for it.
+            .env("BOITE_ANNOUNCEMENTS_URL", "http://127.0.0.1:9")
             .env("BOITE_ECHO", "1")
             .env("BOITE_ECHO_PACE", pace.to_string())
+            .envs(env)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -124,9 +213,8 @@ impl Core {
         let core: Value = serde_json::from_slice(&fs::read(folder.join("data/core.json")).unwrap()).unwrap();
         let address = format!("{}:{}", core["host"].as_str().unwrap(), core["port"]);
         let token = core["token"].as_str().unwrap().to_string();
-        let joined = runtime.block_on(Client::connect(&format!("http://{address}"), &token, "test")).unwrap();
-        let (client, ..) = joined;
-        Some(Self { child, folder, runtime, client, token, address })
+        let (client, ..) = runtime.block_on(Client::connect(&format!("http://{address}"), &token, "test")).unwrap();
+        Self { child, folder, runtime, client, token, address }
     }
 
     /// A conversation with this title, in which this was said.
@@ -180,11 +268,16 @@ impl Core {
     }
 
     fn window(&self) -> Window<'_> {
+        self.window_of(|app| app)
+    }
+
+    /// One that this was done to before it opened.
+    fn window_of(&self, dress: impl FnOnce(App) -> App) -> Window<'_> {
         let folder = self.folder.join("data");
         let harness = Harness::builder()
             .with_size([1280.0, 800.0])
             .with_step_dt(0.1)
-            .build_eframe(|cc| App::new(&cc.egui_ctx, folder, Words::of("en")).unwrap());
+            .build_eframe(|cc| dress(App::new(&cc.egui_ctx, folder, Words::of("en")).unwrap()));
         let (wake, woken) = channel();
         // The news that came before this line woke nobody.
         wake.send(Duration::ZERO).unwrap();
@@ -281,27 +374,6 @@ impl Window<'_> {
     fn key(&mut self, with: Modifiers, key: Key) {
         self.harness.key_press_modifiers(with, key);
         self.harness.step();
-    }
-
-    /// Switches an experiment on, or off.
-    fn switch(&mut self, name: &str) {
-        self.click("Settings");
-        self.click("Experiments");
-        self.flip(name);
-        self.click("Back to conversations");
-        self.gone("Back to conversations");
-    }
-
-    /// Presses the switch of a setting.
-    fn flip(&mut self, name: &str) {
-        self.until(name, |window| window.query_by_role_and_label(Role::Switch, name).is_some());
-        let on = |window: &Harness<App>| {
-            window.query_by_role_and_label(Role::Switch, name).map(|switch| switch.accesskit_node().toggled())
-        };
-        let was = on(&self.harness);
-        self.harness.get_by_role_and_label(Role::Switch, name).click();
-        self.harness.step();
-        self.until("the switch turns", |window| on(window).is_some_and(|now| Some(now) != was));
     }
 
     fn hover(&mut self, name: &str) {

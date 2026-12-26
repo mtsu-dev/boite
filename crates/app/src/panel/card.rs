@@ -149,7 +149,7 @@ fn memory(rows: &mut Rows, view: &View, here: &Here, brain: Result<&Brain, Optio
     }
     let pass = here.status.and_then(|status| status.memory.as_ref());
     if let Some(pass) = pass.filter(|pass| pass.status == PassStatus::Error) {
-        rows.words(pass.summary.as_deref().unwrap_or(words.say(FAILED)), theme.danger);
+        rows.words(&words.kept(pass.summary.as_deref().unwrap_or(words.say(FAILED))), theme.danger);
     }
     if notes.is_empty() {
         rows.none(words.say(EMPTY));

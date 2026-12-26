@@ -4,6 +4,7 @@
   import { MicrophoneMonitor } from '../lib/microphone';
   import { microphoneError } from '../lib/speech-recorder';
   import { voice, VOICE_STORAGE_KEY } from '../lib/voice-prefs.svelte';
+  import { whenIdle } from '../lib/idle';
   import { linuxShell } from '../lib/shell-platform';
   import { fill, strings } from '../lib/strings';
   import Menu from './Menu.svelte';
@@ -13,7 +14,7 @@
   /** Opens the page where a phone joins, for the Linux app that cannot record itself. */
   let { onpair }: { onpair?: () => void } = $props();
   const uid = $props.id();
-  let devices = $state<MediaDeviceInfo[]>([]);
+  let devices = $state<MediaDeviceInfo[] | null>(null);
   let phase = $state<'idle' | 'opening' | 'listening'>('idle');
   let level = $state(0), error = $state('');
   let monitor: MicrophoneMonitor | null = null;
@@ -23,17 +24,18 @@
 
   const inputs = $derived([
     { id: '', label: strings.speech.defaultMicrophone, active: !voice.current.microphoneId },
-    ...devices.map((device, index) => ({ id: device.deviceId, label: device.label || fill(strings.speech.microphoneNumber, { number: String(index + 1) }), active: voice.current.microphoneId === device.deviceId })),
+    ...(devices ?? []).map((device, index) => ({ id: device.deviceId, label: device.label || fill(strings.speech.microphoneNumber, { number: String(index + 1) }), active: voice.current.microphoneId === device.deviceId })),
   ]);
-  const selected = $derived(inputs.find(input => input.id === voice.current.microphoneId)?.label ?? strings.speech.microphoneUnavailable);
+  const selected = $derived(inputs.find(input => input.id === voice.current.microphoneId)?.label ?? (devices ? strings.speech.microphoneUnavailable : ''));
 
   async function refresh() {
     const read = ++deviceRead;
-    if (!navigator.mediaDevices?.enumerateDevices) return;
+    // Where a page cannot list them, or the list fails, the one chosen is unavailable, and not without a name.
+    if (!navigator.mediaDevices?.enumerateDevices) { devices = []; return; }
     try {
       const next = await navigator.mediaDevices.enumerateDevices();
       if (!disposed && read === deviceRead) devices = next.filter(device => device.kind === 'audioinput' && device.deviceId);
-    } catch (cause) { if (!disposed && read === deviceRead) error = microphoneError(cause); }
+    } catch (cause) { if (!disposed && read === deviceRead) { devices ??= []; error = microphoneError(cause); } }
   }
 
   function stop() {
@@ -70,9 +72,12 @@
   }
 
   onMount(() => {
-    void refresh();
-    navigator.mediaDevices?.addEventListener('devicechange', refresh);
-    return () => navigator.mediaDevices?.removeEventListener('devicechange', refresh);
+    // Asking for the microphones holds the page about 30 ms the first time: it draws before.
+    const unasked = whenIdle(() => {
+      void refresh();
+      navigator.mediaDevices?.addEventListener('devicechange', refresh);
+    });
+    return () => { unasked(); navigator.mediaDevices?.removeEventListener('devicechange', refresh); };
   });
   onDestroy(() => { disposed = true; stop(); });
   $effect(() => { if (!voice.current.enabled) stop(); });

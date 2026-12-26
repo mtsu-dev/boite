@@ -88,10 +88,19 @@ impl Words {
         )
     }
 
+    /// A day under a chart: its name when there are few of them, else its place in the month.
+    pub fn short_day(&self, at: api::Time, named: bool) -> String {
+        let at = local(at);
+        let (day, month) = (at.weekday().num_days_from_monday() as usize, at.month0() as usize);
+        if named {
+            return if self.french { JOURS } else { DAYS }[day].into();
+        }
+        self.either(format!("{} {}", MONTHS[month], at.day()), format!("{} {}", at.day(), MOIS[month]))
+    }
+
     /// The time on a clock.
     pub fn clock(&self, at: api::Time) -> String {
-        let at = local(at);
-        self.either(at.format("%-I:%M %p").to_string(), at.format("%H:%M").to_string())
+        self.time(&local(at))
     }
 
     /// The time of a message, with its day when it is not of today.
@@ -105,15 +114,22 @@ impl Words {
         }
     }
 
-    /// A time to come: today and tomorrow are said by their names.
+    /// When a conversation that was put off comes back.
+    pub fn back(&self, at: api::Time) -> String {
+        self.fill(Text("Back {}", "De retour {}"), self.due(at))
+    }
+
+    /// A time to come: today and tomorrow are said by their names, and a day further than its name by its date.
     pub fn due(&self, at: api::Time) -> String {
         let then = local(at);
         let day = match (then.date_naive() - Local::now().date_naive()).num_days() {
             0 => ("today at", "aujourd’hui à"),
             1 => ("tomorrow at", "demain à"),
-            _ => return self.moment(at),
+            2..=6 => return self.moment(at),
+            _ => return format!("{} {}", self.date(then), self.time(&then)),
         };
-        self.either(format!("{} {}", day.0, then.format("%-I:%M %p")), format!("{} {}", day.1, then.format("%-H:%M")))
+        let time = self.time(&then);
+        self.either(format!("{} {time}", day.0), format!("{} {time}", day.1))
     }
 
     /// How long ago, in the few letters a row has room for.

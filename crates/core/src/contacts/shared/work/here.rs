@@ -66,7 +66,7 @@ fn chosen(tx: &Db, app: &App, kept_mode: &Compute, root: Thread, profile: &str) 
 }
 
 fn protocol_name(protocol: Protocol) -> Result<String> {
-    Ok(serde_json::from_value(serde_json::to_value(protocol)?)?)
+    Ok(api::from_value(&api::to_value(&protocol)?)?)
 }
 
 /// What the other side may take under a name, as things are now.
@@ -236,7 +236,7 @@ pub async fn admit(app: &'static App, asking: &Asking, task: Task, repository: S
         work.save(tx)?;
         let id = work.job.id.clone();
         tx.then(move |app| {
-            tokio::spawn(launch(app, id));
+            host::task::spawn(launch(app, id));
         });
         Ok(work.job)
     })

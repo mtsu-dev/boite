@@ -4,11 +4,11 @@ export const strings = {
   files: {
     tree: 'Files of the working directory',
     noRoot: 'No working directory',
-    filter: 'Loaded rows',
-    filterHint: 'Filter the loaded rows',
+    filter: 'Filter files',
+    filterHint: 'Filter the folders you opened',
     reading: 'Reading this directory',
     empty: "This conversation's folder is empty",
-    noMatch: 'No loaded row matches',
+    noMatch: 'Nothing matches in the open folders',
     // A miss in the loaded rows offers a walk of the whole working directory, which a remote machine answers slowly.
     searchProject: 'Search the whole project',
     searching: 'Searching the project, {count} folders read',
@@ -28,6 +28,8 @@ export const strings = {
     writeFailed: 'This file could not be saved. {reason}',
     writeDenied: 'Your account is not allowed to change it.',
     readDenied: 'Your account is not allowed to read it.',
+    outside: 'It is outside the folder of this conversation.',
+    changed: 'It changed while it was opened. Try again.',
     readingFile: 'Reading this file',
     noFile: 'This tab carries no path',
     truncated: 'This file was cut short at its size limit, so what is below is not the whole file and cannot be saved.',

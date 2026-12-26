@@ -1,11 +1,13 @@
 /*
- * The two pointer interactions, started by main.ts beside the app window.
- * `press-preload` always runs; `edge-scrollbars` loads its module while its
- * switch is on (features.ts) and runs its stop when the switch goes off.
+ * What answers a pointer or a key anywhere in the window, started by main.ts beside it.
+ * `press-preload`, `moving-press` and `kept-focus` always run; `edge-scrollbars` loads its
+ * module while its switch is on (features.ts) and runs its stop when the switch goes off.
  * Nothing here is imported until the app has mounted, and the scrollbars'
  * module does not load while its switch is off.
  */
 
+import { startKeptFocus } from './kept-focus';
+import { startMovingPress } from './moving-press';
 import { readFeatures, subscribeFeatures, type FeatureId } from './features';
 import { workspace } from './workspace.svelte';
 
@@ -44,6 +46,7 @@ export function startInteractions(): () => void {
     }
   };
   let left = false;
+  const stops = [startMovingPress(), startKeptFocus()];
   let stopPreload: (() => void) | undefined;
   void import('./press-preload')
     .then(({ startPressPreload }) => { const stop = startPressPreload(workspace); if (left) stop(); else stopPreload = stop; })
@@ -52,6 +55,7 @@ export function startInteractions(): () => void {
   const unsubscribe = subscribeFeatures(sync);
   return () => {
     left = true;
+    for (const stop of stops) stop();
     stopPreload?.();
     unsubscribe();
     sync({});

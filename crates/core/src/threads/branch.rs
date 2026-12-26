@@ -6,7 +6,7 @@
 
 mod pictures;
 
-use super::{new::created, opened::whole, refuse_busy};
+use super::{new::created, opened::whole, refuse_busy, tidy};
 use crate::{
     App,
     aside::Seen,
@@ -18,7 +18,6 @@ use crate::{
     snapshot::Undo,
     store::{Db, Document, Tx},
     turns::{self, Elsewhere},
-    usage,
     worktrees::{self, Made, New},
 };
 use agents::Protocol;
@@ -110,7 +109,7 @@ fn editable(db: &Db, point: PointParams) -> Result<(Thread, i64)> {
     let PointParams { thread_id, message_id } = point;
     if thread.archived {
         refuse!(
-            { "threadId": thread_id, "field": "archived", "expected": false },
+            { "says": "archived-write", "threadId": thread_id, "field": "archived", "expected": false },
             "This conversation is archived. Bring it back to write in it."
         );
     }
@@ -122,7 +121,10 @@ fn editable(db: &Db, point: PointParams) -> Result<(Thread, i64)> {
     };
     if head.role != Role::User {
         refuse!(
-            { "threadId": thread_id, "field": "messageId", "messageId": message_id, "role": head.role, "expected": "user" },
+            {
+                "says": "edit-other", "threadId": thread_id, "field": "messageId", "messageId": message_id,
+                "role": head.role, "expected": "user"
+            },
             "Only a message you sent can be edited."
         );
     }
@@ -194,7 +196,7 @@ fn taken_out(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Res
     let kept = kept.filter(|kept| kept.first == message_id && kept.generation == thread.session_generation);
     let Some(kept) = kept else {
         refuse!(
-            { "threadId": thread_id, "field": "messageId", "messageId": message_id,
+            { "says": "undo-none", "threadId": thread_id, "field": "messageId", "messageId": message_id,
               "expected": "the message the last /undo of this conversation removed" },
             "nothing to put back: the conversation changed since this undo"
         );
@@ -236,13 +238,11 @@ fn go_on(
 
 /// What the last rewind took out will not come back: something else is said, or the conversation goes.
 pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if let Some(Held { under, .. }) = Rewind::of(tx, thread)?.0 {
-        tx.execute("DELETE FROM checkpoints WHERE id IN (SELECT id FROM turns WHERE thread = ?1)", [under])?;
-        usage::keep(tx, under, Some(thread))?;
-        messages::remove_all(tx, under)?;
-        Rewind::forget(tx, thread)?;
-    }
-    Ok(())
+    let Some(Held { under, .. }) = Rewind::of(tx, thread)?.0 else { return Ok(()) };
+    Rewind::forget(tx, thread)?;
+    tx.execute("DELETE FROM checkpoints WHERE id IN (SELECT id FROM turns WHERE thread = ?1)", [under])?;
+    let is_private = tx.find::<Thread>(thread)?.is_some_and(|thread| thread.incognito);
+    tidy::forget_words(tx, under, thread, is_private)
 }
 
 pub async fn fork(ctx: Ctx, ForkParams { point, worktree }: ForkParams) -> Result<Json<Thread>> {
@@ -255,13 +255,15 @@ pub async fn fork(ctx: Ctx, ForkParams { point, worktree }: ForkParams) -> Resul
     if !worktree {
         return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| copy(tx, point, None));
     }
-    let Some(project) = project else { refuse!("Only a conversation of a project can be forked into a worktree.") };
+    let Some(project) = project else {
+        refuse!({ "says": "fork-project" }, "Only a conversation of a project can be forked into a worktree.")
+    };
     // From where the source is, or the agent would not find what it speaks of.
     let Some(commit) = worktrees::head(ctx.app, &project, &source.cwd).await? else {
-        refuse!("{} has no commit to start from.", source.cwd);
+        refuse!({ "says": "fork-commit", "folder": source.cwd }, "{} has no commit to start from.", source.cwd);
     };
     let start = Some(Start { commit, fallback: None, diverged: None });
-    let new = New { start, branch: None };
+    let new = New { start, ..New::default() };
     worktrees::add(ctx, &project, new, |tx, made| copy(tx, point, Some(made))).await
 }
 
@@ -270,7 +272,10 @@ fn copied(db: &Db, point: PointParams) -> Result<(i64, Head)> {
     let (seq, head) = find(db, point)?;
     if head.state == MessageState::Streaming {
         refuse!(
-            { "threadId": point.thread_id, "field": "messageId", "messageId": point.message_id, "expected": "a finished message" },
+            {
+                "says": "fork-writing", "threadId": point.thread_id, "field": "messageId",
+                "messageId": point.message_id, "expected": "a finished message"
+            },
             "This message is still being written. Fork once it is complete."
         );
     }
@@ -292,7 +297,10 @@ fn copy(tx: &mut Tx, point: PointParams, own: Option<&Made>) -> Result<Json<Thre
 pub fn fork_aside(tx: &mut Tx, id: ThreadId, seen: Seen, question: String, answer: String) -> Result<Json<Thread>> {
     let source = tx.get::<Thread>(id)?;
     if source.archived {
-        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to go on from it.");
+        refuse!(
+            { "says": "archived-fork", "field": "archived", "expected": false },
+            "This conversation is archived. Bring it back to go on from it."
+        );
     }
     moves::refuse_locked(&source)?;
     let place = find(tx, PointParams { thread_id: id, message_id: seen.last })?;
@@ -314,13 +322,19 @@ fn copy_to(
 ) -> Result<Thread> {
     if source.incognito {
         refuse!(
-            { "threadId": source.id, "field": "threadId", "expected": "a conversation that is not incognito" },
+            {
+                "says": "fork-incognito", "threadId": source.id, "field": "threadId",
+                "expected": "a conversation that is not incognito"
+            },
             "An incognito conversation cannot be forked: the copy would outlive it."
         );
     }
     if source.agent_session_id.is_some() {
         refuse!(
-            { "threadId": source.id, "field": "threadId", "expected": "a conversation of a project" },
+            {
+                "says": "fork-mochi", "threadId": source.id, "field": "threadId",
+                "expected": "a conversation of a project"
+            },
             "The conversation of a mochi has no project to fork into."
         );
     }

@@ -40,7 +40,10 @@ pub fn all(whose: Whose, cwd: &Path) -> Result<Vec<Folder>> {
 impl Folder {
     pub fn new((app, reader): Whose, cwd: &Path, slug: &str) -> Result<Self> {
         if !document::is_slug(slug) {
-            refuse!("Invalid design slug: {slug}. It takes small letters, digits, - and _.");
+            refuse!(
+                { "says": "design-slug", "slug": slug },
+                "Invalid design slug: {slug}. It takes small letters, digits, - and _."
+            );
         }
         let path = files::inside(cwd, &format!("{ROOT}/{slug}"))?.absolute;
         Ok(Self { app, reader: reader.clone(), cwd: cwd.into(), slug: slug.into(), path })
@@ -67,7 +70,7 @@ impl Folder {
         let (found, metadata) = files::existing(&self.cwd, &self.of(DOCUMENT))?;
         self.reader.may(&found.absolute)?;
         if metadata.len() > HEAVIEST {
-            refuse!("The design {} is over 2 MB.", self.slug);
+            refuse!({ "says": "design-large", "name": self.slug }, "The design {} is over 2 MB.", self.slug);
         }
         let mut document: Document = match serde_json::from_slice(&fs::read(&found.absolute)?) {
             Ok(document) => document,
@@ -88,7 +91,7 @@ impl Folder {
         let mut text = serde_json::to_string_pretty(document)?;
         text.push('\n');
         if text.len() as u64 > HEAVIEST {
-            refuse!("The design {} would be over 2 MB.", self.slug);
+            refuse!({ "says": "design-larger", "name": self.slug }, "The design {} would be over 2 MB.", self.slug);
         }
         self.put(DOCUMENT, text.as_bytes())?;
         document.updated_at = document.updated_at.max(files::modified(&fs::metadata(self.path.join(DOCUMENT))?));
@@ -105,7 +108,7 @@ impl Folder {
     /// Writes a page or a style.
     pub fn write(&self, file: &str, bytes: &[u8]) -> Result<()> {
         if !file.starts_with("assets/") && bytes.len() as u64 > PAGE {
-            refuse!("{file} would be over 1 MB.");
+            refuse!({ "says": "design-file-larger", "file": file }, "{file} would be over 1 MB.");
         }
         self.put(file, bytes)
     }

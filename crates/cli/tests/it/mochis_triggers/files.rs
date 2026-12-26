@@ -38,7 +38,7 @@ async fn files_that_change_together_are_told_together() {
     let source = json!({ "kind": "file", "projectId": project, "patterns": ["src/**/*.rs", "*.md"], "debounceMs": 50 });
     let own = format!("/slow 20\nLook at this.\n/run touch {}/src/own.rs", at.display());
     // It is silent for longer than such a turn takes on a slow machine.
-    let more = json!({ "prompt": own, "cooldownSeconds": 4 });
+    let more = json!({ "prompt": own, "cooldownSeconds": 10 });
     let trigger = made(&core, mochi, source, more).await.trigger;
     // macOS tells late of what a turn wrote, which may be after its end.
     let others = |told: Value| {

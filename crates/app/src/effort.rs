@@ -4,7 +4,7 @@ use crate::{
     app::{Order, View},
     chip,
     sheet::{Look, press},
-    texts::{EFFORT, Text},
+    texts::{DEFAULT, EFFORT, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -17,7 +17,6 @@ use egui::{
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-const DEFAULT: Text = Text("Default", "Par défaut");
 const SPEED: Text = Text("Response speed", "Vitesse de réponse");
 const WIDE: f32 = 248.0;
 const TRACK: f32 = 34.0;

@@ -56,7 +56,7 @@ impl Says {
     /// The value as it is kept, if it is one of them.
     pub fn read(&self, value: &Value) -> Option<Value> {
         fn kept<T: DeserializeOwned + Serialize>(value: &Value) -> Option<Value> {
-            serde_json::from_value::<T>(value.clone()).ok().map(|kept| json!(kept))
+            api::from_value::<T>(value).ok().map(|kept| json!(kept))
         }
         match self {
             Self::Switch => kept::<bool>(value),
@@ -70,7 +70,7 @@ impl Says {
     /// The first of a list of addresses that is none: where it is, what it is, and what was expected.
     pub fn first_wrong<'a>(&self, value: &'a Value) -> Option<(usize, &'a Value, &'static str)> {
         let items = value.as_array().filter(|_| matches!(self, Self::Addresses))?;
-        let is_wrong = |item: &&Value| serde_json::from_value::<Service>((*item).clone()).is_err();
+        let is_wrong = |item: &&Value| api::from_value::<Service>(item).is_err();
         let (at, item) = items.iter().enumerate().find(|(_, item)| is_wrong(item))?;
         Some((at, item, "an http(s) URL"))
     }

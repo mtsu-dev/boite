@@ -26,8 +26,15 @@ file globe wrench triangle-exclamation-point shield-check shield-x file-diff fla
 gauge settings house sliders-horizontal palette keyboard key-round plug chart-column monitor stethoscope cpu
 circle-arrow-down message-circle-question-mark circle-check info external-link panel-right-open panel-right-close
 maximize-2 folder-tree git-compare message-square messages-square users-round circle circle-dashed rotate-ccw-clock columns-2 rows-2
-arrow-right-left alarm-clock""".split()
-LOGOS = "claude codex opencode pi grok mistral openrouter".split()
+arrow-right-left alarm-clock mic laptop smartphone tablet apple server server-cog hard-drive database cloud router gamepad-2 tv
+import save download minus layout-grid lock book-open bug credit-card layers mail telescope bell bell-ring wallet pin-off
+building-complex user-round circle-dot siren scan-eye text-wrap zoom-in zoom-out scan cookie
+picture-in-picture-2 eye-off list-x arrow-right-to-line square-x folder-search panels-top-left
+pause link handshake languages tag
+venetian-mask folder-open
+film eighth-note split calendar-clock arrows-to-axis-dashed-horizontal code-xml
+chevron-left eye shield-exclamation-point""".split()
+LOGOS = "claude codex opencode pi grok mistral openrouter muse dsh".split()
 # A pull request whose checks fail says it with the exclamation mark of the wave, in the place of its second branch.
 OURS = {"pull-request-failed": [["circle", {"cx": "6", "cy": "6", "r": "3"}], ["path", {"d": "M6 9v12"}],
                                 ["path", {"d": "M17 4v9.5"}], ["path", {"d": "M17 19.4v.4"}]]}
@@ -48,9 +55,9 @@ def lines(kind, at):
         return at["d"]
     if kind == "line":
         return f"M{n['x1']} {n['y1']}L{n['x2']} {n['y2']}"
-    if kind == "circle":
-        r = n["r"]
-        return f"M{n['cx'] - r} {n['cy']}a{r} {r} 0 1 0 {2 * r} 0a{r} {r} 0 1 0 {-2 * r} 0z"
+    if kind in ("circle", "ellipse"):
+        x, y = n.get("r") or n["rx"], n.get("r") or n["ry"]
+        return f"M{n['cx'] - x} {n['cy']}a{x} {y} 0 1 0 {2 * x} 0a{x} {y} 0 1 0 {-2 * x} 0z"
     if kind == "rect":
         x, y, w, h, r = n["x"], n["y"], n["width"], n["height"], n.get("rx", 0)
         arc = f"a{r} {r} 0 0 1"

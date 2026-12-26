@@ -3,6 +3,9 @@ import { browserAnimatedBack } from './mobile-history';
 
 type Phase = 'closed' | 'open' | 'closing';
 
+/** What the browser may take past the end of an exit to say so. */
+const EVENT_MS = 100;
+
 /**
  * A popover or an overlay that closes the way it opened.
  *
@@ -60,6 +63,12 @@ export class Closing {
     void this.#settle(this.#run);
   }
 
+  /** Gone at once, without its exit: what it belonged to left with it. */
+  drop(): void {
+    this.#run += 1;
+    this.#go('closed');
+  }
+
   toggle(): void {
     if (this.#raw === 'open') this.hide();
     else this.show();
@@ -90,13 +99,17 @@ export class Closing {
    * A node the browser is not painting animates nothing, and a test
    * environment has no animation engine at all, so `animationend` would never
    * come. One tick after the exit starts, a node with no running animation is
-   * unmounted on the spot.
+   * unmounted on the spot. One covered during its exit, as Settings covers the
+   * chat, stops being painted before the event: the exit's own length ends it.
    */
   async #settle(run: number): Promise<void> {
     await tick();
     if (run !== this.#run || this.#raw !== 'closing') return;
     const node = this.#node;
     const running = node && typeof node.getAnimations === 'function' ? node.getAnimations() : [];
-    if (running.length === 0) this.#go('closed');
+    if (running.length === 0) { this.#go('closed'); return; }
+    const length = Math.max(...running.map(animation => Number(animation.effect?.getComputedTiming().endTime ?? 0)));
+    await new Promise(resolve => setTimeout(resolve, length + EVENT_MS));
+    if (run === this.#run && this.#raw === 'closing') this.#go('closed');
   }
 }

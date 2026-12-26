@@ -1,0 +1,183 @@
+//! A file of a conversation that a person wants: asked of the core, fetched away from the window, then opened, shown in
+//! its folder or heard.
+
+use super::App;
+use crate::{
+    link, outside, plan,
+    shown::{Held, Player, Source, Step, Want, Which, fetched},
+    store::{News, Said},
+};
+use api::{ThreadId, artifacts, attachments, files, messages::Part, messages::PartParams};
+use base64::{Engine, prelude::BASE64_STANDARD};
+use egui::{ColorImage, Context};
+use std::path::PathBuf;
+
+const PAGE: &str = "text/html";
+
+impl App {
+    /// Does what a person wants of a file of the conversation in view.
+    pub(super) fn have(&mut self, ctx: &Context, which: Which, want: Want) -> Option<()> {
+        if let Some(player) = self.player.as_ref().filter(|player| player.of == which) {
+            let heard = match want {
+                Want::Play => player.turn(),
+                Want::From(second) => player.to(second),
+                _ => false,
+            };
+            if heard {
+                return Some(());
+            }
+        }
+        let open = self.store.open.as_ref()?;
+        let (thread, held) = (open.thread, open.files.get(&which));
+        match held {
+            Some(Held::Coming(_)) => return None,
+            Some(Held::There(path)) if want != Want::Keep && path.exists() => {
+                let path = path.clone();
+                self.had(ctx, thread, which, want, Step::There(path));
+                return Some(());
+            }
+            _ => {}
+        }
+        let (part, message) = (open.part(which.0, which.1)?, which.0);
+        let then = move |answer: Result<Source, api::Problem>| {
+            News::Fetched(thread, which, want, answer.map(Step::Given).map_err(|problem| problem.message))
+        };
+        if let Some(plan) = plan::of(part) {
+            let whole = Step::Given(Source::Whole(BASE64_STANDARD.encode(plan)));
+            self.store.said(thread, Said::File(which, Some(Held::Coming(0))));
+            if want != Want::Keep {
+                return self.had(ctx, thread, which, want, whole);
+            }
+            let params = files::ListParams { thread_id: thread, path: String::new() };
+            self.link.try_ask::<files::List>(params, move |answer| {
+                let names = answer.map(|entries| Step::Taken(entries.into_iter().map(|entry| entry.name).collect()));
+                News::Fetched(thread, which, want, names.map_err(|problem| problem.message))
+            });
+            return Some(());
+        }
+        let copy = artifacts::CopyParams { preview_max: None, ticket: Some(true) };
+        match part {
+            Part::Artifact(file) => {
+                // A page is read in a browser, from the core itself.
+                let view = matches!(want, Want::Open) && file.mime_type == PAGE;
+                let (thread_id, artifact_id) = (thread, file.id.clone());
+                let asked =
+                    artifacts::ReadParams { thread_id, message_id: message, artifact_id, view, renew: None, copy };
+                self.link.try_ask::<artifacts::Read>(asked, move |answer| {
+                    then(answer.map(|file| if view { Source::Page(file.url) } else { Source::Address(file.url) }))
+                });
+            }
+            Part::File(_) | Part::Image(_) => {
+                let part = PartParams { thread_id: thread, message_id: message, part_index: which.1 };
+                let asked = attachments::ReadParams { copy, ..part.into() };
+                self.link.try_ask::<attachments::Read>(asked, move |answer| {
+                    then(answer.map(|bytes| bytes.url.map_or(Source::Whole(bytes.data), Source::Address)))
+                });
+            }
+            _ => return None,
+        }
+        self.store.said(thread, Said::File(which, Some(Held::Coming(0))));
+        Some(())
+    }
+
+    /// Goes on with a file that the core gave, or that is here now.
+    pub(super) fn had(&mut self, ctx: &Context, thread: ThreadId, which: Which, want: Want, step: Step) -> Option<()> {
+        let held = match step {
+            Step::Given(Source::Page(address)) => {
+                self.browse(ctx, &address);
+                None
+            }
+            Step::Given(source) => {
+                let (folder, name) = (self.folder.clone(), name(self.store.open.as_ref()?.part(which.0, which.1)?));
+                self.link.along(move |tell| {
+                    let told = |came| tell(News::Said(thread, Said::File(which, Some(Held::Coming(came)))));
+                    let core = link::address(&folder).map_err(|problem| problem.message);
+                    let step = core.and_then(|core| {
+                        fetched(&core, &source, &name, want, &told).map_err(|error| error.to_string())
+                    });
+                    tell(News::Fetched(thread, which, want, step));
+                });
+                return Some(());
+            }
+            Step::Taken(names) => {
+                let text = plan::of(self.store.open.as_ref()?.part(which.0, which.1)?)?.to_string();
+                let path = plan::file(&text, &names);
+                let params = files::WriteParams { thread_id: thread, path: path.clone(), text };
+                self.link.try_ask::<files::Write>(params, move |answer| {
+                    let there = answer.map(|_| Step::There(path.into()));
+                    News::Fetched(thread, which, want, there.map_err(|problem| problem.message))
+                });
+                return Some(());
+            }
+            Step::There(path) => {
+                self.reach(ctx, which, want, path.clone());
+                Some(Held::There(path))
+            }
+            Step::Sound(bytes) => {
+                if self.shown.thread() == Some(thread) {
+                    self.player = Some(Player::new(ctx, which, bytes, want.second()));
+                }
+                None
+            }
+        };
+        self.store.said(thread, Said::File(which, held));
+        Some(())
+    }
+
+    /// Has the core serve a page that an answer has in its text.
+    pub(super) fn page(&self, html: String) {
+        self.link.ask::<artifacts::Block>(artifacts::BlockParams { html }, |page| News::Page(page.url));
+    }
+
+    /// Opens a page of the core in the browser of the person.
+    pub(super) fn browse(&mut self, ctx: &Context, address: &str) {
+        match link::address(&self.folder) {
+            Ok(core) => ctx.open_url(egui::OpenUrl::new_tab(format!("http://{core}{address}"))),
+            Err(problem) => self.store.problems.say(problem.message),
+        }
+    }
+
+    /// Goes on with a picture that was asked for as it was made.
+    pub(super) fn taken(&mut self, ctx: &Context, taken: Result<Option<ColorImage>, String>) {
+        let copied = taken.map(|image| {
+            let copies = image.is_some();
+            image.into_iter().for_each(|image| ctx.copy_image(image));
+            copies
+        });
+        match (&mut self.looked, copied) {
+            (Some(viewer), copied) => viewer.tell(ctx, self.words, copied),
+            (None, Err(why)) => self.store.problems.say(why),
+            (None, Ok(_)) => {}
+        }
+    }
+
+    /// A file that is on this machine.
+    fn reach(&mut self, ctx: &Context, which: Which, want: Want, path: PathBuf) {
+        match want {
+            Want::Open => outside::open(&self.link, self.words, path),
+            Want::Show => outside::show(&self.link, self.words, path),
+            Want::Save | Want::Keep => {}
+            Want::Play | Want::From(_) => match crate::shown::read(&path) {
+                Ok(bytes) => self.player = Some(Player::new(ctx, which, bytes, want.second())),
+                Err(error) => self.store.problems.say(error.to_string()),
+            },
+        }
+    }
+}
+
+/// What a file is saved as.
+fn name(part: &Part) -> String {
+    if let Some(plan) = plan::of(part) {
+        return plan::file(plan, &[]);
+    }
+    let (name, kind) = match part {
+        Part::Artifact(file) => return file.name.clone(),
+        Part::File(file) => (&file.name, &file.mime_type),
+        Part::Image(image) => (&image.alt, &image.mime_type),
+        _ => return String::new(),
+    };
+    let ending = kind.rsplit(['/', '+']).next().unwrap_or_default();
+    let name = name.clone().unwrap_or_else(|| "file".into());
+    let ends = std::path::Path::new(&name).extension().is_some();
+    if ends { name } else { format!("{name}.{}", if ending == "jpeg" { "jpg" } else { ending }) }
+}

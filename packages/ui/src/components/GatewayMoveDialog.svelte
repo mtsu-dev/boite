@@ -118,7 +118,7 @@
       </div>
       <div class="list" aria-busy={loading}>
         {#if loading}
-          <p class="muted empty" data-testid="gateway-move-loading">{text.loading}</p>
+          <p class="muted empty loading-notice" data-testid="gateway-move-loading">{text.loading}</p>
         {:else if plan && plan.items.length === 0}
           <p class="muted empty" data-testid="gateway-move-empty">{text.empty}</p>
         {:else if plan}
@@ -166,7 +166,7 @@
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
     overflow: hidden;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
   .dialog.closing { animation-name: pop-out; }
   .head { padding: 16px 18px 12px; border-bottom: 1px solid var(--color-border); }

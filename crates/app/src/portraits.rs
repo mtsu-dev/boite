@@ -6,7 +6,7 @@ use crate::{
     link::Link,
     order::State,
     pictures,
-    robots::Robot,
+    robots::{Family, Robot},
     sheet::Setter,
     store::News,
     theme::{Face, Theme},
@@ -169,12 +169,22 @@ fn drawn(ui: &Ui, robot: Robot, stand: Stand) -> TextureHandle {
         State::Rests if stand.asleep => Mood::Asleep,
         State::Waits | State::Works | State::Awaits(_) | State::Queued | State::New | State::Rests => Mood::Awake,
     };
-    let side = (2.0 * ROUND * ui.pixels_per_point()).round() as u16;
-    let key = (robot, mood, side, stand.lit);
+    face(ui, (robot, mood, stand.lit), ROUND)
+}
+
+/// The robot of the house, where there is nothing else to show.
+pub fn house(ui: &Ui, middle: Pos2, round: f32) {
+    let robot = Robot { family: Family::Jelly, shape: 0, color: 6, eyes: 0, mouth: 1, top: 0, cheeks: 1, gear: 0 };
+    paint(ui, &face(ui, (robot, Mood::Awake, true), round), middle, round);
+}
+
+fn face(ui: &Ui, (robot, mood, lit): (Robot, Mood, bool), round: f32) -> TextureHandle {
+    let side = (2.0 * round * ui.pixels_per_point()).round() as u16;
+    let key = (robot, mood, side, lit);
     if let Some(known) = known(ui.ctx(), |known| known.robots.get(&key).cloned()) {
         return known;
     }
-    let texture = load(ui.ctx(), faces::draw(robot, mood, side, stand.lit));
+    let texture = load(ui.ctx(), faces::draw(robot, mood, side, lit));
     known(ui.ctx(), |known| known.robots.insert(key, texture.clone()));
     texture
 }

@@ -20,7 +20,7 @@ use api::{
     turns::Turn,
 };
 use rusqlite::Row;
-use serde_json::{json, to_value};
+use serde_json::json;
 
 /// What a question has, whoever asks it.
 #[derive(Default)]
@@ -74,11 +74,11 @@ pub fn part(asked: &Question, started_at: Option<Time>, finished_at: Option<Time
         r#async: asked.r#async,
         started_at,
         finished_at,
-        setting: asked.setting.as_ref().map(to_value).transpose()?,
-        agent_setting: asked.agent_setting.as_ref().map(to_value).transpose()?,
+        setting: asked.setting.as_ref().map(api::to_value).transpose()?,
+        agent_setting: asked.agent_setting.as_ref().map(api::to_value).transpose()?,
         open: asked.open.clone(),
-        decision: asked.decision.as_ref().map(to_value).transpose()?,
-        mail_access: asked.mail_access.as_ref().map(to_value).transpose()?,
+        decision: asked.decision.as_ref().map(api::to_value).transpose()?,
+        mail_access: asked.mail_access.as_ref().map(api::to_value).transpose()?,
     })
 }
 

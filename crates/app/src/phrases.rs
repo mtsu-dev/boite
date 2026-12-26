@@ -1,10 +1,11 @@
 //! The sentences of the window that have a name, a number or a time in them.
 
+mod deeds;
+
 use crate::{
     order::{Awaited, State},
     team,
     texts::{RUNNING, Text},
-    wave::Kind,
     words::Words,
 };
 use api::{messages::Role, providers::Choice, pulls::PullState, steps::Deed, threads::Phase};
@@ -22,7 +23,7 @@ pub enum Counted {
 impl Words {
     /// An account by its name. The core calls the first one "Default", in English.
     pub fn account<'a>(&self, label: &'a str) -> &'a str {
-        if label == "Default" { self.say(Text("Default", "Par défaut")) } else { label }
+        if label == "Default" { self.say(crate::texts::DEFAULT) } else { label }
     }
 
     pub fn idle(&self, count: usize) -> String {
@@ -105,6 +106,11 @@ impl Words {
         }
     }
 
+    /// What something is, before its name.
+    pub fn named(&self, what: Text, name: &str) -> String {
+        self.either(format!("{}: {name}", what.0), format!("{}\u{a0}: {name}", what.1))
+    }
+
     /// The name of a level of effort or of a speed, which the agents only name in English.
     pub fn level<'a>(&self, level: &'a Choice) -> &'a str {
         let text = match &*level.id {
@@ -149,10 +155,20 @@ impl Words {
     }
 
     pub fn weight(&self, bytes: u64) -> String {
-        let kilo = ((bytes + 512) / 1024).max(1);
+        if bytes < 1024 {
+            return self.either(format!("{bytes} B"), format!("{bytes} o"));
+        }
+        let kilo = (bytes + 512) / 1024;
         match kilo {
+            _ if bytes < 1024 => self.either(format!("{bytes} B"), format!("{bytes} o")),
             ..1024 => self.either(format!("{kilo} KB"), format!("{kilo} ko")),
-            _ => self.either(format!("{} MB", (kilo + 512) / 1024), format!("{} Mo", (kilo + 512) / 1024)),
+            1024..0x10_0000 => {
+                self.either(format!("{} MB", (kilo + 512) / 1024), format!("{} Mo", (kilo + 512) / 1024))
+            }
+            _ => {
+                let giga = format!("{:.1}", bytes as f64 / f64::from(1 << 30));
+                self.either(format!("{giga} GB"), format!("{} Go", giga.replace('.', ",")))
+            }
         }
     }
 
@@ -308,44 +324,6 @@ impl Words {
         self.either(format!("${dollars} at API prices"), format!("{} $ au prix de l'API", dollars.replace('.', ",")))
     }
 
-    /// What a step did once it is over, and what it does until then.
-    pub fn verb(&self, kind: Kind, deed: Option<Deed>, over: bool) -> &'static str {
-        let usual = match kind {
-            Kind::Think => {
-                return self.tense(["Thought", "Thinking", "Réflexion", "Réfléchit"], over);
-            }
-            Kind::Wait => {
-                return self.tense(["Asked you", "Waiting for you", "Vous a demandé", "Vous attend"], over);
-            }
-            Kind::Read => Deed::Read,
-            Kind::Edit => Deed::Edit,
-            Kind::Run => Deed::Other,
-        };
-        self.did(deed.unwrap_or(usual), over)
-    }
-
-    pub fn did(&self, deed: Deed, over: bool) -> &'static str {
-        let forms = match deed {
-            Deed::Command => ["Ran", "Running", "A exécuté", "Exécute"],
-            Deed::Read => ["Read", "Reading", "A lu", "Lit"],
-            Deed::Edit => ["Edited", "Editing", "A modifié", "Modifie"],
-            Deed::Search => ["Searched", "Searching", "A cherché", "Cherche"],
-            Deed::Web => ["Fetched", "Fetching", "A récupéré", "Récupère"],
-            Deed::Agent => ["Delegated", "Delegating", "A délégué", "Délègue"],
-            Deed::Other => ["Used", "Using", "A utilisé", "Utilise"],
-        };
-        self.tense(forms, over)
-    }
-
-    const fn tense(&self, [did, does, a_fait, fait]: [&'static str; 4], over: bool) -> &'static str {
-        match (self.french, over) {
-            (false, true) => did,
-            (false, false) => does,
-            (true, true) => a_fait,
-            (true, false) => fait,
-        }
-    }
-
     pub fn phase(&self, phase: Phase) -> Option<&'static str> {
         let text = match phase {
             Phase::Starting => Text("Starting agent", "Démarrage de l'agent"),
@@ -374,6 +352,14 @@ mod tests {
         let (english, french) = (Words::of("en"), Words::of("fr"));
         assert_eq!(french.deeds(Deed::Command, 2), "2 commandes exécutées");
         assert_eq!(english.deeds(Deed::Read, 1), "Read 1 file");
+    }
+
+    #[test]
+    fn a_small_file_is_said_by_its_bytes() {
+        let said = |bytes| (Words::of("en").weight(bytes), Words::of("fr").weight(bytes));
+        assert_eq!(said(215), ("215 B".into(), "215 o".into()));
+        assert_eq!(said(1536), ("2 KB".into(), "2 ko".into()));
+        assert_eq!(said(3 << 20), ("3 MB".into(), "3 Mo".into()));
     }
 
     #[test]

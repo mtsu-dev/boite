@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { mount, unmount } from 'svelte';
@@ -15,6 +15,9 @@ import { voice as voicePrefs } from '../lib/voice-prefs.svelte';
 
 const { openUrl } = vi.hoisted(() => ({ openUrl: vi.fn(async (_url: string) => {}) }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl }));
+
+// The app fetches Settings at idle: a cold worker compiles them for longer than a scenario waits.
+beforeAll(async () => { await import('./SettingsShell.svelte'); }, 120_000);
 
 let running: Record<string, unknown> | null = null;
 // jsdom has no scrolling: a page opened on a card scrolls to it.
@@ -206,7 +209,7 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   query<HTMLButtonElement>('[data-testid=settings-search-result]').click();
   await waitFor(() => document.querySelector('[data-testid=mobile-settings-general] #settings-discord-presence')?.classList.contains('settings-flash') === true);
   await back();
-  expect(query('[data-testid=settings]').dataset.detail).toBeUndefined();
+  expect(document.documentElement.classList.contains('settings-detail-open')).toBe(false);
   await open('settings-tab-general', general);
   expect(rows('mobile-settings-general')).toEqual([
     'mobile-settings-conversations', 'mobile-settings-phone', 'mobile-settings-archived', 'mobile-settings-worktrees'
@@ -214,7 +217,7 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   // Privacy is two switches: a card at the index's foot, out of the notifications.
   await waitFor(() => document.querySelector('[data-testid=mobile-settings-general] [data-testid=telemetry-settings]') !== null);
   // A page carries its own header, so the app drops its own over it: one header a screen.
-  expect(query('[data-testid=settings]').dataset.detail).toBe('true');
+  expect(document.documentElement.classList.contains('settings-detail-open')).toBe(true);
   await back();
   // Diagnostics, Memory and processes and the task manager are rows of Home, so System's index holds its compaction card alone.
   await open('settings-tab-advanced', advanced);
@@ -364,5 +367,40 @@ test('on a phone, Usage under its tabs scrolls in one place: the page leaves the
     expect(usage.height).not.toBe('100%');
   } finally {
     style.remove();
+  }
+});
+
+test('a page slides back over a home that has its head already, and keeps its own scope line until it is gone', async () => {
+  phoneWidth();
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  window.history.replaceState(null, '', '/?fake=1&open=recent');
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  store.booted = false;
+  store.page = 'chat';
+  closeTour();
+  running = mount(App, { target });
+  await waitFor(() => store.booted);
+  store.showSettings('appearance');
+  await waitFor(() => document.querySelector('[data-testid=mobile-settings-page-scope]') !== null);
+  // jsdom animates nothing: each screen says its keyframes play until their end is sent.
+  const animated = Element.prototype.getAnimations;
+  Element.prototype.getAnimations = () => [{ animationName: 'screen-out' } as CSSAnimation];
+  try {
+    const settings = query('[data-testid=settings]');
+    query<HTMLButtonElement>('[data-testid=mobile-settings-back]').click();
+    await waitFor(() => document.querySelector('[data-testid=mobile-settings-home]') !== null);
+    const ownHeader = () => document.documentElement.classList.contains('settings-detail-open');
+    // The app's arrow, unseen under the likeness, takes a tap that does not wait for the slide.
+    const arrowThere = () => document.documentElement.classList.contains('settings-home-coming');
+    expect([ownHeader(), arrowThere()]).toEqual([true, true]);
+    expect(query('[data-testid=mobile-settings-home-head]').textContent).toBe(strings.settings.heading);
+    expect(query('[data-testid=mobile-settings-page-scope]').textContent?.trim()).toBe(strings.settings.scopeDevice);
+    settings.firstElementChild!.dispatchEvent(Object.assign(new Event('animationend', { bubbles: true }), { animationName: 'screen-under-in' }));
+    await waitFor(() => document.querySelector('[data-testid=mobile-settings-home-head]') === null);
+    expect([ownHeader(), arrowThere()]).toEqual([false, false]);
+  } finally {
+    if (animated) Element.prototype.getAnimations = animated;
+    else delete (Element.prototype as { getAnimations?: unknown }).getAnimations;
   }
 });

@@ -8,7 +8,7 @@
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import { routeGone, saveDefaultRoute } from '../lib/agent-route';
   import { composerPlaceholder } from '../lib/composer-placeholder';
-  import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles, takePastedFiles } from '../lib/composer-attachments';
+  import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles, takeLongText, takePastedFiles } from '../lib/composer-attachments';
   import { rewindComposerEdit } from '../lib/composer-edit';
   import { editWhole } from '../lib/reading-window';
   import { addedOnly, fitHeight, growHeight, selfSizing, stableGutter } from '../lib/composer-size';
@@ -136,12 +136,12 @@
     choice = botProfile ? store.composerChoice({ ...botProfile.selection, speed: null }) : chipChoice(store, thread);
   });
 
-  /** Desktop drafts take the keyboard; touch navigation leaves it closed. */
+  /** Desktop drafts take the keyboard; touch navigation leaves it closed. The "+" menu's worktree switch changes the draft too: the menu stays open and keeps its keys. */
   $effect(() => {
     void key;
     void store.draft;
     recall = null;
-    focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'));
+    if (!document.activeElement?.closest('[data-testid=composer-options-sheet]')) focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'));
   });
 
   /** This thread's own sent prompts, most recent first: what ArrowUp walks. */
@@ -149,12 +149,12 @@
 
   let provider = $derived(choice ? store.providerOf(choice.providerId) : null);
   probeChoice(() => store, () => choice, () => thread !== null);
-  // A thread whose machine dropped still takes prompts: they wait in its queue on the device and go out once the machine
-  // is back. The core starts a draft's conversation from its queue; an incognito draft is never kept, so it waits for it.
+  // A thread whose machine dropped still takes prompts, kept on the device until it is back. An incognito draft is never kept: it waits.
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
-  let away = $derived(offline && !!thread && (machineAway(store) || store.offlineCopyNotice));
+  let cut = $derived(offline && store.connectionShown !== 'ready');
+  let away = $derived(cut && !!thread && (machineAway(store) || store.offlineCopyNotice));
   let copy = $derived(offline && store.offlineCopy || !!thread && store.fromCopy(thread.id)); // A saved copy shows, possibly stale, until the machine's page replaces it: nothing sends, not even queued.
-  let connecting = $derived(offline && store.startupListPainted && (thread ? !away : copy && !store.offlineCopyNotice));
+  let connecting = $derived(cut && store.startupListPainted && (thread ? !away : copy && !store.offlineCopyNotice));
   let machineLabel = $derived.by(() => { const found = workspace.machines.find((machine) => machine.store === store); return found ? machineName(found) : strings.machines.local; });
   /**
    * A question waiting for a written answer makes the box its free field: Send
@@ -217,7 +217,7 @@
 
   // What Send does to the question at the top of the box (composerPlaceholder's `answer`) or to a waiting permission.
   let answer = $derived(reply ? (reply.options.length ? 'options' as const : 'text' as const) : docked && docked.threadId === thread?.id && !docked.async && store.busy ? 'after' as const : null);
-  let placeholder = $derived(connecting ? strings.machines.adding : composerPlaceholder({ replying: !!thread && store.busy, answer, permission: !reply ? permission : null, bot, offline, away, copy, accountGone, onThread: !!thread, machine: machineLabel, provider: provider?.name ?? null }));
+  let placeholder = $derived(connecting ? strings.machines.adding : composerPlaceholder({ replying: !!thread && store.busy, answer, permission: !reply ? permission : null, bot, offline: cut, away, copy, accountGone, onThread: !!thread, machine: machineLabel, provider: provider?.name ?? null }));
 
   // -- the slash menu -----------------------------------------------------------
   // `/` on an empty box, then the word being typed: nothing else opens it, and a
@@ -461,7 +461,7 @@
       if (state.queued[0]?.request?.failed !== undefined && state.queued[0].request.failed !== COMPACTION_FAILED) inputStore.retryQueued(inputKey, 0);
       if (!offline && inputStore === store && inputKey === key && permission) void redirect(inputStore, inputKey);
       // The reader's own prompt takes the end of the conversation, queued or not, wherever the history was scrolled to.
-      if (inputStore === store && inputKey === key) latest.jump?.();
+      if (inputStore === store && inputKey === key && latest.behind) latest.jump?.();
       state.editing = null;
       emptyBox(state);
       resetHistory(state);
@@ -519,6 +519,7 @@
   function onpaste(event: ClipboardEvent) {
     if (takePastedFiles(event, take)) return;
     if (box && pasteDialog.intercept(event, box)) { keys.cancel(); sendWhenLoaded = null; return; }
+    if (takeLongText(event, take)) return;
     resumed.refresh(bringsPictures([], event.clipboardData));
     pasteImages(editing(), event);
   }
@@ -796,10 +797,10 @@
     <ComposerRuns command={shellCommandOf(text) !== null} owner={store.owner} runs={runs.waiting(thread?.id, thread?.messages ?? [])} onstop={run => runs.stop(store, run)} />
 
     {#if side.current && side.current.threadId === thread?.id}<SideAnswer {...side.current} {store} onclose={() => { side.clear(); focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]')); }} />{/if}
-    {#if attachments.length > 0}{#key composer}<ComposerAttachments bind:this={attachmentStrip} {attachments} highlighted={highlightedImage} warning={imageWarning} onremove={removeAttachment} onfocus={() => focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'))} />{/key}{/if}
+    {#if attachments.length > 0}{#key composer}<ComposerAttachments bind:this={attachmentStrip} {store} {attachments} highlighted={highlightedImage} warning={imageWarning} onremove={removeAttachment} onfocus={() => focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'))} />{/key}{/if}
     {#if designPins.length > 0 && designEntry && experimentOn('design')}<Deferred part={designEntry.ComposerDesignPins} quiet>{#snippet children(ComposerDesignPins)}{#key composer}<ComposerDesignPins bind:this={pinStrip} pins={designPins} {store} threadId={key} compactTop={attachments.length > 0} onremove={(id) => { store.removePreviewReference(key, id); box?.focus(); }} onfocus={() => box?.focus()} />{/key}{/snippet}</Deferred>{/if}
     <ComposerField bind:box {store} {key} {text} {highlighted} {keywords} command={commandToken} references={inlineReferences} {attachments}
-      gutter={inputGutter} scroll={inputScroll} {placeholder} disabled={stopped || accountGone} suggest={boxEmpty && !composer?.sending && !composer?.editing && recall === null && !reply && !permission && !offline ? thread : null}
+      gutter={inputGutter} scroll={inputScroll} {placeholder} disabled={stopped || accountGone} suggest={boxEmpty && !composer?.sending && !composer?.editing && recall === null && !reply && !permission && !cut ? thread : null}
       onreference={(reference) => { if (box && reference.mention) { box.focus({ preventScroll: true }); box.setSelectionRange(reference.mention.end, reference.mention.end); track(); } }}
       onopenimage={openImage} onhoverimage={(attachment) => highlightedImage = attachment} onsuggested={put}
       onbeforeinput={(event) => {

@@ -3,19 +3,22 @@
 
 use crate::{
     app::{Order, Shown, View},
-    cut, menu,
+    cut, imports, menu,
     naming::{Named, Naming},
-    order::{Card, State},
+    order::{Card, Row, State},
+    pages::{Page, sights::SEEN},
     phrases::Counted,
     portraits,
     sheet::{Look, Setter, press, spinner},
     sidebar::categories,
     texts::{ACTIONS_OF, COPY_PATH, NEW_CONVERSATION, REMOVE_IT, RENAME, Text, WORKING_WORD},
-    theme::{FRAME_GAP, Face, RADIUS_MD, SIDEBAR, TEXT_META, TEXT_TITLE, Theme, icon},
+    theme::{FRAME_GAP, Face, RADIUS_MD, TEXT_META, TEXT_TITLE, Theme, icon},
+    undo,
 };
+use api::ProjectId;
 use api::projects::{
-    Archive, ArchiveParams, Project, ProjectParams, Remove, SetAutoArchiveMergedPr, SetAutoRemoveWorktrees,
-    SetWorktreeDefault, SwitchParams,
+    Project, ProjectParams, RefreshIcon, Remove, SetAutoArchiveMergedPr, SetAutoRemoveWorktrees, SetWorktreeDefault,
+    SwitchParams,
 };
 use egui::{Color32, Id, Popup, Pos2, Rect, Role, Sense, Ui, Vec2, WidgetInfo, containers::menu::SubMenu, pos2, vec2};
 
@@ -51,12 +54,12 @@ pub struct Counts {
 
 impl Counts {
     pub fn of(project: &Project, card: &Card, shows_done: bool) -> Self {
-        let count = |is: &dyn Fn(State) -> bool| card.rows.iter().filter(|row| is(row.state)).count();
+        let count = |is: &dyn Fn(&Row) -> bool| card.rows.iter().filter(|row| is(row)).count();
         let done = project.done_threads.unwrap_or_default() as usize;
         Self {
-            waiting: count(&|state| state == State::Waits),
-            failed: count(&|state| state == State::Failed),
-            working: count(&State::is_busy),
+            waiting: count(&|row| row.state == State::Waits),
+            failed: count(&|row| row.state == State::Failed && row.needs()),
+            working: count(&|row| row.state.is_busy()),
             done: if shows_done { 0 } else { done },
             archived: (project.archived_threads.unwrap_or_default() as usize).saturating_sub(done),
         }
@@ -65,6 +68,11 @@ impl Counts {
     pub fn needs(&self) -> usize {
         self.waiting + self.failed
     }
+}
+
+/// What has the keyboard when it is on this project.
+pub fn id(project: ProjectId) -> Id {
+    Id::unique(("project", project))
 }
 
 pub fn head(
@@ -76,7 +84,7 @@ pub fn head(
     orders: &mut Vec<Order>,
 ) -> Option<Pressed> {
     let (set, theme, middle) = (view.set, view.set.theme, rect.center().y);
-    let id = Id::unique(("project", project.id));
+    let id = id(project.id);
     tile(ui, set, project, pos2(rect.left() + 14.0, middle));
     let left = rect.left() + INSET;
     if let Some(name) = naming.as_mut().filter(|name| name.what == Named::Project(project.id)) {
@@ -99,7 +107,8 @@ pub fn head(
     let ink = if gone { theme.suggestion } else { theme.foreground };
     let name = set.line(&project.name, Theme::text(Face::Title, TEXT_TITLE, ink), f32::INFINITY);
     let end = left + name.size().x + 26.0;
-    let mut pills = Pills { ui, view, project, right: rect.right() - 36.0, middle, pressed: None };
+    let (right, card) = (rect.right() - 36.0, rect.width() + 8.0);
+    let mut pills = Pills { ui, view, project, card, right, middle, pressed: None };
     pills.show(counts, open, end);
     let (right, pill) = (pills.right, pills.pressed);
     let wide = name.size().x.min(right - 26.0 - left);
@@ -113,11 +122,11 @@ const INSET: f32 = 31.0;
 
 /// Whether the count of those at work stands in the head without cutting the name of the project. It has a line of its
 /// own otherwise.
-pub fn has_room(set: &Setter, project: &Project, counts: &Counts) -> bool {
+pub fn has_room(set: &Setter, project: &Project, counts: &Counts, card: f32) -> bool {
     let wide = |face, size, text: &str| set.line(text, Theme::text(face, size, Color32::WHITE), f32::INFINITY).size().x;
     let pills = [counts.archived, counts.done, counts.working, counts.needs()].into_iter().filter(|count| *count > 0);
     let pills: f32 = pills.map(|count| 29.0 + wide(Face::Text, TEXT_META, &count.to_string())).sum();
-    INSET + wide(Face::Title, TEXT_TITLE, &project.name) + 26.0 + pills + 36.0 < SIDEBAR - FRAME_GAP * 2.0
+    INSET + wide(Face::Title, TEXT_TITLE, &project.name) + 26.0 + pills + 36.0 < card - FRAME_GAP
 }
 
 /// The counts at the end of a head, drawn from its right to its left.
@@ -125,6 +134,7 @@ struct Pills<'a> {
     ui: &'a Ui,
     view: &'a View<'a>,
     project: &'a Project,
+    card: f32,
     right: f32,
     middle: f32,
     pressed: Option<Counted>,
@@ -136,7 +146,7 @@ impl Pills<'_> {
         self.pill(counts.archived, Counted::Archived, open.archived, None);
         self.pill(counts.done, Counted::Done, open.done, None);
         let set = self.view.set;
-        if has_room(set, self.project, counts) || counts.needs() == 0 {
+        if has_room(set, self.project, counts, self.card) || counts.needs() == 0 {
             let needs = if counts.needs() > 0 { 32.0 } else { 0.0 };
             let word = self.text(set.words.say(WORKING_WORD), Color32::PLACEHOLDER).size().x + 5.0;
             let count = self.text(&counts.working.to_string(), Color32::PLACEHOLDER).size().x;
@@ -224,9 +234,7 @@ fn actions(ui: &mut Ui, view: &View, (project, open): (&Project, Open), orders: 
     if menu::item(ui, set, icon::PLUS, words.say(NEW_CONVERSATION)) {
         orders.push(Order::Show(Shown::Draft(project.id)));
     }
-    if menu::item(ui, set, icon::COPY, words.say(COPY_PATH)) {
-        orders.push(Order::Copy(project.path.clone()));
-    }
+    menu::copies(ui, set, (icon::COPY, words.say(COPY_PATH)), &project.path, orders);
     if open.sorted {
         categories::choose(ui, view, project, orders);
     }
@@ -239,37 +247,35 @@ fn actions(ui: &mut Ui, view: &View, (project, open): (&Project, Open), orders: 
     }
     menu::rule(ui, set);
     let more = menu::more(ui, set, icon::GEAR, words.say(MANAGE));
-    SubMenu::new().show(ui, &more, |ui| manage(ui, set, project, orders));
+    SubMenu::new().show(ui, &more, |ui| manage(ui, view, project, orders));
 }
 
 /// How Boite treats a project, and the ways to have it out of the list.
-fn manage(ui: &mut Ui, set: &Setter, project: &Project, orders: &mut Vec<Order>) {
-    let (words, project_id) = (set.words, project.id);
+fn manage(ui: &mut Ui, view: &View, project: &Project, orders: &mut Vec<Order>) {
+    let (set, words, project_id) = (view.set, view.set.words, project.id);
     for (mark, name, up) in [(icon::ARROW_UP, UP, true), (icon::ARROW_DOWN, DOWN, false)] {
         if menu::item(ui, set, mark, words.say(name)) {
             orders.push(Order::Shift(project_id, up));
         }
     }
     menu::rule(ui, set);
+    imports::item(ui, view, project, orders);
     if project.repository {
-        let is_on = |set: Option<bool>| set != Some(false);
-        let switch = |enabled| SwitchParams { project_id, enabled };
         let fresh = project.worktree_default == Some(true);
         if menu::choice(ui, set, fresh, words.say(IN_WORKTREES), None) {
-            orders.push(Order::tell::<SetWorktreeDefault>(switch(!fresh)));
+            orders.push(Order::tell::<SetWorktreeDefault>(SwitchParams { project_id, enabled: !fresh }));
         }
-        let asks = is_on(project.auto_archive_merged_pr);
-        if menu::choice(ui, set, asks, words.say(ASKS), None) {
-            orders.push(Order::tell::<SetAutoArchiveMergedPr>(switch(!asks)));
-        }
-        let cleans = is_on(project.auto_remove_worktrees);
-        if menu::choice(ui, set, cleans, words.say(CLEANS), None) {
-            orders.push(Order::tell::<SetAutoRemoveWorktrees>(switch(!cleans)));
-        }
-        menu::rule(ui, set);
+        after_work(ui, set, project, orders);
     }
+    if menu::item(ui, set, icon::MONITOR, words.say(SEEN)) {
+        orders.push(Order::Setting(Page::Machines, Some(SEEN.0)));
+    }
+    if project.missing != Some(true) && menu::item(ui, set, icon::REFRESH, words.say(REFRESH_ICON)) {
+        orders.push(Order::tell::<RefreshIcon>(ProjectParams { project_id }));
+    }
+    menu::rule(ui, set);
     if menu::item(ui, set, icon::ARCHIVE, words.say(ARCHIVE_PROJECT)) {
-        orders.push(Order::tell::<Archive>(ArchiveParams { project_id, archived: Some(true) }));
+        orders.push(undo::archive_project(words, project));
     }
     // Its conversations stop, so it is asked for twice.
     let remove = menu::grave(ui, set, words.say(REMOVE), Some(words.say(REMOVED)));
@@ -280,14 +286,28 @@ fn manage(ui: &mut Ui, set: &Setter, project: &Project, orders: &mut Vec<Order>)
     });
 }
 
+/// What Boite does with a conversation of the project that is over: after a merge, and with its worktree.
+pub fn after_work(ui: &mut Ui, set: &Setter, project: &Project, orders: &mut Vec<Order>) {
+    let switch = |on: bool| SwitchParams { project_id: project.id, enabled: !on };
+    let asks = project.auto_archive_merged_pr != Some(false);
+    if menu::choice(ui, set, asks, set.words.say(ASKS), None) {
+        orders.push(Order::tell::<SetAutoArchiveMergedPr>(switch(asks)));
+    }
+    let cleans = project.auto_remove_worktrees != Some(false);
+    if menu::choice(ui, set, cleans, set.words.say(CLEANS), None) {
+        orders.push(Order::tell::<SetAutoRemoveWorktrees>(switch(cleans)));
+    }
+}
+
+const REFRESH_ICON: Text = Text("Refresh icon", "Rafraîchir l'icône");
 const MANAGE: Text = Text("Manage project", "Gérer le projet");
 const UP: Text = Text("Move project up", "Monter le projet");
 const DOWN: Text = Text("Move project down", "Descendre le projet");
 const IN_WORKTREES: Text = Text("Worktree by default", "Worktree par défaut");
 const ASKS: Text = Text("Ask to finish after merge", "Proposer de terminer après merge");
 const CLEANS: Text = Text("Remove settled worktrees", "Supprimer les worktrees terminés");
-const REMOVE: Text = Text("Remove from Boite", "Retirer de Boite");
-const REMOVED: Text =
+pub const REMOVE: Text = Text("Remove from Boite", "Retirer de Boite");
+pub const REMOVED: Text =
     Text("Its conversations stop. The files stay.", "Ses conversations s'arrêtent. Les fichiers restent.");
 
 /// The logo of a project, or its letter.
