@@ -97,6 +97,18 @@ async fn an_overloaded_agent_is_asked_again() {
     core.stop().await;
 }
 
+/// Its connection was cut in the middle of an answer, which comes again from its beginning.
+#[tokio::test]
+async fn half_an_answer_is_taken_back_and_the_turn_goes_on() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let turn = core.turn(thread.id, "before\n/cut Half of an ans\nafter").await;
+    assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Done, None));
+    assert_eq!(said(&core, thread.id).await.pop().unwrap(), (Role::Assistant, "before\nafter".into()));
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn an_agent_refused_in_a_turn_of_its_own_goes_on_with_it() {
     let folder = Folder::new();

@@ -35,7 +35,8 @@ const TYPED: Typed = Typed {
     keep: "kept=still; echo be''fore; stty size\r",
     long: "i=0; while [ $i -lt 400 ]; do echo line $i; i=$((i+1)); done; echo la''st\r",
     kept: "echo $kept there; stty size\r",
-    endless: "echo ru''ns; sleep 1000\r",
+    // The program says itself that it runs: a Ctrl+C that comes as a shell only begins one ends neither.
+    endless: "sh -c 'echo ru\"\"ns; exec sleep 1000'\r",
     runs: "runs",
     // In the background, so that the wait is for its end and not for its output. The old bash of macOS takes a `!` with
     // no space after it for a line of its history.
