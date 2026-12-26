@@ -2,6 +2,7 @@ import { errorText } from './errors';
 import { strings } from './strings';
 import { updateStale } from './update-freshness';
 import { desktopShell, MOBILE_BUILD } from './shell-platform';
+import { writeChoices, writeChoicesBeforeEnd } from './choices-file';
 import { androidBackend, androidUpdater, NIGHTLY_CONSENT_MISSING } from './app-update-android';
 
 export { NIGHTLY_CONSENT_MISSING };
@@ -129,13 +130,18 @@ function tauriBackend(): AppUpdateBackend {
     status: () => invoke<UpdateSnapshot>('app_update_status'),
     check: (channel, force = false, consent = false) => invoke<UpdateSnapshot>('app_update_check', { channel, force, consent }),
     download: () => invoke<UpdateSnapshot>('app_update_download'),
-    install: () => invoke<void>('app_update_install'),
-    installQuietly: () => invoke<boolean>('app_update_install_quietly'),
+    // The version that starts next may be the one that reads the copy.
+    install: () => writeChoicesBeforeEnd().then(() => invoke<void>('app_update_install')),
+    installQuietly: () => writeChoicesBeforeEnd().then(() => invoke<boolean>('app_update_install_quietly')),
     cancelInstall: () => invoke<boolean>('app_update_cancel_install'),
     markMovedSeen: () => invoke<UpdateSnapshot>('app_update_moved_seen'),
     listen: async (handler) => {
       const { listen } = await import('@tauri-apps/api/event');
-      return listen<UpdateSnapshot>('app-update', (event) => handler(event.payload));
+      return listen<UpdateSnapshot>('app-update', (event) => {
+        // It may have waited for a long time since: what was chosen meanwhile goes too.
+        if (event.payload.phase === 'installing') void writeChoices();
+        handler(event.payload);
+      });
     }
   };
 }
