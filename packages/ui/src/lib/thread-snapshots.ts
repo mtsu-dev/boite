@@ -35,15 +35,17 @@
  * A browser without IndexedDB or `crypto.subtle` skips all of it.
  */
 
-import type { Account, CoreInfo, MessageId, ModelInfo, Principal, Project, ProviderSummary, Thread, ThreadSummary } from '@boite/contracts';
+import type { Account, CoreInfo, ListCursor, MessageId, ModelInfo, Principal, Project, ProviderSummary, Thread, ThreadSummary } from '@boite/contracts';
 import type { ProjectGroupLayout } from './project-thread-view.svelte';
 import { macShell } from './shell-platform';
 
 export const SNAPSHOT_THREADS = 8;
 export const SNAPSHOT_BYTES = 512 * 1024;
 export const SNAPSHOT_TOTAL = 4 * 1024 * 1024;
-export const STARTUP_LIST_BYTES = 2 * 1024 * 1024;
-const STARTUP_LIST_TOTAL = 4 * 1024 * 1024;
+/** Of rows as they are written, before `pack`: some 11,000 conversations, which take a tenth of it on the device. */
+export const STARTUP_LIST_BYTES = 16 * 1024 * 1024;
+/** The longest list, which may come unpacked, and room for those of the other machines. */
+const STARTUP_LIST_TOTAL = STARTUP_LIST_BYTES + 4 * 1024 * 1024;
 const LIST_PREFIX = 'startup-list:';
 const listKey = (scope: string) => LIST_PREFIX + encodeURIComponent(scope);
 const isList = (meta: SnapshotMeta) => meta.threadId.startsWith(LIST_PREFIX);
@@ -116,8 +118,13 @@ export interface SnapshotDb {
 /** What a snapshot gives back: the page and the cursor the catch-up asks from. */
 export interface ThreadSnapshot { thread: Thread; after: MessageId | null }
 
+/** What a launch asks the changes from: the place in the machine's log, the version whose rows these are, and when they were last read whole. */
+export interface KeptSince { cursor: ListCursor; version: string; whole: number }
+
 export interface StartupList {
   principal: Extract<Principal, 'owner' | 'session'>;
+  /** The last change that this device heard of before it was written. */
+  at?: number;
   projectIdentity?: Pick<CoreInfo, 'hostname' | 'dataDir' | 'channel'>;
   layout?: ProjectGroupLayout;
   projects: Project[];
@@ -125,6 +132,8 @@ export interface StartupList {
   history?: ThreadSummary[];
   collapsed: string[];
   open: string | null;
+  /** Where the machine's log of changes stood when `threads` was its whole list; missing when it was not. */
+  since?: KeptSince;
   /**
    * The agents as the machine last listed them, and the models the open conversation's account listed: a launch
    * draws the composer's chips whole from them, so the row under the field does not change when the lists come.
@@ -492,6 +501,11 @@ const decoder = new TextDecoder();
 
 /** Bytes for WebCrypto, typed as the plain ArrayBuffer view it takes. */
 const bytes = (text: string) => encoder.encode(text) as Uint8Array<ArrayBuffer>;
+const through = (data: BufferSource, by: CompressionStream | DecompressionStream) => new Response(new Response(data).body!.pipeThrough(by)).arrayBuffer();
+/** The same fields again on each of thousands of rows take a tenth of the device once packed. Safari before 16.4 keeps the text itself. */
+const pack = (plain: Uint8Array<ArrayBuffer>) => typeof CompressionStream === 'undefined' ? plain : through(plain, new CompressionStream('gzip'));
+/** What `pack` was given: gzip starts with a byte no JSON does. */
+const unpack = (kept: ArrayBuffer) => new Uint8Array(kept)[0] === 0x1f ? through(kept, new DecompressionStream('gzip')) : kept;
 
 export interface SnapshotOptions {
   db: SnapshotDb;
@@ -678,8 +692,9 @@ export class ThreadSnapshots {
     return this.mark(machine, listKey(scope), url);
   }
 
-  writeList(machine: string, scope: string, mark: Promise<SnapshotMark>, list: StartupList, current: () => boolean): Promise<boolean> {
-    return this.#write(machine, listKey(scope), mark, () => bytes(JSON.stringify(list)), current, STARTUP_LIST_BYTES);
+  /** `list` whole, or the bytes `listPayload` made of it. */
+  writeList(machine: string, scope: string, mark: Promise<SnapshotMark>, list: StartupList | Uint8Array<ArrayBuffer>, current: () => boolean): Promise<boolean> {
+    return this.#write(machine, listKey(scope), mark, () => ArrayBuffer.isView(list) ? list : bytes(JSON.stringify(list)), current, STARTUP_LIST_BYTES);
   }
 
   #write(machine: string, threadId: string, mark: Promise<SnapshotMark>, prepare: () => Uint8Array<ArrayBuffer> | null, current: () => boolean, maxBytes = SNAPSHOT_BYTES): Promise<boolean> {
@@ -692,7 +707,7 @@ export class ThreadSnapshots {
         const held = await this.#key(machine, threadId, marked);
         if (!held || !current()) return false;
         const iv = crypto.getRandomValues(new Uint8Array(12));
-        const data = await this.#subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(recordKey(machine, threadId)) }, held.key, plain);
+        const data = await this.#subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(recordKey(machine, threadId)) }, held.key, await pack(plain));
         await this.#loadIndex();
         if (!current()) return false;
         if (!await this.#db.put({ machine, threadId, bytes: data.byteLength, openedAt: this.#now() }, { iv, data }, marked, held.id)) {
@@ -772,7 +787,7 @@ export class ThreadSnapshots {
       const open = async (key: CryptoKey): Promise<T | undefined> => {
         try {
           const plain = await this.#subtle.decrypt({ name: 'AES-GCM', iv: record.iv as Uint8Array<ArrayBuffer>, additionalData: bytes(recordKey(machine, threadId)) }, key, record.data);
-          const parsed = JSON.parse(decoder.decode(plain)) as T;
+          const parsed = JSON.parse(decoder.decode(await unpack(plain))) as T;
           return valid(parsed) ? parsed : undefined;
         } catch {
           return undefined;

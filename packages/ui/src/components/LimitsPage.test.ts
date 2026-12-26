@@ -454,6 +454,25 @@ test('the bell of a card, a gateway entry included, sets several shares left per
   await settle();
   expect(calls.at(-1)).toEqual({ accountId: 'proxy:claude:max', period: 'fiveHour', thresholds: [25, 10] });
   expect(chip('fiveHour-5')).toBeNull();
+
+  // The press that leaves the field is kept while what the field held is saved.
+  chip('fiveHour-custom').click();
+  await settle();
+  const left = chip('fiveHour-input') as unknown as HTMLInputElement;
+  left.value = '7';
+  left.dispatchEvent(new Event('input', { bubbles: true }));
+  left.dispatchEvent(new Event('blur'));
+  flushSync();
+  chip('fiveHour-50').click();
+  await settle();
+  expect(calls.at(-1)).toEqual({ accountId: 'proxy:claude:max', period: 'fiveHour', thresholds: [25, 10, 7, 50] });
+
+  // Two presses in a row are on, then off, though the first is not answered when the second lands.
+  chip('fiveHour-50').click();
+  chip('fiveHour-50').click();
+  await settle();
+  expect(calls.at(-2)).toEqual({ accountId: 'proxy:claude:max', period: 'fiveHour', thresholds: [25, 10, 7] });
+  expect(calls.at(-1)).toEqual({ accountId: 'proxy:claude:max', period: 'fiveHour', thresholds: [25, 10, 7, 50] });
 });
 
 test('the quota pin says what it pins, and leaves a page with nothing read', async () => {
@@ -480,4 +499,32 @@ test('the quota pin says what it pins, and leaves a page with nothing read', asy
   const pin = document.querySelector<HTMLButtonElement>('[data-testid="quota-pin"]')!;
   expect(pin.textContent?.trim()).toBe(strings.quotas.pin);
   expect(pin.title).toBe(strings.quotas.pinHint);
+});
+
+test('two alerts pressed in a row are both saved though the page goes before the first answer', async () => {
+  const rows: AccountQuota[] = [{ ...quota('Claude'), windows: [{ id: 'five-hour', label: '5 hours', usedPercent: 40, resetsAt: null }] }];
+  const lists: number[][] = [];
+  let release: () => void = () => {};
+  const call = vi.fn(async (method: string, params: unknown) => {
+    if (method === 'quotas.alert') {
+      const { thresholds } = params as { thresholds: number[] };
+      lists.push(thresholds);
+      if (lists.length === 1) await new Promise<void>(resolve => { release = resolve; });
+      return [{ ...rows[0]!, alerts: { fiveHour: thresholds } }];
+    }
+    if (method === 'quotas.list') return structuredClone(rows);
+    throw new Error(method);
+  });
+  const store = { client: { call, on: () => () => {} }, connection: 'ready', owner: false, endpointUrl: 'alert-leaving-core', settings: {} } as unknown as Store;
+  mounted = mount(LimitsPage, { target: document.body, props: { store } });
+  await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid="quota-alert-bell"]')!.click();
+  await settle();
+  for (const left of [25, 10]) document.querySelector<HTMLButtonElement>(`[data-testid="quota-alert-fiveHour-${left}"]`)!.click();
+  await settle();
+  unmount(mounted, { outro: false });
+  mounted = undefined;
+  release();
+  await settle();
+  expect(lists).toEqual([[25], [25, 10]]);
 });

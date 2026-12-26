@@ -30,7 +30,7 @@ const vocabulary = Array.from({ length: 1500 }, () => {
   const length = 2 + Math.floor(next() * next() * 12);
   return Array.from({ length }, () => 'etaoinshrdlcumwfgypbvkjxqz'[Math.floor(next() * next() * 26)]).join('');
 });
-function prose(chars: number): string {
+export function prose(chars: number): string {
   const out: string[] = [];
   let length = 0;
   while (length < chars) {
@@ -59,7 +59,7 @@ function base64Of(bytes: number): string {
   return buffer.toString('base64');
 }
 /** A real PNG of noise, so the browser decodes what it would decode for a screenshot. */
-function png(width: number, height: number): string {
+export function png(width: number, height: number): string {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -97,8 +97,8 @@ function png(width: number, height: number): string {
 export const fixtureMessage = (index: number, role: string, name = 'fixture'): string => `msg_${name}${String(index).padStart(19 - name.length, '0')}${role[0]}`;
 export const fixtureTurn = (index: number, name = 'fixture'): string => `trn_${name}${String(index).padStart(20 - name.length, '0')}`;
 
-/** Writes the turns and messages of the fixture into the stopped core's journal. Returns the bytes of `parts` written. */
-export function seedLongThread(dataDir: string, threadId: string): { messages: number; bytes: number } {
+/** Writes the turns and messages of the fixture `name` into the stopped core's journal. Returns the bytes of `parts` written. */
+export function seedLongThread(dataDir: string, threadId: string, name?: string): { messages: number; bytes: number } {
   const db = new Database(join(dataDir, 'journal.db'));
   let bytes = 0;
   let messages = 0;
@@ -107,7 +107,7 @@ export function seedLongThread(dataDir: string, threadId: string): { messages: n
   const message = db.prepare('INSERT INTO messages (id, thread_id, turn_id, role, parts, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.transaction(() => {
     for (let index = 0; index < TURNS; index += 1) {
-      const turnId = fixtureTurn(index);
+      const turnId = fixtureTurn(index, name);
       const at = start + index * 60_000;
       turn.run(turnId, threadId, 'done', at, at, at + 50_000);
       const userParts: unknown[] = [{ type: 'text', text: prose(300) }];
@@ -131,7 +131,7 @@ export function seedLongThread(dataDir: string, threadId: string): { messages: n
         const json = JSON.stringify(parts);
         bytes += json.length;
         messages += 1;
-        message.run(fixtureMessage(index, role), threadId, turnId, role, json, 'complete', at + offset);
+        message.run(fixtureMessage(index, role, name), threadId, turnId, role, json, 'complete', at + offset);
       }
     }
   })();

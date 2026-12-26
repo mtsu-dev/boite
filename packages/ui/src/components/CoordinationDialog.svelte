@@ -25,6 +25,9 @@
     };
   });
 
+  // Settings opens over the conversation this belongs to.
+  $effect(() => { if (store.page === 'settings') onclose(); });
+
   function keydown(event: KeyboardEvent) {
     // App shortcuts must not change the conversation behind the modal.
     event.stopPropagation();

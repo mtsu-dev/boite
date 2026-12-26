@@ -136,7 +136,7 @@
     transition: background var(--dur-2), border-color var(--dur-2), transform var(--dur-2) var(--ease-out-quint);
     /* Families rise together, with at most one short step of stagger per family. */
     animation: rise var(--dur-3) var(--ease-out-quint) backwards;
-    animation-delay: min(var(--dur-1), calc(var(--i) * var(--dur-1) / 5));
+    animation-delay: calc(var(--motion-lead) + min(var(--dur-1), var(--i) * var(--dur-1) / 5));
   }
   @media (hover: hover) {
     .tile:hover:not(:disabled) { background: var(--color-surface-3); border-color: var(--color-edge); transform: translateY(calc(-2px * var(--motion))); }

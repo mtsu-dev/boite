@@ -35,7 +35,13 @@ bun bench/delegation-load.ts 8 16
 bun bench/process-load.ts
 bun bench/process-load.ts --live --roots 64 # Linux procfs; forced scan each tick
 bun bench/process-load.ts --live --roots 64 --wall-clock # real clock, no sleeps
-bun bench/core-idle.ts 10
+bun bench/core-idle.ts <boite> [<another boite>] --seconds 60 --runs 10
+bun bench/beside.ts <boite> [<another boite>] --runs 5 # an agent beside a program of the person
+bun bench/project-files.ts <boite> # what a project of 50,000 files feels of an agent
+bun bench/core-day.ts <boite> # what a day writes, and what is left of it
+bun bench/page-aside.ts <boite> <built interface> [<another>] # a window beside a game
+bun bench/shell-at-rest.ts <boite-shell.exe> # Windows: the app covered, minimised, locked
+bun bench/shown-windows.ts <boite-shell.exe> # Windows: what Boite shows by itself
 ```
 
 The audit records samples, workload limits and remaining candidates, including
@@ -493,7 +499,7 @@ again, measured from navigation start:
 
 - desktop: a browser at 1280x900 with the owner's token. It is not the desktop
   app, which loads its UI from itself, with no entry page or service worker;
-- phone: 390x844, paired, its CPU slowed 4 times as in `mobile-navigation.ts`.
+- phone: 390x844, paired, its CPU slowed 4 times as in `ui-latency.ts --cpu 4`.
   It taps the conversation's row when it opens on its list, then the field,
   each once it has stopped moving (a fade does not count).
 
@@ -595,6 +601,48 @@ What the numbers show:
   slide has ended and the field has stopped moving.
   On loopback the machine answers before the list is placed, and the phone
   opens on the conversation itself.
+
+### On a folder of thousands of conversations
+
+`bun bench/heavy-journal.ts <boite> <folder>` writes a journal of 7,025 listed
+conversations, and `--folder <folder>` restores the first of its list. On
+2026-12-24, a shared Linux runner with 4 processors, 4 runs each, the interface
+of `59a0a8b4a6` and this one (`--against`) in turn on one core built with the
+`quick` profile, medians in ms (worst run in brackets):
+
+| phase | desktop, loopback | phone, loopback | desktop, +150 ms RTT | phone, +150 ms RTT |
+| --- | ---: | ---: | ---: | ---: |
+| transcript drawn, before | 1576 (1972) | 2512 (2568) | 1189 (1222) | 4920 (5446) |
+| transcript drawn, after | 711 (770) | 2638 (2797) | 917 (1231) | 2319 (2504) |
+| store ready, before | 653 (659) | 2074 (2110) | 3260 (3278) | 8853 (9010) |
+| store ready, after | 469 (534) | 2205 (2260) | 1264 (1753) | 1899 (1933) |
+| Send live with the key typed, before | 1657 (2090) | 3112 (3186) | 1401 (1432) | 6219 (6302) |
+| Send live with the key typed, after | 789 (846) | 3091 (3306) | 1156 (1589) | 2483 (2743) |
+| longest the page was held, before | 1046 (1439) | 2754 (2868) | 643 (661) | 2553 (2572) |
+| longest the page was held, after | 346 (354) | 953 (1062) | 309 (419) | 832 (1000) |
+
+- The copy used to stop at 2 MiB of text, some 1,500 of these rows of 1,413
+  bytes, so each launch read the whole list again. Packed, all of them fit
+  ([machines.md](machines.md)), and a launch asks only for what changed since:
+  1,456 bytes for a list of 2,825.
+- A project draws its rows once it is placed on screen, and the copy is written
+  a row at a time between frames, where it used to hold the page in one piece
+  after Send was live.
+- The phone on loopback gained only its shorter holds: the machine answers while
+  the copy is still being read, and the first picture held the page past the
+  250 ms a launch waits for that reading, so the whole list was read again.
+  That wait now counts a free page's time (`StartupListState.#restored`). On
+  another runner of the same kind, 5 runs each, Send live was 1966 (2789)
+  before and 2086 (2237) after: one run of five read the whole list before,
+  none after.
+- What still holds a phone is the first screen itself, on a processor slowed 4
+  times: on 2,825 conversations, 140 ms to put the copy in place, 290 ms to
+  build the navigation, 90 ms for its first layout and 70 ms for the first rows
+  (a `--profile` of the same day). No part dominates, and nothing on screen
+  takes a tap before it ends.
+- The mochis at the sidebar's head are not in the copy: they are asked for once
+  the settings came, and push the list down when they are drawn. A connection
+  after a cut asks for them again (`AgentDirectory.refresh`).
 
 ### On an agent that names a model's scale late
 
@@ -923,14 +971,52 @@ of 100 ms (the socket opens after 50 ms, the hello is answered 50 ms later):
 | --- | --- | --- | --- |
 | `resume()` after 30 s hidden, the old socket dead | ready | 4,100 ms | 100 ms |
 | a ready socket's close | first retry | 1,000 ms (800 to 1,200) | 188 ms (125 to 250) |
-| the last frame of a link that died silently, page in sight | offline | 35,000 ms | 22,000 ms |
+| the last frame of a socket that died silently, page in sight | ready on another | 35,100 ms | 14,100 ms |
 
 The first row was the 4 s `hello` the old socket got before a new one opened;
 away 8 seconds or more, the new socket now opens beside it. The third is the
-idle probe, 12 seconds of silence instead of 25, plus its 10 second deadline.
+idle probe, 12 seconds of silence instead of 25: when it stays unanswered for
+2 seconds another socket opens beside the silent one, where the probe's whole
+10 second deadline ran out before. A call that hears nothing for 3 seconds
+starts the same probe, and so does an answer whose words stop in the middle
+(`ws-client-pause.ts`).
 Run with `cd packages/ui && bun x vitest run --silent=false
 src/lib/ws-client-timing.test.ts`; the before column is the same file run on
 the parent commit, where `resume()` ignores how long the page was away.
+
+### Across a weak network
+
+`bench/weak-link.ts` drives the built page in a Chrome of 390 by 844 with its
+processor slowed four times, on a real core, across a road that the kernel
+makes slow (`bench/lib/road.ts`: `netem` on the loopback, for the trip, the rate
+and the losses). It takes `sudo`, on a machine that measures nothing else. From
+the tap, median (worst) of 5 runs in turns on 2026-12-24, shared Linux runners
+with 4 processors, 150 ms both ways together and 1 Mbit/s each way; "before" is
+`8313407a7`:
+
+| Case | Before | After | TypeScript core |
+| --- | --- | --- | --- |
+| a photo of 4 MB sent, first word of the answer | 18,367 (18,400) ms, 2,181 KB up | 7,286 (7,365) ms, 721 KB | 12,600 (12,743) ms, 1,448 KB |
+| Stop while that photo goes up, until the turn ends | 10,698 (10,706) ms | 327 (550) ms | 10,661 (10,677) ms |
+| a conversation with four pictures, the first of them (7 runs) | 1,980 (2,089) ms, 146.3 KB down | 1,422 (1,487) ms, 70.9 KB | 1,490 (1,620) ms, 87.2 KB |
+| 200 messages with 3,000 tools, readable | 568 (586) ms, 26.2 KB down | 484 (522) ms, 18.4 KB | 548 (562) ms, 21.6 KB |
+| the app opened again, its list | 1,482 (1,562) ms, 42.7 KB down | 1,407 (1,477) ms, 31.8 KB | 1,404 (1,528) ms, 35.3 KB |
+| the app opened the first time, its list | 10,519 (10,685) ms, 1,172 KB down | 10,558 (10,772) ms, 1,162 KB | 10,569 (10,870) ms, 1,162 KB |
+| the next words of an answer once the network is back, cut for 4 to 6 s and unannounced (10 runs) | 1,762 (2,784) ms | 1,166 (1,761) ms | 1,233 (1,922) ms |
+| the same, cut for 41 to 43 s (10 runs) | 2,215 (3,862) ms | 1,733 (2,726) ms | 1,754 (2,418) ms |
+| back after a minute in a pocket, where an answer came meanwhile (6 runs) | 746 (761) ms | 733 (736) ms | 819 (844) ms |
+| how long the radio is up in two minutes with nothing happening, 60 ms and 5 Mbit/s (6 runs) | 99 (99) s | 45 (46) s | 46 (46) s |
+
+A photo went up three times, for its draft and for the message; it goes once
+now, in pieces that the core says it has, so that a Stop leaves between two of
+them.
+One that is taken out of the box leaves the road to the next: with the wrong
+photo first (`--cases swap`), the first word comes after 6,216 (6,260) ms
+instead of 10,676 (10,717), and 716 KB go up instead of 1,274.
+Four fifths of a first opening are scripts.
+A phone's radio stays up for about ten seconds after each frame. While nobody
+uses the page it asks its core every 48 seconds instead of 12, and the core asks
+only a client that said nothing for 55 seconds, where it asked every 30 before.
 
 ### Stream channels
 
@@ -993,7 +1079,11 @@ the turn's other events, which no channel holds back.
   (`IdlePreloads` in `lib/store/thread-preload.ts`): up to 4, one at a time,
   in the Recent order (pins, then the latest message), skipping the open
   thread, archived and incognito ones and those already held; 1 on a
-  connection with `saveData`. Each is the first page an open would ask, as a
+  connection with `saveData`. Then those of 2 mochis, in the same order, none
+  with `saveData`: 150 ms from the core, the first opening of one showed its
+  messages in 254 ms, now in 54 (`bench/ui-latency.ts --moves --only threads
+  --rtt 150`, medians of five runs, 2026-12-24, a shared Linux runner,
+  4 processors). Each is the first page an open would ask, as a
   plain `threads.get` with a sync proof and no `open`, so it subscribes
   nothing. It enters the cache only where it fits without pushing a visit
   out. Nothing is read while a thread opens or a turn runs in the open one;
@@ -1135,6 +1225,12 @@ the turn's other events, which no channel holds back.
   (`store/display-images.ts`). The client keeps 120 copies and 24 M characters
   of them at most, since a GIF or an original can weigh several MB, and drops
   them when the Store switches to another machine.
+- The Rust core draws the same copies with libwebp at quality 70 and effort 2
+  (`crates/core/src/attachments/copies.rs`). On five screenshots of
+  `docs/images` at 1,280 by 800, nine runs each on 2026-12-24 on a shared Linux
+  runner with 4 processors: 22 to 59 KB in 17 to 21 ms, against 84 to 142 KB in
+  16 to 17 ms for the JPEG at quality 80 it made before, no sharper to the eye,
+  and 22 to 59 KB in 43 to 49 ms at quality 75 and effort 4, Bun's own.
 - A prompt's thumbnail asks for `thumb`, a WebP at quality 75 and at most
   320 px, made once from the kept 1,280 px copy (or the original when there is
   none) and kept in `media_displays` beside it, so it leaves with its thread.
@@ -1237,27 +1333,28 @@ the turn's other events, which no channel holds back.
   only the fields that changed are written, so the sidebar redraws the rows that
   moved and no others. A `thread.load` sample patches the row's `load` alone,
   about 4x fewer bytes than the whole row an older client still gets.
-- A reconnect to the same running core reads only the sidebar rows that changed
-  while the socket was down (`threads.listChanges`, `features.listChanges`).
-  The core counts every committed `thread.created`, `thread.updated` and
-  `thread.removed` in a log of the last 4096 thread ids
-  (`LIST_CHANGES_IDS`, `packages/contracts/src/list-changes.ts`), under a run id
-  minted at each start. The client keeps the cursor of its last applied list and
+- A reconnect and a launch read only the sidebar rows that changed since the
+  client's last list (`threads.listChanges`, `features.listChanges`). The core
+  keeps the place of each thread's last change in its journal (`changes`,
+  `store/schema.sql`), under the journal's own id, so a cursor stands across
+  restarts and updates. The client keeps the cursor of its last applied list and
   sends it back; the answer holds the unarchived threads changed since, every
   thread with live processes, with its load, and the ids deleted or archived
-  since. A held row left out keeps its fields and loses its load. The first
-  connection, a core restart (another run), a cursor older than the log, a new
-  client and an older core without the method all read the whole list as
-  before, an older core with no error shown. A paged whole read freezes the
-  order of the ids, then reads each page's rows in batches, one visibility
-  query per batch; nothing read ahead outlives its page, so the next page shows
-  a thread archived, removed or renamed in between. The delta is what a client
-  that stayed connected heard: a summary the core changed without its event is
-  not repaired by a reconnect. 2000 idle rows plus one pinned while away, UI test
-  `store-reconnect-list.test.ts` (2026-10-28): 1,088,237 bytes of list before,
-  1,320 bytes after. The core test `thread-list-changes.test.ts` measures the
-  same over the real journal with 2001 threads: 1,627,666 bytes whole, 869
-  after.
+  since. A held row left out keeps its fields and loses its load, and a row that
+  says the same is not looked at. The list is only set again when a row came,
+  went or moved, so nothing that reads it works again for nothing.
+  The device's copy keeps that cursor too (`StartupList.since`), when it holds
+  every row of the list, each as the machine has it: none left out for room, none
+  incognito, no pin, archive or read mark still waiting for its answer. A launch
+  asks from it, over the rows the copy drew or, when the hello came first, over
+  the copy's own, waited for 250 ms at most. The whole list is read, in pages,
+  by a device without a copy, after a purge, from a core of another version than
+  the one that listed those rows, and from an older core without the method.
+  A list that has lived on its changes for a day, across launches, is read whole
+  again once the page is at rest (`Connection.#readWhole`): a row gone wrong is
+  put right by then, and no launch waits for it.
+  2000 idle rows plus one pinned while away, UI test `store-reconnect-list.test.ts`
+  (2026-10-28): 1,088,237 bytes of list before, 1,320 bytes after.
   The other boot reads stay whole: the projects list is about 15 rows and is
   recomputed from git and archived counts that no event announces, and the
   pending cards, secrets and settings are small.
@@ -1450,8 +1547,9 @@ a spread wider than any difference between them, and the idle prefetch starts
 before the ready frame and adds four requests.
 
 The service worker still asks the core for the app shell first, but waits
-2.5 s at most before serving the cached one; the late answer is stored for the
-next open.
+100 ms at most before serving the cached one; the late answer is stored for the
+next open. Across a network of 150 ms the answer never comes in that time, so
+what is longer only holds the app back.
 
 ## Picking a model
 
@@ -1467,42 +1565,48 @@ exit ([providers](providers.md#the-models-probe)).
 
 ## Preparing the first prompt
 
-Typing into a visible draft starts a prompt-free preparation of its final
-workspace and native session. Send adopts only a completed, compatible
-reservation and never waits for speculation. The new conversation subscribes
-before its creation response, so its first turn can start while the UI reads
-the snapshot. Model discovery coalesces requests and can reuse compatible
-prepared Codex and ACP processes. Checkpoint capture overlaps native setup,
-while prompt dispatch still waits for the checkpoint.
+Typing into a visible draft makes its folder and starts its agent, with no
+prompt. So does typing in a conversation that is on the screen, or leaving it
+there for a second. Send takes that process when it is ready and still fits
+what was chosen. One that is still starting goes on and takes the prompt as
+soon as it can. An agent stays as long as its conversation is on a screen, 30 s
+after it left, and for `warmProcessMinutes` after a turn
+(`crates/core/src/turns/ahead.rs`, `session/due.rs`).
 
-Selected attachments upload before Send. Completed references keep the first
-turn request small; pending or expired uploads use the original bytes. This
-moves transfer work earlier and does not reduce total network traffic.
+A turn whose agent does not run yet starts it while the files of the folder are
+copied for a later rewind. The prompt waits for both. Git answers its questions
+about the folder at once instead of one after the other.
 
-Measured on 2026-10-13 with:
+Selected attachments upload before Send, once: the draft that waits for them
+names the same upload (`features.sharedUploads`), Send waits for one that is on
+its way, and a draft that is opened again uploads nothing. One that is taken out of
+its box on the way goes no further. Expired uploads use the original bytes.
+
+Measured on 2026-12-24 on a shared Linux runner with 4 processors:
 
 ```sh
-bun run bench/agent-startup.ts --offline --runs 7 --delay-ms 150 --output /tmp/agent-startup.json
+bun bench/first-word.ts <before> <after> --agents claude --runs 7 --files 30000 --cases new,old,next
+bun bench/first-word.ts <before> <after> --agents claude --runs 7 --busy 2 --cases new,old,next,typed
 ```
 
-Seven samples per group, real temporary core and RPC transport, scripted Codex
-process with a 150 ms native-opening delay. Values are median / nearest-rank
-p95 milliseconds; with seven samples, p95 is the observed maximum.
+Real Claude Code 2.1.357 and Codex 0.179.0 with a scripted model that answers at
+once, so the time is that of Boite and of the program. Two cores in turns,
+milliseconds from Enter to the first word, median [worst]. `new` and `old` have
+no process yet, `next` has the one of the turn before, `typed` the one that
+typing started.
 
-| Workspace and strategy | Send to acceptance | Send to first text | Send to finished |
-| --- | ---: | ---: | ---: |
-| Directory, cold | 11.42 / 33.54 | 201.78 / 227.72 | 205.68 / 238.17 |
-| Directory, prepared | 9.48 / 12.42 | 19.46 / 23.59 | 22.77 / 26.59 |
-| Sparse worktree, cold | 45.64 / 51.17 | 441.73 / 456.77 | 817.19 / 840.51 |
-| Sparse worktree, prepared | 11.34 / 13.37 | 386.64 / 412.20 | 771.78 / 803.80 |
+| Case | One after the other | At once |
+| --- | ---: | ---: |
+| Claude, 30,000 files, new | 249 [287] | 202 [209] |
+| Claude, 30,000 files, old | 247 [257] | 196 [208] |
+| Claude, 30,000 files, next | 109 [111] | 105 [106] |
+| Claude, machine with no rest, new | 615 [815] | 556 [630] |
+| Claude, machine with no rest, typed | 242 [274] | 203 [247] |
+| Codex, 30,000 files, new | 424 [590] | 345 [367] |
+| Codex, 30,000 files, old | 419 [481] | 326 [346] |
 
-Preparation took a median 185.29 ms for directories and 221.37 ms for sparse
-worktrees before Send. Each sample initialized one native process; cleanup left
-zero live processes. Sparse worktree samples use disposable shared clones and
-still include substantial checkpoint work. These controlled samples demonstrate
-the overlap, not real-provider latency gains. Shared filesystem caches and
-machine contention were not isolated; GUI, remote links and inference were not
-measured.
+With 3,000 files and a machine at rest both are the same: 180 [198] and
+195 [212] for a new conversation with Claude, 65 and 63 for the next message.
 
 Sending a 68-byte PNG and a 256 KiB text file reduced the serialized
 `turns.start` request from 349,909 to 385 bytes. The earlier upload requests
@@ -1691,6 +1795,9 @@ limits expensive work while streaming, typing and scrolling:
   its estimated height, so a log arriving lays out only the chunks near the
   view. Short, live or unbroken output stays one text node.
 - Entrance animations run for arriving messages, rather than history remounts.
+- An approval grows in when it is asked for on screen. One that waited comes
+  whole with its conversation (`lib/arrival.ts`): growing, it moved the page for
+  200 ms at every opening.
 - The outline rail updates once per frame and animates transforms. Message
   heights come from `ResizeObserver`; reading anchors are captured after the
   scroll render so immediate navigation restores the same message.
@@ -1791,9 +1898,13 @@ for the files card. `?fake=1&heavy=1` seeds that shape: forty messages,
 - At the bottom, the rows drawn above the screen stop at two, or sooner once
   one screen is drawn there (`overscanAbove` in `lib/message-window.ts`). A row
   of a session that writes a sentence before each call is taller than the
-  screen, so it is its own overscan. Reading history keeps four rows each side
-  whatever they weigh: a bound in pixels there changes no open, and the
-  heavy-thread scroll benches swing too much at load 20 to 40 to judge it. An
+  screen, so it is its own overscan. Reading history keeps four rows each side,
+  or as many as make two screens (`overscanBelow` for the other side): four
+  slices of a long answer are thirty screens of a phone, and a reader who left
+  the bottom of one had them all built in the frame that scrolls. What grows is
+  followed a frame before it is weighed: a wheel between the two is past every
+  row counted, which is the end of the list, or the answer read there would be
+  taken out and built again. An
   unmeasured row is worth 100 px per paragraph when that beats 11 px per part,
   and a row's `data-gap` is set when it mounts, so its first measure writes
   nothing to the page.
@@ -2010,16 +2121,136 @@ Cutting answers trades the open for the scroll: one answer drawn whole is
 2,681 nodes the open lays out at once and a wheel only composites, where cut
 rows mount and style as they come. The load of the machine was not controlled.
 
+### While an agent writes
+
+`bun bench/ui-latency.ts --work` opens a conversation whose agent writes, on a
+desktop (1440 x 900) and on a phone (390 x 844, a real finger), on the in-memory
+client, its events batched as those of a socket are (`ClientEvents`). It watches
+2.5 s of frames, types 27 keys in the composer, scrolls up, reads there, and
+comes back. Its cases (`bench/ui-latency/work-fixture.ts`): an answer at 50 and
+at 400 tokens a second, alone and with fifteen other agents at work, a new answer,
+a block of 2,000 lines, a table of 200 rows, a command that prints 10,000 lines,
+a turn of 300 calls, pictures. `--against <dir>` plays an older bundle turn by
+turn with the new one, `--trace <dir>` keeps a CPU profile, a capture and the
+place of every row at each frame of the scroll.
+
+- The block being written is drawn in parts (`DraftParts`, `Draft.svelte`): runs
+  of sixteen complete lines, each a block of its own, whose nodes and layout stay.
+  A word changes the end of the last run alone. It was one paragraph, laid out
+  whole for every word: a block of 2,000 lines froze the page. Code is drawn as
+  code from its first line, where it stood as plain text until its fence closed.
+- A finished block of code has its copy button at once and keeps its nodes when
+  the answer ends.
+- What a person selects stays selected. New words are written at the end of
+  their text node (`writtenText`), as a node set whole again drops the selection
+  in it; and when its nodes leave the page, a paragraph that completes, a long
+  answer cut in one more row or, as it ends, in all of them, the selection goes
+  to the same words where they are now (`keptSelection`, on the timeline). The
+  rows it ends in, and those between, stay drawn as it is dragged over other
+  screens, up to 200 rows (`holding`, `lib/message-window.ts`): a row that left
+  took the selection. `tests/e2e/answer-hold.test.ts` drags over the words an
+  agent writes, points at a link and opens a fold in them.
+- What a person reads stays where it is when they leave the end. The rows drawn
+  above it then enter at a counted height, often less than their own, and the
+  difference is taken from the scroll in the same frame (`EnteringRows`,
+  `lib/reading-anchor.ts`), whatever still streams under them. The first pixel of
+  a scroll up in an answer of 20 rows threw its text 1,174 px down on a desktop
+  and 15,685 px on a phone; now it moves by what the person scrolls.
+  Chrome's own scroll anchoring may take the difference first and say so a frame
+  later, so the place is read from the page even when nothing is left to move
+  (`restoreAnchor`): from the old one, the window drew the answer's rows one
+  screen after the other up to its first, all in that frame. `MessageList.test.ts`
+  counts the rows built.
+- What the parts of a message add up to (a call that runs, its last call, its
+  last text, the files it changed, its weight) is a `PartFold`
+  (`lib/part-fold.svelte.ts`): one sum for all that ask, kept by blocks of 64
+  parts. A call that comes has its own block read again. Every row and card of a
+  turn of 300 calls used to read them all.
+- A row or a paragraph that comes has its own style read, and nothing beside it.
+  Two rules of the app's sheets made the engine read more: `h2 + *` in
+  `settings.css` had everything beside a new node read again, a whole answer at
+  each of its paragraphs, and `.app:not(.shell):has(...)` the whole phone at each
+  row a scroll drew. Over a turn of 300 calls on a phone, 34,569 elements read
+  became 9,634; over an answer, 14,063 became 10,087 (`--trace`, one run each).
+  `render-cost.test.ts` refuses both forms.
+
+2026-12-24, on a shared Linux runner, 4 processors, `--cpu 4 --runs 5 --against
+<before>`, median (worst) of interleaved runs, the build at `847c8642f` before:
+
+| Desktop, CPU 4x | Frames lost a second | Page, ms a second | Key to its picture, ms |
+| --- | --- | --- | --- |
+| a block of 2,000 lines, before | 56 (57) | 998 (998) | 767 (1342) |
+| after | 0 (0) | 530 (537) | 14 (64) |
+| a table of 200 rows, before | 0 (1) | 823 (852) | 35 (145) |
+| after | 0 (0) | 674 (677) | 20 (73) |
+| a turn of 300 calls, before | 0 (0) | 527 (538) | 11 (88) |
+| after | 0 (0) | 388 (424) | 9 (63) |
+
+| Phone, CPU 4x | Frames lost a second | Page, ms a second | Key to its picture, ms |
+| --- | --- | --- | --- |
+| a block of 2,000 lines, before | 57 (57) | 998 (998) | 830 (2080) |
+| after | 0 (0) | 658 (671) | 20 (73) |
+| a table of 200 rows, before | 0 (0) | 797 (804) | 28 (99) |
+| after | 0 (0) | 555 (567) | 19 (74) |
+
+The longest wait for a frame as a person leaves the bottom, ms, same command, the
+build at `b55b91499c` before:
+
+| | Desktop, before | after | Phone, before | after |
+| --- | --- | --- | --- | --- |
+| an answer of 20 rows, CPU 1x | 50 (50) | 17 (17) | 67 (67) | 17 (17) |
+| the same, CPU 4x | 200 (217) | 67 (67) | 417 (450) | 33 (50) |
+| a turn of 300 calls, CPU 4x | 117 (117) | 67 (83) | 133 (133) | 67 (67) |
+
+### A long prompt
+
+`bun bench/ui-latency.ts --compose` types 27 keys in a composer that already
+holds a text of 20,000 characters, at its end and in its middle, while the agent
+of its conversation writes; it undoes, opens the file menu over 50,000 names, and
+pastes ten pictures, 100 KB of prose, 100 KB without a line break and 1 MB. The
+key is timed from the press to the frame that shows it.
+
+What is left of a key in a long text is the browser's own: it lays out the whole
+paragraph the caret is in again, with none of our style in the cost. The same
+20,000 characters cost a third of it once they hold line breaks. So a pasted text
+of more than 50,000 characters is a file beside the box (`takeLongText`,
+`lib/composer-attachments.ts`): as text, 100 KB without a line break held each key
+0.7 s on a phone, and 1 MB of it froze the page for over a minute.
+
+2026-12-24, on a shared Linux runner, 4 processors, `--runs 5`, median (worst):
+
+| CPU 4x | The act, desktop | Key, desktop | The act, phone | Key, phone |
+| --- | --- | --- | --- | --- |
+| a key at the end of 20,000 characters | | 17 (40) | | 18 (35) |
+| a key in their middle | | 18 (36) | | 18 (40) |
+| an undo, then a key | 35 (38) | 19 (39) | 46 (49) | 19 (37) |
+| the file menu opens, then narrows | 59 (60) | 16 (74) | 60 (64) | 17 (80) |
+| ten pictures pasted, then a key | 101 (105) | 37 (104) | 130 (142) | 40 (128) |
+
+| CPU 1x, `--against 8313407a7b` | The act, before | after | Key, before | after |
+| --- | --- | --- | --- | --- |
+| desktop, 100 KB of prose pasted | 37 (45) | 18 (19) | 14 (18) | 12 (16) |
+| desktop, 100 KB without a line break | 58 (60) | 18 (20) | 37 (46) | 12 (16) |
+| desktop, 1 MB of prose | 208 (211) | 38 (39) | 23 (41) | 7 (19) |
+| phone, 100 KB of prose | 34 (70) | 15 (15) | 14 (17) | 13 (16) |
+| phone, 100 KB without a line break | 69 (72) | 15 (16) | 717 (1357) | 13 (15) |
+| phone, 1 MB of prose | 238 (261) | 36 (38) | 24 (39) | 6 (12) |
+
 ## What a tap costs
 
-`bench/mobile-navigation.ts` times a phone's navigation in headless Chrome at
-390 x 844, on the in-memory fake client: from the finger coming down (held
-40 ms, then lifted) or the Back, to the first DOM change, to the first frame
-after it, and to the end of the move it starts. `--cpu 4` slows the page four
-times, about a mid-range phone's WebView; `--cpu 1` is this machine's speed,
-about a desktop's. "System Back" is `history.back()`, a browser's Back and the
-Android app's before it answered Back itself; "app Back" is
-`answerAndroidBack()` ([Back](android-native.md#back)).
+`bun bench/ui-latency.ts --moves` goes through what a person opens, folds,
+picks and leaves, on a desktop (1440 x 900) and on a phone (390 x 844, real
+touches), on the in-memory fake client in headless Chrome
+(`bench/ui-latency/move-steps.ts` holds the list). For each one it says, from
+the press: the first frame that answers, the frame that shows what was asked
+for, the frame after which nothing moves any more, the longest hold of the
+page's thread, how long a loading placeholder stood, the work of the thread, the
+layout shift, and what was asked of the core. `--cpu 4` slows the page four times,
+about a mid-range phone's WebView; `--rtt 150` puts a distant core behind it;
+`--against <dir>` plays an older bundle turn by turn with the new one;
+`--trace <dir>` writes a CPU profile of each step. "System Back" is
+`history.back()`, a browser's Back and the Android app's before it answered Back
+itself; "app Back" is `answerAndroidBack()` ([Back](android-native.md#back)).
 
 What makes a Back quick:
 
@@ -2029,16 +2260,106 @@ What makes a Back quick:
   lands in a conversation builds it once the page is idle. Kept, it answers
   to `mobile-list-kept`, so what looks for the list on screen (toasts, the
   return from Activity) never finds the hidden one.
-- On a phone, Settings opened from the chat is a layer over it
-  (`.settings-layer`), which stays built under it. Leaving Settings used to
-  build the whole chat again. Opened from Mochis or Contacts, Settings still
-  replaces the page, so no chat is built for nothing.
+- A phone back on its list from Activity or Contacts draws the list alone. The
+  chat under it is built once the page is idle (`ChatCard.svelte`), for the
+  conversation tapped next, and a list that comes back reads no row's place:
+  its rows slide only from where they were on screen.
+- Settings opened from the chat is a layer over it (`.settings-layer`), at
+  every width, and the chat and its sidebar stay built under it, skipped by
+  layout and paint. Leaving Settings used to build the whole chat again. On a
+  desktop the right panel and the terminal do leave, for they hold native views
+  and streams, and what was open in the chat closes as on a press elsewhere.
+  Opened from Mochis or Contacts, Settings still replaces the page, so no chat
+  is built for nothing.
+- A Settings page opened again is whole in its first picture: what it held for
+  that machine when it was last left (`recall`, `lib/page-memory.ts`), read
+  again behind. Nine pages began empty at every visit, then filled and moved. A
+  change made over what was kept waits for what the core holds now.
+- A Settings page opened for the first time holds still while it is read. In
+  Brain and Diagnostics the cards under the first one wait for its answer out
+  of sight (`.page.coming`), asking for theirs meanwhile; the telemetry rows are
+  drawn before their switches. Brain moved by 0.34 of the screen on a desktop
+  and 0.32 on a phone, General by 0.05 and 0.06; now 0, and 0.01 for General on
+  a phone (Chrome's layout shifts, 2026-12-24).
+- General and Keyboard are several windows tall. Their first picture holds the
+  cards the window shows; each of the others is built behind it, one per idle
+  moment, and all at once for a link to a card or another machine picked on one
+  (`lib/page-parts.svelte.ts`). With the CPU 4 times slower General came in 98
+  ms (worst 99) and Keyboard in 145 (157), 241 (256) and 255 (272) before; the
+  page's thread is held 71 and 114 ms, 203 and 207 before, and the last card is
+  there about 50 ms later, below the window (medians of 7 runs of each build,
+  `bench/ui-latency.ts --moves --only settings --cpu 4`, 2026-12-24, a shared
+  Linux runner, 4 processors).
+- A prompt that begins by itself, from the queue or another device, takes at
+  once the room its answer begins in (`lib/prompt-room.ts`), so the answer's
+  first line moves nothing. A queued message went up by 99 px (worst 99) as its
+  turn began on a desktop and 127 (127) on a phone, and by 1 (36) and 1 (40)
+  since (medians of 5 runs of each build, `bun bench/send.ts --cases queued`,
+  2026-12-24, a shared Linux runner, 4 processors).
+- The dots of an answer that ends leave their room under the last words on a
+  desktop (`DotsRoom`, `lib/prompt-room.ts`). The words came down 29 px (worst
+  29) as a long answer ended, and move 1 (1) since; stopped, 32 (32) and 4 (4).
+  A phone keeps what it had, 13 px, because its turn's line grows by its
+  buttons in the same picture (medians of 6 turns of each kind on a real core,
+  painted positions, 2026-12-24, a shared Linux runner, 4 processors).
+- An icon is one component and one effect that writes its shapes at once
+  (`icon-plugin.ts`): a page of the settings holds a quarter of its elements in
+  icons, each of which was two components, eight derived values and an effect
+  for every shape. The keyboard's page went from 225 ms (worst 230) to 200
+  (209), a first opening of Settings from 167 to 154, a conversation on a phone
+  from 203 to 198, in a build that also catches a press on what moves (`bench/ui-latency.ts --moves --cpu 4`, medians of five runs of each build,
+  2026-12-24, a shared Linux runner, 4 processors).
+  What all icons do is written once, in the calls Svelte's compiler makes: a
+  copy in each of the 287 drawn weighed 131 KB of the interface. 1,200 icons
+  take 5.0 ms either way, and 8.1 ms with the attributes spread on, the short
+  way that Svelte offers (medians of 139 rounds, 2026-12-25, Chrome on Linux).
+- An opening goes through the core's answer, and asks for the exchanges with
+  other agents, before its first picture. Painted first and asked once idle, a
+  conversation came 8 to 18 ms sooner with the CPU 4 times slower, and one with
+  an exchange in sight moved by 72 px at every opening, 0 this way (medians of
+  10 openings of each build, twice, 2026-12-24, a shared Linux runner, 4
+  processors).
+- The right panel slides only when it is opened or shut beside the conversation
+  on screen. With another conversation or page it is there, or gone, in the same
+  picture (`Closing.drop`, `still`): the slide moved the whole chat again while
+  it was being read, and a mochi's conversation was laid out at three widths.
+  Nor does a panel whose code comes after it was opened: its stand-in holds its
+  room already. The first mochi opened after a launch settled 750 ms after the
+  click and shifted by 0.38, now 362 ms and 0.003 (medians of 5 runs of each
+  build, CPU 4 times slower, `bench/ui-latency.ts --moves --only threads`,
+  2026-12-24, a shared Linux runner, 4 processors).
+- A menu, a page or a sheet shows in the frame that answers the press. Its
+  animation starts one frame in (`--motion-lead`, `styles/tokens.css`). From
+  its first keyframe, at opacity 0, it stayed invisible for two or three frames.
+- A notice (`lib/notify-corner.ts`) takes its place in the frame that draws the
+  page under it: a page, a bar or the composer that comes, leaves, slides or
+  grows places it again. A timer read the layout every 300 ms before, so on a
+  phone the notice lay over the composer for 610 to 700 ms after a conversation
+  opened, and on a desktop it flew across the conversation for 350 to 430 ms
+  after Settings closed. Now 0 ms in both (two runs of each build, 2026-12-24,
+  a shared Linux runner, 4 processors). Another slot is taken at once; within
+  one, notices still glide around each other. So does the foot of the page in
+  front (`data-stays`), while it stays there: gliding in its own slide, a
+  conversation was laid out again at each frame. A phone's move between the
+  list and a conversation takes 4 to 8 layouts, 14 to 16 with that glide, and
+  13 to 35 ms less work with the CPU 4 times slower (`bench/ui-latency.ts
+  --moves --only phone/threads --cpu 4`, medians of five runs, same day and
+  runner). Its first picture comes no sooner.
+  The room a page keeps for it (`--corner-room`) is not inherited: it was, and
+  each notice restyled everything the page holds, 10 to 30 ms on a phone's
+  Settings with the CPU 4 times slower.
+- What loads says nothing for its first 200 ms (`.loading-notice`,
+  `--dur-quiet`), the outline of a conversation included: a quick machine
+  answers sooner, and the outline was three frames of flicker.
+- Keys held down open the conversation they stop on. A step says where the next
+  one starts from at once, and one conversation is opened per frame
+  (`lib/command-table.ts`).
 - The Android app answers Back in the page, without a round trip through the
   WebView's history.
 
 First frame, median of 5 runs in ms, two interleaved rounds of the build before
-(`24f44f9fd`) and after, `bun bench/mobile-navigation.ts --bundle <dir> --cpu <n>
---runs 5`, 2026-11-19, on a shared 16-thread Ryzen under load from other jobs:
+(`24f44f9fd`) and after, with the phone's bench of that day, five runs,
+2026-11-19, on a shared 16-thread Ryzen under load from other jobs:
 
 | Step | CPU 4x before | CPU 4x after | CPU 1x before | CPU 1x after |
 | --- | --- | --- | --- | --- |
@@ -2052,7 +2373,48 @@ First frame, median of 5 runs in ms, two interleaved rounds of the build before
 A tap's numbers include the 40 ms the finger is down: the action runs on
 release. The move after the first frame is the slide, `--dur-3` (220 ms).
 At 4x, what is left of a Back is mostly the style of the revealed list, worked
-out for its first frame; `--profile <dir>` writes a CPU profile of each step.
+out for its first frame.
+
+### With 7,000 conversations
+
+The rows of `store.threads` are deep reactive proxies, and reading one costs
+about a hundred times a plain object. No list reads them: `store.glances`
+(`lib/store/glances.svelte.ts`) copies what a list, a count or a search needs
+out of every row, 64 rows to a derived run, so a row that changes copies its run
+alone and gives the other rows back as the same objects. The sidebar, the
+phone's lists, Activity, the rail's badge, the palette and the read ahead go
+over those (`lib/list-entry.ts`), and ask `store.rowOf(id)` for the live row of
+what they draw.
+
+Each copy carries the state the lists say of it (`listed`: its own, its
+helpers' and the requests held for it), so ordering a list looks nothing up.
+`glancesOf(project)` gives the same array back while none of that project's
+conversations moved: a conversation that is read or starts working sorts its own
+project's card, not the 7,000 rows of the others.
+
+The palette reads the words of every conversation while the page rests, between
+its opening and the first letter, the done and archived ones as they come
+(`ThreadSearch.prepare`). What the conversations of one project, model and state
+share is looked up once for 64 rows. A letter only scores the rows: where each
+word lands is worked out for those that are drawn (`ThreadMatcher`).
+
+`bun bench/ui-latency.ts --moves --bundle <after> --against <before> --runs 5
+--only list-7000,phone/list-7000 --cpu <n>`, 2026-12-24, on a shared Linux
+runner, 4 processors, 5 ms to the core and back: the picture asked for, median
+(worst) of 5 interleaved runs in ms, the build at `2f2ac0a99` before.
+
+| Gesture | CPU 1x before | after | CPU 4x before | after |
+| --- | --- | --- | --- | --- |
+| open a conversation | 230 (238) | 40 (41) | 1089 (1269) | 174 (182) |
+| open one already read | 140 (142) | 32 (34) | 679 (755) | 146 (151) |
+| a name that changes in the list | 81 (92) | 14 (15) | 398 (428) | 30 (35) |
+| palette, whole | 144 (179) | 38 (46) | 564 (612) | 185 (333) |
+| palette, first letter | 173 (182) | 43 (46) | 714 (732) | 167 (184) |
+| palette, second letter | 205 (213) | 21 (23) | 859 (927) | 80 (84) |
+| Activity | 81 (82) | 23 (24) | 400 (467) | 98 (100) |
+| phone, back to the list | 52 (54) | 23 (23) | 271 (282) | 98 (101) |
+| phone, conversations tab | 118 (123) | 32 (34) | 620 (637) | 136 (140) |
+| phone, search, first letter | 171 (180) | 36 (41) | 698 (707) | 164 (170) |
 
 ## What the UI costs at rest
 
@@ -2066,15 +2428,23 @@ front, and as much with Boite left visible beside a game.
   for two minutes, and every endless animation reads its play state from
   `var(--loops)`, paused there. In the shell the answer comes from
   `user_presence` (the window in front and the system's last input, polled
-  every 5 s) and the shell's `window://focus` event, since the webview's own
+  every 5 s, and every 10 s at rest) and the shell's `window://focus` event, since the webview's own
   focus moves to a browser surface of the same window. Any input on the page,
   or the window brought to front, plays them again at once. A tour picture is
   the exception: it plays while seen (`.agents/DESIGN.md`, 2026-10-16).
+- What the page looks at by itself goes through `lib/beat.ts`: whether the
+  system slept and whether the page froze. Each keeps its own pace while
+  somebody uses the page, comes round once in ten seconds at rest, at once when
+  the person is back, and never while the page is hidden.
 - The loops on screen while agents work turn in `steps()` or ease down a
   `--loop-*` staircase of `app.css`, one step a 60th of a second, and
   `lib/loop-phase.ts` starts each on the same 60 Hz grid of the document
   timeline, when it starts and when it resumes: together they make 60 frames a
   second, not one a refresh of a 144 Hz monitor or of headless Chrome.
+- An answer that streams reaches the page ten times a second at rest and once a
+  second while it is hidden (`ws-client-frames.ts`), not at every frame: beside a
+  game its layout is the cost, and nobody reads word by word there. What
+  tells the person something still arrives at once, with all that came before it.
 - `render-cost.test.ts` rejects an endless animation that ignores
   `var(--loops)` and a working-state loop off the 60 Hz grid.
 
@@ -2098,6 +2468,19 @@ layout, not the loops, sets the cost. Headless Chrome follows no monitor, so
 its frame rate stands for a fast one; at 60 Hz the staircases save little in
 front and the rest still saves the whole cost. Not measured in WebView2.
 [Report](../../bench/results/2026-10-17-ui-at-rest.md).
+
+`bun bench/page-aside.ts <boite> <before> <after>`, 2026-12-24, a shared Linux
+runner, 4 processors and no graphics card, so what a card would draw is in it: an
+answer of forty words a second that stays in view, 5 windows of 5 s of both
+pages in turns, processor time a second, median and worst:
+
+| The window is | Page before | After | Whole browser before | After |
+| --- | --- | --- | --- | --- |
+| In front | 221 ms, 225 ms | 218 ms, 229 ms | 412 ms, 416 ms | 415 ms, 433 ms |
+| Beside another program | 196 ms, 210 ms | 93 ms, 103 ms | 252 ms, 268 ms | 134 ms, 144 ms |
+
+Half of the gain is the ten a second, the other half that the paragraphs of the
+answer do not ease in there: at four a second one was always on its way.
 
 ### What a page left running holds
 
@@ -2198,6 +2581,100 @@ scroll anchor's layout read in `remember`), none of it code this change
 touched, and yielding from script would not split them, so nothing yields
 there.
 
+## What the core costs at rest
+
+Nothing in the core or in the host of its agents looks whether something
+changed: it is told, by the system for a file and by its own journal for the
+rest. `bun bench/core-idle.ts <before> <after> --seconds 60 --runs 10 --folder <heavy>`,
+2026-12-24, a shared Linux runner, 4 processors. Both run at once, each case with a
+core of its own, and the first window is the first minute after the start.
+Median, then the worst minute:
+
+| Core at rest | Wakes a minute before | After | Processor after | Own memory |
+| --- | --- | --- | --- | --- |
+| Nobody connected | 57, 73 | 5, 20 | 0.3 ms | 5.2 MiB |
+| The app open on a conversation | 57, 72 | 6, 22 | 0.4 ms | 6.5 MiB |
+| A paired phone connected from afar | 66, 79 | 13, 26 | 0.7 ms | 5.1 MiB |
+| 20 conversations, their agents ready | 57, 74 | 5, 21 | 0.4 ms | 8.2 MiB |
+| A repository of 50,000 files | 57, 75 | 5, 17 | 0.3 ms | 6.8 MiB |
+| A mochi with a routine and a trigger on those files | 61, 72 | 9, 25 | 0.7 ms | 11.2 MiB |
+| 2,900 conversations in the journal | 57, 74 | 5, 20 | 0.4 ms | 8.1 MiB |
+
+On a shared Windows runner, 4 processors, `--runs 7`, the same day: nobody connected
+62, 78 before and 6, 26 after; the app open 60, 75 and 6, 23; a mochi with a
+trigger 122 and 7, but for the minute of its first turn. There the core maps 16
+to 36 MiB.
+
+The host wakes 0 times in all of them, and neither writes a byte after the
+first minutes. Almost all of the wakes before were a look at the policy file
+every 3 seconds. A phone is asked whether it is still there. While an agent
+works the core measures it each second, every 5 seconds with nobody connected:
+0.4 % of one processor for both, on Linux, where the host reads `/proc`.
+
+## Beside the person's own work
+
+Agents run on the machine somebody plays and builds on, so all that they start
+comes after what the person does ([how](rust.md)). `bun bench/beside.ts <before> <after> --runs 5`, 2026-12-24,
+a shared Linux runner, 4 processors, with systemd: an agent and a program of the
+person each count on every processor for the same 4 seconds. Median, then the worst:
+
+| | Before | After |
+| --- | --- | --- |
+| The person's program keeps, of what it reaches alone | 57 %, 55 % | 83 %, 81 % |
+| The agent's gets | 56 %, 59 % | 32 %, 35 % |
+| Boite answers while both work | 0.5 ms, 6.6 ms | 0.5 ms, 8.4 ms |
+| First word of an agent while both work | 90 ms, 102 ms | 69 ms, 83 ms |
+
+An agent alone still has the whole machine. The core itself stays at the
+priority of a person's program: what it does is an answer somebody waits for,
+and its one writer must not wait behind a build.
+
+Windows goes by rank alone. On a shared runner (4 processors, 8 runs of 4 s,
+2026-12-24) the person's program keeps 101 %, 90 % at worst, and beside it an
+agent gets 0.0 %: a new one says its first word after 3.9 s, about when that
+program ends, against 0.3 s with nothing beside it. Boite answers in 1.0 ms
+meanwhile, but the last answer of nearly every round took 0.3 to 0.5 s; why is not
+known. In two of 27 rounds this bench, a program of the usual rank like Boite, was
+itself held for 3 s, and in a third an answer took as long.
+
+macOS has no way that gives the person the processors and leaves the agent some.
+The same two programs on a shared macOS runner (15.8, Apple silicon, 3
+processors), 2026-12-24, medians of 5 runs of 3 s, of what each reaches alone:
+
+| The agent runs with | The person's keeps | The agent's gets | With nobody beside it |
+| --- | --- | --- | --- |
+| Nothing | 49 % | 50 % | 100 % |
+| A niceness of 10 | 49 % | 50 % | 101 % |
+| `taskpolicy -c utility` | 49 % | 51 % | 99 % |
+| `taskpolicy -c background` | 98 % | 1 % | 25 % |
+| `taskpolicy -b` | 98 % | 0 % | 52 % |
+
+An Intel Mac (4 processors) shows the same: 66 % with nothing, 72 % with a niceness
+of 10, within what one run differs from the next. The disks do obey: beside four
+programs that write, one that reads 16 KiB here and there reaches 31 MB/s, and 60
+when they have `IOPOL_UTILITY`, of 68 alone; of its hundred reads the slowest takes
+1.3 ms, and 0.5.
+
+## In the files of a project
+
+Boite reads a project through git and leaves nothing in it: beside its own refs
+and their objects, turns change no file of `.git`, neither its index nor a
+lock. `bun bench/project-files.ts <boite>`, 2026-12-24, 50,000 files, shared
+runners of 4 processors, median and worst:
+
+| | Linux | Windows |
+| --- | --- | --- |
+| First turn, which reads all of it once | 426 ms | 1,000 ms |
+| A turn that changes 100 files, with its checkpoint | 264 ms, 271 ms | 756 ms, 781 ms |
+| `git.status` | 84 ms, 89 ms | 99 ms, 101 ms |
+
+Windows refuses to rename a folder while anybody reads a file in it, and git
+reads the files that changed. A program that replaces, renames and deletes
+100 files and their folder without a pause was refused 154 of 7,901 times beside
+turns without a pause, 15 of 6,920 beside `git status` alone and never beside
+nothing. In a folder that git ignores, where builds write, it was refused never.
+On Linux nothing is ever refused. No git runs for a conversation at rest.
+
 ## What a long day holds
 
 The desktop page of a machine with many agents at work stays open for days,
@@ -2251,6 +2728,23 @@ the trace bound beside it, so no trace row while the trace view is closed, the
 same command on a prebuilt `--bundle` measures 51.3 MiB at minute 0, then 45.3
 to 47.2 MiB from minute 1 to 9 (46.8 at minute 9), 28 to 68 messages held and
 140 to 146 MiB private in the renderer.
+
+Sixteen agents, and a person who opens another of their conversations every four
+seconds: `bun bench/ui-heap.ts --load 16 --tick 20 --switch 4 --minutes 8
+--sample 60`, five times the pace of the fake's day, about 48,000 deltas and 80
+turns a conversation. 2026-12-24, on a shared Linux runner, 4 processors:
+
+| minute | heap, MiB | DOM nodes | listeners | an opening, ms: median (worst) |
+|---:|---:|---:|---:|---:|
+| 0 | 78.8 | 14,232 | 1,684 | 412 (412), the first |
+| 1 | 85.9 | 15,267 | 1,900 | 222 (330) |
+| 4 | 79.5 | 5,253 | 450 | 77 (120) |
+| 6 | 80.9 | 6,078 | 537 | 89 (290) |
+| 8 | 78.9 | 4,942 | 407 | 90 (209) |
+
+Nothing grows, and an opening at the end is no slower than at the start. The
+pictures and other files the page holds go from 70 to 194 at most and to 25; it
+keeps no worker.
 
 ## Script text at launch
 
@@ -2851,6 +3345,7 @@ bun bench/server-browser-video.ts --scale 1          # the same pages as WebCode
 bun bench/browser-agent.ts --repeat 3             # CLI calls, bytes and call times of eight scripted browser tasks
 bun run build:ui
 bun run bench/bandwidth.ts --rtt 150          # bytes and time per scenario behind a delayed relay
+bun bench/weak-link.ts <core>[,<ui>] [<core>[,<ui>]] --road 150/1/0 --cases photo,busy   # a phone's waits across a weak network, two builds in turns (Linux)
 bun run bench/bandwidth.ts --only reply --runs 7   # first word, first sentence and delta frames of one streamed reply
 bun run bench/bandwidth.ts --core <other checkout>/packages/core/src/main.ts --sequence sequential
 bun run bench/startup.ts --exe <boite-shell.exe> --runs 7
@@ -2861,6 +3356,9 @@ bun bench/ui-frames.ts --trace --only "typing,long thread scroll"   # layouts pe
 bun bench/ui-frames.ts --runs 5 --only "heavy thread scroll,heavy thread flick,heavy thread jumps,heavy scroll while streaming"
 bun bench/ui-frames.ts --gpu --only "heavy thread scroll"          # composited on the machine's GPU, never a software renderer
 bun bench/ui-frames.ts --gpu --size 2560x1440 --only "sidebar scroll,long thread scroll,scroll beside files,scroll while streaming,scroll beside files while streaming"
+bun bench/ui-latency.ts --moves --bundle <dir> --cpu 4 --runs 5    # every move of a person, desktop and phone, worst first; --against <older dir>
+bun bench/ui-latency.ts --census --bundle <dir>                    # elements, listeners, effects and components of one message of each kind
+bun bench/ui-latency.ts --presses --bundle <dir>                   # presses while the page moves under them: how many miss, and what they hit
 bun bench/ui-at-rest.ts --runs 2                                   # renderer and GPU CPU, frames, with 16 threads at work, in front or behind
 bun bench/rpc-actions.ts --journal <journal.db> --runs 6   # latency, core CPU, bytes and RSS per RPC (Linux)
 bun bench/claude-turn-heap.ts                  # heap a scripted Claude turn leaves; STEER=1 IMAGE_MIB=0 for a follow-up cut

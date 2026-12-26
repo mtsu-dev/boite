@@ -1,4 +1,5 @@
 import { parseGroupRelayUrl, type AgentMailbox, type Group } from '@boite/contracts';
+import { parseUrl } from './parse-url';
 import { fill, strings } from './strings';
 
 export function triggerPatterns(input: string): string[] {
@@ -28,9 +29,8 @@ export function triggerWebhookUrl(path: string, endpoint: string | null, publicU
   const relay = direct && parseGroupRelayUrl(direct);
   const addresses = relay ? group?.cores.find(core => core.coreId === relay.coreId)?.addresses ?? [] : [direct ?? pageOrigin];
   for (const address of [publicUrl, ...addresses]) {
-    if (!address || !URL.canParse(address)) continue;
-    const base = new URL(address);
-    if (base.protocol === 'http:' || base.protocol === 'https:') return new URL(path, base).href;
+    const base = address ? parseUrl(address) : null;
+    if (base && (base.protocol === 'http:' || base.protocol === 'https:')) return new URL(path, base).href;
   }
   return null;
 }

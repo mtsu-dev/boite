@@ -13,7 +13,7 @@
 {#each listed as child (`${child.machine?.coreId ?? store.machineId}:${child.threadId}`)}
   {@const machine = child.machine ? workspace.machineOf(child.machine.coreId) : workspace.machines.find(entry => entry.store === store)}
   {@const target = child.machine ? machine?.store : store}
-  {@const away = child.machine && target?.connection !== 'ready'}
+  {@const away = child.machine && target?.connectionShown !== 'ready'}
   <DecisionHead as="button" class="ghost subagent-question" data-testid="subagent-question-alert" data-child-id={child.threadId}
     data-preload-thread={away ? undefined : child.threadId} data-machine-id={machine?.id}
     title={away ? fill(strings.delegation.machineAway, { machine: child.machine!.name }) : fill(strings.delegation.answerQuestion, { title: child.title })}

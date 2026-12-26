@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Project } from '@boite/contracts';
 import { Store } from '../lib/store.svelte';
@@ -91,6 +91,25 @@ test('a phone\'s list writes Done and Archived beside their marks, where no poin
     const archived = document.querySelector<HTMLElement>('[data-testid=project-archived-toggle]')!.textContent!.trim();
     expect([done, archived]).toEqual(worded ? ['Done1', 'Archived1'] : ['1', '1']);
     unmount(mounted, { outro: false }); mounted = undefined;
+  }
+});
+
+test('a count that opens its group under a long list brings the group into sight, and closing it scrolls nothing', async () => {
+  const project = { id: 'p1', name: 'orbit', path: '/src/orbit', doneThreads: 1, archivedThreads: 2 } as Project;
+  const entry = { machine: { id: 'local', label: 'Local', store: new Store() }, project } as never;
+  mounted = mount(ProjectThreadCounters, { target: document.body, props: { entry, working: 0, controls: 'c' } });
+  flushSync();
+  for (const kind of ['done', 'archived']) {
+    const group = document.createElement('div'), shown = vi.fn();
+    group.id = `c-${kind}`; group.scrollIntoView = shown;
+    document.body.append(group);
+    const toggle = document.querySelector<HTMLButtonElement>(`[data-testid=project-${kind}-toggle]`)!;
+    toggle.click();
+    await vi.waitFor(() => expect(shown).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' })));
+    shown.mockClear(); group.hidden = true;
+    toggle.click();
+    await new Promise(resolve => setTimeout(resolve));
+    expect(shown).not.toHaveBeenCalled();
   }
 });
 

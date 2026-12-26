@@ -3,13 +3,27 @@ export const LONG_PRESS_MS = 500;
 /** A finger that travels further is scrolling the list, not holding the row. */
 const SLOP_PX = 10;
 
+/** The click a finger's lift makes comes at once; one past this is a press of its own. */
+const LIFT_MS = 100;
+
+/** Takes the click that follows a lift, wherever it lands, and none after it. */
+function swallowClick(): void {
+  const done = () => { clearTimeout(timer); window.removeEventListener('click', take, true); window.removeEventListener('pointerdown', done, true); };
+  const take = (event: MouseEvent) => { done(); event.preventDefault(); event.stopImmediatePropagation(); };
+  const timer = setTimeout(done, LIFT_MS);
+  window.addEventListener('click', take, true);
+  window.addEventListener('pointerdown', done, true);
+}
+
 /**
  * A long press opens the row's context menu on a touch screen, the way a right
  * click does with a mouse: the same `contextmenu` handler runs, at the finger.
  * Android may fire its own `contextmenu` for the same press; the first one wins
  * and the timer stops. The click that ends a long press is swallowed, so the
- * row does not also open. `accepts` keeps the press to the elements that have
- * a menu, so holding text elsewhere in a block is left to the platform.
+ * row does not also open, and neither does the menu's own row that came under
+ * the finger meanwhile: on a phone the sheet covers the row that was held.
+ * `accepts` keeps the press to the elements that have a menu, so holding text
+ * elsewhere in a block is left to the platform.
  */
 export function longPress(node: HTMLElement, accepts?: (target: Element) => boolean): { update: (next?: (target: Element) => boolean) => void; destroy: () => void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -42,7 +56,10 @@ export function longPress(node: HTMLElement, accepts?: (target: Element) => bool
   const move = (event: PointerEvent) => {
     if (event.pointerId === pointer && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > SLOP_PX) cancel();
   };
-  const end = (event: PointerEvent) => { if (event.pointerId === pointer) cancel(); };
+  const end = (event: PointerEvent) => {
+    if (event.pointerId === pointer) cancel();
+    if (fired && event.type === 'pointerup' && event.pointerType !== 'mouse') { fired = false; swallowClick(); }
+  };
   // The platform's own long press got there first: it opens the menu and the timer stops. One arriving
   // after ours is the same press: it goes no further, so the menu does not open twice.
   const native = (event: Event) => {

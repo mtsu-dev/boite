@@ -1,9 +1,7 @@
-import { subagentWorking, type ThreadSummary } from '@boite/contracts';
+import { subagentWorking, type ProjectId, type ThreadSummary } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { agentDirectory } from './agent-directory.svelte';
-import { threadState } from './thread-state';
-import { workingThread } from './recent.svelte';
-import { rowAsks } from './status-order';
+import { atWork } from './status-order';
 import { fill, strings } from './strings';
 
 /** How many bots are at work, for the phone's Bots tab, and whether one of them waits on the user. */
@@ -38,34 +36,34 @@ export function agentsWorkingIn(store: Store): { thread: ThreadSummary; waiting:
   };
   const directory = agentDirectory(store);
   // The user's turn as the rows read it: a question or permission the machine holds counts before the summary does.
-  const asking = (thread: ThreadSummary) => threadState(thread, rowAsks(store, thread.id)) === 'waiting';
+  const asking = (thread: ThreadSummary) => store.stateOf(thread.id) === 'waiting';
   for (const { thread, waiting: asks } of directory.atWork) add(thread, asks || asking(thread));
-  const busy = (thread: ThreadSummary) => asking(thread) || workingThread(store, thread);
+  const busy = (thread: ThreadSummary) => asking(thread) || atWork(store.stateOf(thread.id));
   // An agent's own thread at rest can still ask the user (`boite ask`) or keep work in the background.
-  for (const thread of store.threads) {
-    if (!thread.archived && thread.agentSessionId && busy(thread) && directory.ownerOf(thread)) add(thread, asking(thread));
+  for (const { row, archived, agentSessionId } of store.glances.awake) {
+    if (!archived && agentSessionId && busy(row) && directory.ownerOf(row)) add(row, asking(row));
   }
   for (const { thread } of directory.entrusted) if (busy(thread)) add(thread, asking(thread));
   return [...found.values()];
 }
 
 /**
- * The conversations at work on every machine, as the projects' Working counts read them (lib/recent.svelte.ts
- * workingThread): each listed thread of a project still shown, bots' own threads and helpers left to their own marks.
+ * The conversations at work on every machine, as the projects' Working counts read them (lib/status-order.ts
+ * atWork): each listed thread of a project still shown, bots' own threads and helpers left to their own marks.
  * The rail's Threads button and the phone's Threads tab carry it.
  */
-export function threadsAtWork(stores: readonly Pick<Store, 'projects' | 'threadsOf' | 'subagents' | 'pendingQuestions' | 'pendingPermissions'>[]): number {
+export function threadsAtWork(stores: readonly Pick<Store, 'projects' | 'glances'>[]): number {
   return stores.reduce((count, store) => count + threadsWorkingIn(store).length, 0);
 }
 
 /** The threads `threadsAtWork` counts on one machine. */
-export function threadsWorkingIn(store: Pick<Store, 'projects' | 'threadsOf' | 'subagents' | 'pendingQuestions' | 'pendingPermissions'>): ThreadSummary[] {
-  const working: ThreadSummary[] = [];
-  for (const project of store.projects) {
-    if (project.archived) continue;
-    for (const thread of store.threadsOf(project.id)) if (workingThread(store, thread)) working.push(thread);
-  }
-  return working;
+export function threadsWorkingIn(store: Pick<Store, 'projects' | 'glances'>): ThreadSummary[] {
+  return store.projects.filter(project => !project.archived).flatMap(project => workingIn(store, project.id));
+}
+
+/** The conversations at work in one project. */
+export function workingIn(store: Pick<Store, 'glances'>, projectId: ProjectId): ThreadSummary[] {
+  return store.glances.awakeIn(projectId).filter(({ listed }) => atWork(listed)).map(({ row }) => row);
 }
 
 /**
@@ -90,31 +88,25 @@ export function threadsAndMochisAtWork(stores: readonly Store[], mochis: boolean
  * it), anything under an incognito conversation (it stays on its own screen), and an archived project's helpers.
  * The rail's Threads button and the phone's Threads tab show it beside threadsAtWork.
  */
-export function subagentsAtWork(stores: readonly Pick<Store, 'projects' | 'threads'>[]): number {
+export function subagentsAtWork(stores: readonly Pick<Store, 'projects' | 'glances'>[]): number {
   return stores.reduce((count, store) => count + subagentsWorkingIn(store).length, 0);
 }
 
 /** The subagents `subagentsAtWork` counts on one machine. */
-export function subagentsWorkingIn(store: Pick<Store, 'projects' | 'threads'>): ThreadSummary[] {
-  const working: ThreadSummary[] = [];
+export function subagentsWorkingIn(store: Pick<Store, 'projects' | 'glances'>): ThreadSummary[] {
   const archived = new Set(store.projects.filter(project => project.archived).map(project => project.id));
-  const byId = new Map(store.threads.map(thread => [thread.id, thread]));
   // Up the parents to the root conversation: a bot or an incognito one anywhere above keeps the helper off the count.
   // incognitoParent carries it when the parent is not loaded here, so a private title never reaches the foot's list.
   const hidden = (thread: ThreadSummary) => {
     const seen = new Set<string>();
-    for (let at: ThreadSummary | undefined = thread; at && !seen.has(at.id); at = at.parentThreadId ? byId.get(at.parentThreadId) : undefined) {
+    for (let at: ThreadSummary | undefined = thread; at && !seen.has(at.id); at = at.parentThreadId ? store.glances.of(at.parentThreadId)?.row : undefined) {
       seen.add(at.id);
       if (at.incognito || at.incognitoParent || at.parentIsBot || (at !== thread && at.agentSessionId)) return true;
     }
     return false;
   };
-  for (const thread of store.threads) {
-    if (!thread.parentThreadId || thread.archived || !subagentWorking(thread)) continue;
-    if (thread.projectId && archived.has(thread.projectId)) continue;
-    if (!hidden(thread)) working.push(thread);
-  }
-  return working;
+  return store.glances.awake.filter(({ parentThreadId, archived: gone, projectId }) => parentThreadId !== null && !gone && !(projectId && archived.has(projectId)))
+    .map(({ row }) => row).filter(row => subagentWorking(row) && !hidden(row));
 }
 
 /**
@@ -150,7 +142,6 @@ export interface WorkRow<M> {
 export function workRows<M>(machines: readonly { machine: M; store: Store }[], mochis: boolean): WorkRow<M>[] {
   const rows: WorkRow<M>[] = [];
   for (const { machine, store } of machines) {
-    const byId = new Map(store.threads.map(thread => [thread.id, thread]));
     const listed = new Map<string, WorkRow<M>>();
     for (const thread of threadsAndMochisWorkingIn(store, mochis)) {
       const row = { machine, thread, helpers: 0, working: true };
@@ -162,7 +153,7 @@ export function workRows<M>(machines: readonly { machine: M; store: Store }[], m
       const seen = new Set<string>();
       while (root.parentThreadId && !seen.has(root.id)) {
         seen.add(root.id);
-        const parent = byId.get(root.parentThreadId);
+        const parent = store.glances.of(root.parentThreadId)?.row;
         if (!parent) break;
         root = parent;
       }

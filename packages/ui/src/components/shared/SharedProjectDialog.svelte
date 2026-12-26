@@ -72,7 +72,7 @@
         <SharedProtection {store} {scope} {project} />
       </div>
     {/if}
-  {:else if !view?.error}<p>{strings.parts.loading}</p>{/if}
+  {:else if !view?.error}<p class="loading-notice">{strings.parts.loading}</p>{/if}
   {#if error || view?.error}<p class="error" role="alert">{error || view?.error}</p>{/if}
 </SharedDialog>
 

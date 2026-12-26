@@ -23,8 +23,8 @@
   let status = $state.raw<McpAuthStatus | null>(null);
   let missing = $state(false);
   let busy = $state<'' | 'start' | 'complete' | 'disconnect'>('');
-  let error = $state('');
-  let statusError = $state('');
+  let error = $state<unknown>(null);
+  let statusError = $state<unknown>(null);
   let pasted = $state('');
   let clientId = $state('');
   let clientSecret = $state('');
@@ -33,16 +33,17 @@
   const MCP_GUIDE = 'https://github.com/mtsu-dev/boite/blob/main/docs/mcp.md';
   /** Only a web page: the address comes from the server's metadata. */
   const page = $derived(status?.url !== undefined && /^https?:\/\//i.test(status.url) ? status.url : undefined);
-  const failure = $derived(signInFailure(error || statusError || status?.error || ''));
+  const failure = $derived(signInFailure(error ?? statusError ?? status?.error ?? ''));
   /** How to make the client the server asks for: Gmail's has its own walkthrough. */
   const clientGuide = $derived(server.url === GMAIL_MCP_URL ? GMAIL_CLIENT_GUIDE : MCP_GUIDE);
 
   /** The core words a sign-in failure in English for its logs; the two the owner can act on read in the app's language. */
-  function signInFailure(text: string): string {
+  function signInFailure(cause: unknown): string {
+    const text = cause instanceof Error ? cause.message : String(cause);
     const reason = /^Could not start the sign-in to .+?: (.+)$/s.exec(text)?.[1] ?? text;
     if (reason === 'The authorization server needs a client secret') return fill(t.needsSecret, { name: server.name });
     if (reason === 'The sign-in page was not completed within 10 minutes') return t.lapsed;
-    return text;
+    return errorText(cause);
   }
 
   $effect(() => {
@@ -50,8 +51,8 @@
     const server = id;
     void url;
     status = null;
-    error = '';
-    statusError = '';
+    error = null;
+    statusError = null;
     missing = false;
     if (!client || store.connection !== 'ready' || !store.owner || !signsIn) return;
     let live = true;
@@ -61,14 +62,14 @@
       void client.call('mcp.oauth.status', { id: server }).then(next => {
         if (live && request === latest) {
           // A sign-in that moved on (started elsewhere, connected, cancelled) leaves the last failure behind.
-          if (status !== null && next.state !== status.state) error = '';
+          if (status !== null && next.state !== status.state) error = null;
           status = next;
-          statusError = '';
+          statusError = null;
         }
       }, cause => {
         if (!live || request !== latest) return;
         if (cause instanceof RpcFailure && cause.code === RpcErrorCode.MethodNotFound) missing = true;
-        else statusError = errorText(cause);
+        else statusError = cause;
       });
     };
     const off = client.on('mcp.changed', refresh);
@@ -79,14 +80,14 @@
   async function act(kind: NonNullable<typeof busy>, call: (client: NonNullable<Store['client']>) => Promise<McpAuthStatus>): Promise<McpAuthStatus | null> {
     const client = store.client;
     if (!client || busy) return null;
-    error = '';
+    error = null;
     busy = kind;
     try {
       const next = await call(client);
       if (store.client === client && next.id === id) status = next;
       return next;
     } catch (cause) {
-      error = errorText(cause);
+      error = cause;
       return null;
     } finally { busy = ''; }
   }

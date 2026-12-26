@@ -133,6 +133,26 @@ test('many small project lists leave offscreen groups as spacers and remain reac
 });
 
 
+test('lists whose scroller is bound after them draw only the rows in view, and none to take away again', async () => {
+  const root = document.createElement('div'); document.body.append(root);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, this === root ? 0 : Number(this.closest('[data-group]')?.getAttribute('data-group') ?? 0) * 2000, 280, 2000);
+  });
+  const scroller = new SvelteMap<string, HTMLElement>();
+  let drawnRows = 0;
+  const row = createRawSnippet<[string]>(item => { drawnRows += 1; return { render: () => `<button data-row-id="${item()}">${item()}</button>` }; });
+  for (let group = 0; group < 100; group++) {
+    const target = document.createElement('section'); target.dataset.group = String(group); root.append(target);
+    const items = Array.from({ length: 20 }, (_, index) => `${group}:${index}`);
+    groups.push(mount(WindowList<string>, { target, props: { items, keyOf: String, row, get scrollRoot() { return scroller.get('root'); } } }));
+  }
+  scroller.set('root', root);
+  await settle();
+  expect(root.querySelector('[data-row-id="0:0"]')).not.toBeNull();
+  expect(drawnRows).toBe(20);
+});
+
 test('a project list that rows above it pushed into view draws its rows instead of a blank spacer', async () => {
   // Threads archived in the projects above shrink them: nothing scrolls and the list keeps its size, it only moves.
   // The observer stand-in calls back only when a node's visible share changes, as the browser's does.

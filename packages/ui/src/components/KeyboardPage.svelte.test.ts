@@ -11,12 +11,14 @@ afterEach(async () => {
   if (mounted) await unmount(mounted);
   mounted = undefined;
   document.body.innerHTML = '';
+  Reflect.deleteProperty(window, 'requestIdleCallback');
 });
 
 const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); } };
 
-function page(bindings: Keybindings['bindings']) {
+function page(bindings: Keybindings['bindings'], settingsSection: Store['settingsSection'] = { id: 'keys-general', request: 1 }) {
   const store = $state({
+    settingsSection,
     keybindings: { path: '/data/keybindings.json', bindings, errors: [] } as Keybindings,
     get bindings() { return resolveBindings(this.keybindings.bindings, false); },
     pickerAvailable: false,
@@ -31,6 +33,25 @@ function page(bindings: Keybindings['bindings']) {
 
 const row = (id: string) => document.querySelector<HTMLElement>(`[data-testid=keybinding-row][data-command="${id}"]`)!;
 const press = (init: KeyboardEventInit) => window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+
+test('the page opens with the groups its window shows and builds the others behind that picture, one by one', async () => {
+  const idle: (() => void)[] = [];
+  window.requestIdleCallback = run => idle.push(() => run({ timeRemaining: () => 50, didTimeout: false }));
+  window.innerHeight = 900;
+  const groups = () => document.querySelectorAll('[id^=settings-keys-]').length;
+  const store = page({}, null);
+  flushSync();
+  expect(groups()).toBe(2);
+  await vi.waitFor(() => expect(idle).toHaveLength(1));
+  idle.shift()!();
+  flushSync();
+  expect(groups()).toBe(3);
+  // A link to a card finds it, however far down it stands.
+  store.settingsSection = { id: 'keybinding-file', request: 1 };
+  flushSync();
+  expect(groups()).toBe(6);
+  expect(document.getElementById('settings-keybinding-file')).not.toBeNull();
+});
 
 test('the recorder refuses the quit and zoom keys and saves nothing', async () => {
   const store = page({});

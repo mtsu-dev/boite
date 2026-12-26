@@ -1,6 +1,7 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { moreBelow } from './scroll-cue';
 import { stripOverflows } from './strip-overflow';
+import { PromptObserver } from '../test/resize-observer';
 
 /** A scroller of `client` px showing `scrollTop`, over `content` px. */
 function scroller(client: number, content: number): HTMLElement {
@@ -12,6 +13,7 @@ function scroller(client: number, content: number): HTMLElement {
 }
 
 test('a scroller says it holds more below its fold until it is scrolled to its end', () => {
+  vi.stubGlobal('ResizeObserver', PromptObserver);
   const node = scroller(300, 900);
   const stop = moreBelow(node);
   expect(node.hasAttribute('data-more-below')).toBe(true);

@@ -1,9 +1,11 @@
-import { expect, vi } from 'vitest';
+import { beforeEach, expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { test } from '../test/fake-client';
 import type { Attachment, RpcParams, RpcResult } from '@boite/contracts';
 import { ATTACHMENTS_PER_TURN, DRAFT_PREPARATION_LIFETIME_MS, RpcErrorCode } from '@boite/contracts';
-import { RpcFailure } from './client';
+import { droppedFailure, RpcFailure } from './client';
+import { clockTime, fullTime } from './format';
+import { setLocaleSetting } from './i18n.svelte';
 import { DRAFT_STASH_KEY } from './prefs';
 
 const image: Attachment = { kind: 'image', mimeType: 'image/png', name: 'shot.png', data: 'aGVsbG8=' };
@@ -18,6 +20,8 @@ function draft(store: import('./store.svelte').Store) {
   flushSync();
   return store.draftChoice!;
 }
+// A box that another test left would hold its photo.
+beforeEach(() => window.localStorage.clear());
 
 test('typing prepares without publishing or sending and Send claims the same workspace', async ({ ready }) => {
   visible();
@@ -39,6 +43,48 @@ test('typing prepares without publishing or sending and Send claims the same wor
   expect(store.preparedFolder(original)).toBeNull();
   expect(callsOf(spy, 'threads.create')[0]![1]).toMatchObject({ preparationId: params.preparationId, subscribe: true });
   expect(store.openThread?.id).toBe(prepared.threadId);
+});
+
+test('a draft in a worktree has its remote asked before a word is written, once for each time it is looked at', async ({ ready }) => {
+  visible();
+  const { store, client } = await ready();
+  const spy = vi.spyOn(client, 'call');
+  const asked = () => callsOf(spy, 'drafts.expect').map(([, params]) => params);
+  const look = (hidden: boolean) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+    flushSync();
+  };
+  store.startDraft('p-boite', { fresh: true });
+  store.setDraftWorktree(false);
+  flushSync();
+  expect(asked()).toEqual([]);
+  store.setDraftWorktree(true);
+  flushSync();
+  expect(asked()).toEqual([{ projectId: 'p-boite' }]);
+  // A connection that comes back is nothing the person did.
+  store.connection = 'connecting';
+  flushSync();
+  store.connection = 'ready';
+  flushSync();
+  expect(asked()).toHaveLength(1);
+  look(true);
+  look(false);
+  expect(asked()).toHaveLength(2);
+  expect(callsOf(spy, 'drafts.prepare')).toEqual([]);
+});
+
+test('the time of the first message is ready to be written before Enter', async ({ ready }) => {
+  const { store } = await ready();
+  await setLocaleSetting('fr');
+  const built = vi.spyOn(Intl, 'DateTimeFormat');
+  try {
+    draft(store);
+    await vi.waitFor(() => expect(built).toHaveBeenCalledTimes(2));
+    fullTime(Date.now());
+    clockTime(Date.now());
+    expect(built).toHaveBeenCalledTimes(2);
+  } finally { built.mockRestore(); await setLocaleSetting('en'); }
 });
 
 test('a worktree reservation the core let expire is dropped here too, so the draft reads no removed worktree', async ({ ready }) => {
@@ -168,6 +214,28 @@ test('first send overlaps an older hydration snapshot and keeps live messages', 
   expect(store.openThread!.load?.processes).toBe(3);
 });
 
+test('a first prompt goes with its conversation, and a lost answer asks once more for both', async ({ ready }) => {
+  visible();
+  const { store, client } = await ready();
+  const call = client.call.bind(client);
+  let lost = false;
+  const spy = vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    const result = await call(method, params);
+    if (method !== 'threads.create' || lost) return result;
+    lost = true;
+    throw droppedFailure('the socket closed');
+  });
+  const choice = draft(store);
+  const known = store.threads.length;
+  store.stageSend(DRAFT_STASH_KEY, 'First prompt', [], []);
+  expect(await store.submit('First prompt', choice)).toBe(true);
+  const [asked, again] = callsOf(spy, 'threads.create').map(([, params]) => params as RpcParams<'threads.create'>);
+  const { clientRequestId } = callsOf(spy, 'turns.start')[0]![1] as RpcParams<'turns.start'>;
+  expect(asked).toMatchObject({ clientRequestId, first: { prompt: 'First prompt', clientRequestId } });
+  expect(again).toEqual(asked);
+  expect(store.threads).toHaveLength(known + 1);
+});
+
 test('selected attachments upload before Send, expired ids retry original bytes under the same request id', async ({ ready }) => {
   visible();
   const { store, client } = await ready();
@@ -194,6 +262,60 @@ test('selected attachments upload before Send, expired ids retry original bytes 
   expect(sends[1]!.clientRequestId).toBe(sends[0]!.clientRequestId);
   const thread = await client.call('threads.get', { threadId: store.openThread!.id });
   expect(thread.messages.find(m => m.role === 'user')?.parts).toContainEqual(expect.objectContaining({ type: 'image', data: image.data }));
+});
+
+test('a photo goes up once for its draft and its message, and not again once its draft is back', async ({ ready }) => {
+  visible();
+  const { store, client } = await ready();
+  const spy = vi.spyOn(client, 'call');
+  const sentUp = () => [...callsOf(spy, 'attachments.upload'), ...callsOf(spy, 'composer.asset.put')].length;
+  const saved = () => callsOf(spy, 'composer.put').some(([, params]) => (params as RpcParams<'composer.put'>).value?.input.attachments.length === 1);
+  const choice = draft(store);
+  store.composerStates[DRAFT_STASH_KEY]!.attachments = [image];
+  flushSync();
+  await vi.waitFor(() => expect(saved()).toBe(true));
+  expect(sentUp()).toBe(1);
+  // Taken out of the box and put back, as a conversation that is left and opened again does.
+  store.composerStates[DRAFT_STASH_KEY]!.attachments = [];
+  flushSync();
+  store.composerStates[DRAFT_STASH_KEY]!.attachments = [{ ...image }];
+  flushSync();
+  expect(await store.submit('With a photo', choice, [image])).toBe(true);
+  expect(sentUp()).toBe(1);
+  const turn = callsOf(spy, 'turns.start').at(-1)![1] as RpcParams<'turns.start'>;
+  expect([turn.attachments![0]!.data, turn.attachmentIds!.length]).toEqual(['', 1]);
+  const thread = await client.call('threads.get', { threadId: store.openThread!.id });
+  expect(thread.messages.find(m => m.role === 'user')?.parts).toContainEqual(expect.objectContaining({ type: 'image', data: image.data }));
+});
+
+test('a photo goes on while its conversation is left, and no further once it is taken out of the box', async ({ ready }) => {
+  visible();
+  const { store, client } = await ready();
+  const call = client.call.bind(client);
+  const going: AbortSignal[] = [];
+  const spy = vi.spyOn(client, 'call').mockImplementation((method, params, options) => {
+    if (method !== 'attachments.upload') return call(method, params, options);
+    const signal = options!.signal!;
+    going.push(signal);
+    return new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('given up'))));
+  });
+  await store.open('t-trace');
+  store.editComposerText('t-trace', 'About this');
+  store.composerStates['t-trace']!.attachments = [image];
+  flushSync();
+  await vi.waitFor(() => expect(going).toHaveLength(1));
+  await store.open('t-bench');
+  flushSync();
+  await store.open('t-trace');
+  flushSync();
+  expect([going.length, going[0]!.aborted]).toEqual([1, false]);
+  store.composerStates['t-trace']!.attachments = [];
+  flushSync();
+  expect(going[0]!.aborted).toBe(true);
+  // The draft waited for it: it is saved without it, and sends none of its own.
+  const saved = () => callsOf(spy, 'composer.put').map(([, params]) => (params as RpcParams<'composer.put'>).value?.input);
+  await vi.waitFor(() => expect(saved().at(-1)).toMatchObject({ text: 'About this', attachments: [] }));
+  expect(callsOf(spy, 'composer.asset.put')).toEqual([]);
 });
 
 test('a rejected attachment upload is not retried while typing; reselect can retry and Send keeps inline bytes', async ({ ready }) => {
@@ -235,7 +357,7 @@ test('a rejected attachment upload is not retried while typing; reselect can ret
     .toContainEqual(expect.objectContaining({ type: 'image', data: image.data }));
 });
 
-test('pending preparation and uploads never hold Send', async ({ ready }) => {
+test('a pending preparation never holds Send, and a photo on its way is not sent twice', async ({ ready }) => {
   visible();
   const { store, client } = await ready();
   const call = client.call.bind(client);
@@ -248,13 +370,17 @@ test('pending preparation and uploads never hold Send', async ({ ready }) => {
   store.composerStates[DRAFT_STASH_KEY]!.attachments = [image];
   flushSync();
   await vi.waitFor(() => { expect(callsOf(spy, 'drafts.prepare')).toHaveLength(1); expect(callsOf(spy, 'attachments.upload')).toHaveLength(1); });
-  expect(await store.submit('Send now', choice, [image])).toBe(true);
-  expect(callsOf(spy, 'turns.start')[0]![1]).toMatchObject({ attachments: [image] });
+  const sent = store.submit('Send now', choice, [image]);
+  await vi.waitFor(() => expect(callsOf(spy, 'threads.create')).toHaveLength(1));
+  await new Promise(done => setTimeout(done, 20));
+  expect(callsOf(spy, 'turns.start')).toEqual([]);
+  resolveUpload(await call('attachments.upload', { attachment: image }));
+  expect(await sent).toBe(true);
+  expect(callsOf(spy, 'attachments.upload')).toHaveLength(1);
+  expect(callsOf(spy, 'turns.start').map(([, params]) => (params as RpcParams<'turns.start'>).attachments![0]!.data)).toEqual(['']);
   const { preparationId } = callsOf(spy, 'drafts.prepare')[0]![1] as RpcParams<'drafts.prepare'>;
   expect(callsOf(spy, 'threads.create')[0]![1]).toMatchObject({ preparationId });
   resolvePrepare({ preparationId, threadId: 'unused' });
-  resolveUpload({ id: 'unused-upload' });
-  await vi.waitFor(() => expect(callsOf(spy, 'attachments.release')).toContainEqual(['attachments.release', { ids: ['unused-upload'] }]));
   expect(callsOf(spy, 'drafts.release')).not.toContainEqual(['drafts.release', { preparationId }]);
 });
 

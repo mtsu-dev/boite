@@ -66,7 +66,7 @@ async function mountAt(open: 'landing' | 'recent'): Promise<FakeClient> {
   running = mount(App, { target });
   await waitFor(() => store.booted && (open === 'landing' ? store.draft !== null : store.openThread !== null || store.draft !== null)
     && target.querySelector('[data-testid=composer-picker]') !== null
-    && target.querySelector('[data-testid=sidebar]') !== null);
+    && target.querySelector('[data-testid=sidebar], [data-testid=mobile-header]') !== null);
   return store.client as FakeClient;
 }
 

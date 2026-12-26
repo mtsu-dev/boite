@@ -2,6 +2,7 @@
   import { ExternalLink, RefreshCw, Terminal } from '@lucide/svelte';
   import { providerEnabled, type Account, type ProviderSummary } from '@boite/contracts';
   import { bytes } from '../lib/format';
+  import { keptText } from '../lib/kept-words';
   import { fill, strings } from '../lib/strings';
   import { nextAccountLabel, type SetupStep } from '../lib/provider-setup';
   import type { Store } from '../lib/store.svelte';
@@ -82,7 +83,7 @@
           {fill(installOnly ? strings.connect.installNote : copy.managedHint, { size: bytes(install.archiveBytes) })}
         {/if}
       </p>
-      {#if install?.state === 'failed' && step === 'install'}<p role="alert">{install.message}</p>{/if}
+      {#if install?.state === 'failed' && step === 'install'}<p role="alert">{keptText(install.message)}</p>{/if}
       <button class:primary={!agy || !local} disabled={blocked}
         data-testid={step === 'manual' ? (dialog ? 'connect-check' : 'providers-refresh')
           : step === 'install' ? (dialog ? 'connect-install' : 'install-start')

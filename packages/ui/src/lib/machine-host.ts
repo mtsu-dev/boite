@@ -4,7 +4,7 @@ import { strings } from './i18n.svelte';
 import type { MachineIconName } from './machine-names';
 
 /** What names a machine wherever it stands: its label, the icon its owner picked or its system's, and its connection. */
-type Named = { label: string; icon?: MachineIconName; store?: { connection: string; core?: { os?: string } | null } };
+type Named = { label: string; icon?: MachineIconName; store?: { connectionShown: string; core?: { os?: string } | null } };
 export type Host = Named & { id: string };
 
 /**
@@ -14,7 +14,7 @@ export type Host = Named & { id: string };
  */
 export type HostMark = { label: string; icon: MachineIconName | undefined; os: string | undefined; state: 'ready' | 'connecting' | 'offline'; away: boolean; text: string };
 
-export function hostMark({ label, icon, store }: Named, connection = store?.connection ?? 'ready'): HostMark {
+export function hostMark({ label, icon, store }: Named, connection = store?.connectionShown ?? 'ready'): HostMark {
   const state = connection === 'ready' ? 'ready' : connection === 'connecting' ? 'connecting' : 'offline';
   const word = state === 'connecting' ? strings.connection.connecting : state === 'offline' ? strings.connection.offline : null;
   return { label, icon, os: store?.core?.os, state, away: state !== 'ready', text: word ? `${label} · ${word}` : label };
@@ -35,7 +35,7 @@ export function hostName(machine: Host, machines: readonly Host[], home?: string
 
 /** Whether a machine mark tells rows apart: only once two of the listed machines are connected. */
 export function severalConnected(machines: readonly Host[]): boolean {
-  return machines.filter(entry => (entry.store?.connection ?? 'ready') === 'ready').length > 1;
+  return machines.filter(entry => (entry.store?.connectionShown ?? 'ready') === 'ready').length > 1;
 }
 
 /** Only homonyms on different machines need a written host on both cards. */

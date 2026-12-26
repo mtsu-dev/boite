@@ -720,6 +720,23 @@ test('a file of the open thread\'s project answers a query and opens in the side
   expect(store.panel.state.activeSurfaceId).toBe('file:src/lib/store.svelte.ts');
 });
 
+test('files come under the rows on screen, which stay where they are', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  // The conversations done and archived are read as the palette opens.
+  await type('parser');
+  await vi.waitFor(() => { flushSync(); expect(rows()).toContain('thread:t-parser'); });
+  await type('re');
+  const drawn = rows();
+  expect(drawn.some((id) => !id.startsWith('thread:') && !id.startsWith('project:'))).toBe(true);
+  await vi.waitFor(() => {
+    flushSync();
+    expect(rows()).toContain('file:README.md');
+  });
+  expect(rows().slice(0, drawn.length)).toEqual(drawn);
+});
+
 test('each colour theme is a row under its own heading, the one in use checked, and picking one puts it in place', async () => {
   const used = vi.spyOn(themePresets, 'usePreset').mockImplementation(() => {});
   store.paletteOpen = true;

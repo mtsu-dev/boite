@@ -41,7 +41,7 @@ export const fr: Translation = {
     linuxApp: 'L\'app Linux ne peut pas enregistrer, son micro reste donc coupé. La dictée configurée sur cette machine fonctionne quand vous ouvrez Boite dans un navigateur ou sur un téléphone associé.',
     removeTitle: 'Supprimer {model} ?', removeSize: 'Cela libère {size}.', removeBody: 'Pour le réutiliser, il faudra le télécharger de nouveau.',
     fallbackNeedsKeys: 'Enregistrez les deux clés pour l\'activer.',
-    linux: 'Le micro est indisponible dans l’app Linux. Enregistrez ou dictez depuis un navigateur en HTTPS ou un téléphone associé.', pairPhone: 'Ajouter un téléphone',
+    linux: 'Le micro est indisponible dans l\'app Linux. Enregistrez ou dictez depuis un navigateur en HTTPS ou un téléphone associé.', pairPhone: 'Ajouter un téléphone',
     denied: 'L\'accès au micro a été refusé. Autorisez-le dans les réglages du navigateur ou du système, puis réessayez.',
     noMicrophone: 'Aucun micro trouvé. Branchez-en un et réessayez.', microphoneBusy: 'Le micro est indisponible. Vérifiez qu\'une autre application ne l\'utilise pas.',
     silence: 'Aucune parole détectée. Réessayez plus près du micro.', failed: 'Enregistrement impossible. Réessayez.',

@@ -51,7 +51,7 @@ const located = new EventTarget();
 type Located = CustomEvent<{ store: Store; threadId: string; written: string; missing: boolean }>;
 
 function cwdOf(store: Store, threadId: string): string | undefined {
-  return store.threads.find(thread => thread.id === threadId)?.cwd;
+  return store.rowOf(threadId)?.cwd;
 }
 
 /** The machine's name as the sidebar shows it. */

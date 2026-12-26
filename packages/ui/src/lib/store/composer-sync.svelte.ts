@@ -95,6 +95,7 @@ export class ComposerSync {
   get active(): boolean {
     return !this.#refused && this.ctx.store.core?.features?.composerPersistence === true;
   }
+  get settled(): boolean { return this.active && this.#dirty.size === 0 && this.#inflight.size === 0; }
 
   /** Queue admission uses the core's composer capability, including while temporarily offline. */
   admitQueue(): boolean {
@@ -137,7 +138,7 @@ export class ComposerSync {
     const source = this.ctx.drafts.liveSource(section, id);
     if (source && this.ctx.drafts.isIncognito(source)) return true;
     const s = this.ctx.store;
-    return section === 'inputs' && !!(s.openThread?.id === id ? s.openThread : s.threads.find(row => row.id === id))?.incognito;
+    return section === 'inputs' && !!(s.openThread?.id === id ? s.openThread : s.rowOf(id))?.incognito;
   }
 
   #unsupported(): void {
@@ -401,6 +402,8 @@ export class ComposerSync {
     return hasContent(local) ? local : null;
   }
 
+  savedFile(file: Attachment): string | undefined { return this.#assetOf(file); }
+
   /** The id an attachment is known by on the core, if any. */
   #assetOf(file: Attachment, privateMode = false): string | undefined {
     const pending = unresolvedAssetId(file);
@@ -660,7 +663,7 @@ export class ComposerSync {
     const [section, id] = parseKey(key);
     const s = this.ctx.store;
     const projectId = section === 'drafts' ? local.draft?.projectId ?? null
-      : (s.openThread?.id === id ? s.openThread : s.threads.find(row => row.id === id))?.projectId ?? null;
+      : (s.openThread?.id === id ? s.openThread : s.rowOf(id))?.projectId ?? null;
     this.ctx.drafts.keepAside(projectId, { text: local.input.text, attachments: [...local.input.attachments],
       previewReferences: [...(local.input.previewReferences ?? [])] });
   }
@@ -827,6 +830,7 @@ export class ComposerSync {
       if (unresolvedAssetId(file) !== undefined || !this.#assetOf(file, local?.privateMode)) continue;
       this.#assetIds.get(file.data)?.delete(fileMeta(file, local?.privateMode));
       delete this.#meta.assets[this.#byteHash(file)];
+      this.ctx.draftStartup.uploads.forget([file]);
       lost = true;
     }
     if (lost) this.#saveMeta();
@@ -837,7 +841,8 @@ export class ComposerSync {
   async #upload(client: Client, files: Attachment[], privateMode: boolean, epoch: number): Promise<void> {
     for (const file of files) {
       if (unresolvedAssetId(file) !== undefined || this.#assetOf(file, privateMode) !== undefined) continue;
-      const { assetId } = await client.call('composer.asset.put', { attachment: { kind: file.kind, mimeType: file.mimeType, data: file.data, name: file.name } as Attachment, ...(privateMode ? { incognito: true } : {}) });
+      const assetId = await this.ctx.draftStartup.uploads.draftAsset(client, file, privateMode);
+      if (assetId === null) continue;
       if (epoch !== this.#epoch) return;
       this.#remember(file, assetId);
     }

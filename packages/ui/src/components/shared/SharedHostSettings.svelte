@@ -37,7 +37,7 @@
     void client.call('delegation.get', {threadId: id}).then(value => { if (alive) delegation = value; }).catch(e => { if (alive) error = errorText(e); });
     return () => { alive = false; };
   });
-  let offered = $derived([{id: 'conversation', name: store.threads.find(t => t.id === parentId)?.model ?? strings.shared.hostThread}, ...(delegation?.config.profiles ?? [])]);
+  let offered = $derived([{id: 'conversation', name: store.rowOf(parentId)?.model ?? strings.shared.hostThread}, ...(delegation?.config.profiles ?? [])]);
   async function configure(patch: Partial<SharedComputePolicy>) {
     if (!store.owner || busy || !hostLoaded) return;
     busy = true; error = '';

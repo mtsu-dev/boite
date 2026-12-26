@@ -187,3 +187,31 @@ test('an empty meter, unmeasured or compacted, keeps a plain outline and no fill
   flushSync();
   expect(meter().dataset.empty).toBe('true');
 });
+
+test('a tap opens the details with its click, not with the pointer that comes before it', async ({ ready }) => {
+  const { store } = await ready();
+  await store.open('t-trace');
+  store.openThread!.context = { tokens: 850, window: 1_000, at: 0 };
+  view = mount(ContextControl, { target: document.body, props: { store } });
+  flushSync();
+  const root = document.querySelector<HTMLElement>('[data-testid="context-meter"]')!;
+  const shown = () => document.querySelector('[data-testid="context-popup"]') !== null;
+  root.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'touch' }));
+  // The mouse a phone plays for pages that know no touch.
+  root.dispatchEvent(new MouseEvent('mouseenter'));
+  flushSync();
+  expect(shown()).toBe(false);
+  open();
+  expect(shown()).toBe(true);
+});
+
+test('a mouse that rests on the meter opens the details', async ({ ready }) => {
+  const { store } = await ready();
+  await store.open('t-trace');
+  store.openThread!.context = { tokens: 850, window: 1_000, at: 0 };
+  view = mount(ContextControl, { target: document.body, props: { store } });
+  flushSync();
+  document.querySelector<HTMLElement>('[data-testid="context-meter"]')!.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+  flushSync();
+  expect(document.querySelector('[data-testid="context-popup"]')).not.toBeNull();
+});

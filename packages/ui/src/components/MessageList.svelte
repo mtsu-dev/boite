@@ -41,7 +41,7 @@
   import { isSending } from '../lib/composer-queue';
   import { retryTurn } from '../lib/composer-edit';
   import { TurnProgress } from '../lib/turn-progress.svelte';
-  import { GAP, OVERSCAN, SlotTotals, WINDOW_FROM, atOrBefore, collectMeasuredEntries, gapChanged, keepOnly, measurable, overscanAbove, reaches, sameView, slotGap, windowStats, type WindowView } from '../lib/message-window';
+  import { GAP, OVERSCAN, SlotTotals, WINDOW_FROM, atOrBefore, collectMeasuredEntries, gapChanged, holding, keepOnly, measurable, overscanAbove, overscanBelow, reaches, sameView, slotGap, windowStats, type WindowView } from '../lib/message-window';
   import { rowIndexOf, seam, type TimelineRow } from '../lib/timeline-rows';
   import { ReactiveTimelineRows } from '../lib/timeline-rows.svelte';
   import { promptAtRow } from '../lib/message-outline';
@@ -51,10 +51,12 @@
   import TimelineGap from './TimelineGap.svelte';
   import { latest, UnreadMessages } from '../lib/latest.svelte';
   import { glides } from '../lib/motion';
+  import { answerBegun, beganAlone, DotsRoom, keepsRoom } from '../lib/prompt-room';
   import { BottomEdge, BottomGlide, PointerHold, keysUp, pointedTurn, timelineEndRoom, turnOf, typingKey, watchOutsideFocus, watchWheel, wheelsUp } from '../lib/timeline-follow';
   import { selectionClicks } from '../lib/selection-clicks';
+  import { keptSelection } from '../lib/kept-selection';
   import { editWhole, fillBelow, fillShort, pullNewer, pullOlder } from '../lib/reading-window';
-  import { ReadingAnchor, type RowAnchor } from '../lib/reading-anchor';
+  import { EnteringRows, ReadingAnchor, type RowAnchor } from '../lib/reading-anchor';
   import { MediaQuery } from 'svelte/reactivity';
   import { MessageReveal } from '../lib/message-reveal.svelte';
   import { viewPart } from '../lib/inline-view';
@@ -158,7 +160,10 @@
     const delta = anchors.drift(viewport, anchor);
     if (delta === null) return;
     // A held row was read to the fraction: rounding to the nearest pixel leaves it at most half a pixel off.
-    if (Math.abs(delta) > (anchors.held ? 0.5 : 1)) { viewport.scrollTop += delta; scrollTop = viewport.scrollTop; }
+    if (Math.abs(delta) > (anchors.held ? 0.5 : 1)) viewport.scrollTop += delta;
+    // Read even when nothing is left to move: the browser's own anchoring moves the page and says so a frame later, and
+    // the window, still at the old place, would draw an answer's rows one after the other up to its first.
+    scrollTop = viewport.scrollTop;
     anchors.current = anchor;
   }
   function releaseAnchor() { anchors.restoring = false; anchors.held = false; }
@@ -178,6 +183,8 @@
   let failureTarget = $state<{ id: string } | null>(null);
   // End space belongs to the send in this visit, never to a saved reading position.
   let reservePrompt = $state<string | null>(null);
+  /** The reserved prompt began without a gesture here, from the queue or another device: it leaves the room its answer begins in, and no more. */
+  let began = false, ending = untrack(() => messages.at(-1)?.id);
   let handledFocus = untrack(() => store.promptFocus);
   function releaseNavigation(event?: KeyboardEvent) {
     clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null; navigationWords = null;
@@ -278,12 +285,14 @@
         const start = total[slots.indexOf(rows, reservePrompt)];
         content = start === undefined ? box.clientHeight : (total[rows.length] ?? 0) - start - GAP;
       }
-      const height = Math.max(0, box.clientHeight - promptInset - (timelineEndRoom(box) ?? 20) - content);
-      room.style.height = height + 'px';
+      const whole = box.clientHeight - promptInset - (timelineEndRoom(box) ?? 20);
+      room.style.height = Math.max(0, (began && row ? Math.min(whole, answerBegun(row)) : whole) - content) + 'px';
     }
   }
+  const dots = new DotsRoom();
   function follow(box: HTMLElement) {
     measureRoom(box);
+    if (column && !narrow.current) dots.keep(column, !!reservePrompt && !!room?.offsetHeight);
     edge.follow(box);
   }
 
@@ -297,6 +306,7 @@
     behind = false;
     unread.replyId = undefined;
     reservePrompt = id;
+    began = false;
     pinned = true;
   }
 
@@ -321,29 +331,25 @@
       }
     }
 
+    if (last?.id !== ending) {
+      if (last && ending && pinned && !reservePrompt && !store.landedFrom(last.id) && beganAlone(messages)) { reservePrompt = last.id; began = true; }
+      ending = last?.id;
+    }
     const id = reservePrompt;
     if (!id || (last?.id === id && isSending(last))) return;
     const at = messages.findLastIndex(item => item.role === 'user' && (item.id === id || (id === sentFrom && store.landedFrom(item.id) === id)));
     const prompt = messages[at];
     // message.started can replace the local prompt before turn.started.
     const turn = prompt && shownTurns.findLast(item => item.id === prompt.turnId);
-    if (!prompt || asking || (turn && turn.status !== 'queued' && turn.status !== 'running')) {
-      reservePrompt = null;
-      return;
-    }
-    for (let i = at + 1; i < messages.length; i++) {
-      const item = messages[i]!;
-      if (item.role === 'user' || item.turnId !== prompt.turnId || item.parts.some(part => part.type === 'thinking' || part.type === 'tool')) {
-        reservePrompt = null;
-        return;
-      }
-    }
-    reservePrompt = prompt.id;
+    const running = !turn || turn.status === 'queued' || turn.status === 'running';
+    reservePrompt = prompt && !asking && running && keepsRoom(messages, at, began) ? prompt.id : null;
   });
 
   /** The slice of messages that meets the viewport, the overscan added, and the two heights the spacers carry for the rest.
    * While pinned the window hangs off the end of the list, not `scrollTop`, so the bottom is right on the first frame. */
   let lastView: WindowView | undefined, warmed = $state(0); const warmth = new SliceWarmth();
+  let selected = $state.raw(''); // The rows a selection ends in, their ids a line each.
+  const keepSelected = (ends: Node[]) => { selected = [...anchors.nodes].filter(([, node]) => ends.some(end => node.contains(end))).map(([id]) => id).join('\n'); };
   const view = $derived.by(() => {
     void measured;
     windowStats.recomputes += 1;
@@ -355,21 +361,17 @@
     const count = list.length;
     const total = totals(list);
     const whole = total[count] ?? 0;
-    let first: number;
-    let last: number;
-    if (pinned) {
-      first = atOrBefore(total, count, whole - viewHeight);
-      last = count;
-    } else {
-      first = atOrBefore(total, count, scrollTop);
-      last = reaches(total, count, first, scrollTop + viewHeight);
-    }
+    // What grows is followed a frame before it is weighed: a place past the weighed end is that end, or no row is drawn.
+    const foot = whole - viewHeight, top = pinned ? foot : Math.min(scrollTop, Math.max(0, foot));
+    const first = atOrBefore(total, count, top), last = pinned ? count : reaches(total, count, first, top + viewHeight);
 
     // At the live end, paint fewer offscreen rows: two at most, and none once a screen is drawn above the view. Reading
-    // history keeps four rows each side, whatever they weigh, for wheel and touch navigation. The slices of a long
-    // answer at either edge join the window as idle time mounts them (`SliceWarmth`).
+    // history keeps four rows each side for wheel and touch navigation, or as many as make two screens. The slices of a
+    // long answer at either edge join the window as idle time mounts them (`SliceWarmth`).
     void warmed;
-    const { start, end } = warmth.widen(list, pinned ? overscanAbove(total, first, whole - viewHeight, viewHeight, 2) : Math.max(0, first - OVERSCAN), Math.min(count, last + OVERSCAN));
+    const above = overscanAbove(total, first, top, pinned ? viewHeight : 2 * viewHeight, pinned ? 2 : OVERSCAN);
+    const { start, end } = holding(warmth.widen(list, above, overscanBelow(total, count, last, top + viewHeight, 2 * viewHeight, OVERSCAN)),
+      selected ? selected.split('\n').map(id => slots.indexOf(list, id)).filter(at => at >= 0) : []);
     // The same object while the window covers the same rows: a scroll inside them redraws nothing.
     return lastView = sameView(lastView, { start, end, first, above: total[start] ?? 0, below: whole - (total[end] ?? 0) });
   });
@@ -377,10 +379,10 @@
   const history = new HistoryPrepare(); $effect(() => { const { start, end } = view; history.schedule(rows, start, end); });
   onDestroy(() => history.cancel());
   $effect(() => { void view; untrack(() => warmth.wake(() => ({ rows, start: view.start, end: view.end }), () => { warmed += 1; flushSync(); }, id => layOut(anchors.nodes.get(id)))); }); onDestroy(() => warmth.stop()); // Off-screen answers render in a worker, edge slices mount and lay out in idle time (lib/row-cost.ts).
-  /**
-   * A rendered message's real height replaces its estimate. One above what the user reads would push the text down
-   * as it lands, so the same delta goes back into `scrollTop` and the viewport does not move.
-   */
+  const entering = new EnteringRows(heights, anchors.nodes);
+  $effect.pre(() => { const drawn = rendered; untrack(() => { if (entering.before(pinned || navigationTarget ? [] : drawn)) rememberAnchor(); }); });
+  $effect(() => { void rendered; untrack(() => { const boxes = entering.boxes(); if (boxes.length) { restoreAnchor(); onMeasured(boxes); } }); });
+  /** A rendered message's real height replaces its estimate. The row the reader has on top stays where it is (`restoreAnchor`). */
   function onMeasured(entries: ResizeObserverEntry[]): { moved: boolean; restore: boolean; boxResized: boolean; anchor: RowAnchor | undefined } | null {
     const box = viewport;
     const { boxResized, nextViewHeight, gapFixes, deltas } = collectMeasuredEntries(entries, box, viewHeight, rows, slots, heights);
@@ -393,20 +395,14 @@
     for (const fix of gapFixes) fix.node.dataset['gap'] = fix.gap;
     if (deltas.length === 0) return { moved: false, restore: needsAnchor, boxResized, anchor };
     const lastId = rows.at(-1)?.id;
-    let shift = 0;
-    for (const { id, at, next, previous } of deltas) {
+    for (const { id, at, next } of deltas) {
       heights.set(id, next);
       estimates.learn(rows[at], next);
       if (at < 0) continue;
       if (at < slots.dirty) slots.dirty = at;
-      if (at < view.first) shift += next - previous;
       if (id === lastId) tail.note(next);
     }
     measured += 1;
-    if (box && shift !== 0 && !pinned) {
-      box.scrollTop += shift;
-      scrollTop = box.scrollTop;
-    }
     return { moved: true, restore: needsAnchor, boxResized, anchor };
   }
 
@@ -617,10 +613,7 @@
     glide.stop();
     const box = viewport;
     if (!box) return;
-    if (arrived) {
-      follow(box);
-      scrollTop = box.scrollTop;
-    }
+    if (arrived) { follow(box); scrollTop = box.scrollTop; }
     pinned = arrived || atBottom(box);
     behind = !pinned;
     if (pinned) { unread.replyId = undefined; markSeen(); }
@@ -720,7 +713,7 @@
     hasOlder={store.messagesBefore !== null} loading={store.loadingOlder} loadOlder={() => { if (viewport) { releaseNavigation(); viewport.scrollTop = rows[0]?.gap ? Math.max(0, (totals(rows)[1] ?? 0) - viewport.clientHeight) : 0; pinned = false; loadAbove(viewport); } }} />{/if}
   <!-- Input releases restored and navigation anchors; programmatic corrections keep them. A tap on a phone shows a message's buttons. -->
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-  <div class="timeline" bind:this={viewport} use:watchWheel={onwheel} use:selectionClicks onclick={reveal.tap} {onscroll} ontouchstart={press} onpointerdown={press} onpointerover={(event) => { pointed = pointedTurn(event); }} onpointerleave={() => { pointed = null; }} onfocusin={(event) => { focused = viaPointer ? null : pointedTurn(event); focusedNode = !viaPointer && event.target instanceof Element ? event.target : null; }} onfocusout={(event) => { focused = viaPointer ? null : turnOf(event.relatedTarget); focusedNode = !viaPointer && event.relatedTarget instanceof Element && viewport?.contains(event.relatedTarget) ? event.relatedTarget : null; }} onkeydown={releaseNavigation} style:padding-top="{promptInset}px" style:--scroll-edge-top="{promptInset}px" style:overflow-anchor={pinned || timeline.at(-1)?.state === 'streaming' ? 'none' : undefined} class:below={!pinned} data-testid="timeline" data-media-gallery data-scroll-root>
+  <div class="timeline" bind:this={viewport} use:watchWheel={onwheel} use:selectionClicks use:keptSelection={keepSelected} onclick={reveal.tap} {onscroll} ontouchstart={press} onpointerdown={press} onpointerover={(event) => { pointed = pointedTurn(event); }} onpointerleave={() => { pointed = null; }} onfocusin={(event) => { focused = viaPointer ? null : pointedTurn(event); focusedNode = !viaPointer && event.target instanceof Element ? event.target : null; }} onfocusout={(event) => { focused = viaPointer ? null : turnOf(event.relatedTarget); focusedNode = !viaPointer && event.relatedTarget instanceof Element && viewport?.contains(event.relatedTarget) ? event.relatedTarget : null; }} onkeydown={releaseNavigation} style:padding-top="{promptInset}px" style:--scroll-edge-top="{promptInset}px" style:overflow-anchor={pinned ? 'none' : undefined} class:below={!pinned} data-testid="timeline" data-media-gallery data-scroll-root>
     <div class="column" bind:this={column}>
       <!-- paging: the one line the top of the list shows while a page is in flight. -->
       {#if store.loadingOlder}<p class="loading-older" data-testid="loading-older">{strings.chat.loadingOlder}</p>{/if}
@@ -845,8 +838,6 @@
     --scroll-edge-bottom: 20px;
     padding: 20px var(--outline-room) var(--scroll-edge-bottom);
     overscroll-behavior: contain;
-    /* Phone toasts reserve room above the composer (notify-corner.ts and .css). */
-    transition: margin var(--dur-2) var(--ease-out-quint);
   }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .timeline { padding-inline: 16px; } }
 
@@ -889,7 +880,7 @@
   /* paging: one muted line at the top while the page above is being read. */
   .loading-older { flex: 0 0 auto; text-align: center; color: var(--color-muted-foreground); font-size: var(--text-sm); }
 
-  .message { display: flex; flex-direction: column; animation: rise var(--dur-3) var(--ease-out-quint); }
+  .message { display: flex; flex-direction: column; animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   .unread-divider { display: flex; align-self: stretch; align-items: center; gap: var(--space-2); margin-bottom: var(--chat-block-gap); color: color-mix(in oklab, var(--color-accent) 52%, var(--color-foreground)); font-size: var(--text-xs); font-weight: 600; }
   .unread-divider::before, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--color-accent); }
   /* The hover-only agent name already reserves the gap below the line. */

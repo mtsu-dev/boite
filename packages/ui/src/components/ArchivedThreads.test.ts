@@ -76,7 +76,7 @@ test('the mounted settings archive shows an older core\'s merged PR identity/tim
   // This version asks the agent; a `pr-merged` archive is one an older core made.
   client.setMergedPrArchive(thread.id, { number: 7, url: 'https://github.com/example/repo/pull/7' });
   await settle();
-  expect(calls.mock.calls.slice(loaded).some(([method]) => method === 'threads.list')).toBe(false);
+  expect(calls.mock.calls.slice(loaded).some(([method]) => method === 'threads.archived')).toBe(false);
   const row = () => document.querySelector<HTMLElement>(`[data-thread-id="${thread.id}"]`)!;
   expect(row()).not.toBeNull();
   const reason = row().querySelector<HTMLElement>('[data-testid=archive-merged-reason]')!;
@@ -116,7 +116,7 @@ test('a mounted settings archive reconciles a late merged-PR question and remova
   const started = deferred(), released = deferred(), call = client.call.bind(client);
   const calls = vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
     const answer = await call(method, params);
-    if (method === 'threads.list' && 'includeArchived' in params && params.includeArchived) { started.resolve(); await released.promise; }
+    if (method === 'threads.archived') { started.resolve(); await released.promise; }
     return answer;
   });
   running = mount(ArchivedThreads, { target: document.body, props: { store } });
@@ -130,7 +130,7 @@ test('a mounted settings archive reconciles a late merged-PR question and remova
   expect((await client.call('threads.get', { threadId: thread.id })).archived).toBe(false);
   expect([...document.querySelectorAll('[data-testid=archived-list] li')].map(row => row.getAttribute('data-thread-id'))).toEqual([]);
   expect(document.querySelector('[data-thread-id="' + thread.id + '"]')).toBeNull();
-  expect(calls.mock.calls.filter(([method, params]) => method === 'threads.list' && 'includeArchived' in params && params.includeArchived)).toHaveLength(1);
+  expect(calls.mock.calls.filter(([method]) => method === 'threads.archived')).toHaveLength(1);
 });
 
 test('mounted policy menu keeps its owner during an awaited write and ignores a menu from a replaced client', async () => {

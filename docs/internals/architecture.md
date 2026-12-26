@@ -42,11 +42,15 @@ its agents end with it. An [update](updates.md) goes another way and leaves them
 at work. Startup failure includes the last output lines. A resident core still
 starting after 60 seconds stays alive for the next endpoint request, and
 `core.starting.json` asks the shell to wait longer while a core reads a large
-journal. After four seconds without a local response, the UI asks the shell to
-check the cached process and its health endpoint. A core that has exited is
-resolved again. A live core that cannot answer is reported without interrupting
-its turns. The next checks run after 8, 16 and 32 seconds, then every minute
-while the socket is reconnecting.
+journal. The UI asks the shell the moment it loses a core it was connected to,
+and four seconds after a first connection that has no answer; until then the
+page says nothing of it, as a core that died there is mostly back. The shell
+answers as soon as that core serves again, or as its process is gone, and then
+resolves the next one; it gives a silent process three seconds, and holds the
+question while an update of the app installs. A live core that cannot answer is
+reported without interrupting its turns. A start that failed is asked for again
+after 4, 8, 16 and 32 seconds, then every minute while the socket is
+reconnecting.
 
 The shell's bundle identifier selects the stable or dev data directory. Stable
 and nightly update tracks share the regular installation's data; Boite Dev is
@@ -150,7 +154,7 @@ A thread creation already accepted by its original core still belongs there;
 a later navigation does not redirect its prompt or overwrite the newer draft.
 
 Streaming Markdown renders closed paragraphs. At more than sixty messages, the
-timeline uses a measured window with eight messages of overscan on each side.
+timeline uses a measured window with at most four rows of overscan on each side.
 Unmeasured messages start at 80 px; measurements above the reading position
 adjust `scrollTop`. The same UI runs on local RPC, remote RPC and the in-memory
 client. [Machines](machines.md) describes connection and routing behavior.
@@ -216,11 +220,10 @@ The next core asks the host what still runs and goes on with it. A host it canno
 speak to, since `VERSION` in `crates/host/src/frame.rs` changed, is ended with all
 it runs, and another takes its place. A turn whose
 agent is gone is taken up again when the core was away for less than an hour
-(`crates/core/src/turns/restart.rs`); after that it waits for a person. When the
-last core was told to end, it is stopped and goes on at once, after a restart;
-when it was killed, it is an error that goes on three seconds later, after a
-crash. A host whose core never comes back ends its agents an hour after their
-last word.
+(`crates/core/src/turns/restart.rs`); after that it waits for a person. It is
+stopped and goes on before the core opens its door, whether the last core was
+told to end or was killed: nobody reads that it failed. A host whose core never
+comes back ends its agents an hour after their last word.
 [A turn](rust.md#a-turn) has the rules, and [restart handoff](restart-handoff.md)
 those of the TypeScript core.
 
@@ -694,12 +697,19 @@ A visible draft with text or attachments reserves its final directory or
 worktree through `drafts.prepare`. Each connection holds one invisible workspace;
 the reservation expires after ten minutes. No prompt text, turn or conversation
 is published during preparation. `threads.create` joins a matching preparation
-even before it answers. Concurrent worktrees in one checkout share a remote
-default branch refresh only while it runs. The client keeps follow-up prompts
+even before it answers. A person never waits for the remote of a project: see
+[worktrees](development.md#projects-and-worktrees). The client keeps follow-up prompts
 with their draft until the first send settles, so a queued prompt cannot start
 a separate conversation. The core can subscribe before answering, allowing the first turn to start while the
-UI hydrates its conversation. Late snapshots preserve newer streamed messages,
-turns and summary updates. Selection changes, abandonment and disconnect release
+UI hydrates its conversation. The first prompt travels with `threads.create` as
+`first`: its turn starts once the answer has left, so a client far from its core
+waits for one trip and not for two. The client asks for that turn with
+`turns.start` all the same, under the same `clientRequestId`. The answer is the
+turn that it became, or why there is none, and an older core starts it then. An
+answer lost with its connection is asked for again under that id. On 2026-12-24, on a shared Linux runner with 4
+processors, `bun bench/send.ts <old>,<ui> <new>,<ui> --rtt 150 --cases new` had the agent's first word on screen after
+308 ms and not 491 at 1440x900, and after 298 and not 488 at 390x844. Late snapshots
+preserve newer streamed messages, turns and summary updates. Selection changes, abandonment and disconnect release
 the native session and reserved workspace. Older cores use ordinary creation.
 Private ownership intent is journalled before creating a reserved folder or
 worktree. Startup recovery preserves published conversations and retries cleanup
@@ -732,6 +742,7 @@ unavailable identities, other hostnames and unknown legacy directories remain
 untouched: a local process probe cannot establish another host's owner is dead.
 Rejected uploads retain their selected entry, so typing does not retry them.
 Sending uses the original bytes; deselecting and reselecting permits a new upload.
+One taken out of its box ends there, and the pieces that did not leave never do.
 
 ### Delegation shares the scheduler
 

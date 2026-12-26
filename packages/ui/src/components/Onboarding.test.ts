@@ -9,6 +9,7 @@ import { Store } from '../lib/store.svelte';
 import { THEME_STORAGE_KEY } from '../lib/theme';
 import { PREFS_STORAGE_KEY } from '../lib/prefs';
 import { work, WORK_STORAGE_KEY } from '../lib/work-prefs.svelte';
+import { PromptObserver } from '../test/resize-observer';
 
 const shell = vi.hoisted(() => ({ linux: false }));
 vi.mock('../lib/shell-platform', async (original) => ({ ...await original<typeof import('../lib/shell-platform')>(), linuxShell: () => shell.linux }));
@@ -412,6 +413,7 @@ test('asked for again from the palette or Settings, the tour takes the keyboard 
 });
 
 test('a screen cut by a short window fades under the footer until scrolled to its end', async () => {
+  vi.stubGlobal('ResizeObserver', PromptObserver);
   const height = (name: 'scrollHeight' | 'clientHeight', value: number) => vi.spyOn(HTMLElement.prototype, name, 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('screen') ? value : 0; });
   height('scrollHeight', 900);
   height('clientHeight', 400);

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'bun:test';
-import type { ThreadSummary } from '../../packages/contracts/src/index.ts';
+import { threadState, type ThreadSummary } from '../../packages/contracts/src/index.ts';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage } from '../e2e/lib/cdp.ts';
 import { pairingUrlOf, startCore } from '../e2e/lib/core.ts';
 import { ensureProductionUi } from '../e2e/lib/prod-ui.ts';
-import { compareThreads } from '../../packages/ui/src/lib/thread-order';
+import { inOrder, lastActivity } from '../../packages/ui/src/lib/thread-order';
 
 const artifacts = process.env.BOITE_STRESS_ARTIFACTS ?? join(import.meta.dir, '..', 'e2e', '.artifacts', 'stress');
 
@@ -41,7 +41,10 @@ async function exercise(revisit: boolean): Promise<void> {
     assert(mountedRows < 100, `mounted ${mountedRows} rows instead of a viewport`);
     async function visitRows(page: BrowserPage): Promise<void> {
       // The entire model remains navigable: visit the top, an interior row and the last row.
-      const ordered = (await client.call('threads.list', { projectId: project.id })).sort(compareThreads);
+      const ordered = inOrder(
+        await client.call('threads.list', { projectId: project.id }),
+        thread => ({ pinned: thread.pinned, at: lastActivity(thread), listed: threadState(thread) }),
+      );
       for (const [fraction, thread] of [[0, ordered[0]!], [0.5, ordered[500]!], [1, ordered.at(-1)!]] as const) {
         await page.evaluate(`(() => { const list = document.querySelector('.sidebar .scroll'); list.scrollTop = (list.scrollHeight - list.clientHeight) * ${fraction}; })()`);
         await page.waitFor(`document.querySelector('[data-testid=thread-row][data-thread-id="${thread.id}"]')`, 30_000);

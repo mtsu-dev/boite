@@ -4,12 +4,13 @@
   import { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
   import DictationSpectrum from './DictationSpectrum.svelte';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { recordingFormat, VoiceNote, type RecordingFormat } from '../lib/voice-note';
   import type { Choice, Store } from '../lib/store.svelte';
   import { RpcErrorCode } from '@boite/contracts';
   import { RpcFailure, type Client } from '../lib/client';
-  import { SpeechRecorder, audioBase64, microphoneError } from '../lib/speech-recorder';
+  import { SpeechRecorder, audioBase64, fetchCaptureScript, microphoneError } from '../lib/speech-recorder';
+  import { whenIdle } from '../lib/idle';
   import { SpeechPreview } from '../lib/speech-preview';
   import { SpeechStream } from '../lib/speech-stream';
   import { fill, strings } from '../lib/strings';
@@ -75,6 +76,9 @@
     requestId = null; phase = 'idle'; onbusy(false); onpreview('', '', false);
   }
   onDestroy(() => { disposed = true; cancel(); });
+  onMount(() => whenIdle(fetchCaptureScript));
+  // Never a microphone open under another page.
+  $effect(() => { if (store.page === 'settings' && untrack(() => phase === 'recording' || phase === 'opening')) untrack(cancel); });
   function fail(cause: unknown) { error = microphoneError(cause); phase = 'error'; analyser = null; onbusy(false); onpreview(previewText, error, true); }
   async function start() {
     client = store.client;
@@ -205,7 +209,8 @@
   const panel = new Closing();
   $effect(() => { if (phase === 'idle' || noteMode) panel.hide(); else panel.show(); });
   function keydown(event: KeyboardEvent) {
-    if (phase !== 'idle' && event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); cancel(); }
+    // Under Settings the dictation is out of sight: the key is not for it.
+    if (store.page !== 'settings' && phase !== 'idle' && event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); cancel(); }
   }
 </script>
 
@@ -228,7 +233,7 @@
     data-testid={phase === 'recording' ? 'dictation-stop' : 'dictation-start'}
     title={blocked ? strings.speech.linux : phase === 'recording' && !noteMode ? `${label} · ${engine === 'local' ? strings.speech.private : strings.speech.cloud}` : label}
     aria-label={blocked ? strings.speech.linux : label} aria-pressed={phase === 'recording'} data-mode={noteMode ? 'note' : 'dictation'}
-    disabled={blocked || store.connection !== 'ready' || busy || (checking && phase === 'idle')}
+    disabled={blocked || store.connectionShown !== 'ready' || busy || (checking && phase === 'idle')}
     onclick={() => { if (phase === 'recording') void stop(); else { cancel(); void start(); } }}>
     {#if phase === 'recording'}<Check size={16} strokeWidth={2.25} />
     {:else if busy}<LoaderCircle size={16} class="spinner" />
@@ -267,7 +272,7 @@
     padding: 4px 10px 4px 4px;
     background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-full);
     box-shadow: var(--shadow-overlay);
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
   .panel.closing { animation-name: pop-out; pointer-events: none; }
   .panel.failed { border-color: color-mix(in oklch, var(--color-danger) 45%, var(--color-border)); }

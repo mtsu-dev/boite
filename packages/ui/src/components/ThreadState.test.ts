@@ -13,6 +13,9 @@ type Shown = Pick<ThreadSummary, 'status' | 'unread' | 'runningSince' | 'request
 
 const NOW = Date.UTC(2026, 8, 28, 10, 0, 0);
 let running: Record<string, unknown> | null = null;
+/** A project's rollup over its conversations, each with its helpers' state. */
+const rollup = <T extends Parameters<typeof threadState>[0]>(threads: T[], helpers: (thread: T) => Parameters<typeof threadState>[1] = () => 0) =>
+  projectRollup(threads.map(thread => threadState(thread, helpers(thread))));
 
 afterEach(() => {
   if (running) unmount(running, { outro: false });
@@ -55,7 +58,7 @@ test('a parent whose turn ended waits on its working sub-agents, their count in 
   expect(threadState({ status: 'running', unread: false }, 2)).toBe('working');
   expect(threadState({ status: 'waiting', unread: false }, 2)).toBe('waiting');
   expect(threadState({ status: 'idle', unread: false }, 0)).toBeNull();
-  expect(projectRollup([{ status: 'idle', unread: true }, { status: 'idle', unread: false }], thread => thread.unread ? 0 : 1)).toEqual({ kind: 'delegating', count: 1 });
+  expect(rollup([{ status: 'idle', unread: true }, { status: 'idle', unread: false }], thread => thread.unread ? 0 : 1)).toEqual({ kind: 'delegating', count: 1 });
 });
 
 test('each status reads as one state, and a thread at rest the user saw has none', () => {
@@ -71,7 +74,7 @@ test('a question asked without stopping reads as needing the user, whether the t
   expect(threadState({ status: 'running', unread: false, openQuestions: 1 })).toBe('waiting');
   expect(threadState({ status: 'idle', unread: false, openQuestions: 2, backgroundWork: { kinds: ['shell'], since: NOW } })).toBe('waiting');
   expect(threadState({ status: 'running', unread: false, openQuestions: 0 })).toBe('working');
-  expect(projectRollup([{ status: 'running', unread: false }, { status: 'running', unread: false, openQuestions: 1 }])).toEqual({ kind: 'waiting', count: 1 });
+  expect(rollup([{ status: 'running', unread: false }, { status: 'running', unread: false, openQuestions: 1 }])).toEqual({ kind: 'waiting', count: 1 });
 });
 
 test('a finished turn whose agent still runs something is not at rest, read or not', () => {
@@ -197,7 +200,7 @@ test('a delegated agent waiting on its own background work pulses its mark and c
   expect(interrupted.dataset['state']).toBe('interrupted');
   expect(interrupted.textContent?.trim()).toBe('Stopped');
   expect(interrupted.getAttribute('title')).toBe('Stopped\ntest_emotes ended without reporting back: Boite or the PC restarted');
-  expect(projectRollup([{ status: 'idle', unread: true }, { status: 'idle', unread: false, backgroundWait: { state: 'interrupted', for: 'x', reason: 'error', at: NOW } }])).toEqual({ kind: 'interrupted', count: 1 });
+  expect(rollup([{ status: 'idle', unread: true }, { status: 'idle', unread: false, backgroundWait: { state: 'interrupted', for: 'x', reason: 'error', at: NOW } }])).toEqual({ kind: 'interrupted', count: 1 });
 });
 
 test('a parent counts a child waiting on its background work among its working sub-agents', () => {
@@ -236,7 +239,7 @@ test('a parent at work reads working, and one whose child asks reads Needs you, 
   // Only the parent's own failure outranks a child's question, in the row and the folded project alike.
   expect(threadState({ status: 'error', unread: false }, asking)).toBe('error');
   expect(threadState({ status: 'idle', unread: false }, { count: 0, asking: 1 })).toBe('waiting');
-  expect(projectRollup([{ status: 'running', unread: false }, { status: 'idle', unread: false }], thread => thread.status === 'idle' ? asking : 0)).toEqual({ kind: 'waiting', count: 1 });
+  expect(rollup([{ status: 'running', unread: false }, { status: 'idle', unread: false }], thread => thread.status === 'idle' ? asking : 0)).toEqual({ kind: 'waiting', count: 1 });
 });
 
 test('a monitoring thread counts from its oldest task with a pulsing radar and says what still runs in its tooltip', () => {
@@ -412,15 +415,15 @@ test('a thread at rest shows when it was last used', () => {
 
 test('a folded project names its most urgent state and how many threads share it', () => {
   const idle = { status: 'idle' as const, unread: false };
-  expect(projectRollup([idle, idle])).toBeNull();
-  expect(projectRollup([{ status: 'idle', unread: true }, idle])).toEqual({ kind: 'done', count: 1 });
-  expect(projectRollup([{ status: 'running', unread: false }, { status: 'running', unread: false }, { status: 'idle', unread: true }])).toEqual({ kind: 'working', count: 2 });
-  expect(projectRollup([{ status: 'running', unread: false }, { status: 'error', unread: false }])).toEqual({ kind: 'error', count: 1 });
-  expect(projectRollup([{ status: 'error', unread: false }, { status: 'waiting', unread: false }])).toEqual({ kind: 'waiting', count: 1 });
-  expect(projectRollup([{ status: 'idle', unread: true, backgroundWork: { kinds: ['monitor'], since: NOW } }, { status: 'idle', unread: true }])).toEqual({ kind: 'monitoring', count: 1 });
+  expect(rollup([idle, idle])).toBeNull();
+  expect(rollup([{ status: 'idle', unread: true }, idle])).toEqual({ kind: 'done', count: 1 });
+  expect(rollup([{ status: 'running', unread: false }, { status: 'running', unread: false }, { status: 'idle', unread: true }])).toEqual({ kind: 'working', count: 2 });
+  expect(rollup([{ status: 'running', unread: false }, { status: 'error', unread: false }])).toEqual({ kind: 'error', count: 1 });
+  expect(rollup([{ status: 'error', unread: false }, { status: 'waiting', unread: false }])).toEqual({ kind: 'waiting', count: 1 });
+  expect(rollup([{ status: 'idle', unread: true, backgroundWork: { kinds: ['monitor'], since: NOW } }, { status: 'idle', unread: true }])).toEqual({ kind: 'monitoring', count: 1 });
   // Threads waiting for a slot are work to come: they show, after work under way and before news.
-  expect(projectRollup([{ status: 'queued', unread: false }, { status: 'queued', unread: false }])).toEqual({ kind: 'queued', count: 2 });
-  expect(projectRollup([{ status: 'queued', unread: false }, { status: 'idle', unread: true }])).toEqual({ kind: 'queued', count: 1 });
+  expect(rollup([{ status: 'queued', unread: false }, { status: 'queued', unread: false }])).toEqual({ kind: 'queued', count: 2 });
+  expect(rollup([{ status: 'queued', unread: false }, { status: 'idle', unread: true }])).toEqual({ kind: 'queued', count: 1 });
 });
 
 test('threads, workflow runs and steps share one status mark vocabulary', () => {
@@ -475,7 +478,7 @@ test('a thread at rest watching pull requests pulses a PR or merge-queue icon wi
   expect(mqState.querySelector('.lucide-git-merge.pulse')).not.toBeNull();
   expect(mqState.textContent?.trim()).toBe('10m 00s');
   expect(mqState.getAttribute('title')).toBe('Watching PR\n#7 (Merge queue, position 2)\n10m 00s');
-  expect(projectRollup([{ status: 'idle', unread: true }, { status: 'idle', unread: false, pullRequestWatches: [watch] }])).toEqual({ kind: 'watching', count: 1 });
+  expect(rollup([{ status: 'idle', unread: true }, { status: 'idle', unread: false, pullRequestWatches: [watch] }])).toEqual({ kind: 'watching', count: 1 });
 });
 
 

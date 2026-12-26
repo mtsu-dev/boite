@@ -2,7 +2,7 @@
 import { RPC_CHUNK_MARK, RpcErrorCode, type RpcEventName, type RpcEvents, type RpcMethodName } from '@boite/contracts';
 import type { EventHandler } from './client';
 import { RpcFailure } from './rpc-error';
-import { pageHidden } from './ws-client-utils';
+import { pageAtRest, pageHidden } from './ws-client-utils';
 
 export interface Pending {
   /** A `hello` sent on a ready socket is a liveness probe, not a caller's request. */
@@ -12,6 +12,8 @@ export interface Pending {
   /** Each slice that lands restarts the call's clock: an answer still arriving is not a dead socket. */
   touch: () => void;
   onProgress?: (received: number, total: number) => void;
+  onSent?: (sent: number, total: number) => void;
+  signal?: AbortSignal;
   /** The slices of a chunked answer received so far, and their bytes. */
   slices?: string[];
   received?: number;
@@ -31,6 +33,17 @@ function chunkHeader(raw: string): { id: number; bytes: number; total: number; b
     return null;
   }
 }
+
+/** Half a frame at 60 Hz. A zero-delay timer can run between every pair of messages. */
+const BATCH_MS = 8;
+/**
+ * And while nobody uses the page (lib/at-rest.ts), a window beside a game: ten
+ * frames a second show an answer being written as well as sixty, and leave
+ * the processor and the graphics card to what the person does.
+ */
+const REST_BATCH_MS = 100;
+/** And hidden, where nothing is drawn: the words and the load of a second at once. */
+const HIDDEN_BATCH_MS = 1000;
 
 type Sample =
   | { method: 'message.delta'; payload: RpcEvents['message.delta'] }
@@ -52,7 +65,8 @@ export class ClientEvents {
   #tail: Sample | undefined;
   #frames = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
-  #visibility = () => { if (pageHidden()) this.flush(); };
+  /** The timers of a page that hides may be suspended, and one that shows again owes its reader the last word. */
+  #visibility = () => this.flush();
 
   on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void {
     let listeners = this.#handlers.get(event);
@@ -78,8 +92,8 @@ export class ClientEvents {
     this.#tail = undefined;
     const set = this.#handlers.get(method);
     if (!set?.size) return;
-    // A hidden page may have its timers suspended. Keep delivering there immediately.
-    if (!pageHidden()) {
+    // A hidden page may have its timers suspended. What tells the person something is delivered there immediately.
+    if (!pageHidden() || method === 'message.delta' || method === 'thread.load') {
       this.#frames++;
       if (method === 'message.delta' && payload && typeof payload === 'object') {
         const chunk = payload as RpcEvents['message.delta'];
@@ -122,10 +136,8 @@ export class ClientEvents {
       for (const listener of listeners) if (set.get(listener.handler) === listener) listener.handler(value);
     });
     if (this.#timer === undefined) {
-      // The tab can go into the background before the timer gets its turn.
       globalThis.document?.addEventListener('visibilitychange', this.#visibility);
-      // Half a frame at 60 Hz. A zero-delay timer can run between every pair of messages.
-      this.#timer = setTimeout(() => this.flush(), 8);
+      this.#timer = setTimeout(() => this.flush(), pageHidden() ? HIDDEN_BATCH_MS : pageAtRest() ? REST_BATCH_MS : BATCH_MS);
     }
   }
 
@@ -143,12 +155,13 @@ export class ClientEvents {
   }
 }
 
+/** Returns which event it was, if it was one. */
 export function receiveFrame(
   raw: unknown,
   pendingCalls: Map<number, Pending>,
   events: ClientEvents | null,
   receiveWhole: (raw: string) => void
-): void {
+): string | undefined {
   if (typeof raw !== 'string') return;
   const chunk = chunkHeader(raw);
   if (chunk) {
@@ -189,6 +202,7 @@ export function receiveFrame(
   const method = record['method'];
   if (typeof method !== 'string') return;
   events?.emit(method, record['params']);
+  return method;
 }
 
 /**

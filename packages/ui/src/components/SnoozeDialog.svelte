@@ -112,7 +112,7 @@
     border: 1px solid var(--overlay-edge);
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
-    animation: pop var(--motion-duration) var(--motion-curve);
+    animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead);
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;

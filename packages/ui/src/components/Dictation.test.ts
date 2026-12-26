@@ -10,8 +10,9 @@ import VoiceNoteChip from './VoiceNoteChip.svelte';
 import Dictation from './Dictation.svelte';
 import { voice } from '../lib/voice-prefs.svelte';
 import { setExperiment } from '../lib/experiments';
+import { reactive } from '../test/reactive.svelte';
 
-const recorder = vi.hoisted(() => ({ ended: () => {}, stop: vi.fn(async () => new Uint8Array(3244)), dispose: vi.fn() }));
+const recorder = vi.hoisted(() => ({ ended: () => {}, stop: vi.fn(async () => new Uint8Array(3244)), dispose: vi.fn(), fetched: vi.fn() }));
 vi.mock('../lib/speech-recorder', () => ({
   SpeechRecorder: class {
     async start(_level: unknown, ended: () => void) { recorder.ended = ended; }
@@ -20,6 +21,7 @@ vi.mock('../lib/speech-recorder', () => ({
     async snapshot() { return null; }
     async takeChunk() { return null; }
   },
+  fetchCaptureScript: recorder.fetched,
   audioBase64: () => 'AQ==', microphoneError: (error: Error) => error.message,
 }));
 const shell = vi.hoisted(() => ({ linux: false }));
@@ -29,6 +31,21 @@ let mounted: ReturnType<typeof mount> | undefined;
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); setExperiment('raw-audio', true); });
 afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; vi.clearAllMocks(); vi.unstubAllGlobals(); shell.linux = false; voice.setRawAudio(true); setExperiment('raw-audio', false); });
 
+test('the capture script is fetched once the page is idle, before any press', () => {
+  vi.useFakeTimers();
+  try {
+    mounted = mount(Dictation, { target: document.body, props: {
+      store: { client: { call: vi.fn() }, connection: 'ready', connectionShown: 'ready', owner: true } as unknown as Store,
+      ontext: vi.fn(), onbusy: vi.fn(), onpreview: vi.fn(),
+    } });
+    flushSync();
+    expect(recorder.fetched).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(2_000);
+    expect(recorder.fetched).toHaveBeenCalledOnce();
+    expect(document.querySelector('[data-testid="dictation"]')?.getAttribute('data-phase')).toBe('idle');
+  } finally { vi.useRealTimers(); }
+});
+
 test('a microphone ending before speech status resolves finishes instead of sticking in recording', async () => {
   vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
   let ready!: (status: object) => void;
@@ -37,7 +54,7 @@ test('a microphone ending before speech status resolves finishes instead of stic
     : Promise.resolve({ text: 'Captured before unplugging.' }));
   const ontext = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
-    store: { client: { call }, connection: 'ready', owner: true } as unknown as Store,
+    store: { client: { call }, connection: 'ready', connectionShown: 'ready', owner: true } as unknown as Store,
     ontext, onbusy: vi.fn(), onpreview: vi.fn(),
   } });
   flushSync();
@@ -58,7 +75,7 @@ test('a core without the voice engine names the machine to update instead of the
   const call = vi.fn(async () => { throw new RpcFailure({ code: RpcErrorCode.MethodNotFound, message: 'unknown method speech.status' }); });
   const onpreview = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
-    store: { client: { call }, connection: 'ready', owner: true, core: { hostname: 'build-box' } } as unknown as Store,
+    store: { client: { call }, connection: 'ready', connectionShown: 'ready', owner: true, core: { hostname: 'build-box' } } as unknown as Store,
     ontext: vi.fn(), onbusy: vi.fn(), onpreview,
   } });
   flushSync();
@@ -76,7 +93,7 @@ test('cancelling a streaming finalization cancels its request and suppresses the
     : method === 'speech.streamFinish' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true }));
   const ontext = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
-    store: { client: { call }, connection: 'ready', owner: true } as unknown as Store,
+    store: { client: { call }, connection: 'ready', connectionShown: 'ready', owner: true } as unknown as Store,
     ontext, onbusy: vi.fn(), onpreview: vi.fn(),
   } });
   flushSync(); document.querySelector<HTMLButtonElement>('[data-testid="dictation-start"]')!.click();
@@ -131,7 +148,7 @@ test('the Linux app, whose webview grants no microphone, keeps the button off wi
   const call = vi.fn(async () => ({ ready: true, engine: 'local', revision: 'revision' }));
   const onpreview = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
-    store: { client: { call }, connection: 'ready', owner: true } as unknown as Store,
+    store: { client: { call }, connection: 'ready', connectionShown: 'ready', owner: true } as unknown as Store,
     ontext: vi.fn(), onbusy: vi.fn(), onpreview,
   } });
   flushSync();
@@ -149,7 +166,7 @@ test('closing the panel after a failed start clears the red line it left in the 
   const call = vi.fn(async () => ({ ready: false, engine: 'local', revision: 'revision' }));
   const onpreview = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
-    store: { client: { call }, connection: 'ready', owner: true } as unknown as Store,
+    store: { client: { call }, connection: 'ready', connectionShown: 'ready', owner: true } as unknown as Store,
     ontext: vi.fn(), onbusy: vi.fn(), onpreview,
   } });
   flushSync();
@@ -161,13 +178,31 @@ test('closing the panel after a failed start clears the red line it left in the 
   expect(onpreview).toHaveBeenLastCalledWith('', '', false);
 });
 
+test('Escape under Settings leaves the dictation of the hidden conversation alone', async () => {
+  const store = reactive({ client: { call: vi.fn(async () => ({ ready: false, engine: 'local', revision: 'revision' })) },
+    connection: 'ready', connectionShown: 'ready', owner: true, page: 'chat' });
+  mounted = mount(Dictation, { target: document.body, props: { store: store as unknown as Store, ontext: vi.fn(), onbusy: vi.fn(), onpreview: vi.fn() } });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid="dictation-start"]')!.click();
+  for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); }
+  const phase = () => document.querySelector('[data-testid="dictation"]')?.getAttribute('data-phase');
+  const escape = () => { const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }); document.body.dispatchEvent(event); flushSync(); return event; };
+  expect(phase()).toBe('error');
+  store.page = 'settings';
+  expect(escape().defaultPrevented).toBe(false);
+  expect(phase()).toBe('error');
+  store.page = 'chat';
+  expect(escape().defaultPrevented).toBe(true);
+  expect(phase()).toBe('idle');
+});
+
 const choice = { providerId: 'codex', accountId: 'voice', model: 'selected', effort: null, permissionMode: 'default' } as const;
 
 test('a native note attaches only on stop and never starts transcription', async () => {
   const call = vi.fn(async () => ({ audio: ['wav'] }));
   const onfiles = vi.fn(), ontext = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
-    store: { client: { call }, connection: 'ready', modelOf: () => undefined } as unknown as Store,
+    store: { client: { call }, connection: 'ready', connectionShown: 'ready', modelOf: () => undefined } as unknown as Store,
     choice, onfiles, ontext, onbusy: vi.fn(), onpreview: vi.fn(),
   } });
   flushSync();
@@ -201,7 +236,7 @@ test('dictation still transcribes when the core has no native format for the mod
   });
   const onfiles = vi.fn(), ontext = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
-    store: { client: { call }, connection: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
+    store: { client: { call }, connection: 'ready', connectionShown: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
     choice, onfiles, ontext, onbusy: vi.fn(), onpreview: vi.fn(),
   } });
   flushSync();
@@ -222,7 +257,7 @@ test('with Raw audio off, a model that accepts audio gets dictated text and is n
   });
   const onfiles = vi.fn(), ontext = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
-    store: { client: { call }, connection: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
+    store: { client: { call }, connection: 'ready', connectionShown: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
     choice, onfiles, ontext, onbusy: vi.fn(), onpreview: vi.fn(),
   } });
   flushSync();
@@ -244,7 +279,7 @@ test('without the Raw audio experiment, a model that accepts audio gets dictated
   });
   const onfiles = vi.fn(), ontext = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
-    store: { client: { call }, connection: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
+    store: { client: { call }, connection: 'ready', connectionShown: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
     choice, onfiles, ontext, onbusy: vi.fn(), onpreview: vi.fn(),
   } });
   flushSync();

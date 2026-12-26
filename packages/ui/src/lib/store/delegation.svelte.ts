@@ -75,7 +75,6 @@ export class Delegation {
   coordination = $state<CoordinationView | null>(null);
   coordinationDirectory = $state<{ agents: AgentContact[]; unavailable: string[] } | null>(null);
   coordinationLoading = $state(false);
-  coordinationSaving = $state(false);
   coordinationEpoch = 0;
   coordinationError = $state<string | null>(null);
   /** The bounded child team of the open root or child thread. */
@@ -83,13 +82,14 @@ export class Delegation {
   delegationThread = $state<Thread | null>(null);
   delegationSelectedAgentId = $state<ThreadId | null>(null);
   delegationLoading = $state(false);
-  delegationSaving = $state(false);
   delegationError = $state<string | null>(null);
   delegationEpoch = 0;
   delegationSelectionEpoch = 0;
   delegationConfigureEpoch = 0;
   /** The one child transcript shown in Agents, beside the normal open-thread subscription. */
   delegationSubscribedThreadId: ThreadId | null = null;
+  private coordinationSaved: Promise<CoordinationView | null> = Promise.resolve(null);
+  private delegationSaved: Promise<DelegationView | null> = Promise.resolve(null);
   private readonly coordinationRefresh = new ViewRefresh();
   private readonly delegationRefresh = new ViewRefresh();
   private teamRead: { client: Client; threadId: ThreadId; updates: Map<ThreadId, ThreadSummary>; loads: Map<ThreadId, ThreadLoad>; progress: Map<ThreadId, NonNullable<ThreadSummary['progress']>> } | null = null;
@@ -131,27 +131,34 @@ export class Delegation {
     }, join);
   }
 
-  async configureCoordination(config: CoordinationConfig): Promise<void> {
+  /**
+   * One change after the other, each on top of what the one before saved: a field saves as it is left, and the press
+   * that leaves it is a change of its own. Left meanwhile for another, the conversation's settings are read again.
+   */
+  async configureCoordination(change: Partial<CoordinationConfig>): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;
     const threadId = s.openThread?.id;
-    if (!client || !threadId || !s.owner || this.coordinationSaving) return;
-    const generation = this.ctx.threads.openGeneration;
-    const epoch = ++this.coordinationEpoch;
-    this.coordinationSaving = true;
-    this.coordinationError = null;
-    try {
-      const view = await client.call('collaboration.configure', { threadId, config });
-      if (this.ctx.client === client && s.openThread?.id === threadId && this.ctx.threads.openGeneration === generation) {
-        this.coordination = view;
-        // The mutation already returned the saved view. Directory refresh need not hold the controls locked.
-        void s.loadCoordination(threadId);
+    if (!client || !threadId || !s.owner) return;
+    const open = () => this.ctx.client === client && s.openThread?.id === threadId;
+    const save = async (saved: CoordinationView | null): Promise<CoordinationView | null> => {
+      if (open()) this.coordinationError = null;
+      try {
+        const held = [this.coordination, saved].find(view => view?.self.threadId === threadId) ?? await client.call('collaboration.get', { threadId });
+        const view = await client.call('collaboration.configure', { threadId, config: { ...held.config, ...change } });
+        if (open()) {
+          // A read sent before the save may not answer over it.
+          this.coordinationEpoch++;
+          this.coordination = view;
+          void s.loadCoordination(threadId);
+        }
+        return view;
+      } catch (error) {
+        if (open()) this.coordinationError = errorText(error);
+        return null;
       }
-    } catch (error) {
-      if (this.ctx.client === client && s.openThread?.id === threadId) this.coordinationError = errorText(error);
-    } finally {
-      if (this.ctx.client === client && this.coordinationEpoch === epoch) this.coordinationSaving = false;
-    }
+    };
+    await (this.coordinationSaved = this.coordinationSaved.then(save));
   }
 
   /** `join`: a view that mounts waits for a read already in flight instead of asking for another. */
@@ -240,26 +247,31 @@ export class Delegation {
     return thread.parentThreadId ? null : root;
   }
 
-  async configureDelegation(config: DelegationConfig): Promise<void> {
+  /** One change after the other, as `configureCoordination`: the name of a model saves as it is left. */
+  async configureDelegation(change: (config: DelegationConfig) => Partial<DelegationConfig>): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;
     const openThreadId = s.openThread?.id;
     const threadId = this.#delegationRootId();
-    if (!client || !threadId || !s.owner || this.delegationSaving) return;
-    const epoch = ++this.delegationConfigureEpoch;
-    this.delegationSaving = true;
-    this.delegationError = null;
-    try {
-      const view = await client.call('delegation.configure', { threadId, config });
-      if (client === this.ctx.client && s.openThread?.id === openThreadId && epoch === this.delegationConfigureEpoch) {
-        if (openThreadId === threadId) this.delegation = view;
-        else await s.loadDelegation(openThreadId);
+    if (!client || !threadId || !s.owner) return;
+    const epoch = this.delegationConfigureEpoch;
+    const shown = () => client === this.ctx.client && s.openThread?.id === openThreadId && epoch === this.delegationConfigureEpoch;
+    const save = async (saved: DelegationView | null): Promise<DelegationView | null> => {
+      if (shown()) this.delegationError = null;
+      try {
+        const { config } = [this.delegation, saved].find(view => view?.rootThreadId === threadId) ?? await client.call('delegation.get', { threadId });
+        const view = await client.call('delegation.configure', { threadId, config: { ...config, ...change(config) } });
+        if (shown()) {
+          if (openThreadId === threadId) this.delegation = view;
+          else await s.loadDelegation(openThreadId);
+        }
+        return view;
+      } catch (error) {
+        if (shown()) this.delegationError = this.ctx.reason(error);
+        return null;
       }
-    } catch (error) {
-      if (client === this.ctx.client && s.openThread?.id === openThreadId && epoch === this.delegationConfigureEpoch) this.delegationError = this.ctx.reason(error);
-    } finally {
-      if (client === this.ctx.client && epoch === this.delegationConfigureEpoch) this.delegationSaving = false;
-    }
+    };
+    await (this.delegationSaved = this.delegationSaved.then(save));
   }
 
   /**
@@ -357,18 +369,21 @@ export class Delegation {
     const s = this.ctx.store;
     const client = this.ctx.client;
     const threadId = this.#delegationRootId();
-    if (!client || !threadId || !s.owner || this.delegationSaving) return;
-    const epoch = ++this.delegationConfigureEpoch;
-    this.delegationSaving = true;
-    this.delegationError = null;
-    try {
-      await client.call('delegation.resume', { threadId });
-      if (client === this.ctx.client && this.delegation?.rootThreadId === threadId) await s.loadDelegation(s.openThread?.id);
-    } catch (error) {
-      if (client === this.ctx.client && this.delegation?.rootThreadId === threadId) this.delegationError = this.ctx.reason(error);
-    } finally {
-      if (client === this.ctx.client && epoch === this.delegationConfigureEpoch) this.delegationSaving = false;
-    }
+    if (!client || !threadId || !s.owner) return;
+    const shown = () => client === this.ctx.client && this.delegation?.rootThreadId === threadId;
+    const resume = async (saved: DelegationView | null): Promise<DelegationView | null> => {
+      // A second press while the first one resumes.
+      if (shown() && !this.delegation!.config.paused) return saved;
+      if (shown()) this.delegationError = null;
+      try {
+        await client.call('delegation.resume', { threadId });
+        if (shown()) await s.loadDelegation(s.openThread?.id);
+      } catch (error) {
+        if (shown()) this.delegationError = this.ctx.reason(error);
+      }
+      return null;
+    };
+    await (this.delegationSaved = this.delegationSaved.then(resume));
   }
 
   async stopDelegatedAgent(agentId?: ThreadId): Promise<void> {

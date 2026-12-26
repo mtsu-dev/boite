@@ -18,7 +18,7 @@ export function hasConversation(owner: Pick<AgentsView, 'snapshot'>, agentId: st
 export async function startNewConversation(owner: AgentsView, agent: AgentProfile, report: Store): Promise<boolean> {
   const labels = strings.agents.newConversation;
   const threadId = threadOfAgent(owner.snapshot, agent.id);
-  const thread = threadId ? owner.store.threads.find(t => t.id === threadId) : undefined;
+  const thread = threadId ? owner.store.rowOf(threadId) : undefined;
   const busy = thread ? threadActive(thread.status) : false;
   const note = await confirm.note({
     title: fill(labels.title, { name: agent.name }),

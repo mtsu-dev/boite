@@ -19,6 +19,7 @@ import { AgentsView, openAgent } from '../lib/agents.svelte';
 import * as messageOrder from '../lib/message-order';
 import { TimelineRows } from '../lib/timeline-rows';
 import { reactive } from '../test/reactive.svelte';
+import { threadList } from '../test/thread-list';
 
 /**
  * jsdom has no layout, so the three numbers the window is computed from are
@@ -216,7 +217,7 @@ const store = {
   releaseOlder: () => 0,
   workflowsOf: () => [],
   // What the timeline's decision card counts: nothing waits here.
-  threads: [],
+  ...threadList([]),
   pendingQuestions: [],
   pendingPermissions: [],
   pendingSecrets: [],
@@ -293,6 +294,33 @@ test('a receipt before turn.started keeps the prompt in place until the agent st
   flushSync();
   expect(room()).not.toBeNull();
   messages.push({ ...prompt, role: 'assistant', id: 'work', turnId: 'accepted', parts: [{ type: 'thinking', text: 'Checking' }] });
+  flushSync();
+  expect(room()).toBeNull();
+});
+
+test('a prompt that begins by itself keeps the room its answer begins in, through its work, until the turn is over', async ({ createStore }) => {
+  const { store: owner, client } = createStore({ delayMs: 0 });
+  owner.attach(client); await owner.connect(); await owner.open('t-trace');
+  const current = owner.openThread!, threadId = current.id;
+  const said = (id: string, turnId: string, role: Message['role'], type: 'text' | 'thinking' = 'text'): Message => ({ id, threadId, turnId, role, state: 'complete', createdAt: 1, parts: [{ type, text: id }] });
+  const messages = reactive<Message[]>([said('first', 'turn-1', 'user'), said('answer', 'turn-1', 'assistant')]);
+  stubLayout(VIEW_HEIGHT);
+  running = mount(MessageList, { target: document.body, props: { store: owner, threadId, messages } });
+  flushSync();
+  const room = () => document.querySelector('[data-testid=prompt-room]');
+  // Opened on a finished turn, and a word added to the turn that runs: no prompt begins.
+  expect(room()).toBeNull();
+  messages.push(said('added', 'turn-1', 'user'));
+  flushSync();
+  expect(room()).toBeNull();
+  current.turns.push({ ...current.turns[0]!, id: 'turn-2', status: 'running' });
+  messages.push(said('queued', 'turn-2', 'user'));
+  flushSync();
+  expect(room()).not.toBeNull();
+  messages.push(said('work', 'turn-2', 'assistant', 'thinking'));
+  flushSync();
+  expect(room()).not.toBeNull();
+  current.turns.at(-1)!.status = 'done';
   flushSync();
   expect(room()).toBeNull();
 });
@@ -744,7 +772,7 @@ test('delegation mail opens its messages tab with local family identity, without
     accountOf: () => undefined,
     panel: new RightPanelStore().for('t-short'),
     loadCoordination: vi.fn(),
-    threads: [{ id: 't-child', projectId: 'p-team' }],
+    ...threadList([{ id: 't-child' as never, projectId: 'p-team' as never }]),
     projects: [{ id: 'p-team', name: 'Review project' }],
     coordination: {
       self: { coreId: 'real-core-id', threadId: 't-short' },
@@ -840,7 +868,7 @@ function pagedStore(overrides: Partial<Record<string, unknown>> = {}): {
   // The real store flips `loadingOlder` for the length of the call and never
   // starts a second one; a page that never resolves is what holds it open here.
   const paged: Record<string, unknown> = {
-    threads: [], pendingQuestions: [], pendingPermissions: [], pendingSecrets: [], subagentQuestions: () => [],
+    ...threadList([]), pendingQuestions: [], pendingPermissions: [], pendingSecrets: [], subagentQuestions: () => [],
     permissionRequests: {},
     answer: async () => {},
     messagesBefore: 'm-before',
@@ -2020,13 +2048,15 @@ test('a turn that writes a sentence before each call opens on the one row that f
   expect(rowsDrawn()[0]!.textContent).toContain('Step 1000 of 1000');
   expect(rowsDrawn()[0]!.textContent).not.toContain('Step 980 of 1000');
 
-  // Reading history keeps its four rows each side, whatever they weigh: the bound in pixels holds at the bottom only.
+  // A reader who leaves the bottom has two screens drawn over them, which the row they are in may hold already: the next
+  // one is built as its end nears, not four of them in the frame that scrolls.
   const timeline = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
-  timeline.scrollTop = 100_000 - VIEW_HEIGHT - 100;
-  timeline.dispatchEvent(new Event('scroll'));
-  await settle();
-  expect(rowsDrawn()).toHaveLength(1 + OVERSCAN);
-  expect(rowsDrawn()[0]!.textContent).toContain('Step 901 of 1000');
+  const read = async (up: number) => { timeline.scrollTop = 100_000 - VIEW_HEIGHT - up; timeline.dispatchEvent(new Event('scroll')); await settle(); };
+  await read(100);
+  expect(rowsDrawn()).toHaveLength(1);
+  await read(400);
+  expect(rowsDrawn()).toHaveLength(2);
+  expect(rowsDrawn()[0]!.textContent).toContain('Step 961 of 1000');
 });
 
 test('Ctrl+F opens the row of a long message that holds the match, not its first row', async ({ ready }) => {
@@ -2407,34 +2437,100 @@ test('on a phone, a turn whose summary sits under a steering prompt keeps its bu
   expect(wakeStopSummary?.querySelector('[data-testid=message-retry]')).toBeNull();
 });
 
-test('a row counts at the height it is drawn, fractions included, so rows measured above the reader move the view by what they weigh', async () => {
+for (const browser of ['Chrome, which moves the page itself', 'a browser that does not']) test(`rows that weigh more than they were counted for move nothing under a reader who leaves the bottom, in ${browser}`, async () => {
   const messages = thread(200);
   stubLayout(messages.length * ESTIMATE);
-  const observers: Array<{ callback: ResizeObserverCallback }> = [];
-  vi.stubGlobal('ResizeObserver', class {
-    callback: ResizeObserverCallback;
-    constructor(callback: ResizeObserverCallback) { this.callback = callback; observers.push(this); }
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  });
+  const observers: ResizeObserverCallback[] = [];
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: ResizeObserverCallback) { observers.push(callback); } observe() {} unobserve() {} disconnect() {} });
   onTestFinished(() => { vi.unstubAllGlobals(); });
   running = mount(MessageList, { target: document.body, props: { store, threadId: 't-long', messages } });
   await settle();
   const timeline = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
-  timeline.scrollTop = 4_000;
+  // Laid out as a browser does, each row under the ones before it, eight times its estimate and a fraction of a pixel.
+  const column = articles()[0]!.parentElement!;
+  const tall = (node: Element) => node instanceof HTMLElement && node.dataset['mid'] ? 8 * ESTIMATE + 0.37 + Number(node.dataset['gap']) : Number.parseFloat((node as HTMLElement).style.height) || 0;
+  const above = (node: Element | null) => { let sum = 0; for (let one = node?.previousElementSibling; one; one = one.previousElementSibling) sum += tall(one); return sum; };
+  const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (over !== null) { timeline.scrollTop += above(read) - over; over = above(read); }
+    return this.parentElement === column ? new DOMRect(0, above(this) - timeline.scrollTop, 300, tall(this) - Number((this as HTMLElement).dataset['gap'] ?? 0)) : new DOMRect(0, 0, 300, VIEW_HEIGHT);
+  });
+  onTestFinished(() => rects.mockRestore());
+  const read = articles().at(-1)!;
+  /** What stood over the row read when the page was last laid out: Chrome takes the difference, its scroll event a frame away. */
+  let over: number | null = null;
+  // The row at the end is measured alone: the others leave the page at their estimate.
+  observers.at(-1)!([read].map(target => ({ target, borderBoxSize: [{ blockSize: target.getBoundingClientRect().height, inlineSize: 300 }] }) as unknown as ResizeObserverEntry), {} as ResizeObserver);
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  await settle();
+  scrollHeight = above(read) + tall(read);
+  timeline.scrollTop = scrollHeight - VIEW_HEIGHT;
   timeline.dispatchEvent(new Event('scroll'));
   await settle();
-  const before = timeline.scrollTop;
-  // Each drawn row is 0.37 px taller than a whole pixel, as text lays out on some screens and font metrics.
-  const observer = observers.at(-1)!;
-  observer.callback(articles().map((target) => ({ target, borderBoxSize: [{ blockSize: 100.37, inlineSize: 300 }] }) as unknown as ResizeObserverEntry), observer as unknown as ResizeObserver);
-  await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+  const from = read.getBoundingClientRect().top;
+  if (browser.startsWith('Chrome')) over = above(read);
+  const built = new Set<string>();
+  const building = new MutationObserver(records => { for (const { addedNodes } of records) for (const node of addedNodes) if (node instanceof HTMLElement && node.dataset['mid']) built.add(node.dataset['mid']); });
+  building.observe(column, { childList: true });
+  onTestFinished(() => building.disconnect());
+  for (let step = 1; step <= 20; step += 1) {
+    const had = built.size;
+    timeline.scrollTop -= 90;
+    timeline.dispatchEvent(new Event('scroll'));
+    await settle();
+    expect(read.isConnected).toBe(true);
+    expect(Math.abs(read.getBoundingClientRect().top - from - step * 90)).toBeLessThan(1);
+    // The rows next to the reader, not one screen of them after the other up to the head of the thread.
+    expect(built.size - had).toBeLessThanOrEqual(OVERSCAN);
+  }
+  // Rows came in above, and none of them pushed what was read.
+  expect(built.size).toBeGreaterThan(2);
+});
+
+test('a reader who leaves the bottom just as the answer grew by several screens keeps the row they read', async () => {
+  const messages = thread(200);
+  stubLayout(messages.length * ESTIMATE);
+  running = mount(MessageList, { target: document.body, props: { store, threadId: 't-long', messages } });
   await settle();
-  const moved = timeline.scrollTop - before;
-  expect(moved).toBeGreaterThan(0);
-  // Rounded heights would move it by whole pixels and leave the reader's text a fraction off per row.
-  expect(Math.abs(moved - Math.round(moved))).toBeGreaterThan(0.01);
+  const timeline = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  const [read, before] = [articles().at(-1)!, articles().at(-2)!];
+  // The list followed what grew in the frame that drew it, and weighs it in the next one: the wheel comes between.
+  scrollHeight += 5 * VIEW_HEIGHT;
+  timeline.scrollTop = scrollHeight - VIEW_HEIGHT;
+  timeline.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }));
+  timeline.scrollTop -= 300;
+  timeline.dispatchEvent(new Event('scroll'));
+  await settle();
+  expect(read.isConnected).toBe(true);
+  expect(before.isConnected).toBe(true);
+});
+
+test('the rows a selection ends in stay drawn as it is dragged over other screens, until it is gone or left far behind', async () => {
+  const messages = thread(400);
+  stubLayout(messages.length * ESTIMATE);
+  running = mount(MessageList, { target: document.body, props: { store, threadId: 't-long', messages } });
+  await settle();
+  const timeline = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  const read = async (rows: number) => { timeline.scrollTop = scrollHeight - rows * ESTIMATE; timeline.dispatchEvent(new Event('scroll')); await settle(); };
+  await read(20);
+  const from = articles().at(-1)!, words = document.createTreeWalker(from, NodeFilter.SHOW_TEXT).nextNode()!;
+  const select = async (to: Node | null) => {
+    if (to) document.getSelection()!.setBaseAndExtent(words, 0, to, 1); else document.getSelection()!.removeAllRanges();
+    document.dispatchEvent(new Event('selectionchange'));
+    await settle();
+  };
+  await select(document.createTreeWalker(articles()[0]!, NodeFilter.SHOW_TEXT).nextNode());
+  await read(80);
+  expect(from.isConnected).toBe(true);
+  // Every row between is there to be copied.
+  expect(articles().length).toBeGreaterThan(75);
+  await read(300);
+  expect(from.isConnected).toBe(false);
+  expect(articles().length).toBeLessThan(40);
+
+  await read(80);
+  await select(document.createTreeWalker(articles().at(-1)!, NodeFilter.SHOW_TEXT).nextNode());
+  await select(null);
+  expect(articles().length).toBeLessThan(40);
 });
 
 test('a thread over several days reads by day, its wakes on a line each, its compactions on the lines of their turns', async ({ createStore }) => {

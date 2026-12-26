@@ -51,11 +51,11 @@ test('a routine names itself from its first words and says where it stands', () 
 });
 
 test('the next wake reads its time first, without the closing period of a name, and the morning brief in the language of the moment', async () => {
-  expect(nextWakeLine({ label: 'Sum up the build status.', at: now + 60_000 })).toBe('Next: today at 10:01 AM, Sum up the build status');
+  expect(nextWakeLine({ label: 'Sum up the build status.', at: now + 60_000 })).toBe('Next: 10:01 AM, Sum up the build status');
   expect(nextWakeLine({ label: 'Morning brief', at: now + 24 * 3_600_000 })).toMatch(/^Next: tomorrow at 10:00 AM, Morning brief$/);
   await setLocaleSetting('fr');
   try {
     expect(routineTitle('Morning brief')).not.toBe('Morning brief');
-    expect(nextWakeLine({ label: 'Morning brief', at: now + 60_000 })).toMatch(/^Prochain réveil : .*10.01.*, /);
+    expect(nextWakeLine({ label: 'Morning brief', at: now + 60_000 })).toMatch(/^Réveil à 10.01.*, /);
   } finally { await setLocaleSetting('system'); }
 });

@@ -8,6 +8,7 @@ import { FakeAgents } from './fake-agents';
 import { openQuestionPage } from './question-page';
 import { rightPanel } from './right-panel.svelte';
 import type { Store } from './store.svelte';
+import { threadList } from '../test/thread-list';
 
 test('an invalidation arriving as a snapshot completes still refreshes the view', async () => {
   const snapshot = new FakeAgents(() => {}).snapshot();
@@ -180,8 +181,7 @@ test('while an agent works, the Agents page reads one snapshot a change with the
 });
 
 test('the directory counts an agent at work from its own status when this client has its thread row', () => {
-  const thread = { id: 't-a', agentSessionId: 's-a', status: 'idle', archived: false, runningSince: null } as never;
-  const store = { threads: [thread], client: null } as unknown as Store;
+  const store = { ...threadList([{ id: 't-a', agentSessionId: 's-a', status: 'idle', archived: false, runningSince: null }]), client: null } as unknown as Store;
   const directory = new AgentDirectory(store);
   directory.snapshot = { profiles: [{ id: 'a', name: 'A', avatar: '' }], sessions: [{ id: 's-a', agentId: 'a', threadId: 't-a' }],
     status: [{ agentId: 'a', threadId: 't-a', state: 'waiting' }] } as unknown as AgentsSnapshot;

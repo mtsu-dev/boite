@@ -53,7 +53,7 @@
     display: flex; align-items: center; justify-content: center;
     padding: var(--modal-inset, 0);
     background: var(--color-scrim);
-    animation: fade var(--motion-duration) var(--motion-curve);
+    animation: fade var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
   .scrim.sheet { align-items: flex-start; padding-top: var(--modal-top, min(8vh, 72px)); }
   .scrim.closing { animation-name: fade-out; pointer-events: none; }

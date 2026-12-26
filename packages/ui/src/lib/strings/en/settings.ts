@@ -205,7 +205,7 @@ export const strings = {
     themeLight: 'Light',
     themeGrain: 'Grain',
     /** One plain line under the theme row: what the chosen one does. */
-    themeResult: { system: 'Follows this computer, light or dark as it is set.', dark: 'Light text on dark grounds, easier at night.', light: 'Dark text on light grounds, easier in daylight.', grain: 'Dark, over a soft grain from light to black.' },
+    themeResult: { system: 'Follows this device, light or dark as it is set.', dark: 'Light text on dark grounds, easier at night.', light: 'Dark text on light grounds, easier in daylight.', grain: 'Dark, over a soft grain from light to black.' },
     reading: 'Reading',
     font: 'Text font',
     /** What the reading studies found, behind the label's "i": why there is a choice at all. */
@@ -419,7 +419,7 @@ export const strings = {
     transcripts: {
       heading: 'Conversation storage',
       info: 'What this machine keeps of a conversation as it ages. A compacted conversation keeps every message, the reasoning, every tool call with its output and every error; the agent\'s own files of it are compressed.',
-      help: 'What this machine keeps of a conversation as it ages. Delete: a deleted conversation is compacted at once and erased after 7 days. Classic: a deleted conversation is compacted after 7 days and kept for audits, its images erased after 30 days. Storage: everything stays, compacted after 30 days without activity. Custom sets each delay. A compacted conversation keeps every message, the reasoning, every tool call with its output and every error; the agent\'s own files of it are compressed. Usage and costs are kept in every mode.',
+      help: 'What this machine keeps of a conversation as it ages. Delete: a deleted conversation is compacted at once and erased after 7 days. Classic: a deleted conversation is compacted after 7 days and kept for audits, its images erased after 30 days. Storage: everything stays, compacted after 30 days without activity. Custom sets each delay. A compacted conversation keeps every message, the reasoning, every tool call with its output and every error; the agent\'s own files of it are compressed. Usage and costs are kept in every mode. Sessions no conversation uses can be compacted after 7 days too, those in ~/.claude and ~/.codex included, which a terminal then no longer resumes.',
       modes: {
         delete: { name: 'Delete', line: 'This preset erases a deleted conversation after 7 days' },
         classic: { name: 'Classic', line: 'A deleted conversation stays, compacted' },
@@ -467,6 +467,8 @@ export const strings = {
       unlinkedTopic: 'Sessions no conversation uses',
       unlinkedTip: 'Left by conversations erased before a mode was picked, and by agents working for other agents. Compacting keeps them for audits; nothing here erases them.',
       unlinkedCompact: 'Compact them',
+      unlinkedAuto: 'Compact sessions no conversation uses',
+      unlinkedAutoHint: 'After 7 days without activity, in ~/.claude and ~/.codex too. A terminal can no longer resume a session once it is compacted.',
     },
     /** The worktrees a thread leaves on disk, and their removal by hand. */
     worktrees: {

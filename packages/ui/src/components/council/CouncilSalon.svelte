@@ -256,7 +256,7 @@
   {:else if reader.missing}
     <p class="placeholder" data-testid="council-missing">{labels.missing}</p>
   {:else if !council}
-    <p class="placeholder" data-testid="council-loading">{labels.loading}</p>
+    <p class="placeholder loading-notice" data-testid="council-loading">{labels.loading}</p>
   {:else}
     <header class="head">
       <SurfaceHead><div class="title-row">
@@ -451,7 +451,7 @@
   .closed { margin: 0; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); color: var(--color-muted-foreground); font-size: var(--text-sm); text-align: center; }
 
   /* `--dur-2` is all but zero when motion is reduced (app.css). */
-  .fade { animation: arrive var(--dur-2) var(--ease-out-quint); }
+  .fade { animation: arrive var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   @keyframes arrive { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .send :global(.spinner) { animation: none; } }
 

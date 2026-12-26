@@ -14,20 +14,24 @@ whole. A queued turn keeps what it was accepted with.
 
 | Agent | Effort during a turn | Speed during a turn |
 | --- | --- | --- |
-| Claude | `applyFlagSettings`, from the next request | off at once; on with the next turn |
+| Claude | next turn | off at once; on with the next turn |
 | Codex | `turn/settings/update`, from the next request | same request, as the service tier |
 | ACP agents | `session/set_config_option`, as the agent applies it | none in the protocol |
 | pi | `set_thinking_level`, from the next model call | none |
 | dsh | `agent.model.select`, from the next model call | none |
 | Grok, Muse, Antigravity | next turn | next turn |
 
-Checked on 2026-10-07. Claude CLI 2.1.291: the tool hooks of the same turn
-reported the new effort, and answers went from `fast` to `standard` after the
-switch off. Codex 0.160.1, against an endpoint that records requests: the
-second request of the turn carried the new `reasoning.effort` and
-`service_tier`. Codex needs the `step_model_switching` feature on the thread
-and the `experimentalApi` capability, which Boite sets; a Codex without them
-refuses once and keeps the next-turn behaviour. OpenCode 1.18.35 answered the
+Claude CLI 2.1.357, checked on 2026-12-24 against an endpoint that records
+requests: `applyFlagSettings` accepts another effort during a turn, and every
+later request of that turn still carries the one it began with. So the turn
+keeps saying that one, and the next turn has the new one. With 2.1.291, on
+2026-10-07, answers went from `fast` to `standard` after the switch off.
+
+Codex 0.179.0, checked on 2026-12-24 the same way: the second request of the
+turn carried the new `reasoning.effort`. Codex needs the `step_model_switching`
+feature on the thread and the `experimentalApi` capability, which Boite sets; a
+Codex without them, or a model that its own list does not have, refuses once
+and keeps the next-turn behaviour. OpenCode 1.18.35 answered the
 option change during a tool call and finished its prompt. pi was read in
 source (`pi-agent-core` 1.0.4), not run. Grok takes its effort inside
 `session/set_model`, untested during a prompt; Muse and Antigravity have no

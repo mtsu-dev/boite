@@ -13,6 +13,7 @@
   import { titleSlot } from '../../lib/title-slot.svelte';
   import type { AgentPane } from '../../lib/store/layout.svelte';
   import type { Store } from '../../lib/store.svelte';
+  import { keptText } from '../../lib/kept-words';
   import { fill, strings } from '../../lib/strings';
   import { workspace, type Machine } from '../../lib/workspace.svelte';
   import ChatView from '../ChatView.svelte';
@@ -303,7 +304,7 @@
         {#snippet actions()}<button type="button" class="small" onclick={() => { view.error = ''; void view.refresh(); }}>{labels.retry}</button>{/snippet}
       </Notice></div>
     {/if}
-    {#if snapshot && store.connection !== 'ready'}<div class="agent-error"><Notice icon={WifiOff} detail={labels.stale} /></div>{/if}
+    {#if snapshot && store.connectionShown !== 'ready'}<div class="agent-error"><Notice icon={WifiOff} detail={labels.stale} /></div>{/if}
 
     {#if focus}
       <header class="agents-detail-head">
@@ -320,7 +321,7 @@
     {:else if thread && agent}
       {#if narrow.current}<AgentHeader {store} {view} {agent} {status} {thread} onpane={next => { pane = pane === next ? null : next; }} onback={back} />{/if}
       {#if status?.problem && agent.status !== 'archived'}
-        <AgentProblem {view} {agent} problem={status.problem} onfix={() => { pane = 'settings'; }} />
+        <AgentProblem {view} {agent} problem={keptText(status.problem)} onfix={() => { pane = 'settings'; }} />
       {/if}
       <div class="agents-chat">
         <ChatView {store} {locked} />

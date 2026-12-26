@@ -110,7 +110,7 @@ function currentView(): View | null {
 export function exists(view: View): boolean {
   const { store } = view;
   if (store !== workspace.active && !workspace.machines.some((machine) => machine.store === store)) return false;
-  if (view.page === 'thread') return store.threads.some((thread) => thread.id === view.threadId);
+  if (view.page === 'thread') return store.rowOf(view.threadId) !== undefined;
   if (view.page === 'draft') return view.projectId === null || store.projects.some((project) => project.id === view.projectId);
   // A client that is no longer the owner has no Contacts page to show.
   if (view.page === 'incidents') return experimentOn('incidents') && (view.projectId === null || store.projects.some(project => project.id === view.projectId));
@@ -122,7 +122,12 @@ async function show(view: View): Promise<void> {
   const { store } = view;
   if (view.page === 'thread') return workspace.select(store, view.threadId);
   if (view.page === 'draft' && view.projectId !== null) return workspace.select(store, undefined, view.projectId);
-  if (workspace.active !== store) await workspace.select(store);
+  if (workspace.active !== store) {
+    const arrival = workspace.select(store), asked = store.navigationGeneration;
+    await arrival;
+    // Something else was opened while that machine answered: a view asked for before it does not come over it.
+    if (workspace.active !== store || store.navigationGeneration !== asked) return;
+  }
   if (view.page === 'draft') store.startDraft(null);
   else if (view.page === 'settings') store.showSettings(view.tab);
   else if (view.page === 'incidents') store.showIncidents(view.projectId, view.incidentId, view);

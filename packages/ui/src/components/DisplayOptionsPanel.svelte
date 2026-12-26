@@ -279,7 +279,7 @@
     box-shadow: var(--shadow-overlay);
     font-size: var(--text-sm);
     z-index: 40;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
     transform-origin: top right;
     outline: none;
   }

@@ -14,6 +14,7 @@
   import { experimentOn } from '../lib/experiments.svelte';
   import { explainKeybindingError } from '../lib/keybinding-problems';
   import { fill, strings } from '../lib/strings';
+  import { PageParts } from '../lib/page-parts.svelte';
   import type { Store } from '../lib/store.svelte';
 
   let { store }: { store: Store } = $props();
@@ -25,6 +26,8 @@
   let filter = $state('');
   /** The row listening for keys, which of its keys the press replaces (its count: a new one), and what is held so far. */
   let recording = $state<{ id: KeybindingCommand; index: number } | null>(null);
+  /** Each group as a part, then the file: a row is 52 px at least (`SettingField`). A row that records can be in any of them. */
+  const parts = new PageParts([...COMMAND_GROUPS.map(({ commands }) => commands.length * 52), 100], () => store.settingsSection !== null || recording !== null);
   let held = $state<string[]>([]);
   /**
    * Keys for a command, one of which another command already answers to where
@@ -418,7 +421,7 @@
     </SettingsSection>
   {/if}
 
-  {#each groups as group (group.id)}
+  {#each groups.filter((_, index) => parts.has(index)) as group (group.id)}
     <SettingsSection id="settings-keys-{group.id}" title={strings.keyboard.groups[group.id]}>
       {#each group.rows as row (row.id)}
         {#snippet conflictNote()}
@@ -497,16 +500,18 @@
     <p class="intro">{strings.keyboard.noMatch}</p>
   {/each}
 
-  <SettingsSection id="settings-keybinding-file" title={strings.keyboard.file} info={strings.keyboard.fileHint}>
-    <div class="file">
-      <span class="mono path" data-testid="keybindings-path" title={store.keybindings?.path ?? ''}>{store.keybindings?.path ?? ''}</span>
-      {#if store.pickerAvailable}
-        <button type="button" data-testid="keybindings-open" disabled={!store.keybindings} onclick={() => void openFile()}><span class="ui-label">{strings.keyboard.openFile}</span></button>
-      {:else}
-        <button type="button" data-testid="keybindings-copy" disabled={!store.keybindings} onclick={() => void store.copy(store.keybindings?.path ?? '')}><span class="ui-label">{strings.keyboard.copyPath}</span></button>
-      {/if}
-    </div>
-  </SettingsSection>
+  {#if parts.has(groups.length)}
+    <SettingsSection id="settings-keybinding-file" title={strings.keyboard.file} info={strings.keyboard.fileHint}>
+      <div class="file">
+        <span class="mono path" data-testid="keybindings-path" title={store.keybindings?.path ?? ''}>{store.keybindings?.path ?? ''}</span>
+        {#if store.pickerAvailable}
+          <button type="button" data-testid="keybindings-open" disabled={!store.keybindings} onclick={() => void openFile()}><span class="ui-label">{strings.keyboard.openFile}</span></button>
+        {:else}
+          <button type="button" data-testid="keybindings-copy" disabled={!store.keybindings} onclick={() => void store.copy(store.keybindings?.path ?? '')}><span class="ui-label">{strings.keyboard.copyPath}</span></button>
+        {/if}
+      </div>
+    </SettingsSection>
+  {/if}
 </div>
 
 <style>

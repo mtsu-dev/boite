@@ -3,7 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   palette: {
-    placeholder: 'Cherchez une conversation, un message, un projet, un fichier ou une commande',
+    placeholder: 'Conversations, messages, projets, fichiers, commandes',
     searchAll: 'Tout chercher',
     mentions: 'Mentions dans les messages',
     searching: 'Recherche dans les messages et pièces jointes',

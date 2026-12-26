@@ -13,6 +13,7 @@ import { fill, strings } from './strings';
 import { threadMenuItems, threadToolItems } from './thread-menu';
 import { undo } from './undo.svelte';
 import { workspace } from './workspace.svelte';
+import { threadList } from '../test/thread-list';
 
 const opened: { store: Store; client: FakeClient }[] = [];
 
@@ -220,7 +221,7 @@ test('New conversation follows Edit once the mochi has a conversation, on a phon
   const { view, page, call, actions } = machine(profile);
   const thread = { id: 't-mira', status: 'running' };
   Object.assign(view.snapshot!, { sessions: [{ agentId: 'mira', threadId: 't-mira' }] });
-  Object.assign(view.store, { threads: [thread] });
+  Object.assign(view.store, threadList([thread as never]));
   const labels = strings.agents.newConversation;
   const note = vi.spyOn(confirm, 'note').mockResolvedValueOnce(null);
   pickAgentAction(view, profile, 'new-session', actions);

@@ -3,6 +3,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minimize2, X, GripHorizontal, PanelRightClose, PanelsTopLeft } from '@lucide/svelte';
   import { floatingPanel, RESIZE_DIRECTIONS } from '../lib/floating-panel';
+  import { focusedElement, focusWithin } from '../lib/focus';
   import { browserBridge } from '../lib/browser-bridge';
   import { panelStrip } from '../lib/panel-strip.svelte';
   import { longPress } from '../lib/long-press';
@@ -52,17 +53,20 @@
   import PluginTabSurface from './PluginTabSurface.svelte';
   import { pluginUi } from '../lib/plugin-ui.svelte';
   import { workspace } from '../lib/workspace.svelte';
-  import { mochiPanel } from '../lib/mochi-panel.svelte';
+  import { DESK_MAX, deskAlone } from '../lib/mochi-panel.svelte';
 
   let {
     store,
     panel,
+    still = false,
     closing = false,
     attach,
     onexit
   }: {
     store: Store;
     panel: BoundPanel;
+    /** It comes with the conversation it belongs to: no entrance of its own. */
+    still?: boolean;
     /** Set by `App.svelte` while the panel plays its exit, just before it unmounts. */
     closing?: boolean;
     attach: (node: HTMLElement) => { destroy: () => void };
@@ -141,10 +145,7 @@
   let surfaces = $derived(panel.surfaces);
   let active = $derived(panel.active);
   let empty = $derived(surfaces.length === 0);
-  /** A bot's desk alone keeps the side card's form, at a column's width; its screen takes the panel's own width. */
-  let deskOnly = $derived(!phone && !rightPanel.floating && surfaces.length === 1 && surfaces[0]!.kind === 'desk' && mochiPanel.tab !== 'screen');
-  /** A bot's desk alone stays a side column at any panel width: the chat beside it is the page. */
-  const DESK_MAX = 380;
+  let deskOnly = $derived(!phone && !rightPanel.floating && deskAlone(surfaces));
 
   /** The user's own browser needs the shell's webview, or the iframe a test page paints. */
   function available(kind: SurfaceKind): boolean {
@@ -184,9 +185,17 @@
     panel.open(kind);
   }
 
+  /** The card or the file's row pressed goes with the surface it was in: the tab that shows now takes the keys, unless its surface did. */
+  $effect.pre(() => {
+    void panel.activeSurfaceId;
+    if (!focusWithin(root)) return;
+    void tick().then(() => { if (!focusedElement()) tabs?.querySelector<HTMLElement>('[aria-selected=true]')?.focus({ preventScroll: true }); });
+  });
+
   /** A card's letter while the launcher shows and the panel has the pointer or the focus. */
   function onWindowKey(event: KeyboardEvent): void {
-    if (!empty || !near) return;
+    // A narrow window keeps the panel under Settings.
+    if (!empty || !near || store.page === 'settings') return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target;
     if (
@@ -298,6 +307,7 @@
 
 <aside
   class="panel framed"
+  class:still
   class:over
   class:maximized={rightPanel.maximized}
   class:floating={rightPanel.floating}
@@ -540,21 +550,23 @@
     /* It comes in from the window's right edge and the chat narrows with it,
        at its own width all along, so nothing inside rewraps on the way. */
     --slide-room: calc(var(--panel-width) + var(--frame-gap));
-    animation: slide-left var(--motion-duration) var(--motion-curve);
+    animation: slide-left var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
 
+  .panel.still { animation: none; }
+
   .panel.closing {
-    animation: slide-right-out var(--motion-duration) var(--motion-curve);
+    animation: slide-right-out var(--motion-duration) var(--motion-curve) var(--motion-lead);
     pointer-events: none;
   }
 
   /* Maximized, it already fills the room the chat leaves: it fades in place. */
   .panel.maximized {
-    animation: fade var(--dur-3) var(--ease-out-quint);
+    animation: fade var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
 
   .panel.maximized.closing {
-    animation: fade-out var(--dur-2) var(--ease-out-quint);
+    animation: fade-out var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .panel.maximized {
@@ -716,7 +728,7 @@
      backwards only: a transform left on after the end would hold the surface's
      fixed children. */
   .surface:global([data-arriving]) {
-    animation: surface-fade var(--motion-duration) var(--motion-curve) backwards;
+    animation: surface-fade var(--motion-duration) var(--motion-curve) var(--motion-lead) backwards;
   }
   @keyframes surface-fade { from { opacity: 0.4; transform: translateX(var(--arrive-x, 0px)); } }
   /* A cut under reduced motion, whatever the duration tokens say. */
@@ -748,8 +760,11 @@
     box-shadow: var(--shadow-overlay);
     /* Over the chat it takes no room: it slides across from the right edge. */
     --slide-room: calc(100% + var(--frame-gap));
-    animation: slide-over-left var(--motion-duration) var(--motion-curve);
+    animation: slide-over-left var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
+
+  /* The guide's card holds the right edge: the panel stands beside it, not under it. */
+  :global(.body.touring) .panel:where(.over) { right: calc(var(--tour-width) + 3 * var(--frame-gap)); }
 
   /* Maximized over the chat, it covers the chat whole: at the over width it left a strip of scrim where the chat was. */
   .panel.maximized:where(.over) {
@@ -759,7 +774,7 @@
 
   .panel.closing:where(.over),
   .panel.maximized.closing:where(.over) {
-    animation: slide-over-right-out var(--motion-duration) var(--motion-curve);
+    animation: slide-over-right-out var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
 
   .sheet-scrim:where(.over) {
@@ -772,11 +787,11 @@
     border: none;
     border-radius: 0;
     background: var(--color-scrim);
-    animation: fade var(--motion-duration) var(--motion-curve);
+    animation: fade var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
 
   .sheet-scrim.closing:where(.over) {
-    animation: fade-out var(--motion-duration) var(--motion-curve);
+    animation: fade-out var(--motion-duration) var(--motion-curve) var(--motion-lead);
     pointer-events: none;
   }
 
@@ -788,7 +803,7 @@
     .strip { gap: 6px; flex-wrap: nowrap; }
     .strip :global(.panel-door) { margin-left: auto; }
     /* Two lines at most, as every phone title. */
-    .thread-line { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-base); font-weight: 600; line-height: 1.2; color: var(--color-foreground); }
+    .thread-line { flex: 1; min-width: 0; padding-top: 2px; margin-top: -2px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-base); font-weight: 600; line-height: 1.2; color: var(--color-foreground); }
 
     .panel,
     .panel.maximized {
@@ -802,12 +817,12 @@
       box-sizing: border-box;
       padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
       /* A screen of its own: it slides in over the conversation and back out, opaque all the way, as the conversation does over the list. */
-      animation: screen-in var(--dur-3) var(--motion-curve);
+      animation: screen-in var(--dur-3) var(--motion-curve) var(--motion-lead);
     }
 
     .panel.closing,
     .panel.maximized.closing {
-      animation: screen-out var(--dur-3) var(--motion-curve);
+      animation: screen-out var(--dur-3) var(--motion-curve) var(--motion-lead);
     }
 
     .sheet-scrim {
@@ -831,7 +846,7 @@
   }
   /* A floating panel appears where it was left and fades away from there. */
   .panel.floating:not(.closing) { animation: none; }
-  .panel.floating.closing { animation: fade-out var(--dur-2) var(--ease-out-quint); }
+  .panel.floating.closing { animation: fade-out var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   /* Once in, maximizing, docking or a narrower window changes the entrance
      rule; without this the new one would play again on the open panel. */
   .panel.entered:not(.closing) { animation: none; }

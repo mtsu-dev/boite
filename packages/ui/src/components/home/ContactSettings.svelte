@@ -116,7 +116,7 @@
   .configure { flex: none; gap: 4px; }
   .configure :global(svg) { transition: transform var(--dur-2) var(--ease-out-quint); }
   .configure :global(svg.turned) { transform: rotate(180deg); }
-  .more { border-top: 1px solid var(--color-border); animation: rise var(--dur-3) var(--ease-out-quint); }
+  .more { border-top: 1px solid var(--color-border); animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   /* A narrow page wraps what follows a label under it, rather than squeezing the label to a word a line. */
   :global(.settings .page) .switch-row { flex-wrap: wrap; row-gap: 8px; }
   :global(.settings .page) .switch-row .text { flex: 1 1 240px; }

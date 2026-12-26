@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { PromptObserver } from '../test/resize-observer';
 import { CHIPS_SNUG, CHIPS_TIGHT, fitChipWords } from './chip-words';
 
 /** A row whose widths jsdom does not lay out: the test says them, words shown or not. */
@@ -9,14 +10,31 @@ function row(widths: { row: number; box: number; label: number; labelBox: number
   const tight = () => node.classList.contains(CHIPS_TIGHT);
   const snug = () => node.classList.contains(CHIPS_SNUG);
   Object.defineProperty(node, 'scrollWidth', { get: () => tight() ? widths.tightRow ?? widths.row : snug() ? widths.snugRow ?? widths.row : widths.row });
-  Object.defineProperty(node, 'clientWidth', { get: () => widths.box });
+  Object.defineProperty(node, 'clientWidth', { configurable: true, get: () => widths.box });
   Object.defineProperty(label, 'scrollWidth', { get: () => widths.label });
   Object.defineProperty(label, 'clientWidth', { get: () => widths.labelBox });
   document.body.append(node);
   return node;
 }
 
-afterEach(() => { document.body.innerHTML = ''; });
+beforeEach(() => { vi.stubGlobal('ResizeObserver', PromptObserver); });
+afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals(); });
+
+test('the widths wait for the layout that draws the row, and a row made narrower folds in the frame that draws it', () => {
+  let laidOut!: () => void;
+  vi.stubGlobal('ResizeObserver', class { constructor(heard: () => void) { laidOut = heard; } observe() {} disconnect() {} });
+  const widths = { row: 520, box: 600, label: 40, labelBox: 40, tightRow: 300 };
+  const node = row(widths);
+  const width = vi.spyOn(node, 'clientWidth', 'get');
+  const stop = fitChipWords(node);
+  expect(width).not.toHaveBeenCalled();
+  laidOut();
+  expect(node.classList.contains(CHIPS_TIGHT)).toBe(false);
+  widths.box = 420;
+  laidOut();
+  expect(node.classList.contains(CHIPS_TIGHT)).toBe(true);
+  stop();
+});
 
 test('a narrow row whose words fit keeps them', () => {
   const node = row({ row: 380, box: 420, label: 40, labelBox: 40 });

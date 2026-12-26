@@ -275,66 +275,86 @@ test('Settings keeps an error at the foot of its page, which gives way for it, n
   } finally { slot.destroy(); }
 });
 
-test('a toast held while a thread loads un-holds once loading ends even when autoscroll fires scroll events continuously', () => {
-  vi.useFakeTimers();
+/** What one frame of the page does: the changes reach their watcher, then the frame's own work runs. */
+const nextFrame = async (): Promise<void> => {
+  await Promise.resolve();
+  await new Promise((done) => requestAnimationFrame(done));
+};
+
+test('a page that comes, loads or leaves moves the notice in the frame that draws it, and nothing is read in between', async () => {
+  window.innerWidth = 1440;
+  const timers = vi.spyOn(window, 'setInterval');
+  const bar = box('titlebar', { top: 0, bottom: 48, left: 300, right: 1440, height: 48, width: 1140 });
+  const read = vi.spyOn(bar, 'getBoundingClientRect');
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
   try {
-    window.innerWidth = 1440;
-    window.innerHeight = 768;
+    expect(toast.dataset.slot).toBe('end');
+    const page = box('settings-page', { top: 48, bottom: 792, left: 300, right: 1432, height: 744, width: 1132 });
+    page.dataset.cornerAnchor = 'settings';
+    await nextFrame();
+    expect(toast.dataset.slot).toBe('bottom');
+    expect(page.style.getPropertyValue('--corner-room')).toBe('56px');
+    page.remove();
+    await nextFrame();
+    expect(toast.dataset.slot).toBe('end');
+    expect(toast.style.getPropertyValue('--toast-top')).toBe('60px');
+
     const loading = box('thread-loading', { top: 48, bottom: 700, left: 300, right: 1300, height: 652, width: 1000 });
-    const toast = document.createElement('div');
-    Object.defineProperty(toast, 'offsetHeight', { value: 40 });
-    document.body.append(toast);
-    const slot = toastSlot(toast);
-    try {
-      expect(toast.dataset.held).toBe('');
-      loading.remove();
-      box('timeline', { top: 48, bottom: 700, left: 300, right: 1300, height: 652, width: 1000 });
-      // Continuous autoscroll ticks faster than the 250ms scroll debounce must not trap a held toast.
-      for (let i = 0; i < 4; i++) {
-        window.dispatchEvent(new Event('scroll'));
-        vi.advanceTimersByTime(100);
-      }
-      expect(toast.dataset.held).toBeUndefined();
-      expect(toast.dataset.slot).toBe('end');
-    } finally { slot.destroy(); }
-  } finally {
-    vi.useRealTimers();
-  }
+    await nextFrame();
+    expect(toast.dataset.held).toBe('');
+    loading.remove();
+    const timeline = box('timeline', { top: 48, bottom: 700, left: 300, right: 1300, height: 652, width: 1000 });
+    await nextFrame();
+    expect(toast.dataset.held).toBeUndefined();
+
+    // An answer that streams and a scroll through it ask nothing.
+    const asked = read.mock.calls.length;
+    for (let word = 0; word < 5; word += 1) {
+      timeline.append(document.createElement('p'));
+      window.dispatchEvent(new Event('scroll'));
+      await nextFrame();
+    }
+    expect(read.mock.calls.length).toBe(asked);
+    expect(timers).not.toHaveBeenCalled();
+  } finally { slot.destroy(); timers.mockRestore(); }
 });
 
-test('notify-corner pauses its 300 ms poll while hidden and re-places immediately when shown again', () => {
-  vi.useFakeTimers();
-  let hidden = false;
-  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
-  const setIntervalSpy = vi.spyOn(window, 'setInterval');
-  const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
+test('on a phone the notice goes with the conversation that slides in, never over its composer', async () => {
+  window.innerWidth = 390;
+  window.innerHeight = 844;
+  const header = box('mobile-header', { top: 0, bottom: 56, left: 0, right: 390, height: 56, width: 390 });
+  header.className = 'mobile-header';
+  const list = box('mobile-list', { top: 56, bottom: 780, left: 0, right: 390, height: 724, width: 390 });
+  const card = document.createElement('div');
+  Object.defineProperty(card, 'offsetHeight', { value: 80 });
+  document.body.append(card);
+  const corner = notifyCorner(card);
   try {
-    window.innerWidth = 1440;
-    window.innerHeight = 768;
-    const bar = box('titlebar', { top: 0, bottom: 48, left: 0, right: 1440, height: 48, width: 1440 });
-    const toast = document.createElement('div');
-    Object.defineProperty(toast, 'offsetHeight', { value: 40 });
-    document.body.append(toast);
-    const slot = toastSlot(toast);
-    try {
-      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
-      expect(toast.style.getPropertyValue('--toast-top')).toBe('60px');
-      hidden = true;
-      document.dispatchEvent(new Event('visibilitychange'));
-      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
-      // Title bar moved while hidden: no poll runs until visible, then it re-places immediately.
-      bar.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, bottom: 64, left: 0, right: 1440, width: 1440, height: 64 } as DOMRect);
-      vi.advanceTimersByTime(1_500);
-      expect(toast.style.getPropertyValue('--toast-top')).toBe('60px');
-      hidden = false;
-      document.dispatchEvent(new Event('visibilitychange'));
-      expect(toast.style.getPropertyValue('--toast-top')).toBe('76px');
-      expect(setIntervalSpy).toHaveBeenCalledTimes(2);
-    } finally { slot.destroy(); }
-  } finally {
-    vi.restoreAllMocks();
-    vi.useRealTimers();
-  }
+    expect(list.style.getPropertyValue('--corner-room')).toBe('96px');
+    expect(list.dataset.stays).toBe('');
+    // The first frame of the slide: both screens are drawn, the conversation still a screen's width to the right.
+    header.dataset.slide = 'push';
+    const timeline = box('timeline', { top: 56, bottom: 700, left: 390, right: 780, height: 644, width: 390 });
+    box('composer', { top: 700, bottom: 844, left: 390, right: 780, height: 144, width: 390 });
+    await nextFrame();
+    expect(list.style.getPropertyValue('--corner-room')).toBe('');
+    expect(timeline.style.getPropertyValue('--corner-room')).toBe('96px');
+    expect(card.style.getPropertyValue('--toast-top')).toBe('612px');
+    expect(card.style.getPropertyValue('--toast-left')).toBe('195px');
+    // Only a page that stays in front glides its foot: in the slide, each step laid the conversation out again.
+    expect(list.dataset.stays).toBeUndefined();
+    expect(timeline.dataset.stays).toBeUndefined();
+    delete header.dataset.slide;
+    timeline.remove();
+    await nextFrame();
+    expect(list.style.getPropertyValue('--corner-room')).toBe('96px');
+    expect(list.dataset.stays).toBeUndefined();
+  } finally { corner.destroy(); }
+  expect(list.style.getPropertyValue('--corner-room')).toBe('');
+  expect(list.dataset.stays).toBe('');
 });
 
 test('a phone keeps arriving cards out of a decision when the keyboard takes the timeline', () => {
@@ -352,4 +372,17 @@ test('a phone keeps arriving cards out of a decision when the keyboard takes the
     window.dispatchEvent(new Event('resize'));
     expect(card.dataset.held).toBeUndefined();
   } finally { corner.destroy(); }
+});
+
+test('on a phone on its side a toast taller than what is left over the composer stays whole on the screen', () => {
+  window.innerWidth = 390;
+  window.innerHeight = 390;
+  box('timeline', { top: 60, bottom: 94, left: 0, right: 390, height: 34, width: 390 });
+  box('composer', { top: 94, bottom: 390, left: 0, right: 390, height: 296, width: 390 });
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 106 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
+  expect(toast.style.getPropertyValue('--toast-top')).toBe('8px');
+  slot.destroy();
 });

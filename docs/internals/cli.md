@@ -78,7 +78,8 @@ each tool made up a third of the tool list
 bounded to 256 KiB; larger values return `truncated: true`, measured bytes and
 an explicit preview instead of pretending the output is complete. Read smaller
 pages to recover transcript output. Do not repeat a mutation to recover a
-truncated response. The stdio input frame is limited to 64 KiB.
+truncated response. A stdio message holds at most 2 MiB; a larger one
+is answered with an error, and the next one is read.
 
 Implementation: `crates/cli/src/mcp.rs`, with the tools and their schemas in
 `mcp/tools.json` and the check of what a call gives in `mcp/schema.rs`. No SDK
@@ -625,6 +626,7 @@ boite journal-check [table rowid] [--limit <n>]
                                  read-only journal diagnostics, owner only (see Diagnostics)
 boite ask <question> [option ...] [--multiple] [--open <url>]
 boite ask <title> <line> ... --decide --not-done <text> [--review <what>]
+boite ask list|show <question-id>
 boite secret list
 boite secret ask <NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>]
 boite secret write <ref> --env-file <path> --key <VAR> [--allow-unignored]
@@ -746,7 +748,8 @@ thread without part of the user's setup ([context modes](context-modes.md)).
 `--worktree` runs the child in a git worktree of its own instead of the
 parent's checkout ([delegation](delegation.md#children-in-their-own-worktree)).
 `delegate send` to a child that waits on a question answers that question, and
-`delegate wait` returns `needs_input` as soon as a child asks something
+`delegate wait` returns `needs_input` as soon as a child asks something, and
+without an id also when a step of a workflow does
 ([delegation](delegation.md#questions-from-a-child)).
 
 `delegate council` has 2 to 6 models (three
@@ -1055,7 +1058,8 @@ or claimed cards, with the count in the refusal; the user's adds have no limit.
 `ask` draws a question card in the thread without stopping the agent: the
 thread does not turn `waiting` and the card stays open after the turn ends.
 `ask list` lists the calling thread's pending questions without creating a
-card, like `questions <thread-id>` for that same thread. `ask help` shows usage.
+card, like `questions <thread-id>` for that same thread, and `ask show <id>`
+reads one of them. `ask help` shows usage.
 A core restart keeps it too: an open card is read back from the journal at
 startup, for as long as events are kept (30 days).
 Each extra argument is an option label; with none the question takes free
@@ -1483,13 +1487,12 @@ owns the record format, rotation, anonymization and query bounds.
 anything (`journal.inspect`): a message or a turn whose thread is gone, a turn
 filed under another thread, a message still streaming after its turn ended,
 JSON that does not parse or is too large, and similar. A thread in the trash or
-of a removed project is not gone, nor is what a rewind can still put back. It
-prints how many rows it checked and one line per issue, at most 100 rows a page
-(`--limit`, up to 200). When rows remain it prints the command for the next
-page, `boite journal-check <table> <rowid>`. It is owner only: from the owner's
-terminal it needs no thread, and inside a thread's agent environment it is
-refused.
-`--json` keeps the result.
+of a removed project is not gone, nor is what a rewind can still put back, and
+what is being erased is skipped. It prints how many rows it checked and one
+line per issue, at most 100 rows a page (`--limit`, up to 200). When rows
+remain it prints the command for the next page, `boite journal-check <table>
+<rowid>`. It is owner only: from the owner's terminal it needs no thread, and
+inside a thread's agent environment it is refused. `--json` keeps the result.
 
 ## Transcripts
 

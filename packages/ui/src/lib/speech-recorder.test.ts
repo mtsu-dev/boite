@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { SpeechRecorder, pcmWav, audioBase64, microphoneError } from './speech-recorder';
+import { SpeechRecorder, pcmWav, audioBase64, fetchCaptureScript, microphoneError } from './speech-recorder';
 import { strings } from './strings';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -19,6 +19,14 @@ test('capture cancellation releases a microphone granted after the component was
   recorder.dispose(); grant(stream); await started;
   expect(stop).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('the capture script is asked for once, and again only when it did not come', async () => {
+  const asked = vi.fn().mockRejectedValueOnce(new TypeError('no link')).mockImplementation(async () => new Response('script'));
+  vi.stubGlobal('fetch', asked);
+  for (let time = 0; time < 4; time++) { fetchCaptureScript(); await new Promise(resolve => setTimeout(resolve)); }
+  expect(asked).toHaveBeenCalledTimes(2);
+  expect(String(asked.mock.calls[0]![0])).toContain('speech-worklet');
 });
 
 test('microphone denial closes the audio context and reports a useful permission message', async () => {

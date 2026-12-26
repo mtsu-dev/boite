@@ -6,6 +6,7 @@
   import { count as formatCount, projectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import { recentPreferences } from '../lib/recent.svelte';
+  import { revealGroup } from '../lib/reveal-group';
   import FailMark from './FailMark.svelte';
 
   /**
@@ -43,6 +44,10 @@
   const archived = $derived(archiveCount(entry.project, 'archived'));
   const archivedOpen = $derived(!collapsed && projectGroupOpen(entry, 'archived'));
   const archivedLabel = $derived(fill(archived === 1 ? strings.sidebar.projectArchivedThreadsOne : strings.sidebar.projectArchivedThreads, { count: String(archived), project: name }));
+  function toggleGroup(kind: 'done' | 'archived') {
+    toggleProjectGroup(entry, kind, collapsed);
+    void revealGroup(`${controls}-${kind}`);
+  }
   const workingLabel = $derived(fill(strings.sidebar.projectWorkingThreads, { count: String(working), project: name }));
 </script>
 
@@ -65,7 +70,7 @@
     <!-- A sidebar too narrow for a third count in the head: Archived comes down into the card, a row over its fold. -->
     <button type="button" class="ghost fold-toggle archived-fold" class:active={archivedOpen} data-testid="project-archived-fold-toggle" data-count={archived}
       title={archivedLabel} aria-label={archivedLabel} aria-expanded={archivedOpen} aria-controls="{controls}-archived"
-      onclick={() => toggleProjectGroup(entry, 'archived', collapsed)}>
+      onclick={() => toggleGroup('archived')}>
       <Archive size={12} aria-hidden="true" /><span class="ui-label">{strings.sidebar.archivedGroup}</span><span class="ui-label count">{formatCount(archived)}</span>
     </button>
   {/if}
@@ -79,14 +84,14 @@
   {#if done > 0 && !doneFilter.shown}
     <button type="button" class="ghost counter done" class:worded class:active={doneOpen} data-testid="project-done-toggle" data-count={done}
       title={doneLabel} aria-label={doneLabel} aria-expanded={doneOpen} aria-controls="{controls}-done"
-      onclick={() => toggleProjectGroup(entry, 'done', collapsed)}>
+      onclick={() => toggleGroup('done')}>
       {#if worded}<span class="mark-word"><CheckCheck size={14} aria-hidden="true" /><span class="ui-label word">{strings.sidebar.doneThreads}</span></span>{:else}<CheckCheck size={14} aria-hidden="true" />{/if}<span class="ui-label">{formatCount(done)}</span>
     </button>
   {/if}
   {#if archived > 0}
     <button type="button" class="ghost counter archived" class:worded class:active={archivedOpen} data-testid="project-archived-toggle" data-count={archived}
       title={archivedLabel} aria-label={archivedLabel} aria-expanded={archivedOpen} aria-controls="{controls}-archived"
-      onclick={() => toggleProjectGroup(entry, 'archived', collapsed)}>
+      onclick={() => toggleGroup('archived')}>
       {#if worded}<span class="mark-word"><Archive size={14} aria-hidden="true" /><span class="ui-label word">{strings.sidebar.archivedGroup}</span></span>{:else}<Archive size={14} aria-hidden="true" />{/if}<span class="ui-label">{formatCount(archived)}</span>
     </button>
   {/if}

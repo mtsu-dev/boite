@@ -700,7 +700,7 @@ by name.
 
 An independent conversation and a move to another repository use the target
 repository's default branch. Boite asks its configured remote for the current
-commit with a short timeout. Offline, Boite uses the cached remote-tracking
+commit, and an agent waits 2.5 s for it at most. Without an answer, Boite uses the cached remote-tracking
 ref if the local branch is missing or strictly behind. It keeps the local
 branch when the tips diverge. For a local
 repository, Boite uses `init.defaultBranch`, `main`, `master`, or the only

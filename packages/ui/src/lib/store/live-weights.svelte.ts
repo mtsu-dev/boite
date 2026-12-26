@@ -1,14 +1,17 @@
 import { projectMessage, type Message, type TransportOptions } from '@boite/contracts';
-import { READING_CACHE_BYTES, READING_CACHE_MESSAGES, messageChars } from '../reading-cache';
+import { PartFold } from '../part-fold.svelte';
+import { READING_CACHE_BYTES, READING_CACHE_MESSAGES, messageChars, partChars } from '../reading-cache';
 
 const BLOCK_MESSAGES = 64;
 type Weight = () => number;
 interface Compacted { messages: Message[]; bytes: number }
 interface Block { chars: Weight; compact: () => Compacted }
 
+const sum = (total: number, chars: number) => total + chars;
+const weight = new PartFold<number>(0, (total, part) => total + partChars(part), sum);
+
 /** Weights follow the reactive messages in this mounted timeline, including edits to a held part. */
 export class LiveWeights {
-  readonly #messages = new WeakMap<Message, Weight>();
   #pages = new WeakMap<readonly Message[], Block[]>();
   #activeBlocks = $derived.by(() => {
     const page = this.activePage();
@@ -59,45 +62,29 @@ export class LiveWeights {
   }
 
   message(message: Message): number {
-    return this.#messageWeight(message)();
-  }
-
-  #messageWeight(message: Message): Weight {
-    let read = this.#messages.get(message);
-    if (!read) {
-      const chars = $derived(messageChars(message));
-      this.#messages.set(message, read = () => chars);
-    }
-    return read;
+    return weight.of(message);
   }
 
   #blockWeight(page: readonly Message[], first: number): Block {
-    // Svelte skips tracking derived values read in the reaction that creates
-    // them. Prepare each block's readers separately from summing their weights.
-    const weights = $derived.by(() => {
-      const reads: { message: Message; chars: Weight }[] = [];
+    const messages = $derived.by(() => {
+      const held: Message[] = [];
       for (let at = first; at < first + BLOCK_MESSAGES; at++) {
         const message = page[at];
         if (!message) break;
-        reads.push({ message, chars: this.#messageWeight(message) });
+        held.push(message);
       }
-      return reads;
+      return held;
     });
-    const chars = $derived.by(() => {
-      let sum = 0;
-      for (const weight of weights) sum += weight.chars();
-      return sum;
-    });
+    const chars = $derived(messages.map(message => weight.of(message)).reduce(sum, 0));
     const compacted = $derived.by((): Compacted => {
       const options = this.transport();
-      const messages: Message[] = [];
       let chars = 0;
-      for (const weight of weights) {
-        const message = projectMessage(weight.message, options);
-        chars += message === weight.message ? weight.chars() : messageChars(message);
-        messages.push(message);
-      }
-      return { messages, bytes: chars * 2 };
+      const light = messages.map(message => {
+        const projected = projectMessage(message, options);
+        chars += projected === message ? weight.of(message) : messageChars(projected);
+        return projected;
+      });
+      return { messages: light, bytes: chars * 2 };
     });
     return { chars: () => chars, compact: () => compacted };
   }

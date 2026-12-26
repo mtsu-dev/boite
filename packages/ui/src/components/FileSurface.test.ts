@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
 import FileSurface from './FileSurface.svelte';
 import { strings } from '../lib/strings';
+import { threadList } from '../test/thread-list';
 
 const head = vi.hoisted(() => ({ room: 0 }));
 vi.mock('../lib/panel-tools.svelte', () => ({ panelTools: () => ({ back: null, slot: null, room: head.room }) }));
@@ -12,7 +13,7 @@ test.each([
   ['files.read path does not exist: run/agent.sock', strings.files.notFound, 'Boite looked for run/agent.sock in /work.']
 ])('a read refused with "%s" is named for what it is', async (error, title, detail) => {
   const props = {
-    store: { openThread: { id: 't', cwd: '/work' }, threads: [], owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    store: { openThread: { id: 't', cwd: '/work' }, ...threadList([]), owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'run/agent.sock' },
     panel: { read: async () => ({ ok: false, error }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
@@ -33,7 +34,7 @@ test.each([
 ])('a .pdf holding %j is previewed: %s', async (text, previewed) => {
   const content = { kind: 'binary', path: 'docs/report.pdf', bytes: text.length, modifiedAt: 0, mime: 'application/pdf', url: '/file/abc', data: btoa(text) };
   const props = {
-    store: { openThread: { id: 't', cwd: '/work' }, threads: [], owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    store: { openThread: { id: 't', cwd: '/work' }, ...threadList([]), owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'docs/report.pdf' },
     panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
@@ -55,7 +56,7 @@ test.each([[300, true], [0, false], [480, false]])('a head of %i px gives the fi
   head.room = room;
   const content = { kind: 'text', path: 'docs/README.md', bytes: 7, modifiedAt: 0, text: '# Notes', language: 'markdown' };
   const props = {
-    store: { openThread: { id: 't', cwd: '/work' }, threads: [], owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    store: { openThread: { id: 't', cwd: '/work' }, ...threadList([]), owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'docs/README.md' },
     panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
@@ -78,7 +79,7 @@ test.each([[300, true], [0, false], [480, false]])('a head of %i px gives the fi
 test.each([['image/png', 100], ['image/svg+xml', 871]])('a 48 px %s in a 418 px panel opens at %i%%', async (mime, percent) => {
   const content = { kind: 'image', path: 'pixmaps/logo', bytes: 1000, modifiedAt: 0, mime, url: '/file/logo' };
   const props = {
-    store: { openThread: { id: 't', cwd: '/work' }, threads: [], owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    store: { openThread: { id: 't', cwd: '/work' }, ...threadList([]), owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'pixmaps/logo' },
     panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
@@ -102,7 +103,7 @@ test.each([['image/png', 100], ['image/svg+xml', 871]])('a 48 px %s in a 418 px 
 test('a Markdown file opens as its page and switches to its source or both', async () => {
   const content = { kind: 'text', path: 'docs/NOTES.md', bytes: 40, modifiedAt: 0, text: '# Notes\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n', language: 'markdown' };
   const props = {
-    store: { openThread: { id: 't', cwd: '/work' }, threads: [], owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    store: { openThread: { id: 't', cwd: '/work' }, ...threadList([]), owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-md', kind: 'file', path: 'docs/NOTES.md' },
     panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;

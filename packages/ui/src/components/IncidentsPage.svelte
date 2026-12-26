@@ -255,7 +255,7 @@
       {/if}
     </div>
 
-    {#if board.loading}<p class="loading" role="status">{strings.incidents.loading}</p>{/if}
+    {#if board.loading}<p class="loading loading-notice" role="status">{strings.incidents.loading}</p>{/if}
     {#if !board.loading && (projectFilter && !projects.some(option => option.id === projectFilter) || !board.feeds.length)}
       <p class="empty">{strings.incidents.unavailable}
         {#if projectFilter}<button type="button" class="ghost" onclick={() => show(undefined, '')}>{strings.incidents.allProjects}</button>{/if}

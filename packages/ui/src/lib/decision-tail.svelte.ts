@@ -23,7 +23,7 @@ export const decisionTail = $state<{ away: boolean; card: HTMLElement | null; fo
  * this machine only knows by name.
  */
 export function questionsWaiting(store: Store, threadId: string): number {
-  const children = new Set(store.threads.filter((row) => row.parentThreadId === threadId && !row.archived).map((row) => row.id));
+  const children = new Set(store.glances.childrenOf(threadId).map(({ id }) => id));
   const near = (ask: { threadId: string }) => ask.threadId === threadId || children.has(ask.threadId);
   const questions = store.pendingQuestions.filter((question) => near(question) && docksByComposer(question));
   const held = new Set([...questions, ...store.pendingSecrets.filter(near)].map((ask) => ask.threadId));

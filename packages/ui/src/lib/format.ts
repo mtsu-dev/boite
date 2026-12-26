@@ -1,11 +1,13 @@
 import { fill, formatLocale, strings } from './i18n.svelte';
+import { whenIdle } from './idle';
 
 /*
  * Numbers, sizes and clocks, in the language the app is speaking.
  *
  * `Intl` objects are not free to build, and these are called once per row of
- * every list, so one set is made per formatting tag and kept. The tag comes
- * from `formatLocale()`: changing the language builds a second set and every
+ * every list, so each is built when it is first read and kept. All of them at
+ * once held the page for 100 ms under a person's first message. The tag comes
+ * from `formatLocale()`: changing the language begins a second set and every
  * row drawn after that reads the new one.
  */
 interface Formatters {
@@ -42,13 +44,26 @@ class Grouped extends Intl.NumberFormat {
   override format(value: number | bigint): string { return super.format(value).replaceAll('\u202f', '\u00a0'); }
 }
 
+function whenRead<T extends object>(makers: { [Name in keyof T]: () => T[Name] }): T {
+  const made = {} as T;
+  for (const name of Object.keys(makers) as (keyof T)[]) {
+    const get = (): T[keyof T] => {
+      const value = makers[name]();
+      Object.defineProperty(made, name, { value });
+      return value;
+    };
+    Object.defineProperty(made, name, { get, configurable: true });
+  }
+  return made;
+}
+
 function formatters(): Formatters {
   const tag = formatLocale();
   const known = sets.get(tag);
   if (known) return known;
-  const date = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(tag, options);
-  const number = (options: Intl.NumberFormatOptions = {}) => new Grouped(tag, options);
-  const made: Formatters = {
+  const date = (options: Intl.DateTimeFormatOptions) => () => new Intl.DateTimeFormat(tag, options);
+  const number = (options: Intl.NumberFormatOptions = {}) => () => new Grouped(tag, options);
+  const made = whenRead<Formatters>({
     clock: date({ hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     dayClock: date({ hour: '2-digit', minute: '2-digit' }),
     calendar: date({ day: 'numeric', month: 'short' }),
@@ -64,7 +79,7 @@ function formatters(): Formatters {
     quotaYear: date({ year: 'numeric', month: 'short', day: 'numeric' }),
     exact: date({ year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }),
     full: date({ dateStyle: 'full', timeStyle: 'medium' })
-  };
+  });
   sets.set(tag, made);
   return made;
 }
@@ -170,6 +185,11 @@ export function exactTime(value: number): string {
 /** `Tuesday 30 September 2026 at 10:31:05`: every message builds one, so the formatter is kept. */
 export function fullTime(value: number): string {
   return formatters().full.format(value);
+}
+
+/** Builds what the time of a message is written with while its person still types: 8 ms of the picture that answers Enter. */
+export function readyMessageTime(): void {
+  for (const write of [clockTime, fullTime]) whenIdle(() => void write(Date.now()));
 }
 
 export function time(value: number): string {

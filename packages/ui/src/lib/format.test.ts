@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { agentLabel, ago, bytes, clockTime, count, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, percent, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, shortProjectName, threadTitle, titleFrom } from './format';
 import { setLocaleSetting } from './i18n.svelte';
 
@@ -179,6 +179,17 @@ test('a share reads as the language writes it, French with its space before the 
     expect(percent(19.4)).toBe('19\u00a0%');
     expect(percent(0.04, true)).toBe('0\u00a0%');
   } finally { await setLocaleSetting('en'); }
+});
+
+test('the hour of a first message builds the two formats that it writes, not those of the whole app', async () => {
+  vi.resetModules();
+  const built = vi.spyOn(Intl, 'DateTimeFormat');
+  try {
+    const fresh = await import('./format');
+    const now = Date.now();
+    for (const at of [now, now]) { fresh.fullTime(at); fresh.clockTime(at, now); }
+    expect(built).toHaveBeenCalledTimes(2);
+  } finally { built.mockRestore(); }
 });
 
 test('a title cut from a long prompt ends with a mark, a short one stays whole', () => {
