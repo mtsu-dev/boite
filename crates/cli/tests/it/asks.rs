@@ -7,7 +7,8 @@ use crate::{
 };
 use api::{
     messages::Role,
-    questions::{self, Asked, Question},
+    questions::{self, Asked, Question, WaitState},
+    team,
     threads::{Thread, ThreadStatus},
     turns::{Finished, TurnStatus},
 };
@@ -104,6 +105,39 @@ async fn a_question_holds_the_turn_of_a_subagent() {
     core.stop().await;
 }
 
+/// Its first answer is all that the agent that started it hears of it.
+#[tokio::test]
+async fn a_question_holds_the_first_turn_of_a_conversation_that_an_agent_started() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.prompt(thread.id, "/run boite thread new project /wonder Which shape --title Helper").await;
+    let question = asked(&mut core).await;
+    assert_ne!(question.thread_id, thread.id);
+    assert_eq!(question.r#async, None);
+    answer(&core, &question).await;
+    core.hear::<Finished>(|event| event.0.thread_id == question.thread_id).await;
+    assert_eq!(core.last_words(question.thread_id).await.trim(), "Round");
+    core.stop().await;
+}
+
+/// The words of its parent answer it, and need not be one of its options.
+#[tokio::test]
+async fn a_parent_answers_a_command_that_waits() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, &commands(["ask Which? Red Blue --wait"])).await;
+    let question = asked(&mut core).await;
+    assert_eq!((question.r#async, question.pressing), (Some(true), Some(true)));
+    let green = json!({ "threadId": parent, "toThreadId": child, "text": "Dark green", "requestId": "green" });
+    core.ask::<team::Send>(green).await;
+    core.hear::<Finished>(|event| event.0.thread_id == child).await;
+    let said: String = core.messages(child).await.iter().map(|message| words(&message.parts)).collect();
+    assert!(said.contains("answer: Dark green"), "{said}");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_command_that_waits_has_the_answer_and_no_message_repeats_it() {
     let folder = Folder::new();
@@ -138,6 +172,25 @@ async fn an_answer_after_the_wait_is_a_message() {
     assert!(said.contains("no answer within 0s; it will arrive later as a message"), "{said}");
     answer(&core, &question).await;
     core.hear::<Finished>(|next| next.0.id != turn.id).await;
+    assert_eq!(told(&core, &thread).await, ["> Which?\n\nRed"]);
+    core.stop().await;
+}
+
+/// A command can outlive its turn: what it prints then is read by nobody.
+#[tokio::test]
+async fn an_answer_is_a_message_once_the_turn_is_over() {
+    let folder = Folder::new();
+    let (mut core, thread) = open(&folder).await;
+    core.turn(thread.id, "hello").await;
+    let (command, _events) = core.another().await;
+    let asks = json!({ "threadId": thread.id, "text": "Which?", "options": ["Red"], "timeoutMs": 2000 });
+    let asks: questions::AskAndWaitParams = serde_json::from_value(asks).unwrap();
+    let (waited, ()) = tokio::join!(command.call::<questions::AskAndWait>(&asks), async {
+        let question = asked(&mut core).await;
+        answer(&core, &question).await;
+        core.hear::<Finished>(|_| true).await;
+    });
+    assert_eq!(waited.unwrap().state, WaitState::Waiting);
     assert_eq!(told(&core, &thread).await, ["> Which?\n\nRed"]);
     core.stop().await;
 }

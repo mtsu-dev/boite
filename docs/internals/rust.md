@@ -685,7 +685,8 @@ the row is written every two seconds while an answer grows.
 - An answer goes to the command that waits for it (`boite ask --wait`,
   `asks/wait.rs`) or to the agent as a message, never to both. The command takes its
   place in the change that asks. What it did not take when it ends, because its time
-  ran out or it was killed, is a message.
+  ran out or it was killed, is a message. So is an answer given after the turn that
+  ran the command: nobody reads what that one prints.
 - What is added to a turn stands where it came: the answer goes on in another
   message after it (`Run::turn_the_page`).
 - A prompt keeps the app it was written in (`origin.rs`), and its agent is told

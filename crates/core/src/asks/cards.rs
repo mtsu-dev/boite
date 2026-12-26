@@ -29,6 +29,7 @@ pub struct Draw {
     pub options: Vec<QuestionOption>,
     pub allow_text: bool,
     pub multiple: bool,
+    pub pressing: Option<bool>,
     pub setting: Option<SettingAsk>,
     pub agent_setting: Option<mochi_settings::Ask>,
     /// Its answer changes what a conversation runs on.
@@ -40,7 +41,7 @@ pub struct Draw {
 
 impl Draw {
     pub fn question(self, thread_id: ThreadId, turn_id: TurnId, created_at: Time) -> Question {
-        let Self { text, options, allow_text, multiple, .. } = self;
+        let Self { text, options, allow_text, multiple, pressing, .. } = self;
         let Self { setting, agent_setting, model_switch, open, decision, mail_access, .. } = self;
         Question {
             id: QuestionId::new(),
@@ -51,7 +52,7 @@ impl Draw {
             allow_text,
             multiple,
             r#async: None,
-            own_tool: None,
+            pressing,
             setting,
             agent_setting,
             model_switch,
@@ -85,6 +86,10 @@ pub fn part(asked: &Question, started_at: Option<Time>, finished_at: Option<Time
 
 /// An agent asks and works on.
 pub fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
+    ask_as(tx, asked, None)
+}
+
+pub fn ask_as(tx: &mut Tx, asked: AskParams, pressing: Option<bool>) -> Result<AskAnswer> {
     const LONGEST: usize = 2000;
     const MOST: usize = 12;
     let (text, thread_id) = (asked.text.trim().to_string(), asked.thread_id);
@@ -112,8 +117,8 @@ pub fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
     let options: Vec<_> = asked.options.into_iter().enumerate().map(option).collect();
     let multiple = asked.multiple == true && options.len() > 1;
     let open = asked.open.map(page).transpose()?;
-    let question_id = draw(tx, thread_id, Draw { text, options, allow_text: true, multiple, open, ..Draw::default() })?;
-    Ok(AskAnswer { question_id })
+    let card = Draw { text, options, allow_text: true, multiple, pressing, open, ..Draw::default() };
+    Ok(AskAnswer { question_id: draw(tx, thread_id, card)? })
 }
 
 /// A page that a card may open.

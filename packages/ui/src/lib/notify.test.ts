@@ -390,8 +390,8 @@ test('a narrow desktop window keeps its desktop notification switches', () => {
   finally { match.mockRestore(); }
 });
 
-test('a question of an agent\'s own tool notifies like one that waits, a card of `boite ask` does not', () => {
+test('a question of an agent\'s own tool or of a command that waits notifies like one that holds the turn, a card left with `boite ask` does not', () => {
   expect(requestKind({})).toBe('questions');
-  expect(requestKind({ async: true, ownTool: true })).toBe('questions');
+  expect(requestKind({ async: true, pressing: true })).toBe('questions');
   expect(requestKind({ async: true })).toBe('optional');
 });

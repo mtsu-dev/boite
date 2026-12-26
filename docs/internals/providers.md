@@ -1877,8 +1877,11 @@ the "Asynchronous questions" setting off, every question holds the turn.
 
 A subagent of a harness waits because a message reaches only the conversation
 it works for. A subagent of Boite waits too, whatever its driver says: its
-[cards close with its turn](delegation.md#questions-from-a-child). Permissions,
-plans and sign-ins never come as such a question.
+[cards close with its turn](delegation.md#questions-from-a-child). So does the
+first turn of a conversation that another agent started, which hears of that turn
+alone. Permissions, plans and sign-ins never come as such a question. A goal goes
+on to its next turn with such a question open; its agent says
+`[BOITE_GOAL_BLOCKED]` where nothing else is left.
 
 An answer can carry files when the question has a free field, as T3 Code's
 question attachments do: a screenshot of the bug, a mockup. The card has no

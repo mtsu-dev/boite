@@ -178,11 +178,10 @@ pub fn capture(tx: &mut Tx, thread: ThreadId, asked: &windows::Ask) -> Result<()
 
 /// A card that applies a change is an approval, whether its agent waits for it or not.
 fn kind(asked: &Question) -> Kind {
-    let is_aside = asked.r#async == Some(true) && asked.own_tool != Some(true);
     let changes = matches!(asked.setting, Some(SettingAsk::Change { .. })) || asked.model_switch == Some(true);
     if changes || asked.agent_setting.is_some() || asked.mail_access.is_some() {
         Kind::Approvals
-    } else if is_aside && asked.decision.is_none() && asked.setting.is_none() {
+    } else if !asked.is_pressing() && asked.decision.is_none() && asked.setting.is_none() {
         Kind::Optional
     } else {
         Kind::Questions

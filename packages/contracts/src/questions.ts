@@ -62,10 +62,11 @@ export interface QuestionRequest {
    */
   async?: boolean;
   /**
-   * With `async`: the agent asked with the question tool of its harness, not
-   * with `boite ask`. It notifies like a question the agent waits for.
+   * With `async`: the agent asked with the question tool of its harness, or
+   * waits for the answer in a command (`boite ask --wait`). It notifies like a
+   * question that holds the turn, and the parent of a subagent answers it as one.
    */
-  ownTool?: true;
+  pressing?: true;
   /** A local model approval. Its answer never starts a turn and expires on restart. */
   modelSwitch?: true;
   /**

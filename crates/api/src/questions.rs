@@ -28,10 +28,9 @@ pub struct Question {
     /// The agent works on without the answer.
     #[serde(default, skip_serializing_if = "none")]
     pub r#async: Option<bool>,
-    /// The agent works on, but asked with the tool of its harness, which has no other way to reach the person: it
-    /// notifies like a question that waits.
+    /// Beside `async`: the agent asked with the tool of its harness, or waits in a command. It is no card left aside.
     #[serde(default, skip_serializing_if = "none")]
-    pub own_tool: Option<bool>,
+    pub pressing: Option<bool>,
     /// It is a card about a setting, which closes by itself once the person changes it.
     #[serde(default, skip_serializing_if = "none")]
     pub setting: Option<SettingAsk>,
@@ -59,6 +58,11 @@ pub struct Page {
 }
 
 impl Question {
+    /// Whether it is more than a card that an agent left on its way.
+    pub fn is_pressing(&self) -> bool {
+        self.r#async != Some(true) || self.pressing == Some(true)
+    }
+
     /// Nobody else says what becomes of it: no parent, and no mochi.
     pub fn is_for_owner(&self) -> bool {
         self.setting.is_some()

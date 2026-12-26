@@ -18,6 +18,7 @@ use crate::{
     messages::{self, Place},
     mochis, push,
     router::Routes,
+    secrets::pastes,
     settings::{self, asked},
     snooze,
     store::{Db, Row, Tx},
@@ -179,13 +180,12 @@ pub fn open(
             let asked = card.question(thread_id, turn_id, now);
             if is_refused {
                 (cards::part(&asked, Some(now), finished_at)?, Some(Reply::Skipped))
-            } else if waits || team::is_child(tx, &tx.get(thread_id)?)? || !settings::settings(tx)?.async_questions {
-                // The cards of a subagent close with its turn: an answer that came later would find none.
+            } else if waits || is_for_another(tx, thread_id)? || !settings::settings(tx)?.async_questions {
                 let part = cards::part(&asked, Some(now), None)?;
                 raise(tx, Held { asked, ask: ask.clone(), place, path: None, is_root: false })?;
                 (part, None)
             } else {
-                let asked = Question { r#async: Some(true), own_tool: Some(true), ..asked };
+                let asked = Question { r#async: Some(true), pressing: Some(true), ..asked };
                 let part = cards::part(&asked, None, None)?;
                 raise(tx, Held { asked, ask: String::new(), place, path: None, is_root: false })?;
                 (part, Some(Reply::Later))
@@ -345,6 +345,12 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
     Ok(())
 }
 
+/// Whether another agent waits for what comes of this turn: that of a subagent, whose cards close with it, or the first
+/// one of a conversation that an agent started. An answer that came later would be too late for it.
+fn is_for_another(db: &Db, thread: ThreadId) -> Result<bool> {
+    Ok(team::is_child(db, &db.get(thread)?)? || agent::is_awaited(db, thread)?)
+}
+
 pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) -> Result<Done> {
     told(tx, question, given.clone(), given)
 }
@@ -377,7 +383,12 @@ fn told(
             mochis::said_go(tx, thread_id)?;
         }
         let said = Said { thread_id, question: held.asked.text, words, typed };
-        if wait::is_awaited(tx.app, question) {
+        let turn = if wait::is_awaited(tx.app, question) { turns::running(tx, thread_id)? } else { None };
+        // A command can outlive its turn, and nobody reads what it prints then.
+        if let Some(turn) = turn.filter(|turn| turn.id == held.asked.turn_id) {
+            let thread = tx.get::<Thread>(thread_id)?;
+            pastes::send(tx, &thread, turn.id, &said.typed)?;
+            pastes::lend(tx, thread_id, turn.id)?;
             tx.then(move |app| wait::give(app, question, Came::Answer(said)));
         } else {
             say(tx, said)?;

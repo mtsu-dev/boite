@@ -5,6 +5,7 @@ use super::{Said, cards, say};
 use crate::{
     App,
     error::{Result, log, refuse},
+    hub::ClientId,
     router::Ctx,
 };
 use api::{
@@ -14,8 +15,14 @@ use api::{
 };
 use std::{collections::HashMap, time::Duration};
 
-/// The questions that a command waits for, each with what became of it and that the command has yet to take.
-pub type Awaited = HashMap<QuestionId, Option<Came>>;
+/// The questions that a command waits for.
+pub type Awaited = HashMap<QuestionId, Place>;
+
+pub struct Place {
+    client: ClientId,
+    /// What became of the question, and that the command has yet to take.
+    came: Option<Came>,
+}
 
 /// What became of a question.
 pub enum Came {
@@ -32,7 +39,7 @@ struct Seat {
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        let left = self.app.awaited.lock().remove(&self.question).flatten();
+        let left = self.app.awaited.lock().remove(&self.question).and_then(|place| place.came);
         // What came as the command gave up is a message like any other answer.
         if let Some(came) = left {
             tell(self.app, came);
@@ -40,15 +47,16 @@ impl Drop for Seat {
     }
 }
 
-/// Whether a command waits for the answer.
+/// Whether a command waits for the answer. One that was killed leaves its place only later.
 pub fn is_awaited(app: &App, question: QuestionId) -> bool {
-    app.awaited.lock().contains_key(&question)
+    let client = app.awaited.lock().get(&question).map(|place| place.client);
+    client.is_some_and(|client| app.hub.lock().knows(client))
 }
 
 /// Gives the command what became of its question.
 pub fn give(app: &'static App, question: QuestionId, came: Came) {
     if let Some(place) = app.awaited.lock().get_mut(&question) {
-        *place = Some(came);
+        place.came = Some(came);
         return app.stirred.ring();
     }
     // It gave up since.
@@ -74,8 +82,8 @@ pub async fn ask(ctx: Ctx, AskAndWaitParams { asked, timeout_ms }: AskAndWaitPar
     }
     let mut asks = None;
     ctx.app.write(|tx| {
-        let AskAnswer { question_id: question } = cards::ask(tx, asked)?;
-        ctx.app.awaited.lock().insert(question, None);
+        let AskAnswer { question_id: question } = cards::ask_as(tx, asked, Some(true))?;
+        ctx.app.awaited.lock().insert(question, Place { client: ctx.client, came: None });
         asks = Some(Seat { app: ctx.app, question });
         Ok(())
     })?;
@@ -85,7 +93,7 @@ pub async fn ask(ctx: Ctx, AskAndWaitParams { asked, timeout_ms }: AskAndWaitPar
         if !ctx.app.hub.lock().knows(ctx.client) {
             return Ok((None, true));
         }
-        let came = ctx.app.awaited.lock().get_mut(&seat.question).and_then(Option::take);
+        let came = ctx.app.awaited.lock().get_mut(&seat.question).and_then(|place| place.came.take());
         let is_over = came.is_some();
         Ok((came, is_over))
     });

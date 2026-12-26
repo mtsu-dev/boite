@@ -161,8 +161,8 @@ export function settleQuestion(
  * assistant message of the last turn, and nothing waits on it. The answer
  * comes back as a prompt quoting the question, once the thread is free.
  */
-export function askAsync(ctx: FakeContext, thread: Thread, turn: Turn, running: Message | null, text: string, labels: string[], multiple: boolean, open?: string): string {
-  return drawAsync(ctx, thread, turn, running, { text, options: labels.map((label, index) => ({ id: String(index + 1), label })), allowText: true, multiple, ...(open === undefined ? {} : { open: { url: open } }) });
+export function askAsync(ctx: FakeContext, thread: Thread, turn: Turn, running: Message | null, text: string, labels: string[], multiple: boolean, open?: string, pressing?: true): string {
+  return drawAsync(ctx, thread, turn, running, { text, options: labels.map((label, index) => ({ id: String(index + 1), label })), allowText: true, multiple, ...(open === undefined ? {} : { open: { url: open } }), ...(pressing ? { pressing } : {}) });
 }
 
 /** The core's `requestSetting`: a settings card, drawn and answered like any card asked without stopping. */
@@ -257,7 +257,7 @@ export function drawAsync(
   thread: Thread,
   turn: Pick<Turn, 'id'>,
   running: Message | null,
-  asked: { modelSwitch?: true; text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk },
+  asked: { modelSwitch?: true; pressing?: true; text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk },
   ownerDecision?: (answer: QuestionAnswer | null) => void,
 ): string {
   const questionId = `qst-${++ctx.seq}`;
@@ -270,7 +270,8 @@ export function drawAsync(
   }
   const host = message;
   const partIndex = host.parts.length;
-  const part: MessagePart = { type: 'question', questionId, ...asked, async: true, answer: null };
+  const { pressing, ...drawn } = asked;
+  const part: MessagePart = { type: 'question', questionId, ...drawn, async: true, answer: null };
   host.parts.push(part);
   ctx.emitToThread(thread.id, 'message.part', { threadId: thread.id, messageId: host.id, partIndex, part: structuredClone(part) });
   const request: QuestionRequest = { id: questionId, threadId: thread.id, turnId: turn.id, ...asked, async: true, createdAt: ctx.now() };
@@ -283,7 +284,8 @@ export function drawAsync(
       countOpenQuestions(ctx, thread);
       if (ownerDecision) { ownerDecision(answer); return; }
       if (asked.modelSwitch) { ctx.agentModels.answer(questionId, answer?.optionIds[0]); return; }
-      const waits = awaited.get(request);
+      // A command can outlive its turn, and nobody reads what it prints then.
+      const waits = thread.turns.some((entry) => entry.id === request.turnId && entry.status === 'running') ? awaited.get(request) : undefined;
       if (answer === null) { waits?.(null); return; }
       settledDecision(ctx, request, answer);
       // The command that waits for it has it, and no message as well.
@@ -302,7 +304,7 @@ export function drawAsync(
 }
 
 /** A question of the agent of a thread, as `questions.ask` takes it without a decision. */
-function askPlain(ctx: FakeContext, params: Omit<RpcParams<'questions.ask'>, 'decision'>): string {
+function askPlain(ctx: FakeContext, params: Omit<RpcParams<'questions.ask'>, 'decision'>, pressing?: true): string {
   const thread = ctx.thread(params.threadId);
   if (thread.archived) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'cannot ask on an archived thread', data: { threadId: thread.id } });
   const asked = checkAsk(params);
@@ -314,7 +316,7 @@ function askPlain(ctx: FakeContext, params: Omit<RpcParams<'questions.ask'>, 'de
       data: { threadId: params.threadId }
     });
   }
-  return askAsync(ctx, thread, turn, null, asked.text, asked.labels, asked.multiple, params.open);
+  return askAsync(ctx, thread, turn, null, asked.text, asked.labels, asked.multiple, params.open, pressing);
 }
 
 /** As the core's `openQuestions`: the cards asked without stopping still open, sent with the row. */
@@ -452,7 +454,7 @@ export function requestMethods(ctx: FakeContext, checkSurface: SurfaceCheck) {
     },
     'questions.askAndWait': async ({ timeoutMs, ...params }) => {
       if (!(timeoutMs >= 0 && timeoutMs <= QUESTION_WAIT_MS)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `timeoutMs: expected 0 to ${QUESTION_WAIT_MS}` });
-      const questionId = askPlain(ctx, params);
+      const questionId = askPlain(ctx, params, true);
       const { request } = ctx.pendingQuestions.get(questionId)!;
       return new Promise((resolve) => {
         const over = (waited: Omit<QuestionWaited, 'questionId'>) => { clearTimeout(timer); awaited.delete(request); resolve({ questionId, ...waited }); };
