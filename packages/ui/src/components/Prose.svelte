@@ -13,6 +13,7 @@
   import { selectionClicks } from '../lib/selection-clicks';
   import { longPress } from '../lib/long-press';
   import { contextMenu } from '../lib/context-menu.svelte';
+  import { copyText as writeText } from '../lib/clipboard';
   import { writeClipboardLater } from '../lib/live-input';
   import type { Message } from '@boite/contracts';
   import { answerPieces, filePart, placedCaption, viewAt, viewPart, type AnswerPiece } from '../lib/inline-view';
@@ -187,19 +188,19 @@
   /** The label says it landed and goes back on the way out, so nothing times it. */
   async function copy(pre: HTMLPreElement, button: HTMLButtonElement): Promise<void> {
     const code = pre.querySelector('code');
-    try {
-      await navigator.clipboard.writeText((code ?? pre).textContent ?? '');
-      button.textContent = strings.chat.copied;
-      const reset = () => {
-        button.textContent = strings.common.copy;
-        button.removeEventListener('pointerleave', reset);
-        button.removeEventListener('blur', reset);
-      };
-      button.addEventListener('pointerleave', reset);
-      button.addEventListener('blur', reset);
-    } catch {
+    if (!await writeText((code ?? pre).textContent ?? '')) {
       button.textContent = strings.common.copy;
+      store?.reportError(strings.errors.clipboard, 'minor');
+      return;
     }
+    button.textContent = strings.chat.copied;
+    const reset = () => {
+      button.textContent = strings.common.copy;
+      button.removeEventListener('pointerleave', reset);
+      button.removeEventListener('blur', reset);
+    };
+    button.addEventListener('pointerleave', reset);
+    button.addEventListener('blur', reset);
   }
 </script>
 

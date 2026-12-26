@@ -299,6 +299,11 @@ test('Short answers starts on and saves when flipped', async () => {
   await page.waitFor(`globalThis.__boiteTest.workspace.active.settings?.shortAnswers === false`);
   await page.click(toggle);
   await page.waitFor(`globalThis.__boiteTest.workspace.active.settings?.shortAnswers === true`);
+  // Left by Escape: what is typed next goes to the message.
+  for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await page.waitFor(`!document.querySelector('${toggle}') && document.activeElement?.matches('${id('composer-input')}')`);
+  await page.send('Input.insertText', { text: 'typed at once' });
+  await page.waitFor(`document.querySelector('${id('composer-input')}').value.includes('typed at once')`);
 }, 30_000);
 
 test('the mochis are at the head of the sidebar on the desktop and in the phone bar, with no switch', async () => {

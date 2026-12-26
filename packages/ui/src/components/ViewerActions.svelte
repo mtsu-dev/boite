@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { Copy, Download, Ellipsis, FileText, Share } from '@lucide/svelte';
-  import { copyByCommand, copyText } from '../lib/clipboard';
+  import { copyText } from '../lib/clipboard';
   import { contextMenu } from '../lib/context-menu.svelte';
   import { canShareFiles, copyMediaImage, mediaFile, saveMedia, type MediaItem } from '../lib/media-gallery';
   import type { MenuItem } from '../lib/menu';
@@ -63,7 +63,7 @@
     let copied = false;
     try {
       if (image) { await copyMediaImage(current); copied = true; }
-      else copied = await copyText(current.name) || copyByCommand(current.name);
+      else copied = await copyText(current.name);
     } catch { /* Report a denied write in the viewer. */ }
     if (ready?.src === current.src) notice = copied ? strings.chat.copied : strings.media.copyFailed;
   }

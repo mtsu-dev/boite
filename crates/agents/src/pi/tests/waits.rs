@@ -26,7 +26,9 @@ fn a_pi_that_does_not_answer_before_a_prompt_is_ended() {
 fn a_turn_ends_without_its_count() {
     let mut talk = Talk::running(&session());
     assert_eq!(talk.pi.unanswered(), None, "a run takes its time");
+    assert!(talk.pi.steers());
     talk.hear(settled());
+    assert!(!talk.pi.steers(), "the run is over");
     let (_, goes_on, (events, _)) = late(&mut talk);
     assert_eq!((goes_on, events), (true, vec![Event::Done(Outcome::Done)]));
     // The count comes after all.

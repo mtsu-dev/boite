@@ -8,7 +8,7 @@
   import { exactTime } from '../lib/format';
   import { ArrowUp, Brain, Check, ChevronRight, FileText, Folder, GitBranch, Link2, Puzzle, RefreshCw, Sparkles, TriangleAlert } from '@lucide/svelte';
   import { RpcErrorCode, type BrainConfig, type BrainSkillHarness, type BrainStatus, type RpcResult } from '@boite/contracts';
-  import { RpcFailure } from '../lib/client';
+  import { RpcFailure, type Client } from '../lib/client';
   import HooksCard from './HooksCard.svelte';
   import BoiteInstructionsCard from './BoiteInstructionsCard.svelte';
   import SyncMark from './SyncMark.svelte';
@@ -66,13 +66,25 @@
   }
   const failure = (cause: unknown) => cause instanceof RpcFailure && cause.code === RpcErrorCode.MethodNotFound ? t.missing : errorText(cause);
 
+  /** What a question brings. The core reads its settings before Git, which can be slow: what it said of them meanwhile is newer. */
+  async function ask(client: Client, question = client.call('brain.status', {})): Promise<BrainStatus> {
+    const heard: BrainConfig[] = [];
+    const off = client.on('brain.configured', config => { heard.push(config); });
+    try {
+      const next = await question, config = heard.at(-1);
+      if (!config) return next;
+      // Another folder holds other entries, problems and history: read them, not only the switches.
+      return config.path === next.config.path ? { ...next, config } : await ask(client);
+    } finally { off(); }
+  }
+
   $effect(() => {
     const client = store.client;
     if (!client || !store.owner || store.connection !== 'ready') return;
     const current = ++revision;
     const known = untrack(() => status !== null);
     error = ''; folders = null; editing = false; busy = !known;
-    const asked = client.call('brain.status', {}).then(next => {
+    const asked = ask(client).then(next => {
       if (current === revision) { follow(next.config); status = next; }
       return next;
     }).catch(cause => { if (current === revision) error = failure(cause); return null; })
@@ -92,11 +104,10 @@
     return client.on('brain.configured', (config) => {
       if (!status) return;
       follow(config);
-      // Another folder holds other entries, problems and history: read them, not only the switches.
       if (config.path !== status.config.path) {
         const current = revision, read = ++folderRead;
         const latest = () => current === revision && read === folderRead;
-        void client.call('brain.status', {}).then((next) => { if (latest()) status = next; })
+        void ask(client).then((next) => { if (latest()) status = next; })
           .catch((cause) => { if (latest()) error = failure(cause); });
         return;
       }
@@ -124,7 +135,7 @@
           ...(action === 'global' ? { globalInstructions: !was!.globalInstructions } : {}),
           ...(action === 'guide' ? { boiteGuide: was!.boiteGuide === false } : {}),
         })
-        : action === 'sync' ? await client.call('brain.sync', {}) : await client.call('brain.status', {});
+        : await ask(client, action === 'sync' ? client.call('brain.sync', {}) : undefined);
       if (current === revision) {
         follow(next.config); status = next;
         if (action === 'save' || action === 'disconnect' || action === 'toggle') {
@@ -151,7 +162,7 @@
     busy = true; error = '';
     try {
       if (reading) await reading;
-      const next = await client.call('brain.linkSkills', { harness });
+      const next = await ask(client, client.call('brain.linkSkills', { harness }));
       if (current === revision) status = next;
     } catch (cause) { if (current === revision) error = failure(cause); }
     finally { if (current === revision) busy = false; }

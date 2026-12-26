@@ -54,7 +54,7 @@ struct Desk {
     now: Option<One>,
     /// The one being made, and what to tell it once somebody waits for it.
     making: Option<(String, Arc<Notify>)>,
-    /// The one somebody waits for already, though it is not being made yet.
+    /// The one somebody waits for, though it is not being made yet: until they have it, so are those before it.
     awaited: Option<String>,
     /// Names it took back, perhaps before what they stand for was made.
     released: VecDeque<String>,
@@ -90,7 +90,7 @@ pub async fn prepare(ctx: Ctx, asked: CreateParams) -> Result<Prepared> {
     let sent = Arc::<Notify>::default();
     app.ready.desk(app, client, |desk| {
         desk.making = Some((id.clone(), sent.clone()));
-        if desk.awaited.take().is_some_and(|awaited| awaited == id) {
+        if desk.awaited.is_some() {
             sent.notify_one();
         }
         Ok(())
@@ -160,13 +160,16 @@ pub async fn claim(Ctx { app, client, .. }: Ctx, asked: &CreateParams) -> Result
         && let Some((made, sent)) = &desk.making
     {
         sent.notify_one();
-        desk.awaited = (*made != id).then(|| id.clone());
+        if *made != id {
+            desk.awaited = Some(id.clone());
+        }
     }
     let turn = app.creating.lock(turn(client)).await;
     let mut sent = None;
     let found = {
         let mut all = app.ready.0.lock();
         let Some(desk) = all.get_mut(&client) else { return Ok(Claim::Nothing) };
+        desk.awaited.take_if(|awaited| *awaited == id);
         if desk.now.as_ref().is_some_and(|one| one.id == id && one.choice != choice) {
             refuse!(
                 { "reason": "draft-preparation-mismatch" },

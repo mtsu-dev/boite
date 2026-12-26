@@ -442,7 +442,7 @@ mod tests {
         let (orders, ordered) = unbounded_channel::<String>();
         let (root, _events) = Wire::new(orders).session("");
         let tab = Tab::attach(&root, "view", "page", None, None, unbounded_channel().0);
-        let wait = Wait { text: Some("wanted".into()), timeout_ms: Some(4_000), ..Wait::default() };
+        let wait = Wait { text: Some("wanted".into()), timeout_ms: Some(3_000), ..Wait::default() };
         tokio::select! {
             met = tab.wait(&wait) => met.unwrap(),
             () = browser(&root, ordered) => panic!("the browser is gone"),

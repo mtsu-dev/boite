@@ -33,7 +33,7 @@
   import TitleBar from './components/TitleBar.svelte';
   import MachineStatus from './components/MachineStatus.svelte';
   import { Closing } from './lib/closing.svelte';
-  import { focusComposer } from './lib/focus';
+  import { chatFocus, focusComposer } from './lib/focus';
   import { handleAppKey } from './lib/app-keys';
   import { confirm } from './lib/confirm.svelte';
   import { startGlass } from './lib/glass';
@@ -53,6 +53,7 @@
   import { presenceEntry } from './lib/presence-entry.svelte';
   import { presenceWanted } from './lib/presence-switch';
   import { sendTrayLabels } from './lib/tray-labels';
+  import { keepChoicesFile } from './lib/choices-file';
   import { rightPanel } from './lib/right-panel.svelte';
   import { workspace } from './lib/workspace.svelte';
   import { listGone as listGoneOf } from './lib/list-absent';
@@ -177,15 +178,9 @@
   const settingsOverChat = $derived(store.page === 'settings' && settingsReturn.from === 'chat');
   // Its panel and its terminal are not kept on a desktop: they hold native views and streams, and answer keys.
   const panelsAway = $derived(settingsOverChat && (inShell || !narrow.current));
-  // What was open in the chat closes, as a press elsewhere closes it, or Escape for a native modal, which would keep every
-  // press of Settings. The keyboard leaves it at once, for the next key belongs to Settings, and the composer has it again after.
-  $effect(() => {
-    if (!settingsOverChat) return;
-    untrack(() => { document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); for (const open of document.querySelectorAll('dialog[open]')) open.dispatchEvent(new Event('cancel', { cancelable: true })); });
-    const held = document.activeElement;
-    if (held instanceof HTMLElement && !held.closest('.settings-layer')) held.blur();
-    return () => { if (store.page === 'chat' && (inShell || !narrow.current)) focusComposer(); };
-  });
+  // What is open in the chat closes and the keyboard leaves it; the composer has it again after (lib/focus.ts).
+  const moveFocus = chatFocus(() => store.page === 'chat' && (inShell || !narrow.current));
+  $effect(() => moveFocus(settingsOverChat));
   const chatCovered = $derived(settingsOverChat || (!inShell && narrow.current && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)));
   let documentVisible = $state(!document.hidden);
   // What the first screen does not draw stays out of the first chunk: the right
@@ -408,6 +403,9 @@
 
   // The native tray menu, in the UI's language at start and after each change (lib/tray-labels.ts).
   $effect(() => { if (inShell) sendTrayLabels(); });
+
+  // A copy of this app's choices beside the core's data (lib/choices-file.ts).
+  $effect(() => { if (inShell) return keepChoicesFile(); });
 
   // The same for a push: the service worker shows the core's generic notices
   // in the words this page left it, written again when the language changes.

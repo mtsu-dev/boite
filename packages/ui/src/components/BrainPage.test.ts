@@ -335,13 +335,13 @@ test.each([
 /** The page opened a second time: what was kept shows at once, and its own read stays out until `answer`. */
 async function reopened(kept: object) {
   let answer!: (config: object) => void, fail!: () => void;
-  const heard: ((config: unknown) => void)[] = [];
+  const heard = new Set<(config: unknown) => void>();
   const status = (config: unknown) => ({ config, entries: [], problems: [], git: { upstream: 'origin/main' }, lastSync: null });
   let held = false;
   const call = vi.fn((method: string, params?: unknown) => method === 'brain.status' && held
     ? new Promise((resolve, reject) => { answer = config => resolve(status(config)); fail = () => reject(new Error('gone')); })
     : Promise.resolve(status(method === 'brain.configure' ? params : kept)));
-  const on = (event: string, handler: (config: unknown) => void) => { if (event === 'brain.configured') heard.push(handler); return () => {}; };
+  const on = (event: string, handler: (config: unknown) => void) => { if (event !== 'brain.configured') return () => {}; heard.add(handler); return () => { heard.delete(handler); }; };
   const store = { client: { ...client(call as never), on }, owner: true, connection: 'ready', keep: vi.fn() } as unknown as Store;
   mounted = mount(BrainPage, { target: document.body, props: { store } });
   await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-enabled"]')).not.toBeNull(); });
@@ -351,7 +351,7 @@ async function reopened(kept: object) {
   flushSync();
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); flushSync(); };
   return { store, call, settle, answer: async (config: object) => { answer(config); await settle(); }, fail: async () => { fail(); await settle(); },
-    changedElsewhere: (config: object) => { heard.at(-1)!(config); flushSync(); },
+    changedElsewhere: (config: object) => { for (const handler of [...heard]) handler(config); flushSync(); },
     leave: () => { unmount(mounted!, { outro: false }); mounted = null; },
     control: (name: string) => document.querySelector<HTMLInputElement>(`[data-testid="brain-${name}"]`)! };
 }
@@ -386,6 +386,37 @@ test('automatic pull sends only what the press changed, on the policy the core h
   // Another device had moved the interval while this page was away.
   await page.answer({ path: '/work/brain', enabled: true, autoPull: { onStartup: false, intervalMinutes: 60 } });
   expect(page.call).toHaveBeenCalledWith('brain.configure', { path: '/work/brain', enabled: true, autoPull: { onStartup: true, intervalMinutes: 60 } });
+});
+
+test('a read asked before a switch was saved does not undo it, on screen or for the next press', async () => {
+  const before = { path: '/work/brain', enabled: true, globalInstructions: false };
+  const shown = await reopened(before);
+  // The press of the page just left, saved while this one's read is still at Git.
+  shown.changedElsewhere({ ...before, enabled: false });
+  await shown.answer(before);
+  expect(shown.control('enabled').checked).toBe(false);
+  shown.leave();
+  const pressed = await reopened(before);
+  pressed.changedElsewhere({ ...before, enabled: false });
+  pressed.control('startup').click();
+  await pressed.answer(before);
+  expect(pressed.call).toHaveBeenCalledWith('brain.configure', { ...before, enabled: false, autoPull: { onStartup: true, intervalMinutes: 0 } });
+});
+
+test('another folder chosen while the page first reads the brain is the one it shows', async () => {
+  const answers: ((status: object) => void)[] = [];
+  const heard: ((config: object) => void)[] = [];
+  const call = vi.fn(() => new Promise(resolve => { answers.push(resolve); }));
+  const on = (event: string, handler: (config: object) => void) => { if (event === 'brain.configured') heard.push(handler); return () => {}; };
+  mounted = mount(BrainPage, { target: document.body, props: { store: { client: { ...client(call), on }, owner: true, connection: 'ready' } as unknown as Store } });
+  flushSync();
+  const status = (path: string) => ({ config: { path, enabled: true }, entries: [{ kind: 'instructions', name: `${path}/AGENTS.md`, path: 'AGENTS.md', description: '', error: null }], problems: [], git: null, lastSync: null });
+  for (const handler of heard) handler(status('/other').config);
+  answers[0]!(status('/work'));
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  answers[1]!(status('/other'));
+  await vi.waitFor(() => { flushSync(); expect(document.body.textContent).toContain('/other/AGENTS.md'); });
+  expect(document.body.textContent).not.toContain('/work/AGENTS.md');
 });
 
 test('the folder field follows two changes made elsewhere before the page has read either', async () => {

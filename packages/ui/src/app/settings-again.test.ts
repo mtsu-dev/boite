@@ -1,14 +1,26 @@
 import { tick } from 'svelte';
-import { beforeAll, expect } from 'vitest';
+import { beforeAll, expect, vi } from 'vitest';
 import { store } from '../lib/store.svelte';
 import { openSnoozePicker, snoozePicker } from '../lib/snooze-request.svelte';
 import { openThreadExport, threadExport } from '../lib/thread-export-request.svelte';
 import { query, test, waitFor } from '../test/app';
 import { settingsShell } from '../lib/navigation-views';
 
+// The code of the two dialogs stays on its way until a test lets it in.
+const dialogs = vi.hoisted(() => {
+  let arrive: () => void = () => undefined;
+  const way = new Promise<void>(resolve => { arrive = resolve; });
+  return { way, arrive };
+});
+vi.mock('../components/ExportThreadDialog.svelte', async (original) => { await dialogs.way; return original(); });
+vi.mock('../components/SnoozeDialog.svelte', async (original) => { await dialogs.way; return original(); });
+
 // A loaded CI runner can take most of a wait to transform Settings on its first open: load it before the clocks start.
 beforeAll(async () => {
   await settingsShell.load();
+  // jsdom has no dialog methods.
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } });
 }, 60_000);
 
 test('a Settings page opened again is whole before the core has answered', async ({ app: _app }) => {
@@ -46,10 +58,36 @@ test('a Settings page opened again is whole before the core has answered', async
   expect(again).toEqual(first);
 });
 
+test('the composer has the keyboard again once Settings leaves the conversation', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace');
+  const box = query<HTMLTextAreaElement>('[data-testid=composer-input]');
+  box.focus();
+  store.showSettings('limits');
+  await waitFor(() => document.querySelector('.settings-layer.over') !== null && document.activeElement !== box);
+  store.showChat();
+  await waitFor(() => document.querySelector('.settings-layer') === null);
+  await tick();
+  // The same box: the conversation under Settings was kept, so nothing mounts to take the keyboard.
+  expect(document.activeElement).toBe(box);
+});
+
+test('a dialog asked for in the conversation does not open over Settings once its code is in', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace');
+  openThreadExport(store, store.openThread!);
+  openSnoozePicker(store, store.openThread!);
+  await waitFor(() => document.querySelectorAll('.cold-overlay').length === 2);
+  store.showSettings('limits');
+  await waitFor(() => document.querySelector('.settings-layer.over') !== null);
+  dialogs.arrive();
+  await vi.dynamicImportSettled();
+  await tick();
+  expect(document.querySelector('dialog')).toBeNull();
+  expect([threadExport.request, snoozePicker.request]).toEqual([null, null]);
+});
+
 test('Settings opening over the conversation closes the native dialogs left open there', async ({ app: _app }) => {
-  // jsdom has no dialog methods.
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
-  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } });
   await store.open('t-trace');
   await waitFor(() => store.openThread?.id === 't-trace');
   openThreadExport(store, store.openThread!);

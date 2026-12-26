@@ -2,6 +2,7 @@
   import { ChevronDown, ChevronRight, SquareTerminal } from '@lucide/svelte';
   import type { Message } from '@boite/contracts';
   import { tick } from 'svelte';
+  import { copyText } from '../lib/clipboard';
   import { revealProof } from '../lib/find';
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
@@ -47,12 +48,8 @@
   }
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(proof.command);
-      copied = true;
-    } catch (reason) {
-      store.reportError(reason, 'minor');
-    }
+    copied = await copyText(proof.command);
+    if (!copied) store.reportError(strings.errors.clipboard, 'minor');
   }
 </script>
 

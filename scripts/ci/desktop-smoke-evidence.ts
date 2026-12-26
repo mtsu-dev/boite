@@ -83,7 +83,9 @@ function tail(file: string): string {
 
 function logTails(logs: string): string[] {
   if (!existsSync(logs)) return [`--- no log directory at ${logs}`];
-  return readdirSync(logs).sort().map(name => `--- ${name}, last ${LOG_LINES} lines\n${tail(join(logs, name))}`);
+  // The core has its socket there, which is no file to read.
+  const files = readdirSync(logs, { withFileTypes: true }).filter(entry => entry.isFile()).map(({ name }) => name);
+  return files.sort().map(name => `--- ${name}, last ${LOG_LINES} lines\n${tail(join(logs, name))}`);
 }
 
 export interface TreeRow { pid: number; ppid: number; pgid: number; tty: string; command: string }
