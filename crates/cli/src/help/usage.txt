@@ -99,9 +99,9 @@ usage: boite <command> [args] [--json]
   issue draft|submit --title <t> --description <text>
                                  report a Boite bug on GitHub with that export;
                                  show the user the draft before submit
-  ask <question> [option ...]    ask while you work (--multiple). The answer
-                                 arrives as a message. --open <url> adds a
-                                 button for sign-in in your browser.
+  ask <question> [option ...]    ask and work on (--multiple): a message brings
+                                 the answer. --open <url>: a sign-in button.
+                                 --wait [--timeout <s>] if nothing can go on
   ask list                      read this thread's pending questions
   ask <title> <line> ... --decide --not-done <text> [--review <what>]
                                  mochi only: a decision card with exactly what

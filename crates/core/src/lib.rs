@@ -231,6 +231,8 @@ pub struct App {
     brain: brain::Brain,
     /// The agents that wait for a letter in a command.
     waiting: Mutex<Vec<talk::Waiting>>,
+    /// The questions whose answer an agent waits for in a command.
+    awaited: Mutex<asks::Awaited>,
     /// The conversations whose [name](titles) is being written.
     naming: Mutex<HashSet<(ThreadId, bool)>>,
     /// The notes of versions that a model says in another language.
@@ -344,6 +346,7 @@ impl App {
             protected: protected::Rooms::default(),
             brain: brain::Brain::default(),
             waiting: Mutex::default(),
+            awaited: Mutex::default(),
             naming: Mutex::default(),
             translating: Shared::default(),
             timers: Notify::new(),

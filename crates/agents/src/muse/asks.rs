@@ -2,9 +2,10 @@
 //!
 //! The commands of one line are approved one by one. Each is a card, and its answer is for that stage alone.
 
-use super::{Asked, Muse};
+use super::{Asked, Muse, State};
 use crate::{
     About, Ask, Event, Out, Reply,
+    command::LATER,
     read::{list, options, question, string, text},
 };
 use api::threads::{PermissionMode, Phase};
@@ -54,11 +55,16 @@ impl Muse {
 
     pub(super) fn questions(&mut self, params: &Value, out: &mut Out) {
         let prompt = text(&params["userInputId"]);
+        // Something else than the tool of its model may ask, and so may a subagent, in a turn that no message reaches.
+        let is_models = params["toolName"].as_str().is_none_or(|tool| tool.starts_with("request_user_input"));
+        let turn = if let State::Running(turn) = &self.state { Some(turn.as_str()) } else { None };
+        let waits = !is_models || params["turnId"].as_str().is_some_and(|asks| turn != Some(asks));
         for asked in list(&params["questions"]) {
             let (name, multiple) = (text(&asked["id"]), asked["selection"]["mode"] == "multiple");
             let id = format!("{prompt} {name}");
             self.turn.asks.insert(id.clone(), Wait::Question { prompt: prompt.clone(), name, multiple });
-            let about = About::Question { text: question(asked), options: options(asked), allow_text: true, multiple };
+            let (text, options) = (question(asked), options(asked));
+            let about = About::Question { text, options, allow_text: true, multiple, waits };
             self.waits(Event::Ask(Box::new(Ask { id, about })), out);
         }
     }
@@ -141,7 +147,7 @@ fn pick<'a>(choices: &'a [Value], reply: &Reply) -> Option<&'a Value> {
     let decisions: &[&str] = match reply {
         Reply::Allow { always: false } => &["approved", "approvedForSession", "approvedPolicyAmendment"],
         Reply::Allow { always: true } => &["approvedForSession", "approvedPolicyAmendment", "approved"],
-        Reply::Deny | Reply::Answered(_) | Reply::Skipped => &["denied", "deniedPolicyAmendment"],
+        Reply::Deny | Reply::Answered(_) | Reply::Skipped | Reply::Later => &["denied", "deniedPolicyAmendment"],
     };
     let lasts = |choice: &&Value| ["once", "session"].iter().position(|scope| choice["scope"] == *scope).unwrap_or(2);
     let of = |decision: &&str| choices.iter().filter(|choice| choice["decision"] == **decision).min_by_key(lasts);
@@ -159,7 +165,11 @@ fn edited(params: &Value) -> Option<String> {
 
 /// What the person answered to one question, if anything.
 fn said(name: &str, multiple: bool, reply: Reply) -> Option<Value> {
-    let Reply::Answered(answer) = reply else { return None };
+    let answer = match reply {
+        Reply::Answered(answer) => answer,
+        Reply::Later => return Some(json!({ "questionId": name, "freeText": LATER })),
+        Reply::Allow { .. } | Reply::Deny | Reply::Skipped => return None,
+    };
     let mut said = json!({ "questionId": name });
     match answer.option_ids.first() {
         Some(_) if multiple => said["selectedLabels"] = json!(answer.option_ids),

@@ -871,6 +871,24 @@ export const SCENARIOS: Record<string, Scenario> = {
     check(request !== undefined, 'the card is not listed');
     same([request.text, request.multiple, request.allowText, request.options], ['Sure?', false, true, [{ id: '1', label: 'yes' }]], 'the card');
   },
+  'questions.askAndWait has the answer, which is no message then': async (env) => {
+    const setup = await echo(env);
+    const { id: threadId } = await thread(env, setup);
+    await finishedTurn(env, threadId);
+    const ask = (timeoutMs: number) => env.call('questions.askAndWait', { threadId, text: 'Which one?', options: ['short', 'long'], timeoutMs });
+    await refusedWith(ask(300_001), RpcErrorCode.Refused);
+    same(await env.call('questions.list', { threadId }), [], 'a card of a refused call');
+    const late = await ask(0);
+    same(late.state, 'waiting', 'a wait that ran out');
+    await env.call('questions.skip', { threadId, questionId: late.questionId });
+    const before = await env.call('threads.get', { threadId });
+    const waited = ask(60_000);
+    const [open] = await env.call('questions.list', { threadId });
+    check(open !== undefined, 'the card is not listed');
+    await env.call('questions.answer', { threadId, questionId: open.id, optionIds: ['2'], text: 'please' });
+    same(await waited, { questionId: open.id, state: 'answered', text: 'long\nplease' }, 'the answer');
+    same((await env.call('threads.get', { threadId })).turns.length, before.turns.length, 'turns after the answer');
+  },
   'questions.ask refuses a thread with no turn yet': async (env) => {
     const setup = await echo(env);
     const { id: threadId } = await thread(env, setup);
@@ -1414,4 +1432,6 @@ export const SCENARIOS: Record<string, Scenario> = {
  * Scenarios allowed to fail on one side, each with why. A runner fails a
  * listed scenario that passes, so a fixed drift leaves the list with its fix.
  */
-export const KNOWN_DIVERGENCES: Record<string, { side: 'core' | 'fake'; reason: string }> = {};
+export const KNOWN_DIVERGENCES: Record<string, { side: 'core' | 'fake'; reason: string }> = {
+  'questions.askAndWait has the answer, which is no message then': { side: 'core', reason: 'the TypeScript core gets no new method' },
+};

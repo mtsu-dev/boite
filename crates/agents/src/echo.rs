@@ -2,7 +2,8 @@
 //!
 //! It runs as `boite echo`, one JSON object a line, and says a prompt back to the letter. A prompt can carry
 //! directives, each on its own line, which is then no part of what it says: `/tool <output>` makes a call,
-//! `/ask <question>` waits for an answer, `/allow <command>` for a permission, `/slow <ms>` goes word by word with that
+//! `/ask <question>` waits for an answer, `/wonder <question>` asks one that does not,
+//! `/allow <command>` waits for a permission, `/slow <ms>` goes word by word with that
 //! pause between two, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the first of it
 //! done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is, `/used <percent>`
 //! how much of its plan is used, `/cached <seconds> <tokens>` for how long its provider keeps the turn, and what it had
@@ -42,7 +43,7 @@ pub use agent::run;
 
 use crate::{
     About, Ask, Attachment, Background, Cached, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session,
-    cache, read::string,
+    cache, command::LATER, read::string,
 };
 use api::{
     accounts::{Limits, Window},
@@ -149,8 +150,8 @@ impl Codec for Echo {
             Output::Tool(tool) => Event::Tool(tool),
             Output::Typed { id: tool_id, text } => Event::Input { tool_id, text },
             Output::Printed { id: tool_id, text } => Event::Output { tool_id, text },
-            Output::Ask { id, text, options, closed, multiple } => {
-                let about = About::Question { text, options, allow_text: !closed, multiple };
+            Output::Ask { id, text, options, closed, multiple, waits } => {
+                let about = About::Question { text, options, allow_text: !closed, multiple, waits };
                 Event::Ask(Box::new(Ask { id, about }))
             }
             Output::Allow { .. } if self.trusted => return out.send(&Input::Answer(Some("allowed".into()))),
@@ -271,6 +272,7 @@ impl Codec for Echo {
                     let said = answer.option_ids.into_iter().chain(answer.text).filter(|said| !said.is_empty());
                     Some(said.collect::<Vec<_>>().join(" "))
                 }
+                Reply::Later => Some(LATER.into()),
                 Reply::Skipped => None,
             }),
         };

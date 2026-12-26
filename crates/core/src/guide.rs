@@ -29,9 +29,9 @@ incidents show 123`. Never put a secret in one. More: `boite report help`.
 
 /// What an agent reads of its questions where it reads nothing else of Boite.
 const ASK: &str = "\
-Boite: to ask the user something without stopping, run `boite ask \"<question>\" [option ...]` and keep working on what \
-does not depend on it. The answer arrives later as a message quoting the question; if none comes, go on with a \
-sensible default and say which.
+Boite: to ask the user something without stopping, run `boite ask \"<question>\" [option ...]` and keep working in the \
+same turn on what does not depend on it. The answer arrives later as a message quoting the question; if none comes, go \
+on with a sensible default and say which.
 ";
 
 /// What a session is told again by itself once it changed.

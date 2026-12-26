@@ -297,7 +297,9 @@ fn the_dialogs_of_an_extension_are_questions() {
     };
     let (events, _) = talk.hear(ask("1", "select", json!({ "options": ["x", "y"], "message": "M" })));
     let Event::Ask(asked) = &events[0] else { panic!("{events:?}") };
-    let About::Question { text, options, allow_text: false, .. } = &asked.about else { panic!("{asked:?}") };
+    let About::Question { text, options, allow_text: false, waits: true, .. } = &asked.about else {
+        panic!("{asked:?}")
+    };
     assert_eq!((&**text, &*options[1].label), ("T\n\nM", "y"));
     let chosen =
         |id: &str| Reply::Answered(QuestionAnswer { option_ids: vec![id.into()], ..QuestionAnswer::default() });

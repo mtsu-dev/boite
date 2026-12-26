@@ -847,8 +847,8 @@ before the first turn; replacing or removing the activity discards them.
 Goals and loops can coexist with the agent's task list above the composer.
 The compact overlay shows
 the current task and progress. Only a click expands it; updates and disclosure
-do not resize the timeline. An asynchronous question (`boite ask`, or Codex's
-`delivery: "async"`) waits on top of that overlay with the same answer controls
+do not resize the timeline. An asynchronous question (`boite ask`, Codex's
+`delivery: "async"`, or the question tool of a harness) waits on top of that overlay with the same answer controls
 as a blocking one. Several stack behind a pager ("2 of 3"), each keeping what
 was picked while another shows. The oldest pending question opens first; new
 arrivals keep the current question and its folded state. Answering or skipping

@@ -180,6 +180,8 @@ async fn it_asks_before_it_acts() {
         vec![Say::Text("Thanks.")],
     ];
     let Some(mut scene) = scene(script).await else { return };
+    // Its questions hold the turn, as the person chose here.
+    scene.core.set(json!({ "asyncQuestions": false })).await;
     let turn = scene.core.prompt(scene.thread.id, "make files").await;
     assert_eq!(scene.decide(Decision::Allow, false).await["command"], "touch a.txt");
     assert_eq!(scene.decide(Decision::Deny, false).await["command"], "touch b.txt");
@@ -202,6 +204,32 @@ async fn it_asks_before_it_acts() {
     assert!(told(&asked[2]).contains("Denied in Boite"));
     let answers = told(&asked[6]);
     assert!(answers.contains("Blue") && answers.contains("Up, Down, and left"), "{answers}");
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn its_questions_do_not_hold_the_turn() {
+    let one = |text: &str| {
+        json!({ "question": text, "header": "One", "multiSelect": false,
+            "options": [{ "label": "Red", "description": "Warm" }, { "label": "Blue", "description": "Cold" }] })
+    };
+    let which = json!({ "questions": [one("Which one?"), one("And then?")] });
+    let script =
+        [vec![Say::Call("AskUserQuestion", which)], vec![Say::Text("I go on.")], vec![Say::Text("Blue it is.")]];
+    let Some(mut scene) = scene(script).await else { return };
+    let turn = scene.core.prompt(scene.thread.id, "ask me").await;
+    let first = scene.core.hear::<questions::Asked>(|_| true).await.0;
+    let second = scene.core.hear::<questions::Asked>(|_| true).await.0;
+    assert_eq!((&*first.text, first.r#async), ("Which one?", Some(true)));
+    assert_eq!((&*second.text, second.r#async), ("And then?", Some(true)));
+    assert_eq!(scene.core.finished(turn.id).await.status, TurnStatus::Done);
+    assert_eq!(scene.calls().await[0].status, ToolStatus::Done);
+    let asked = told(&scene.stage.asked()[1]);
+    assert!(asked.contains("has not answered yet"), "{asked}");
+    scene.reply(&first, &["2"], None).await;
+    scene.core.hear::<turns::Finished>(|next| next.0.id != turn.id).await;
+    let asked = told(&scene.stage.asked()[2]);
+    assert!(asked.contains("> Which one?") && asked.contains("Blue"), "{asked}");
     scene.core.stop().await;
 }
 

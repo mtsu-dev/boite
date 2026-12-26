@@ -193,6 +193,18 @@ export function threadBusy(thread: Pick<ThreadSummary, 'status' | 'backgroundWai
   return threadActive(thread.status) || thread.backgroundWait?.state === 'waiting';
 }
 
+/** What became of a question that a command waited for. */
+export interface QuestionWaited {
+  questionId: RequestId;
+  /**
+   * `skipped`: closed without an answer. `waiting`: none came in time, and it
+   * will arrive as a message.
+   */
+  state: 'answered' | 'skipped' | 'waiting';
+  /** What was chosen, then on a line of its own what was written. Only when answered. */
+  text?: string;
+}
+
 export interface QuestionsRpcMethods {
 
   /**
@@ -239,6 +251,16 @@ export interface QuestionsRpcMethods {
   'questions.ask': {
     params: { threadId: ThreadId; text: string; options?: string[]; multiple?: boolean; open?: string; decision?: DecisionAsk };
     result: { questionId: RequestId };
+  };
+  /**
+   * `questions.ask`, then its answer as soon as it comes, waiting for
+   * `timeoutMs` at most, 0 to 300000 (`boite ask --wait`). An answer given
+   * here is no message as well; one that comes once this call is over, or its
+   * client gone, is. Takes no `decision`.
+   */
+  'questions.askAndWait': {
+    params: { threadId: ThreadId; text: string; options?: string[]; multiple?: boolean; open?: string; timeoutMs: number };
+    result: QuestionWaited;
   };
 }
 

@@ -1,6 +1,7 @@
 //! What each agent does in a way of its own.
 
 use super::*;
+use crate::command::LATER;
 
 #[test]
 fn grok_has_its_mode_on_its_command_line_and_its_effort_with_its_model() {
@@ -187,4 +188,19 @@ fn opencode_2_tells_when_it_compacts_and_tries_again() {
     let [Event::Progress { phase: Phase::Retrying, detail: Some(why) }] = &retry[..] else { panic!("{retry:?}") };
     assert_eq!(why, "slow down");
     assert!(told(json!({ "opencode/retry": null })).is_empty());
+}
+
+#[test]
+fn a_question_of_opencode_that_does_not_wait_is_answered_at_once() {
+    let info = json!({ "name": "opencode", "version": "2.0.0" });
+    let (mut talk, _) = Talk::answering(&session("opencode2", &["acp"]), info, json!({ "sessionId": "s" }));
+    for waits in [true, false] {
+        let params = json!({ "sessionId": "s", "text": "Which?", "options": [], "allowText": true, "waits": waits });
+        let line = json!({ "id": 7, "method": "_boite/question", "params": params });
+        let (events, _) = talk.line(&line.to_string());
+        let [Event::Ask(ask)] = &events[..] else { panic!("{events:?}") };
+        assert!(matches!(ask.about, About::Question { waits: it, .. } if it == waits), "{ask:?}");
+        let (_, sent) = talk.command(Command::Answer { ask: "7".into(), reply: Reply::Later });
+        assert_eq!(sent[0]["result"], json!({ "optionIds": [], "text": LATER }));
+    }
 }

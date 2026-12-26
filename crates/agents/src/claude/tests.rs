@@ -2,6 +2,7 @@
 
 mod alone;
 mod answers;
+mod asks;
 mod changes;
 mod fits;
 mod starts;
@@ -13,6 +14,7 @@ use crate::{Cached, Compaction, Failure, Launch, Protocol, Reply};
 use api::{
     context::ContextMode,
     messages::{Document, Part, ToolStatus},
+    questions::QuestionAnswer,
     threads::{BackgroundKind, BackgroundState},
 };
 

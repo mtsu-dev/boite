@@ -49,7 +49,9 @@ fn its_calls_and_its_questions_are_those_of_any_agent() {
     let options = json!([{ "optionId": "a", "name": "This one", "kind": "allow_once" }]);
     let (events, _) = talk.asks(json!({ "toolCallId": "interaction_1", "title": "Which one?" }), options);
     let [Event::Ask(ask)] = &events[..] else { panic!("{events:?}") };
-    assert!(matches!(&ask.about, About::Question { text, options, .. } if text == "Which one?" && options.len() == 1));
+    assert!(
+        matches!(&ask.about, About::Question { text, options, waits: true, .. } if text == "Which one?" && options.len() == 1)
+    );
     let answer = QuestionAnswer { option_ids: vec!["a".into()], ..QuestionAnswer::default() };
     let (_, sent) = talk.command(Command::Answer { ask: "7".into(), reply: Reply::Answered(answer) });
     assert_eq!(sent[0]["result"]["outcome"]["optionId"], "a");

@@ -1,6 +1,7 @@
 //! What Muse asks of the person.
 
 use super::*;
+use crate::command::LATER;
 
 /// An approval of the commands `a` and `b`, at one of them.
 fn approval(method: &str, at: u64) -> Value {
@@ -137,5 +138,36 @@ fn questions_that_came_together_are_answered_together() {
             let (_, asked) = talk.hear([refusal(&asked[0], "invalid")]);
             assert_eq!(methods(&asked), ["userInput/cancel"], "it does not wait for ever");
         }
+    }
+}
+
+#[test]
+fn a_question_of_its_model_is_answered_at_once() {
+    let mut open = Talk::running(in_mode(PermissionMode::Default));
+    let ask = |tool: &str, turn: &str| {
+        let one = |id: &str| json!({ "id": id, "question": "Which?", "selection": { "mode": "single" } });
+        let params = json!({ "sessionId": "s", "userInputId": "u", "turnId": turn, "toolName": tool,
+            "questions": [one("x"), one("y")] });
+        notice("userInput/requested", params)
+    };
+    let waits = |events: &[Event]| {
+        let of = |event: &Event| match event {
+            Event::Ask(ask) if let About::Question { waits, .. } = ask.about => Some(waits),
+            _ => None,
+        };
+        events.iter().filter_map(of).collect::<Vec<_>>()
+    };
+    let (talk, turn) = (&mut open.0, open.1.clone());
+    assert_eq!(waits(&talk.hear([ask("request_user_input", &turn)]).0), [false; 2]);
+    let mut later = |ask: &str| talk.tell(Command::Answer { ask: ask.into(), reply: Reply::Later }).1;
+    assert_eq!(later("u x"), [Value::Null; 0]);
+    let said = |id: &str| json!({ "questionId": id, "freeText": LATER });
+    assert_eq!(later("u y")[0]["params"]["answers"], json!([said("x"), said("y")]));
+    assert!(LATER.chars().count() <= 500, "Muse takes no more");
+
+    // Of something else than the tool of its model, or of a subagent that no message reaches.
+    for asked in [ask("some_server", &turn), ask("request_user_input", "another")] {
+        let (mut talk, _) = Talk::running(in_mode(PermissionMode::Default));
+        assert_eq!(waits(&talk.hear([asked]).0), [true; 2]);
     }
 }

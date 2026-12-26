@@ -233,7 +233,7 @@ pub fn refuse_call(db: &Db, from: ThreadId, method: &str) -> Result<()> {
         return Ok(());
     }
     let instead = match method {
-        "questions.ask" | "secrets.ask" => {
+        "questions.ask" | "questions.askAndWait" | "secrets.ask" => {
             "nobody answers a pass: put the question in your report and your mochi asks the user"
         }
         "agents.memory.note" | "agents.routine.save" | "agents.routine.remove" => {

@@ -3,6 +3,7 @@
 use super::Codex;
 use crate::{
     About, Ask, Event, Out, Reply,
+    command::LATER,
     read::{list, options, question, text},
     rpc,
 };
@@ -49,8 +50,10 @@ impl Codex {
             }
             "mcpServer/elicitation/request" => return rpc::answer(out, &request, json!({ "action": "decline" })),
             "item/tool/requestUserInput" => {
+                let is_helper =
+                    params["threadId"].as_str().is_some_and(|thread| self.thread.as_deref() != Some(thread));
                 for asked in list(&params["questions"]) {
-                    self.wait(&request, Wait::Question(text(&asked["id"])), card(asked), out);
+                    self.wait(&request, Wait::Question(text(&asked["id"])), card(asked, is_helper), out);
                 }
                 return self.questions_over(&request, out);
             }
@@ -77,7 +80,7 @@ impl Codex {
         let Some((request, wait)) = self.turn.asks.remove(ask) else { return };
         let (is_allowed, always) = match &reply {
             Reply::Allow { always } => (true, *always),
-            Reply::Deny | Reply::Answered(_) | Reply::Skipped => (false, false),
+            Reply::Deny | Reply::Answered(_) | Reply::Skipped | Reply::Later => (false, false),
         };
         let answer = match wait {
             Wait::Word if always => json!({ "decision": "acceptForSession" }),
@@ -91,6 +94,7 @@ impl Codex {
             Wait::Question(name) => {
                 let said = match reply {
                     Reply::Answered(answer) => answer.option_ids.into_iter().chain(answer.text).collect(),
+                    Reply::Later => vec![LATER.into()],
                     Reply::Allow { .. } | Reply::Deny | Reply::Skipped => vec![],
                 };
                 self.turn.answers.entry(request.to_string()).or_default().insert(name, json!({ "answers": said }));
@@ -143,8 +147,15 @@ fn takes_a_word(params: &Value) -> bool {
     params["_meta"]["codex_approval_kind"] == "mcp_tool_call" || params["mode"] == "form" && is_optional
 }
 
-fn card(asked: &Value) -> About {
+/// What Codex asks by itself through the same request, by the names of its questions: whether a tool may run, and
+/// whether to install what a skill needs.
+const ITS_OWN: [&str; 2] = ["mcp_tool_call_approval", "skill_mcp_dependency_install"];
+
+/// No message reaches a subagent, and a secret goes to whoever asks for it alone.
+fn card(asked: &Value, is_helper: bool) -> About {
     let options = options(asked);
     let allow_text = asked["isOther"] == true || options.is_empty();
-    About::Question { text: question(asked), options, allow_text, multiple: false }
+    let is_its_own = ITS_OWN.iter().any(|name| text(&asked["id"]).starts_with(name));
+    let waits = is_helper || is_its_own || asked["isSecret"] == true;
+    About::Question { text: question(asked), options, allow_text, multiple: false, waits }
 }

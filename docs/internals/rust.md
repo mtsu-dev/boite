@@ -682,6 +682,10 @@ the row is written every two seconds while an answer grows.
   `root.rs` and shown by `asks/root.rs`. It is a permission like the others, but no
   mode and no `always` allows it: a person does, on its card. The end of the turn
   refuses it.
+- An answer goes to the command that waits for it (`boite ask --wait`,
+  `asks/wait.rs`) or to the agent as a message, never to both. The command takes its
+  place in the change that asks. What it did not take when it ends, because its time
+  ran out or it was killed, is a message.
 - What is added to a turn stands where it came: the answer goes on in another
   message after it (`Run::turn_the_page`).
 - A prompt keeps the app it was written in (`origin.rs`), and its agent is told

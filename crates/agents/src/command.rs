@@ -102,11 +102,20 @@ impl Prompt {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {
-    Allow { always: bool },
+    Allow {
+        always: bool,
+    },
     Deny,
     Answered(QuestionAnswer),
     Skipped,
+    /// The person was asked, and what they answer comes as a message.
+    Later,
 }
+
+/// What a model reads at once in the place of an answer. Muse takes 500 characters at most.
+pub const LATER: &str = "The user has been asked and has not answered yet: the answer will come later, as a message \
+    that quotes the question. Keep working on what does not depend on it, with a sensible default where one is safe; \
+    silence grants no approval.";
 
 /// A place between two requests of a turn, where a copy of its conversation can take over.
 #[derive(Clone, Debug, PartialEq, Eq)]

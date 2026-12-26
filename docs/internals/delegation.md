@@ -656,7 +656,9 @@ A child can also ask through its own question tool (Claude's AskUserQuestion,
 Codex's requestUserInput, `boite ask`) or stop on a permission card. The
 parent learns of a question at once: a message with origin `question` names the
 child, its question, its options and whether it is blocked, and wakes an idle
-parent like a result does. A permission request reaches the parent only if it
+parent like a result does. The question tool of a child's harness blocks it only
+where its driver says so
+([providers](providers.md#a-question-that-does-not-hold-the-turn)). A permission request reaches the parent only if it
 is still open after 30 seconds, since the user may be watching the child, and
 says that only the user can approve it, in the child's conversation. Settings
 cards are the owner's and never go to the parent.

@@ -1848,12 +1848,35 @@ choice would describe something it does not do. No confirmation keeps the warnin
 since it reaches the whole computer.
 
 A permission is not the only thing an agent asks. A protocol that carries a
-free-form question maps it to `askQuestion` on the turn context, which draws a
-question card in the timeline and answers the agent with what the user picked;
-Codex's `item/tool/requestUserInput` and Muse's `userInput/requested` are the two
-that do today. A question is
-not a permission mode and is never gated by one: an agent whose approvals are
-off can still ask.
+free-form question gives it to the core as `About::Question`
+(`crates/agents/src/event.rs`), which draws a question card in the timeline. A
+question is not a permission mode and is never gated by one: an agent whose
+approvals are off can still ask.
+
+#### A question that does not hold the turn
+
+`About::Question` has a field `waits`, which each driver fills, since it alone
+knows who asks. Without it the core draws the card of an asynchronous question
+and answers the driver at once with `Reply::Later`. The driver puts one
+sentence, `LATER` in `crates/agents/src/command.rs`, where its protocol takes an
+answer: the user was asked, the answer comes as a message, go on with what does
+not depend on it, silence approves nothing. The person's answer then goes the
+way of an answer to `boite ask`. All the questions of a call show at once, even
+where a driver asks them one after the other, as each is answered at once. With
+the "Asynchronous questions" setting off, every question holds the turn.
+
+| Driver | Goes on | Waits |
+| --- | --- | --- |
+| Claude Code | `AskUserQuestion`; the sentence is the answer to each question | one of a subagent (`agent_id`) |
+| Codex | `item/tool/requestUserInput` | `isSecret`; the approval of an MCP tool and the install a skill needs, which use the same request; another thread than its own |
+| dsh | `user-question/ask`, as `custom` | a question with an `intent`: an approval or a plan to review |
+| Muse | `userInput/requested`, as `freeText`, 500 characters at most | another `toolName` than `request_user_input`, or another turn |
+| OpenCode 2 | a form whose `metadata.kind` is `question` | an MCP elicitation, a provider choice, a field that takes no text, a subagent |
+| Antigravity | nothing: its questions take one of their options and no word | all |
+| pi | nothing: it has no question tool, and its dialogs are those of extensions | all |
+
+A subagent of a harness waits because a message reaches only the conversation
+it works for. Permissions, plans and sign-ins never come as such a question.
 
 An answer can carry files when the question has a free field, as T3 Code's
 question attachments do: a screenshot of the bug, a mockup. The card has no
