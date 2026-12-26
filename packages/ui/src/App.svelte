@@ -53,6 +53,7 @@
   import { presenceEntry } from './lib/presence-entry.svelte';
   import { presenceWanted } from './lib/presence-switch';
   import { sendTrayLabels } from './lib/tray-labels';
+  import { keepChoicesFile } from './lib/choices-file';
   import { rightPanel } from './lib/right-panel.svelte';
   import { workspace } from './lib/workspace.svelte';
   import { listGone as listGoneOf } from './lib/list-absent';
@@ -390,6 +391,9 @@
 
   // The native tray menu, in the UI's language at start and after each change (lib/tray-labels.ts).
   $effect(() => { if (inShell) sendTrayLabels(); });
+
+  // A copy of this app's choices beside the core's data (lib/choices-file.ts).
+  $effect(() => { if (inShell) return keepChoicesFile(); });
 
   // The same for a push: the service worker shows the core's generic notices
   // in the words this page left it, written again when the language changes.

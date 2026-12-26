@@ -3,6 +3,10 @@ import type { AppUpdateBackend, UpdateChannel, UpdateClock, UpdateSnapshot } fro
 import { AppUpdater, appName, appUpdater } from './app-update.svelte';
 import { desktopStatusOf } from './desktop-update.svelte';
 
+const shell = vi.hoisted(() => ({ invoke: vi.fn(), tell: (_event: { payload: unknown }) => {} }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: shell.invoke }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async (_name: string, tell: typeof shell.tell) => { shell.tell = tell; return () => {}; } }));
+
 function snapshot(overrides: Partial<UpdateSnapshot> = {}): UpdateSnapshot {
   return {
     phase: 'current',
@@ -552,4 +556,35 @@ test('without autoInstallUpdates, a release found by the timer only waits to be 
   expect(native.download).not.toHaveBeenCalled();
   expect(native.installQuietly).not.toHaveBeenCalled();
   stop();
+});
+
+test('the copy of the choices is written before an install, and a cancel meanwhile reaches that install', async () => {
+  let written = () => {};
+  const asked = () => shell.invoke.mock.calls.map(([command]) => command as string).filter((command) => command !== 'app_update_status');
+  shell.invoke.mockImplementation(async (command: string) => {
+    if (command === 'app_update_status') return snapshot({ phase: 'ready', version: '2.1.0' });
+    if (command === 'remember_choices') return new Promise<void>((done) => { written = done; });
+    return command === 'app_update_cancel_install';
+  });
+  window.localStorage.setItem('boite.zoom', '1.1');
+  const updater = new AppUpdater(undefined, undefined, () => true);
+  const stop = updater.start();
+  try {
+    await vi.waitFor(() => expect(updater.ready).toBe(true));
+    updater.install();
+    const cancelled = updater.cancelInstall();
+    await vi.waitFor(() => expect(asked()).toEqual(['remember_choices']));
+    written();
+    expect(await cancelled).toBe(true);
+    expect(asked()).toEqual(['remember_choices', 'app_update_install', 'app_update_cancel_install']);
+
+    // An install that waited for a turn: what was chosen meanwhile goes too.
+    window.localStorage.setItem('boite.zoom', '1.2');
+    shell.tell({ payload: snapshot({ phase: 'installing', version: '2.1.0' }) });
+    await vi.waitFor(() => expect(asked().at(-1)).toBe('remember_choices'));
+    written();
+  } finally {
+    stop();
+    window.localStorage.removeItem('boite.zoom');
+  }
 });

@@ -2,6 +2,7 @@ import { errorText } from './errors';
 import { strings } from './strings';
 import { updateStale } from './update-freshness';
 import { desktopShell, MOBILE_BUILD } from './shell-platform';
+import { writeChoices, writeChoicesBeforeEnd } from './choices-file';
 import { androidBackend, androidUpdater, NIGHTLY_CONSENT_MISSING } from './app-update-android';
 
 export { NIGHTLY_CONSENT_MISSING };
@@ -125,17 +126,25 @@ function tauriBackend(): AppUpdateBackend {
     const api = await import('@tauri-apps/api/core');
     return api.invoke<T>(command, args);
   };
+  // The version that starts next may be the one that reads the copy.
+  let copied = Promise.resolve();
+  const afterCopy = <T>(command: string): Promise<T> => (copied = writeChoicesBeforeEnd()).then(() => invoke<T>(command));
   return {
     status: () => invoke<UpdateSnapshot>('app_update_status'),
     check: (channel, force = false, consent = false) => invoke<UpdateSnapshot>('app_update_check', { channel, force, consent }),
     download: () => invoke<UpdateSnapshot>('app_update_download'),
-    install: () => invoke<void>('app_update_install'),
-    installQuietly: () => invoke<boolean>('app_update_install_quietly'),
-    cancelInstall: () => invoke<boolean>('app_update_cancel_install'),
+    install: () => afterCopy<void>('app_update_install'),
+    installQuietly: () => afterCopy<boolean>('app_update_install_quietly'),
+    // Pressed during the copy, it follows the install that it stops: alone, it would find nothing to stop.
+    cancelInstall: () => copied.then(() => invoke<boolean>('app_update_cancel_install')),
     markMovedSeen: () => invoke<UpdateSnapshot>('app_update_moved_seen'),
     listen: async (handler) => {
       const { listen } = await import('@tauri-apps/api/event');
-      return listen<UpdateSnapshot>('app-update', (event) => handler(event.payload));
+      return listen<UpdateSnapshot>('app-update', (event) => {
+        // It may have waited for a long time since: what was chosen meanwhile goes too.
+        if (event.payload.phase === 'installing') void writeChoices();
+        handler(event.payload);
+      });
     }
   };
 }
