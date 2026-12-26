@@ -25,7 +25,7 @@ function fixture(owner = true) {
   const off = vi.fn();
   const call = vi.fn(async () => [row]);
   const store = {
-    endpointUrl: `pinned-component-${++sequence}`, owner, connection: 'ready', visible: true, settings: null, accounts: [], providers: [],
+    endpointUrl: `pinned-component-${++sequence}`, owner, connection: 'ready', connectionShown: 'ready', visible: true, settings: null, accounts: [], providers: [],
     openThread: { providerId: 'claude', accountId: row.accountId, model: 'claude-opus-5-5' },
     composerChoice: (choice: unknown) => choice, providerOf: () => ({ id: 'claude', protocol: 'claude-sdk' }), modelOf: () => null,
     client: { call, on: () => off },

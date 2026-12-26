@@ -23,10 +23,9 @@ use api::{
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// How long it waits, one time in a row after the other. Then it leaves it to a person.
+/// How long it waits, one time in a row after the other. Then it leaves it to a person. When the core is back, what cut
+/// it is over, and it waits for nothing.
 pub const TRIES: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(300)];
-/// The same when the core is back: what cut it is over.
-const BACK: Duration = Duration::from_secs(3);
 /// How much of an error its agent is told.
 const QUOTE: usize = 600;
 
@@ -81,8 +80,8 @@ impl Cause {
     }
 }
 
-/// Plans to go on after a turn that was cut, unless it was often enough in a row.
-pub fn go_on_after(tx: &mut Tx, turn: &Turn, cause: Cause) -> Result<()> {
+/// Plans to go on after a turn that was cut, unless it was often enough in a row. Says whether it does.
+pub fn go_on_after(tx: &mut Tx, turn: &Turn, cause: Cause) -> Result<bool> {
     let (id, thread) = (turn.thread_id, tx.get::<Thread>(turn.thread_id)?);
     let is_back = matches!(cause, Cause::Crash | Cause::Restart | Cause::Work(_, Interruption::CoreRestarted));
     let is_worth_it = match turn.execution.operation {
@@ -95,26 +94,21 @@ pub fn go_on_after(tx: &mut Tx, turn: &Turn, cause: Cause) -> Result<()> {
     // Whoever started a subagent hears how it failed, and says what is next.
     let is_theirs = !matches!(cause, Cause::Crash | Cause::Restart) && team::is_child(tx, &thread)?;
     if thread.archived || is_theirs || review == Some(turn.id) || !is_worth_it {
-        return Ok(());
+        return Ok(false);
     }
-    let wait = match cause {
-        Cause::Restart => Some(Duration::ZERO),
-        _ if is_back => Some(BACK),
-        _ => None,
-    };
-    let Some(delay) = TRIES.get(cut).map(|delay| wait.unwrap_or(*delay)) else {
+    let Some(delay) = TRIES.get(cut).map(|delay| if is_back { Duration::ZERO } else { *delay }) else {
         note(tx, id, |trouble| (trouble.cut, trouble.cause) = (0, None))?;
-        return tx
-            .edit(id, |thread: &mut Thread| {
-                if let Some(recovery) = &mut thread.recovery {
-                    recovery.detail = Some("automatic recovery attempts ran out".into());
-                }
-            })
-            .map(drop);
+        tx.edit(id, |thread: &mut Thread| {
+            if let Some(recovery) = &mut thread.recovery {
+                recovery.detail = Some("automatic recovery attempts ran out".into());
+            }
+        })?;
+        return Ok(false);
     };
     note(tx, id, |trouble| (trouble.cut, trouble.cause) = (cut + 1, Some(cause)))?;
     let (kind, at) = (RetryKind::AutoContinue, tx.now + delay);
-    plan(tx, turn, Retry { kind, turn_id: turn.id, at, attempt: cut + 1, attempts: TRIES.len(), resets_at: None })
+    plan(tx, turn, Retry { kind, turn_id: turn.id, at, attempt: cut + 1, attempts: TRIES.len(), resets_at: None })?;
+    Ok(true)
 }
 
 /// Whether a conversation goes on by itself with its goal. An error of its agent is one that a person has to see: what
@@ -154,7 +148,7 @@ fn miss(tx: &mut Tx, thread: &Thread, turn: &Turn, names: String, why: Interrupt
     if turn.status != TurnStatus::Done || thread.retry.is_some() {
         return Ok(());
     }
-    go_on_after(tx, turn, Cause::Work(names, why))
+    go_on_after(tx, turn, Cause::Work(names, why)).map(drop)
 }
 
 /// An update of its agent ended what a conversation at rest had left running, and it goes on after that.

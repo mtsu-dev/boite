@@ -22,7 +22,7 @@ use hyper::{
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::{collections::HashMap, env::consts, fs, path::Path, time::Duration};
+use std::{collections::HashMap, env::consts::ARCH, fs, path::Path, time::Duration};
 
 const RENEWS: &str = "https://oauth2.googleapis.com/token";
 /// Each knows a part of the groups, so both are asked.
@@ -67,12 +67,18 @@ impl SignIn {
     fn read(home: &Path, agent: String) -> Result<Self> {
         let file = fs::read(home.join("antigravity-acp/acp_token.json")).ok();
         let Some(file) = file.and_then(|text| serde_json::from_slice::<Value>(&text).ok()) else {
-            refuse!("Sign in to Antigravity in Providers to see its limits.");
+            refuse!(
+                { "says": "limits-signed-out", "name": "Antigravity" },
+                "Sign in to Antigravity in Providers to see its limits."
+            );
         };
         let [client, secret, refresh, project] =
             ["client_id", "client_secret", "refresh_token", "project_id"].map(|field| text(&file[field]));
         let (Some(client), Some(secret), Some(refresh)) = (client, secret, refresh) else {
-            refuse!("The Antigravity sign-in file has no refresh token. Sign in again in Providers.");
+            refuse!(
+                { "says": "limits-signed-out", "name": "Antigravity" },
+                "The Antigravity sign-in file has no refresh token. Sign in again in Providers."
+            );
         };
         Ok(Self { client, secret, refresh, project, agent })
     }
@@ -89,10 +95,15 @@ impl SignIn {
             ("refresh_token", &*self.refresh),
             ("grant_type", "refresh_token"),
         ];
-        let Some(said) = said(page::send(page::form(RENEWS, &fields)?).await)? else { refuse!("{EXPIRED}") };
+        let Some(said) = said(page::send(page::form(RENEWS, &fields)?).await)? else {
+            refuse!({ "says": "limits-signed-out", "name": "Antigravity" }, "{EXPIRED}")
+        };
         let lasts = said["expires_in"].as_f64().filter(|seconds| *seconds > 0.0);
         let (Some(key), Some(lasts)) = (text(&said["access_token"]), lasts) else {
-            refuse!("Google did not renew the Antigravity sign-in. Sign in again in Providers.");
+            refuse!(
+                { "says": "limits-signed-out", "name": "Antigravity" },
+                "Google did not renew the Antigravity sign-in. Sign in again in Providers."
+            );
         };
         let ends = Time(Time::now().0 + (lasts * 1000.0) as i64);
         app.limits.lent.lock().insert(self.name(), (key.clone(), ends));
@@ -147,7 +158,7 @@ pub async fn ask(app: &'static App, account: &Account) -> Result<(Limits, Option
     let home = variable(app, account, "GEMINI_HOME")?.or_else(|| account.isolation_dir.clone()).unwrap_or_default();
     let provider = app.providers.get(&account.provider_id)?;
     let release = provider.profile.install.as_ref().map(|install| &*install.version).or_else(|| provider.version());
-    let agent = client(consts::OS, consts::ARCH, release.unwrap_or_default());
+    let agent = client(host::OS, ARCH, release.unwrap_or_default());
     let sign_in = SignIn::read(Path::new(&home), agent)?;
     let lent = app.limits.lent.lock().get(&sign_in.name()).cloned();
     let lent = lent.filter(|(_, ends)| *ends - Time::now() > MARGIN).map(|(key, _)| key);
@@ -163,14 +174,17 @@ pub async fn ask(app: &'static App, account: &Account) -> Result<(Limits, Option
     }
     if found.windows.is_empty() && found.refused {
         app.limits.lent.lock().remove(&sign_in.name());
-        refuse!("{EXPIRED}");
+        refuse!({ "says": "limits-signed-out", "name": "Antigravity" }, "{EXPIRED}");
     }
     let is_whole = found.is_whole();
     let Said { windows, failure, .. } = found;
     match failure.filter(|_| !is_whole) {
         Some(failure) if windows.is_empty() => Err(failure),
         None if windows.is_empty() => {
-            refuse!("Antigravity did not return usable quota information. Retry in five minutes.")
+            refuse!(
+                { "says": "limits-none", "name": "Antigravity" },
+                "Antigravity did not return usable quota information. Retry in five minutes."
+            )
         }
         failure => Ok((Limits { windows, ..Limits::default() }, failure)),
     }
@@ -193,16 +207,24 @@ fn client(system: &str, processor: &str, release: &str) -> String {
 /// What a page says. Nothing when it does not take the sign-in, or the key.
 fn said(answer: Option<Response<Bytes>>) -> Result<Option<Value>> {
     let Some(answer) = answer else {
-        refuse!("Antigravity usage request failed. Check the connection and retry.");
+        refuse!(
+            { "says": "limits-offline", "name": "Antigravity" },
+            "Antigravity usage request failed. Check the connection and retry."
+        );
     };
     match answer.status() {
         StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED => Ok(None),
-        status if !status.is_success() => {
-            refuse!("Antigravity usage returned HTTP {}. Retry in five minutes.", status.as_u16())
-        }
+        status if !status.is_success() => refuse!(
+            { "says": "limits-http", "name": "Antigravity", "status": status.as_u16() },
+            "Antigravity usage returned HTTP {}. Retry in five minutes.",
+            status.as_u16()
+        ),
         _ => match serde_json::from_slice(answer.body()) {
             Ok(said) => Ok(Some(said)),
-            Err(_) => refuse!("Antigravity returned an invalid usage response."),
+            Err(_) => refuse!(
+                { "says": "limits-unreadable", "name": "Antigravity" },
+                "Antigravity returned an invalid usage response."
+            ),
         },
     }
 }

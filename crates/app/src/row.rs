@@ -1,6 +1,8 @@
 //! A conversation in the list: its provider, its name and how it stands, then on a second line, when there is something
 //! to say, its pull request, its subagents and its branch.
 
+mod quick;
+
 use crate::{
     app::{Order, Shown, View},
     cut, logo, menu,
@@ -11,12 +13,10 @@ use crate::{
     store::Store,
     texts::{DONE, MARK_DONE, Text},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
+    undo,
 };
-use api::{
-    pulls::PullState,
-    threads::{Archive, ArchiveParams, Thread},
-};
-use egui::{Color32, FontId, Id, Pos2, Rect, RectAlign, Response, Stroke, Tooltip, Ui, pos2, vec2};
+use api::{ThreadId, pulls::PullState, threads::Thread};
+use egui::{Color32, FontId, Id, PointerButton, Pos2, Rect, RectAlign, Response, Stroke, Tooltip, Ui, pos2, vec2};
 
 const ACTIONS: Text = Text("Conversation actions", "Actions de la conversation");
 const LOW: f32 = 38.0;
@@ -27,6 +27,11 @@ const INSET: f32 = 31.0;
 /// How high the row of a conversation is.
 pub fn height(row: &Row, store: &Store) -> f32 {
     if row.is_tall(store) { TALL } else { LOW }
+}
+
+/// What has the keyboard when it is on this row.
+pub fn id(thread: ThreadId) -> Id {
+    Id::unique(("row", thread))
 }
 
 /// Says whether its subagents are to be shown under it, or not any more.
@@ -55,7 +60,7 @@ pub fn show(
     let on = view.shown == Shown::Thread(thread.id);
     let ground = if on { theme.card.blend(theme.active) } else { theme.card };
     ui.painter().rect_filled(rect, RADIUS_MD, ground);
-    let id = Id::unique(("row", thread.id));
+    let id = id(thread.id);
     let pressed = press(ui, id, rect, &thread.title, Look::Bare, theme);
     let busy = is_pointed(ui, id, rect);
     let ground = if pressed.hovered() { ground.blend(theme.hover) } else { ground };
@@ -71,7 +76,12 @@ pub fn show(
     );
     let right = rect.right() - 11.0;
     let end = if busy {
-        actions(ui, view, thread, row, pos2(right - 8.0, middle), orders)
+        let at = pos2(right - 8.0, middle);
+        if quick::are_asked(ui, thread) {
+            quick::show(ui, view, thread, at, orders)
+        } else {
+            actions(ui, view, thread, row, at, orders)
+        }
     } else {
         let left = state::show(ui, view, thread, row, pos2(right, middle));
         let left = if thread.pinned { mark(ui, set, icon::PIN, pos2(left - 11.0, middle)) } else { left };
@@ -90,6 +100,10 @@ pub fn show(
     if pressed.clicked() {
         orders.push(Order::Show(Shown::Thread(thread.id)));
     }
+    // From the keyboard one goes on in the list; the pointer has the hands free to write.
+    if pressed.clicked_by(PointerButton::Primary) {
+        orders.push(Order::Run("focus-composer".into()));
+    }
     asked
 }
 
@@ -99,11 +113,12 @@ fn is_pointed(ui: &Ui, id: Id, rect: Rect) -> bool {
     ui.rect_contains_pointer(rect) && !ui.input(|input| input.pointer.is_decidedly_dragging())
         || ui.memory(|memory| memory.focused()).is_some_and(|focused| own.contains(&focused))
         || egui::Popup::is_id_open(ui.ctx(), id.with("more").with("popup"))
+        || quick::is_used(ui, id)
 }
 
 /// The two buttons that take the place of the state: done, when nothing goes on, and all that can be done.
 fn actions(ui: &Ui, view: &View, thread: &Thread, row: &Row, at: Pos2, orders: &mut Vec<Order>) -> f32 {
-    let (set, words, id) = (view.set, view.set.words, Id::unique(("row", thread.id)));
+    let (set, words, id) = (view.set, view.set.words, id(thread.id));
     let more = menu::small(ui, set, id.with("more"), at, icon::MORE, words.say(ACTIONS));
     menu::under(&more, |ui| menu::conversation(ui, view, thread, Named::Row(thread.id), orders));
     if thread.archived || row.state.is_busy() || row.state == State::Waits {
@@ -111,8 +126,7 @@ fn actions(ui: &Ui, view: &View, thread: &Thread, row: &Row, at: Pos2, orders: &
     }
     let at = at - vec2(32.0, 0.0);
     if menu::small(ui, set, id.with("done"), at, icon::CHECK, words.say(MARK_DONE)).clicked() {
-        let thread_id = thread.id;
-        orders.push(Order::tell::<Archive>(ArchiveParams { thread_id, archived: None, only_if_idle: true }));
+        orders.push(undo::put_away(view, thread, true));
     }
     at.x - 16.0
 }

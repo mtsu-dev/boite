@@ -7,7 +7,7 @@ use crate::{
     form::{Field, Form, button, button_wide},
     mochis::sheet::{beside, head},
     sheet::{Look, press},
-    texts::{CANCEL, SAVE, Text},
+    texts::{CANCEL, DATE, SAVE, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme},
     times::local,
 };
@@ -33,7 +33,6 @@ const WAYS: [(Way, Text); 6] = [
     (Way::Yearly, Text("Yearly", "Chaque année")),
     (Way::Interval, Text("Repeatedly", "Régulièrement")),
 ];
-const DATE: Text = Text("Date and time", "Date et heure");
 const PAST: Text =
     Text("This date has passed. Pick a time to come.", "Cette date est passée. Choisissez un moment à venir.");
 const SOME_DAY: Text = Text("Pick at least one day.", "Choisissez au moins un jour.");

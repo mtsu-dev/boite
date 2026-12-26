@@ -32,7 +32,7 @@ const ACCOUNTS_HINT: Text = Text(
     "Which accounts it may use, subagents included. Removing access stops the executions that use it.",
     "Quels comptes il peut utiliser, sous-agents compris. Retirer un accès arrête les exécutions qui s'en servent.",
 );
-const ENGINE: Text = Text("Background work", "Travail en arrière-plan");
+pub const ENGINE: Text = Text("Background work", "Travail en arrière-plan");
 const PROJECTS: Text = Text("Add projects", "Ajouter des projets");
 const PROJECTS_HINT: Text = Text(
     "The mochi can register a folder of this machine as a project when you allow it.",

@@ -27,7 +27,7 @@ export const fr: Translation = {
     gateway: '{provider} passe uniquement par Douane. Activez Douane dans Fournisseurs, puis revenez.',
     gatewayOpen: 'Configurer Douane',
     checkAgain: 'Vérifier à nouveau',
-    gatewayPending: 'Boite n’a pas encore trouvé de compte pour {name}. Vérifiez à nouveau pour actualiser la liste des comptes.',
+    gatewayPending: 'Boite n\'a pas encore trouvé de compte pour {name}. Vérifiez à nouveau pour actualiser la liste des comptes.',
     ready: '{provider} est connecté.',
     readyFree: '{provider} est prêt avec ses modèles gratuits. Aucun compte nécessaire.',
     signInMore: 'Se connecter pour plus de modèles',

@@ -109,7 +109,7 @@ pub fn read(folder: &Path) -> Result<Brain> {
 pub fn save(tx: &mut Tx, asked: SaveBrainParams) -> Result<Brain> {
     let mochi = tx.get::<Mochi>(asked.agent_id)?;
     if read(&mochi.brain)?.revision != asked.expected_revision {
-        refuse!("brain revision changed; reload before saving");
+        refuse!({ "says": "brain-revised" }, "brain revision changed; reload before saving");
     }
     let (instructions, memory) =
         (text("instructions", &asked.instructions, 32_000, false)?, text("memory", &asked.memory, 64_000, false)?);
@@ -171,7 +171,7 @@ pub fn move_all(tx: &mut Tx, asked: RootParams) -> Result<Root> {
     }
     let passes = tx.one::<i64>("SELECT 1 FROM passes LIMIT 1", [])?.is_some();
     if passes || mochis.iter().any(|mochi| threads::is_busy(tx, mochi.thread()).unwrap_or(true)) {
-        refuse!("agents are at work; move their brains once they finish");
+        refuse!({ "says": "brains-at-work" }, "agents are at work; move their brains once they finish");
     }
     put_household(tx, &Household { root: to.clone(), ..before })?;
     let mut moves: Vec<(PathBuf, PathBuf)> = vec![];

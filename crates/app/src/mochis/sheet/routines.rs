@@ -29,7 +29,7 @@ pub const ADD: Text = Text("Add a routine", "Ajouter une routine");
 pub const RUN: Text = Text("Run now", "Lancer maintenant");
 const CHECKED: Text =
     Text("Wakes only when its check finds something new", "Ne se réveille que si sa vérification trouve du nouveau");
-const WEEK: [(Text, Text); 7] = [
+pub const WEEK: [(Text, Text); 7] = [
     (Text("Sunday", "dimanche"), Text("Sun", "dim")),
     (Text("Monday", "lundi"), Text("Mon", "lun")),
     (Text("Tuesday", "mardi"), Text("Tue", "mar")),
@@ -38,7 +38,7 @@ const WEEK: [(Text, Text); 7] = [
     (Text("Friday", "vendredi"), Text("Fri", "ven")),
     (Text("Saturday", "samedi"), Text("Sat", "sam")),
 ];
-const MONTHS: [Text; 12] = [
+pub const MONTHS: [Text; 12] = [
     Text("January", "janvier"),
     Text("February", "février"),
     Text("March", "mars"),
@@ -108,7 +108,7 @@ fn on_days(words: &Words, time: &str, days: &[u8]) -> String {
 /// A time to come, with its date when the name of its day does not say which.
 fn when(words: &Words, at: Time) -> String {
     let is_near = at.0 - Time::now().0 < 6 * 24 * 3_600_000;
-    if is_near { words.moment(at) } else { format!("{}, {}", words.date(local(at)), local(at).format("%H:%M")) }
+    if is_near { words.moment(at) } else { format!("{}, {}", words.date(local(at)), words.time(&local(at))) }
 }
 
 /// What it did last time.

@@ -61,7 +61,7 @@ impl App {
                         to.lock().await.write_all(format!("{message}\0").as_bytes()).await.unwrap();
                     };
                     if message.contains("Target.getTargetInfo") {
-                        tokio::spawn(async move {
+                        host::task::spawn(async move {
                             may_tell.wait_for(|may| *may).await.unwrap();
                             carry(message).await;
                         });

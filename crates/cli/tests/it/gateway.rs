@@ -2,6 +2,8 @@
 //! remembers what it was asked. The model behind it is the [`Stage`].
 
 mod alone;
+#[cfg(unix)]
+mod keys;
 
 use crate::{
     core::{Core, Folder},
@@ -47,7 +49,7 @@ impl Set {
         let proxy = format!("http://{}", listener.local_addr().unwrap());
         let strangers = Arc::<Mutex<Vec<String>>>::default();
         let seen = strangers.clone();
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let mut stream = BufReader::new(stream);
                 let mut asked = String::new();

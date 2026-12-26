@@ -84,7 +84,7 @@
   .marks { display: flex; gap: 6px; max-width: 40%; overflow: hidden; }
   @container (max-width: 520px) {
     .marks { max-width: 12px; }
-    .text { padding-block: 0; display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
+    .text { padding-block: 0; text-box: normal; display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
   }
   .compacted { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--color-subtle); }
   time { flex: none; color: var(--color-subtle); font-variant-numeric: tabular-nums; }

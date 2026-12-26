@@ -52,7 +52,7 @@ pub async fn list(boite: Boite) -> Result<Said> {
 
 /// Every setting there is, for the owner.
 async fn all(boite: &Boite, wanted: Option<&str>) -> Result<Said> {
-    let mut all = serde_json::to_value(boite.call::<Get>(Empty {}).await?)?;
+    let mut all = api::to_value(&boite.call::<Get>(Empty {}).await?)?;
     let all = all.as_object_mut().context("the settings are not an object")?;
     if let Some(name) = wanted {
         all.retain(|key, _| key == name);

@@ -229,11 +229,15 @@ async fn the_usual_login_of_an_agent_is_left_alone_on_a_trial() {
         before.db.execute(usual, []).unwrap();
         let agent = "provider_id = 'claude', account_id = 'acc_00000000000000000002', session_id = 'said'";
         before.set(thread, &format!("{agent}, status = 'idle'"));
-        let file = folder.home().join(".claude/projects/here/said.jsonl");
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, "{}\n").unwrap();
+        let home = folder.home().join(".claude/projects/here");
+        fs::create_dir_all(&home).unwrap();
+        // The other is of a conversation that only that Boite may have.
+        let files = ["said", "other"].map(|session| home.join(format!("{session}.jsonl")));
         let long_ago = SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60);
-        fs::File::options().append(true).open(&file).unwrap().set_modified(long_ago).unwrap();
+        for file in &files {
+            fs::write(file, "{}\n").unwrap();
+            fs::File::options().append(true).open(file).unwrap().set_modified(long_ago).unwrap();
+        }
 
         let mut core = if is_trial {
             before.taken_over(&folder, thread).await
@@ -244,9 +248,9 @@ async fn the_usual_login_of_an_agent_is_left_alone_on_a_trial() {
         if !is_trial {
             all_here(&folder).await;
         }
-        core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "storage" } })).await;
+        core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "storage", "unlinked": true } })).await;
         core.hear::<transcripts::Progress>(|progress| !progress.running).await;
-        assert_eq!(file.exists(), is_trial);
+        assert_eq!(files.map(|file| file.exists()), [is_trial; 2]);
         core.stop().await;
     }
 }

@@ -55,7 +55,7 @@ export const fr: Translation = {
       title: 'Sur cet ordinateur',
       signedIn: 'Connecté',
       signedOut: 'Non connecté',
-      none: 'Aucun agent trouvé pour l’instant',
+      none: 'Aucun agent trouvé pour l\'instant',
       more: '+{count}',
       open: 'Ouvrir Réglages, Fournisseurs'
     },

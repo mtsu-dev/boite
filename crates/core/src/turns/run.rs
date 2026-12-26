@@ -21,7 +21,7 @@ use crate::{
     accounts, asks, background,
     error::{Result, log},
     files::place,
-    hooks, limits,
+    gateway, hooks, limits,
     logs::story,
     providers::models,
     store::{Row, Tx},
@@ -40,7 +40,7 @@ use named::Early;
 pub use phase::progress;
 use requests::Request;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use std::{mem::replace, path::Path};
 use writing::{Ahead, Writing};
 
@@ -56,11 +56,14 @@ pub struct Run {
     pub account: Option<AccountId>,
     /// What it was started with, except for the conversation it resumed. A prompt that wants the same can use it.
     pub session: Session,
-    /// The hash of the variables it was started with, which can hold a key.
+    /// The hash of the variables it was started with, and that of the key among them. It has no key any more once the
+    /// gateway refused that one for another.
     #[serde(default)]
     env: String,
+    #[serde(default)]
+    key: Option<String>,
     /// The codec, as it [saved](agents::Codec::save) itself.
-    pub codec: Value,
+    pub codec: Box<RawValue>,
     /// How much of its output the journal has.
     pub read: u64,
     /// That is inside a line too long to be one, which goes as it comes.
@@ -148,8 +151,11 @@ pub struct Run {
     pub pictures: Vec<Artifact>,
 }
 
-fn hash(env: &Env) -> String {
-    token::hash(json!(env).to_string())
+/// What tells two sets of variables apart: all but the key of the gateway, then that one.
+fn marks(env: &Env) -> (String, String) {
+    let (key, env): (Vec<_>, Vec<_>) = env.iter().partition(|(name, _)| gateway::KEYS.contains(&name.as_str()));
+    let mark = |env: &[_]| token::hash(json!(env).to_string());
+    (mark(&env), mark(&key))
 }
 
 impl Row for Run {
@@ -168,9 +174,10 @@ impl Run {
         generation: u64,
         child: ChildId,
         (protocol, session, env): (Protocol, Session, &Env),
-        codec: Value,
+        codec: Box<RawValue>,
     ) -> Self {
         let context = thread.context.clone().filter(|_| generation == thread.session_generation);
+        let (env, key) = marks(env);
         Self {
             thread: thread.id,
             child,
@@ -178,7 +185,8 @@ impl Run {
             protocol,
             account: Some(thread.account_id),
             session: session.running(),
-            env: hash(env),
+            env,
+            key: Some(key),
             codec,
             read: 0,
             skips: false,
@@ -217,6 +225,14 @@ impl Run {
         }
     }
 
+    /// A core from before the key had a hash of its own saved one of all the variables, and what it started goes on.
+    fn has_marks(&mut self, env: &Env) {
+        if self.key.is_none() && self.env == token::hash(json!(env).to_string()) {
+            let (env, key) = marks(env);
+            (self.env, self.key) = (env, Some(key));
+        }
+    }
+
     /// Whether this process can take a prompt that wants such a session: the one it has, or one it can be told to
     /// move to.
     pub fn takes(
@@ -230,7 +246,13 @@ impl Run {
             // What it left running would go with it.
             wanted.edition.clone_from(&self.session.edition);
         }
-        let is_near = protocol == self.protocol && hash(&env) == self.env;
+        self.has_marks(&env);
+        let (env, key) = marks(&env);
+        // The key changed: the one it has is good until the gateway says otherwise, and what it left running would go
+        // with it.
+        let holds = !self.background.is_empty() || !self.jobs.is_empty();
+        let has_key = self.key.as_ref().is_some_and(|has| holds || *has == key);
+        let is_near = protocol == self.protocol && env == self.env && has_key;
         let takes =
             is_near && !codec.is_spent() && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
         if takes {
@@ -396,5 +418,32 @@ impl Run {
             return self.ask(tx, turn, ask);
         }
         tell(tx, self.thread, &Command::Answer { ask: ask.id, reply: Reply::Allow { always: false } })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_run_of_an_older_core_learns_which_key_it_has() {
+        let env = |key: &str| {
+            [("ANTHROPIC_BASE_URL", "http://here"), ("ANTHROPIC_AUTH_TOKEN", key)]
+                .map(|(name, value)| (name.to_string(), Some(value.to_string())))
+                .to_vec()
+        };
+        let mut saved = json!({
+            "thread": ThreadId::new(), "child": 1, "generation": 0, "protocol": "claude-sdk",
+            "session": Session::default(), "env": token::hash(json!(env("one")).to_string()), "codec": {}, "read": 0,
+            "written": 0, "unsure": "", "seen": 0, "interrupted": false, "context_shown": 0,
+        });
+        for name in ["turn", "writing", "usage", "last", "context", "resume_at"] {
+            saved[name] = Value::Null;
+        }
+        for (key, is_known) in [("one", true), ("two", false)] {
+            let mut run: Run = api::from_value(&saved).unwrap();
+            run.has_marks(&env(key));
+            assert_eq!((run.env, run.key.is_some()) == (marks(&env(key)).0, true), is_known, "{key}");
+        }
     }
 }

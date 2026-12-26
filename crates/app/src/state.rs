@@ -2,7 +2,8 @@
 
 use crate::{
     app::View,
-    order::{Awaited, Row, State, spoken},
+    menu::going,
+    order::{Awaited, Row, State, asleep_until, spoken},
     sheet::{Setter, meta, spinner},
     signs,
     theme::{Face, Theme, icon},
@@ -64,7 +65,11 @@ pub fn mark(ui: &Ui, set: &Setter, state: State, center: Pos2) {
 pub fn show(ui: &Ui, view: &View, thread: &Thread, row: &Row, right: Pos2) -> f32 {
     let View { set, store, .. } = *view;
     let ink = color(set.theme, row.state);
-    let said = meta(set, said(set, row, spoken(thread)), ink);
+    let said = match asleep_until(thread, Time::now()) {
+        Some(until) if row.since.is_none() => set.words.due(until),
+        _ => said(set, row, spoken(thread)),
+    };
+    let said = meta(set, said, ink);
     let left = right.x - said.size().x;
     ui.painter().galley(pos2(left, right.y - said.size().y / 2.0), said, ink);
     // Its steps are only asked for when a wave shows them.
@@ -90,6 +95,11 @@ pub fn tell(set: &Setter, thread: &Thread, row: &Row) -> String {
         (Some(state), None) => state.into(),
         (None, _) => set.words.moment(spoken(thread)),
     };
+    let back = asleep_until(thread, Time::now()).map(|until| set.words.back(until));
+    for line in back.into_iter().chain(going(set.words, thread)) {
+        told.push('\n');
+        told.push_str(&line);
+    }
     for (count, asks) in [(row.crew, false), (row.asking, true)] {
         if count > 0 {
             told.push('\n');

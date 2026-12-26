@@ -30,23 +30,33 @@ pub async fn read(name: &str, address: &str, token: &str, more: Option<(&str, &s
         Request::get(address).header(AUTHORIZATION, format!("Bearer {token}")).header(ACCEPT, "application/json");
     let request = more.into_iter().fold(request, |request, (name, value)| request.header(name, value));
     let Some(answer) = send(request.body(vec![])?).await else {
-        refuse!("{name} usage request failed. Check the connection and retry.");
+        refuse!(
+            { "says": "limits-offline", "name": name },
+            "{name} usage request failed. Check the connection and retry."
+        );
     };
     match answer.status() {
         StatusCode::UNAUTHORIZED => Ok(None),
-        StatusCode::FORBIDDEN => refuse!("{}", expired(name)),
-        status if !status.is_success() => {
-            refuse!("{name} usage returned HTTP {}. Retry in five minutes.", status.as_u16())
-        }
+        StatusCode::FORBIDDEN => expired(name),
+        status if !status.is_success() => refuse!(
+            { "says": "limits-http", "name": name, "status": status.as_u16() },
+            "{name} usage returned HTTP {}. Retry in five minutes.",
+            status.as_u16()
+        ),
         _ => match serde_json::from_slice(answer.body()) {
             Ok(said) => Ok(Some(said)),
-            Err(_) => refuse!("{name} returned an invalid usage response."),
+            Err(_) => {
+                refuse!({ "says": "limits-unreadable", "name": name }, "{name} returned an invalid usage response.")
+            }
         },
     }
 }
 
-pub fn expired(name: &str) -> String {
-    format!("{name} login expired or has no subscription access. Reconnect in Providers.")
+pub fn expired<T>(name: &str) -> Result<T> {
+    refuse!(
+        { "says": "limits-signed-out", "name": name },
+        "{name} login expired or has no subscription access. Reconnect in Providers."
+    )
 }
 
 /// A request for a token, with its fields as a form.

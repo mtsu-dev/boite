@@ -5,7 +5,7 @@ use crate::{
     team::{alone, spawn},
 };
 use api::{
-    ThreadId, composer, messages, questions, resources,
+    ThreadId, composer, logs, messages, questions, resources,
     team::{self, PauseOrigin},
     turns::{self, Operation, Turn, TurnStatus},
 };
@@ -370,9 +370,12 @@ async fn a_conversation_outlives_its_host() {
     host.stop().await;
 
     let turn = core.finished(turn.id).await;
-    assert_eq!(turn.status, TurnStatus::Error);
-    assert!(turn.error.as_ref().unwrap().contains("the host ended"), "{:?}", turn.error);
-    assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
+    assert_eq!((turn.status, turn.error), (TurnStatus::Stopped, None));
+    let next = core.hear::<turns::Started>(|event| event.0.id != turn.id).await.0;
+    assert_eq!(next.execution.operation, Some(Operation::Resume));
+    assert_eq!(core.finished(next.id).await.status, TurnStatus::Done);
+    let log = core.call::<logs::Read>(logs::Query::default()).await;
+    assert!(log.iter().any(|line| line.line.message.contains("the host ended")), "it says what cut the turn");
     core.stop().await;
 }
 

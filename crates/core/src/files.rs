@@ -13,7 +13,7 @@ pub use sides::{COMPARED, Side, compare, side};
 use crate::{
     designs, edits,
     error::{Result, refuse},
-    find,
+    find, order,
     router::{Ctx, Routes},
     tickets, words,
 };
@@ -25,15 +25,16 @@ use api::{
     },
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
+use host::task::spawn_blocking;
 use kinds::language;
 use sides::{cut, is_binary};
 use std::{
+    borrow::Cow,
     fs::{self, Metadata},
     io::{ErrorKind, Read as _, Write as _},
     path::Path,
     time::UNIX_EPOCH,
 };
-use tokio::task::spawn_blocking;
 
 /// How many entries of a folder are listed.
 const LISTED: usize = 2000;
@@ -107,7 +108,7 @@ fn list(reader: &Reader, cwd: &Path, path: &str) -> Result<Vec<FileEntry>> {
             (!entry.file_type().is_ok_and(|kind| kind.is_dir()), name.to_lowercase(), name, entry)
         })
         .collect();
-    entries.sort_by(|a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
+    order::by(&mut entries, |a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
     entries.truncate(LISTED);
     let listed = entries.into_iter().map(|(is_file, _, name, entry)| {
         let metadata = entry.path().metadata().ok();
@@ -158,8 +159,9 @@ fn read(ctx: Ctx, reader: &Reader, cwd: &Path, path: &str) -> Result<FileContent
                 let truncated = bytes > SHOWN;
                 cut(&mut start, SHOWN as usize);
                 let language = language(&extension).map(Into::into);
-                let text = String::from_utf8_lossy(start.strip_prefix(MARK).unwrap_or(&start)).into();
-                Content::Text { text, truncated, language }
+                let text = String::from_utf8_lossy(start.strip_prefix(MARK).unwrap_or(&start));
+                let lossy = matches!(text, Cow::Owned(_));
+                Content::Text { text: text.into(), truncated, language, lossy }
             }
         }
     };

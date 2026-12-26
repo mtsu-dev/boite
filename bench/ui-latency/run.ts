@@ -34,7 +34,7 @@ const threadReady = (id: string) => `${store}.openThread?.id === ${JSON.stringif
 const mochiEntry = `${testId('sidebar-mochi')}[aria-label^="${MOCHI}"]`;
 const mochiReady = `${query(mochiEntry + '[aria-current=page]')} && ${store}.page === 'agents' && ${paintedMessages} ? ${chat} : null`;
 
-function quantile(values: number[], p: number): number | null {
+export function quantile(values: number[], p: number): number | null {
   if (!values.length) return null;
   const sorted = values.toSorted((a, b) => a - b);
   return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)]!;
@@ -48,7 +48,7 @@ async function loadAverage(): Promise<string | null> {
   return Bun.file('/proc/loadavg').text().then(value => value.trim(), () => null);
 }
 
-class Bench {
+export class Bench {
   constructor(readonly page: BrowserPage, private readonly origin: string, private readonly traceDir: string | undefined) {}
 
   async open(size: number, params = ''): Promise<void> {
@@ -62,9 +62,9 @@ class Bench {
     await this.page.evaluate(`(async () => { for (let i = 0; i < ${count}; i++) await ${probe}.afterPaint(); })()`);
   }
 
-  async pointer(selector: string): Promise<{ x: number; y: number }> {
+  async pointer(selector: string, limit = 8000): Promise<{ x: number; y: number }> {
     const target = query(selector);
-    await this.page.waitFor(`${target}?.checkVisibility()`, 8000);
+    await this.page.waitFor(`${target}?.checkVisibility()`, limit);
     await this.page.evaluate(`${target}.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })`);
     const point = `(() => {
       const target = ${target};
@@ -231,7 +231,7 @@ const panelContents = {
   messages: testId('agent-messages-surface'),
   tasks: testId('tasks-panel'),
   trace: `${testId('trace-table')}, ${testId('trace-empty')}`,
-  desk: testId('desk-ident'),
+  desk: testId('agent-desk'),
   file: `${testId('file-panel')}[data-kind=text]`,
   window: testId('window-empty'),
   browser: 'iframe[data-browser-id][style*="display: block"]',
@@ -367,6 +367,30 @@ async function heap(bench: Bench): Promise<Record<string, unknown>> {
   });
 }
 
+export function serve(bundle: string) {
+  return Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    const path = new URL(request.url).pathname;
+    const file = Bun.file(join(bundle, path === '/' ? 'index.html' : path));
+    return await file.exists() ? new Response(file) : new Response('Not found', { status: 404 });
+  } });
+}
+
+export async function launch(origin: string, viewport: { width: number; height: number }, browser?: string, mobile = false, debugPort?: number): Promise<BrowserPage> {
+  const page = await BrowserPage.launch({
+    url: origin + '/blank', windowSize: viewport, locale: 'en', debugPort,
+    executable: browser ?? process.env.BOITE_E2E_BROWSER ?? Bun.which('chrome-headless-shell') ?? undefined,
+    experiments: ['resident-agents', 'debates'],
+    args: ['--disable-gpu', '--disable-software-rasterizer', '--disable-3d-apis'],
+  });
+  await page.send('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: mobile ? 2 : 1, mobile });
+  if (mobile) await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await page.send('Performance.enable', { timeDomain: 'timeTicks' });
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installProbe.toString()})()` });
+  // Keep the network cache cold for first opens of lazy UI chunks.
+  await page.send('Network.setCacheDisabled', { cacheDisabled: true });
+  return page;
+}
+
 const cases: Cases = {
   ...Object.fromEntries(SIZES.flatMap(size => [0, 8, POOL_SIZE].map(load => [`typing/${size}/${load}`, typing(size, load)]))),
   ...Object.fromEntries(SIZES.map(size => [`switch/${size}`, switchThread(size)])),
@@ -400,26 +424,8 @@ export async function runLatency(options: Options): Promise<void> {
     }
     if (!await Bun.file(join(bundle, 'index.html')).exists()) throw new Error('No UI fixture at ' + bundle);
     if (options.trace) mkdirSync(options.trace, { recursive: true });
-    server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
-      const path = new URL(request.url).pathname;
-      const file = Bun.file(join(bundle, path === '/' ? 'index.html' : path));
-      return await file.exists() ? new Response(file) : new Response('Not found', { status: 404 });
-    } });
+    server = serve(bundle);
     const origin = server.url.origin;
-    async function launch(): Promise<BrowserPage> {
-      page = await BrowserPage.launch({
-        url: origin + '/blank', windowSize: VIEWPORT, locale: 'en',
-        executable: options.browser ?? process.env.BOITE_E2E_BROWSER ?? Bun.which('chrome-headless-shell') ?? undefined,
-        experiments: ['resident-agents', 'debates'],
-        args: ['--disable-gpu', '--disable-software-rasterizer', '--disable-3d-apis'],
-      });
-      await page.send('Emulation.setDeviceMetricsOverride', { ...VIEWPORT, deviceScaleFactor: 1, mobile: false });
-      await page.send('Performance.enable', { timeDomain: 'timeTicks' });
-      await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installProbe.toString()})()` });
-      // Keep the network cache cold for first opens of lazy UI chunks.
-      await page.send('Network.setCacheDisabled', { cacheDisabled: true });
-      return page;
-    }
     let browser: unknown;
     const samples: Array<Record<string, unknown>> = [];
     const errors: Array<{ name: string; run: number; error: string; pageErrors: string[] }> = [];
@@ -429,7 +435,7 @@ export async function runLatency(options: Options): Promise<void> {
       for (const [name, measure] of selected) {
         const before = await loadAverage();
         try {
-          const current = page ?? await launch();
+          const current = page ??= await launch(origin, VIEWPORT, options.browser);
           browser ??= await current.send('Browser.getVersion', {});
           const bench = new Bench(current, origin, traceDir);
           const data = await measure(bench);

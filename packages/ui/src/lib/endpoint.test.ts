@@ -107,6 +107,16 @@ describe('resolveEndpoint', () => {
     expect(window.location.search).toBe('');
   });
 
+  test("a device link leaves nothing of the group's invitation in the address, and any other fragment stays", async () => {
+    at('/?grant=onetime#join=invitation');
+    await resolveEndpoint(false);
+    expect(window.location.href).toBe(`${window.location.origin}/`);
+
+    at('/?grant=onetime#part');
+    await resolveEndpoint(false);
+    expect(window.location.hash).toBe('#part');
+  });
+
   test('a grant link is carried in memory, never stored, and stripped from the URL', async () => {
     at('/?grant=onetime');
 

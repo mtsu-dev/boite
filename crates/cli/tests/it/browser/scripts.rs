@@ -1,7 +1,7 @@
 //! The scripts of `boite browser run`, beyond what one alone does.
 
 use super::{Typed, pages::serve, start};
-use crate::core::Folder;
+use crate::core::{Folder, soon};
 use serde_json::{Value, json};
 
 /// Each ends only once the other has done its part.
@@ -20,6 +20,61 @@ async fn two_scripts_of_a_conversation_run_at_once() {
     let [first, second] = [["run", "-", "first", "second"], ["run", "-", "second", "first"]];
     let ran = tokio::join!(typed.run(&first, script), typed.run(&second, script));
     assert_eq!(ran, (Ok("first".into()), Ok("second".into())));
+    core.stop().await;
+}
+
+/// Each has its own page, and the next two take no more tabs than these had.
+#[tokio::test]
+async fn two_scripts_that_open_a_page_each_stay_in_their_own() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let (site, thread) = (serve(), core.thread(&folder).await.id);
+    let typed = Typed { folder: &folder, thread };
+    typed.say(&["open", "-q", &format!("{site}/second")]).await;
+    // Neither reads before both have opened theirs, and the first to end leaves the other alone.
+    let script = "
+      const [address, own, other] = args;
+      await page.open(address);
+      const met = async mark => {
+        await page.eval(`localStorage['${own}${mark}'] = 1`);
+        while (!await page.eval(`localStorage['${other}${mark}'] ?? 0`)) await sleep(20);
+      };
+      await met(1);
+      const titles = [];
+      for (let i = 0; i < 5; i++) titles.push(await page.get('title'));
+      await met(2);
+      return titles.join();
+    ";
+    for round in 0..2 {
+        let [form, around] = ["form", "around"].map(|page| format!("{site}/{page}"));
+        let [a, b] = [format!("a{round}"), format!("b{round}")];
+        let [first, second] = [["run", "-", &form, &a, &b], ["run", "-", &around, &b, &a]];
+        let (first, second) = tokio::join!(typed.run(&first, script), typed.run(&second, script));
+        for (ran, title) in [(first, "Form"), (second, "Around")] {
+            let ran = ran.unwrap();
+            assert_eq!(ran.lines().last(), Some(&*[title; 5].join(",")), "round {round}: {ran}");
+        }
+    }
+    let status: Value = serde_json::from_str(&typed.say(&["status", "--json"]).await).unwrap();
+    assert_eq!(status["value"]["tabs"].as_array().map(Vec::len), Some(2), "{status}");
+    core.stop().await;
+}
+
+/// A window that a page opens is where its script goes on, and nobody else.
+#[tokio::test]
+async fn a_script_follows_its_page_to_a_window() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let (site, thread) = (serve(), core.thread(&folder).await.id);
+    let typed = Typed { folder: &folder, thread };
+    let script = "
+      await page.open(args[0]);
+      await page.click('text=Open a window');
+      await page.wait({ url: '**/second' });
+      return await page.get('title');
+    ";
+    let ran = typed.run(&["run", "-", &format!("{site}/around")], script).await.unwrap();
+    assert_eq!(ran.lines().last(), Some("Second"), "{ran}");
     core.stop().await;
 }
 
@@ -120,5 +175,24 @@ async fn a_step_that_is_written_wrong_says_what_it_needs() {
         let failed = typed.run(&["run", "-"], script).await.unwrap_err();
         assert!(failed.contains(said), "{script}: {failed}");
     }
+    core.stop().await;
+}
+
+/// Whoever stops a script stops it for good: its tab is there for the next one.
+#[tokio::test]
+async fn a_script_that_is_killed_leaves_its_tab() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let (site, typed) = (serve(), Typed { folder: &folder, thread: core.thread(&folder).await.id });
+    let [form, around] = ["form", "around"].map(|page| format!("{site}/{page}"));
+    let status = async || typed.say(&["status", "--json"]).await;
+    let words = ["run", "-", &form];
+    tokio::select! {
+        ran = typed.run(&words, "await page.open(args[0]); await sleep(1e8)") => panic!("{ran:?}"),
+        () = soon("its page is there", async || status().await.contains(&form)) => {}
+    }
+    typed.run(&["run", "-", &around], "await page.open(args[0])").await.unwrap();
+    let status: Value = serde_json::from_str(&status().await).unwrap();
+    assert_eq!(status["value"]["tabs"].as_array().map(Vec::len), Some(1), "{status}");
     core.stop().await;
 }

@@ -153,7 +153,10 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     if let Some(folder) = check::folder(&wanted)
         && !Path::new(folder).is_absolute()
     {
-        refuse!("{folder} is not the path of a folder on this machine.");
+        refuse!(
+            { "says": "setting-folder", "folder": folder },
+            "{folder} is not the path of a folder on this machine."
+        );
     }
     if let Some(titles) = &wanted.title_model {
         let id = &titles.provider_id.0;
@@ -177,7 +180,7 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
         change.remove("modelFavorites");
     }
     let mut chosen: Map<String, Value> = tx.document(DOCUMENT)?;
-    let Value::Object(mut wanted) = serde_json::to_value(wanted)? else { unreachable!("settings are an object") };
+    let Value::Object(mut wanted) = api::to_value(&wanted)? else { unreachable!("settings are an object") };
     let rules = policy::read();
     for (name, rule, value) in rules.decided(&wanted) {
         let is_on = |value: &Value| *value == true || value["enabled"] == true;
@@ -205,7 +208,7 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
 /// The administrator decided something else.
 pub fn ruled(tx: &mut Tx, before: &Rules, now: &Rules) -> Result<()> {
     let (before, now) = (under(tx, before)?, under(tx, now)?);
-    if json!(before) == json!(now) { Ok(()) } else { follow(tx, &before, &now) }
+    if api::to_value(&before)? == api::to_value(&now)? { Ok(()) } else { follow(tx, &before, &now) }
 }
 
 /// Tells the clients, and does what follows from it.
@@ -225,7 +228,7 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
         app.reach.asked.notify_one();
         bounds::chosen(app, &wanted);
     });
-    if let (Value::Object(before), Value::Object(now)) = (json!(before), json!(settings)) {
+    if let (Value::Object(before), Value::Object(now)) = (api::to_value(before)?, api::to_value(settings)?) {
         tx.then(move |_| story::settings_changed(&before, &now));
     }
     if settings.contacts != before.contacts {
@@ -243,10 +246,13 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     }
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;
-    threads::tidy(tx)?;
     if json!(settings.browser_profiles) != json!(before.browser_profiles) {
         browser::settled(tx);
     }
     let kept = |settings: &Settings| json!([settings.transcript_storage, settings.thread_deletion_retention_days]);
-    if kept(settings) == kept(before) { Ok(()) } else { transcripts::chosen(tx, Duration::ZERO) }
+    let is_kept_alike = kept(settings) == kept(before);
+    if !is_kept_alike || settings.thread_done_retention_days != before.thread_done_retention_days {
+        threads::hasten(tx)?;
+    }
+    if is_kept_alike { Ok(()) } else { transcripts::chosen(tx, Duration::ZERO) }
 }

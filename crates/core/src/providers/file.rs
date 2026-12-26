@@ -243,7 +243,7 @@ pub fn read(name: &str, text: &str) -> Result<File, Fault> {
     };
     let value: Value = serde_json::from_str(text).map_err(|error| wrong("valid JSON", error))?;
     whole::check(&value).map_err(|wrong| wrong.of(name))?;
-    serde_json::from_value(value).map_err(|error| wrong("what Boite can read", error))
+    api::from_value(&value).map_err(|error| wrong("what Boite can read", error))
 }
 
 impl File {

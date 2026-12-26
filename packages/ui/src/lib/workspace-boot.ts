@@ -10,6 +10,7 @@ import {
 } from './endpoint';
 import { strings } from './strings';
 import { holdsBack } from './group-links.svelte';
+import { reaches } from './machine-routes';
 import { desktopShell } from './shell-platform';
 
 /** Keeps lifecycle and navigation guards private to the workspace facade. */
@@ -69,12 +70,6 @@ export function takePreview(workspace: Workspace, id: string): Machine | undefin
   const drawn = workspace.previews.find((m) => m.id === id);
   if (drawn) workspace.previews = workspace.previews.filter((m) => m !== drawn);
   return drawn;
-}
-
-/** The core an entry reaches, with the names its projects are drawn under (`projectKey`): as it said, or as the copy kept here does before any hello. */
-function reaches({ store }: Machine): string | null {
-  const said = store.core ?? store.startupProjectIdentity, coreId = store.core?.coreId ?? store.startupCoreId;
-  return said?.hostname && coreId ? JSON.stringify([coreId, said.hostname, said.dataDir, said.channel]) : null;
 }
 
 /**

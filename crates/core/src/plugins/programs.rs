@@ -21,8 +21,9 @@ use host::{Child, Host, Output, Spec};
 use std::{collections::HashMap, env, time::Duration};
 use tokio::{sync::watch, time::timeout};
 
-/// How long it waits before it starts something again. After the last one it leaves it.
-const AGAIN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(10), Duration::from_secs(30)];
+/// How long it waits before it starts something again: agents may work through it, so the first time not at all. After the
+/// last one it leaves it.
+const AGAIN: [Duration; 3] = [Duration::ZERO, Duration::from_secs(10), Duration::from_secs(30)];
 /// Crashes further apart than this are not one trouble.
 const WINDOW: Duration = Duration::from_secs(5 * 60);
 const GRACE: Duration = Duration::from_secs(2);
@@ -137,7 +138,7 @@ pub fn start(app: &'static App, id: &str, part: Part) {
         stopped
     };
     let id = id.to_string();
-    tokio::spawn(async move { keep(app, &id, part, stopped).await });
+    host::task::spawn(async move { keep(app, &id, part, stopped).await });
 }
 
 /// Stops one and waits until it is gone. Says whether it ran.
@@ -221,7 +222,8 @@ async fn keep(app: &'static App, id: &str, part: Part, mut stopped: watch::Recei
             log!("{error}");
             return change(app, id, part, |one| (one.status, one.error) = (Status::Crashed, Some(error)));
         };
-        let error = format!("{why}; starting it again in {} s.", wait.as_secs());
+        let later = if wait.is_zero() { String::new() } else { format!(" in {} s", wait.as_secs()) };
+        let error = format!("{why}; starting it again{later}.");
         log!(Info, "{error}");
         change(app, id, part, |one| (one.status, one.error) = (Status::Starting, Some(error)));
         if timeout(wait, stopped.wait_for(|stop| *stop)).await.is_ok() {
@@ -354,7 +356,7 @@ mod tests {
         let (start, mut crashes) = (Time::now(), vec![]);
         let mut fails =
             |minutes: u64| again(&mut crashes, start + Duration::from_secs(60 * minutes)).map(|wait| wait.as_secs());
-        assert_eq!([0, 1, 2].map(&mut fails), [Some(2), Some(10), Some(30)]);
+        assert_eq!([0, 1, 2].map(&mut fails), [Some(0), Some(10), Some(30)]);
         // The first one is forgotten after five minutes.
         assert_eq!([5, 6, 6].map(&mut fails), [Some(30), Some(30), None]);
     }

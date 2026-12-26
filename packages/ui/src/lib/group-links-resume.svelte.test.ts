@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { GroupLinks } from './group-links.svelte';
+import { FOLLOW_AFTER_MS } from './machine-routes';
 import type { Machine, Workspace } from './workspace.svelte';
 import { FakeClient } from './fake-client';
 import { Store } from './store.svelte';
@@ -17,7 +18,7 @@ it('a machine ready again after losing its link makes every other machine waitin
   const laptop = machine('http://laptop.tail:1', 'ready');
   const desktop = machine('http://desktop.tail:1', 'connecting');
   const resumeMachines = vi.fn();
-  const stub = { settled: true, machines: [laptop.entry, desktop.entry], primary: laptop.entry.store, resumeMachines };
+  const stub = { settled: true, machines: [laptop.entry, desktop.entry], primary: laptop.entry.store, active: laptop.entry.store, resumeMachines };
   const links = new GroupLinks(stub as unknown as Workspace, { reach: async () => null, secure: () => false, now: () => Date.now() });
   const stop = links.start();
   try {
@@ -42,6 +43,22 @@ it('a machine ready again after losing its link makes every other machine waitin
   } finally {
     stop();
     hidden.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('the window goes where the machine on screen answers, without anybody asking', async () => {
+  vi.useFakeTimers();
+  const lan = machine('http://desk.lan:1', 'connecting'), tail = machine('http://desk.tail:1', 'ready');
+  for (const { store } of [lan, tail]) Object.assign(store, { page: 'chat', core: { coreId: 'desk', hostname: 'desk', dataDir: '/d', channel: 'stable' } });
+  const select = vi.fn();
+  const stub = { settled: true, machines: [lan.entry, { ...tail.entry, coreId: 'desk', groupId: 'grp', epoch: 1 }], primary: lan.entry.store, active: lan.entry.store, select, resumeMachines: vi.fn() };
+  const stop = new GroupLinks(stub as unknown as Workspace, { reach: async () => null, secure: () => false }).start();
+  try {
+    await vi.advanceTimersByTimeAsync(FOLLOW_AFTER_MS);
+    expect(select).toHaveBeenCalledExactlyOnceWith(tail.entry.store, undefined);
+  } finally {
+    stop();
     vi.useRealTimers();
   }
 });

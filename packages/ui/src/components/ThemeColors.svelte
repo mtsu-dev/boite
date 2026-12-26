@@ -217,7 +217,7 @@
   .tile.more { align-items: center; justify-content: center; background: transparent; color: var(--color-muted-foreground); box-shadow: inset 0 0 0 1px var(--color-border); }
   .palette[aria-pressed='true'] .tile { box-shadow: inset 0 0 0 1px var(--color-edge), 0 0 0 2px var(--color-accent); }
   /* The one in use carries a check on its picture's corner, lit like a chosen segment: neutral, the accent stays its ring. */
-  .picked { position: absolute; top: 0; right: 0; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--color-foreground); color: var(--color-on-foreground); box-shadow: 0 0 0 2px var(--color-surface); animation: pop var(--motion-duration) var(--motion-curve); }
+  .picked { position: absolute; top: 0; right: 0; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--color-foreground); color: var(--color-on-foreground); box-shadow: 0 0 0 2px var(--color-surface); animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead); }
   /* A settings row: the words on the left; the palette in use and what edits it on the right. */
   .heading { display: flex; justify-content: space-between; align-items: center; gap: var(--space-5); min-height: 44px; }
   .actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-1); min-width: 0; }

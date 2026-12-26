@@ -7,17 +7,17 @@ use crate::{
     error::{Error, Result, log, refuse},
     incognito, projects,
     store::{Db, Document, Tx},
-    worktrees::{self, Made, New},
+    worktrees::{self, Hurry, Made, New},
 };
 use api::{
     ThreadId,
     projects::{Project, ProjectKind},
     threads::CreateParams,
 };
+use host::task::spawn_blocking;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use tokio::task::spawn_blocking;
 
 use super::UNTITLED;
 
@@ -46,7 +46,7 @@ impl Document for Option<Place> {
 }
 
 impl Place {
-    pub async fn make(app: &'static App, project: &Project, asked: &CreateParams) -> Result<Self> {
+    pub async fn make(app: &'static App, project: &Project, asked: &CreateParams, hurry: Hurry) -> Result<Self> {
         let thread = ThreadId::new();
         let at = |cwd, own| Self { thread, cwd, project: project.path.clone(), own };
         let Some(worktree) = &asked.worktree else {
@@ -61,7 +61,7 @@ impl Place {
             return place.noted(app);
         };
         refuse_worktree(project, asked)?;
-        let new = New { branch: worktree.branch.clone(), start: None };
+        let new = New { branch: worktree.branch.clone(), start: None, hurry };
         let made = worktrees::plan(app, project, new).await?;
         let place = at(made.path.clone(), Own::Worktree(made)).noted(app)?;
         if let Some(made) = place.made()
@@ -125,7 +125,7 @@ pub fn sweep(app: &'static App) -> Result<()> {
         let ids = Option::<Place>::ids(tx)?;
         ids.into_iter().map(|id| Option::<Place>::of(tx, id)).collect::<Result<Vec<_>>>()
     })?;
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         for place in left.into_iter().flatten() {
             place.give_up(app).await;
         }

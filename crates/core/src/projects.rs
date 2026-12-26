@@ -102,14 +102,14 @@ type PutAway = (u32, u32, Option<Time>);
 
 /// By project, or for one of them.
 fn put_away(db: &Db, one: Option<ProjectId>) -> Result<HashMap<ProjectId, PutAway>> {
-    let sql = "SELECT project, count(*), count(data ->> 'doneAt'),
-                      max(coalesce(data ->> 'lastUserMessageAt', data ->> 'createdAt'))
-                 FROM threads WHERE archived AND (parent IS NULL OR data ->> 'parentIsBot') AND project IS NOT NULL
-                  AND (?1 IS NULL OR project = ?1)
-                GROUP BY project";
     let read = |row: &rusqlite::Row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)));
-    Ok(db.all(sql, [one], read)?.into_iter().collect())
+    Ok(db.all(PUT_AWAY, [one], read)?.into_iter().collect())
 }
+
+/// The index `threads_placed` answers it alone.
+const PUT_AWAY: &str = "SELECT project, count(*), count(done), max(moved)
+    FROM projects CROSS JOIN threads ON project = projects.id AND archived = 1 AND beside = 0
+    WHERE ?1 IS NULL OR projects.id = ?1 GROUP BY projects.id";
 
 /// The name of every project there is or was, and whether it was taken off the list.
 pub fn names(db: &Db) -> Result<Vec<(ProjectId, String, bool)>> {
@@ -235,4 +235,16 @@ fn set_worktree_default(ctx: Ctx, SwitchParams { project_id, enabled }: SwitchPa
         }
         edit(tx, project_id, |project| project.worktree_default = enabled.then_some(true))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_project_counts_opens_no_conversation() {
+        let db = Db::empty();
+        assert!(!db.opens(PUT_AWAY, "threads"));
+        assert!(db.opens("SELECT count(data ->> 'title') FROM threads WHERE project = ?1", "threads"));
+    }
 }

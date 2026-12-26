@@ -31,7 +31,7 @@
     padding: 24px;
     background: var(--color-scrim);
     pointer-events: none;
-    animation: fade var(--dur-2) var(--ease-out-quint);
+    animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .target {
@@ -46,7 +46,7 @@
     background: var(--color-surface);
     text-align: center;
     color: var(--color-foreground);
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   h2 {

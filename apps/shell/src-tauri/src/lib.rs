@@ -56,16 +56,21 @@ pub(crate) fn process_test_guard() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// A system toast for a thread. On Windows a click returns the thread ID to
-/// the UI through `notification://open`.
-#[tauri::command]
+/// the UI through `notification://open`. Linux waits for `notify-send`, away
+/// from the window's thread.
+#[cfg_attr(target_os = "linux", tauri::command(async))]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
 fn notify(app: AppHandle, webview: Webview, title: String, body: String, thread_id: String) -> Result<(), String> {
     quota_window::only_ui(&webview)?;
     platform::notify(app, title, body, thread_id)
+        .inspect_err(|error| shell_log::warn("window", "shell.notify.failed", error.clone(), json!({})))
 }
 
-/// Whether `notify` can show a toast on this machine: false on a Linux
-/// desktop without `notify-send`, where the UI turns the switch off and says so.
-#[tauri::command]
+/// Whether `notify` can show a toast on this machine: false on a Linux desktop
+/// without a `notify-send` that runs, where the UI turns the switch off and
+/// says so.
+#[cfg_attr(target_os = "linux", tauri::command(async))]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
 fn notify_supported(webview: Webview) -> Result<bool, String> {
     quota_window::only_ui(&webview)?;
     Ok(platform::notify_supported())
@@ -298,7 +303,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             window::install_macos_menu(&handle, channel)?;
             let building = std::time::Instant::now();
-            let window = build_main_window(&handle, channel)?;
+            let window = build_main_window(&handle, channel, in_tray)?;
             phase("main-window", building);
             platform::watch::remember_main_window(&window);
             platform::watch::watch_webview(&window);
@@ -349,7 +354,7 @@ pub fn run() {
                     if now_minimized != minimized.swap(now_minimized, Ordering::Relaxed) {
                         #[cfg(windows)]
                         window::sync_main_memory(&closing, &resized, now_minimized);
-                        watchdog::set_quiet(now_minimized || !resized.is_visible().unwrap_or(false));
+                        watchdog::follow(&resized.as_ref().window());
                         watchdog::saw(Seen::Minimized);
                         shell_log::info("window", if now_minimized { "shell.window.minimized" } else { "shell.window.restored" },
                             if now_minimized { "the window was minimized".to_string() } else { format!("the window was restored at {}x{}", size.width, size.height) },
@@ -366,7 +371,7 @@ pub fn run() {
                         if !is_minimized && resized.is_visible().unwrap_or(true) {
                             watchdog::set_quiet(false);
                         }
-                    }
+                    } else { watchdog::follow(&resized.as_ref().window()); }
                     watchdog::saw(if *focused { Seen::Focused } else { Seen::Blurred });
                     shell_log::debug("window", "shell.window.focus", if *focused { "the window gained focus" } else { "the window lost focus" },
                         json!({ "focused": focused }));

@@ -31,7 +31,7 @@ impl Relay {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let relay = Arc::new(Self { address: listener.local_addr().unwrap().to_string(), ..Self::default() });
         let playing = relay.clone();
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let (head, body) = posted(&mut stream).await;
                 assert!(head.to_lowercase().contains("user-agent: boite/"), "{head}");

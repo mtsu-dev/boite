@@ -24,6 +24,7 @@ use crate::{
     read::{list, string, task, text},
     rpc::{self, Fault, Message, Rpc},
     writing::Writing,
+    written,
 };
 use account::Counts;
 use api::{
@@ -38,7 +39,7 @@ use opening::Step;
 pub use orders::SOUNDS;
 pub use past::File;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 pub use settings::launch;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -419,7 +420,7 @@ impl Codec for Codex {
         self.turn.commands.values().cloned().chain(agents).collect()
     }
 
-    fn save(&self) -> Value {
-        json!(self)
+    fn save(&self) -> Box<RawValue> {
+        written(self)
     }
 }

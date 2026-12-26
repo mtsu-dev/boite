@@ -6,8 +6,11 @@ use crate::{
     sheet::{Look, press},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
 };
-use egui::{Color32, Galley, Rect, Role, Sense, StrokeKind, WidgetInfo, pos2, vec2};
+use egui::{Color32, Galley, Rect, Response, Role, Sense, StrokeKind, WidgetInfo, pos2, vec2};
 use std::sync::Arc;
+
+/// The room of the sign before a name.
+const SIGN: f32 = 26.0;
 
 impl Form<'_> {
     pub fn pick<T: Copy + PartialEq>(&mut self, name: &str, about: &str, all: &[(T, String)], at: T) -> Option<T> {
@@ -28,8 +31,11 @@ impl Form<'_> {
         room: f32,
     ) -> Option<T> {
         let muted = self.view.set.theme.muted;
-        let sizes: Vec<_> = all.iter().map(|(_, text)| self.choice(text, muted).size().x + 28.0).collect();
-        if track_wide(&sizes) > room {
+        let sign = if self.signs.is_some() { SIGN } else { 0.0 };
+        let sizes: Vec<_> = all.iter().map(|(_, text)| self.choice(text, muted).size().x + 28.0 + sign).collect();
+        // Beside a conversation the name of the line needs its place too.
+        if track_wide(&sizes) > room.min(self.wide() - 130.0) {
+            self.signs = None;
             self.menu(name, about, all, at)
         } else {
             self.beside(name, about, all, at, &sizes)
@@ -40,16 +46,84 @@ impl Form<'_> {
         self.view.set.line(text, Theme::text(Face::Text, TEXT_META, ink), 280.0)
     }
 
-    fn menu<T: Copy + PartialEq>(&mut self, name: &str, about: &str, all: &[(T, String)], at: T) -> Option<T> {
-        let (set, theme) = (self.view.set, self.view.set.theme);
-        let now = all.iter().find(|(one, _)| *one == at).map_or("", |(_, text)| text);
-        let text = self.choice(now, theme.foreground);
-        let wide = text.size().x + 44.0;
+    /// In a menu however few they are: what a machine has, by names of any length.
+    pub fn menu<T: Copy + PartialEq>(&mut self, name: &str, about: &str, all: &[(T, String)], at: T) -> Option<T> {
+        let (now, wide) = self.chosen(all, at);
         let rect = self.line(name, about, wide);
         let button = Rect::from_center_size(rect.center(), vec2(wide, CONTROL));
+        self.offer(button, (name, now, Look::Outline), all, at)
+    }
+
+    /// The same on its own, beside others of a row.
+    pub fn among<T: Copy + PartialEq>(&mut self, name: &str, all: &[(T, String)], at: T) -> Option<T> {
+        let (now, wide) = self.chosen(all, at);
+        let button = self.ui.allocate_exact_size(vec2(wide, CONTROL), Sense::hover()).0;
+        self.ui.add_space(8.0);
+        self.offer(button, (name, now, Look::Outline), all, at)
+    }
+
+    /// The same at the end of a line, as quiet as what is beside it. What comes next ends before it.
+    pub fn end_pick<T: Copy + PartialEq>(
+        &mut self,
+        right: &mut f32,
+        middle: f32,
+        name: &str,
+        all: &[(T, String)],
+        at: T,
+    ) -> Option<T> {
+        let (now, wide) = self.chosen(all, at);
+        let button = Rect::from_min_size(pos2(*right - wide, middle - 14.0), vec2(wide, 28.0));
+        *right = button.left() - 4.0;
+        self.offer(button, (name, now, Look::Bare), all, at)
+    }
+
+    /// The same that begins there. What comes next begins after it.
+    pub fn start_pick<T: Copy + PartialEq>(
+        &mut self,
+        left: &mut f32,
+        middle: f32,
+        name: &str,
+        all: &[(T, String)],
+        at: T,
+    ) -> Option<T> {
+        let mut right = *left + self.chosen(all, at).1;
+        *left = right + 4.0;
+        self.end_pick(&mut right, middle, name, all, at)
+    }
+
+    /// A small round choice of a row, which is on or off by itself.
+    pub fn pill(&mut self, name: &str, on: bool) -> Response {
+        let theme = self.view.set.theme;
+        let text = self.choice(name, theme.foreground);
+        let place = self.ui.allocate_exact_size(vec2(text.size().x + 20.0, 26.0), Sense::hover()).0;
+        self.ui.add_space(6.0);
+        let pressed = press(self.ui, self.ui.scope_id().with(("pill", name)), place, name, Look::Drawn, theme);
+        pressed.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
+        let ground = if on || pressed.hovered() { theme.surface_3 } else { theme.card };
+        self.ui.painter().rect_filled(place, 13, ground);
+        self.ui.painter().galley(place.center() - text.size() / 2.0, text, theme.foreground);
+        pressed
+    }
+
+    /// What is chosen, and how wide the button that says it is.
+    fn chosen<'t, T: Copy + PartialEq>(&self, all: &'t [(T, String)], at: T) -> (&'t str, f32) {
+        let now = all.iter().find(|(one, _)| *one == at).map_or("", |(_, text)| text);
+        (now, self.choice(now, self.view.set.theme.foreground).size().x + 44.0)
+    }
+
+    fn offer<T: Copy + PartialEq>(
+        &mut self,
+        button: Rect,
+        (name, now, look): (&str, &str, Look),
+        all: &[(T, String)],
+        at: T,
+    ) -> Option<T> {
+        let (set, theme) = (self.view.set, self.view.set.theme);
+        let ink = if look == Look::Bare { theme.muted } else { theme.foreground };
+        let text = self.choice(now, ink);
         let id = self.ui.scope_id().with(("pick", name));
-        let pressed = press(self.ui, id, button, &format!("{name}: {now}"), Look::Outline, theme);
-        self.ui.painter().galley(button.left_center() + vec2(14.0, -text.size().y / 2.0), text, theme.foreground);
+        let pressed = press(self.ui, id, button, &format!("{name}: {now}"), look, theme);
+        self.ui.painter().galley(button.left_center() + vec2(14.0, -text.size().y / 2.0), text, ink);
         let chevron = set.icon(icon::CHEVRON_DOWN, 12.0, theme.suggestion);
         self.ui.painter().galley(button.right_center() + vec2(-24.0, -6.0 - 3.0), chevron, theme.suggestion);
         let mut chosen = None;
@@ -90,7 +164,7 @@ impl Form<'_> {
     }
 
     fn segments<T: Copy + PartialEq>(
-        &self,
+        &mut self,
         track: Rect,
         (name, role): (&str, Role),
         all: &[(T, String)],
@@ -99,8 +173,9 @@ impl Form<'_> {
     ) -> Option<T> {
         let theme = self.view.set.theme;
         self.ui.painter().rect(track, RADIUS_MD, theme.frame, Theme::hairline(theme.border), StrokeKind::Inside);
-        let (mut left, mut chosen) = (track.left() + 3.0, None);
-        for ((one, text), size) in all.iter().zip(sizes) {
+        let (signs, mut left, mut chosen) = (self.signs.take(), track.left() + 3.0, None);
+        self.pointed = None;
+        for (nth, ((one, text), size)) in all.iter().zip(sizes).enumerate() {
             let on = *one == at;
             let place = Rect::from_min_size(pos2(left, track.top() + 3.0), vec2(*size, CONTROL - 6.0));
             if on {
@@ -110,8 +185,18 @@ impl Form<'_> {
             let id = self.ui.scope_id().with(("pick", name, text));
             let pressed = press(self.ui, id, place, text, if on { Look::Drawn } else { Look::Bare }, theme);
             pressed.widget_info(|| WidgetInfo::selected(role, true, on, text));
-            let text = self.choice(text, if on { theme.foreground } else { theme.muted });
-            self.ui.painter().galley(place.center() - text.size() / 2.0, text, theme.muted);
+            if pressed.hovered() || pressed.has_focus() {
+                self.pointed = Some(nth);
+            }
+            let ink = if on { theme.foreground } else { theme.muted };
+            let text = self.choice(text, ink);
+            let room = if let Some(sign) = signs {
+                sign(self.ui.painter(), place.left_center() + vec2(24.0, 0.0), nth, ink);
+                place.with_min_x(place.left() + SIGN)
+            } else {
+                place
+            };
+            self.ui.painter().galley(room.center() - text.size() / 2.0, text, theme.muted);
             chosen = chosen.or((pressed.clicked() && !on).then_some(*one));
             left += size + 2.0;
         }

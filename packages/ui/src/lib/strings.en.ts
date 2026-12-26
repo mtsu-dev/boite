@@ -10,6 +10,8 @@ import { strings as subscriptionProxy } from './strings/en/subscriptionProxy';
 import { strings as settingRequest } from './strings/en/settingRequest';
 import { strings as agentSettingRequest } from './strings/en/agentSettingRequest';
 import { strings as decisions } from './strings/en/decisions';
+import { strings as said } from './strings/en/said';
+import { strings as kept } from './strings/en/kept';
 import { strings as mailAccess } from './strings/en/mailAccess';
 import { strings as agentRights } from './strings/en/agentRights';
 import { strings as agentRemote } from './strings/en/agentRemote';
@@ -118,6 +120,8 @@ export const strings = {
   ...settingRequest,
   ...agentSettingRequest,
   ...decisions,
+  ...said,
+  ...kept,
   ...mailAccess,
   ...agentRights,
   ...agentRemote,

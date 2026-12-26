@@ -35,7 +35,7 @@
   }
   function threadOf(threadId: string | undefined, relationId: string | undefined): string {
     const relation = relations.find(entry => entry.id === relationId || (threadId && entry.local.threadId === threadId));
-    return relation?.local.title ?? store.threads.find(thread => thread.id === threadId)?.title ?? '';
+    return relation?.local.title ?? (threadId ? store.rowOf(threadId)?.title : undefined) ?? '';
   }
   async function end(relation: ContactRelation) {
     const words = { thread: relation.local.title, contact: relation.contact, remote: relation.remote.title };

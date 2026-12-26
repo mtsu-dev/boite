@@ -1,7 +1,7 @@
 //! What is in a pack: its files of records, and what went wrong in them.
 
 use super::{ABOUT, About, packed};
-use crate::{App, disk::write_whole, error::Result, outside::moment};
+use crate::{App, disk::write_whole, error::Result, order, outside::moment};
 use api::{Time, transcripts::Failure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -72,7 +72,7 @@ impl Contents {
 
     /// Writes down what the pack is about, which makes it one.
     pub fn save(mut self, folder: &Path, about: About) -> Result<()> {
-        self.sessions.sort_by_key(|session| session.first_at.unwrap_or(about.packed_at));
+        order::by_key(&mut self.sessions, |session| session.first_at.unwrap_or(about.packed_at));
         write_whole(&folder.join(FAILURES), serde_json::to_vec(&self.failures)?)?;
         let about = About { sessions: self.sessions, failures: self.failures.len(), ..about };
         Ok(write_whole(&folder.join(ABOUT), serde_json::to_vec(&about)?)?)

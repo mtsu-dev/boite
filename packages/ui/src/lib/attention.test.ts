@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { ATTENTION_IDLE_MS } from '@boite/contracts';
 import { PRESENCE_POLL_MS, watchAttention, type Presence } from './attention';
+import { REST_BEAT_MS } from './beat';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -62,6 +63,30 @@ test('in the desktop shell, the window in front and the whole system\'s input de
   expect(uses.length).toBeGreaterThan(before);
   expect(Date.now() - uses.at(-1)!).toBe(1_000);
   stop();
+});
+
+test('behind another window the shell is asked once in ten seconds, and at once when a key says the page is back', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let presence: Presence = { idleMs: 0, foreground: false };
+  const source = vi.fn(async () => presence);
+  const seen: boolean[] = [];
+  const stop = watchAttention((value) => seen.push(value), undefined, source);
+  await vi.advanceTimersByTimeAsync(0);
+  source.mockClear();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(source).toHaveBeenCalledTimes(60_000 / REST_BEAT_MS);
+  for (let turn = 0; turn < 10; turn++) window.dispatchEvent(new WheelEvent('wheel'));
+  expect(source).toHaveBeenCalledTimes(60_000 / REST_BEAT_MS);
+  presence = { idleMs: 0, foreground: true };
+  window.dispatchEvent(new KeyboardEvent('keydown'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(seen.at(-1)).toBe(true);
+  source.mockClear();
+  await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
+  expect(source).toHaveBeenCalledTimes(1);
+  stop();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test('an older shell without presence leaves the page\'s own signals', async () => {
@@ -152,7 +177,7 @@ test('a stale presence rejection does not overwrite a newer reading or disable p
   expect(seen.at(-1)).toBe(false);
 
   // Polling stays alive on the next tick.
-  await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
+  await vi.advanceTimersByTimeAsync(REST_BEAT_MS);
   expect(source).toHaveBeenCalledTimes(3);
 
   // Stop and remount; calling the stale stop1 again must not evict the new hub or double polls.
@@ -162,7 +187,7 @@ test('a stale presence rejection does not overwrite a newer reading or disable p
   const stop3 = watchAttention(() => {}, undefined, source, 60_000);
   await vi.advanceTimersByTimeAsync(0);
   const countAfterRemount = source.mock.calls.length;
-  await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
+  await vi.advanceTimersByTimeAsync(REST_BEAT_MS);
   expect(source).toHaveBeenCalledTimes(countAfterRemount + 1);
 
   stop2();

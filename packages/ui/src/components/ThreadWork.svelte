@@ -43,7 +43,7 @@
   let trigger = $state<HTMLButtonElement>();
   let box = $state<HTMLElement>();
   let closeButton = $state<HTMLButtonElement>();
-  const ready = $derived(store.connection === 'ready');
+  const ready = $derived(store.connectionShown === 'ready');
   const wait = $derived(ready ? threadWait(thread, store) : null);
   const live = $derived(!thread.archived && (threadActive(thread.status) || wait !== null));
   const progress = $derived(ready && thread.status === 'running' ? thread.progress : null);
@@ -196,7 +196,7 @@
 {#if viewer?.viewing}
   {@const view = viewer.viewing}
   <Deferred part={parts.ImageViewer} floating>{#snippet children(ImageViewer)}
-    <ImageViewer items={view.items} index={view.index} onclose={() => { viewer?.close(); void pin(); }} />
+    <ImageViewer items={view.items} index={view.index} onclose={() => { viewer?.close(); if (store.page !== 'settings') void pin(); }} />
   {/snippet}</Deferred>
 {/if}
 
@@ -214,7 +214,7 @@
     white-space: normal;
     text-align: left;
     overflow-wrap: anywhere;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
   .resources { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); font-variant-numeric: tabular-nums; font-size: var(--text-xs); }
   .peek { pointer-events: none; }

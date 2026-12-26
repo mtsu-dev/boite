@@ -10,16 +10,34 @@ import type { ThreadSummary } from './threads';
  * The first character of a chunk frame. A text frame that starts with it is
  * not JSON: it is one slice of an answer to a request that asked for
  * `progress`, as `\u001e{"id":7,"bytes":65536,"total":3400000}\n<slice>`. The
- * slices of one answer go out in order, and every other frame the core writes
- * meanwhile waits behind them; joined, they are the response frame the core
- * would have sent whole. `bytes` is the UTF-8 size of this slice and `total`
- * that of the whole frame, so a client shows how much of the answer it holds
- * without decoding anything twice.
+ * slices of one answer go out in order, and other frames may come between them;
+ * joined, they are the response frame the core would have sent whole. `bytes` is the
+ * UTF-8 size of this slice and `total` that of the whole frame, so a client
+ * shows how much of the answer it holds without decoding anything twice.
  * A core without `features.chunkedAnswers` ignores `progress` and answers in one frame.
+ *
+ * With `features.chunkedRequests` a client cuts a long request the same way, as
+ * `\u001e{"id":7,"more":true}\n<piece>`, two requests at a time at most. The core
+ * says the line back, without a piece, once it has it. One that is given up ends
+ * early, with a space, and the core answers that it is no request, to no id. A
+ * client whose hello accepts `answer.paced` says the line of each slice back that
+ * has `"paced":true`: whoever sends knows from it how many the road holds, and
+ * leaves the rest for later.
  */
 export const RPC_CHUNK_MARK = '\u001e';
 /** Answers above this many UTF-8 bytes go out as chunk frames of about this size, to a request that asked for `progress`. */
 export const RPC_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * The code of a sentence the core wrote for a person, and what the sentence
+ * names. It rides beside the sentence, in the `data` of a refusal or in a field
+ * of its own: a client with words for the code says them in the person's
+ * language, any other shows the sentence.
+ */
+export interface Said {
+  says: string;
+  [name: string]: unknown;
+}
 
 export interface RpcError {
   code: number;
@@ -99,5 +117,5 @@ export const CLIENT_NAMES = ['shell', 'pwa', 'cli', 'plugin', 'test', 'bench'] a
 export type ClientName = (typeof CLIENT_NAMES)[number];
 
 /** What a hello's `accepts` may name. Anything else is ignored. */
-export const HELLO_ACCEPTED = ['thread.load', 'thread.progress', 'composer.revision'] as const;
+export const HELLO_ACCEPTED = ['thread.load', 'thread.progress', 'composer.revision', 'answer.paced'] as const;
 export type HelloAccepted = (typeof HELLO_ACCEPTED)[number];

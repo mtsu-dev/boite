@@ -219,7 +219,9 @@ impl Score {
             _ => match member.state {
                 State::Done => quiet(&words.done_in(line.to - line.from)),
                 State::Stopped => quiet(words.say(STOPPED)),
-                State::Failed => said(if member.said.is_empty() { words.say(FAILED) } else { &member.said }),
+                State::Failed => {
+                    said(&if member.said.is_empty() { words.say(FAILED).into() } else { words.kept(&member.said) })
+                }
                 State::Waits => said(&format!("{}, {}", words.verb(wave::Kind::Wait, None, false), member.said)),
                 State::Works => said(does(line.steps.last()).unwrap_or_default()),
             },

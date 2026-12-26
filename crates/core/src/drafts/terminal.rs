@@ -30,7 +30,10 @@ pub fn say(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
     let own = turns::request_in(thread_id, &asked.client_request_id);
     let sent = turns::made_saying::<String>(tx, Some(&own), &turns::content(&asked.prompt, &[], &[]))?;
     if sent.is_none() && is_put_away(tx, thread.project_id)? {
-        refuse!("The project of this conversation is archived. Bring it back to write in it.");
+        refuse!(
+            { "says": "archived-project" },
+            "The project of this conversation is archived. Bring it back to write in it."
+        );
     }
     // A subagent that was done with goes on when its owner speaks to it.
     if thread.archived && sent.is_none() {

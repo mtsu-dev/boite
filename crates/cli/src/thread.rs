@@ -95,7 +95,7 @@ pub async fn done(boite: Boite) -> Result<Said> {
         return act(&boite, on, Action::Done, |_| {}).await;
     }
     let params = json!({ "threadId": on.id, "archived": true, "onlyIfIdle": true });
-    let thread = boite.call::<Archive>(serde_json::from_value(params)?).await?;
+    let thread = boite.call::<Archive>(api::from_value(&params)?).await?;
     Said::new([format!("done: {}", on.id)], &thread)
 }
 
@@ -122,7 +122,7 @@ pub async fn archive(boite: Boite) -> Result<Said> {
 
 async fn put(boite: &Boite, thread_id: ThreadId, archived: bool) -> Result<Said> {
     let params = json!({ "threadId": thread_id, "archived": archived });
-    let thread = serde_json::from_str::<Value>(boite.call::<Archive>(serde_json::from_value(params)?).await?.text())?;
+    let thread = serde_json::from_str::<Value>(boite.call::<Archive>(api::from_value(&params)?).await?.text())?;
     let what = if archived { "archived" } else { "unarchived" };
     let pending = thread["pendingRemoteStops"].as_u64().and_then(|stops| u32::try_from(stops).ok());
     Said::new([format!("{what}: {thread_id}")].into_iter().chain(awaiting(pending)), &thread)
@@ -183,7 +183,7 @@ pub async fn rename(boite: Boite) -> Result<Said> {
         return act(&boite, on, Action::Rename, |asked| asked.title = Some(title)).await;
     }
     let params = json!({ "threadId": on.id, "title": title });
-    let thread = boite.call::<Update>(serde_json::from_value(params)?).await?.read()?;
+    let thread = boite.call::<Update>(api::from_value(&params)?).await?.read()?;
     Said::new([format!("renamed: {} {}", thread.id, json!(thread.title))], &thread)
 }
 
@@ -257,7 +257,7 @@ async fn say(boite: &Boite, thread_id: ThreadId, prompt: String) -> Result<Said>
     let sent = match boite.ask::<Enqueue>(&params).await {
         // An older core has no such list.
         Err(problem) if problem.code == code::UNKNOWN_METHOD => {
-            let turn = boite.call::<Start>(serde_json::from_value(json!(params))?).await?;
+            let turn = boite.call::<Start>(api::from_value(&json!(params))?).await?;
             let request_id = params.client_request_id;
             Enqueued { request_id, status: Standing::Sent, turn_id: Some(turn.id), reason: None }
         }

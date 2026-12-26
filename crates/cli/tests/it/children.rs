@@ -61,6 +61,24 @@ async fn a_child_whose_result_was_read_is_put_away_until_somebody_writes_to_it()
 }
 
 #[tokio::test]
+async fn a_child_that_the_last_core_left_open_is_put_away_by_the_next() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "the lint is clean").await;
+    put_away(&mut core, child).await;
+    core.stop().await;
+    let open =
+        "UPDATE threads SET data = json_remove(json_set(data, '$.archived', json('false')), '$.archivedAt', '$.doneAt')
+        WHERE id = ?1";
+    assert_eq!(folder.journal().execute(open, [child.to_string()]).unwrap(), 1);
+
+    let core = Core::start(&folder).await;
+    soon("the child is put away", async || core.row(child).await.archived).await;
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_child_that_was_stopped_or_failed_stays_with_its_parent() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
@@ -290,7 +308,7 @@ async fn whoever_stops_a_team_hears_no_more_of_it() {
     core.crash().await;
     folder.goes_down();
     let mut core = Core::reopen(&folder, parent).await;
-    let again = core.hear::<turns::Started>(|event| event.0.thread_id == parent).await.0.id;
+    let again = crate::turns::turns(&core, parent).await.pop().unwrap().id;
     core.ask::<team::StopTeam>(json!({ "threadId": parent })).await;
     let turn = core.finished(again).await;
     assert_eq!((turn.execution.operation, turn.status), (Some(Operation::Resume), TurnStatus::Stopped));

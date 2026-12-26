@@ -1,0 +1,271 @@
+//! The corner of the window where a card comes for a moment: what went wrong, whole, and the way back from what a person
+//! just did.
+
+mod memory;
+
+use crate::{
+    app::{Order, Shown, View},
+    form::{button, button_wide},
+    pages::Page,
+    sheet::{Look, Setter, icon_button},
+    store::Store,
+    texts::{CLOSE, ERROR, FAILED, OPEN_CONVERSATION, Text},
+    theme::{CONTROL_HEAD, Face, RADIUS_LG, TEXT_META, TITLEBAR, Theme, icon},
+    tip,
+    undo::Offer,
+};
+use api::ThreadId;
+use egui::{
+    Area, Color32, Id, Label, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, accesskit::Live, pos2, vec2,
+};
+
+const MEMORY: Text = Text("Memory settings", "Réglages mémoire");
+
+/// How wide a card is at most, and that of an error.
+const WIDE: f32 = 440.0;
+const ERROR_WIDE: f32 = 340.0;
+/// Its edge on the right, the air between two cards, and where its words begin.
+const EDGE: f32 = 16.0;
+const GAP: f32 = 8.0;
+const WORDS: f32 = 38.0;
+/// How many errors wait under the last one.
+const KEPT: usize = 20;
+/// How long the failure of a subagent stays: its row says it too.
+const BRIEF: f64 = 5.0;
+
+/// Something that went wrong, or the conversation whose turn did.
+#[derive(Clone, Debug, PartialEq)]
+struct Problem {
+    said: String,
+    thread: Option<ThreadId>,
+}
+
+/// What went wrong and was not put away yet, the last at the end.
+#[derive(Debug, Default)]
+pub struct Problems(Vec<Problem>);
+
+impl Problems {
+    fn add(&mut self, problem: Problem) {
+        self.0.retain(|other| *other != problem);
+        self.0.push(problem);
+        self.0.drain(..self.0.len().saturating_sub(KEPT));
+    }
+
+    pub fn say(&mut self, said: impl Into<String>) {
+        self.add(Problem { said: said.into(), thread: None });
+    }
+
+    /// A turn of this conversation failed. The conversation says why.
+    pub fn failed(&mut self, thread: ThreadId, title: String) {
+        self.add(Problem { said: title, thread: Some(thread) });
+    }
+
+    /// A person has this conversation in front of them.
+    pub fn seen(&mut self, thread: ThreadId) {
+        self.0.retain(|problem| problem.thread != Some(thread));
+    }
+
+    pub fn put_away(&mut self) {
+        self.0.pop();
+    }
+}
+
+/// What a card says and does.
+struct Card<'a> {
+    of: &'static str,
+    mark: (char, Color32),
+    ground: Color32,
+    title: Option<&'a str>,
+    said: &'a str,
+    /// What the `i` of its title says.
+    info: Option<&'a str>,
+    /// Its button, and what that says when it is pointed at.
+    act: Option<(&'a str, &'a str)>,
+    wide: f32,
+    /// Its words are on one line, however long.
+    short: bool,
+}
+
+#[derive(PartialEq)]
+enum Pressed {
+    Act,
+    Close,
+}
+
+/// When the failure of a subagent that is on screen came.
+#[derive(Default)]
+pub struct Toasts {
+    brief: Option<(ThreadId, f64)>,
+    /// Whether there was one in the last frame: what asks something in the other corner waits.
+    pub any: bool,
+    pub memory: memory::Memory,
+}
+
+impl Toasts {
+    /// Those of the corner, below what already stands at the top of the page.
+    pub fn show(&mut self, ui: &Ui, view: &View, (offer, under): (Option<&Offer>, f32), orders: &mut Vec<Order>) {
+        let (set, store) = (view.set, view.store);
+        let first = (TITLEBAR + 12.0).max(under + GAP);
+        let mut top = first;
+        if let Some(problem) = store.problems.0.last() {
+            let title = if problem.thread.is_some() { FAILED } else { ERROR };
+            let open = set.words.say(OPEN_CONVERSATION);
+            let card = Card {
+                of: "problem",
+                mark: (icon::ALERT, set.theme.danger),
+                ground: set.theme.surface_2.lerp_to_gamma(set.theme.danger, 0.1),
+                title: Some(set.words.say(title)),
+                said: &problem.said,
+                info: None,
+                act: problem.thread.map(|_| (open, open)),
+                wide: ERROR_WIDE,
+                short: problem.thread.is_some(),
+            };
+            match (card.show(ui, set, &mut top), problem.thread) {
+                (Some(Pressed::Act), Some(thread)) => {
+                    orders.extend([Order::Dismiss, Order::Show(Shown::Thread(thread))]);
+                }
+                (Some(_), _) => orders.push(Order::Dismiss),
+                (None, _) if self.is_over(ui, store, problem) => orders.push(Order::Dismiss),
+                (None, _) => {}
+            }
+        }
+        if let Some(offer) = offer {
+            let word = offer.word(set.words);
+            let hint = Offer::hint(set.words, word);
+            let card = Card {
+                of: "offer",
+                mark: (icon::AGAIN, set.theme.muted),
+                ground: set.theme.surface_2,
+                title: None,
+                said: offer.said(),
+                info: None,
+                act: Some((word, &hint)),
+                wide: WIDE,
+                short: false,
+            };
+            match card.show(ui, set, &mut top) {
+                Some(Pressed::Act) => orders.push(Order::TakeBack),
+                Some(Pressed::Close) => orders.push(Order::LetGo),
+                None => {}
+            }
+        }
+        self.short_of_memory(ui, view, &mut top, orders);
+        self.any = top > first;
+    }
+
+    /// What was stopped or held back for it, with the way to its limits.
+    fn short_of_memory(&mut self, ui: &Ui, view: &View, top: &mut f32, orders: &mut Vec<Order>) {
+        let set = view.set;
+        let Some(told) = self.memory.told(set.words, view.shown) else { return };
+        let settings = set.words.say(MEMORY);
+        let card = Card {
+            of: "memory",
+            mark: (icon::ALERT, if told.title.is_some() { set.theme.danger } else { set.theme.muted }),
+            ground: set.theme.surface_2,
+            title: told.title.as_deref(),
+            said: &told.said,
+            info: told.each.as_deref(),
+            act: Some((settings, settings)),
+            wide: WIDE,
+            short: false,
+        };
+        let Some(pressed) = card.show(ui, set, top) else { return };
+        self.memory.put_away(view.shown);
+        if pressed == Pressed::Act {
+            orders.push(Order::Setting(Page::Resources, Some("memoryProtection")));
+        }
+    }
+
+    /// Whether this is the failure of a subagent that was there long enough.
+    fn is_over(&mut self, ui: &Ui, store: &Store, problem: &Problem) -> bool {
+        let of_crew = |id: &ThreadId| store.thread(*id).is_some_and(|thread| thread.parent_thread_id.is_some());
+        let Some(thread) = problem.thread.filter(of_crew) else {
+            return false;
+        };
+        let now = ui.input(|input| input.time);
+        let since = self.brief.filter(|(of, _)| *of == thread).map_or(now, |(_, since)| since);
+        self.brief = Some((thread, since));
+        let left = since + BRIEF - now;
+        if left <= 0.0 {
+            self.brief = None;
+            return true;
+        }
+        ui.ctx().request_repaint_after_secs(left as f32);
+        false
+    }
+}
+
+impl Card<'_> {
+    /// Draws it there, and says where the next one begins and what was pressed.
+    fn show(&self, ui: &Ui, set: &Setter, top: &mut f32) -> Option<Pressed> {
+        let (theme, window) = (set.theme, ui.ctx().content_rect());
+        let most = self.wide.min(window.width() - 24.0);
+        let room = most - WORDS - GAP - CONTROL_HEAD - 6.0;
+        let width = if self.short { f32::INFINITY } else { room };
+        let ink = if self.title.is_some() { theme.muted } else { theme.foreground };
+        let format = Theme::text(Face::Text, TEXT_META, ink);
+        let said = if self.short { set.line(self.said, format, room) } else { set.text(self.said, format, width) };
+        let title = self
+            .title
+            .map(|title| set.line(title, Theme::text(Face::Title, TEXT_META, theme.foreground), room - tip::ROOM));
+        let act = self.act.map(|(name, _)| button_wide(set, name));
+        // The button follows the words when both have room on a line, and goes under them otherwise.
+        let beside = act.filter(|wide| title.is_none() && said.rows.len() == 1 && said.size().x + 10.0 + wide <= room);
+        let head = title.as_ref().map_or(0.0, |title| title.size().y + 2.0);
+        let shown = said.size().y.min((window.height() * 0.4).min(320.0));
+        let under = if act.is_some() && beside.is_none() { CONTROL_HEAD + 4.0 } else { 0.0 };
+        let wide = match (self.title, beside) {
+            (Some(_), _) => most,
+            (None, Some(wide)) => most - room + said.size().x + 10.0 + wide,
+            (None, None) => most - room + said.size().x.max(act.unwrap_or_default()),
+        };
+        let size = vec2(wide, (head + shown + 23.0 + under).max(44.0));
+        let place = Rect::from_min_size(pos2(window.right() - EDGE - wide, *top), size);
+        *top = place.bottom() + GAP;
+        let area = Area::new(Id::unique(("toast", self.of))).order(egui::Order::Foreground).constrain(false);
+        let pressed = area.fixed_pos(place.min).show(ui.ctx(), |ui| {
+            ui.allocate_rect(place, Sense::hover());
+            ui.painter().add(theme.shadow().as_shape(place, RADIUS_LG));
+            ui.painter().rect_filled(place, RADIUS_LG, self.ground);
+            let first = place.min + vec2(WORDS, 11.5);
+            let line = title.as_ref().map_or(said.rows[0].height(), |title| title.size().y);
+            let mark = set.icon(self.mark.0, 16.0, self.mark.1);
+            ui.painter().galley(pos2(place.left() + 12.0, first.y + (line - mark.size().y) / 2.0), mark, self.mark.1);
+            if let Some(title) = title {
+                let end = first + vec2(title.size().x, line / 2.0);
+                let told =
+                    ui.interact(Rect::from_min_size(first, title.size()), ui.scope_id().with("title"), Sense::hover());
+                told.widget_info(|| WidgetInfo::labeled(Role::Label, true, title.text()));
+                ui.painter().galley(first, title, theme.foreground);
+                if let Some(info) = self.info {
+                    tip::show(ui, set, end, self.title.unwrap_or_default(), &[("", info)]);
+                }
+            }
+            let words = Rect::from_min_size(first + vec2(0.0, head), vec2(room.min(wide - WORDS), shown));
+            ui.scope_builder(UiBuilder::new().max_rect(words).id_salt("words"), |ui| {
+                ScrollArea::vertical().max_height(shown).show(ui, |ui| {
+                    let told = ui.add(Label::new(said).selectable(true));
+                    ui.ctx().accesskit_node_builder(told.id, |node| {
+                        node.set_live(if self.title.is_some() { Live::Assertive } else { Live::Polite });
+                    });
+                });
+            });
+            let close = pos2(place.right() - 6.0 - CONTROL_HEAD / 2.0, place.top() + 6.0 + CONTROL_HEAD / 2.0);
+            let closed = icon_button(ui, set, close, icon::CLOSE, 14.0, set.words.say(CLOSE), true);
+            let acts = self.act.zip(act).is_some_and(|((name, hint), wide)| {
+                let at = match beside {
+                    Some(_) => pos2(close.x - CONTROL_HEAD / 2.0 - GAP - wide, place.top() + 6.0),
+                    None => pos2(first.x, place.bottom() - 6.0 - CONTROL_HEAD),
+                };
+                let place = Rect::from_min_size(at, vec2(wide, CONTROL_HEAD));
+                if hint != name {
+                    ui.interact(place, Id::unique(("hint", self.of)), Sense::hover()).on_hover_text(hint);
+                }
+                button(ui, set, place, (self.of, name), Look::Outline)
+            });
+            acts.then_some(Pressed::Act).or(closed.then_some(Pressed::Close))
+        });
+        pressed.inner
+    }
+}

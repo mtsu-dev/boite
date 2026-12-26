@@ -9,6 +9,7 @@
 use super::{Record, about, reply};
 use crate::{error::log, update};
 use anyhow::Result;
+use host::task::Task;
 use hyper::{Request, StatusCode, body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::json;
@@ -16,7 +17,6 @@ use std::{convert::Infallible, future::pending, net::IpAddr, path::Path, time::D
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::oneshot,
-    task::JoinHandle,
     time::{sleep, timeout},
 };
 
@@ -35,7 +35,7 @@ pub fn patience(program: &Path, dir: &Path) -> Option<Duration> {
 
 pub struct Opening {
     ends: oneshot::Sender<()>,
-    task: JoinHandle<TcpListener>,
+    task: Task<TcpListener>,
 }
 
 impl Opening {
@@ -44,7 +44,7 @@ impl Opening {
     pub fn begin(listener: TcpListener, path: &Path, record: &Record, patience: Option<Duration>) -> Self {
         let (ends, mut ended) = oneshot::channel();
         let (path, record) = (path.to_owned(), record.clone());
-        let task = tokio::spawn(async move {
+        let task = host::task::spawn(async move {
             let takes_long = async {
                 match patience {
                     Some(patience) => sleep(patience).await,
@@ -62,7 +62,7 @@ impl Opening {
                 tokio::select! {
                     _ = &mut ended => return listener,
                     knock = listener.accept() => match knock {
-                        Ok((stream, from)) => drop(tokio::spawn(answer(stream, from.ip()))),
+                        Ok((stream, from)) => drop(host::task::spawn(answer(stream, from.ip()))),
                         // Too many files are open, most likely: that passes.
                         Err(_) => sleep(BREATH).await,
                     },

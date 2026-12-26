@@ -131,7 +131,7 @@ fn body(shown: &Request, name: &str, threads: &[Contact], is_kept_out: bool) -> 
 }
 
 fn word(status: ThreadStatus) -> Result<String> {
-    Ok(serde_json::to_value(status)?.as_str().unwrap_or_default().into())
+    Ok(api::to_value(&status)?.as_str().unwrap_or_default().into())
 }
 
 /// The request that a letter of this core is about.

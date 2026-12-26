@@ -1,9 +1,12 @@
-import { expect, vi } from 'vitest';
+import { beforeAll, expect, vi } from 'vitest';
 import { store } from '../lib/store.svelte';
 import { query, test, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ setZoom: () => Promise.resolve() }) }));
+
+// Settings is compiled when it is first shown: on a cold runner that takes longer than a scenario waits.
+beforeAll(async () => { await import('../components/SettingsShell.svelte'); }, 120_000);
 
 test('the theme setting stamps the light palette and remembers the choice', async ({ app: _app }) => {
   query<HTMLButtonElement>('[data-testid=nav-settings]').click();
@@ -59,7 +62,8 @@ test('the keybindings file moves a chord, takes one away, and the Keyboard page 
   query<HTMLButtonElement>('[data-testid=settings-tab-general]').click();
   await waitFor(() => document.querySelector('[data-testid=settings-tab-keyboard]') !== null);
   query<HTMLButtonElement>('[data-testid=settings-tab-keyboard]').click();
-  await waitFor(() => document.querySelector('[data-testid=keyboard-page]') !== null);
+  // Its rows are built one group behind the other, the file last.
+  await waitFor(() => document.querySelector('[data-testid=keybindings-path]') !== null);
   // The shortcuts are the machine's file, read by the app, never an agent's setting.
   expect(query('[data-testid=settings-scope]').textContent?.trim()).toMatch(/^Shortcuts saved on /);
   const keyOf = (id: string) =>
@@ -84,7 +88,7 @@ test('the keybindings file moves a chord, takes one away, and the Keyboard page 
 
 test('a shortcut is recorded from the keys pressed, a taken one asks first, and reset puts the defaults back', async ({ app: _app }) => {
   store.showSettings('keyboard');
-  await waitFor(() => document.querySelector('[data-testid=keyboard-page]') !== null);
+  await waitFor(() => document.querySelector('[data-testid=keybindings-path]') !== null);
   const row = (id: string) => `[data-testid=keybinding-row][data-command=${id}]`;
   const keyOf = (id: string) => query(`${row(id)} [data-testid=keybinding-key]`).textContent?.replace(/\s+/g, '');
   const press = (init: KeyboardEventInit) =>

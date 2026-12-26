@@ -3,9 +3,10 @@
 use super::{ITEM_GAP, Reader};
 use crate::{
     app::Order,
-    sheet::{Act, Sheet},
+    sheet::{Act, Setter, Sheet},
     texts::COPY,
-    theme::{Face, LEADING_READING, RADIUS_MD, TEXT_META, TEXT_READING, Theme, icon},
+    theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
+    tint::{Marked, language},
 };
 use egui::{Align2, Color32, Pos2, Rect, Vec2, pos2, vec2};
 use pulldown_cmark::{Alignment, Event, Tag, TagEnd};
@@ -17,15 +18,16 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
         let mut sheet = Sheet::default();
         let mut number = first;
         // The box of the item that this list is in.
-        let ticked = self.ticked.take();
+        let (ticked, follows) = (self.ticked.take(), std::mem::replace(&mut self.follows, true));
         while self.events.next_if(|event| matches!(event, Event::Start(Tag::Item))).is_some() {
             let item = self.blocks(width - INDENT, lists + 1);
             let top = if sheet.size.y == 0.0 { 0.0 } else { sheet.size.y + ITEM_GAP };
-            let middle = top + LEADING_READING / 2.0;
+            let middle = top + self.tier.leading() / 2.0;
+            self.follows &= self.ticked == Some(true);
             if let Some(done) = self.ticked.take() {
                 self.tick(&mut sheet, pos2(INDENT - 14.0, middle), done);
             } else if let Some(number) = &mut number {
-                let format = Theme::text(Face::Text, TEXT_READING, self.ink);
+                let format = Theme::text(Face::Text, self.tier.size(), self.ink);
                 let mark = self.set.text(format!("{number}."), format, f32::INFINITY);
                 sheet.mark(Align2::RIGHT_CENTER, pos2(INDENT - 4.5, middle), mark);
                 *number += 1;
@@ -37,7 +39,7 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
             sheet.place(&item, vec2(INDENT, top));
         }
         self.events.next();
-        self.ticked = ticked;
+        (self.ticked, self.follows) = (ticked, follows);
         sheet
     }
 
@@ -61,23 +63,21 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
         sheet
     }
 
-    pub(super) fn code(&mut self, width: f32) -> Sheet {
-        let mut code = String::new();
-        while let Some(Event::Text(text)) = self.events.next() {
-            code.push_str(&text);
-        }
-        code.truncate(code.trim_end_matches('\n').len());
+    pub(super) fn code(&self, code: String, named: &str, width: f32) -> Sheet {
         let set = self.set;
-        let mut format = Theme::text(Face::Mono, TEXT_META, set.theme.foreground);
+        let mut format = Theme::text(Face::Mono, TEXT_META, set.theme.code_ink);
         format.line_height = Some(TEXT_META * 1.6);
-        let galley = set.text(code.clone(), format, width - 30.0);
+        let named = named.split([' ', ',', '{']).next().filter(|named| !named.is_empty());
+        let mut said = Sheet::default();
+        let place = pos2(15.0, 13.0);
+        let size =
+            said.code(set, place, (code.clone(), Marked::default()), language("", named), (format, width - 30.0));
         let mut sheet = Sheet::default();
-        let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, galley.size().y + 26.0));
-        sheet.fill(ground, RADIUS_MD, set.theme.surface_2, set.theme.border);
-        sheet.text(pos2(15.0, 13.0), galley);
-        let mut copy = Sheet::default();
-        copy.tool(set, pos2(width - 22.0, 20.0), icon::COPY, set.words.say(COPY), Act::Does(Order::Copy(code)));
-        sheet.aside(ground, copy);
+        let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, size.y + 26.0));
+        sheet.fill(ground, RADIUS_MD, set.theme.code, set.theme.border);
+        sheet.place(&said, Vec2::ZERO);
+        let copy = (icon::COPY, set.words.say(COPY), Act::Does(Order::Copy(code)));
+        tools(set, &mut sheet, 20.0, [copy]);
         sheet
     }
 
@@ -131,4 +131,14 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
         sheet.size.y = top + 12.0;
         sheet
     }
+}
+
+/// Small buttons at the right end of a block, for who is over it.
+pub fn tools(set: &Setter, sheet: &mut Sheet, middle: f32, tools: impl IntoIterator<Item = (char, &'static str, Act)>) {
+    let (mut aside, mut right) = (Sheet::default(), sheet.size.x - 22.0);
+    for (mark, name, act) in tools {
+        aside.tool(set, pos2(right, middle), mark, name, act);
+        right -= 30.0;
+    }
+    sheet.aside(Rect::from_min_size(Pos2::ZERO, sheet.size), aside);
 }

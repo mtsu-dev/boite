@@ -14,15 +14,17 @@
  * cache, so a click on one paints it at once, like a thread visited before.
  */
 
-import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, MESSAGE_PAGE_MAX, READING_PAGE_BYTES, type MessageId, type ProjectId, type RpcParams, type Thread, type ThreadId, type ThreadSnapshot, type ThreadSummary } from '@boite/contracts';
+import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, MESSAGE_PAGE_MAX, READING_PAGE_BYTES, type MessageId, type ProjectId, type RpcParams, type Thread, type ThreadId, type ThreadSnapshot } from '@boite/contracts';
 import { wasDropped, type Client } from '../client';
 import { wasClosed } from '../rpc-error';
+import { onBotsPage } from '../experiments.svelte';
 import { whenIdle } from '../idle';
 import { sameValue } from '../plain-data';
 import { readingCacheBytes, type ReadingCache } from '../reading-cache';
 import { compareRecent } from '../thread-order';
 import { lastIndexById, mergeResumed, snapshotResume } from '../thread-rows';
 import type { StoreContext } from './context';
+import type { Glance } from './glances.svelte';
 import { lightPage, setMessagesAfter, type ReadingPosition } from './reading-pages.svelte';
 
 /** Read-ahead on every machine yields to a deliberate press. */
@@ -442,11 +444,14 @@ export class ThreadPreloads {
       const repair = refreshHeldWindow(this.ctx, client, held, fresh, current, changed);
       if (repair) {
         this.#repairing = fresh;
+        // The link went while the held pages were read: the window on screen stays whole, and the next connection reads it again.
+        let cut = false;
         return repair.catch(error => {
-          if (current() && !((wasDropped(error) || wasClosed(error)) && this.ctx.store.connection !== 'ready')) this.ctx.fail(error);
+          cut = (wasDropped(error) || wasClosed(error)) && this.ctx.store.connection !== 'ready';
+          if (current() && !cut) this.ctx.fail(error);
         }).then(async () => {
-          if (current() && paintHeld) await this.#waitToProject();
-          if (!current()) return false;
+          if (current() && paintHeld && !cut) await this.#waitToProject();
+          if (cut || !current()) return false;
           place();
           return true;
         }).finally(() => {
@@ -483,12 +488,16 @@ export class ThreadPreloads {
 /** How many threads a ready machine reads ahead, and on a connection that asks to save data. */
 const IDLE_PRELOADS = 4;
 const IDLE_PRELOADS_SAVING_DATA = 1;
+/** The mochis' conversations read after those: none on a connection that saves data. */
+const IDLE_MOCHIS = 2;
 /** Without requestIdleCallback, the wait before reading ahead; with it, the longest wait for an idle moment. */
 export const IDLE_PRELOAD_WAIT_MS = 1000;
 
 /** The threads to read ahead on this connection: one when it asks to save data (`navigator.connection.saveData`). */
-function idlePreloadCount(nav: { connection?: { saveData?: boolean } } | undefined = globalThis.navigator as { connection?: { saveData?: boolean } } | undefined): number {
-  return nav?.connection?.saveData === true ? IDLE_PRELOADS_SAVING_DATA : IDLE_PRELOADS;
+function idlePreloadCount(mochis: boolean, nav: { connection?: { saveData?: boolean } } | undefined = globalThis.navigator as { connection?: { saveData?: boolean } } | undefined): number {
+  const saving = nav?.connection?.saveData === true;
+  if (mochis) return saving ? 0 : IDLE_MOCHIS;
+  return saving ? IDLE_PRELOADS_SAVING_DATA : IDLE_PRELOADS;
 }
 
 /** Off under a driven browser and in unit tests, which count their own calls, unless a test asked for it. */
@@ -501,13 +510,15 @@ export function idlePreloadAllowed(): boolean {
 /** What the read-ahead reads of the thread store, beside what a press reads. */
 export interface ReadAheadSource extends Opener {
   readonly readingThreads: ReadingCache;
-  /** A project's rows as its card lists them: no archived, incognito or helper thread. */
-  threadsOf(projectId: ProjectId): readonly ThreadSummary[];
+  /** A project's conversations as its card lists them: no archived, incognito or helper thread. */
+  glancesOf(projectId: ProjectId): readonly Glance[];
+  readonly glances: { readonly all: readonly Glance[] };
 }
 
 /**
- * The first page of up to `IDLE_PRELOADS` threads, read ahead into the reading
- * cache once the machine is ready and the page idle, in the sidebar's order.
+ * The first page of up to `IDLE_PRELOADS` threads, then of `IDLE_MOCHIS` of the
+ * mochis', read ahead into the reading cache once the machine is ready and the
+ * page idle, each in the sidebar's order.
  * The open thread, archived and incognito ones and those already held are
  * skipped. One read at a time, each after the previous answered, and none
  * while a thread opens or a turn streams in the open one: an open or a drop
@@ -520,8 +531,8 @@ export interface ReadAheadSource extends Opener {
 export class IdlePreloads {
   /** The client the reads below went to; a drop or another client starts over. */
   #client: Client | null = null;
-  /** The threads asked since the machine was ready, answered or refused. */
-  readonly #asked = new Set<ThreadId>();
+  /** The threads asked since the machine was ready, answered or refused, and whether each is a mochi's. */
+  readonly #asked = new Map<ThreadId, boolean>();
   #pauses = 0;
   #cancelIdle: (() => void) | null = null;
   /** The reads in progress; another value cancels them and drops their answer. */
@@ -532,7 +543,7 @@ export class IdlePreloads {
   constructor(private readonly ctx: StoreContext, private readonly source: ReadAheadSource, private readonly pressed: (threadId: ThreadId) => boolean) {}
 
   /** The threads read so far since the machine was ready. */
-  get asked(): readonly ThreadId[] { return [...this.#asked]; }
+  get asked(): readonly ThreadId[] { return [...this.#asked.keys()]; }
 
   /** A press can use the pending page as the base for its subscribed read. */
   page(threadId: ThreadId, client: Client): Promise<Thread | undefined> | undefined {
@@ -552,7 +563,7 @@ export class IdlePreloads {
       if (!ready) return;
     }
     if (this.#held()) { this.#cancel(); return; }
-    if (this.#run || this.#flight?.client === client || this.#cancelIdle || this.#asked.size >= idlePreloadCount() || !this.#next()) return;
+    if (this.#run || this.#flight?.client === client || this.#cancelIdle || !this.#next()) return;
     this.#cancelIdle = whenIdle(() => { this.#cancelIdle = null; void this.#read(); }, { timeout: IDLE_PRELOAD_WAIT_MS, fallback: IDLE_PRELOAD_WAIT_MS });
   }
 
@@ -582,10 +593,11 @@ export class IdlePreloads {
     return globalThis.document?.hidden === true || presses > 0 || this.#pauses > 0 || this.source.loadingThreadId !== null || this.source.openThread?.status === 'running';
   }
 
-  /** This machine's rows as Recent lists them (`compareRecent`): pins first, then the latest message. */
-  #sidebarRows(): ThreadSummary[] {
-    return this.ctx.store.projects.filter(project => project.archived !== true).flatMap(project => this.source.threadsOf(project.id))
-      .sort((a, b) => compareRecent({ thread: a }, { thread: b }));
+  /** This machine's conversations as Recent lists them, or those of its mochis. */
+  #listed(mochis: boolean): Glance[] {
+    const { source } = this;
+    if (mochis) return source.glances.all.filter(glance => glance.agentSessionId !== null && onBotsPage(glance.row) && !glance.archived && !glance.incognito);
+    return this.ctx.store.projects.filter(project => project.archived !== true).flatMap(project => source.glancesOf(project.id));
   }
 
   #cancel(): void {
@@ -594,15 +606,21 @@ export class IdlePreloads {
     this.#run = null;
   }
 
-  #wanted(row: ThreadSummary): boolean {
+  #wanted(row: Glance): boolean {
     const id = row.id;
     const { source } = this;
-    return !row.archived && !row.incognito && !this.#asked.has(id) && !source.readingThreads.has(id)
+    return !this.#asked.has(id) && !source.readingThreads.has(id)
       && source.openThread?.id !== id && source.subscribedThreadId !== id && source.openTarget !== id && !this.pressed(id);
   }
 
-  #next(): ThreadSummary | undefined {
-    return this.#sidebarRows().find(row => this.#wanted(row));
+  /** The first one still to read in Recent's order (`compareRecent`), pins, then the latest message: a conversation, else a mochi's. */
+  #next(): Glance | undefined {
+    for (const mochis of [false, true]) {
+      if ([...this.#asked.values()].filter(asked => asked === mochis).length >= idlePreloadCount(mochis)) continue;
+      const next = this.#listed(mochis).reduce<Glance | undefined>((first, row) => this.#wanted(row) && (!first || compareRecent(row, first) < 0) ? row : first, undefined);
+      if (next) return next;
+    }
+    return undefined;
   }
 
   async #read(): Promise<void> {
@@ -612,11 +630,11 @@ export class IdlePreloads {
     this.#run = run;
     const current = () => this.#run === run && this.ctx.client === client && this.ctx.store.connection === 'ready';
     try {
-      while (current() && !this.#held() && this.#asked.size < idlePreloadCount()) {
+      while (current() && !this.#held()) {
         const row = this.#next();
         if (!row) return;
         const threadId = row.id;
-        this.#asked.add(threadId);
+        this.#asked.set(threadId, row.agentSessionId !== null);
         const { params } = pageRequest(this.ctx, this.source, threadId, undefined);
         const mark = this.source.readingThreads.mark(threadId);
         const generation = this.ctx.clientGeneration;
@@ -644,9 +662,7 @@ export class IdlePreloads {
 
   /** Whether this row is still one to read ahead. */
   #keepable(threadId: ThreadId): boolean {
-    const row = this.ctx.store.projects.filter(project => project.archived !== true)
-      .flatMap(project => this.source.threadsOf(project.id)).find(candidate => candidate.id === threadId);
-    return row !== undefined && !row.archived && !row.incognito;
+    return [false, true].some(mochis => this.#listed(mochis).some(({ id }) => id === threadId));
   }
 
   /** Into the reading cache, unless the thread came in meanwhile another way. */

@@ -3,7 +3,7 @@
 
 use crate::{
     error::{Result, refuse},
-    words,
+    order, words,
 };
 use api::mobiles::{HERE, Kind, Missing, Mobile, MobileId, Platform, Running, Support};
 use futures_util::future::join_all;
@@ -174,7 +174,7 @@ async fn phones(tools: &Android) -> Vec<Found> {
             all.push(Found { mobile, serial: None });
         }
     }
-    all.sort_by_key(|one| one.mobile.name.to_lowercase());
+    order::by_key(&mut all, |one| one.mobile.name.to_lowercase());
     all
 }
 

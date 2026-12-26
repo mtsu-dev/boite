@@ -1,6 +1,7 @@
 import { SharedProjects } from './shared-projects.svelte';
 import { DisplayImages } from './display-images';
-import { RpcFailure, type Client } from '../client';
+import { RpcFailure, readyAgain, wasDropped, wasUnanswered, type Client } from '../client';
+import { wasClosed } from '../rpc-error';
 import { errorText, minorFailure } from '../errors';
 import type { Store } from '../store.svelte';
 import { Accounts } from './accounts.svelte';
@@ -120,6 +121,26 @@ export class StoreContext {
 
   currentClient(client: Client, generation: number): boolean {
     return this.client === client && this.clientGeneration === generation;
+  }
+
+  /**
+   * A call that the core may get twice: a Stop, an answer, a prompt with its request id. One whose answer the network
+   * lost, or that found no network, is made again once the machine is back and what it said since is on the page, while
+   * it is still `wanted`. A machine that is there and does not answer is asked once more, then its silence is told.
+   */
+  async again<T>(client: Client, ask: () => Promise<T>, wanted: () => boolean, waitMs = Infinity): Promise<T> {
+    const generation = this.clientGeneration;
+    const holds = () => this.currentClient(client, generation) && wanted();
+    let silences = 0;
+    for (;;) {
+      try { return await ask(); }
+      catch (error) {
+        const lost = wasDropped(error) || wasClosed(error) || (wasUnanswered(error) && silences++ === 0);
+        if (!lost || !holds() || !(await readyAgain(client, waitMs))) throw error;
+        await this.connection.reloading?.essential;
+        if (!holds()) throw error;
+      }
+    }
   }
 
   /** Apply an RPC answer or report its failure only while this client still owns the Store. */

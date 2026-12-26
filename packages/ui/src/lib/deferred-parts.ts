@@ -14,7 +14,7 @@ export const parts = {
   ImageViewer: new LazyComponent(() => import('../components/ImageViewer.svelte')),
   Dictation: new LazyComponent(() => import('../components/Dictation.svelte')),
   DiffView: new LazyComponent(() => import('../components/DiffView.svelte')),
-  QuestionCard: new LazyComponent(() => import('../components/QuestionCard.svelte')),
+  QuestionCard: nested.QuestionCard,
   SecretCard: new LazyComponent(() => import('../components/SecretCard.svelte')),
   CouncilCard: new LazyComponent(() => import('../components/council/CouncilCard.svelte')),
   QuotaOverview: nested.QuotaOverview,

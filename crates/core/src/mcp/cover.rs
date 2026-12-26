@@ -2,7 +2,7 @@
 //! a short key is, and one that is written in another way.
 
 use super::safe::Own;
-use crate::{App, secrets::mask::REDACTED};
+use crate::{App, order, secrets::mask::REDACTED};
 use serde_json::{Map, Value};
 use std::mem::take;
 
@@ -86,7 +86,7 @@ impl Cover {
         };
         let short = values.flat_map(bare).flatten().filter(|value| value.len() >= SHORTEST);
         let mut short: Vec<_> = short.filter(|value| value.len() < crate::secrets::mask::SHORTEST).collect();
-        short.sort_by_key(|value| std::cmp::Reverse(value.len()));
+        order::by_key(&mut short, |value| std::cmp::Reverse(value.len()));
         Self { app, short }
     }
 

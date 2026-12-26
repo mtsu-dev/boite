@@ -1,0 +1,314 @@
+//! Who spent the most: the conversations, the projects, then each model or each day in figures.
+
+use super::{
+    Hand, Measure, line,
+    sums::{self, Sum, Summary},
+};
+use crate::{
+    app::{Order, Shown},
+    form::Form,
+    logo,
+    popover::tag,
+    texts::{ARCHIVED, INPUT, MODEL, OUTPUT, PROJECTS, Text},
+    theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme},
+    times::local,
+    tip,
+};
+use api::usage::{Origin, Past, Pricing, Project, Spender};
+use egui::{Color32, Rect, Sense, StrokeKind, Vec2, pos2, vec2};
+
+pub const THREADS: Text = Text("Biggest conversations", "Conversations les plus gourmandes");
+const NO_THREAD: Text =
+    Text("No conversations to rank for this measure.", "Aucune conversation à classer pour cette mesure.");
+const BIGGEST: Text = Text("Biggest", "Le plus gros");
+const UNTITLED: Text = Text("Untitled conversation", "Conversation sans titre");
+const NO_PROJECT_RANKED: Text =
+    Text("No projects to rank for this measure.", "Aucun projet à classer pour cette mesure.");
+const NO_PROJECT: Text = Text("No project", "Sans projet");
+const REMOVED_PROJECT: Text = Text("Removed project", "Projet retiré");
+const REMOVED: Text = Text("Removed", "Retiré");
+const MORE: Text = Text("Show all {}", "Voir les {}");
+const LESS: Text = Text("Show fewer", "En voir moins");
+pub const BREAKDOWN: Text = Text("Breakdown", "Détail");
+const BY_MODEL: Text = Text("By model", "Par modèle");
+const BY_DAY: Text = Text("By day", "Par jour");
+const DAY: Text = Text("Day", "Jour");
+const CACHE: Text = Text("Cache", "Cache");
+const ANY_MODEL: Text = Text("Provider choice", "Choix du fournisseur");
+const PRICE_OF: Text = Text("the price of {}", "prix de {}");
+const LIVE: Text = Text("Prices from {}", "Prix de {}");
+const SHIPPED: Text = Text(
+    "Prices from the list shipped with this Boite, dated {}. New models get a price once it can reach models.dev.",
+    "Prix de la liste livrée avec ce Boite, datée du {}. Les nouveaux modèles ont un prix dès qu'il peut joindre models.dev.",
+);
+const RANKED: usize = 10;
+const FEW: usize = 6;
+const LINE: f32 = 46.0;
+const FIRST: f32 = 76.0;
+
+/// What a project is called.
+pub fn project(form: &Form, one: &Project) -> String {
+    let words = form.view.set.words;
+    let Some(id) = one.project_id else { return words.say(NO_PROJECT).into() };
+    let listed = || form.view.store.project(id).map(|project| project.name.clone());
+    one.name.clone().or_else(listed).unwrap_or_else(|| words.say(REMOVED_PROJECT).into())
+}
+
+/// Says whether another project was chosen.
+pub fn show(form: &mut Form, hand: &mut Hand, past: &Past, summary: &Summary) -> bool {
+    let words = form.view.set.words;
+    let value = |one: &Spender| sums::value(hand.measure, one.turns, &one.usage);
+    let mut threads: Vec<_> = past.threads.iter().filter(|one| value(one) > 0.0).collect();
+    threads.sort_by(|one, other| value(other).total_cmp(&value(one)));
+    form.card(words.say(THREADS), |form| {
+        if threads.is_empty() {
+            return form.note(words.say(NO_THREAD), form.view.set.theme.muted);
+        }
+        form.ui.add_space(8.0);
+        let peak = value(threads[0]);
+        for (nth, one) in threads.iter().take(RANKED).enumerate() {
+            spender(form, hand.measure, one, (nth == 0, value(one), peak));
+        }
+        form.ui.add_space(8.0);
+    });
+    let chosen = hand.project.is_none() && !past.projects.is_empty() && projects(form, hand, past);
+    breakdown(form, hand, summary, &past.pricing);
+    chosen
+}
+
+fn spender(form: &mut Form, measure: Measure, one: &Spender, (first, value, peak): (bool, f64, f64)) {
+    let (set, theme, words) = (form.view.set, form.view.set.theme, form.view.set.words);
+    let title = if one.title.is_empty() { words.say(UNTITLED) } else { &one.title };
+    let is_here = form.view.store.thread(one.thread_id).is_some();
+    let ground = form.ui.painter().add(egui::Shape::Noop);
+    let (rect, pressed) = line(form, one.thread_id, if first { FIRST } else { LINE }, title, is_here);
+    if pressed {
+        form.orders.push(Order::Show(Shown::Thread(one.thread_id)));
+    }
+    if first {
+        let edge = Theme::hairline(theme.border);
+        let place = rect.expand2(vec2(8.0, 0.0)).with_max_y(rect.bottom() - 6.0);
+        let shape = egui::epaint::RectShape::new(place, RADIUS_MD, theme.surface_3, edge, StrokeKind::Inside);
+        form.ui.painter().set(ground, shape);
+    }
+    let rect = if first { rect.with_max_y(rect.bottom() - 6.0).shrink2(vec2(4.0, 0.0)) } else { rect };
+    let ink = sums::colour(theme, &one.provider_id);
+    let tile = Vec2::splat(if first { 40.0 } else { 28.0 });
+    let tile = Rect::from_min_size(pos2(rect.left(), rect.center().y - tile.y / 2.0), tile);
+    form.ui.painter().rect_filled(tile, RADIUS_SM, ink.gamma_multiply(0.2));
+    let name = form.view.store.agent(&one.provider_id);
+    logo::show(form.ui, set, &one.provider_id, name, tile.center(), if first { 20.0 } else { 16.0 });
+    let turns = words.turns(one.turns);
+    let under = if first { format!("{} · {turns}", words.say(BIGGEST)) } else { turns };
+    let more = one.archived.then(|| words.say(ARCHIVED));
+    named(form, rect.with_min_x(tile.right() + 10.0), (title, theme.foreground), &under, more);
+    amount(form, rect, words.measured(measure, value), (value / peak) as f32, ink);
+}
+
+/// A name over a few words, and maybe one more beside them.
+fn named(form: &Form, room: Rect, (name, ink): (&str, Color32), under: &str, more: Option<&str>) {
+    let (set, theme) = (form.view.set, form.view.set.theme);
+    let wide = room.width() - 190.0;
+    let name = set.line(name, Theme::text(Face::Medium, TEXT_BODY, ink), wide);
+    let under = set.line(under, Theme::text(Face::Text, TEXT_META, theme.muted), wide);
+    let (at, after) = (pos2(room.left(), room.center().y - name.size().y), under.size().x);
+    form.read(at, name, ink);
+    let middle = room.center().y + 1.0 + under.size().y / 2.0;
+    form.read(pos2(room.left(), room.center().y + 1.0), under, theme.muted);
+    if let Some(more) = more {
+        tag(form.ui, set, pos2(room.left() + after + 8.0, middle), more, theme.muted);
+    }
+}
+
+/// A value over its part of the highest one.
+fn amount(form: &Form, rect: Rect, value: String, share: f32, ink: Color32) {
+    let (set, theme) = (form.view.set, form.view.set.theme);
+    let value = set.line(value, Theme::text(Face::Title, TEXT_BODY, theme.foreground), 150.0);
+    let at = pos2(rect.right() - value.size().x, rect.center().y - value.size().y + 2.0);
+    form.read(at, value, theme.foreground);
+    let track = Rect::from_min_size(pos2(rect.right() - 150.0, rect.center().y + 7.0), vec2(150.0, 4.0));
+    form.ui.painter().rect_filled(track, 2.0, theme.surface_3);
+    form.ui.painter().rect_filled(track.with_max_x(track.left() + 150.0 * share.clamp(0.0, 1.0)), 2.0, ink);
+}
+
+fn projects(form: &mut Form, hand: &mut Hand, past: &Past) -> bool {
+    let (words, theme, measure) = (form.view.set.words, form.view.set.theme, hand.measure);
+    let value = |one: &Project| sums::value(measure, one.turns, &one.usage);
+    let mut all: Vec<_> = past.projects.iter().filter(|one| value(one) > 0.0).collect();
+    all.sort_by(|one, other| value(other).total_cmp(&value(one)));
+    let mut chosen = false;
+    form.card(words.say(PROJECTS), |form| {
+        let Some(peak) = all.first().map(|one| value(one)) else {
+            return form.note(words.say(NO_PROJECT_RANKED), theme.muted);
+        };
+        form.ui.add_space(8.0);
+        for one in all.iter().take(if hand.unfolded { usize::MAX } else { FEW }) {
+            let name = project(form, one);
+            let (rect, pressed) = line(form, ("project", one.project_id), LINE, &name, true);
+            if pressed {
+                (hand.project, chosen) = (Some(one.project_id), true);
+            }
+            let ink = if one.removed { theme.muted } else { theme.foreground };
+            named(form, rect, (&name, ink), &words.turns(one.turns), one.removed.then(|| words.say(REMOVED)));
+            let bar = theme.foreground.gamma_multiply(0.45);
+            amount(form, rect, words.measured(measure, value(one)), (value(one) / peak) as f32, bar);
+        }
+        if all.len() > FEW {
+            let name = if hand.unfolded { words.say(LESS).to_string() } else { words.fill(MORE, all.len()) };
+            let rect = form.more(44.0);
+            let wide = crate::form::button_wide(form.view.set, &name);
+            let mut right = rect.left() + wide - 8.0;
+            if form.end(&mut right, rect.center().y, (None, &name), crate::sheet::Look::Bare).clicked() {
+                hand.unfolded = !hand.unfolded;
+            }
+        }
+        form.ui.add_space(8.0);
+    });
+    chosen
+}
+
+/// The figures of each model, or of each day that had a turn, the last one first.
+fn breakdown(form: &mut Form, hand: &mut Hand, summary: &Summary, pricing: &Pricing) {
+    let words = form.view.set.words;
+    form.card(words.say(BREAKDOWN), |form| {
+        let ways = [(false, words.say(BY_MODEL).to_string()), (true, words.say(BY_DAY).to_string())];
+        if let Some(by_day) = form.ways(words.say(BREAKDOWN), &ways, hand.by_day) {
+            hand.by_day = by_day;
+        }
+        head(form, if hand.by_day { DAY } else { MODEL });
+        if hand.by_day {
+            for (at, _, sum) in summary.days.iter().rev().filter(|(.., sum)| sum.turns > 0) {
+                let rect = form.room(38.0);
+                let day = words.date(local(*at));
+                let theme = form.view.set.theme;
+                let day = form.view.set.line(day, Theme::text(Face::Text, TEXT_META, theme.foreground), 200.0);
+                form.read(pos2(rect.left(), rect.center().y - day.size().y / 2.0), day, theme.foreground);
+                figures(form, rect, sum);
+            }
+        } else {
+            summary.models.iter().for_each(|one| model(form, one));
+        }
+        let when = words.date(local(pricing.updated_at));
+        let said = match pricing.origin {
+            Origin::Live => {
+                let source = pricing.source.trim_start_matches("https://").split('/').next().unwrap_or_default();
+                let checked = words.moment(pricing.updated_at);
+                let checked = words.either(format!("checked {checked}"), format!("vérifiés {checked}"));
+                format!("{}, {checked}.", words.fill(LIVE, source))
+            }
+            Origin::Bundled => words.fill(SHIPPED, when),
+        };
+        form.ui.add_space(8.0);
+        form.remark(&said, form.view.set.theme.muted);
+        form.ui.add_space(8.0);
+    });
+}
+
+fn model(form: &mut Form, one: &sums::ModelSum) {
+    let (set, theme, words) = (form.view.set, form.view.set.theme, form.view.set.words);
+    let rect = form.room(50.0);
+    let middle = rect.center().y;
+    let swatch = Rect::from_center_size(pos2(rect.left() + 5.0, middle), Vec2::splat(10.0));
+    form.ui.painter().rect_filled(swatch, 3.0, sums::colour(theme, &one.provider));
+    let id = one.model.as_deref();
+    let known = form.view.store.provider(&one.provider).into_iter().flat_map(|agent| &agent.models);
+    let known = known.filter(|model| Some(&*model.id) == id).map(|model| &*model.name).next();
+    let name = known.or(id).unwrap_or(words.say(ANY_MODEL));
+    let room = (rect.width() - numbers(rect.width()).len() as f32 * COLUMN - 60.0).max(80.0);
+    let title = set.line(name, Theme::text(Face::Medium, TEXT_META, theme.foreground), room);
+    let agent = form.view.store.agent(&one.provider);
+    let agent = set.line(agent, Theme::text(Face::Text, TEXT_META, theme.muted), room);
+    let left = rect.left() + 20.0;
+    let note = words.price_note(one);
+    tip::show(
+        form.ui,
+        set,
+        pos2(left + title.size().x, middle - title.size().y / 2.0),
+        &words.fill(PRICE_OF, name),
+        &[("", &note)],
+    );
+    form.read(pos2(left, middle - title.size().y), title, theme.foreground);
+    form.read(pos2(left, middle + 1.0), agent, theme.muted);
+    figures(form, rect, &one.sum);
+}
+
+const COLUMN: f32 = 96.0;
+
+/// The columns that have room, by their name and what they say of a sum, from the last back.
+fn numbers(wide: f32) -> Vec<Column> {
+    let whole: [(Column, bool); 6] = [
+        (Column::Cost, true),
+        (Column::Cache, false),
+        (Column::Output, false),
+        (Column::Input, false),
+        (Column::Tokens, true),
+        (Column::Turns, true),
+    ];
+    whole.into_iter().filter(|(_, stays)| *stays || wide > 700.0).map(|(column, _)| column).collect()
+}
+
+#[derive(Clone, Copy)]
+enum Column {
+    Turns,
+    Tokens,
+    Input,
+    Output,
+    Cache,
+    Cost,
+}
+
+impl Column {
+    const fn name(self) -> Text {
+        match self {
+            Self::Turns => Measure::Turns.name(),
+            Self::Tokens => Measure::Tokens.name(),
+            Self::Input => INPUT,
+            Self::Output => OUTPUT,
+            Self::Cache => CACHE,
+            Self::Cost => Measure::Cost.name(),
+        }
+    }
+
+    /// What it says of a sum. What no turn told is not a zero.
+    fn said(self, words: &crate::words::Words, sum: &Sum) -> String {
+        let usage = &sum.usage;
+        let part = match self {
+            Self::Turns => return sum.said(words, Measure::Turns),
+            Self::Tokens => return sum.said(words, Measure::Tokens),
+            Self::Cost => return sum.said(words, Measure::Cost),
+            Self::Input => usage.input_tokens,
+            Self::Output => usage.output_tokens,
+            Self::Cache => usage.cache_read_tokens + usage.cache_write_tokens,
+        };
+        if sum.reported == 0 { sum.said(words, Measure::Tokens) } else { words.short(part) }
+    }
+}
+
+fn head(form: &mut Form, first: Text) {
+    let (set, theme) = (form.view.set, form.view.set.theme);
+    let rect = form.ui.allocate_exact_size(vec2(form.ui.available_width(), 30.0), Sense::hover()).0;
+    let rect = rect.shrink2(vec2(20.0, 0.0));
+    let line = |text| set.line(set.words.say(text), Theme::text(Face::Medium, TEXT_META, theme.muted), COLUMN);
+    let name = line(first);
+    form.ui.painter().galley(pos2(rect.left(), rect.center().y - name.size().y / 2.0), name, theme.muted);
+    for (nth, column) in numbers(rect.width()).into_iter().enumerate() {
+        let name = line(column.name());
+        let at = pos2(rect.right() - COLUMN * nth as f32 - name.size().x, rect.center().y - name.size().y / 2.0);
+        form.ui.painter().galley(at, name, theme.muted);
+    }
+}
+
+fn figures(form: &Form, rect: Rect, sum: &Sum) {
+    let (set, theme) = (form.view.set, form.view.set.theme);
+    for (nth, column) in numbers(rect.width()).into_iter().enumerate() {
+        let is_told = match column {
+            Column::Turns => true,
+            Column::Cost => sum.priced > 0,
+            _ => sum.reported > 0,
+        };
+        let ink = if is_told { theme.foreground } else { theme.muted };
+        let said = set.line(column.said(set.words, sum), Theme::text(Face::Text, TEXT_META, ink), COLUMN - 6.0);
+        let at = pos2(rect.right() - COLUMN * nth as f32 - said.size().x, rect.center().y - said.size().y / 2.0);
+        form.read(at, said, ink);
+    }
+}

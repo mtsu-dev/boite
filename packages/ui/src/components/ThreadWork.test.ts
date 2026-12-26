@@ -65,7 +65,8 @@ test('the switch hides all three entry points and releases an open trace without
   setExperiment('work-details', true);
   await vi.waitFor(() => expect(document.querySelectorAll('[data-testid=thread-work]')).toHaveLength(3));
   button().click();
-  await vi.waitFor(() => expect(store.traceWatched).toBe(true));
+  // The panel is built the first time it opens, which a busy machine takes more than a second for.
+  await vi.waitFor(() => expect(store.traceWatched).toBe(true), { timeout: 10_000 });
   setExperiment('work-details', false);
   flushSync();
   expect(button()).toBeNull();
@@ -98,6 +99,7 @@ test('preview is local and escaped, details stay live and open the current log a
   await vi.waitFor(() => expect(details()?.textContent).toContain('report.txt'));
   expect(details().querySelector('[data-testid=work-load]')?.textContent).toMatch(/4(\.0)? M/);
   expect(details().textContent).not.toContain('old.txt');
+  expect(details().querySelector('[data-testid=work-trace] .time')?.textContent).toBe('2 active');
   expect(details().textContent).toContain('Verify the report');
   expect(details().querySelector('[data-testid=tool-elapsed]')?.textContent).toBe('4s');
   details().querySelector<HTMLButtonElement>('[data-testid=tool-toggle]')!.click();

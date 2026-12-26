@@ -1,69 +1,17 @@
-//! The small pieces of the list: its display options, its folds, and what it says when it is empty.
+//! The small pieces of the list: its folds, and what it says when it is empty.
 
-use super::{HEAD, Sidebar};
+use super::HEAD;
 use crate::{
     app::Order,
-    card::{self},
-    menu,
+    card,
     order::Card,
     sheet::{Look, Setter, press},
-    texts::{ADD_PROJECT, DISPLAY, PROJECTS, RECENT, Text, WORKING_WORD},
+    texts::{ADD_PROJECT, Text, WORKING_WORD},
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
 };
-use egui::{Id, Rect, Response, Sense, Ui, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, pos2, vec2};
 
-const GROUP_WORKING: Text = Text("Working conversations", "Conversations en cours");
-const GROUP_IDLE: Text = Text("Inactive projects", "Projets inactifs");
-const SHOW_DONE: Text = Text("Done conversations", "Conversations terminées");
-
-impl Sidebar {
-    /// The menu of what the list shows and how, under its button.
-    pub fn options(&mut self, button: &Response, set: &Setter) {
-        let categories = self.display().categories;
-        let (words, display) = (set.words, &mut self.kept.display);
-        menu::under(button, |ui| {
-            menu::head(ui, set, words.say(VIEW));
-            for (recent, name) in [(false, words.say(PROJECTS)), (true, words.say(RECENT))] {
-                if menu::choice(ui, set, display.recent == recent, name, None) {
-                    display.recent = recent;
-                }
-            }
-            menu::rule(ui, set);
-            menu::head(ui, set, words.say(SORT));
-            for (own, name) in [(false, LATEST), (true, OWN)] {
-                if menu::choice(ui, set, display.own_order == own, words.say(name), None) {
-                    display.own_order = own;
-                }
-            }
-            menu::rule(ui, set);
-            menu::head(ui, set, words.say(DISPLAY));
-            for (on, name, about) in [
-                (&mut display.group_working, words.say(GROUP_WORKING), WORKING),
-                (&mut display.done, words.say(SHOW_DONE), DONE),
-            ] {
-                option(ui, set, on, name, words.say(about));
-            }
-            // The categories stand where these would.
-            if !categories {
-                option(ui, set, &mut display.group_idle, words.say(GROUP_IDLE), words.say(IDLE));
-            }
-        });
-    }
-}
-
-fn option(ui: &mut Ui, set: &Setter, on: &mut bool, name: &str, about: &str) {
-    if menu::choice(ui, set, *on, name, Some(about)) {
-        *on = !*on;
-    }
-}
-
-const VIEW: Text = Text("View", "Vue");
-const SORT: Text = Text("Sort projects by", "Trier les projets par");
-const LATEST: Text = Text("Latest activity", "Dernière activité");
-const OWN: Text = Text("Own order", "Ordre personnel");
-const WORKING: Text = Text("Folds the conversations at work", "Replie les conversations au travail");
-const DONE: Text = Text("Shows the conversations marked done", "Affiche les conversations marquées terminées");
-const IDLE: Text = Text("Folds the projects at rest", "Replie les projets au repos");
+pub(super) const GROUP_WORKING: Text = Text("Working conversations", "Conversations en cours");
 
 /// How many are at work, on a line of its own that shows them or not.
 pub(super) fn works(ui: &Ui, set: &Setter, (card, count): (&Card, usize), place: Rect, open: bool) -> bool {
@@ -81,7 +29,7 @@ pub(super) fn works(ui: &Ui, set: &Setter, (card, count): (&Card, usize), place:
 }
 
 /// A line that says how many there are, and shows them or not.
-pub(super) fn fold(ui: &Ui, set: &Setter, id: Id, place: Rect, open: bool, name: &str) -> bool {
+pub fn fold(ui: &Ui, set: &Setter, id: Id, place: Rect, open: bool, name: &str) -> bool {
     let theme = set.theme;
     let pressed = press(ui, id, place, name, Look::Bare, theme);
     let ink = if pressed.hovered() { theme.foreground } else { theme.suggestion };
@@ -91,6 +39,13 @@ pub(super) fn fold(ui: &Ui, set: &Setter, id: Id, place: Rect, open: bool, name:
     ui.painter().galley(pos2(place.left() + 8.0, middle - chevron.size().y / 2.0), chevron, ink);
     ui.painter().galley(pos2(place.left() + 29.0, middle - name.size().y / 2.0), name, ink);
     pressed.clicked()
+}
+
+/// The name of the lines that follow.
+pub(super) fn title(ui: &Ui, set: &Setter, place: Rect, name: String) {
+    let said = set.line(name, Theme::text(Face::Text, TEXT_META, set.theme.suggestion), f32::INFINITY);
+    let at = pos2(place.left() + 10.0, place.center().y - said.size().y / 2.0);
+    ui.painter().galley(at, said, set.theme.suggestion);
 }
 
 /// The way to a first project.

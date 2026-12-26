@@ -9,8 +9,8 @@ use super::{
 use crate::{
     app::{Order, View},
     ask::Ask,
-    palette::answers,
     sheet::{Look, Setter, icon_button, press},
+    spelling::answers,
     texts::Text,
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
 };

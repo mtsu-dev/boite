@@ -106,7 +106,7 @@ fn under(ui: &Ui, view: &View, written: &Written, number: usize, place: Rect, or
         orders.push(Order::Waiting(Wish::Before(item.id.clone(), number - 1)));
     }
     let (said, ink) = match failure(item) {
-        Some(why) => (words.fill(NOT_SENT, why), theme.danger),
+        Some(why) => (words.fill(NOT_SENT, words.kept(why)), theme.danger),
         None if item.attachments.is_empty() => return,
         None => (words.files(item.attachments.len()), theme.muted),
     };

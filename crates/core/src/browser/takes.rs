@@ -27,12 +27,12 @@ pub async fn run(app: &'static App, thread: ThreadId, held: &Held, action: &Acti
                 return withheld();
             }
             if take.is_running() {
-                refuse!("a browser recording is already running in this tab");
+                refuse!({ "says": "take-running" }, "a browser recording is already running in this tab");
             }
-            refuse!("download or discard the previous recording first");
+            refuse!({ "says": "take-kept" }, "download or discard the previous recording first");
         }
         let chrome = app.browsers.chromes.0.lock().get(&held.profile).cloned();
-        let Some(chrome) = chrome else { refuse!("that browser tab is closed") };
+        let Some(chrome) = chrome else { refuse!({ "says": "tab-closed" }, "that browser tab is closed") };
         let (codec, rate, machine) = (codec.unwrap_or_default(), frame_rate.unwrap_or(30), machine_name());
         let take = Take::start(&chrome, &held.tab, codec, rate, &machine, guard::is_console).await.map_err(failed)?;
         app.browsers.edit(thread, &held.name, |held| (held.take, held.discarded) = (Some(Arc::new(take)), false));
@@ -47,7 +47,9 @@ pub async fn run(app: &'static App, thread: ThreadId, held: &Held, action: &Acti
     let wanted = match action {
         Action::RecordingRead { recording_id, .. } | Action::RecordingDiscard { recording_id } => recording_id,
         _ => {
-            let Some(take) = &held.take else { refuse!("no browser recording has started in this tab") };
+            let Some(take) = &held.take else {
+                refuse!({ "says": "take-none" }, "no browser recording has started in this tab")
+            };
             let is_secret = guard::is_console(&held.tab.page().url);
             let recording = if is_secret { None } else { take.stop().await.map_err(failed)? };
             if recording.is_none() {
@@ -58,7 +60,7 @@ pub async fn run(app: &'static App, thread: ThreadId, held: &Held, action: &Acti
         }
     };
     let take = held.take.as_ref().and_then(|take| Some((take, take.result().filter(|video| video.id == *wanted)?)));
-    let Some((take, video)) = take else { refuse!("recording not found in this browser tab") };
+    let Some((take, video)) = take else { refuse!({ "says": "take-gone" }, "recording not found in this browser tab") };
     let value = if let Action::RecordingRead { offset, max_bytes, .. } = action {
         if *offset > video.bytes {
             refuse!("recording offset is outside the file");

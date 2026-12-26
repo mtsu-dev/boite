@@ -1,8 +1,9 @@
-/** What makes the group links look again: the window coming back, the network, a drop heard from another window, each machine's state (`group-links.svelte.ts`). */
+/** What makes the group links look again: the window coming back, the network, a drop heard from another window, each machine's state (`group-links.svelte.ts`). And the window goes where its machine answers. */
 import { untrack } from 'svelte';
 import { DROPPED_STORAGE_KEY, keepDropped } from './endpoint';
 import { onLinkRecovered, onNetworkChange } from './network-change';
 import { watchShellFocus } from './attention';
+import { followMachine } from './machine-routes';
 import { desktopShell } from './shell-platform';
 import type { Workspace } from './workspace.svelte';
 
@@ -113,6 +114,7 @@ export function watchGroupSignals(target: GroupSignalTarget, every: number): () 
         target.reconcile();
       });
     });
+    $effect(() => followMachine(target.workspace));
   });
   // Another window dropped a machine: this one lets it go too, without waiting for its own machines to say so.
   // And what this window knew was dropped stays so, should that write have started from an older record.

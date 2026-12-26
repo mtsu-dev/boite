@@ -93,16 +93,22 @@ export function routineTitle(name: string): string {
   return name === AGENT_MORNING_NAME ? strings.agents.writes.morningName : name;
 }
 
-/** "Next: tomorrow at 09:00, Morning brief": the time first, so a cut line keeps it; a closing period of the name dropped. */
+/** "Next: 9:00 AM, Morning brief", "Next: tomorrow at 09:00, Morning brief": the time first, so a line cut on a phone keeps it; a closing period of the name dropped. */
 export function nextWakeLine(wake: { label: string; at: number }, now = Date.now()): string {
-  return fill(strings.agents.nextWake, { when: dateTime(wake.at, now), name: routineTitle(wake.label).replace(/[\s.]+$/, '') });
+  const name = routineTitle(wake.label).replace(/[\s.]+$/, '');
+  if (dayOffset(wake.at, now) === 0) return fill(strings.agents.nextWakeToday, { time: hour(wake.at), name });
+  return fill(strings.agents.nextWake, { when: dateTime(wake.at, now), name });
+}
+
+function hour(at: number): string {
+  return formatDate(formatLocale(), 'hm', { hour: 'numeric', minute: '2-digit' }, at);
 }
 
 /** "today at 09:00", "tomorrow at 09:00", "Mon, Oct 12 at 09:00". */
 export function dateTime(at: number, now = Date.now()): string {
   const t = strings.agents.when;
   const locale = formatLocale();
-  const time = formatDate(locale, 'hm', { hour: 'numeric', minute: '2-digit' }, at);
+  const time = hour(at);
   const day = dayOffset(at, now);
   if (day === 0) return fill(t.today, { time });
   if (day === 1) return fill(t.tomorrow, { time });

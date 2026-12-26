@@ -98,6 +98,6 @@ pub async fn execute(
             Ok(ran) => Ok(ran),
             Err(error) => refuse!("{id} could not start: {error:#}"),
         },
-        () = off => refuse!("{id} was turned off."),
+        () = off => refuse!({ "says": "plugin-off", "id": id }, "{id} was turned off."),
     }
 }

@@ -82,20 +82,24 @@ test('reader input stops following and input from another client preserves the r
   await page.navigate(url);
   await page.waitFor(`document.querySelector('${timeline}')`);
   await settled();
-  await page.evaluate(`(async () => {
+  // What the reader sees goes down with the wheel and by no more, whatever the rows that come in above weigh.
+  const position = 300 + await page.evaluate<number>(`(async () => {
     const box = document.querySelector('${timeline}');
     const store = window.__boiteTest.workspace.active;
     box.scrollTop -= 1000;
     await store.send('A long answer [permission]');
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    globalThis.__read = [...box.querySelectorAll('[data-mid]')].find(row => row.getBoundingClientRect().top > box.getBoundingClientRect().top);
+    const from = __read.getBoundingClientRect().top;
     box.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }));
     box.scrollTop -= 300;
+    return from;
   })()`);
+  const away = async () => Math.abs(await page.evaluate<number>(`__read.isConnected ? __read.getBoundingClientRect().top : NaN`) - position);
   await page.waitFor(`document.querySelector('${jump}')`);
-  const position = await page.evaluate<number>(`document.querySelector('${timeline}').scrollTop`);
   // Wait several frames past the CSS motion duration to detect a surviving tween.
   await page.evaluate(`new Promise(resolve => { const start = performance.now(); const frame = () => performance.now() - start > 350 ? resolve() : requestAnimationFrame(frame); requestAnimationFrame(frame); })`);
-  expect(Math.abs(await page.evaluate<number>(`document.querySelector('${timeline}').scrollTop`) - position)).toBeLessThan(2);
+  expect(await away()).toBeLessThan(2);
   await page.evaluate(`(async () => {
     const store = window.__boiteTest.workspace.active;
     await store.stop();
@@ -103,7 +107,7 @@ test('reader input stops following and input from another client preserves the r
   })()`);
   await page.waitFor(`window.__boiteTest.workspace.active.openThread.messages.some(message => message.role === 'user' && message.parts[0].text.includes('another client'))`);
   await settled();
-  expect(Math.abs(await page.evaluate<number>(`document.querySelector('${timeline}').scrollTop`) - position)).toBeLessThan(2);
+  expect(await away()).toBeLessThan(2);
 }, 30_000);
 
 beforeAll(async () => {
