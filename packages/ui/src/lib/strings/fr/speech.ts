@@ -58,6 +58,7 @@ export const fr: Translation = {
     groqKey: 'Clé Groq', openrouterKey: 'Clé OpenRouter', keySaved: 'Enregistrée', keyRefused: 'Refusée par le fournisseur',
     keyUnchecked: 'Clé enregistrée pour {provider} : elle sera vérifiée à la première dictée',
     keyRejected: '{provider} a refusé cette clé. Collez une clé valide, puis enregistrez-la.', keyEmpty: 'Collez une clé', keyReplace: 'Collez une nouvelle clé pour la remplacer',
+    removeKeyTitle: 'Supprimer la clé {provider} ?', removeKeyBody: 'La dictée par {provider} s\'arrête tant que vous n\'enregistrez pas une nouvelle clé.', removeKeyFallback: 'Le passage à l\'autre fournisseur se désactive aussi.',
     removeKey: 'Supprimer', saveKeys: 'Enregistrer les clés', keyTooLong: 'Une clé fait au plus 512 caractères.', keySpaces: 'Une clé ne contient ni espace ni retour à la ligne.',
     fallback: 'Passer à l\'autre fournisseur', fallbackHint: 'Quand le premier échoue. Demande les deux clés. Le mode local ne passe jamais par une API.',
     language: 'Langue', languageHint: 'Vide, la langue est détectée. Un code à deux lettres comme en ou fr la fixe. Cohere Transcribe ne sait pas la détecter : vide, il prend la langue de l\'app.',

@@ -258,11 +258,15 @@ export class Accounts {
     return started;
   }
 
-  /** One line into the running login, for a CLI that asks for a code to paste. */
-  async sendLoginInput(accountId: string, text: string): Promise<void> {
+  /**
+   * One line into the running login, for a CLI that asks for a code to paste.
+   * False when the core did not take it: the error is shown, and the field keeps the code.
+   */
+  async sendLoginInput(accountId: string, text: string): Promise<boolean> {
     const trimmed = text.trim();
-    if (!trimmed) return;
-    return this.ctx.command('accounts.loginInput', { accountId, text: trimmed });
+    let taken = false;
+    if (trimmed) await this.ctx.command('accounts.loginInput', { accountId, text: trimmed }, () => { taken = true; });
+    return taken;
   }
 
   async checkAccount(accountId: string, refresh = false): Promise<Account | null> {

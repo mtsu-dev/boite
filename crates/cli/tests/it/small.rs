@@ -84,11 +84,7 @@ async fn an_announcement_is_read_once() {
 async fn an_announcement_ends_by_itself_and_the_policy_stops_the_look() {
     let folder = Folder::new();
     let internet = Internet::new().await;
-    let end = (Time::now() + Duration::from_secs(4)).iso();
-    let words = json!({ "en": { "title": "Tonight only", "body": "Until it is over." } });
-    let file = json!({ "version": 1, "items": [{ "id": "short", "at": "2026-01-01", "expires": end, "text": words }] });
     let address = "news.example/announcements.json";
-    internet.put(address, file.to_string());
     let policy = folder.path().join("policy.json");
     let env = [
         ("BOITE_WEB", internet.address.clone()),
@@ -96,6 +92,11 @@ async fn an_announcement_ends_by_itself_and_the_policy_stops_the_look() {
         ("BOITE_POLICY_FILE", policy.to_string_lossy().into_owned()),
     ];
     let mut core = Core::start_with(&folder, env).await;
+    // Counted from here: a slow machine takes seconds to start a core.
+    let end = (Time::now() + Duration::from_secs(6)).iso();
+    let words = json!({ "en": { "title": "Tonight only", "body": "Until it is over." } });
+    let file = json!({ "version": 1, "items": [{ "id": "short", "at": "2026-01-01", "expires": end, "text": words }] });
+    internet.put(address, file.to_string());
     core.call::<announcements::List>(Empty {}).await;
     assert_eq!(core.hear::<announcements::State>(|_| true).await.items.len(), 1);
 
