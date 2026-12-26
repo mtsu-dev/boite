@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
+import { openSteps } from './lib/steps.ts';
 import { still } from './lib/still';
 import { startUi } from './lib/ui';
 
@@ -36,6 +37,7 @@ test('a link pointed at, a fold opened and words selected are still held as the 
   // The fold of its reasoning, opened while the answer is written, and a link pointed at with the list let go.
   const long = `${timeline}.textContent.length`;
   await page.waitFor(`${live}?.querySelectorAll('.paragraph').length > 6`, 30_000);
+  await openSteps(page);
   // The page lets the list go as it hears the notch. Chrome moves the list then or a frame later, by less than the notch when the answer grew in that frame: a fold measured before the list stands still is off.
   await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...await at(timeline), deltaX: 0, deltaY: -120 });
   await page.waitFor(`document.querySelector('[data-testid=jump-to-latest]')`);
