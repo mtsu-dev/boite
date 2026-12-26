@@ -13,7 +13,7 @@ use api::{
 };
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
+use std::{fs, path::Path, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
@@ -71,13 +71,17 @@ async fn configure(core: &Core, change: Value) -> Result<Status, String> {
     core.client.call::<Configure>(&whole).await.map_err(|problem| problem.message)
 }
 
-/// The next request that somebody makes, with its connection. One who only looks whether anybody is there makes none.
+/// The next request that somebody makes, with its connection. One who only asks whether it is ready makes none.
 async fn asked(service: &TcpListener) -> (String, Vec<u8>, TcpStream) {
     loop {
         let mut from = BufReader::new(service.accept().await.unwrap().0);
         let mut head = String::new();
         while !head.ends_with("\r\n\r\n") && from.read_line(&mut head).await.unwrap() > 0 {}
         let head = head.to_lowercase();
+        if head.starts_with("get ") && head.contains("/health ") {
+            answer(from.into_inner(), "200 OK", json!({ "status": "ok" })).await;
+            continue;
+        }
         let Some(length) = head.lines().find_map(|line| line.strip_prefix("content-length: ")) else { continue };
         let mut body = vec![0; length.parse().unwrap()];
         from.read_exact(&mut body).await.unwrap();
@@ -257,18 +261,12 @@ async fn a_program_of_this_machine_hears_a_dictation() {
     // The server beside it is better: it keeps its model. It says what it was told, and that it lives.
     write("whisper-server", "echo \"$@\" > \"$0.said\"; while echo >> \"$0.lives\"; do sleep 0.05; done");
     core.call::<Warm>(Empty {}).await;
-    let mut args = String::new();
-    soon("the server starts", async || {
-        args = fs::read_to_string(place.join("whisper-server.said")).unwrap_or_default();
-        args.ends_with('\n')
-    })
-    .await;
-    let after = |name: &str| args.split(' ').skip_while(|arg| *arg != name).nth(1).unwrap().trim().to_string();
-    let listener = TcpListener::bind(format!("127.0.0.1:{}", after("--port"))).await.unwrap();
+    let args = told(&place).await;
+    let listener = TcpListener::bind(format!("127.0.0.1:{}", after(&args, "--port"))).await.unwrap();
     for id in ["two", "three"] {
         let hears = async {
             let (head, body, to) = asked(&listener).await;
-            assert!(head.starts_with(&format!("post {}/inference ", after("--request-path"))), "{head}");
+            assert!(head.starts_with(&format!("post {}/inference ", after(&args, "--request-path"))), "{head}");
             assert!(holds(&body, &silence(16_000)) && holds(&body, b"name=\"language\"\r\n\r\nfrench\r\n"));
             answer(to, "200 OK", json!({ "text": " Bonjour\n", "language": "french" })).await;
         };
@@ -290,5 +288,56 @@ async fn a_program_of_this_machine_hears_a_dictation() {
     let status = configure(&core, json!({ "engine": "local" })).await.unwrap();
     let refused = core.client.call::<Transcribe>(&dictation(&status, "four")).await.unwrap_err().message;
     assert_eq!(refused, "whisper-server could not load model.bin: error: failed to load the model.");
+    core.stop().await;
+}
+
+/// What the server in this folder was told as it started.
+async fn told(place: &Path) -> String {
+    let mut args = String::new();
+    soon("the server starts", async || {
+        args = fs::read_to_string(place.join("whisper-server.said")).unwrap_or_default();
+        args.ends_with('\n')
+    })
+    .await;
+    args
+}
+
+fn after<'a>(args: &'a str, name: &str) -> &'a str {
+    args.split(' ').skip_while(|arg| *arg != name).nth(1).unwrap().trim()
+}
+
+#[tokio::test]
+async fn a_server_whose_port_somebody_took_gets_another_one() {
+    let folder = Folder::new();
+    let place = folder.path().join("whisper");
+    let write = |does: &str| script(&place.join("whisper-server"), &format!("echo >> \"$0.starts\"; {does}; exit 1"));
+    let starts = || fs::read_to_string(place.join("whisper-server.starts")).unwrap().lines().count();
+    let taken = "couldn't bind to server socket: hostname=127.0.0.1 port=1";
+    let program = write(&format!(
+        "if [ $(wc -l < \"$0.starts\") -lt 2 ]; then echo \"{taken}\" >&2; else echo 'error: a second start' >&2; fi"
+    ));
+    let model = place.join("model.bin");
+    fs::write(&model, "").unwrap();
+    let core = Core::start(&folder).await;
+    let status = configure(&core, json!({ "executable": program, "modelPath": model })).await.unwrap();
+    let refused = async |id: &str| core.client.call::<Transcribe>(&dictation(&status, id)).await.unwrap_err().message;
+    assert_eq!(refused("one").await, "whisper-server could not load model.bin: error: a second start.");
+    assert_eq!(starts(), 2);
+
+    // Whoever listens there meanwhile is not taken for the server, and it does not start for ever.
+    let waits = "echo \"$@\" > \"$0.said\"; while [ ! -e \"$0.go\" ]; do sleep 0.05; done";
+    write(&format!("{waits}; echo \"{taken}\" >&2"));
+    let stranger = async {
+        let listener = TcpListener::bind(format!("127.0.0.1:{}", after(&told(&place).await, "--port"))).await.unwrap();
+        let mut from = BufReader::new(listener.accept().await.unwrap().0);
+        let mut line = String::new();
+        from.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("GET /") && line.contains("/health "), "{line}");
+        answer(from.into_inner(), "404 Not Found", json!({})).await;
+        fs::write(place.join("whisper-server.go"), "").unwrap();
+    };
+    let (refused, ()) = tokio::join!(refused("two"), stranger);
+    assert_eq!(refused, format!("whisper-server could not load model.bin: {taken}."));
+    assert_eq!(starts(), 5);
     core.stop().await;
 }

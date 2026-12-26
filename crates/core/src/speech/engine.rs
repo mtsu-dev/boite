@@ -215,37 +215,48 @@ impl Slot {
     async fn start(&self, app: &'static App, program: Program) -> Result<Running> {
         let mut unwanted = pin!(self.unwanted.notified());
         unwanted.as_mut().enable();
-        let (line, desk) = ear::line();
-        let (spec, way, port, name) = match &program {
-            Program::Server { path, model } => {
-                let (spec, port, address) = whisper::spec(app, path, model)?;
-                (spec, Way::Page(address), port, format!("whisper-server could not load {}", name(model)))
-            }
-            Program::Ear { voice, library, model } => {
-                let spec = ear::spec(app, *voice, library, model, threads().min(4));
-                (spec, Way::Line(line), 0, format!("Dictation could not load {}", name(model)))
-            }
-            Program::Cli { .. } | Program::Needle { .. } => refuse!("This model is read for each recording."),
-        };
-        let mut child = app.host.spawn(Host::new_child()?, spec);
-        let load =
-            async { if port == 0 { ear::load(&mut child).await } else { whisper::load(&mut child, port).await } };
-        let (ready, runs) = tokio::select! {
-            ready = timeout(LOADING, load) => match ready {
-                Ok(ready) => (ready, false),
-                Err(_) => (Err("it took too long".into()), true),
-            },
-            () = unwanted => (Err("the voice model changed".into()), true),
-        };
-        if let Err(why) = ready {
+        let mut starts = 3;
+        let (child, way, desk) = loop {
+            let (line, desk) = ear::line();
+            let (spec, way, name) = match &program {
+                Program::Server { path, model } => {
+                    let (spec, address) = whisper::spec(app, path, model)?;
+                    (spec, Way::Page(address), format!("whisper-server could not load {}", name(model)))
+                }
+                Program::Ear { voice, library, model } => {
+                    let spec = ear::spec(app, *voice, library, model, threads().min(4));
+                    (spec, Way::Line(line), format!("Dictation could not load {}", name(model)))
+                }
+                Program::Cli { .. } | Program::Needle { .. } => refuse!("This model is read for each recording."),
+            };
+            let mut child = app.host.spawn(Host::new_child()?, spec);
+            let load = async {
+                if let Way::Page(address) = &way {
+                    whisper::load(&mut child, address).await
+                } else {
+                    ear::load(&mut child).await
+                }
+            };
+            let (ready, runs) = tokio::select! {
+                ready = timeout(LOADING, load) => match ready {
+                    Ok(ready) => (ready, false),
+                    Err(_) => (Err("it took too long".into()), true),
+                },
+                () = unwanted.as_mut() => (Err("the voice model changed".into()), true),
+            };
+            let Err(why) = ready else { break (child, way, desk) };
             // One that ended by itself has nothing more to say, and nobody may wait for it.
             if runs {
                 end(child).await;
             } else {
                 child.forget();
             }
-            refuse!("{name}: {why}.");
-        }
+            starts -= 1;
+            // Another program can take the port of a server while it reads its model: it gets another one.
+            if starts == 0 || !why.contains("bind to server socket") {
+                refuse!("{name}: {why}.");
+            }
+        };
         let ((uses, used), (stays, leaves)) = (watch::channel(0), oneshot::channel());
         Ok(Running { program, way, uses, stays, follows: host::task::spawn(follow(child, used, leaves, desk)) })
     }

@@ -5,9 +5,10 @@
  * `/inference` only under the request path, and appends one JSON line per
  * inference to `<model>.log` with its pid and the form fields it received.
  * A model file that starts with `broken` makes it fail to load, as a wrong
- * file makes the real server exit.
+ * file makes the real server exit. One that starts with `taken` has its port
+ * taken by somebody else first, once: the next start reads an ordinary model.
  */
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 
 const flags = new Map<string, string>();
 for (let index = 2; index < process.argv.length; index += 1) {
@@ -19,14 +20,22 @@ const model = flags.get('-m') ?? '';
 const path = flags.get('--request-path') ?? '';
 
 await Bun.sleep(80); // the model loads before the port opens
-if (readFileSync(model, 'utf8').startsWith('broken')) {
+const words = readFileSync(model, 'utf8');
+if (words.startsWith('broken')) {
   console.error('whisper_init_from_file_with_params_no_state: failed to load model');
   process.exit(1);
 }
 
-Bun.serve({
-  hostname: flags.get('--host') ?? '127.0.0.1',
-  port: Number(flags.get('--port')),
+const hostname = flags.get('--host') ?? '127.0.0.1';
+const port = Number(flags.get('--port'));
+if (words.startsWith('taken')) {
+  writeFileSync(model, 'fixture model');
+  Bun.listen({ hostname, port, socket: { data() {} } });
+}
+
+const serve = () => Bun.serve({
+  hostname,
+  port,
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === `${path}/health`) return Response.json({ status: 'ok' });
@@ -40,3 +49,9 @@ Bun.serve({
     return Response.json({ text: ' Bonjour\n tout le monde.', language: language === 'auto' ? 'french' : language });
   },
 });
+try {
+  serve();
+} catch {
+  console.error(`couldn't bind to server socket: hostname=${hostname} port=${port}`);
+  process.exit(1);
+}

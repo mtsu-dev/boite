@@ -478,6 +478,11 @@ describe('the resident whisper-server', () => {
     expect(existsSync(`${b}.log`)).toBe(true);
   }, 15_000);
 
+  test('a server whose port somebody else took meanwhile starts again on another one', async () => {
+    writeFileSync(model, 'taken once');
+    expect(await request('final')).toEqual({ text: 'Bonjour tout le monde.', language: 'french' });
+  });
+
   test('a server that still answers while it is stopped for another model is refused', async () => {
     const { server } = harness.core.speech.local;
     const command = [process.execPath, join(import.meta.dir, 'fixtures', 'whisper-server.ts')];
