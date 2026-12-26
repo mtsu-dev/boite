@@ -92,7 +92,9 @@ async fn a_mochi_keeps_its_desk_and_what_its_person_answered() {
     core.turn(own, "and now").await;
     let told = core.last_words(own).await;
     assert!(told.contains("Look at the ink first"), "its new session is told what it was to be told: {told}");
-    assert!(told.contains("compacted 3 times since your last new conversation (1970-01-01)"), "{told}");
+    // Twelve milliseconds after 1970 began, which west of Greenwich was still the day before.
+    let since = |day| told.contains(&format!("compacted 3 times since your last new conversation ({day})"));
+    assert!(since("1970-01-01") || since("1969-12-31"), "{told}");
     core.stop().await;
     assert!(logged(&folder).contains("1 conversations left the desks of the mochis"));
 }
