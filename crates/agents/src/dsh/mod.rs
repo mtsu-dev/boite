@@ -380,7 +380,7 @@ impl Codec for Dsh {
     }
 
     fn steers(&self) -> bool {
-        self.state != State::Compacting
+        self.state != State::Compacting && (self.state != State::Running || self.takes())
     }
 
     fn save(&self) -> Value {

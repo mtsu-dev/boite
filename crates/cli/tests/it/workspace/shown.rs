@@ -71,6 +71,35 @@ async fn the_mark_of_a_text_of_windows_is_kept_and_not_shown() {
 }
 
 #[tokio::test]
+async fn a_text_that_is_not_all_utf_8_says_so_and_is_fetched_as_it_is() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    // The sign itself is a letter like another: a file that holds it is read whole.
+    for (there, shown, is_lossy) in [
+        (&b"caf\xe9\n"[..], "caf\u{fffd}\n", true),
+        // The same with nothing after it, where it looks like a letter that was cut.
+        (b"caf\xe9", "caf\u{fffd}", true),
+        ("caf\u{e9} \u{fffd}\n".as_bytes(), "caf\u{e9} \u{fffd}\n", false),
+    ] {
+        fs::write(path.join("menu.txt"), there).unwrap();
+        let read = core.ask::<files::Read>(json!({ "threadId": id, "path": "menu.txt" })).await;
+        let Content::Text { text, lossy, url, .. } = read.content else { panic!("{read:?}") };
+        assert_eq!((&*text, lossy, url.is_some()), (shown, is_lossy, is_lossy));
+        if let Some(url) = url {
+            assert_eq!(head(&core.url, &url, "content-length"), there.len().to_string(), "the bytes, not the text");
+        }
+    }
+    // One that is cut is fetched whole too.
+    fs::write(path.join("long.log"), "x".repeat((2 << 20) + 9)).unwrap();
+    let read = core.ask::<files::Read>(json!({ "threadId": id, "path": "long.log" })).await;
+    let Content::Text { truncated: true, lossy: false, url: Some(url), .. } = read.content else { panic!() };
+    assert_eq!(head(&core.url, &url, "content-length"), ((2 << 20) + 9).to_string());
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn an_address_is_for_one_file_as_it_was() {
     let folder = Folder::new();
     let path = repository(&folder);

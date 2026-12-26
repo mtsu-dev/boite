@@ -90,13 +90,14 @@ while read -r line; do
         abort) busy=false; did '{}' ;;
         prompt)
             prompt=$(text message)
+            # What the core puts before the words may have quotes.
+            case "$line" in *wait\"*) prompt=wait ;; esac
             case "$prompt" in
                 *wait) busy=true; did '{}'; says "I wait." ;;
                 */theirs)
                     echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"Mine."}'
                     did '{"disposition":"handled"}' ;;
                 *)
-                    # What the core puts before the words may have quotes.
                     keep "$(printf %s "${prompt##*\\n}" | tr -d '"\\')"
                     did '{}'
                     says "$(grep -c '"type":"message"' "$file") on $model"

@@ -30,6 +30,7 @@ export const fr: Translation = {
     readingFile: 'Lecture de ce fichier',
     noFile: 'Cet onglet ne porte aucun chemin',
     truncated: "Ce fichier a été coupé à sa limite de taille : ce qui suit n'est pas le fichier entier et ne peut pas être enregistré.",
+    notUtf8: "Ce fichier n'est pas en UTF-8 : il ne peut être que lu ici.",
     readOnly: "Enregistrer un fichier appartient au propriétaire, celui-ci s'ouvre donc en lecture seule.",
     saving: 'Enregistrement',
     unsaved: 'Modifications non enregistrées',

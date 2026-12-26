@@ -28,6 +28,7 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use kinds::language;
 use sides::{cut, is_binary};
 use std::{
+    borrow::Cow,
     fs::{self, Metadata},
     io::{ErrorKind, Read as _, Write as _},
     path::Path,
@@ -156,10 +157,15 @@ fn read(ctx: Ctx, reader: &Reader, cwd: &Path, path: &str) -> Result<FileContent
                 Content::Binary(fetched(&file, None))
             } else {
                 let truncated = bytes > SHOWN;
-                cut(&mut start, SHOWN as usize);
+                // The end of a whole file is its own: a last byte that opens a letter is one that is not UTF-8.
+                if truncated {
+                    cut(&mut start, SHOWN as usize);
+                }
                 let language = language(&extension).map(Into::into);
-                let text = String::from_utf8_lossy(start.strip_prefix(MARK).unwrap_or(&start)).into();
-                Content::Text { text, truncated, language }
+                let text = String::from_utf8_lossy(start.strip_prefix(MARK).unwrap_or(&start));
+                let lossy = matches!(text, Cow::Owned(_));
+                let url = (lossy || truncated).then(|| fetched(&file, None).url);
+                Content::Text { text: text.into(), truncated, language, lossy, url }
             }
         }
     };

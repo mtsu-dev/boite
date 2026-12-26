@@ -411,6 +411,46 @@ test('removing a downloaded model asks first, and Cancel keeps it', async () => 
   expect(call).toHaveBeenCalledWith('speech.uninstall', { model: 'parakeet-v3' });
 });
 
+test('removing a key asks first and says what stops, Cancel keeps it and a refusal is said', async () => {
+  const saved = status({ engine: 'api', ready: true, groqKeySet: true, openrouterKeySet: true });
+  let fallback = true;
+  const call = vi.fn(async (method: string) => {
+    if (method === 'speech.status') return saved;
+    if (method === 'speech.config') return { ...config, engine: 'api', fallback };
+    if (method === 'speech.configure') throw new Error('the keys file cannot be written');
+    throw new Error(method);
+  });
+  show(call);
+  await settle();
+  click('voice-groq-remove');
+  await settle();
+  expect(call).not.toHaveBeenCalledWith('speech.configure', expect.anything());
+  expect(confirm.current?.title).toBe('Remove the Groq key?');
+  expect(confirm.current?.body).toBe('Dictation through Groq stops until you save a key again. Falling back to the other provider turns off too.');
+  confirm.answer(false);
+  await settle();
+  expect(call).not.toHaveBeenCalledWith('speech.configure', expect.anything());
+
+  click('voice-groq-remove');
+  await settle();
+  confirm.answer(true);
+  await settle();
+  expect(call).toHaveBeenCalledWith('speech.configure', expect.objectContaining({ groqKey: '', fallback: false }));
+  expect(text('voice-key-error')).toContain('the keys file cannot be written');
+  expect(document.querySelector('[data-testid="voice-groq-remove"]')).not.toBeNull();
+
+  // Without the fallback, only the provider itself stops.
+  await unmount(mounted!);
+  mounted = undefined;
+  fallback = false;
+  show(call);
+  await settle();
+  click('voice-openrouter-remove');
+  await settle();
+  expect(confirm.current?.body).toBe('Dictation through OpenRouter stops until you save a key again.');
+  confirm.answer(false);
+});
+
 test('a saved or removed key says Saved by the key fields', async () => {
   let current = status({ engine: 'api', ready: false });
   const call = vi.fn(async (method: string, params?: unknown) => {
@@ -432,6 +472,8 @@ test('a saved or removed key says Saved by the key fields', async () => {
   expect(call).toHaveBeenCalledWith('speech.configure', expect.objectContaining({ groqKey: 'gsk_test' }));
   expect(text('voice-keys-saved')).toBe(strings.speech.saved);
   click('voice-groq-remove');
+  await settle();
+  confirm.answer(true);
   await settle();
   expect(call).toHaveBeenCalledWith('speech.configure', expect.objectContaining({ groqKey: '' }));
   expect(text('voice-keys-saved')).toBe(strings.speech.saved);
@@ -462,6 +504,8 @@ test('removing a key turns the fallback off in the same write, and the line name
   // Groq is chosen but has no key: OpenRouter transcribes through the fallback.
   expect(text('voice-status')).toContain('Ready, OpenRouter transcribes');
   click('voice-openrouter-remove');
+  await settle();
+  confirm.answer(true);
   await settle();
   expect(writes).toEqual([expect.objectContaining({ openrouterKey: '', fallback: false })]);
 });

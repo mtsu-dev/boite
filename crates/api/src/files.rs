@@ -4,7 +4,7 @@ use crate::{
     AGENT, DEVICE, OWNER, ThreadId, Time,
     call::methods,
     git::{GitChange, GitDiff},
-    none,
+    is_false, none,
     threads::ThreadParams,
 };
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,17 @@ pub struct FileContent {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Content {
-    Text { text: String, truncated: bool, language: Option<String> },
+    Text {
+        text: String,
+        truncated: bool,
+        language: Option<String>,
+        /// Not all of it is UTF-8: each byte that is not became a sign that stands for it, and to save this loses them.
+        #[serde(default, skip_serializing_if = "is_false")]
+        lossy: bool,
+        /// Where the file is fetched as it is, when this text is not: it is lossy, or cut.
+        #[serde(default, skip_serializing_if = "none")]
+        url: Option<String>,
+    },
     Image(Fetched),
     Video(Fetched),
     Audio(Fetched),

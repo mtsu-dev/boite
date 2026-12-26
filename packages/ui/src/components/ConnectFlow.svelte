@@ -28,6 +28,8 @@
   let providerId = $state<string | null>(null);
   let accountId = $state<string | null>(null);
   let code = $state('');
+  /** Accounts whose code is on its way to the core: a second press sends nothing. */
+  const sending = new Set<string>();
   let busy = $state(false);
   let detecting = $state(false);
   /** An install asked for here: the sign-in follows the download on its own. */
@@ -122,6 +124,8 @@
   async function signIn() {
     if (!provider || busy || gateway) return;
     busy = true;
+    // A code kept from a sign-in that ended is not one for the next.
+    code = '';
     try {
       const terminal = inTerminal(provider);
       const named = accountId ? accounts.find((a) => a.id === accountId) ?? null : null;
@@ -164,10 +168,14 @@
 
   async function sendCode(event: SubmitEvent) {
     event.preventDefault();
-    if (!loginAccount || code.trim().length === 0) return;
+    const id = loginAccount?.id;
+    if (!id || code.trim().length === 0 || sending.has(id)) return;
     const text = code;
-    code = '';
-    await store.sendLoginInput(loginAccount.id, text);
+    sending.add(id);
+    try {
+      // A code typed while this one was on its way stays.
+      if (await store.sendLoginInput(id, text) && code === text) code = '';
+    } finally { sending.delete(id); }
   }
 
   function use() {

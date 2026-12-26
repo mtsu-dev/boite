@@ -465,7 +465,9 @@ const ready = true;
         modifiedAt: fileTime(ctx, path),
         text,
         truncated: false,
-        language: fakeLanguage(path)
+        language: fakeLanguage(path),
+        // The fixture keeps no bytes: a text with the sign of an unread byte stands for a file in Latin-1.
+        ...(text.includes('\u{fffd}') ? { lossy: true as const, url: `data:application/octet-stream,${encodeURIComponent(text).replaceAll('%EF%BF%BD', '%E9')}` } : {})
       };
       return content;
     },
