@@ -8,13 +8,13 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use api::update::Mode;
+use host::task::spawn_blocking;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
 };
-use tokio::task::spawn_blocking;
 
 /// The program in the folder of a server.
 const PROGRAM: &str = "boite-core";
@@ -130,7 +130,11 @@ impl Folder {
         }
         let archive_bytes = web::length(&release.url).await?;
         if archive_bytes > LARGEST {
-            refuse!("Boite {} is larger than any Boite ever was, so it is not downloaded.", release.version);
+            refuse!(
+                { "says": "update-large", "version": release.version },
+                "Boite {} is larger than any Boite ever was, so it is not downloaded.",
+                release.version
+            );
         }
         let mut archive = Archive {
             version: release.version.clone(),

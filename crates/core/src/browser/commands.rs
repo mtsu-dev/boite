@@ -58,8 +58,9 @@ async fn in_a_tab(
     action: &Action,
     running: &Running,
 ) -> Result<Reply> {
+    let script = running.script.as_deref();
     if tab.is_none()
-        && let Ok(held) = app.browsers.held(thread, None)
+        && let Ok(held) = app.browsers.tab_of(thread, script)
     {
         // A window that its page just opened is the tab that is meant.
         let chrome = app.browsers.chromes.0.lock().get(&held.profile).cloned();
@@ -69,15 +70,20 @@ async fn in_a_tab(
     }
     if let Action::Open { profile, reuse, .. } = action {
         let wanted = profile.as_deref().map(|profile| profiles::find(app, profile)).transpose()?;
-        if *reuse
-            && wanted.is_none()
-            && let Ok(held) = app.browsers.held(thread, None)
-        {
+        let own = app.browsers.tab_of(thread, script).ok().filter(|_| *reuse && wanted.is_none());
+        let taken =
+            own.as_ref().filter(|own| app.browsers.is_taken(thread, own, script)).map(|own| own.profile.clone());
+        let free = match &taken {
+            Some(profile) => app.browsers.spare(thread, script, profile),
+            None => own,
+        };
+        if let Some(held) = free {
             yields(&held, action)?;
+            is_meant(app, thread, &held);
             let reply = act(app, thread, &held, action, running).await?;
             return Ok(Reply { profile: Some(held.profile), ..reply });
         }
-        let profile = wanted.map_or_else(|| profiles::default(app), Ok)?;
+        let profile = wanted.or(taken).map_or_else(|| profiles::default(app), Ok)?;
         app.browsers.check_room(thread)?;
         let held = open(app, thread, &profile, running).await?;
         let reply = act(app, thread, &held, action, running).await;
@@ -87,21 +93,29 @@ async fn in_a_tab(
         }
         return Ok(Reply { profile: Some(profile), ..reply? });
     }
-    let held = app.browsers.held(thread, tab)?;
+    let held = match tab {
+        Some(tab) => app.browsers.held(thread, Some(tab))?,
+        None => app.browsers.tab_of(thread, script)?,
+    };
     if let Action::ProfileSwitch { profile } = action {
         return switch(app, thread, held, profile, running).await;
     }
     yields(&held, action)?;
-    // The one named last is the one meant when none is.
-    let was = app.browsers.of.lock().get_mut(&thread).and_then(|of| of.active.replace(held.name.clone()));
-    if was.as_ref() != Some(&held.name) {
-        app.tabs_changed(thread, false);
-    }
+    is_meant(app, thread, &held);
     if *action == Action::Show {
+        app.browsers.stays_in(thread, script, &held);
         app.tabs_changed(thread, true);
         return Ok(Reply { tab_id: Some(held.name), ..value(json!({ "ok": true }))? });
     }
     act(app, thread, &held, action, running).await
+}
+
+/// The tab named last is the one meant when none is.
+fn is_meant(app: &'static App, thread: ThreadId, held: &Held) {
+    let was = app.browsers.of.lock().get_mut(&thread).and_then(|of| of.active.replace(held.name.clone()));
+    if was.as_ref() != Some(&held.name) {
+        app.tabs_changed(thread, false);
+    }
 }
 
 /// Acts in a page that is awake, and remembers that it did: never what was typed or run, which can be a password.
@@ -118,6 +132,10 @@ async fn act(app: &'static App, thread: ThreadId, held: &Held, action: &Action, 
         );
     }
     running.is_for(held);
+    app.browsers.stays_in(thread, running.script.as_deref(), held);
+    if matches!(action, Action::Open { .. }) {
+        app.browsers.edit(thread, &held.name, |held| held.spare = running.script.is_some());
+    }
     running.enter(Step::Wake)?;
     if !matches!(action, Action::Close { .. }) {
         held.tab.wake().await.map_err(failed)?;
@@ -228,7 +246,7 @@ async fn switch(app: &'static App, thread: ThreadId, held: Held, wanted: &str, r
     app.tabs_changed(thread, false);
     // It is the same page. The new tab is named by its address until it has loaded.
     let (url, title) = (tab.page().url.clone(), held.tab.page().title.clone());
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         app.keep_sign_ins(&held.profile).await;
         held.tab.close().await;
     });

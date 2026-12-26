@@ -34,6 +34,9 @@ const LONGEST: usize = 60;
 /// How much of the prompt, and of the answer, the model is shown.
 const SHOWN: usize = 2000;
 const LIMIT: Duration = Duration::from_secs(30);
+/// What was yet to do when the last core left.
+const UNNAMED: &str = "SELECT id FROM threads INDEXED BY threads_unsettled
+    WHERE data ->> '$.titleState.needsRefinement' AND NOT archived";
 /// Between one try and the next.
 const PAUSES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)];
 
@@ -64,8 +67,7 @@ pub fn consider(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 /// Goes on with what the last core had yet to name.
 pub fn recover(app: &'static App) -> Result<()> {
     app.write(|tx| {
-        let unnamed = "SELECT id FROM threads WHERE NOT archived AND data ->> '$.titleState.needsRefinement'";
-        let unnamed = tx.all(unnamed, [], |row| row.get(0))?;
+        let unnamed = tx.all(UNNAMED, [], |row| row.get(0))?;
         for thread in unnamed {
             // There is nothing to read yet in one whose words are to come.
             if !import::is_coming(tx, thread)? {
@@ -106,7 +108,7 @@ fn follow(app: &'static App, thread: ThreadId) {
     if !app.naming.lock().insert((thread, false)) {
         return;
     }
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         loop {
             // Under the lock: what comes later finds nobody at it, and starts another.
             let job = {
@@ -142,13 +144,16 @@ pub async fn retitle(ctx: Ctx, ThreadParams { thread_id }: ThreadParams) -> Resu
             "SELECT seq, turn FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user' ORDER BY seq LIMIT 1";
         let first = view.all(first, [thread_id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, TurnId>(1)?)))?;
         let Some((seq, turn)) = first.into_iter().next() else {
-            refuse!({ "threadId": thread_id }, "this thread has no prompt to write a title from");
+            refuse!(
+                { "says": "title-empty", "threadId": thread_id },
+                "this thread has no prompt to write a title from"
+            );
         };
         Ok((thread, turn, messages::said(view, seq)?.0))
     })?;
     // The automatic name may be on its way as well: the one that comes last finds the other and leaves it.
     if !app.naming.lock().insert((thread_id, true)) {
-        refuse!({ "threadId": thread_id }, "a title is already being written for this thread");
+        refuse!({ "says": "title-busy", "threadId": thread_id }, "a title is already being written for this thread");
     }
     let said = write_or(app, Job { thread: thread.clone(), first, initial: false }, from_prompt(&prompt)).await;
     app.naming.lock().remove(&(thread_id, true));
@@ -192,7 +197,9 @@ async fn write_or(app: &'static App, job: Job, instead: Option<String>) -> Said 
 /// Asks the model for a name, and gives the branch its own on the way.
 async fn write(app: &'static App, Job { thread, first, initial }: Job) -> Result<Said> {
     let (writer, prompt) = app.read(|view| {
-        let Some(writer) = writer(app, view, Some(&thread))? else { refuse!("no agent here writes titles") };
+        let Some(writer) = writer(app, view, Some(&thread))? else {
+            refuse!({ "says": "title-nobody" }, "no agent here writes titles")
+        };
         let (asked, files) = messages::prompt_of(view, first)?;
         let answer = if initial { String::new() } else { messages::texts(view, first)?.join("\n\n") };
         let text = request(&asked, &answer, initial, thread.branch_naming_pending);
@@ -205,7 +212,13 @@ async fn write(app: &'static App, Job { thread, first, initial }: Job) -> Result
         let question = Question { account: writer.account, model, effort, prompt: prompt.clone(), limit: LIMIT };
         let said = ask(app, question).await.and_then(|answer| match read(&answer) {
             Some(said) => Ok(said),
-            None => refuse!("{} wrote no usable title", writer.provider.name),
+            None => {
+                refuse!(
+                    { "says": "title-odd", "name": writer.provider.name },
+                    "{} wrote no usable title",
+                    writer.provider.name
+                )
+            }
         });
         match said {
             Ok(said) => break said,

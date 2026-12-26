@@ -109,13 +109,18 @@ impl Folders {
     }
 }
 
+/// What the keyboard knows the button of this name by.
+pub fn end_id(name: &str) -> Id {
+    Id::unique(("folders", name))
+}
+
 /// A button whose lower right corner is `at`: its lower left one, and whether it was pressed.
-fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bool) {
+pub fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bool) {
     let ink = if look == Look::Primary { set.theme.accent_ink } else { set.theme.foreground };
     let text = set.line(name, Theme::text(Face::Title, TEXT_BODY, ink), f32::INFINITY);
     let size = vec2(text.size().x + 32.0, 34.0);
     let place = Align2::RIGHT_BOTTOM.anchor_size(at, size);
-    let pressed = press(ui, Id::unique(("folders", name)), place, name, look, set.theme).clicked();
+    let pressed = press(ui, end_id(name), place, name, look, set.theme).clicked();
     ui.painter().galley(place.center() - text.size() / 2.0, text, ink);
     (place.left_bottom(), pressed)
 }

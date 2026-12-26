@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { AccountQuota } from '@boite/contracts';
 import { setLocaleSetting } from '../lib/i18n.svelte';
+import { fill, strings } from '../lib/strings';
 import EffortSlider from './EffortSlider.svelte';
 import UsageLimits from './UsageLimits.svelte';
 
@@ -47,6 +48,15 @@ test('the limits and the effort chip read in French when the app speaks French, 
   // The chip carries the fast mode as a bolt; its name is the bolt's title.
   const bolt = document.querySelector<HTMLElement>('[data-testid="effort-fast-mark"]')!;
   expect(bolt.title).toBe('Rapide');
+});
+
+test('why the limits of an account could not be read is said in the language of its reader', async () => {
+  await setLocaleSetting('fr');
+  const row: AccountQuota = { ...quota, status: 'unavailable', windows: [], error: 'Claude answered HTTP 502.', said: { says: 'limits-http', name: 'Claude', status: '502' } };
+  component = mount(UsageLimits, { target: document.body, props: { rows: [row] } });
+  flushSync();
+  expect(document.body.textContent).toContain(fill(strings.said['limits-http'], { name: 'Claude', status: '502' }));
+  expect(document.body.textContent).not.toContain('answered HTTP');
 });
 
 test('exhausted accounts show read-only resets and the enabled monthly budget in French', async () => {

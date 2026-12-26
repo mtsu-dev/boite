@@ -188,7 +188,7 @@ fn pace(bytes: usize) -> Duration {
 }
 
 /// Whether a prompt is on its way to the agent, and waits for its folder or for the copy of its files.
-fn is_held(app: &'static App, thread: ThreadId) -> Result<bool> {
+pub fn is_held(app: &'static App, thread: ThreadId) -> Result<bool> {
     let held = "SELECT 1 FROM commands WHERE thread = ?1 AND held IS NOT NULL LIMIT 1";
     app.read(|view| Ok(view.one::<i64>(held, [thread])?.is_some()))
 }

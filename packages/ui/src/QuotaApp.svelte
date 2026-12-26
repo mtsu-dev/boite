@@ -6,6 +6,7 @@
   import { resolveEndpoint } from './lib/endpoint';
   import { startTheme } from './lib/theme';
   import { strings } from './lib/strings';
+  import { errorText } from './lib/errors';
   import { quotaReader, shownQuotas, type QuotaReader } from './lib/quota-reader.svelte';
   import QuotaPopup from './components/QuotaPopup.svelte';
   // Wait for the core identity before restoring its last reading.
@@ -51,12 +52,12 @@
       })]);
       error = '';
     }
-    catch (cause) { error = String(cause); }
+    catch (cause) { error = errorText(cause); }
   }
   async function reorder(quotaOrder: string[]): Promise<boolean> {
     if (!client) return false;
     try { settings = await client.call('settings.set', { quotaOrder }); error = ''; return true; }
-    catch (cause) { error = String(cause); return false; }
+    catch (cause) { error = errorText(cause); return false; }
   }
   async function action(action: string) {
     if (!desktopShell()) return;

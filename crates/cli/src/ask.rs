@@ -6,7 +6,7 @@ use crate::{
     show::{at_line, from_here},
     usage,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use api::{
     panel::Surface,
     questions::{Ask, AskParams, DecisionAsk, List, Question},
@@ -73,6 +73,16 @@ pub async fn list(boite: Boite) -> Result<Said> {
         return Said::new(["questions: none".into()], &waiting);
     }
     Said::new(waiting.iter().flat_map(|question| lines(question, None)), &waiting)
+}
+
+pub async fn show(boite: Boite) -> Result<Said> {
+    boite.no_more_than(1)?;
+    let id = boite.word(0, "a question id (boite ask list has them)")?;
+    let waiting = boite.call::<List>(AboutParams { thread_id: Some(boite.thread()?) }).await?;
+    let found = waiting.into_iter().find(|question| question.id.to_string() == id);
+    let question = found
+        .with_context(|| format!("no question {id} waits in this conversation; boite ask list has those that do"))?;
+    Said::new(lines(&question, None), &question)
 }
 
 pub fn lines(question: &Question, machine: Option<&String>) -> Vec<String> {

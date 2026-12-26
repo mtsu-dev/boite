@@ -1,6 +1,7 @@
 //! The mochis, above the projects: the face of each, and how it stands. A press opens its conversation.
 
 pub mod approval;
+mod face;
 pub mod head;
 pub mod sheet;
 
@@ -8,12 +9,14 @@ pub use sheet::{Sheet, What, runs};
 
 use crate::{
     app::{Order, Shown, View},
-    asks, cut,
+    asks, cut, menu,
     order::State,
     portraits::{Portrait, ROUND, Stand},
     sheet::{Look, Setter, press},
+    sidebar::pieces::fold,
     state,
     store::{News, Store},
+    texts::Text,
     theme::{Face, RADIUS_LG, TEXT_META, Theme, icon},
 };
 use api::{
@@ -23,12 +26,15 @@ use api::{
 use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 const TILE: Vec2 = vec2(62.0, 76.0);
+/// Of their name.
+const LINE: f32 = 32.0;
+pub const MOCHIS: Text = Text("Mochis", "Mochis");
 
 pub struct Mochi {
-    id: MochiId,
+    pub id: MochiId,
     pub name: String,
     pub thread: Option<ThreadId>,
-    state: State,
+    pub state: State,
     /// Nothing wakes it.
     asleep: bool,
     /// What it does, or why it cannot.
@@ -101,10 +107,21 @@ pub fn of(known: &Snapshot) -> Vec<Mochi> {
     profiles.into_iter().map(mochi).collect()
 }
 
-pub fn show(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
+/// Draws them under their name, which folds them.
+pub fn show(ui: &mut Ui, view: &View, shut: &mut bool, orders: &mut Vec<Order>) {
     let mochis = &view.store.mochis;
     if view.store.facts.known::<Get>().is_none() {
         return;
+    }
+    if !mochis.is_empty() {
+        let line = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
+        if fold(ui, view.set, Id::unique("mochis"), line, !*shut, view.set.words.say(MOCHIS)) {
+            *shut = !*shut;
+        }
+        face::counts(ui, view, line.right_center() - vec2(8.0, 0.0), orders);
+        if *shut {
+            return;
+        }
     }
     let across = (ui.available_width() / TILE.x) as usize;
     let tall = (mochis.len() + 1).div_ceil(across) as f32 * TILE.y;
@@ -121,13 +138,18 @@ pub fn show(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
     another(ui, view.set, tile(mochis.len()), orders);
 }
 
-/// Where a new one is made.
+/// Where a new one is made, and what holds for them all.
 fn another(ui: &Ui, set: &Setter, tile: Rect, orders: &mut Vec<Order>) {
     let (theme, name) = (set.theme, set.words.say(sheet::NEW));
     let place = Rect::from_center_size(pos2(tile.center().x, tile.top() + 7.0 + ROUND), Vec2::splat(32.0));
-    if press(ui, Id::unique("new mochi"), place, name, Look::Outline, theme).on_hover_text(name).clicked() {
-        orders.push(Order::Mochi(Some(What::New)));
-    }
+    let pressed = press(ui, Id::unique("new mochi"), place, name, Look::Outline, theme).on_hover_text(name);
+    menu::under(&pressed, |ui| {
+        for (sign, name, what) in [(icon::PLUS, sheet::NEW, What::New), (icon::GEAR, sheet::ENGINE, What::Engine)] {
+            if menu::item(ui, set, sign, set.words.say(name)) {
+                orders.push(Order::Mochi(Some(what)));
+            }
+        }
+    });
     let mark = set.icon(icon::PLUS, 16.0, theme.muted);
     ui.painter().galley(place.center() - mark.size() / 2.0, mark, theme.muted);
 }
@@ -158,13 +180,14 @@ fn one(ui: &Ui, view: &View, mochi: &Mochi, tile: Rect, orders: &mut Vec<Order>)
     let line = Rect::from_center_size(pos2(middle.x, tile.bottom() - 14.0), vec2(wide, name.size().y));
     cut::line(ui, name, line, if on { theme.active } else { theme.frame });
     if pressed.clicked() {
-        orders.push(mochi.thread.map_or(meet(mochi.id), |thread| Order::Show(Shown::Thread(thread))));
+        orders.push(face::open(mochi));
     }
+    face::menu(ui, view, mochi, &pressed, orders);
 }
 
 /// Goes to its conversation, which the core finds or makes.
 pub fn meet(agent_id: MochiId) -> Order {
-    Order::ask::<Open>(MochiParams { agent_id }, |opened| News::Met(opened.thread_id))
+    Order::ask::<Open>(MochiParams { agent_id }, |opened| News::Met(opened.thread_id, None))
 }
 
 /// Its name, how it stands, what it does or asks, when it wakes, and what it said that nobody read.
@@ -173,6 +196,11 @@ fn said(view: &View, mochi: &Mochi) -> Vec<String> {
     let asked = mochi.thread.and_then(|thread| view.store.request(thread)).map(|asked| asks::about(words, asked));
     let wake = mochi.wake.as_ref().map(|wake| words.next_wake(wake.at, &wake.label));
     let unread = (mochi.unread > 0).then(|| words.new_replies(mochi.unread));
-    let parts = [words.state(mochi.state).map(Into::into), asked.or_else(|| mochi.doing.clone()), wake, unread];
+    let parts = [
+        words.state(mochi.state).map(Into::into),
+        asked.or_else(|| mochi.doing.as_ref().map(|doing| words.kept(doing))),
+        wake,
+        unread,
+    ];
     [Some(mochi.name.clone())].into_iter().chain(parts).flatten().collect()
 }

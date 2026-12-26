@@ -36,6 +36,13 @@ export const TRANSCRIPT_DAYS_MAX = 3650;
 export interface TranscriptStorage {
   mode: TranscriptMode;
   custom?: TranscriptPolicy;
+  /**
+   * The daily pass also compacts the sessions no conversation names, once
+   * nothing wrote to them for seven days, in the agents' own folders
+   * (`~/.claude`, `~/.codex`) too. Behind `features.unlinkedSessions`; missing
+   * means no, since a session started in a terminal no longer resumes there.
+   */
+  unlinked?: boolean;
 }
 
 /**
@@ -78,7 +85,10 @@ export interface TranscriptPreview {
   images: { count: number; bytes: number };
   freedBytes: number;
   keptRatio: number | null;
-  /** Provider sessions on disk that no conversation names: `transcripts.compactUnlinked` archives them. */
+  /**
+   * Provider sessions on disk that no conversation names: `transcripts.compactUnlinked` archives them. Those in the
+   * agents' own folders are among them once `TranscriptStorage.unlinked` is on.
+   */
   unlinked: { sessions: number; bytes: number };
 }
 

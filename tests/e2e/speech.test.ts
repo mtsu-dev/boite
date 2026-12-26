@@ -271,8 +271,8 @@ test('device voice settings select and test the microphone, stop capture, and pe
   expect(await page.evaluate(`document.querySelector('${id('voice-enabled')}').checked`)).toBe(false);
   expect(await page.evaluate(`!!document.querySelector('${id('voice-microphone')}') || !!document.querySelector('${id('voice-microphone-test')}')`)).toBe(false);
   await page.click(id('voice-enabled'));
-  await page.waitFor(`document.querySelector('${id('voice-microphone')}')`);
-  expect(await page.text(id('voice-microphone'))).toContain('Headset microphone');
+  // The page draws before it asks for the microphones, so the name of the chosen one follows.
+  await page.waitFor(`document.querySelector('${id('voice-microphone')}')?.textContent.includes('Headset microphone')`);
   await leaveSettings();
   await page.waitFor(`document.querySelector('${id('dictation-start')}')`);
   expect(page.errors()).toEqual([]);

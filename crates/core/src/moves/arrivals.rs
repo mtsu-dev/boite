@@ -57,14 +57,17 @@ pub enum Stage {
         place: Place,
     },
     /// A conversation that waits for the word of the other machine.
+    #[serde(deserialize_with = "api::apart")]
     Ready(Box<Ready>),
     /// It lives here, as a conversation or as a mochi.
     Here {
         thread: Link,
     },
     Lives {
+        #[serde(deserialize_with = "api::apart")]
         receipt: Receipt,
         /// All that was said of it and what it had, for whoever hears what changed since.
+        #[serde(default, deserialize_with = "api::apart")]
         before: Option<Box<Parcel>>,
         list: Manifest,
     },
@@ -106,7 +109,7 @@ pub fn hold(tx: &mut Tx, id: &str) -> Result<Stage> {
         None => {
             let open = "SELECT count(*) FROM arrivals WHERE stage IN ('receiving', 'placing', 'ready')";
             if tx.one::<i64>(open, [])?.unwrap_or_default() >= MOST {
-                refuse!("This machine is receiving too many moves. Try again shortly.");
+                refuse!({ "says": "moves-full" }, "This machine is receiving too many moves. Try again shortly.");
             }
             tx.put(&Arrival { id: id.into(), stage: Stage::Receiving })?;
             Stage::Receiving
@@ -190,7 +193,7 @@ async fn forget(app: &'static App, id: String) -> Result<()> {
 /// A machine said nothing for long. It may be about to: then it counts from there.
 pub fn expire(tx: &mut Tx, id: String) {
     tx.then(move |app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let _alone = app.repositories.lock(scratch(app, &id)).await;
             let timer = serde_json::to_string(&Timer::Arrival(id.clone()));
             let over = match app.read(|view| view.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [timer?])) {

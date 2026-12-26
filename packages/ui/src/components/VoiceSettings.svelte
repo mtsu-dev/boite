@@ -13,6 +13,8 @@
   import { RpcErrorCode, speechUrlProblem, type SpeechConfig, type SpeechModel, type SpeechStatus } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import type { Store } from '../lib/store.svelte';
+  import { recall } from '../lib/page-memory';
+  import { keptText } from '../lib/kept-words';
   import { fill, strings } from '../lib/strings';
   import { confirm } from '../lib/confirm.svelte';
   import { stepChoice } from '../lib/focus';
@@ -23,8 +25,10 @@
   /** The admin policy's dictation: `local` keeps the cloud engines off, `off` every engine and download. */
   const dictation = $derived(lockedBy(store.policy, 'dictation') ? store.policy?.values.dictation ?? null : null);
   const off = $derived(dictation === 'off');
-  let config = $state<SpeechConfig | null>(null);
-  let status = $state<SpeechStatus | null>(null);
+  /** A download moves on by itself: its page starts from what the core says. */
+  const kept = recall(() => store, 'voice', () => status?.installing ? null : { status: $state.snapshot(status), config: $state.snapshot(config) });
+  let config: SpeechConfig | null = $state(kept?.config ?? null);
+  let status: SpeechStatus | null = $state(kept?.status ?? null);
   let groqKey = $state(''), openrouterKey = $state('');
   let link = $state('');
   /** Why the link was refused, said under its field rather than above the page. */
@@ -81,7 +85,17 @@
     };
     document.addEventListener('visibilitychange', visible);
     void refresh();
-    if (store.owner && !readOnly) void client.call('speech.config', {}).then((value) => { if (live) config = value; }).catch((cause) => { if (live && !missing(cause)) error = message(cause); });
+    if (store.owner && !readOnly) {
+      const seen = { ...edits };
+      const asked = client.call('speech.config', {}).then((value) => {
+        if (!live) return;
+        // A field typed in while the question was out keeps what was typed.
+        const typed = (Object.keys(edits) as (keyof SpeechConfig)[]).filter((key) => edits[key] !== seen[key]);
+        config = config ? { ...value, ...Object.fromEntries(typed.map((key) => [key, config![key]])) } : value;
+      }).catch((cause) => { if (live && !missing(cause)) error = message(cause); });
+      // A choice made over what was kept is sent with what the core holds now.
+      applying = applying.then(() => asked);
+    }
     return () => { live = false; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
   });
 
@@ -292,7 +306,7 @@
             <span class="hint bytes">{megabytes(status.downloadedBytes)}{status.totalBytes ? ` / ${megabytes(status.totalBytes)}` : ''} {strings.units.megabytes}{fetching?.bytes && status.totalBytes > fetching.bytes ? `, ${strings.speech.engineIncluded}` : ''}</span>
           {:else if stage === 'failed' || stage === 'broken'}
             {stage === 'failed' ? strings.speech.statusFailed : strings.speech.statusBroken}
-            <span class="hint reason">{status.error}</span>
+            <span class="hint reason">{status.error && keptText(status.error)}</span>
           {:else if stage === 'rejected'}
             {fill(strings.speech.keyRejected, { provider: provider(config.apiProvider) })}
           {:else if stage === 'local'}
@@ -319,7 +333,7 @@
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <!-- A link or model that failed while another model stays ready: the top line says ready, the reason goes here. -->
-    {#if status.error && stage !== 'failed' && stage !== 'broken' && status.error !== error}<p class="error" role="alert" data-testid="voice-download-error">{status.error}</p>{/if}
+    {#if status.error && stage !== 'failed' && stage !== 'broken' && status.error !== error}<p class="error" role="alert" data-testid="voice-download-error">{keptText(status.error)}</p>{/if}
     {#if pollError && pollError !== error}<p class="error" role="alert" data-testid="voice-poll-error">{pollError}</p>{/if}
 
     <section class="card">

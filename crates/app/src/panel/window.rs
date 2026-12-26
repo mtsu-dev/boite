@@ -6,7 +6,7 @@ use crate::{
     app::{Order, View},
     pictures,
     sheet::{Look, Sheet, spinner},
-    texts::{CLOSE, Text},
+    texts::{CLOSE, HIDE, SHOW, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -224,8 +224,6 @@ fn flip(what: &str) -> Order {
     Order::Panel(Wish::Flip(what.into()))
 }
 
-const HIDE: Text = Text("Hide", "Masquer");
-const SHOW: Text = Text("Show", "Afficher");
 const COVER: Text = Text("An agent opened a window of {} here", "Un agent a ouvert ici une fenêtre de {}");
 const COVERED: Text =
     Text("Nothing is captured until you show it.", "Rien n'est capturé tant que vous ne l'affichez pas.");

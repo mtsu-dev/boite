@@ -671,7 +671,7 @@
   }
 
   function onPaste(e: ClipboardEvent): void {
-    if (!store.owner) return;
+    if (!store.owner || store.page === 'settings') return;
     if (isTyping(e.target)) return;
     const html = e.clipboardData?.getData('text/html') ?? '';
     if (html.includes('<!--(figma)') || html.includes('data-buffer=') || html.includes('<svg')) {
@@ -681,7 +681,8 @@
   }
 
   function onKeyDown(e: KeyboardEvent): void {
-    if (isTyping(e.target)) return;
+    // A narrow window keeps the design under Settings: its keys are not for it.
+    if (isTyping(e.target) || store.page === 'settings') return;
     if (e.code === 'Space') {
       if (!e.target || e.target === document.body || (e.target instanceof Node && rootEl?.contains(e.target))) e.preventDefault();
       spaceHeld = true;

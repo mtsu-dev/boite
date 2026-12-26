@@ -88,14 +88,17 @@ impl Douane {
             false => web::whole(web::open(request), LIMIT, LARGEST).await,
         };
         let Ok(answer) = answer else {
-            return Err(Error::Unavailable(format!("Douane at {origin} could not be reached")));
+            return Err(Error::Away(
+                format!("Douane at {origin} could not be reached"),
+                json!({ "says": "douane-away", "origin": origin }),
+            ));
         };
         policy::check_gateway(&self.proxy.base_url.0)?;
         let status = answer.status();
         let kind = answer.headers().get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
         if status.is_redirection() || kind.to_ascii_lowercase().contains("text/html") {
             refuse!(
-                { "field": "managementToken" },
+                { "says": "douane-login", "origin": origin, "field": "managementToken" },
                 "Douane at {origin} answered with a sign-in page: its management API is behind a login. Enter its \
                  management token, or reach it at an address without that login"
             );
@@ -107,19 +110,22 @@ impl Douane {
                     None => "enter its management token",
                 };
                 refuse!(
-                    { "field": "managementToken" },
+                    { "says": "douane-refused", "origin": origin, "code": code, "field": "managementToken" },
                     "Douane at {origin} refused the management request (HTTP {code}): {what}"
                 )
             }
             404 | 405 => {
                 refuse!(
-                    { "field": "subscriptionProxy.baseUrl" },
+                    { "says": "douane-old", "origin": origin, "field": "subscriptionProxy.baseUrl" },
                     "{origin} has no Douane account import at /admin/api: check the API URL, or update Douane"
                 )
             }
             code => match serde_json::from_slice::<Value>(answer.body()) {
                 Ok(said) if said.is_object() => Ok((status, said)),
-                _ => Err(Error::Unavailable(format!("Douane at {origin} answered HTTP {code} without JSON"))),
+                _ => Err(Error::Away(
+                    format!("Douane at {origin} answered HTTP {code} without JSON"),
+                    json!({ "says": "douane-odd", "origin": origin, "code": code }),
+                )),
             },
         }
     }
@@ -200,19 +206,25 @@ pub async fn hand(Ctx { app, .. }: Ctx, asked: MoveParams) -> Result<Moved> {
         let why = "managementToken must be null or a non-empty token without whitespace";
         return Err(Error::Invalid(why.into()));
     }
-    let Some(_alone) = app.handing.try_lock().ok() else { refuse!("a move to Douane is already running") };
+    let Some(_alone) = app.handing.try_lock().ok() else {
+        refuse!({ "says": "douane-moving" }, "a move to Douane is already running")
+    };
     let known = {
         let db = app.store.reader()?;
         if douane(app, &db, asked.target)?.is_none() {
             match asked.target {
-                Whose::Plugin => refuse!(
-                    { "field": "target", "expected": "a running Douane plugin" },
-                    "start the Douane plugin first: moving logins needs it running"
-                ),
-                Whose::Proxy => refuse!(
-                    { "field": "subscriptionProxy.kind", "expected": "douane" },
-                    "configure a Douane gateway first: moving logins needs Douane"
-                ),
+                Whose::Plugin => {
+                    refuse!(
+                        { "says": "douane-stopped", "field": "target", "expected": "a running Douane plugin" },
+                        "start the Douane plugin first: moving logins needs it running"
+                    )
+                }
+                Whose::Proxy => {
+                    refuse!(
+                        { "says": "douane-none", "field": "subscriptionProxy.kind", "expected": "douane" },
+                        "configure a Douane gateway first: moving logins needs Douane"
+                    )
+                }
             }
         }
         logins(app, &db)?

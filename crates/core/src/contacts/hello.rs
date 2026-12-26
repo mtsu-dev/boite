@@ -134,7 +134,7 @@ pub fn greet(app: &'static App, mut request: Request<Incoming>, door: watch::Rec
     let options = Options::default().with_limits(link::LARGEST, link::LARGEST).without_compression();
     match WebSocket::upgrade_with_options(&mut request, options) {
         Ok((response, socket)) => {
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 if let Ok(socket) = socket.await {
                     match proof {
                         Some(proof) => link::prove(socket, proof).await,

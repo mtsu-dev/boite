@@ -182,7 +182,7 @@ impl Screen {
         };
         let session = self.look.session.clone();
         let asked = json!({ "format": "jpeg", "quality": quality, "maxWidth": width, "maxHeight": TALLEST });
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             drop(session.send("Page.stopScreencast", json!({})));
             session.insist("Page.startScreencast", asked).await
         });
@@ -253,7 +253,7 @@ impl Screen {
     pub fn taken(&self, picture: &Picture) {
         let (session, number, at) = (self.look.session.clone(), picture.number, picture.at);
         let (on_their_way, mut driven) = (self.on_their_way.clone(), self.look.tab.driven.subscribe());
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let is_driven = driven.borrow_and_update().is_some_and(|last| last.elapsed() < DRIVEN_FOR);
             tokio::select! {
                 () = sleep_until(at + if is_driven { DRIVEN } else { PACE }) => {}

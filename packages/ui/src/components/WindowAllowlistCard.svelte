@@ -8,6 +8,7 @@
   import { projectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
+  import { recall } from '../lib/page-memory';
 
   /**
    * The apps whose windows each project's agents capture without asking
@@ -19,7 +20,7 @@
 
   const projects = $derived(store.projects.filter((p) => p.kind !== 'drafts'));
   /** Null until read; per project, its apps or why they could not be read. */
-  let lists = $state<Record<ProjectId, AllowedWindowApp[] | string> | null>(null);
+  let lists: Record<ProjectId, AllowedWindowApp[] | string> | null = $state.raw(recall(() => store, 'windows', () => lists));
   let busy = $state(false);
   let loads = 0;
   /** A project added or removed reads the lists again; an Always answered elsewhere waits for Refresh. */

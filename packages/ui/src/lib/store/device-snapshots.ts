@@ -5,19 +5,13 @@
  * be caught up from.
  */
 
-import { forTransport, withoutTrailingSlashes, type Thread, type ThreadId, type TransportOptions } from '@boite/contracts';
+import { withoutTrailingSlashes, type Thread, type ThreadId, type TransportOptions } from '@boite/contracts';
 import { whenIdle } from '../idle';
 import { SNAPSHOT_READ_WAIT_MS, SNAPSHOT_WRITE_DELAY_MS, threadSnapshots, transcriptKey, type ThreadSnapshots } from '../thread-snapshots';
 import type { StoreContext } from './context';
 import { lightPage, type ReadingPosition } from './reading-pages.svelte';
 import { readingAround } from './thread-preload';
 import { snapshotPayload } from './snapshot-payload';
-
-/** The page a visit leaves in the reading cache, and on the device: an expanded tool gives its full output back to the core first. */
-export function readingPage(ctx: StoreContext, thread: Thread): Thread {
-  const messages = forTransport(thread.messages, lightPage(ctx));
-  return messages.every((message, index) => message === thread.messages[index]) ? thread : { ...thread, messages };
-}
 
 /** What a write reads of the thread store when its time comes, and where an open's reader left each thread. */
 interface Pages {

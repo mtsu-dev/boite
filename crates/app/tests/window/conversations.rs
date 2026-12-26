@@ -160,8 +160,10 @@ fn a_person_adds_a_first_folder_and_begins_there() {
     let Some(core) = Core::start("first") else { return };
     fs::create_dir_all(core.folder.join("house/garden")).unwrap();
     let mut window = core.window();
-    window.see("a folder to choose");
-    window.write("What is in there?");
+    window.see("Project: Drafts");
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("What is in there?");
+    window.harness.step();
+    window.click("Work in a folder of mine");
     window.see("Choose this folder");
     window.click("house");
     window.click("garden");

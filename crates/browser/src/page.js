@@ -153,6 +153,22 @@
       : twins.length ? `${left}${twins.length > 5 ? 'more than 5' : twins.length} elements now have that role and name` : `: its ${shown} is no longer on it`;
     throw new Error(`ref @${ref} is stale because the page changed${why}; take a new snapshot`);
   };
+  // The documents that this script can reach: the page, then the frames of its site in it. Another site keeps its own.
+  const isFrame = el => /^I?FRAME$/.test(el.tagName);
+  const documents = function* (from = document) {
+    yield from;
+    for (const el of every(from)) if (isFrame(el) && el.contentDocument) yield* documents(el.contentDocument);
+  };
+  const says = wanted => el => !SILENT.has(el.tagName) && visible(el) && line(el.innerText || (el.matches('input') ? el.value : ''), 400).toLowerCase().includes(wanted);
+  const worded = target => target.slice(5).replace(/^"(.*)"$/, '$1').toLowerCase();
+  const chosen = (within, target) => {
+    try { return [...within.querySelectorAll(target)]; } catch { throw new Error(`invalid selector ${quoted(target)}; use @eN from snapshot, a CSS selector or text=...`); }
+  };
+  // What a selector names in the page, else in its frames.
+  const all = target => {
+    const here = chosen(document, target);
+    return here.length ? here : [...documents()].flatMap(within => chosen(within, target));
+  };
   const find = target => {
     const ref = /^@?(e\d+)$/.exec(target.trim())?.[1];
     if (ref) {
@@ -162,14 +178,15 @@
       throw new Error(last ? `unknown ref @${ref}; take a new snapshot` : `ref @${ref} belongs to an earlier page: this one has no snapshot yet; take one`);
     }
     if (target.startsWith('text=')) {
-      const wanted = target.slice(5).replace(/^"(.*)"$/, '$1').toLowerCase();
-      const found = [...every(document)].filter(el => !SILENT.has(el.tagName) && visible(el) && line(el.innerText || (el.matches('input') ? el.value : ''), 400).toLowerCase().includes(wanted));
-      const inner = found.find(el => !found.some(other => other !== el && el.contains(other)));
-      if (!inner) throw new Error(`no visible element contains the text ${quoted(wanted)}`);
-      return inner;
+      const wanted = worded(target);
+      for (const within of documents()) {
+        const found = [...every(within)].filter(says(wanted));
+        const inner = found.find(el => !found.some(other => other !== el && el.contains(other)));
+        if (inner) return inner;
+      }
+      throw new Error(`no visible element contains the text ${quoted(wanted)}`);
     }
-    let found;
-    try { found = document.querySelectorAll(target); } catch { throw new Error(`invalid selector ${quoted(target)}; use @eN from snapshot, a CSS selector or text=...`); }
+    const found = all(target);
     if (found.length !== 1) throw new Error(`selector must match exactly one element; matched ${found.length}. Use @eN from snapshot or a more specific selector`);
     return found[0];
   };
@@ -269,6 +286,19 @@
     snapshot,
     parts: { CONTROLS, describe, drawn, find, kind, line, name, quoted, refOf, role, styleOf, ticked, visible },
     element: target => find(target),
+    // How many elements a target names here, or 1 for a text that shows, in the frame of this number.
+    holds: (target, frame) => {
+      last ||= frame * BLOCK;
+      if (!target.startsWith('text=')) return all(target).length;
+      const shows = says(worded(target));
+      for (const within of documents()) for (const el of every(within)) if (shows(el)) return 1;
+      return 0;
+    },
+    // The frames that a person sees and that only their own process can read.
+    closed: frame => {
+      last ||= frame * BLOCK;
+      return [...documents()].flatMap(within => [...every(within)].filter(el => isFrame(el) && !el.contentDocument && sized(el))).map(el => refOf(el));
+    },
     check: target => { boite.note = null; find(target); return boite.note; },
     ticked: target => ticked(find(target)),
     focus: target => find(target).focus(),
@@ -290,7 +320,7 @@
     get: (what, target, attribute) => {
       if (what === 'title') return document.title;
       if (what === 'url') return location.href;
-      if (what === 'count') return document.querySelectorAll(target).length;
+      if (what === 'count') return all(target).length;
       const el = target ? find(target) : document.body, box = what === 'box' && el.getBoundingClientRect();
       switch (what) {
         case 'text': return (el.innerText ?? el.textContent ?? '').slice(0, 100000);
@@ -319,7 +349,7 @@
     // Once an element shows, or a text: looked at again at each frame of a page that changes.
     until: ({ selector, text }, most) => new Promise((done, fail) => {
       const met = () => {
-        if (text) return (document.body?.innerText ?? '').includes(text);
+        if (text) return [...documents()].some(within => (within.body?.innerText ?? '').includes(text));
         try { return visible(find(selector)); } catch (error) { if (/ref @|invalid selector/.test(error.message)) throw error; return false; }
       };
       const end = performance.now() + most;

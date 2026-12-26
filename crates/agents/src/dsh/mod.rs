@@ -12,16 +12,17 @@ use crate::{
     Codec, Command, Event, Failure, Out, Outcome, Prompt, Session,
     read::{string, words},
     rpc::{Fault, Message, Rpc},
-    uuid,
+    uuid, written,
 };
 use api::{
     messages::{Part, Tool},
+    threads::Phase,
     turns::Usage,
 };
 use asks::Card;
 pub use launch::{address, launch};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use std::{collections::BTreeMap, mem::take, time::Duration};
 
 /// The one name it has for its model, whichever its conversation is on: it finds what was said before under that name,
@@ -227,6 +228,7 @@ impl Dsh {
                     self.id.get_or_insert_with(|| uuid('4'));
                     self.state = State::Starting;
                     self.order(Asked::Prompt, json!({ "contentBlocks": blocks(prompt) }), out);
+                    out.event(Event::phase(Phase::Waiting));
                 }
                 Command::Compact => {
                     let command = Prompt { text: "/compact".into(), ..Prompt::default() };
@@ -383,8 +385,8 @@ impl Codec for Dsh {
         self.state != State::Compacting
     }
 
-    fn save(&self) -> Value {
-        json!(self)
+    fn save(&self) -> Box<RawValue> {
+        written(self)
     }
 }
 

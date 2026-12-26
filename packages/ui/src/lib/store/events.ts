@@ -1,4 +1,4 @@
-import { MAX_ANSWER_IMAGES, TRACE_LIMIT, lastAgentText, requestExcerpt, requestKind, type ProviderInstallState, type RpcEventName, type ThreadId, type TurnId } from '@boite/contracts';
+import { MAX_ANSWER_IMAGES, TRACE_LIMIT, lastAgentText, requestKind, type ProviderInstallState, type RpcEventName, type ThreadId, type ThreadSummary, type TurnId } from '@boite/contracts';
 import { proxyRevision } from './proxy-revision';
 import type { Client, EventHandler } from '../client';
 import { noteThisComputer } from '../device';
@@ -59,7 +59,7 @@ export function listen(ctx: StoreContext, client: Client): void {
           models.probingModels = [];
         }
         s.connection = state;
-        ctx.connection.watchLocalCore(client, state);
+        ctx.connection.recovery.watch(client, state, wasReady);
         if (state === 'ready') {
           // A retry can finish pairing after the first connect() already failed.
           ctx.connection.pairingRequired = false;
@@ -114,6 +114,10 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('core.desktopUpdateChanged', ({ status }) => { if (!s.localCore) ctx.serverUpdater.applyDesktop(status); });
   on('ui.appUpdate', ({ version }) => appUpdateRequested(s, version));
 
+  /** Whether the core tells this page what the conversation asks: the page watches it, or its parent. */
+  const hears = (row: ThreadSummary): boolean =>
+    [s.openThread?.id, threads.subscribedThreadId, s.delegationThread?.id].some(id => id && (id === row.id || id === row.parentThreadId));
+
   // Rows are patched in place: a load tick on one running thread must not
   // hand the sidebar a new array and re-render every other row.
   // A shell that ended leaves its tab or split, shown or not.
@@ -123,6 +127,8 @@ export function listen(ctx: StoreContext, client: Client): void {
     if (summary.archived) requests.dropSecretsOf(summary.id);
     const held = threads.rowOf(summary.id);
     const turnedToUser = needsUser(summary) && !(held && needsUser(held));
+    // One that works beside its open question changes often, and asks nothing new by that.
+    const asks = turnedToUser || summary.status === 'waiting' || held?.openQuestions !== summary.openQuestions;
     threads.upsertThread(summary);
     ctx.delegation.patchThread(summary);
     const open = s.openThread;
@@ -132,6 +138,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     if (s.delegationThread?.id === summary.id) patchFields(s.delegationThread, summary);
     // A sub-agent of the open thread now asks: its parent's dock reads what it asks.
     if (turnedToUser && open && summary.parentThreadId === open.id) requests.readChildren(client, open.id, summary.id);
+    if (!hears(summary)) requests.readUnheard(client, summary, asks);
   });
   // A load sample alone: every copy of the row this client holds takes the new load and nothing else.
   on('thread.load', ({ threadId, load }) => {
@@ -243,9 +250,13 @@ export function listen(ctx: StoreContext, client: Client): void {
     // The start of the reply, as the core's push says it. An error's own text
     // is often a stack or a provider's JSON: the thread shows it, not the toast.
     if (turn.status === 'done') {
-      const thread = s.threads.find(row => row.id === turn.threadId);
-      if (s.pendingQuestions.some(q => q.turnId === turn.id && readNotificationKinds().includes(deviceKind(requestKind(q))))) return;
-      layout.notify(thread?.agentSessionId ? 'direct' : 'finished', turn.threadId, () => lastReply(turn.threadId, turn.id), 'turn-' + turn.id);
+      const tell = (): void => {
+        const thread = s.rowOf(turn.threadId);
+        if (s.pendingQuestions.some(q => q.turnId === turn.id && readNotificationKinds().includes(deviceKind(requestKind(q))))) return;
+        layout.notify(thread?.agentSessionId ? 'direct' : 'finished', turn.threadId, () => lastReply(turn.threadId, turn.id), 'turn-' + turn.id);
+      };
+      const reading = requests.reading(turn.threadId);
+      if (reading) void reading.then(() => { if (current()) tell(); }); else tell();
     }
     else if (turn.status === 'error') layout.notify('errors', turn.threadId, null, 'turn-' + turn.id);
   });
@@ -302,7 +313,7 @@ export function listen(ctx: StoreContext, client: Client): void {
 
   on('permission.requested', (request) => {
     requests.mergePermissions([request], 'one');
-    layout.notify(requestKind(request), request.threadId, requestExcerpt(request) || null, 'request-' + request.id, request.id);
+    requests.announce(request);
   });
   on('permission.resolved', ({ requestId, threadId, decision, unanswered }) => {
     threads.invalidateSync(threadId);
@@ -323,7 +334,7 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('question.asked', (request) => {
     noteQuestionAsked(s, request);
     requests.mergeQuestions([request], 'one');
-    layout.notify(requestKind(request), request.threadId, requestExcerpt(request) || null, 'request-' + request.id, request.id);
+    requests.announce(request);
   });
   on('question.answered', ({ questionId, threadId, answer }) => {
     threads.invalidateSync(threadId);
@@ -502,11 +513,11 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('core.log', (entry) => {
     if (entry.level !== 'error') return;
     if (entry.threadId && entry.turnId) {
-      s.threadFailure(entry.threadId, entry.turnId, s.threads.find(t => t.id === entry.threadId)?.title ?? strings.app.name);
+      s.threadFailure(entry.threadId, entry.turnId, s.rowOf(entry.threadId)?.title ?? strings.app.name);
       return;
     }
     s.error = entry.threadId
-      ? s.threads.find(t => t.id === entry.threadId)?.title ?? strings.app.name
+      ? s.rowOf(entry.threadId)?.title ?? strings.app.name
       : entry.message;
     s.errorThreadId = entry.threadId ?? null;
   });

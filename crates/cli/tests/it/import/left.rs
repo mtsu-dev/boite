@@ -35,8 +35,6 @@ async fn no_conversation_stays_there_without_a_word() {
     // Of the days when a mochi had a conversation for each thing it did.
     before.set(former, "agent_session_id = 'agt_session_00000000000000000077', project_id = NULL, archived = 1");
     let id = a_mochi(&before, operator);
-    // Or it begins a turn at once, which counts as well, and then a conversation of its own.
-    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
     let sql = "UPDATE agent_entities SET data = json_set(data, '$.builtin', 'contacts') WHERE kind = 'profile'";
     before.db.execute(sql, []).unwrap();
     before.deleted(old, old, 31);
@@ -54,7 +52,6 @@ async fn no_conversation_stays_there_without_a_word() {
     let [mochi] = &mochis[..] else { panic!("one of its kind: {mochis:?}") };
     assert_eq!((mochi.id.to_string(), mochi.builtin), (id, Some(mochis::Builtin::Contacts)));
     assert!(mochi.own.domain.contains("switchboard"), "it says what this version has it say: {}", mochi.own.domain);
-    // The import empties it at its end, or a change of the settings did just before, and then the log has no word of it.
     assert!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().is_empty());
     let words = "SELECT count(*) FROM messages WHERE thread = ?1";
     let words = folder.journal().query_row(words, [old.to_string()], |row| row.get::<_, i64>(0)).unwrap();
@@ -67,6 +64,7 @@ async fn no_conversation_stays_there_without_a_word() {
         "2 conversations stay there: what is incognito",
         "1 conversations stay there: the teams of mochis ended long ago",
         "1 conversations stay there: that journal does not say what their project was",
+        "1 conversations left the trash: the settings keep none that was deleted that long ago",
         &format!("{odd} stays there: "),
     ] {
         assert!(log.contains(why), "{why}: {log}");

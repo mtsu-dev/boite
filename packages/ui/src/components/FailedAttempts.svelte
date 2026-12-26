@@ -5,6 +5,7 @@
   import { clockTime, exactTime } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import { promptText } from '../lib/message-display';
+  import { keptText } from '../lib/kept-words';
   import TurnErrorCard from './TurnErrorCard.svelte';
   import { cardResume, failedCall } from '../lib/one-status';
   import Prose from './Prose.svelte';
@@ -19,7 +20,7 @@
   } = $props();
   let expanded = $state(false);
   const attempts = $derived(messages.filter(message => message.role === 'assistant'));
-  const errors = (message: Message) => message.parts.filter(part => part.type === 'error').map(part => part.message).join('\n');
+  const errors = (message: Message) => message.parts.filter(part => part.type === 'error').map(part => keptText(part.message)).join('\n');
   const first = $derived(turns.find(turn => turn.id === attempts[0]?.turnId));
   const last = $derived(turns.find(turn => turn.id === attempts.at(-1)?.turnId));
   const account = $derived(store.owner ? signedOut : null);

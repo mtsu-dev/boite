@@ -148,7 +148,10 @@ pub fn fit(boards: &mut Vec<Board>, warnings: &mut Vec<String>) -> Result<()> {
         fits
     });
     if boards.is_empty() {
-        refuse!("A frame of a design is at most 1 MB of HTML, and what is imported has none that fits.");
+        refuse!(
+            { "says": "import-frames-large" },
+            "A frame of a design is at most 1 MB of HTML, and what is imported has none that fits."
+        );
     }
     Ok(())
 }

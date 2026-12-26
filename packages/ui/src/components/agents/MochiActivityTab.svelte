@@ -7,6 +7,7 @@
   import { dayLine, runningTurn, turnSteps } from '../../lib/agent-desk';
   import { routeGone } from '../../lib/agent-route';
   import type { Store } from '../../lib/store.svelte';
+  import { keptText } from '../../lib/kept-words';
   import { fill, strings } from '../../lib/strings';
   import { toolLine } from '../../lib/tool-groups';
   import { focusComposer } from '../../lib/focus';
@@ -77,7 +78,7 @@
       <strong class="desk-now-line">{standing === 'queued' ? strings.agents.state.queued : pending ?? strings.agents.state.waiting}</strong>
       <span class="desk-now-meta">{t.waitingHint}</span>
     {:else if standing === 'error'}
-      <strong class="desk-now-line">{gone ? strings.agents.needsAccount : status?.problem ?? strings.agents.state.error}</strong>
+      <strong class="desk-now-line">{gone ? strings.agents.needsAccount : keptText(status?.problem ?? '') || strings.agents.state.error}</strong>
     {:else if standing === 'paused'}
       <strong class="desk-now-line">{strings.agents.state.paused}</strong>
       <span class="desk-now-meta">{t.pausedHint}</span>

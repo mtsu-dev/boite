@@ -58,11 +58,6 @@ impl Ahead {
     pub fn ask(&mut self, thread: ThreadId) {
         self.asked.insert(thread);
     }
-
-    /// Its agent goes, and is to be made ready once more as if it had never been.
-    pub fn forget(&mut self, thread: ThreadId) {
-        self.ready.remove(&thread);
-    }
 }
 
 /// A client shows a conversation, or none any more. One that a person writes in is not left to wait.
@@ -93,7 +88,7 @@ pub fn show(app: &'static App, client: ClientId, thread: Option<ThreadId>, is_wr
     if session::ring(app, thread) || is_writing {
         return make_ready(app, thread);
     }
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         sleep(DWELL).await;
         if app.ahead.lock().shown.get(&client) == Some(&thread) {
             make_ready(app, thread);
@@ -123,14 +118,48 @@ pub fn changed(tx: &mut Tx, thread: &Thread) {
     }
 }
 
+/// The agent of a conversation goes, as its person wanted. Another one is made ready once they write again, or now when
+/// they already did.
+pub fn goes(tx: &mut Tx, thread: ThreadId) {
+    tx.then(move |app| {
+        app.ahead.lock().ready.remove(&thread);
+        if app.hub.lock().is_written_in(thread) {
+            make_ready(app, thread);
+        }
+    });
+}
+
 fn wanted(thread: &Thread) -> For {
     (thread.selection_version, thread.session_generation)
+}
+
+/// The agent of a turn starts while its files are copied. The prompt [waits](super::prepare) for both.
+pub fn expect(app: &'static App, thread: ThreadId) {
+    match app.read(|view| can_start(app, view, view.find(thread)?.as_ref())) {
+        Ok(true) => {
+            app.ahead.lock().ask(thread);
+            session::wake(app, thread);
+        }
+        Ok(false) => {}
+        Err(error) => log!("{thread}: its agent waits for the prompt: {error:?}"),
+    }
+}
+
+/// Takes the word that an agent is to be made ready, for a conversation on a screen or a turn that is still to have it.
+/// One that was stopped as another agent left needs none.
+pub fn is_due(app: &App, db: &Db, thread: ThreadId) -> Result<bool> {
+    let (is_asked, is_shown) = {
+        let mut ahead = app.ahead.lock();
+        (ahead.take(thread), ahead.shows(thread))
+    };
+    Ok(is_asked && (is_shown || !active(db, thread)?.is_empty()))
 }
 
 fn make_ready(app: &'static App, thread: ThreadId) {
     let wanted = app.read(|view| {
         let about = view.find::<Thread>(thread)?;
-        Ok(if can_start(app, view, about.as_ref())? { about.as_ref().map(wanted) } else { None })
+        let starts = can_start(app, view, about.as_ref())? && active(view, thread)?.is_empty();
+        Ok(if starts { about.as_ref().map(wanted) } else { None })
     });
     let wanted = wanted.unwrap_or_else(|error| {
         log!("{thread}: its agent could not be made ready: {error:?}");
@@ -162,5 +191,5 @@ fn can_start(app: &App, db: &Db, thread: Option<&Thread>) -> Result<bool> {
     let provider = app.providers.get(&thread.provider_id);
     let starts = provider.is_ok_and(|provider| provider.runnable().is_ok_and(|(protocol, _)| protocol.starts_ahead()));
     let is_held = app.update.is_near() || updates::is_held(app, &thread.provider_id);
-    Ok(starts && !is_held && db.find::<Account>(thread.account_id)?.is_some() && active(db, thread.id)?.is_empty())
+    Ok(starts && !is_held && db.find::<Account>(thread.account_id)?.is_some())
 }

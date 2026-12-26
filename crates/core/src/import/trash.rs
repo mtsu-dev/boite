@@ -68,7 +68,7 @@ pub(super) fn serve(app: &'static App) {
                 old.take(id, is_asked);
             }
             notice::tell(app, None);
-            app.write(threads::tidy)
+            app.write(threads::hasten)
         });
         if let Err(error) = done {
             let why = error.problem().message;
@@ -99,11 +99,6 @@ pub fn wake(tx: &mut Tx, id: ThreadId) -> Result<()> {
 /// Has what was said in a conversation come before that is packed. Once its journal is gone, it goes without.
 pub fn complete(app: &App, id: ThreadId) -> Result<()> {
     if app.dir.join(JOURNAL).exists() { app.coming.wait(&id.to_string()) } else { Ok(()) }
-}
-
-/// How many are in the trash.
-pub fn in_trash(db: &Db) -> Result<i64> {
-    Ok(db.one("SELECT count(*) FROM trash", [])?.unwrap_or_default())
 }
 
 pub fn is_deleted(db: &Db, id: ThreadId) -> Result<bool> {

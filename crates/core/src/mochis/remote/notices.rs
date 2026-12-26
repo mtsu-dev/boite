@@ -48,11 +48,9 @@ pub fn address(url: &str) -> Result<String> {
     };
     match uri.filter(is_good) {
         Some(uri) => Ok(uri.to_string()),
-        None => {
-            refuse!(
-                "value.notifyUrl: expected an HTTPS URL without a user name, password or fragment, up to 2048 characters"
-            )
-        }
+        None => refuse!(
+            "value.notifyUrl: expected an HTTPS URL without a user name, password or fragment, up to 2048 characters"
+        ),
     }
 }
 
@@ -92,7 +90,7 @@ pub async fn test(Ctx { app, .. }: Ctx, AccessParams { access_id }: AccessParams
         view.get::<Access>(access_id)
     })?;
     if access.notify.url.is_none() {
-        refuse!("Set a notify URL before testing it.");
+        refuse!({ "says": "remote-notify" }, "Set a notify URL before testing it.");
     }
     let (cursor, at) = (token::id::<25>("test-"), Time::now());
     let notice = Item { cursor, request_id: None, kind: Kind::Test, state: State::Done, text: String::new(), at };
@@ -113,7 +111,7 @@ pub fn due(tx: &mut Tx, id: RemoteId) -> Result<()> {
     let Some(notice) = talk.outbox.first().cloned() else { return Ok(()) };
     // A core that ends before it has the answer leaves it to the next one.
     timers::set(tx, &Timer::Notice(id), tx.now + PATIENCE * 2)?;
-    tx.then(move |app| drop(tokio::spawn(deliver(app, access, notice))));
+    tx.then(move |app| drop(host::task::spawn(deliver(app, access, notice))));
     Ok(())
 }
 

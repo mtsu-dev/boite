@@ -139,7 +139,7 @@ pub fn start(app: &'static App) -> Result<()> {
     let has = |id: &str| has.contains(id);
     // It is tried again when the next core starts.
     Safe::sweep(app, has).unwrap_or_else(|error| log!("the keys of what was removed: {error:?}"));
-    tokio::spawn(tokens::keep(app));
+    host::task::spawn(tokens::keep(app));
     Ok(())
 }
 

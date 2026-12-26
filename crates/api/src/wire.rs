@@ -23,6 +23,20 @@ pub struct Request<'a> {
 /// which says whose it is and how much there is, then the text itself.
 pub const PIECE: usize = 64 << 10;
 pub const PIECE_MARK: char = '\u{1e}';
+/// What a client [accepts](crate::core::Hello::accepts) that says the line of a piece back when it has it, if that says
+/// `paced`. Such pieces are shorter, and few are on the way at a time.
+pub const PACED: &str = "answer.paced";
+pub const PACED_PIECE: usize = 16 << 10;
+/// The largest request a client may make: a prompt with its images.
+pub const LARGEST: usize = 16 << 20;
+
+/// A long request comes in pieces too, each after a line that says this. The core says the line back when it has the
+/// piece, by which its client knows how much the road takes.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Bit {
+    pub id: Box<RawValue>,
+    pub more: bool,
+}
 
 /// What a client receives: an event, which has a `method`, or the answer to the call that had this `id`.
 #[derive(Debug, Deserialize)]

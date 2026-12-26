@@ -36,6 +36,8 @@ pub struct Chip<'a> {
     /// Its name and its value, for who cannot see it.
     pub name: String,
     pub hint: String,
+    /// Whether it opens a card. One that does not acts by itself.
+    pub card: bool,
 }
 
 /// How much of the row is written, from all of it to what a narrow window keeps.
@@ -67,6 +69,7 @@ impl Chip<'_> {
     }
 
     fn draw(&self, ui: &Ui, set: &Setter, at: Pos2, (said, opens): (Option<Arc<Galley>>, bool)) -> Response {
+        let opens = opens && self.card;
         let place = Rect::from_min_size(at - vec2(0.0, TALL / 2.0), vec2(width(said.as_ref(), opens), TALL));
         let id = known(&self.name[..self.name.find(':').unwrap_or(0)]);
         let pressed = press(ui, id, place, &self.name, Look::Drawn, set.theme);
@@ -105,7 +108,8 @@ fn width(said: Option<&Arc<Galley>>, opens: bool) -> f32 {
 pub fn row(ui: &Ui, set: &Setter, chips: &[Chip], mut at: Pos2, room: f32) -> Vec<Response> {
     let lay = |room| -> Vec<_> { chips.iter().map(|chip| chip.said(set, room, f32::INFINITY)).collect() };
     let wide = |said: &[Option<Arc<Galley>>], opens| {
-        said.iter().map(|said| width(said.as_ref(), opens) + APART).sum::<f32>() - APART
+        let each = chips.iter().zip(said).map(|(chip, said)| width(said.as_ref(), opens && chip.card) + APART);
+        each.sum::<f32>() - APART
     };
     let mut opens = true;
     let mut said = lay(Room::All);

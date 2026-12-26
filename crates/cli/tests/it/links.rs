@@ -3,7 +3,7 @@
 
 use crate::{
     core::{Core, Folder},
-    group::{End, join, settled, write},
+    group::{End, join, settled, stands, write},
 };
 use api::{
     Empty, code,
@@ -11,8 +11,8 @@ use api::{
     messages::{Message, Role},
     panel::Reveal,
     talk::{
-        Carried, Carry, Check, Forward, ForwardParams, Identity, Peer, Peers, Read, Register, RegisterParams, Reply,
-        ReplyParams, Send, Trust, TrustParams, Untrust,
+        Carried, Carry, Changed, Check, Configure, Forward, ForwardParams, Identity, Peer, Peers, Read, Register,
+        RegisterParams, Reply, ReplyParams, Send, Trust, TrustParams, Untrust,
     },
 };
 use client::{Client, Events};
@@ -86,6 +86,34 @@ async fn a_link_comes_from_a_machine_that_did_not_change_yet() {
 }
 
 #[tokio::test]
+async fn whoever_wrote_hears_that_it_was_read_and_need_not_ask() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut near, mut far) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let [near_id, far_id] = link(&near, &far, |card| card).await;
+    let from = End::new(&mut near, &folders[0], &near_id).await;
+    let to = End::new(&mut far, &folders[1], &far_id).await;
+    let paused = |paused: bool| {
+        let config = json!({ "mode": "team", "resources": "", "remote": true, "paused": paused });
+        json!({ "threadId": to.thread, "config": config })
+    };
+    far.ask::<Configure>(paused(true)).await;
+    let letter = json!({ "threadId": from.thread, "to": to.address(), "text": "Is it blue?", "requestId": "1" });
+    let sent = near.ask::<Send>(letter).await;
+    // It is there, and waits.
+    while stands(&near, &from, &sent.id).await["status"] != "received" {
+        near.hear::<Changed>(|event| event.thread_id == from.thread).await;
+    }
+
+    // No question gets there any more.
+    let nowhere = Peer { url: "http://127.0.0.1:9".into(), ..far.call::<Identity>(Empty {}).await };
+    near.call::<Trust>(TrustParams { peer: nowhere }).await;
+    far.ask::<Configure>(paused(false)).await;
+    assert_eq!(settled(&mut near, &from, &sent.id).await["status"], "delivered");
+    near.stop().await;
+    far.stop().await;
+}
+
+#[tokio::test]
 async fn a_link_is_the_key_of_another_machine_and_a_safe_address() {
     let folders = [Folder::new(), Folder::new()];
     let (near, far) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
@@ -148,12 +176,12 @@ async fn carried(mut near: Core, mut far: Core, folders: &[Folder; 2]) {
 
     let ((here, mut asks), (there, mut asks_there)) = (app(&near, &far_id).await, app(&far, &near_id).await);
     let (to, from) = (there.clone(), here.clone());
-    let there = tokio::spawn(async move {
+    let there = host::task::spawn(async move {
         while let Some(carry) = asked(&mut asks).await {
             bring(&here, &there, carry).await;
         }
     });
-    let back = tokio::spawn(async move {
+    let back = host::task::spawn(async move {
         while let Some(carry) = asked(&mut asks_there).await {
             bring(&to, &from, carry).await;
         }

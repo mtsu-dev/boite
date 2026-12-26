@@ -47,13 +47,13 @@ impl Landing {
 
     /// Waits for the page of a sign-in, until that is `over` or takes too long.
     pub fn wait(self, app: &'static App, id: String, state: String, over: oneshot::Receiver<()>) {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let (mut over, mut late) = (over, pin!(sleep(PATIENCE)));
             let (is_open, closed) = watch::channel(());
             loop {
                 tokio::select! {
                     came = self.listener.accept() => match came {
-                        Ok((stream, _)) => drop(tokio::spawn(answer(stream, app, id.clone(), closed.clone()))),
+                        Ok((stream, _)) => drop(host::task::spawn(answer(stream, app, id.clone(), closed.clone()))),
                         Err(_) => sleep(Duration::from_millis(100)).await,
                     },
                     _ = &mut over => break,

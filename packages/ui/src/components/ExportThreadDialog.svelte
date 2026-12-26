@@ -14,7 +14,7 @@
   import PrivateText from './PrivateText.svelte';
 
   let { store, thread, onclose }: { store: Store; thread: ThreadSummary; onclose: () => void } = $props();
-  let currentThread = $derived(store.threads.find(entry => entry.id === thread.id) ?? thread);
+  let currentThread = $derived(store.rowOf(thread.id) ?? thread);
   let dialog: HTMLDialogElement;
   let options = $state<ExportOptions>({ format: 'markdown', includeTools: false, includeDiffs: false, includeThinking: false });
   let busyAction = $state<null | 'copy' | 'download'>(null);
@@ -254,7 +254,7 @@
     border: 1px solid var(--overlay-edge);
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
-    animation: pop var(--motion-duration) var(--motion-curve);
+    animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead);
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;

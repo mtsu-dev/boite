@@ -1,7 +1,7 @@
 //! What the administrator of this machine decided for everyone on it, which no switch of a person overrides.
 //!
-//! Their file is read whenever a [rule](rules) is asked for, so an edit counts at once, and the clients hear of it a
-//! moment later. A rule works in three places. It [closes](closing) methods, whoever calls them. The settings say what it
+//! Their file is read whenever a [rule](rules) is asked for, so an edit counts at once, and the clients hear of it when
+//! the system tells of it. A rule works in three places. It [closes](closing) methods, whoever calls them. The settings say what it
 //! [decides](Rules::decided), so nothing that reads one has to know. And whatever reaches outside by itself
 //! [asks](check) first.
 
@@ -17,11 +17,19 @@ use crate::{
 };
 use api::policy::{Changed, Get, Policy, Rule};
 use api::telemetry::Mode;
-use std::{mem, time::Duration};
-use tokio::{
-    task::{block_in_place, spawn_blocking},
-    time::sleep,
+use host::{Changes, task::spawn_blocking};
+use std::{
+    convert::Infallible,
+    io,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    thread,
+    time::Duration,
 };
+use tokio::{sync::Notify, task::block_in_place, time::timeout};
 
 pub use rules::{Rules, read};
 
@@ -71,8 +79,14 @@ const CLOSED: &[(&str, Rule)] = &[
     ("threads.watchPullRequest", Rule::PullRequests),
 ];
 
-/// How long until the clients hear of an edit that nobody asked about.
-const EVERY: Duration = Duration::from_secs(3);
+/// What writes the file does it in several steps, and half a file allows nothing.
+const SETTLE: Duration = Duration::from_millis(100);
+/// How often the file is read all the same, where the system tells of each edit.
+const TOLD: Duration = Duration::from_secs(300);
+/// How long until an edit counts that the system does not tell of: behind a link, or on the disk of another machine.
+const UNTOLD: Duration = Duration::from_secs(20);
+/// How long until what could not follow from an edit is tried again.
+const AGAIN: Duration = Duration::from_secs(3);
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Get, _>(|Ctx { app, .. }, _| async move { spawn_blocking(move || look(app)).await? });
@@ -81,29 +95,53 @@ pub fn routes(routes: &mut Routes) {
 /// Follows the file for as long as the core runs.
 pub fn start(app: &'static App) {
     app.policy_followed.lock().complain();
-    tokio::spawn(async move {
+    let (told, deaf) = (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
+    for file in rules::places() {
+        let (tell, deaf) = (told.clone(), deaf.clone());
+        thread::spawn(move || {
+            let error = listen(&file, &tell).unwrap_err();
+            deaf.store(true, Relaxed);
+            tell.notify_one();
+            log!("{}: an edit counts after {} s: {error}", file.display(), UNTOLD.as_secs());
+        });
+    }
+    host::task::spawn(async move {
         loop {
-            sleep(EVERY).await;
-            if read() != *app.policy_followed.lock()
-                && let Err(error) = block_in_place(|| look(app))
-            {
+            let is_told = !deaf.load(Relaxed) && block_in_place(|| rules::places().all(|file| host::is_told(&file)));
+            let mut wait = if is_told { TOLD } else { UNTOLD };
+            if let Err(error) = block_in_place(|| look(app)) {
                 log!("the policy of this machine: {error:?}");
+                wait = AGAIN;
             }
+            let _ = timeout(wait, told.notified()).await;
         }
     });
 }
 
+/// Tells of each change of a file. Neither it nor its folder has to be there: until then the nearest folder above is the
+/// one that tells.
+fn listen(file: &Path, told: &Notify) -> io::Result<Infallible> {
+    loop {
+        let folder = file.ancestors().skip(1).find(|folder| folder.is_dir()).ok_or(io::ErrorKind::NotFound)?;
+        let changes = Changes::of(folder)?;
+        // Whatever was done before it listened was not told.
+        told.notify_one();
+        // It cannot go on where the folder itself went, and then another one is the nearest.
+        let _ = changes.wait();
+        thread::sleep(SETTLE);
+    }
+}
+
 /// Reads the file. When it says something new, the clients are told, and all that follows from it is done.
 fn look(app: &'static App) -> Result<Policy> {
+    // Whoever looks meanwhile waits for how it went, or would take what fails here for done.
+    let mut followed = app.policy_followed.lock();
     let now = read();
-    let before = mem::replace(&mut *app.policy_followed.lock(), now.clone());
-    if now != before {
+    if now != *followed {
         now.complain();
-        if let Err(error) = follow(app, &before, &now) {
-            // The new rules are in force all the same. What follows from them is tried again at the next look.
-            *app.policy_followed.lock() = before;
-            return Err(error);
-        }
+        // The new rules are in force all the same. What follows from them is tried again at the next look.
+        follow(app, &followed, &now)?;
+        followed.clone_from(&now);
     }
     Ok(now.told())
 }

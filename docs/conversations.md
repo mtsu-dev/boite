@@ -31,6 +31,8 @@ Numbered lists in replies keep counting across blank lines between items and
 start at the first number written.
 A new message leaves room below it for the reply. The chat follows the
 latest text as soon as the agent starts thinking, uses a tool or finishes.
+A queued message lands where it stays, with room for the first lines of its
+reply.
 A follow-up during the same turn stays with the conversation. Scroll up to
 read earlier messages without losing your place as new ones arrive.
 Scrolled up, the chat shows Jump to newest, or how many messages arrived
@@ -44,7 +46,8 @@ such as a compaction or a memory update; its time, tokens and buttons come when
 you point at the reply, move the keyboard into any part of it or, on a phone,
 tap it. On a phone the last reply's line shows its time and buttons, and the
 "i" at its end holds when it finished and the tokens.
-A reply you stopped keeps its line at rest, with a square and Stopped after
+Press Stop and the line says Stopping at once, for as long as the agent takes to
+end. A reply you stopped keeps its line at rest, with a square and Stopped after
 and the time, so a cut-short answer never reads as a finished one.
 If an update wakes the agent, the line shows the total time spent on your
 request. The time beside "this reply" covers just that reply. Tap the "i"
@@ -621,3 +624,7 @@ a mode and press Apply.
 - Sessions no conversation uses are listed under the modes once one is
   applied. Compact them compacts those inactive for at least seven days and
   keeps them for audits; nothing erases them.
+- Compact sessions no conversation uses, off by default, does the same by
+  itself once a day, and also takes the ones in `~/.claude` and `~/.codex`,
+  where the agents you run in a terminal keep theirs. Once compacted, a session
+  can no longer be resumed from a terminal or imported.

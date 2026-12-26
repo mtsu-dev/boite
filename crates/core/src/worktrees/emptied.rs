@@ -5,6 +5,7 @@ use crate::{
     error::{Result, refuse},
     git::{Git, records},
 };
+use host::task::spawn_blocking;
 use std::{
     collections::HashSet,
     fs::{self, Metadata},
@@ -12,7 +13,6 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use tokio::task::spawn_blocking;
 
 /// More files than this in what git ignores are not searched for another repository.
 const SEARCHED: usize = 200_000;

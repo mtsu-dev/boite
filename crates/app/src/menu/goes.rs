@@ -1,0 +1,229 @@
+//! Where a conversation can go: to another project, to a project made of its own folder, to another machine, or in the
+//! hands of a mochi.
+
+use super::{LINE, item, lines, more, opens, rule, told};
+use crate::{
+    app::{Order, View},
+    store::News,
+    texts::Text,
+    theme::icon,
+    words::Words,
+};
+use api::{
+    Empty, group,
+    mochis::{Entrust, EntrustParams, Get},
+    moves::{self, MachineMove, MoveCancel, MoveParams, ToMachine, ToMachineParams},
+    projects::{Add, AddParams, Project, ProjectKind},
+    threads::{Thread, ThreadParams},
+};
+use chrono::NaiveDate;
+use egui::{ScrollArea, Ui, containers::menu::SubMenu};
+use std::path::Path;
+
+const MOVE: Text = Text("Move to a project", "Déplacer vers un projet");
+const MAKE: Text = Text("Make its folder a project", "Faire de son dossier un projet");
+const AWAY: Text = Text("Move to another machine", "Déplacer vers une autre machine");
+const LOOKING: Text = Text("Looking for matching projects", "Recherche des projets correspondants");
+const NOWHERE: Text =
+    Text("No other machine can receive this project", "Aucune autre machine ne peut recevoir ce projet");
+const SEND: Text = Text("Move conversation", "Déplacer la conversation");
+const CARRIED: Text = Text(
+    "Boite carries the Git work and recent conversation. If a turn is running, the move waits for it to finish. Sending another message cancels a waiting move.",
+    "Boite transfère le travail Git et les échanges récents. Si un tour est en cours, le déplacement attend sa fin. Envoyer un nouveau message pendant cette attente annule le déplacement.",
+);
+const STAY: Text = Text("Cancel move", "Annuler le déplacement");
+const TO_PROJECT: Text = Text("Moves to {} after this turn", "Passe dans {} après ce tour");
+const WAITING: Text = Text("Moves to {} when this turn ends", "Passe sur {} à la fin de ce tour");
+const MOVING: Text = Text("Moving the conversation and work to {}", "Transfert des échanges et du travail vers {}");
+const CONFIRMING: Text = Text("Waiting for {} to confirm the move", "En attente de la confirmation de {}");
+const MOVED: Text = Text("This conversation continues on {}", "Cette conversation continue sur {}");
+const FAILED: Text = Text("Could not move to {}", "Déplacement vers {} impossible");
+const ENTRUST: Text = Text("Give to a mochi", "Confier à un mochi");
+const HELD: Text = Text("Handled by {}", "Confié à {}");
+const TAKE_BACK: Text = Text("Take it back", "Reprendre la main");
+/// The words of a title that name a project, and the letters they may have.
+const NAME: (usize, usize) = (6, 60);
+
+/// The lines that send it somewhere. One that is on its way already has only the one that stops it.
+pub(super) fn elsewhere(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
+    let set = view.set;
+    let stops = match (&thread.pending_move, &thread.machine_move) {
+        (Some(_), _) => Some(Order::tell::<MoveCancel>(ThreadParams { thread_id: thread.id })),
+        (_, Some(MachineMove::Waiting { .. })) => {
+            Some(Order::tell::<moves::Cancel>(ThreadParams { thread_id: thread.id }))
+        }
+        _ => None,
+    };
+    let said = going(set.words, thread);
+    if let Some((order, said)) = stops.zip(said) {
+        if told(ui, set, icon::CLOSE, set.words.say(STAY), &said) {
+            orders.push(order);
+        }
+    } else if !leaves(thread) {
+        let own = thread.project_id.and_then(|id| view.store.project(id)).filter(|_| moves_at_all(thread));
+        if let Some(project) = own {
+            to_project(ui, view, thread, orders);
+            own_folder(ui, view, (thread, project), orders);
+            to_machine(ui, view, (thread, project), orders);
+            to_mochi(ui, view, thread, orders);
+        }
+    }
+    rule(ui, set);
+}
+
+/// Whether nothing of it changes here any more.
+fn leaves(thread: &Thread) -> bool {
+    use MachineMove::{Confirming, Moved, Moving};
+    matches!(thread.machine_move, Some(Moving { .. } | Confirming { .. } | Moved { .. }))
+}
+
+/// A subagent stays with its parent, and a mochi has no project.
+pub fn moves_at_all(thread: &Thread) -> bool {
+    thread.parent_thread_id.is_none() && thread.agent_session_id.is_none() && !thread.archived && !thread.incognito
+}
+
+/// Where it is on its way to, in a few words.
+pub fn going(words: &Words, thread: &Thread) -> Option<String> {
+    if let Some(to) = &thread.pending_move {
+        return Some(words.fill(TO_PROJECT, &to.project));
+    }
+    let (said, to) = match thread.machine_move.as_ref()? {
+        MachineMove::Proposed { .. } => return None,
+        MachineMove::Waiting { target } => (WAITING, target),
+        MachineMove::Moving { target } => (MOVING, target),
+        MachineMove::Confirming { target, .. } => (CONFIRMING, target),
+        MachineMove::Moved { target, .. } => (MOVED, target),
+        MachineMove::Failed { target, reason } => {
+            return Some(format!("{}\n{reason}", words.fill(FAILED, &target.machine)));
+        }
+    };
+    Some(words.fill(said, &to.machine))
+}
+
+/// The other projects.
+fn to_project(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
+    let own = |project: &&Project| Some(project.id) != thread.project_id;
+    let projects: Vec<_> = view.store.projects.iter().filter(own).collect();
+    if projects.is_empty() {
+        return;
+    }
+    let to = more(ui, view.set, icon::MOVE, view.set.words.say(MOVE));
+    SubMenu::new().show(ui, &to, |ui| {
+        ScrollArea::vertical().max_height(LINE * 9.0).show(ui, |ui| {
+            for project in projects {
+                if item(ui, view.set, icon::FOLDER, &project.name) {
+                    let params = MoveParams { thread_id: thread.id, project_id: project.id, stop_background: None };
+                    orders.push(Order::tell::<moves::Move>(params));
+                }
+            }
+        });
+    });
+}
+
+/// The folder that a draft has for itself becomes a project, with the draft in it.
+fn own_folder(ui: &mut Ui, view: &View, (thread, project): (&Thread, &Project), orders: &mut Vec<Order>) {
+    let has_one = project.kind == Some(ProjectKind::Drafts) && Path::new(&thread.cwd) != Path::new(&project.path);
+    if has_one && item(ui, view.set, icon::FOLDER_PLUS, view.set.words.say(MAKE)) {
+        let (id, path) = (thread.id, thread.cwd.clone());
+        let name = named_after(&path, &thread.title);
+        orders.push(Order::ask::<Add>(AddParams { path, name }, move |made| News::Moves(id, made.id)));
+    }
+}
+
+/// A folder made while the first words were typed has a name that says nothing. Its project takes the day and the first
+/// words of the title.
+fn named_after(path: &str, title: &str) -> Option<String> {
+    let folder = path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next()?;
+    let (day, code) = folder.split_once(' ')?;
+    let is_day = day.len() == 10 && NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok();
+    let made = code.strip_prefix("Draft-").is_some_and(|code| code.chars().all(|sign| sign.is_ascii_alphanumeric()));
+    let words: Vec<_> = title.split_whitespace().take(NAME.0).collect();
+    let words: String = words.join(" ").chars().take(NAME.1).collect();
+    (is_day && made && !words.is_empty()).then(|| format!("{day} {}", words.trim_end()))
+}
+
+/// The machines of the group that have its project, asked for when a person looks for them.
+fn to_machine(ui: &mut Ui, view: &View, (thread, project): (&Thread, &Project), orders: &mut Vec<Order>) {
+    let (set, words, store) = (view.set, view.set.words, view.store);
+    let known = store.facts.of::<group::Get>();
+    if known.is_none() && opens(ui, ("group", thread.id)) {
+        orders.push(Order::learn::<group::Get>(Empty {}));
+    }
+    let grouped = matches!(known, Some(Ok(Some(_))));
+    let can = store.features.get("threadMachineMove").and_then(serde_json::Value::as_bool) == Some(true);
+    if !grouped || !can || project.kind == Some(ProjectKind::Drafts) {
+        return;
+    }
+    let to = more(ui, set, icon::LAPTOP, words.say(AWAY));
+    SubMenu::new().show(ui, &to, |ui| {
+        if opens(ui, ("machines", thread.id)) {
+            orders.push(Order::Targets(thread.id));
+        }
+        let quiet = |ui: &mut Ui, said: &str| drop(lines(ui, set, (None, None, set.theme.muted), said, None));
+        let found = store.targets.as_ref().filter(|(of, _)| *of == thread.id).and_then(|(_, found)| found.as_ref());
+        match found {
+            None => quiet(ui, words.say(LOOKING)),
+            Some(Err(reason)) => quiet(ui, reason),
+            Some(Ok(targets)) if targets.is_empty() => quiet(ui, words.say(NOWHERE)),
+            Some(Ok(targets)) => {
+                for target in targets {
+                    let to = more(ui, set, icon::LAPTOP, &target.machine);
+                    SubMenu::new().show(ui, &to, |ui| {
+                        if told(ui, set, icon::MOVE, words.say(SEND), words.say(CARRIED)) {
+                            let (core_id, project_id) = (target.core_id.clone(), target.project_id.clone());
+                            let params = ToMachineParams { thread_id: thread.id, core_id, project_id };
+                            orders.push(Order::tell::<ToMachine>(params));
+                        }
+                    });
+                }
+            }
+        }
+    });
+}
+
+/// Gives it to a mochi, or takes it back from the one that has it.
+fn to_mochi(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
+    let (set, words) = (view.set, view.set.words);
+    let Some(known) = view.store.facts.known::<Get>() else {
+        return;
+    };
+    let give = |agent_id| Order::tell::<Entrust>(EntrustParams { thread_id: thread.id, agent_id, objective: None });
+    let held = known.entrusted.iter().find(|held| held.thread_id == thread.id);
+    if let Some(held) = held {
+        let name = known.profiles.iter().find(|profile| profile.id == held.agent_id);
+        let name = name.map_or_else(String::new, |profile| words.fill(HELD, &profile.own.name));
+        if told(ui, set, icon::HANDSHAKE, words.say(TAKE_BACK), &name) {
+            orders.push(give(None));
+        }
+        return;
+    }
+    if view.store.mochis.is_empty() {
+        return;
+    }
+    let to = more(ui, set, icon::HANDSHAKE, words.say(ENTRUST));
+    SubMenu::new().show(ui, &to, |ui| {
+        ScrollArea::vertical().max_height(LINE * 9.0).show(ui, |ui| {
+            for mochi in &view.store.mochis {
+                if item(ui, set, icon::BOT, &mochi.name) {
+                    orders.push(give(Some(mochi.id)));
+                }
+            }
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_after;
+
+    #[test]
+    fn a_project_made_of_a_draft_is_named_after_its_title() {
+        let title = "Create the project folder of a very long story";
+        let named = |path| named_after(path, title);
+        assert_eq!(
+            named("/files/2026-12-09 Draft-navvz9d1ej7g6dd86t8f").as_deref(),
+            Some("2026-12-09 Create the project folder of a")
+        );
+        assert_eq!([named("/files/2026-12-08 Plan"), named("/files/Draft-abc")], [None, None]);
+    }
+}

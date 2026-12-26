@@ -128,7 +128,7 @@ fn blend(tx: &mut Tx, row: &str, there: &impl Serialize, since: &Since) -> Resul
         return Ok(false);
     }
     let id = |one: &Value| one["id"].as_str().unwrap_or_default().to_string();
-    match serde_json::to_value(there)? {
+    match api::to_value(&there)? {
         Value::Object(there) => {
             let mut here = tx.document::<Map<String, Value>>(row)?;
             here.retain(|name, _| !moved.contains(&**name));

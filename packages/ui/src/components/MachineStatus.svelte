@@ -48,7 +48,7 @@
     const h = health.get(m);
     if (h === 'offline') return strings.connection.offline;
     if (h === 'lost') return m.store.pairingRequired ? strings.mobile.pairingRequired : strings.connection.lost;
-    return strings.connection[m.store.connection];
+    return strings.connection[m.store.connectionShown];
   };
   /** A thread filter must never hide the name of a machine that needs attention. */
   const states = $derived((chosen ? machines.filter(m => m === chosen || health.get(m) === 'lost') : machines).map(m => fill(strings.machines.state, { name: machineName(m), state: stateOf(m) })).join(', '));
@@ -150,7 +150,7 @@
   .live button.pick:hover, .live button.pick:focus-visible { background: var(--color-hover); }
   .pick[aria-checked='true'] { background: var(--color-active); }
   .mark { display: flex; color: var(--color-accent); }
-  .who { min-width: 0; padding: 0 var(--space-4) 0 10px; overflow: hidden; text-overflow: ellipsis; }
+  .who { min-width: 0; padding-inline: 10px var(--space-4); overflow: hidden; text-overflow: ellipsis; }
   .state { justify-self: end; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .act { display: flex; padding-left: var(--space-2); }
   .state-dot { width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--color-live); }

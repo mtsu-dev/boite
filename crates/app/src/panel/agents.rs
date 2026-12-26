@@ -9,7 +9,7 @@ use crate::{
     order::{self, State},
     row,
     sheet::{Act, Sign},
-    texts::{AT_WORK, NO_LONGER, PAUSE, RESUME, STOP, Text},
+    texts::{AT_WORK, NO_LONGER, PAUSE, RESUME, RETRY, STOP, Text},
     theme::icon,
 };
 use api::{
@@ -30,7 +30,6 @@ const NO_SUBAGENTS: Text = Text(
 );
 const STOP_ALL: Text = Text("Stop all the subagents", "Arrêter tous les sous-agents");
 const RESULT: Text = Text("Result", "Résultat");
-const RETRY: Text = Text("Retry", "Réessayer");
 const FAILING: Text = Text("Failing", "En échec");
 
 #[derive(Default)]
@@ -192,7 +191,7 @@ fn member(
     }
     let error = child.last_turn.as_ref().and_then(|turn| turn.error.as_ref()).filter(|_| row.state == State::Failed);
     if let Some(error) = error {
-        rows.quote(&format!("why {}", thread.id), words.say(FAILING), error);
+        rows.quote(&format!("why {}", thread.id), words.say(FAILING), &words.kept(error));
     } else if let (Some(result), Some(of)) = (&child.result, child.result_ref) {
         let key = of.turn_id.to_string();
         let all = whole.get(&key).filter(|all| !all.is_empty()).unwrap_or(result);
@@ -226,7 +225,7 @@ fn workflow(rows: &mut Rows, view: &View, thread_id: ThreadId, run: &Run) {
         state: Some(state),
         since: (run.status == RunStatus::Running).then_some(run.created_at),
         tools,
-        tip: run.error.clone().unwrap_or_default(),
+        tip: run.error.as_ref().map(|why| view.set.words.kept(why)).unwrap_or_default(),
         ..Row::default()
     });
     for node in &run.nodes {
@@ -245,7 +244,7 @@ fn workflow(rows: &mut Rows, view: &View, thread_id: ThreadId, run: &Run) {
             step(rows, view, (&one.label, one.status, 1), (one.started_at, one.finished_at), one.thread_id);
         }
         if let Some(error) = node.error.as_ref().or_else(|| node.instances.iter().find_map(|one| one.error.as_ref())) {
-            rows.quote(&format!("why {} {}", run.id, node.id), words.say(FAILING), error);
+            rows.quote(&format!("why {} {}", run.id, node.id), words.say(FAILING), &words.kept(error));
         }
     }
 }

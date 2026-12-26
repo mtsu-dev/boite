@@ -1,0 +1,148 @@
+//! What a person reads of the changes, in one document.
+
+use super::{
+    Core, Window,
+    speed::{frame, left_alone, told},
+};
+use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, accesskit::Role, vec2};
+use egui_kittest::kittest::Queryable;
+use std::{fmt::Write, fs, process::Command, time::Duration};
+
+impl Core {
+    /// Makes a repository of the folder of the project, with all it has.
+    fn commits(&self) {
+        let own = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.autocrlf=false"];
+        for args in [&["init", "-q"][..], &["add", "."], &["commit", "-qm", "first"]] {
+            let done = Command::new("git").arg("-C").arg(self.folder.join("site")).args(own).args(args).output();
+            assert!(done.unwrap().status.success());
+        }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.folder.join("site").join(name), text).unwrap();
+    }
+}
+
+impl Window<'_> {
+    fn chooses(&mut self, way: &str) {
+        self.click("View");
+        let choice = |window: &egui_kittest::Harness<app::App>| {
+            window.query_by_role_and_label(Role::CheckBox, way).map(|choice| choice.rect())
+        };
+        self.hit(way, choice);
+        self.key(Modifiers::NONE, Key::Escape);
+    }
+
+    /// Goes to a file by the list of them, whose lines are narrower than those of the document under it.
+    fn goes(&mut self, file: &str) {
+        self.click("Changed files");
+        self.hit(file, |window| {
+            let mut all = window.query_all_by_role_and_label(Role::Button, file).map(|button| button.rect());
+            all.find(|place| place.width() < 600.0)
+        });
+    }
+}
+
+#[test]
+fn a_person_reads_every_change_in_one_document() {
+    let Some(core) = Core::paced("document", 0) else { return };
+    let lines: String = (1..=90).map(|nth| format!("bike {nth}\n")).collect();
+    core.write("bikes.txt", &lines);
+    core.write("spaces.txt", "if open {\n  count()\n}\n");
+    core.commits();
+    core.write("bikes.txt", &lines.replace("bike 50\n", "bike fifty\n"));
+    core.write("spaces.txt", "if open {\n    count()\n}\n");
+    core.write("stations.txt", &"a station\n".repeat(80));
+    core.conversation("What changed", "Look at it");
+    let mut window = core.window();
+    window.click("What changed");
+    window.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C);
+    // Nothing is opened by hand, and what did not change is counted.
+    window.see("+ bike fifty");
+    window.see("- bike 50");
+    window.see("+     count()");
+    let near = |window: &Window, text| window.harness.query_all_by_label(text).count();
+    assert_eq!(near(&window, "bike 49"), 1, "one column says once what did not change");
+    // Its file opens where it changed: that line is lit in the middle.
+    window.hover("bikes.txt");
+    window.hit("Open", |window| {
+        window.query_all_by_role_and_label(Role::Button, "Open").next().map(|button| button.rect())
+    });
+    let top = |window: &egui_kittest::Harness<app::App>| {
+        let field = window.query_by_role_and_label(Role::MultilineTextInput, "File contents")?;
+        Some(field.rect().top() + 49.5 * 20.0)
+    };
+    let middle = 40.0 + 800.0 / 2.0;
+    window.until("the line", |window| top(window).is_some_and(|line| (line - middle).abs() < 60.0));
+    window.key(Modifiers::COMMAND, Key::W);
+    // Two columns, once there is room for them.
+    window.click("Expand the panel");
+    window.chooses("Side by side");
+    window.until("two columns", |window| window.query_all_by_label("bike 49").count() == 2);
+    window.chooses("Ignore whitespace changes");
+    window.see("Only whitespace changed.");
+    // Straight to the last file, which stays at the top as its lines pass.
+    window.goes("stations.txt");
+    window.gone("+ bike fifty");
+    window.see("+ a station");
+    window.click("stations.txt");
+    window.until("its lines folded", |window| window.query_all_by_label("+ a station").next().is_none());
+    // It is written for the person to send, and the way to read is kept.
+    window.click("Restore the panel");
+    window.click(
+        "Ask the agent to review these changes. The request goes in the message box for you to send.",
+    );
+    let written = |window: &egui_kittest::Harness<app::App>| {
+        window.get_by_role(Role::MultilineTextInput).value().unwrap_or_default()
+    };
+    window.until("the request", |window| written(window).starts_with("Review the uncommitted changes"));
+    drop(window);
+    let mut window = core.window();
+    window.click("What changed");
+    window.see("Only whitespace changed.");
+}
+
+/// Two hundred files and fifty thousand lines, scrolled from the first to the last.
+#[test]
+#[ignore = "a measure, not a check"]
+fn speed_of_the_changes() {
+    let Some(core) = Core::paced("speed-changes", 0) else { return };
+    let text = |of: &str| {
+        (0..250).fold(String::new(), |mut text, nth| {
+            writeln!(text, "    let {of}_{nth} = stations.iter().filter(|station| station.racks > {nth}).count();").unwrap();
+            text
+        })
+    };
+    (0..200).for_each(|nth| core.write(&format!("file-{nth:03}.rs"), &text("one")));
+    core.commits();
+    let (mut changed, new) = (String::new(), text("two"));
+    // Half of the lines of the first files changed, and the others are new.
+    for (nth, (old, new)) in text("one").lines().zip(new.lines()).enumerate() {
+        writeln!(changed, "{}", if nth % 2 == 0 { old } else { new }).unwrap();
+    }
+    (0..200).for_each(|nth| core.write(&format!("file-{nth:03}.rs"), if nth < 100 { &changed } else { &new }));
+    core.conversation("What changed", "Look at it");
+    let mut window = core.window();
+    window.harness.set_size(vec2(1440.0, 900.0));
+    window.click("What changed");
+    window.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C);
+    window.see("+     let two_1 ");
+    window.click("Expand the panel");
+    for way in ["Wrap lines", "Side by side", "No wrap"] {
+        window.chooses(way);
+        window.goes("file-000.rs");
+        window.wait();
+        let at = window.harness.get_by_label("Changed files").rect().center() + vec2(200.0, 300.0);
+        window.harness.event(Event::PointerMoved(at));
+        let mut taken = Vec::new();
+        for _ in 0..1500 {
+            let (unit, phase, modifiers) = (MouseWheelUnit::Point, TouchPhase::Move, Modifiers::NONE);
+            let source = MouseWheelSource::Unknown;
+            window.harness.event(Event::MouseWheel { unit, delta: vec2(0.0, -1500.0), phase, modifiers, source });
+            frame(&mut window, &mut taken);
+        }
+        told(way, taken);
+        assert!(window.harness.query_all_by_label_contains("file-199.rs").next().is_some(), "it came to the end");
+    }
+    left_alone(&mut window, Duration::from_secs(20));
+}

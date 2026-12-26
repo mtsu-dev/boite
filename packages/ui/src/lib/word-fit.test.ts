@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { lineCount, wordCut, wordFit } from './word-fit';
 
 // One unit per character: widths a test can count.
@@ -48,4 +48,30 @@ test('wordFit.update writes new text immediately without waiting for an animatio
     action.destroy();
     node.remove();
   }
+});
+
+test('a cut one-line label shows one ellipsis: its own steps aside until the text is whole again', async () => {
+  let observed: ResizeObserverCallback = () => {};
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: ResizeObserverCallback) { observed = callback; } observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ font: '', measureText: (text: string) => ({ width: text.length * 10 }) } as unknown as never);
+  vi.resetModules();
+  const { wordFit: fit } = await import('./word-fit');
+  const node = document.createElement('span');
+  node.style.whiteSpace = 'nowrap';
+  document.body.append(node);
+  let room = 120;
+  Object.defineProperties(node, { clientWidth: { get: () => room }, scrollWidth: { get: () => 180 } });
+  const seen = () => observed([{ target: node, contentRect: { width: room } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+  const label = fit(node, 'Echo: a long title');
+  seen();
+  expect(node.querySelector('.word-fit-shown')?.textContent).toBe('Echo: a\u2026');
+  expect(node.style.textOverflow).toBe('clip');
+  room = 200;
+  seen();
+  expect(node.textContent).toBe('Echo: a long title');
+  expect(node.style.textOverflow).toBe('');
+  label.destroy();
+  node.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });

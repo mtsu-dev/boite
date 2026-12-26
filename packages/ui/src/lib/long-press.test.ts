@@ -23,6 +23,31 @@ test('a second finger neither moves nor lifts the first finger off its long pres
   expect(menus.map(event => [event.clientX, event.clientY])).toEqual([[10, 10]]);
 });
 
+test('the lift that ends a long press picks no row of the menu that came under the finger, and the next tap does', () => {
+  vi.useFakeTimers();
+  const { node, menus } = row();
+  const item = document.createElement('button'), picked = vi.fn();
+  item.addEventListener('click', picked);
+  document.body.append(item);
+  pointer(node, 'pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10 });
+  vi.advanceTimersByTime(LONG_PRESS_MS);
+  expect(menus).toHaveLength(1);
+  pointer(node, 'pointerup', { pointerId: 1, pointerType: 'touch' });
+  item.click();
+  expect(picked).not.toHaveBeenCalled();
+  pointer(item, 'pointerdown', { pointerId: 2, pointerType: 'touch' });
+  pointer(item, 'pointerup', { pointerId: 2, pointerType: 'touch' });
+  item.click();
+  expect(picked).toHaveBeenCalledOnce();
+  // Where no click follows the lift, nothing of it is left for a later one.
+  pointer(node, 'pointerdown', { pointerId: 3, pointerType: 'touch', clientX: 10, clientY: 10 });
+  vi.advanceTimersByTime(LONG_PRESS_MS);
+  pointer(node, 'pointerup', { pointerId: 3, pointerType: 'touch' });
+  vi.advanceTimersByTime(LONG_PRESS_MS);
+  item.click();
+  expect(picked).toHaveBeenCalledTimes(2);
+});
+
 test('a mouse right click after a long press whose click never came opens its menu', () => {
   vi.useFakeTimers();
   const { node, menus } = row();

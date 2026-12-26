@@ -60,7 +60,7 @@ fn gate(db: &Db) -> Result<()> {
 
 /// One step of a move that comes here. Whoever asks may stop waiting: what was begun still ends one way or the other.
 pub async fn hear(app: &'static App, from: Member, asked: Asked) -> Result<Answer> {
-    tokio::spawn(answer(app, from, asked)).await?
+    host::task::spawn(answer(app, from, asked)).await?
 }
 
 async fn answer(app: &'static App, from: Member, asked: Asked) -> Result<Answer> {

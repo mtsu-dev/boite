@@ -12,11 +12,13 @@ use crate::{
     App,
     disk::write_whole,
     error::{Result, log, refuse},
+    order,
 };
 use api::{
     Time,
     plugins::{InterfaceFiles, Manifest, Origin, Rejected, Source},
 };
+use host::task::spawn_blocking;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -24,7 +26,6 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
-use tokio::task::spawn_blocking;
 
 const RECORD: &str = "installed.json";
 /// What comes, what it takes the place of, and what goes. No id begins with a dot.
@@ -235,7 +236,7 @@ impl Coming {
 /// Moves what is in a folder into another one, the record last: with it there, everything is.
 fn put(from: &Path, to: &Path) -> io::Result<()> {
     let mut names: Vec<_> = fs::read_dir(from)?.flatten().map(|entry| entry.file_name()).collect();
-    names.sort_by_key(|name| name == RECORD);
+    order::by_key(&mut names, |name| name == RECORD);
     for name in names {
         if to.join(&name).is_dir() {
             fs::remove_dir_all(to.join(&name))?;

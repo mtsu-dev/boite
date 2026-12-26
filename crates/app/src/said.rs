@@ -3,44 +3,50 @@
 //! the answer takes their place.
 
 mod apart;
+mod choices;
+mod folded;
 mod foot;
+mod line;
+mod marker;
+mod tail;
+mod woken;
+mod words;
 
 use crate::{
     agents,
     app::{Order, Shown},
-    asks, captured, mail, markdown,
+    asks, captured, mail, markdown, plan,
     runs::{self, Fold, Piece},
+    secret,
     sheet::{Act, Look, Setter, Sheet, extent, meta},
     shown::file,
-    store::{Conversation, Message, Request, Store},
+    store::{Conversation, Message, Store},
     team::Team,
     texts::{COPY, Text},
     theme::{Face, LEADING_READING, RADIUS_BUBBLE, RADIUS_LG, TEXT_BODY, TEXT_READING, Theme, icon},
     tiles::{self},
     times::local,
-    tool,
 };
-use apart::{divider, event, wrong};
+use apart::{divider, event, unread, wrong};
 use api::{
-    Time,
+    MessageId, Time,
     hooks::Outcome,
     messages::{Part, Role},
     threads::Thread,
 };
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Vec2, pos2, vec2};
+pub use folded::{Shape, over, shapes};
 use foot::{end, name};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
 };
+pub use tail::tail;
 
 const EDIT: Text = Text("Edit and send again from here", "Modifier et renvoyer depuis ici");
-const TAKEN: Text = Text("The rest of the conversation was taken back", "La suite de la conversation est retirée");
-const PUT_BACK: Text = Text("Put it back", "La remettre");
 const COMPACTED: Text =
     Text("Older messages summarized to make room", "Anciens messages résumés pour faire de la place");
 const GIVEN_BY: Text = Text("Given by", "Confié par");
-const WORKING: Text = Text("Working for", "Travaille depuis");
 /// Over the first message.
 const TOP: f32 = 20.0;
 /// Under a prompt, where its tools are, and under an answer, where its own are: those of the last one end the page.
@@ -70,6 +76,10 @@ pub struct Scene<'a> {
     pub wave: bool,
     /// Those it gave work to stand in a card.
     pub team: Option<&'a Team>,
+    /// The first item of the attempts that failed up to the message laid out.
+    pub failed: Option<usize>,
+    /// The first message that nobody read.
+    pub unread: Option<MessageId>,
 }
 
 /// What was laid out of a message and serves again while more words come.
@@ -110,6 +120,10 @@ pub fn lead(scene: &Scene, item: usize) -> Sheet {
         sheet.mark(Align2::CENTER_CENTER, middle, name);
         sheet.size.y = chip.bottom() + APART;
     }
+    if scene.unread == Some(message.head.id) {
+        sheet.place(&unread(set, scene.width), vec2(0.0, sheet.size.y));
+        sheet.size.y += GAP;
+    }
     let began = scene.team.and_then(|team| Some((team, agents::at(team)?)));
     let comes = |message: &Message, at: Time| message.head.created_at.0 > at.0;
     if let Some((team, at)) = began.filter(|(_, at)| comes(message, *at))
@@ -126,10 +140,41 @@ fn together(scene: &Scene, team: &Team, sheet: &mut Sheet) {
     sheet.size.y += APART;
 }
 
-/// A message, under its lead and under the wave of its turn.
-pub fn lay(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
+/// A message, under its lead and under the wave of its turn: what stands over it, then itself unless a line stands for it.
+pub fn lay(scene: &Scene, item: usize, shape: Shape, laid: &mut Laid) -> Sheet {
+    let message = &scene.open.messages[item];
+    let mut sheet = Sheet::default();
+    if shape == Shape::Gone {
+        return sheet;
+    }
+    if let Some(change) = marker::switched(scene, message) {
+        sheet = change;
+    }
+    if let Shape::Quiet { series, own, open } = shape {
+        let top = sheet.size.y;
+        sheet.place(&folded::lines(scene, item, series, own, open), vec2(0.0, top));
+        sheet.size.y += GAP;
+        if !open {
+            return sheet;
+        }
+    }
+    let failed = if let Shape::Failed(first) = shape { Some(first) } else { None };
+    let whole = whole(&Scene { failed, ..*scene }, message, laid);
+    if sheet.size.y == 0.0 {
+        return whole;
+    }
+    let top = sheet.size.y;
+    sheet.place(&whole, vec2(0.0, top));
+    sheet.size.y = top + whole.size.y;
+    sheet
+}
+
+fn whole(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
     if let Some(parent) = scene.parent.filter(|_| given(scene.open, message)) {
         return entrusted(scene, message, parent);
+    }
+    if let Some(wake) = marker::wake(scene, message) {
+        return wake;
     }
     match message.head.role {
         Role::User => asked(scene, message),
@@ -244,8 +289,12 @@ fn answered(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
         };
         if part.size.y > 0.0 {
             let top = if sheet.size.y > 0.0 { sheet.size.y + GAP } else { 0.0 };
-            sheet.place(&part, vec2(IN, top));
+            sheet.part(part, vec2(IN, top));
         }
+    }
+    if let Some(note) = choices::note(scene, message) {
+        let top = if sheet.size.y > 0.0 { sheet.size.y + GAP } else { 0.0 };
+        sheet.place(&note, vec2(IN, top));
     }
     end(scene, message, &mut sheet);
     if !named || sheet.size.y == 0.0 {
@@ -271,20 +320,8 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
         Part::Text(text) if message.head.role == Role::System && mail::is(&text.text) => {
             mail::cards(set, scene.store, open.thread, &text.text, width)
         }
-        Part::Text(text) => {
-            let ink = if bare { set.theme.muted } else { set.theme.foreground };
-            let known = laid.prose.entry(index).or_default();
-            let words = markdown::prose(set, &text.text, width - PAD.x * 2.0, ink, known);
-            let mut sheet = Sheet::default();
-            let bubble = Rect::from_min_size(Pos2::ZERO, words.size + PAD * 2.0);
-            if !bare {
-                let corners = CornerRadius { sw: 6, ..CornerRadius::same(RADIUS_BUBBLE) };
-                sheet.fill(bubble, corners, set.theme.surface_2, set.theme.frame_edge);
-            }
-            sheet.place(&words, PAD);
-            sheet.size = bubble.size();
-            sheet
-        }
+        Part::Text(text) => words::words(scene, message, index, &text.text, bare, laid),
+        part @ Part::Tool(_) => words::plan(scene, message, index, plan::of(part)?, laid),
         Part::Artifact(_) if wave && tiles::shows(open, from) => return None,
         part @ (Part::Image(_) | Part::File(_) | Part::Artifact(_)) => {
             let mut sheet = Sheet::default();
@@ -310,10 +347,15 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
         Part::WindowConsent(asked) => event(set, &asks::looked(set.words, asked)?, width),
         Part::WindowCapture(taken) => captured::card(set, taken, from, width),
         Part::Council { topic, .. } => event(set, &set.words.fill(COUNCIL, topic), width),
-        Part::Question { answer: Some(_), .. } => {
-            let about = tool::about(set.words, &message.parts, index);
-            event(set, &format!("{} {}", about.name, about.detail), width)
+        part @ Part::Question { .. } => {
+            let (said, more) = asks::decision::receipt(set.words, part)?;
+            let mut line = event(set, &said, width - 28.0);
+            if let Some(more) = more {
+                line.tool(set, pos2(width - 11.0, 14.0), icon::INFO, more, Act::Tells);
+            }
+            line
         }
+        part @ Part::SecretRequest { .. } => secret::line(set, scene.store, part, width)?,
         // What waits has its own card.
         _ => return None,
     })
@@ -330,52 +372,3 @@ const FROM: Text = Text(
     "Anciens messages résumés pour faire de la place, depuis {} jetons",
 );
 const COUNCIL: Text = Text("Started a council about {}", "A réuni un conseil sur {}");
-
-/// What follows the last message: those at work, since when the turn goes on, what waits on the person, and what they
-/// took back. `phase` is what an agent that does nothing yet is at.
-pub fn tail(scene: &Scene, phase: Option<&str>) -> Sheet {
-    let Scene { set, store, open, width, .. } = *scene;
-    let mut sheet = Sheet::default();
-    let began = scene.team.and_then(|team| Some((team, agents::at(team)?)));
-    if let Some((team, at)) = began
-        && open.messages.iter().all(|message| message.head.created_at.0 <= at.0)
-    {
-        together(scene, team, &mut sheet);
-    }
-    let runs =
-        |message: &Message| message.parts.iter().any(|part| matches!(part, Part::Tool(call) if tool::runs(call)));
-    let turn = open.running().filter(|_| !scene.wave && !open.waits());
-    if let Some((turn, from)) = turn.and_then(|turn| Some((turn, turn.started_at?)))
-        && !open.messages.iter().any(|message| message.head.turn_id == turn.id && runs(message))
-    {
-        let middle = sheet.size.y + 10.0;
-        let said = meta(set, phase.unwrap_or(set.words.say(WORKING)), set.theme.muted);
-        let right = IN + said.size().x + 4.0;
-        sheet.mark(Align2::LEFT_CENTER, pos2(IN, middle), said);
-        sheet.clock(set, Align2::LEFT_CENTER, pos2(right, middle), from, false);
-        sheet.size.y += GAP;
-    }
-    // The one that was asked first is on top.
-    for asked in store.requests.iter().rev().filter(|asked| store.root(asked.thread()) == open.thread) {
-        let card = match asked {
-            Request::Permission(asked) => asks::permission(set, asked, width),
-            Request::Window(thread, asked) => {
-                let agent = store.thread(*thread).map_or("", |thread| store.agent(&thread.provider_id));
-                asks::window(set, agent, *thread, asked, width)
-            }
-            Request::Question(_) => continue,
-        };
-        let top = sheet.size.y;
-        sheet.place(&card, vec2(0.0, top));
-        sheet.size.y += 12.0;
-    }
-    if let Some(back) = open.taken {
-        let middle = sheet.size.y + 16.0;
-        let said = set.line(set.words.say(TAKEN), Theme::text(Face::Text, TEXT_BODY, set.theme.suggestion), width);
-        let right = said.size().x + 40.0 + 90.0;
-        sheet.mark(Align2::LEFT_CENTER, pos2(0.0, middle), said);
-        sheet.button(set, right, middle, set.words.say(PUT_BACK), Look::Bare, Order::PutBack(back));
-        sheet.size.y += 16.0;
-    }
-    sheet
-}

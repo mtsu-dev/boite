@@ -1,6 +1,7 @@
 import { inlineGroups } from '@boite/contracts';
 import type { Message, MessagePart, MoveNotice, NewConversationNotice, ThreadLink, ThreadSummary, Turn } from '@boite/contracts';
 import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, blockText, continuesOrderedList, listLine, trailingOrderedList, type ListMarker } from './markdown';
+import { DraftParts, type DraftPart } from './draft-parts';
 import { FenceScan, fenceLanguage, openFence } from './fences';
 import { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer, markerless, type AnswerReader } from './answer-text';
 export { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer, type AnswerReader };
@@ -111,6 +112,8 @@ export class ParagraphScan {
   #drawing = new DrawingScan(false);
   #drawAt = -1;
   #rich = false;
+  #parts = new DraftParts();
+  #drew = false;
 
   /** The unfinished paragraph, for disclosures that show live text without parsing it. */
   pending(text: string): string { return blockText(text.slice(this.#start)); }
@@ -125,6 +128,15 @@ export class ParagraphScan {
     const at = this.#drawAt >= 0 ? this.#drawAt : this.#drawing.line(text.slice(this.#read), false) ? this.#read : -1;
     return at < 0 ? { text: this.pending(text), drawing: false }
       : { text: blockText(text.slice(this.#start, at)).replace(/\r\n/g, '\n'), drawing: true };
+  }
+
+  /** What `drafting` shows, in the parts it is drawn in: those already complete stay the same from a call to the next. */
+  draft(text: string, rich = false): { text: string; parts: DraftPart[]; drawing: boolean } {
+    const shown = this.drafting(text, rich);
+    // A drawing cuts the text above its first line, or gives it back.
+    if (shown.drawing !== this.#drew) this.#parts = new DraftParts();
+    this.#drew = shown.drawing;
+    return { ...shown, parts: this.#parts.read(shown.text) };
   }
 
   /** Reads the complete lines of the unfinished paragraph again under the other grammar. */
@@ -181,6 +193,7 @@ export class ParagraphScan {
       this.#result = null;
       this.#drawing = new DrawingScan(this.#rich);
       this.#drawAt = -1;
+      this.#parts = new DraftParts();
     }
     this.#finished = !live;
     this.#previous = text;
@@ -202,6 +215,7 @@ export class ParagraphScan {
         this.#start = offset;
         this.#drawing = new DrawingScan(this.#rich);
         this.#drawAt = -1;
+        this.#parts = new DraftParts();
       } else this.#hasListItem ||= ITEM.test(line);
     }
     this.#read = offset;

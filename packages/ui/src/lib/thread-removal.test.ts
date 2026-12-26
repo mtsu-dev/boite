@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { Store } from './store.svelte';
 import { FakeClient } from './fake-client';
-import { archiveThread, reopenLastArchived } from './archive';
+import { archivedThreads, archiveThread, reopenLastArchived } from './archive';
 import { UNDO_MS, undo } from './undo.svelte';
 import { confirm } from './confirm.svelte';
 import { deleteThread } from './thread-removal';
@@ -107,11 +107,21 @@ test('reopening with nothing archived says so', async () => {
   const client = store.client!, call = client.call.bind(client);
   vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
     const answer = await call(method, params as never);
-    return method === 'threads.list' ? (answer as { archived?: boolean }[]).filter(thread => !thread.archived) as never : answer;
+    return method === 'threads.archived' ? (answer as { archived?: boolean }[]).filter(thread => !thread.archived) as never : answer;
   });
   expect(await reopenLastArchived(store)).toBe(false);
   expect(store.error).toBe('No archived conversation to reopen.');
   expect(store.errorSeverity).toBe('minor');
+});
+
+test('the archive of an older core is found in its whole list', async () => {
+  const store = await ready();
+  const asked = vi.spyOn(store.client!, 'call');
+  const alone = await archivedThreads(store);
+  store.core!.features!.archivedThreads = false;
+  expect(await archivedThreads(store)).toEqual(alone);
+  expect(alone.length).toBeGreaterThan(0);
+  expect(asked.mock.calls).toEqual([['threads.archived', {}], ['threads.list', { includeArchived: true }]]);
 });
 
 test('deleting a just-archived thread removes its undo offer and reopening skips it', async () => {
@@ -130,7 +140,7 @@ test('deleting a just-archived thread removes its undo offer and reopening skips
   expect(undo.current).not.toBeNull();
   expect(await store.removeThread('t-trace')).toBe(true);
   expect(undo.current).toBeNull();
-  const unavailable = vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'threads.list'
+  const unavailable = vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'threads.archived'
     ? Promise.reject(new Error('Archive list temporarily unavailable')) : call(method, params as never));
   expect(await reopenLastArchived(store)).toBe(false);
   expect(store.error).toBe('Archive list temporarily unavailable');
@@ -145,7 +155,7 @@ test('the active machine failing to list stays silent when another machine reope
   const other = await ready();
   expect(await archiveThread(other, 't-trace')).toBe(true);
   const call = active.client!.call.bind(active.client!);
-  vi.spyOn(active.client!, 'call').mockImplementation((method, params) => method === 'threads.list'
+  vi.spyOn(active.client!, 'call').mockImplementation((method, params) => method === 'threads.archived'
     ? Promise.reject(new Error('Archive list temporarily unavailable')) : call(method, params as never));
   expect(await reopenLastArchived(active)).toBe(true);
   expect(other.threads.some(t => t.id === 't-trace')).toBe(true);
@@ -259,7 +269,7 @@ test('reopening skips a thread the core archived itself after its PR merged', as
   const call = store.client!.call.bind(store.client!);
   vi.spyOn(store.client!, 'call').mockImplementation((async (method: string, params: unknown) => {
     const result = await call(method as never, params as never);
-    if (method !== 'threads.list') return result;
+    if (method !== 'threads.archived') return result;
     const reason = { type: 'pr-merged', number: 1, url: 'https://github.com/o/r/pull/1', archivedAt: Date.now() };
     return (result as ThreadSummary[]).map((t) => (t.id === 't-descriptors' ? { ...t, archiveReason: reason } : t));
   }) as never);

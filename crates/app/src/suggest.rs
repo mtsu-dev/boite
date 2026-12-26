@@ -5,29 +5,43 @@ use crate::{
     commands::{self, Does},
     cut,
     sheet::{Look, press},
+    texts::Text,
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_META, Theme},
 };
+use api::{ProjectId, projects::Files};
 use egui::{
-    Id, Key, Modifiers, Rect, ScrollArea, Sense, StrokeKind, Ui, UiBuilder,
+    Id, Key, Modifiers, Rect, Role, ScrollArea, Sense, StrokeKind, Ui, UiBuilder, WidgetInfo,
     containers::scroll_area::ScrollBarVisibility, pos2, text::LayoutJob, vec2,
 };
 use std::ops::Range;
 
+const NO_SUCH_FILE: Text = Text("No file matches", "Aucun fichier ne correspond");
+const NO_FILES: Text = Text("This folder has no files yet", "Ce dossier n'a encore aucun fichier");
+const MORE: Text = Text("{} more, keep typing", "{} de plus, continuez à taper");
 const WIDE: f32 = 420.0;
 const LINE: f32 = 50.0;
 /// The name of a group, and the most that shows without scrolling.
 const HEAD: f32 = 34.0;
 const TALL: f32 = 418.0;
+/// How many files there are that do not show.
+const FOOT: f32 = 30.0;
 /// How many files are offered.
 const FILES: usize = 7;
 
 #[derive(Default)]
 pub struct Suggest {
+    /// The list shows, and has the arrows, Enter, Tab and Escape.
+    pub open: bool,
     at: usize,
     /// The word it was put away on.
     away: Option<String>,
-    asked: Option<String>,
+    /// The word whose files these are, and their project.
+    asked: Option<(ProjectId, String)>,
     files: Vec<String>,
+    /// How many more of them there are.
+    more: usize,
+    /// The folder has no such file.
+    none: bool,
 }
 
 /// The word under the caret, and where it is in the text, in letters.
@@ -62,9 +76,10 @@ fn word(text: &str, caret: usize) -> Option<Word> {
 
 impl Suggest {
     /// The files that answer what was asked last. An older answer is nothing.
-    pub fn found(&mut self, query: &str, files: Vec<String>) {
-        if self.asked.as_deref() == Some(query) {
-            (self.files, self.at) = (files, 0);
+    pub fn found(&mut self, project: ProjectId, query: &str, Files { files, total, .. }: Files) {
+        if self.asked.as_ref().is_some_and(|(of, word)| *of == project && word == query) {
+            self.more = total.saturating_sub(files.len().min(FILES));
+            (self.none, self.files, self.at) = (files.is_empty(), files, 0);
         }
     }
 
@@ -72,14 +87,19 @@ impl Suggest {
         match word {
             Word::Command(written, _) => named(view, &written.to_lowercase(), queued),
             Word::File(written, _) => {
-                if self.asked.as_ref() != Some(written) {
-                    self.asked = Some(written.clone());
-                    orders.extend(view.project().map(|project| Order::Find(project, written.clone())));
+                let asks = view.project().map(|project| (project, written.clone()));
+                if self.asked != asks {
+                    if self.asked.as_ref().map(|(of, _)| of) != asks.as_ref().map(|(of, _)| of) {
+                        // Those of another project are no answer, even for a moment.
+                        (self.files, self.more) = (Vec::new(), 0);
+                    }
+                    orders.extend(asks.clone().map(|(project, word)| Order::Find(project, word)));
+                    (self.asked, self.none) = (asks, false);
                 }
                 let choice = |path: &String| {
-                    let name = path.rsplit('/').next().unwrap_or(path);
+                    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
                     let does = Does::Writes(format!("@{path} "));
-                    Choice { name: name.into(), takes: String::new(), about: path.clone(), does, part: None }
+                    Choice { name: name.into(), takes: String::new(), about: folder.into(), does, part: None }
                 };
                 self.files.iter().take(FILES).map(choice).collect()
             }
@@ -95,13 +115,18 @@ impl Suggest {
         below: Rect,
         orders: &mut Vec<Order>,
     ) -> Option<usize> {
+        self.open = false;
         let Some(word) = word(text, caret) else {
-            (self.away, self.at) = (None, 0);
+            // There may be other files by the next time.
+            (self.away, self.at, self.asked, self.files) = (None, 0, None, Vec::new());
             return None;
         };
         let choices = self.choices(view, &word, queued, orders);
         let (Word::Command(written, range) | Word::File(written, range)) = &word;
         if choices.is_empty() || self.away.as_ref() == Some(written) {
+            if self.none && matches!(word, Word::File(..)) {
+                nothing(ui, view, if written.is_empty() { NO_FILES } else { NO_SUCH_FILE }, below);
+            }
             return None;
         }
         let key = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
@@ -109,14 +134,16 @@ impl Suggest {
             self.away = Some(written.clone());
             return None;
         }
+        self.open = true;
         let (count, before) = (choices.len(), self.at);
         self.at = match (key(Key::ArrowUp), key(Key::ArrowDown)) {
             (true, _) => (self.at + count - 1) % count,
             (_, true) => (self.at + 1) % count,
             _ => self.at.min(count - 1),
         };
+        let more = if matches!(word, Word::File(..)) { self.more } else { 0 };
         let taken = if key(Key::Enter) || key(Key::Tab) { Some(self.at) } else { None };
-        let taken = self.card(ui, view, &choices, below, self.at != before).or(taken)?;
+        let taken = self.card(ui, view, &choices, (below, more), self.at != before).or(taken)?;
         let new = match &choices[taken].does {
             Does::Writes(text) => text.clone(),
             Does::Orders(order) => {
@@ -131,22 +158,39 @@ impl Suggest {
         let byte = |letter: usize| text.char_indices().nth(letter).map_or(text.len(), |(byte, _)| byte);
         let bytes = byte(range.start)..byte(range.end);
         text.replace_range(bytes, &new);
-        self.at = 0;
+        (self.at, self.open) = (0, false);
         Some(range.start + new.chars().count())
     }
 
     /// The card over the box. `moved` when the keys went to another line, which has to be in view.
-    fn card(&mut self, ui: &mut Ui, view: &View, choices: &[Choice], below: Rect, moved: bool) -> Option<usize> {
+    fn card(
+        &mut self,
+        ui: &mut Ui,
+        view: &View,
+        choices: &[Choice],
+        (below, more): (Rect, usize),
+        moved: bool,
+    ) -> Option<usize> {
         let theme = view.set.theme;
         let heads =
             |number: usize| choices[number].part.filter(|part| number == 0 || choices[number - 1].part != Some(part));
         let whole: f32 = (0..choices.len()).map(|number| LINE + heads(number).map_or(0.0, |_| HEAD)).sum();
-        let size = vec2(WIDE.min(below.width()), (whole + 12.0).min(TALL).min(below.top() - 60.0));
+        let foot = if more > 0 { FOOT } else { 0.0 };
+        let size = vec2(WIDE.min(below.width()), (whole + foot + 12.0).min(TALL).min(below.top() - 60.0));
         let place = Rect::from_min_size(pos2(below.left(), below.top() - 7.0 - size.y), size);
         ui.painter().add(theme.shadow().as_shape(place, RADIUS_LG));
         ui.painter().rect(place, RADIUS_LG, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
         // The conversation is under it.
         ui.interact(place, Id::unique("suggestions"), Sense::click_and_drag());
+        if more > 0 {
+            let said = view.set.words.fill(MORE, more);
+            let line = place.shrink(6.0).with_min_y(place.bottom() - 6.0 - foot);
+            let galley = crate::sheet::meta(view.set, &said, theme.subtle);
+            ui.painter().galley(line.left_center() + vec2(12.0, -galley.size().y / 2.0), galley, theme.subtle);
+            let told = ui.interact(line, Id::unique("more files"), Sense::hover());
+            told.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
+        }
+        let place = place.with_max_y(place.bottom() - foot);
         let mut taken = None;
         ui.scope_builder(UiBuilder::new().max_rect(place.shrink(6.0)).id_salt("suggestions"), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -191,8 +235,9 @@ impl Suggest {
         let mut name = LayoutJob::default();
         name.append(&choice.name, 0.0, Theme::text(Face::Mono, TEXT_META, theme.foreground));
         name.append(&choice.takes, 8.0, Theme::text(Face::Mono, TEXT_META, theme.subtle));
+        let first = if choice.about.is_empty() { line.height() / 2.0 } else { 14.5 };
         let about = set.line(&choice.about, Theme::text(Face::Text, TEXT_META, theme.subtle), f32::INFINITY);
-        for (said, middle) in [(set.job(name), 14.5), (about, 35.0)] {
+        for (said, middle) in [(set.job(name), first), (about, 35.0)] {
             let half = said.size().y / 2.0;
             let row = Rect::from_x_y_ranges(
                 line.left() + 12.0..=line.right() - 8.0,
@@ -202,6 +247,18 @@ impl Suggest {
         }
         pressed.clicked()
     }
+}
+
+/// Says over the box that there is no file to name.
+fn nothing(ui: &Ui, view: &View, text: Text, below: Rect) {
+    let (set, theme) = (view.set, view.set.theme);
+    let said = crate::sheet::meta(set, set.words.say(text), theme.muted);
+    let size = said.size() + vec2(28.0, 18.0);
+    let place = Rect::from_min_size(pos2(below.left(), below.top() - 7.0 - size.y), size);
+    ui.painter().rect(place, RADIUS_LG, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
+    ui.painter().galley(place.min + vec2(14.0, 9.0), said, theme.muted);
+    let told = ui.interact(place, Id::unique("no file"), Sense::hover());
+    told.widget_info(|| WidgetInfo::labeled(Role::Label, true, set.words.say(text)));
 }
 
 /// The commands that have this in their name: those of the agent, in its order, then those of Boite. Those that begin

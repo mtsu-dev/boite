@@ -8,7 +8,7 @@
 use super::{active, alone, check, copies, last_own, pump, refuse_second};
 use crate::{
     App, accounts,
-    error::{Error, Result, log, refuse},
+    error::{Result, log, refuse},
     goals, letters,
     providers::codex,
     settings::{compaction, limit, settings},
@@ -23,7 +23,6 @@ use api::{
     threads::{CompactParams, Thread, ThreadStatus},
     turns::{Operation, Turn, TurnStatus},
 };
-use serde_json::json;
 use std::time::Duration;
 
 /// A person who goes on at once comes first.
@@ -59,8 +58,10 @@ pub fn compact(tx: &mut Tx, asked: CompactParams) -> Result<Turn> {
     refuse_second(tx, &thread)?;
     accounts::check_login(tx, thread.account_id)?;
     if thread.session_id.is_none() {
-        let why = "this thread has no native session to compact: say something in it first";
-        return Err(Error::Because(why.into(), json!({ "threadId": thread.id })));
+        refuse!(
+            { "says": "compact-empty", "threadId": thread.id },
+            "this thread has no native session to compact: say something in it first"
+        );
     }
     if needs_list(tx.app, tx, &thread)? {
         refuse!("this agent has not listed its commands yet");

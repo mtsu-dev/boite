@@ -100,7 +100,7 @@ impl Reading<'_> {
         let output = step.get("output").map(|shape| self::shape(shape, &format!("{at}.output"), 0)).transpose()?;
         let repeat = step.get("repeat").map(|repeat| self.repeat(repeat)).transpose()?;
         let (worktree, checkpoint) = (flag("worktree")?, flag("checkpoint")?);
-        let context = optional("context").map(|context| serde_json::from_value(context.clone())).transpose();
+        let context = optional("context").map(api::from_value).transpose();
         let Ok(context) = context else {
             wrong!("{at}.context: expected a preset name or {{ preset, keep, drop, tools, rules }}")
         };
@@ -203,7 +203,7 @@ fn borrowed(value: &Value, at: &str) -> Checked<Borrowed> {
         let ids = [&it.host.owner_core_id, &it.host.core_id];
         ids.iter().all(|id| is_hex(id, &[64])) && is_hex(&it.base_commit, &[40, 64])
     };
-    let Some(found) = serde_json::from_value::<Borrowed>(value.clone()).ok().filter(is_sound) else {
+    let Some(found) = api::from_value::<Borrowed>(value).ok().filter(is_sound) else {
         wrong!("{at}.compute: expected a shared-project endpoint and full base commit")
     };
     let names = [("sharedProjectId", 100), ("profileId", 128), ("host.projectId", 128)];
@@ -231,7 +231,7 @@ fn condition(value: &Value, field: &str) -> Checked<Condition> {
             wrong!("{field}.in: expected a list of 1 to 32 strings, numbers, booleans or null")
         }
         "notEmpty" | "empty" if *value != json!(true) => wrong!("{field}.{op}: expected true"),
-        _ => serde_json::from_value(json!({ "path": path, op: value })).map_err(|error| format!("{field}: {error}")),
+        _ => api::from_value(&json!({ "path": path, op: value })).map_err(|error| format!("{field}: {error}")),
     }
 }
 
@@ -255,7 +255,7 @@ fn shape(value: &Value, field: &str, depth: usize) -> Checked<Shape> {
                 |(key, inner): (&String, _)| Ok((key.clone(), shape(inner, &format!("{field}.{key}"), depth + 1)?));
             keys.iter().map(inner).collect::<Checked<_>>().map(Shape::Object)
         }
-        _ => serde_json::from_value(value.clone()).map(Shape::One).map_err(|_| {
+        _ => api::from_value(value).map(Shape::One).map_err(|_| {
             format!("{field}: expected \"string\", \"number\", \"boolean\", \"any\", [shape] or {{ key: shape }}")
         }),
     }

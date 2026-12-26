@@ -15,8 +15,8 @@ import { undo } from './undo.svelte';
 /** Asks before a project leaves Boite, then removes it. Its folder, when there is one left, stays. */
 async function confirmRemoveProject(owner: Store, project: Project): Promise<void> {
   // Only a connected machine's list can tell that a project holds no conversation at all, live, put off or archived.
-  const empty = owner.connection === 'ready' && owner.threadsOf(project.id).length === 0
-    && owner.threadsOf(project.id, true).length === 0 && (project.archivedThreads ?? 0) === 0;
+  const empty = owner.connection === 'ready' && owner.glancesOf(project.id).length === 0
+    && owner.glancesOf(project.id, true).length === 0 && (project.archivedThreads ?? 0) === 0;
   const sure = await confirm.ask({
     title: fill(strings.sidebar.removeProjectTitle, { project: projectName(project) }),
     body: empty ? strings.sidebar.removeEmptyProjectBody : strings.sidebar.removeProjectBody,

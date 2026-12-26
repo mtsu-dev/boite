@@ -218,3 +218,32 @@ test('the button a click put under the pointer has no tooltip until the pointer 
   flushSync();
   expect(document.querySelector('[aria-label=Resume]')!.getAttribute('title')).toBe('Resume');
 });
+
+test('why the core paused a goal is said in the words of the reader', async () => {
+  await setLocaleSetting('fr');
+  onTestFinished(() => setLocaleSetting('en'));
+  const goal = (error: string) => ({ goal: { objective: 'Finir le panier', status: 'paused' as const, iterations: 20, error }, loop: null, tasks: [] });
+  const store = render(goal('Paused after 20 turns without a completion claim. Resume to continue.'));
+  const said = () => document.querySelector('.error')!.textContent;
+  expect(said()).toBe("En pause après 20 tours sans que l'agent dise avoir fini. Reprenez pour continuer.");
+  flushSync(() => { store.openThread!.activity!.goal!.error = 'Core restarted. Resume to continue.'; });
+  expect(said()).toBe('Boite a redémarré. Reprenez pour continuer.');
+  flushSync(() => { store.openThread!.activity!.goal!.error = 'credit exhausted'; });
+  expect(said()).toBe('credit exhausted');
+});
+
+test('the pace of a loop is said with the units of the reader', async () => {
+  await setLocaleSetting('fr');
+  onTestFinished(() => setLocaleSetting('en'));
+  const loop = (intervalMs: number) => ({ goal: null, tasks: [], loop: { prompt: 'Relire', intervalMs, maxIterations: null, status: 'active' as const, iterations: 1, nextRunAt: null, error: null,
+    history: [{ iteration: 1, turnId: 'a', status: 'done' as const, summary: 'Relu', startedAt: 1, finishedAt: 2 }] } });
+  const store = render(loop(60_000));
+  toggle().click();
+  flushSync();
+  const said = () => document.querySelector('.cadence')!.textContent!.replace(/\s/g, ' ');
+  expect(said()).toBe('Intervalle : 1 min');
+  for (const [ms, text] of [[7_200_000, '2 h'], [30_000, '30 s']] as const) {
+    flushSync(() => { store.openThread!.activity!.loop!.intervalMs = ms; });
+    expect(said()).toBe(`Intervalle : ${text}`);
+  }
+});

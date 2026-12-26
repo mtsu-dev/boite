@@ -21,7 +21,7 @@ use egui::{Align2, Rect, pos2};
 
 const SHOW_DIFF: Text = Text("Show diff", "Voir le diff");
 const HIDE_DIFF: Text = Text("Hide diff", "Masquer le diff");
-const CHANGED_FILES: Text = Text("Changed files", "Fichiers modifiés");
+pub const CHANGED_FILES: Text = Text("Changed files", "Fichiers modifiés");
 
 /// A file a turn changed: how many lines came and went, and the calls that did it.
 pub struct Edit<'a> {
@@ -63,7 +63,7 @@ pub fn changers(open: &Conversation, fold: Fold) -> Vec<Source> {
             Some(message) => message.head.turn_id,
             None => return Vec::new(),
         },
-        Fold::Run(_) | Fold::Files(_) | Fold::Team(_) => return Vec::new(),
+        _ => return Vec::new(),
     };
     let messages = open.messages.iter().filter(|message| message.head.turn_id == turn);
     let parts =

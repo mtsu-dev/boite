@@ -140,12 +140,12 @@ fn save(tx: &mut Tx, SaveParams { id, expected_revision, value }: SaveParams) ->
     };
     let mochi = tx.get::<Mochi>(value.agent_id)?;
     if mochi.profile.own.status == Standing::Archived {
-        refuse!("{} is archived.", mochi.name());
+        refuse!({ "says": "mochi-archived", "name": mochi.name() }, "{} is archived.", mochi.name());
     }
     let before = id.map(|id| tx.get::<Access>(id)).transpose()?;
     if let Some(Access { id, agent_id, revision, config_revision, .. }) = &before {
         if *agent_id != value.agent_id {
-            refuse!("A remote access stays with its mochi. Make another one.");
+            refuse!({ "says": "remote-mochi" }, "A remote access stays with its mochi. Make another one.");
         }
         let seen = expected_revision.unwrap_or_default();
         if !(config_revision.unwrap_or(*revision)..=*revision).contains(&seen) {
@@ -156,7 +156,11 @@ fn save(tx: &mut Tx, SaveParams { id, expected_revision, value }: SaveParams) ->
     let mut others = of(tx, value.agent_id)?;
     others.retain(|other| Some(other.id) != id);
     if before.is_none() && others.len() >= MOST {
-        refuse!("{} has {MOST} remote accesses, and a mochi has at most {MOST}.", mochi.name());
+        refuse!(
+            { "says": "remote-full", "name": mochi.name(), "max": MOST },
+            "{} has {MOST} remote accesses, and a mochi has at most {MOST}.",
+            mochi.name()
+        );
     }
     if others.iter().any(|other| other.name.to_lowercase() == name.to_lowercase()) {
         refuse!("value.name: {} already has a remote access named {name}.", mochi.name());

@@ -6,19 +6,20 @@
   import ListDay from './ListDay.svelte';
   import { dayDate } from '../lib/day-breaks';
   import { Ellipsis, FolderPlus, GripVertical, LoaderCircle, PanelRightClose, PanelRightOpen, UserPlus } from '@lucide/svelte';
-  import type { Project, ThreadId, ThreadSummary } from '@boite/contracts';
+  import type { Project, ThreadId } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { workspace, type Machine } from '../lib/workspace.svelte';
   import { fill, strings } from '../lib/strings';
   import { projectName } from '../lib/format';
+  import { entryKey, listEntry, type ListEntry } from '../lib/list-entry';
   import { compareRecent } from '../lib/thread-order';
   import { recentDays } from '../lib/recent-days';
   import { rowPlaces } from '../lib/row-place';
   import { hostName, projectHomonyms } from '../lib/machine-host';
-  import { projectRollup, threadState } from '../lib/thread-state';
+  import { projectRollup } from '../lib/thread-state';
   import { foldQuiet } from '../lib/card-fold';
   import { storeNeeds } from '../lib/activity-feed';
-  import { needsYou, rowAsks } from '../lib/status-order';
+  import { needsYou } from '../lib/status-order';
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { dropKey as threadDropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
   import { altAlone, sidebarRows } from '../lib/sidebar-rows.svelte';
@@ -95,7 +96,7 @@
   /** Only a change of thread or machine should pull the list back to the open row. */
   const openId = $derived(store.openThread?.id ?? null);
   const ownerId = $derived(machines.find(machine => machine.store === store)?.id);
-  const retainKey = $derived(openId && ownerId ? JSON.stringify([ownerId, openId]) : null);
+  const retainKey = $derived(openId && ownerId ? entryKey(ownerId, openId) : null);
   // A thread just opened, a first message's new one included, brings its row into view: at the narrowest window it
   // could land under the fold. `nearest` leaves a row where it is once it is clear of the stuck head and the foot fade.
   $effect(() => {
@@ -175,17 +176,8 @@
   let shelved = $derived(all.filter(({ project }) => project.archived === true));
   let selected = $derived(projectView.selected(groups));
   let recentGroups = $derived(selected ? [selected] : groups);
-  let recent = $derived(
-    workspace.view === 'recent'
-      ? recentGroups
-          .flatMap(({ machine, project }) =>
-            machine.store
-              .threadsOf(project.id)
-              .map((thread) => ({ machine, project, thread }))
-          )
-          .sort(compareRecent)
-      : []
-  );
+  const entriesOf = (snoozed: boolean) => recentGroups.flatMap(({ machine, project }) => machine.store.glancesOf(project.id, snoozed).map(glance => listEntry(machine, project, glance)));
+  let recent = $derived(workspace.view === 'recent' ? entriesOf(false).sort((a, b) => compareRecent(a.glance, b.glance)) : []);
   /** Recent's second line: where each row lives, once the tiles alone may not tell them apart; this app's own machine goes unsaid. */
   const places = $derived(showRows && workspace.view === 'recent' ? rowPlaces(recent, machines.find(machine => machine.store === workspace.primary)?.id) : () => undefined);
   let doneRows = $state.raw<{ store: Store; threadId: ThreadId }[]>([]);
@@ -204,22 +196,18 @@
     if (previous.length === rows.length && previous.every((row, index) => row.store === rows[index]?.store && row.threadId === rows[index]?.threadId)) return;
     projectDoneRows = { ...projectDoneRows, [key]: rows };
   }
-  let working = $derived(recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
+  let working = $derived(recentPreferences.groupWorking ? recent.filter(({ machine, glance }) => groupWorkingThread(machine.store, glance)) : []);
   /** Hidden until later: the threads put off from Recent's projects, soonest back first, in their own fold. */
-  let snoozed = $derived(workspace.view === 'recent'
-    ? recentGroups
-        .flatMap(({ machine, project }) => machine.store.threadsOf(project.id, true).map(thread => ({ machine, project, thread })))
-        .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
-    : []);
-  let attention = $derived(recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : recent);
+  let snoozed = $derived(workspace.view === 'recent' ? entriesOf(true).sort((a, b) => a.glance.snoozedUntil! - b.glance.snoozedUntil!) : []);
+  let attention = $derived(recentPreferences.groupWorking ? recent.filter(({ machine, glance }) => !groupWorkingThread(machine.store, glance)) : recent);
   const listsFor = projectListMap(hold);
   /** A card's rows as drawn: what has something to say, then its quiet threads, folded on a big card until asked for.
       `folded` keeps naming the quiet threads once shown (`open`), so the card can fold them back. */
-  function cardRows(entry: ProjectEntry, attention: ThreadSummary[]): { shown: ThreadSummary[]; folded: ThreadSummary[]; open: boolean } {
-    const owner = entry.machine.store;
+  function cardRows(entry: ProjectEntry, attention: ListEntry<Project>[]): { shown: ListEntry<Project>[]; folded: ListEntry<Project>[]; open: boolean } {
+    const owner = entry.machine.store, reading = owner === workspace.active ? owner.openThread?.id : undefined;
     // Held, the rows above the fold stay those drawn until the pointer leaves.
-    const fold = hold.fold(projectKey(entry), attention, thread => thread.id, () => foldQuiet(attention, thread => thread.pinned === true
-      || threadState(thread, rowAsks(owner, thread.id)) !== null || (owner === workspace.active && owner.openThread?.id === thread.id)));
+    const fold = hold.fold(projectKey(entry), attention, ({ key }) => key, () => foldQuiet(attention, ({ glance }) => glance.pinned
+      || glance.listed !== null || glance.id === reading));
     const open = projectGroupOpen(entry, 'quiet') && fold.folded.length > 0;
     return open ? { shown: attention, folded: fold.folded, open } : { ...fold, open };
   }
@@ -229,13 +217,14 @@
   let projectLists = $derived(workspace.view === 'recent' ? listsFor([]) : listsFor(activeGroups));
   /** What the list draws, in order: a change slides the cards and rows from their old places (lib/list-flip.ts). */
   const layout = $derived(!showRows ? '' : workspace.view === 'recent'
-    ? JSON.stringify([working, attention].map(rows => rows.map(({ machine, thread }) => [machine.id, thread.id])))
-    : JSON.stringify([sections.working, sections.open, sections.paused, sections.idle].map(list => list.map(projectKey)).concat(
-      [grouped ? [...grouped.categories.map(group => group.key), ''].map(key => `${categoryFolds.open(key) ? "+" : "-"}${key}`) : []],
-      activeGroups.map(entry => { const lists = projectLists.get(projectKey(entry))?.lists; return lists ? [...lists.attention, ...lists.working].map(thread => thread.id) : []; }))));
+    ? [working, attention].map(rows => rows.map(({ key }) => key).join()).join('\n')
+    : [...[sections.working, sections.open, sections.paused, sections.idle].map(list => list.map(projectKey).join()),
+      grouped ? [...grouped.categories.map(group => group.key), ''].map(key => `${categoryFolds.open(key) ? "+" : "-"}${key}`).join() : '',
+      ...activeGroups.map(entry => projectLists.get(projectKey(entry))?.layout)].join('\n'));
   const flip = new ListFlip();
   $effect.pre(() => { if (!showRows) return; void layout; untrack(() => flip.measure(scrollRoot)); });
   $effect(() => { if (!showRows) return; void layout; untrack(() => flip.play(scrollRoot)); });
+  const target = ({ machine, glance }: ListEntry) => ({ store: machine.store, threadId: glance.id });
   /** The rows of the listed projects in drawn order, read only as far as the ninth: projects below it cost nothing. */
   function projectRows(limit: number): { store: Store; threadId: ThreadId }[] {
     const rows: { store: Store; threadId: ThreadId }[] = [];
@@ -248,7 +237,7 @@
       const open = projectGroupOpen(entry, 'working');
       const { lists } = projectLists.get(projectKey(entry))!;
       const { shown } = cardRows(entry, lists.attention);
-      for (const thread of open ? [...shown, ...lists.working] : shown) rows.push({ store: entry.machine.store, threadId: thread.id });
+      rows.push(...(open ? [...shown, ...lists.working] : shown).map(target));
       if (doneShown(entry)) rows.push(...projectDoneRows[JSON.stringify(['done', projectKey(entry)])] ?? []);
       if (projectGroupOpen(entry, 'archived')) rows.push(...projectDoneRows[JSON.stringify(['archived', projectKey(entry)])] ?? []);
     }
@@ -257,10 +246,10 @@
   // The lists are lazy. While collapsed only a shortcut reads them, in the same order as the visible rows.
   function computeRows(limit: number): { store: Store; threadId: ThreadId }[] {
     if (workspace.view !== 'recent') return projectRows(limit).concat(idleRows);
-    return attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(
+    return attention.map(target).concat(
       doneRows,
-      (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })),
-      (projectThreadView.recent.snoozed ? snoozed : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })),
+      (projectThreadView.recent.working ? working : []).map(target),
+      (projectThreadView.recent.snoozed ? snoozed : []).map(target),
       archivedRows,
     );
   }
@@ -276,11 +265,11 @@
   function needsCount(entry: ProjectEntry): { count: number; failed: number } {
     const owner = entry.machine.store;
     // Activity's own count over the project's threads, a machine out of reach included as its last known state: the card and the rail's badge never disagree.
-    return storeNeeds(owner, owner.threadsOf(entry.project.id));
+    return storeNeeds(owner, owner.glances.awakeIn(entry.project.id));
   }
   const canAddProject = $derived(store.addsProjects && work.shows('sidebar.add-project'));
   /** Nothing listed yet: the list says why, and where the projects come from. */
-  const loading = $derived(groups.length === 0 && visible.some(machine => machine.store.connection !== 'ready'));
+  const loading = $derived(groups.length === 0 && visible.some(machine => machine.store.connectionShown !== 'ready'));
   /**
    * `list` is the section the card sits in: a project moves among its neighbours there, as the sections place it themselves.
    * The card's head counts its archived threads (ProjectThreadCounters.svelte), so its menu leaves them out.
@@ -368,14 +357,15 @@
       </div>
     {/if}
     {#if workspace.view === 'recent'}
+      {#snippet recentRow(entry: ListEntry<Project>, showDone = true)}<ThreadCard machine={entry.machine} project={entry.project} thread={entry.thread} {now} classic {showDone} where={places(entry)} />{/snippet}
       {#each visible as machine (machine.id)}
         {#each machine.store.draftEntries.filter(entry => !selected || (selected.machine.id === machine.id && selected.project.id === entry.projectId)) as entry (entry.id)}
           <DraftRow owner={machine.store} {entry} />
         {/each}
       {/each}
       <!-- One history, newest first under the pins (lib/thread-order.ts compareRecent): the marks say what needs you. -->
-      <WindowList {retainKey} items={recentDays(attention)} keyOf={entry => 'day' in entry ? `day:${dayDate(entry.day)}` : JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={62} measurements={measurements('recent')}>
-        {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/if}{/snippet}
+      <WindowList {retainKey} items={recentDays(attention)} keyOf={entry => 'day' in entry ? `day:${dayDate(entry.day)}` : entry.key} {scrollRoot} estimate={62} measurements={measurements('recent')}>
+        {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}{@render recentRow(entry)}{/if}{/snippet}
       </WindowList>
       <!-- Done is the display menu's filter: on, the finished threads follow the live ones. -->
       {#if doneFilter.shown}
@@ -389,15 +379,15 @@
       <div class="recent-folds">
         {#if working.length > 0}
           <RecentGroup kind="working" count={working.length} bind:open={projectThreadView.recent.working}>
-            <WindowList {retainKey} items={working} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={34} measurements={measurements('recent-working')}>
-              {#snippet row(entry)}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/snippet}
+            <WindowList {retainKey} items={working} keyOf={entry => entry.key} {scrollRoot} estimate={34} measurements={measurements('recent-working')}>
+              {#snippet row(entry)}{@render recentRow(entry)}{/snippet}
             </WindowList>
           </RecentGroup>
         {/if}
         {#if snoozed.length > 0}
           <RecentGroup kind="snoozed" count={snoozed.length} bind:open={projectThreadView.recent.snoozed}>
-            <WindowList {retainKey} items={snoozed} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={46} measurements={measurements('recent-snoozed')}>
-              {#snippet row(entry)}<ThreadCard {...entry} {now} classic where={places(entry)} />{/snippet}
+            <WindowList {retainKey} items={snoozed} keyOf={entry => entry.key} {scrollRoot} estimate={46} measurements={measurements('recent-snoozed')}>
+              {#snippet row(entry)}{@render recentRow(entry, false)}{/snippet}
             </WindowList>
           </RecentGroup>
         {/if}
@@ -419,10 +409,10 @@
         {@const fold = cardRows(entry, lists.attention)}
         {@const controls = `sidebar-project-${encodeURIComponent(projectKey(entry))}`}
         {@const collapsed = owner.isCollapsed(project.id)}
-        {@const listed = collapsed ? 0 : fold.shown.filter(thread => needsYou(threadState(thread, rowAsks(owner, thread.id)))).length}
-        {@const away = owner.connection !== 'ready'}
+        {@const listed = collapsed ? 0 : fold.shown.filter(({ glance }) => needsYou(glance.listed)).length}
+        {@const away = owner.connectionShown !== 'ready'}
         {@const needs = needsCount(entry)}
-        {@const rollup = collapsed && !away ? projectRollup(owner.threadsOf(project.id), thread => rowAsks(owner, thread.id)) : null}
+        {@const rollup = collapsed && !away ? projectRollup(owner.glances.awakeIn(project.id).map(({ listed }) => listed)) : null}
         {@const draftsHere = owner.draftEntries.filter(entry => entry.projectId === project.id)}
         {@const dropKey = threadDropKey(machine.id, project.id)}
         {@const key = projectKey(entry)}
@@ -469,20 +459,20 @@
           </div>
           <!-- Offline, said once under the name with its next step; the rows below dim as last seen. A reconnect
                in progress says nothing here: the rows dim and the machine's icon says it, so a blip does not jump the list. -->
-          {#if owner.connection === 'closed'}<div class="offline"><MachineOffline store={owner} label={machine.label} /></div>{/if}
+          {#if owner.connectionShown === 'closed'}<div class="offline"><MachineOffline store={owner} label={machine.label} /></div>{/if}
           <div id="{controls}-body" class="disclosure-fold" class:open={!collapsed} inert={collapsed}>
             <div>
               <SharedProjectThreads store={owner} projectId={project.id} active={!collapsed && !away}>
               {#each draftsHere as draft (draft.id)}<DraftRow {owner} entry={draft} />{/each}
-              <WindowList {retainKey} items={fold.shown} keyOf={thread => JSON.stringify([machine.id, thread.id])} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(JSON.stringify([machine.id, project.id]))}>
-                {#snippet row(thread)}<ThreadCard {machine} {project} {thread} {now} classic showDone placed={!!host(machine)?.away} />{/snippet}
+              <WindowList {retainKey} items={fold.shown} keyOf={entry => entry.key} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(JSON.stringify([machine.id, project.id]))}>
+                {#snippet row({ thread })}<ThreadCard {machine} {project} {thread} {now} classic showDone placed={!!host(machine)?.away} />{/snippet}
               </WindowList>
               {#if fold.folded.length}<FoldMore count={fold.folded.length} open={fold.open} ontoggle={() => toggleProjectGroup(entry, 'quiet')} />{/if}
               <ProjectThreadCounters {entry} working={lists.working.length} waiting={needs.count} {controls} {collapsed} {away} place="fold" />
               <div id="{controls}-working" hidden={!workingOpen || lists.working.length === 0} data-testid="project-working">
                 {#if workingOpen && lists.working.length > 0}
-                  <WindowList {retainKey} items={lists.working} keyOf={thread => JSON.stringify([machine.id, thread.id])} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(JSON.stringify([machine.id, project.id, 'working']))}>
-                    {#snippet row(thread)}<ThreadCard {machine} {project} {thread} {now} classic showDone placed={!!host(machine)?.away} />{/snippet}
+                  <WindowList {retainKey} items={lists.working} keyOf={entry => entry.key} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(JSON.stringify([machine.id, project.id, 'working']))}>
+                    {#snippet row({ thread })}<ThreadCard {machine} {project} {thread} {now} classic showDone placed={!!host(machine)?.away} />{/snippet}
                   </WindowList>
                 {/if}
               </div>
@@ -638,7 +628,7 @@
     border-radius: var(--radius-full);
     background: var(--color-foreground);
     pointer-events: none;
-    animation: insert-in var(--dur-2) var(--ease-out-quint);
+    animation: insert-in var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
   /* Centred in the gap between two cards. */
   .project.insert-before::before { top: -7px; }

@@ -27,7 +27,7 @@ pub fn launch(tx: &mut Tx, key: Key, sent: String) {
 }
 
 fn launch_now(app: &'static App, key: Key, sent: String) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let Err(error) = open(app, &key, &sent).await else { return };
         // It ended with this core, and goes with the [next](start).
         if app.ending.borrow().is_some() {
@@ -52,7 +52,7 @@ async fn open(app: &'static App, key: &Key, sent: &str) -> Result<()> {
     let record = app.write(|tx| find(tx, key.clone()))?;
     let (Some(first), Some(value)) = (head(record.value.as_ref()), &record.value) else { return Ok(()) };
     let Some(choice) = choice(first).or(value.choice.as_ref().and_then(Option::as_ref)).cloned() else {
-        refuse!("Choose an agent for this prompt, then send it again.");
+        refuse!({ "says": "draft-agent" }, "Choose an agent for this prompt, then send it again.");
     };
     // Nobody hears the answer: there is no such client.
     let ctx = Ctx { app, caller: crate::Caller::Core, client: 0 };
@@ -77,6 +77,7 @@ async fn open(app: &'static App, key: &Key, sent: &str) -> Result<()> {
         client_request_id: None,
         preparation_id: None,
         subscribe: false,
+        first: None,
         incognito: record.private_mode.is_some(),
         context: None,
     };
@@ -88,7 +89,7 @@ fn hand_over(tx: &mut Tx, draft: Key, sent: &str, thread: ThreadId) -> Result<()
     let mut draft = find(tx, draft)?;
     let Some(value) = draft.value.as_mut().filter(|value| head(Some(value)).is_some_and(|first| first.id == sent))
     else {
-        refuse!("This draft was sent, or taken back, in the meantime.");
+        refuse!({ "says": "draft-gone" }, "This draft was sent, or taken back, in the meantime.");
     };
     let mut queued = std::mem::take(&mut value.input.queued);
     // The first makes the conversation, and is said alone in it.
@@ -116,7 +117,7 @@ fn hand_over(tx: &mut Tx, draft: Key, sent: &str, thread: ThreadId) -> Result<()
 /// why.
 pub(super) fn find_folder(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let found = worktrees::ready(app, thread, None).await;
             let told = app.write(|tx| match &found {
                 Ok(_) if turns::is_free(tx, thread)? => leave(tx, thread),
@@ -147,8 +148,8 @@ pub fn back(tx: &mut Tx, project: ProjectId) -> Result<()> {
 
 /// Has the prompts leave that wait in a project, or in any.
 fn go_on(tx: &mut Tx, project: Option<ProjectId>) -> Result<()> {
-    let threads = "SELECT threads.id FROM threads JOIN drafts ON drafts.id = 'inputs/' || threads.id
-                   WHERE (?1 IS NULL OR project = ?1) AND NOT archived
+    let threads = "SELECT threads.id FROM drafts CROSS JOIN threads ON threads.id = substr(drafts.id, 8)
+                   WHERE drafts.id > 'inputs/' AND (?1 IS NULL OR project = ?1) AND NOT archived
                    AND json_array_length(drafts.data, '$.value.input.queued') > 0";
     tx.all(threads, [project], |row| row.get(0))?.into_iter().try_for_each(|thread| turns::pump(tx, thread))
 }

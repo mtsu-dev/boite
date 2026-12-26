@@ -220,9 +220,9 @@ async fn a_letter_that_a_crash_cut_is_not_lost() {
     core.finished_since(&sends).await;
     core.crash().await;
     folder.goes_down();
-    let mut core = Core::reopen(&folder, other).await;
-    let next = core.hear::<Started>(|event| event.0.thread_id == other && event.0.id != cut.id).await.0;
-    assert_eq!(next.execution.operation, Some(Operation::Resume));
+    let core = Core::reopen(&folder, other).await;
+    let next = super::turns(&core, other).await.pop().unwrap();
+    assert_eq!((next.id != cut.id, next.execution.operation), (true, Some(Operation::Resume)));
     let said = core.messages(other).await.into_iter().rfind(|said| said.head.role == Role::System).unwrap();
     assert!(words(&said.parts).starts_with("Boite stopped unexpectedly"), "its agent has read the letter: {said:?}");
     core.stop().await;

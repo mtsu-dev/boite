@@ -38,11 +38,11 @@ pub fn program(db: &Db) -> Result<Option<String>> {
 /// The program, or what keeps the account from it now.
 pub fn needed(db: &Db, provider: &Provider) -> Result<String> {
     if gateway::of(db, provider)?.is_some() {
-        refuse!("Turn off the Antigravity gateway before using its CLI account.");
+        refuse!({ "says": "linked-gateway" }, "Turn off the Antigravity gateway before using its CLI account.");
     }
     match program(db)? {
         Some(program) => Ok(program),
-        None => refuse!("Reconnect the Antigravity CLI account in Providers."),
+        None => refuse!({ "says": "linked-again" }, "Reconnect the Antigravity CLI account in Providers."),
     }
 }
 
@@ -65,10 +65,10 @@ pub fn find(app: &'static App, provider: &Provider, asked: &str) -> Result<Strin
     }
     app.read(|view| {
         if provider.is_on().is_err() || gateway::of(view, provider)?.is_some() {
-            refuse!("Enable Antigravity without a gateway before adding its CLI account.");
+            refuse!({ "says": "linked-off" }, "Enable Antigravity without a gateway before adding its CLI account.");
         }
         if view.rows::<Account>("", [])?.iter().any(is_it) {
-            refuse!("The Antigravity CLI account is already connected.");
+            refuse!({ "says": "linked-already" }, "The Antigravity CLI account is already connected.");
         }
         Ok(())
     })?;

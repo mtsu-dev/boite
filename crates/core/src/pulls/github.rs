@@ -171,7 +171,7 @@ fn pull(node: &Value, at: Time) -> Option<Pull> {
         url: url.into(),
         number: node["number"].as_u64()?,
         title: text(&node["title"]),
-        state: serde_json::from_value(node["state"].clone()).ok()?,
+        state: api::from_value(&node["state"]).ok()?,
         draft: node["isDraft"] == true,
         head: text(&node["headRefName"]),
         base: text(&node["baseRefName"]),

@@ -4,7 +4,7 @@ use super::{Given, asking::need, child, children, ends::LONGEST, far, is_at_work
 use crate::{
     asks, council,
     error::{Result, refuse},
-    letters, messages,
+    letters, messages, order,
     router::Ctx,
     store::{Db, Document, View},
     threads,
@@ -17,7 +17,7 @@ use api::{
         Child, Config, FolderState, Need, OwnFolder, ResultPage, ResultParams, ResultRef, Settlement, Team, WaitParams,
         Waited,
     },
-    threads::{BackgroundWait, Thread},
+    threads::{BackgroundWait, Thread, ThreadStatus},
     turns::{Turn, Usage},
 };
 use rusqlite::Params;
@@ -27,6 +27,9 @@ use std::time::Duration;
 const PAGE: usize = 16_000;
 const LETTERS: u32 = 100;
 const HOUR: u64 = 3_600_000;
+/// The turns of what a team did, and of what its parent did only because of it.
+const DONE: &str = "SELECT turns.rowid FROM threads JOIN turns ON thread = threads.id WHERE parent = ?1
+    UNION ALL SELECT rowid FROM turns WHERE thread = ?1 AND data -> 'execution' ->> 'operation' = 'delegation'";
 
 pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
     let root = view.get::<Thread>(thread)?;
@@ -38,9 +41,8 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
                                  WHERE (sender = ?1 AND reader <> ?1 OR reader = ?1 AND sender <> ?1)
                                    AND (sender = ?2 OR reader = ?2)
                                  ORDER BY seq DESC LIMIT ?3) ORDER BY seq";
-    // What the team did, and what its parent did only because of it.
-    let turns = "WHERE parent = ?1 OR threads.id = ?1 AND turns.data -> 'execution' ->> 'operation' = 'delegation'";
-    let Used { turns: turns_used, usage, .. } = used(view, "''", turns, [root])?.into_iter().next().unwrap_or_default();
+    let used = used(view, "''", &format!("WHERE turns.rowid IN ({DONE})"), [root])?;
+    let Used { turns: turns_used, usage, .. } = used.into_iter().next().unwrap_or_default();
     Ok(Team {
         root_thread_id: root,
         settlement,
@@ -90,13 +92,23 @@ pub fn used(db: &Db, by: &str, rest: &str, params: impl Params) -> Result<Vec<Us
 
 /// The subagents of a conversation. The steps of a workflow are seen in its run.
 fn members(view: &View, root: ThreadId) -> Result<Vec<Thread>> {
-    let mut members = children(view, root)?;
-    for at in (0..members.len()).rev() {
-        if !Given::of(view, members[at].id)?.is_member() {
-            members.remove(at);
+    those(view, root, |_, given| given.is_member())
+}
+
+/// Those that it may have to do something for: a run stands still while a step of it waits for an answer.
+fn awaited(view: &View, root: ThreadId) -> Result<Vec<Thread>> {
+    let is_stuck = |child: &Thread, given: &Given| child.status == ThreadStatus::Waiting && given.step.is_some();
+    those(view, root, |child, given| given.is_member() || is_stuck(child, given))
+}
+
+fn those(view: &View, root: ThreadId, is_one: impl Fn(&Thread, &Given) -> bool) -> Result<Vec<Thread>> {
+    let mut found = vec![];
+    for child in children(view, root)? {
+        if is_one(&child, &Given::of(view, child.id)?) {
+            found.push(child);
         }
     }
-    Ok(members)
+    Ok(found)
 }
 
 /// A child, as its parent sees it.
@@ -127,7 +139,7 @@ pub fn member(view: &View, thread: &Thread) -> Result<Child> {
         (asked.created_at, Need::Permission { id, tool_name, description })
     });
     let mut needs: Vec<_> = questions.iter().map(|asked| (asked.created_at, need(asked))).chain(permissions).collect();
-    needs.sort_by_key(|(at, _)| *at);
+    order::by_key(&mut needs, |(at, _)| *at);
     Ok(Child {
         thread: threads::one(view, thread.id)?,
         profile_id: given.profile_id,
@@ -273,7 +285,7 @@ fn look(view: &View, asked: &WaitParams) -> Result<(Settlement, Vec<Child>)> {
     }
     let members = match asked.agent_id {
         Some(id) => vec![child(view, asked.thread_id, id)?],
-        None => members(view, asked.thread_id)?,
+        None => awaited(view, asked.thread_id)?,
     };
     let agents = members.iter().map(|child| member(view, child)).collect::<Result<Vec<_>>>()?;
     // A question that its child does not wait for keeps nobody.
@@ -293,4 +305,14 @@ fn look(view: &View, asked: &WaitParams) -> Result<(Settlement, Vec<Child>)> {
         Settlement::Settled
     };
     Ok((state, agents))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_turns_of_a_team_are_opened_to_count_them() {
+        assert!(!Db::empty().opens(DONE, "turns"));
+    }
 }

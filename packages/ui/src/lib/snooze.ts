@@ -61,7 +61,8 @@ export function snoozeItem(thread: Pick<ThreadSummary, 'snoozedUntil' | 'archive
   if (threadSnoozed(thread)) {
     return { id: 'unsnooze', label: strings.snooze.showNow, glyph: AlarmClockOff, hint: snoozeBack(thread.snoozedUntil!, now) };
   }
-  return { id: 'snooze', label: strings.snooze.menu, glyph: AlarmClock, submenu: true, hint: '›', items: snoozeChoiceItems(now) };
+  // Every row in a list holds its menu ready: the times are written when the choices are shown, not before.
+  return { id: 'snooze', label: strings.snooze.menu, glyph: AlarmClock, submenu: true, hint: '›', get items() { return snoozeChoiceItems(now); } };
 }
 
 /** "Back tomorrow at 09:00". */

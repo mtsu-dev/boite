@@ -17,6 +17,7 @@ use api::{
     hooks::{self, Changed, Counts, Format, Missed, Outcome, Ran, Read, Run, Shared, Source, Status},
     threads::Thread,
 };
+use host::task::spawn_blocking;
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::{
@@ -24,7 +25,6 @@ use std::{
     env, fs, io,
     path::{MAIN_SEPARATOR, Path, PathBuf},
 };
-use tokio::task::spawn_blocking;
 
 /// How many runs that did not pass are kept, and how much of what each one said, in letters.
 const KEPT: usize = 50;

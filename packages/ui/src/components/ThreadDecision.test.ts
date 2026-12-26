@@ -1,4 +1,5 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { reactive } from '../test/reactive.svelte';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { QuestionRequest, Thread, ThreadSummary } from '@boite/contracts';
 import { Store } from '../lib/store.svelte';
@@ -6,6 +7,7 @@ import { replyTarget, repliesOf, sendAnswer } from '../lib/question-reply.svelte
 import { workspace } from '../lib/workspace.svelte';
 import { phoneWidth } from '../test/phone-width';
 import { answerBack } from '../lib/mobile-history';
+import { showDecision } from '../lib/decision-tail.svelte';
 import ThreadDecision from './ThreadDecision.svelte';
 
 let view: ReturnType<typeof mount> | undefined;
@@ -230,4 +232,23 @@ test('phone Back folds the question before leaving the thread and keeps the pick
     expect(repliesOf(store).picks.one).toEqual(['yes']);
     expect(replyTarget(store)).toBeNull();
   } finally { restore(); }
+});
+
+test('Answer in Activity opens the question it named on a phone, where cards arrive folded', () => {
+  const restore = phoneWidth();
+  onTestFinished(() => { restore(); showDecision(''); });
+  const store = new Store();
+  store.openThread = { id: 'thread', status: 'waiting', turns: [] } as unknown as Thread;
+  store.pendingQuestions = [{ ...question('other', 0), threadId: 'before' as Thread['id'] }, question('one', 1), question('two', 2)];
+  const props = reactive({ store, threadId: 'before' });
+  view = mount(ThreadDecision, { target: document.body, props });
+  flushSync();
+  expect(document.querySelector<HTMLButtonElement>('[data-testid=activity-question-toggle]')!.ariaExpanded).toBe('false');
+  // The question is named while the conversation before it is still on screen.
+  showDecision('two');
+  flushSync();
+  props.threadId = 'thread';
+  flushSync();
+  expect(shownQuestion()).toBe('two');
+  expect(document.querySelector<HTMLButtonElement>('[data-testid=activity-question-toggle]')!.ariaExpanded).toBe('true');
 });

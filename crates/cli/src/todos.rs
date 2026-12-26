@@ -1,7 +1,7 @@
 //! `boite todo` and `boite task`: what there is to do in a project, and what an agent does now.
 
-use crate::boite::{Boite, Said};
-use anyhow::{Result, anyhow};
+use crate::boite::{Boite, Said, refused};
+use anyhow::Result;
 use api::{
     Json,
     activity::{Change, ChangeParams, TasksChange, TasksGet, TasksParams, TasksSet},
@@ -81,7 +81,7 @@ async fn change(boite: Boite, change: Change) -> Result<Said> {
             let tasks = tasks.map_err(|refused| refused.into_anyhow())?;
             boite.call::<TasksSet>(TasksParams { thread_id, tasks }).await?
         }
-        now => now.map_err(|problem| anyhow!(problem.message))?,
+        now => now.map_err(refused)?,
     };
     shown(&now.tasks)
 }

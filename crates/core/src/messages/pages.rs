@@ -28,6 +28,10 @@ const HEAVY: usize = 8 << 20;
 
 const OLDER: &str = "SELECT seq, data FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3";
 const NEWER: &str = "SELECT seq, data FROM messages WHERE thread = ?1 AND seq >= ?2 ORDER BY seq LIMIT ?3";
+/// The turns of a page: those whose messages it has, then those that wait or run. A conversation has thousands of others.
+const TURNS: &str = "SELECT turns.rowid FROM messages JOIN turns ON turns.id = turn
+     WHERE messages.thread = ?1 AND messages.seq BETWEEN ?2 AND ?3 AND +turns.thread = ?1
+    UNION ALL SELECT rowid FROM turns WHERE (status = 'queued' OR status = 'running') AND +thread = ?1";
 
 /// Where in its conversation a page is.
 #[derive(Clone, Copy, Debug)]
@@ -160,9 +164,8 @@ impl Reader<'_> {
         };
         let goes_on = "SELECT 1 FROM messages WHERE thread = ?1 AND seq > ?2 LIMIT 1";
         let goes_on = last.map_or(Ok(None), |last| self.db.one::<i64>(goes_on, (thread, last)))?.is_some();
-        let turns = "WHERE thread = ?1 AND (status IN ('queued', 'running') OR id IN (
-                     SELECT turn FROM messages WHERE thread = ?1 AND seq BETWEEN ?2 AND ?3)) ORDER BY queued";
-        Ok(Found { turns: self.db.rows::<Turn>(turns, (thread, first, last))?, rows, offset, goes_on })
+        let turns = format!("WHERE rowid IN ({TURNS}) ORDER BY queued");
+        Ok(Found { turns: self.db.rows::<Turn>(&turns, (thread, first, last))?, rows, offset, goes_on })
     }
 
     /// Messages one after the other, until there are enough.
@@ -294,4 +297,15 @@ fn around(mut older: Vec<Row>, mut newer: Vec<Row>, most: usize, bytes: usize) -
 /// Whether a message still changes.
 pub fn is_open(head: &Head) -> bool {
     head.state == MessageState::Streaming
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_reads_no_turn_of_another() {
+        let plan = Db::empty().plan(TURNS);
+        assert!(!plan.contains("turns_thread") && !plan.contains("SCAN messages"), "{plan}");
+    }
 }

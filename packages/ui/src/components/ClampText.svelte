@@ -25,10 +25,10 @@
     void text;
     const element = box;
     const measure = () => { if (!open) over = element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth + 1; };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(element);
-    return () => observer?.disconnect();
+    // The first look comes with the frame's own layout: read here, each row laid the list out again.
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
   });
 </script>
 

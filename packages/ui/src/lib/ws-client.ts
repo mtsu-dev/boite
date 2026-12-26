@@ -3,18 +3,23 @@ import { secureId } from './secure-id';
 import { RELEASE_VERSION } from './release';
 import { signedDeviceRevocation, signedUngrouped, type DeviceKey } from './device-key';
 import {
-  PROTOCOL_VERSION, RPC_CHUNK_BYTES, RPC_MAX_FRAME_BYTES, RpcCloseCode, RpcErrorCode,
+  PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, RpcCloseCode, RpcErrorCode,
   type ClientName, type CoreInfo, type DeviceRevokedData, type Principal, type UngroupedData,
   type RpcEventName, type RpcMethodName, type RpcParams, type RpcResult, type StreamChannel, type ThreadId
 } from '@boite/contracts';
 import type { CallOptions, ClientState, ConnectionOutage, EventHandler, FrameSocket, ObservableClient, Session, SocketLike, WsClientOptions } from './client';
 import { RpcFailure, closedFailure, droppedFailure, transportFailure, unansweredFailure, unreachableFailure } from './rpc-error';
+import { CoreClock } from './ws-client-clock';
 import { ClientEvents, receiveFrame, type Pending } from './ws-client-frames';
 import { OutageCount, type FailedPhase } from './ws-client-outage';
 import { helloCredential } from './ws-client-hello';
+import { UnsaidCut } from './ws-client-cut';
+import { Lookout } from './ws-client-lookout';
+import { Pause } from './ws-client-pause';
+import { PIECE_CHARS, Uplink } from './ws-client-pieces';
 import {
-  IDLE_PROBE_MS, PROBE_DEADLINE_MS, QUIET_CALL_MS, RACE_AFTER_HIDDEN_MS, RESUME_PROBE_MS, MESSAGE_TOO_BIG, STEADY_MS, UPLOAD_FLOOR_BYTES_PER_S,
-  browserSocket, closeQuietly, defaultBackoff, frameBytes, isLoopbackUrl, megabytes, openDeadline, pageHidden, quickRetry, rpcUrl, streamUrl, frameSocket
+  IDLE_PROBE_MS, PROBE_DEADLINE_MS, QUIET_CALL_MS, RACE_AFTER_HIDDEN_MS, RESUME_PROBE_MS, MESSAGE_TOO_BIG, SECOND_SOCKET_MS, STEADY_MS,
+  browserSocket, closeQuietly, defaultBackoff, frameBytes, isLoopbackUrl, megabytes, openDeadline, pageHidden, probeAfter, quickRetry, rpcUrl, streamUrl, frameSocket
 } from './ws-client-utils';
 
 /**
@@ -60,14 +65,12 @@ export class WsClient implements ObservableClient {
   #socket: SocketLike | null = null;
   #state: ClientState = 'idle';
   #core: CoreInfo | null = null;
-  #clockOffset = 0;
-  /** How far `#clockOffset` can be off: half the round trip that measured it, rounded up to cover the offset's own rounding. */
-  #clockError = 0;
+  #clock = new CoreClock();
   #nextId = 1;
   #pending = new Map<number, Pending>();
+  #cut = new UnsaidCut();
   #events = new ClientEvents();
   #stateHandlers = new Set<(state: ClientState) => void>();
-  #clockHandlers = new Set<(offset: number) => void>();
   /** The threads this socket follows, with the stream channels it last asked for each: a reconnect asks the same. */
   #subscribed = new Map<ThreadId, StreamChannel[] | undefined>();
   #attempt = 0;
@@ -84,9 +87,10 @@ export class WsClient implements ObservableClient {
   #lastFrameAt = Date.now();
   /** Frames received on this client: a call compares it with the count it was sent at, two of which may share a millisecond. */
   #framesReceived = 0;
-  /** Bytes sent since the last frame arrived: the core answers nothing before it has read them. */
-  #sentSinceFrame = 0;
+  readonly #uplink = new Uplink();
   #liveness: ReturnType<typeof setTimeout> | null = null;
+  readonly #lookout = new Lookout();
+  readonly #pause = new Pause(() => { if (this.#socket && this.#sliced()) void this.#suspect(this.#socket); });
   /** The one probe in flight: settled true by any frame, false by its deadline or a teardown. */
   #probe: { socket: SocketLike; result: Promise<boolean>; settle: (alive: boolean) => void } | null = null;
   /** The one race `resume()` runs after a long absence, never two: settles true once nothing more is needed. */
@@ -169,7 +173,7 @@ export class WsClient implements ObservableClient {
   }
 
   get clockOffset(): number {
-    return this.#clockOffset;
+    return this.#clock.offset;
   }
 
   onState(handler: (state: ClientState) => void): () => void {
@@ -178,8 +182,7 @@ export class WsClient implements ObservableClient {
   }
 
   onClockOffset(handler: (offset: number) => void): () => void {
-    this.#clockHandlers.add(handler);
-    return () => this.#clockHandlers.delete(handler);
+    return this.#clock.onMoved(handler);
   }
 
   on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void {
@@ -323,6 +326,7 @@ export class WsClient implements ObservableClient {
     this.#admit = admit ?? this.#admit;
     const opening = this.#open(null);
     this.#opening = opening;
+    if (this.#remote) this.#lookout.begin(this.#options.url, () => void this.resume().catch(() => undefined));
     void opening.finally(() => {
       if (this.#opening === opening) this.#opening = null;
     }).catch(() => undefined);
@@ -332,11 +336,8 @@ export class WsClient implements ObservableClient {
   call<M extends RpcMethodName>(method: M, params: RpcParams<M>, options: CallOptions = {}): Promise<RpcResult<M>> {
     // Forget locally even when an offline host cannot acknowledge the unsubscribe.
     if (method === 'threads.unsubscribe') this.#subscribed.delete((params as RpcParams<'threads.unsubscribe'>).threadId);
-    const socket = this.#socket;
-    if (!socket || this.#state !== 'ready') {
-      return Promise.reject(closedFailure());
-    }
-    return this.#send(socket, method, params, options.onProgress).then((value) => {
+    return this.#cut.hold((): Promise<RpcResult<M>> => this.#socket && this.#state === 'ready'
+      ? this.#send(this.#socket, method, params, options) : Promise.reject(closedFailure()), options.signal).then((value) => {
       if (method === 'threads.subscribe') {
         const request = params as RpcParams<'threads.subscribe'>;
         this.#subscribed.set(request.threadId, request.channels);
@@ -361,23 +362,26 @@ export class WsClient implements ObservableClient {
   }
 
   #setState(state: ClientState): void {
+    if (state !== 'connecting') this.#lookout.end();
     if (state === 'ready' || state === 'closed') this.#admit = undefined;
     if (this.#state === state) return;
     this.#state = state;
     for (const handler of this.#stateHandlers) handler(state);
+    if (this.#state === 'ready' && this.#socket) this.#resubscribe(this.#socket);
+    this.#cut.follow(this.#state);
   }
 
   #send<M extends RpcMethodName>(
     socket: SocketLike,
     method: M,
     params: RpcParams<M>,
-    onProgress?: (received: number, total: number) => void,
+    options: CallOptions = {},
     calls: Map<number, Pending> = this.#pending
   ): Promise<RpcResult<M>> {
     // Asking for progress is what makes the core slice a long answer. A remote socket asks it of
     // every call: slices keep frames arriving while a long answer downloads, so silence there means
     // a dead link and the liveness probe may ask whatever waits.
-    const sliced = onProgress !== undefined || (this.#remote && method !== 'hello');
+    const sliced = options.onProgress !== undefined || (this.#remote && method !== 'hello');
     const frame = JSON.stringify({ jsonrpc: '2.0', id: this.#nextId, method, params, ...(sliced ? { progress: true } : {}) });
     const size = frameBytes(frame);
     if (size > RPC_MAX_FRAME_BYTES) {
@@ -396,27 +400,30 @@ export class WsClient implements ObservableClient {
       // so a click on a conversation of a machine whose link died gets its offline state within the
       // probe's deadline rather than once the call's two minutes are spent.
       const watch = this.#remote && method !== 'hello' && this.#sliced()
-        ? setTimeout(() => { if (this.#framesReceived === heard) this.#suspect(socket); }, QUIET_CALL_MS)
+        ? setTimeout(() => { if (this.#framesReceived === heard) void this.#suspect(socket); }, QUIET_CALL_MS)
         : null;
       const expire = () => {
         calls.delete(id);
         reject(unansweredFailure(method));
         // A call that never answers is the first sign of a half-open socket:
         // ask once, and replace the socket if nothing at all comes back.
-        if (method !== 'hello') this.#suspect(socket);
+        if (method !== 'hello') void this.#suspect(socket);
       };
       const wait = method === 'delegation.wait' ? Math.min(3_600_000, Math.max(0, (params as RpcParams<'delegation.wait'>).timeoutMs ?? 600_000)) + 5000 : 120_000;
       let timer = setTimeout(expire, wait);
       const pending: Pending = {
         method,
         resolve: (value) => { clearTimeout(timer); if (watch !== null) clearTimeout(watch); resolve(value as RpcResult<M>); },
-        reject: (error) => { clearTimeout(timer); if (watch !== null) clearTimeout(watch); reject(error); },
+        reject: (error) => { calls.delete(id); clearTimeout(timer); if (watch !== null) clearTimeout(watch); reject(error); },
         touch: () => { clearTimeout(timer); timer = setTimeout(expire, wait); },
-        ...(onProgress ? { onProgress } : {})
+        ...options
       };
       calls.set(id, pending);
-      try { socket.send(frame); if (calls === this.#pending) this.#sentSinceFrame += size; }
-      catch (error) {
+      try {
+        if (calls !== this.#pending) socket.send(frame);
+        else if (this.#remote && size > PIECE_CHARS && this.#core?.features?.chunkedRequests) this.#uplink.sendInPieces(id, frame, pending);
+        else this.#uplink.send(frame, size);
+      } catch (error) {
         calls.delete(id);
         pending.reject(error instanceof Error ? error : transportFailure(String(error)));
       }
@@ -433,12 +440,9 @@ export class WsClient implements ObservableClient {
    * `candidate.claim()` agrees (`#promote`). Until then nothing it does reaches the client: a failure closes it quietly.
    */
   #open(candidate: Candidate | null = null, admit?: () => boolean): Promise<CoreInfo> {
-    if (candidate === null) {
-      this.#setState('connecting');
-      this.#sentSinceFrame = 0;
-    }
+    if (candidate === null) this.#setState('connecting');
     const socket = this.#options.socketFactory(rpcUrl(this.#options.url));
-    if (candidate === null) this.#socket = socket;
+    if (candidate === null) { this.#socket = socket; this.#uplink.begin(socket); }
     // A candidate still beside the client's socket, or one that lost: never the client's.
     const aside = (): boolean => candidate !== null && this.#socket !== socket;
 
@@ -502,6 +506,7 @@ export class WsClient implements ObservableClient {
       };
       socket.onopen = () => {
         opened = true;
+        if (!aside()) this.#lookout.end();
         // The device key loads beside the socket: the hello waits for it, once.
         const signer = this.#signer;
         if (signer !== null && signer.key === null) {
@@ -589,12 +594,9 @@ export class WsClient implements ObservableClient {
             this.#core = result.core;
             this.#lastFrameAt = Date.now();
             this.#readyAt = this.#lastFrameAt;
-            // The core read its clock halfway through the round trip, as far as this side can tell.
-            this.#clockOffset = typeof result.core.now === 'number' ? Math.round(result.core.now - (sentAt + this.#lastFrameAt) / 2) : 0;
-            this.#clockError = Math.ceil((this.#lastFrameAt - sentAt) / 2);
+            this.#clock.begin(result.core.now, sentAt, this.#lastFrameAt);
             this.#setState('ready');
             this.#armLiveness(IDLE_PROBE_MS);
-            this.#resubscribe(socket);
             if (!settled) {
               settled = true;
               clearTimeout(timeout);
@@ -700,7 +702,7 @@ export class WsClient implements ObservableClient {
     if (this.#race?.candidate === candidate) this.#race = null;
     if (this.#socket !== null) this.#teardown(RESUMED, true);
     this.#socket = socket;
-    this.#sentSinceFrame = 0;
+    this.#uplink.begin(socket);
     this.#cancelOpen = null;
     for (const [id, entry] of candidate.pending) this.#pending.set(id, entry);
     candidate.pending.clear();
@@ -721,7 +723,7 @@ export class WsClient implements ObservableClient {
       ...helloCredential({ key: signer?.key ?? null, coreId: signer?.coreId ?? null, grant: this.#grant, nonce: this.#nonce, ticket: this.#ticket, token: this.#options.token, name }),
       protocolVersion: PROTOCOL_VERSION,
       client: { name: this.#options.clientName, version: this.#options.version, ...(device ? { device } : {}) },
-      accepts: ['thread.load', 'thread.progress', 'composer.revision']
+      accepts: ['thread.load', 'thread.progress', 'composer.revision', 'answer.paced']
     };
   }
 
@@ -734,11 +736,8 @@ export class WsClient implements ObservableClient {
   #probeSocket(socket: SocketLike, deadlineMs: number): Promise<boolean> {
     if (this.#probe?.socket === socket) return this.#probe.result;
     let settle: (alive: boolean) => void = () => undefined;
-    // The hello waits behind what this client still uploads, a picture in a prompt on a slow uplink:
-    // the deadline grows by the time those bytes take at the slowest rate a link is still trusted with.
-    const behind = Math.ceil((Math.max(0, this.#sentSinceFrame - RPC_CHUNK_BYTES) / UPLOAD_FLOOR_BYTES_PER_S) * 1000);
     const result = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => settle(false), deadlineMs + behind);
+      const timer = setTimeout(() => settle(false), deadlineMs + this.#uplink.behindMs());
       settle = (alive) => {
         clearTimeout(timer);
         if (this.#probe?.socket === socket) this.#probe = null;
@@ -748,34 +747,20 @@ export class WsClient implements ObservableClient {
     this.#probe = { socket, result, settle };
     const sentAt = Date.now();
     void this.#send(socket, 'hello', { protocolVersion: PROTOCOL_VERSION, client: { name: this.#options.clientName, version: this.#options.version } })
-      .then((answer) => this.#retime(answer.core.now, sentAt), () => undefined);
+      .then((answer) => this.#clock.retime(answer.core.now, sentAt), () => undefined);
     return result;
   }
 
-  /**
-   * A probe's hello measures the clocks again, for a device that corrected its own on a live socket, back from sleep.
-   * Less than a second apart is round-trip noise, which would only make a counter skip. The middle of a trip is off by
-   * at most half of it: a sample no more precise than the offset it would replace counts only when the two ranges
-   * cannot meet, so slow hellos held behind an upload never swap one guess for another, while a clock set right still
-   * shows.
-   */
-  #retime(now: number | undefined, sentAt: number): void {
-    if (typeof now !== 'number') return;
-    const back = Date.now();
-    const offset = Math.round(now - (sentAt + back) / 2);
-    const error = Math.ceil((back - sentAt) / 2);
-    const shift = Math.abs(offset - this.#clockOffset);
-    if (shift < 1000 || (error >= this.#clockError && shift <= error + this.#clockError)) return;
-    this.#clockOffset = offset;
-    this.#clockError = error;
-    for (const handler of this.#clockHandlers) handler(offset);
-  }
-
-  #suspect(socket: SocketLike): void {
-    if (this.#socket !== socket || this.#state !== 'ready') return;
-    void this.#probeSocket(socket, PROBE_DEADLINE_MS).then((alive) => {
-      if (!alive) this.#lost(socket);
-    });
+  /** Asks a silent socket whether it is alive, and opens another beside it when it does not say so soon. */
+  async #suspect(socket: SocketLike): Promise<boolean> {
+    if (this.#socket !== socket || this.#state !== 'ready') return true;
+    // Behind a request sent whole the answer is only late, and another socket would send that request again.
+    const second = this.#remote && this.#uplink.behindMs() === 0
+      ? setTimeout(() => void this.resume(Infinity).catch(() => undefined), SECOND_SOCKET_MS) : undefined;
+    const alive = await this.#probeSocket(socket, PROBE_DEADLINE_MS);
+    clearTimeout(second);
+    if (!alive && this.#race === null) this.#lost(socket);
+    return alive;
   }
 
   /** The socket stopped answering without closing: the same path as a close. */
@@ -798,17 +783,14 @@ export class WsClient implements ObservableClient {
       this.#liveness = null;
       const socket = this.#socket;
       if (this.#state !== 'ready' || socket === null) return;
-      // A hidden page is not probed: `resume()` checks the socket on the way back.
-      if (pageHidden()) { this.#armLiveness(IDLE_PROBE_MS); return; }
       const quiet = Date.now() - this.#lastFrameAt;
       if (quiet < IDLE_PROBE_MS) { this.#armLiveness(IDLE_PROBE_MS - quiet); return; }
+      // A hidden page is not probed: `resume()` checks the socket on the way back.
+      if (pageHidden() || quiet < probeAfter()) { this.#armLiveness(IDLE_PROBE_MS); return; }
       // Over a remote link an unsliced answer may still be downloading. The
       // local core's socket also needs a deadline when an RPC is outstanding.
       if (!this.#options.monitorLocal && !this.#sliced() && this.#awaitingAnswer()) { this.#armLiveness(IDLE_PROBE_MS); return; }
-      void this.#probeSocket(socket, PROBE_DEADLINE_MS).then((alive) => {
-        if (alive) this.#armLiveness(IDLE_PROBE_MS);
-        else this.#lost(socket);
-      });
+      void this.#suspect(socket).then((alive) => { if (alive) this.#armLiveness(IDLE_PROBE_MS); });
     }, delayMs);
   }
 
@@ -826,6 +808,7 @@ export class WsClient implements ObservableClient {
   #stopLiveness(): void {
     if (this.#liveness !== null) clearTimeout(this.#liveness);
     this.#liveness = null;
+    this.#pause.end();
     this.#probe?.settle(false);
   }
 
@@ -854,7 +837,7 @@ export class WsClient implements ObservableClient {
     let delay = this.#options.backoff(this.#attempt);
     if (after === 'lost') {
       this.#flaps = Date.now() - this.#readyAt < STEADY_MS ? this.#flaps + 1 : 0;
-      delay = this.#flaps > 0 ? this.#options.backoff(this.#flaps - 1) : quickRetry();
+      delay = this.#flaps > 0 ? this.#options.backoff(this.#flaps) : quickRetry();
     }
     this.#attempt += 1;
     this.#retryTimer = setTimeout(() => {
@@ -892,8 +875,9 @@ export class WsClient implements ObservableClient {
   #receive(raw: unknown): void {
     this.#lastFrameAt = Date.now();
     this.#framesReceived += 1;
-    this.#sentSinceFrame = 0;
     this.#probe?.settle(true);
-    receiveFrame(raw, this.#pending, this.#events, (whole) => this.#receive(whole));
+    if (this.#uplink.heard(raw, this.#pending)) return;
+    const told = receiveFrame(raw, this.#pending, this.#events, (whole) => this.#receive(whole));
+    if (this.#remote) this.#pause.heard(told);
   }
 }

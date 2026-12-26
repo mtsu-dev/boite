@@ -9,6 +9,7 @@ mod sums;
 use crate::{
     App,
     error::{Error, Result},
+    order,
     prices::{self, Table},
     router::{Ctx, Routes},
     store::{Db, Tx},
@@ -19,10 +20,10 @@ use api::{
     turns::Usage,
     usage::{Detail, Get, History, MOST_EDGES, MOST_TURNS, OfThread, Spender, Spent, ThreadParams, Totals},
 };
+use host::task::spawn_blocking;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
-use sums::{Models, Sorted, Sums, Total, add, over};
-use tokio::task::spawn_blocking;
+use sums::{Models, Sorted, Sums, Total, add, over, total, used};
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Get, _>(|ctx, asked| read(ctx, move |spending| spending.totals(asked)));
@@ -55,15 +56,15 @@ pub const UNSURE: &str = "unsure";
 /// nothing but the sums here is to find.
 const OF: &str = "thread IN (?1, 'out:' || ?1)";
 
-/// The turns of a conversation that goes for good lose all but what they used. That still counts: in the conversation a
-/// rewind took them out of, or in none.
-pub fn keep(tx: &mut Tx, thread: ThreadId, counts_in: Option<ThreadId>) -> Result<()> {
+/// Some turns of a conversation that goes for good lose all but what they used. That still counts: in the one that a
+/// rewind took them `out_of`, or in none. Says how many did.
+pub fn keep(tx: &mut Tx, thread: ThreadId, out_of: Option<ThreadId>, most: i64) -> Result<usize> {
     let bare = format!(
         "UPDATE turns SET data = json_object('threadId', 'out:' || ?2, 'finishedAt', finished,
                  'usage', data -> 'usage', 'execution', json_object('providerId', provider, 'model', model))
-          WHERE {OF} AND finished IS NOT NULL"
+          WHERE rowid IN (SELECT rowid FROM turns WHERE {OF} AND finished IS NOT NULL LIMIT ?3)"
     );
-    tx.execute(&bare, (thread, counts_in)).map(drop)
+    tx.execute(&bare, (thread, out_of, most))
 }
 
 /// Whether a row of the turns is one of those.
@@ -83,8 +84,7 @@ pub fn cost_since(app: &App, db: &Db, thread: ThreadId, since: Time) -> Result<f
         SELECT id FROM family UNION ALL SELECT 'out:' || id FROM family)";
     let (mut models, mut sums, prices) = (Models::default(), Sorted::new(), prices::known(app));
     over(db, family, (thread, since), |turn| add(&mut sums, models.number(turn), turn.used))?;
-    let costs = sums.iter().zip(&models.0).map(|(sums, (_, model))| sums.priced(&prices, model.as_deref()).0.cost());
-    Ok(costs.sum())
+    Ok(total(&models.ran(&prices), &sums, None).cost())
 }
 
 /// Which turn it was, when it was over, what ran it, and what it said it used.
@@ -96,6 +96,15 @@ struct Spending<'a> {
     /// A device sees no conversation and no project that was removed. The totals have them.
     is_guest: bool,
 }
+
+/// Every conversation there is, deleted ones and those of a removed project included: where it is, whether nobody else sees
+/// it, and whether it is gone. The indexes know all of that.
+const PLACES: &str = "WITH RECURSIVE hidden (id) AS (
+      SELECT id FROM threads INDEXED BY threads_placed WHERE private
+      UNION SELECT threads.id FROM threads JOIN hidden ON parent = hidden.id)
+    SELECT id, project, id IN hidden, 0 FROM threads INDEXED BY threads_placed
+    UNION ALL SELECT id, project, 0, 1 FROM shelved
+    UNION ALL SELECT id, data ->> 'projectId', coalesce(data ->> 'incognitoParent', 0), 1 FROM trash";
 
 /// The first and the last edge.
 pub fn span(edges: &[Time]) -> Result<(Time, Time)> {
@@ -126,19 +135,20 @@ impl Spending<'_> {
         let mut totals = Totals { by_thread: HashMap::new(), total: Usage::default() };
         if let Some(id) = asked.thread_id {
             self.thread(id)?;
-            over(self.db, OF, [id], |turn| totals.total = totals.total + turn.used.unwrap_or_default())?;
+            used(self.db, OF, [id], |_, used| totals.total = totals.total + used)?;
             totals.by_thread.insert(id, totals.total);
             return Ok(totals);
         }
         let mut places = self.places()?;
-        over(self.db, "1", [], |turn| {
-            totals.total = totals.total + turn.used.unwrap_or_default();
-            if let Some(place) = places.get_mut(turn.thread) {
-                add(&mut place.sums, 0, turn.used);
+        used(self.db, "1", [], |thread, used| {
+            totals.total = totals.total + used;
+            if let Some(place) = places.get_mut(thread) {
+                add(&mut place.sums, 0, Some(used));
             }
         })?;
+        totals.by_thread.reserve(places.len());
         let shown = places.into_values().filter(|place| !place.sums.is_empty() && !(self.is_guest && place.is_gone));
-        totals.by_thread = shown.filter_map(|place| Some((place.id?, place.sums[0].usage))).collect();
+        totals.by_thread.extend(shown.filter_map(|place| Some((place.id?, place.sums[0].usage))));
         Ok(totals)
     }
 
@@ -148,15 +158,15 @@ impl Spending<'_> {
         if wanted.is_some_and(|id| id.trim().is_empty()) {
             return Err(Error::Invalid("providerId: expected the id of an agent".into()));
         }
-        let total = |id: ThreadId| -> Result<_> {
+        let total_of = |id: ThreadId| -> Result<_> {
             let (mut models, mut sums) = (Models::default(), Sorted::new());
             over(self.db, &format!("{OF} AND finished >= ?2 AND finished < ?3"), (id, from, until), |turn| {
                 add(&mut sums, models.number(turn), turn.used);
             })?;
-            Ok(self.total(&models, &sums, wanted))
+            Ok(total(&models.ran(&self.prices), &sums, wanted))
         };
         let id = asked.thread_id;
-        let (thread, own) = (self.thread(id)?, total(id)?);
+        let (thread, own) = (self.thread(id)?, total_of(id)?);
 
         let last = format!(
             "SELECT id, finished, provider, model, data ->> 'usage' FROM turns
@@ -173,12 +183,12 @@ impl Spending<'_> {
                        UNION ALL SELECT id FROM trash WHERE data ->> 'parentThreadId' = ?1 AND NOT ?2";
         let mut children = vec![];
         for child in self.db.all(started, (id, self.is_guest), |row| row.get(0))? {
-            let total = total(child)?;
+            let total = total_of(child)?;
             if total.turns > 0 {
                 children.push(spender(self.thread(child)?, total, wanted));
             }
         }
-        children.sort_by(|one, other| {
+        order::by(&mut children, |one, other| {
             let cost = |spender: &Spender| spender.usage.cost_usd_equivalent.unwrap_or(0.0);
             cost(other).total_cmp(&cost(one)).then_with(|| other.usage.tokens().cmp(&one.usage.tokens()))
         });
@@ -196,25 +206,20 @@ impl Spending<'_> {
         let usage = usage.map(|usage| serde_json::from_str(&usage)).transpose()?;
         let mut sums = Sums::default();
         sums.add(usage);
-        let (total, price) = sums.priced(&self.prices, model.as_deref());
+        let quote = model.as_deref().and_then(|model| self.prices.quote(model));
+        let (total, price) = (sums.priced(quote), sums.price(quote));
         Ok(Spent { turn_id, finished_at, provider_id, model, usage: usage.map(|_| total.usage), price })
     }
 
-    /// Every conversation there is, by its id, deleted ones and those of a removed project included.
+    /// Every conversation there is, by its id.
     fn places(&self) -> Result<HashMap<String, Place>> {
-        let all = "WITH RECURSIVE hidden (id) AS (
-                     SELECT id FROM threads WHERE data ->> 'incognito' OR data ->> 'incognitoParent'
-                     UNION SELECT threads.id FROM threads JOIN hidden ON parent = hidden.id)
-                   SELECT id, project, id IN hidden, 0 FROM threads
-                   UNION ALL SELECT id, project, 0, 1 FROM shelved
-                   UNION ALL SELECT id, data ->> 'projectId', coalesce(data ->> 'incognitoParent', 0), 1 FROM trash";
         let read = |row: &rusqlite::Row| {
             let (id, project) = (Some(row.get(0)?), row.get(1)?);
             let (is_incognito, is_gone) = (row.get(2)?, row.get(3)?);
             Ok((row.get(0)?, Place { id, project, is_incognito, is_gone, sums: vec![] }))
         };
         let unsure = Place { is_incognito: true, is_gone: true, ..Place::default() };
-        Ok(self.db.all(all, [], read)?.into_iter().chain([(UNSURE.into(), unsure)]).collect())
+        Ok(self.db.all(PLACES, [], read)?.into_iter().chain([(UNSURE.into(), unsure)]).collect())
     }
 
     fn thread(&self, id: ThreadId) -> Result<Thread> {
@@ -279,6 +284,13 @@ mod tests {
     fn used(output: u64, cost: Option<f64>) -> Value {
         json!({ "inputTokens": 0, "outputTokens": output, "cacheReadTokens": 0, "cacheWriteTokens": 0,
             "costUsdEquivalent": cost })
+    }
+
+    #[test]
+    fn where_a_conversation_is_opens_none() {
+        let db = Db::empty();
+        assert!(!db.opens(PLACES, "trash"));
+        assert!(db.plan(PLACES).contains("SCAN threads USING INDEX threads_placed"));
     }
 
     fn past(db: &Db, is_guest: bool, days: i64, more: Value) -> Past {

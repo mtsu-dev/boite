@@ -52,6 +52,8 @@ pub struct Held {
     pub take: Option<Arc<Take>>,
     /// Whether its last one was thrown away with the turn that left it running.
     pub discarded: bool,
+    /// What it shows was opened by a script: once that one is over, another may open its own there.
+    pub spare: bool,
 }
 
 impl Conversation {
@@ -63,6 +65,17 @@ impl Conversation {
             refuse!("no browser tab {wanted} in this conversation; browser status lists them")
         };
         Ok(held.clone())
+    }
+
+    /// The tab that a step without one goes to: that of the last step of its script, else the current one.
+    pub fn tab_of(&self, script: Option<&str>) -> Result<Held> {
+        let own = script.and_then(|script| self.scripts.get(script)?.tab.as_deref());
+        own.and_then(|own| self.find(Some(own)).ok()).map_or_else(|| self.find(None), Ok)
+    }
+
+    /// Whether a script would take this tab from another one.
+    pub fn is_taken(&self, held: &Held, script: Option<&str>) -> bool {
+        script.is_some() && self.scripts.iter().any(|(id, other)| Some(&**id) != script && other.is_at(&held.name))
     }
 
     pub fn add(&mut self, profile: &str, tab: Arc<Tab>) -> Held {
@@ -77,6 +90,7 @@ impl Conversation {
             stuck: None,
             take: None,
             discarded: false,
+            spare: false,
         };
         self.active = Some(name);
         self.tabs.push(held.clone());
@@ -94,6 +108,31 @@ impl Conversation {
 impl Browsers {
     pub fn held(&self, thread: ThreadId, tab: Option<&str>) -> Result<Held> {
         self.of.lock().entry(thread).or_default().find(tab)
+    }
+
+    /// The tab of a step that names none.
+    pub fn tab_of(&self, thread: ThreadId, script: Option<&str>) -> Result<Held> {
+        self.of.lock().entry(thread).or_default().tab_of(script)
+    }
+
+    /// One that a script may open an address in while another script is in its tab, if there is one.
+    pub fn spare(&self, thread: ThreadId, script: Option<&str>, profile: &str) -> Option<Held> {
+        let of = self.of.lock();
+        let of = of.get(&thread)?;
+        let is_free = |held: &&Held| held.spare && held.stuck.is_none() && !of.is_taken(held, script);
+        of.tabs.iter().filter(is_free).find(|held| held.profile == profile).cloned()
+    }
+
+    pub fn is_taken(&self, thread: ThreadId, held: &Held, script: Option<&str>) -> bool {
+        self.of.lock().get(&thread).is_some_and(|of| of.is_taken(held, script))
+    }
+
+    /// The next step of a script goes to the tab of this one.
+    pub fn stays_in(&self, thread: ThreadId, script: Option<&str>, held: &Held) {
+        let mut of = self.of.lock();
+        if let Some(script) = script.and_then(|script| of.get_mut(&thread)?.scripts.get_mut(script)) {
+            script.tab = Some(held.name.clone());
+        }
     }
 
     /// Changes a tab, if it still is there.
@@ -143,10 +182,16 @@ impl Browsers {
     pub fn check_room(&self, thread: ThreadId) -> Result<()> {
         let of = self.of.lock();
         if of.get(&thread).is_some_and(|of| of.tabs.len() >= TABS) {
-            refuse!("a conversation has at most {TABS} browser tabs; close one first");
+            refuse!(
+                { "says": "tabs-full", "most": TABS },
+                "a conversation has at most {TABS} browser tabs; close one first"
+            );
         }
         if of.values().map(|of| of.tabs.len()).sum::<usize>() >= ALL {
-            refuse!("this machine's agent browser has {ALL} tabs open; close one first");
+            refuse!(
+                { "says": "tabs-all-full", "all": ALL },
+                "this machine's agent browser has {ALL} tabs open; close one first"
+            );
         }
         Ok(())
     }

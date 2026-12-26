@@ -8,6 +8,7 @@ mod emptied;
 mod listed;
 mod make;
 mod recover;
+mod remote;
 mod removal;
 mod repeated;
 mod scratch;
@@ -17,12 +18,13 @@ mod waits;
 pub use cleanup::{due, hasten};
 pub use make::{Made, New, add, carry_out, head, name_branch, place, plan, root};
 pub use recover::{present, ready, recover};
+pub use remote::{Hurry, confirm, expect};
 pub use repeated::repeated;
 pub use scratch::due as scratch_due;
 pub use undo::{is_part, undo};
 
 use crate::{
-    App,
+    App, checkpoints,
     error::{Error, Result, log, refuse},
     git::Git,
     router::{Ctx, Routes},
@@ -38,13 +40,12 @@ use api::{
     settings::KeepWhen,
     threads::Thread,
     worktrees::{
-        Cleanup, CleanupParams, List, RecoverFolder, Recoveries, Recovery, Remove, RemoveParams, Removed, Report, Start,
+        Cleanup, CleanupParams, List, RecoverFolder, Recoveries, Recovery, Remove, RemoveParams, Removed, Report,
     },
 };
 use listed::{Listed, key};
 use parking_lot::Mutex;
 use removal::{Branch, Settled};
-use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -66,7 +67,9 @@ pub struct State {
     pass: tokio::sync::Mutex<()>,
     scratch: tokio::sync::Mutex<()>,
     /// What the remote of a repository is asked. Two that fetch the same branch at once would fail one another.
-    starts: Shared<PathBuf, Start>,
+    asked: Shared<PathBuf, Option<String>>,
+    /// What it said a moment ago, for a person who does not wait.
+    heard: Shared<PathBuf, Option<String>>,
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -141,17 +144,21 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
     let _alone = gate(app, &project.path).await;
     let all = listed::read(&project.path).await?;
     let wanted = key(&path);
-    let not = |expected: &str| json!({ "projectId": project.id, "path": path, "field": "path", "expected": expected });
     let Some(one) = all.iter().find(|one| one.path == path || one.key == wanted) else {
-        let why = format!("{path} is not a worktree git lists for {}", project.path);
-        return Err(Error::Because(why, not("a worktree of this project")));
+        refuse!(
+            { "says": "worktree-gone", "path": path, "projectId": project.id, "field": "path", "expected": "a worktree of this project" },
+            "{path} is not a worktree git lists for {}", project.path
+        );
     };
     if one.is_main || one.key == key(&project.path) {
-        let why = format!("{path} is the project's own checkout, not a worktree to remove");
-        return Err(Error::Because(why, not("a linked worktree, not the main checkout")));
+        refuse!(
+            { "says": "worktree-main", "path": path, "projectId": project.id, "field": "path", "expected": "a linked worktree, not the main checkout" },
+            "{path} is the project's own checkout, not a worktree to remove"
+        );
     }
     let _leaving = removal::Leaving::new(app, &one.key);
     vacant(app, &project, one, &[]).await?;
+    checkpoints::settle(app, Path::new(&one.path)).await?;
     let git = Git::at(&project.path).of_person().within(CHECKOUT);
     let missing = !Path::new(&one.path).is_dir();
     let dirty = !missing && Git::at(&one.path).is_dirty().await?;

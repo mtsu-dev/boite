@@ -76,21 +76,31 @@ fn question(tx: &mut Tx, AskAsideParams { thread_id, question, request_id }: Ask
     }
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.archived {
-        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to ask about it.");
+        refuse!(
+            { "says": "archived-aside", "field": "archived", "expected": false },
+            "This conversation is archived. Bring it back to ask about it."
+        );
     }
     moves::refuse_locked(&thread)?;
     let provider = tx.app.providers.get(&thread.provider_id)?;
     if !provider.runnable()?.0.answers_bare() {
-        refuse!({ "threadId": thread_id, "providerId": provider.id }, "{} does not answer side questions.", provider.name);
+        refuse!(
+            { "says": "aside-unknown", "name": provider.name, "threadId": thread_id, "providerId": provider.id },
+            "{} does not answer side questions.",
+            provider.name
+        );
     }
     if tx.app.asides.lock().get(&thread_id).is_some_and(|aside| aside.said.is_none()) {
-        refuse!({ "threadId": thread_id }, "A side question is already being answered in this conversation.");
+        refuse!(
+            { "says": "aside-busy", "threadId": thread_id },
+            "A side question is already being answered in this conversation."
+        );
     }
     let last = "SELECT id, (SELECT count(*) FROM parts WHERE message = messages.seq) FROM messages
                 WHERE thread = ?1
                 ORDER BY seq DESC LIMIT 1";
     let last = tx.all(last, [thread_id], |row| Ok((row.get(0)?, row.get(1)?)))?.pop();
-    let Some((last, parts)) = last else { refuse!("Nothing was said here yet.") };
+    let Some((last, parts)) = last else { refuse!({ "says": "aside-empty" }, "Nothing was said here yet.") };
     let prompt = Prompt { text: words(&messages::beside(tx, thread_id)?, &question), ..Prompt::default() };
     let asked =
         Question { account: thread.account_id, model: thread.model, effort: thread.effort, prompt, limit: LIMIT };
@@ -111,9 +121,9 @@ fn words(before: &str, question: &str) -> String {
 fn start(app: &'static App, thread: ThreadId, request_id: String, seen: Seen, question: String, asked: Question) {
     let mut asides = app.asides.lock();
     let request = request_id.clone();
-    let task = tokio::spawn(async move {
+    let task = host::task::spawn(async move {
         let answer = ask(app, asked).await.and_then(|answer| match answer.trim() {
-            "" => refuse!("The agent wrote no answer."),
+            "" => refuse!({ "says": "aside-silent" }, "The agent wrote no answer."),
             answer => Ok(answer.to_string()),
         });
         let (answer, error) = match answer {
@@ -178,7 +188,10 @@ fn fork(tx: &mut Tx, AsideParams { thread_id, request_id }: AsideParams) -> Resu
         .filter(|aside| aside.request_id == request_id)
         .and_then(|aside| Some((aside.seen, aside.said.clone()?)));
     let Some((seen, (question, answer))) = kept else {
-        refuse!({ "threadId": thread_id }, "The answer to this side question is no longer there. Ask it again.");
+        refuse!(
+            { "says": "aside-gone", "threadId": thread_id },
+            "The answer to this side question is no longer there. Ask it again."
+        );
     };
     let fork = fork_aside(tx, thread_id, seen, question, answer)?;
     tx.then(move |app| drop(app.asides.lock().remove(&thread_id)));

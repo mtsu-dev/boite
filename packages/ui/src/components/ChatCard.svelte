@@ -4,6 +4,7 @@
   import ThreadLoading from './ThreadLoading.svelte';
   import ThreadTabStrip from './ThreadTabStrip.svelte';
   import { activityPage } from '../lib/activity-page';
+  import { whenIdle } from '../lib/idle';
   import type { LazyComponent } from '../lib/lazy-component.svelte';
   import type { Store } from '../lib/store.svelte';
 
@@ -15,11 +16,18 @@
    * tabs span the machines, so they stay out of the chat's machine key.
    */
   let { store, activity, covered, chatView }: { store: Store; activity: boolean; covered: boolean; chatView: LazyComponent<typeof ChatView> } = $props();
+  /**
+   * A phone that comes back to its list from another page draws the list alone: the chat under it is built once the
+   * page is idle, for the conversation tapped next. From then on it stays.
+   */
+  let built = $state(false);
+  $effect.pre(() => { if (!covered) built = true; });
+  $effect(() => { if (!built) return whenIdle(() => { built = true; }, { timeout: 4000, fallback: 1500 }); });
 </script>
 
 {#if activity}
   <Deferred part={activityPage}>{#snippet children(ActivityPage)}<ActivityPage {store} />{/snippet}</Deferred>
-{:else}
+{:else if built}
   <ThreadTabStrip />
   {#key store}
     <Deferred part={chatView}>

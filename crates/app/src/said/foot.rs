@@ -3,6 +3,7 @@
 use super::{GAP, IN, Scene, wrong};
 use crate::{
     app::Order,
+    markdown::cut,
     sheet::{Act, Sheet, Sign, meta},
     store::{Message, Store},
     texts::{COPY, EFFORT, FORK_HERE, Text},
@@ -116,7 +117,7 @@ fn foot(scene: &Scene, message: &Message, turn: Option<&Turn>, at: Pos2, ends: b
         (if cut { &mut line } else { &mut more }).mark(Align2::LEFT_CENTER, pos2(middle, at.y), ended);
     }
     let words = message.parts.iter().filter_map(|part| match part {
-        Part::Text(text) if !text.text.trim().is_empty() => Some(&*text.text),
+        Part::Text(text) if !text.text.trim().is_empty() => Some(cut(&text.text).0),
         _ => None,
     });
     let words = words.collect::<Vec<_>>().join("\n\n");

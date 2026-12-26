@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { threadBusy } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
@@ -344,6 +344,35 @@ test('Resume subagents continues the team through the core\'s resume, and a new 
     expect(store.delegation!.config.paused).toBe(false);
   } finally {
     Element.prototype.scrollIntoView = scroll;
+    await close(shown);
+  }
+});
+
+test('the press that leaves a model\'s name is kept while the name is saved', async () => {
+  const shown = await show({ delayMs: 0, delegationDemo: true });
+  const { client, store } = shown;
+  const call = client.call.bind(client);
+  const answers: (() => void)[] = [];
+  client.call = (async (method: string, params: never) => {
+    if (method === 'delegation.configure') await new Promise<void>(answer => { answers.push(answer); });
+    return call(method as never, params);
+  }) as typeof client.call;
+  try {
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-settings-toggle]')!.click();
+    flushSync();
+    const before = store.delegation!.config.profiles.length;
+    const name = document.querySelector<HTMLInputElement>('[data-testid=delegation-profile] > input')!;
+    name.value = 'Reader';
+    name.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-add-profile]')!.click();
+    await settle();
+    answers.shift()!();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    answers.shift()!();
+    await vi.waitFor(() => expect(store.delegation!.config.profiles).toHaveLength(before + 1));
+    expect(store.delegation!.config.profiles[0]!.name).toBe('Reader');
+  } finally {
     await close(shown);
   }
 });

@@ -7,6 +7,7 @@ import { setLocaleSetting } from './i18n.svelte';
 import type { Store } from './store.svelte';
 import { acceptItems, acceptProject } from './contact-accept';
 import { mergeAsks } from './contact-inbox';
+import { threadList } from '../test/thread-list';
 
 /** A machine and what its core answered to `contacts.get`. */
 function holding(id: string, group: { id: string; self: string; botsHome?: string } | null, contacts: string[], asks: string[] = []): MachineContacts {
@@ -58,8 +59,8 @@ test('a refused contact link reads in the language the page speaks when it is sh
 });
 
 const project = (id: string, name: string, extra: Partial<Project> = {}) => ({ id, name, path: `/src/${name}`, createdAt: 0, ...extra }) as Project;
-const thread = (id: string, projectId: string, updatedAt: number) => ({ id, projectId, updatedAt, archived: false }) as unknown as ThreadSummary;
-const store = (projects: Project[], threads: ThreadSummary[]) => ({ projects, threads }) as unknown as Store;
+const thread = (id: string, projectId: string, lastUserMessageAt: number) => ({ id, projectId, lastUserMessageAt, archived: false }) as unknown as ThreadSummary;
+const store = (projects: Project[], threads: ThreadSummary[]) => ({ projects, ...threadList(threads) }) as unknown as Store;
 const request = (extra: Partial<ContactRequest> = {}) => ({ id: 'r', from: { project: 'website' }, ...extra }) as ContactRequest;
 
 const projects = [project('p-drafts', 'Drafts', { kind: 'drafts' }), project('p-old', 'old', { archived: true } as Partial<Project>), project('p-notes', 'notes'), project('p-site', 'Website'), project('p-boite', 'boite')];

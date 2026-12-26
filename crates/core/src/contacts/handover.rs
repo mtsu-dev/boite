@@ -148,7 +148,7 @@ async fn hand(app: &'static App, from: &Member, offer: Offer) -> Result<Answer> 
     })?;
     if let Some(coming) = called {
         // The contact may have followed the call that this machine did not hear the end of.
-        tokio::spawn(seat(app, coming, hello::Call::Resume));
+        host::task::spawn(seat(app, coming, hello::Call::Resume));
     }
     let url = invite::own_url(app, &own(app).await, false)?;
     let internet = funnel::shown(app).map(|funnel| funnel.url);
@@ -203,7 +203,7 @@ async fn dial(app: &'static App, from: &Member, id: String) -> Result<()> {
     let Some(coming) = coming else { return Ok(()) };
     let (name, url) = (coming.contact.name.clone(), coming.url.clone().unwrap_or_default());
     // It goes on when that takes longer: the contact may have followed by then.
-    let called = tokio::spawn(seat(app, coming, hello::Call::Probe));
+    let called = host::task::spawn(seat(app, coming, hello::Call::Probe));
     let why = match timeout(PROBE, called).await {
         Ok(Ok(None)) => return Ok(()),
         Ok(Ok(Some(why))) => why,
@@ -231,7 +231,7 @@ pub fn resume(app: &'static App) {
         left.retain(|one| one.dialed && one.url.is_some() && is_on(view) && !is_here(one));
         Ok(left)
     };
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let mut wait = FAR[0];
         while let Some(left) = app.read(left).ok().filter(|left: &Vec<Coming>| !left.is_empty()) {
             for coming in left {

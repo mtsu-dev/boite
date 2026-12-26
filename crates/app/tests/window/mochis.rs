@@ -15,12 +15,12 @@ use serde_json::{Value, from_value, json};
 const RED: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAEElEQVR4nGM4YaMBQQxYWACj8gqNnuHqhwAAAABJRU5ErkJggg==";
 
 impl Core {
-    fn call<M: Method>(&self, params: Value) -> M::Answer {
+    pub(super) fn call<M: Method>(&self, params: Value) -> M::Answer {
         self.runtime.block_on(self.client.call::<M>(&from_value(params).unwrap())).unwrap()
     }
 
     /// A mochi of this name, that wears a picture or a robot of its own.
-    fn mochi(&self, name: &str, picture: Option<&str>) -> MochiId {
+    pub fn mochi(&self, name: &str, picture: Option<&str>) -> MochiId {
         let accounts = self.call::<accounts::List>(json!({}));
         let account = accounts.iter().find(|account| account.provider_id == "echo").unwrap().id;
         let avatar = picture.map(|picture| {
@@ -44,6 +44,19 @@ impl Window<'_> {
         // The page glides there.
         self.harness.run_steps(30);
         self.click(name);
+    }
+
+    /// Opens a page of the settings.
+    pub fn page(&mut self, name: &str) {
+        self.click("Settings");
+        self.click(name);
+    }
+
+    /// Shows one of the parts of a page.
+    pub fn part(&mut self, name: &str) {
+        self.until(name, |window| window.query_by_role_and_label(Role::Tab, name).is_some());
+        self.harness.get_by_role_and_label(Role::Tab, name).click();
+        self.harness.step();
     }
 
     /// Presses the row of the panel with this name, which the list has too.
@@ -208,6 +221,7 @@ fn the_key_of_a_remote_access_is_shown_once() {
     window.press("Olive, Done");
     window.press("Olive's settings");
     window.fill("Add remote access", "Hosted");
+    window.reach("Add");
     window.reach("Hide token");
     window.gone("Hide token");
     let made = core.call::<Get>(json!({})).remote_accesses;
@@ -224,6 +238,8 @@ fn a_person_makes_a_mochi_and_approves_that_of_an_agent() {
     let thread: ThreadId = core.conversation("Help", "/say Hello.");
     let mut window = core.window();
     window.click("New mochi");
+    window.see("Engine settings");
+    window.press("New mochi");
     window.fill("Name", "Mira");
     window.reach("Create");
     window.see("Mira's settings");

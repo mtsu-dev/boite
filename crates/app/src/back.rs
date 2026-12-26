@@ -7,7 +7,8 @@ use crate::{
 use api::{
     MessageId, ThreadId,
     branches::{PointParams, Rewind, RewindParams, Unrewind},
-    messages::Attachment,
+    composer::Queued,
+    messages::{Attachment, Kind},
     turns::{Start, StartParams},
 };
 
@@ -26,6 +27,17 @@ pub fn take(link: &Link, thread_id: ThreadId, message_id: MessageId, edit: bool)
             }
             Err(reason) => News::Refused(reason),
         }
+    });
+}
+
+/// Takes a prompt out for this one, which goes in its place once that is done.
+pub fn replace(link: &Link, thread_id: ThreadId, message_id: MessageId, prompt: Queued) {
+    let images = prompt.attachments.iter().any(|file| file.kind == Kind::Image);
+    let params = RewindParams { point: PointParams { thread_id, message_id }, keep: true, images };
+    link.try_ask::<Rewind>(params, move |answer| {
+        let taken = answer.map_err(|problem| problem.message);
+        let read = taken.and_then(|taken| taken.thread.read().map_err(|error| error.to_string()));
+        News::Replaced(thread_id, message_id, prompt.into(), read.map(|thread| Box::new(Conversation::from(thread))))
     });
 }
 
