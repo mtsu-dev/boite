@@ -25,7 +25,7 @@ const BUTTONS: Array<{ name: string; component: Component<any>; props: Record<st
 
 describe.each(BUTTONS)('the copy button of $name on a plain HTTP page', ({ component, props, open, button, text }) => {
   function click() {
-    const store = { owner: false, connection: 'ready', threads: [], reportError: vi.fn() };
+    const store = { owner: false, connection: 'ready', threads: [], rowOf: () => undefined, reportError: vi.fn() };
     running = mount(component, { target: document.body, props: { store, threadId: 'thread', ...props } });
     flushSync();
     if (open) document.querySelector<HTMLButtonElement>(open)!.click();

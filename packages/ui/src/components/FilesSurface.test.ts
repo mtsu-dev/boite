@@ -60,9 +60,9 @@ test('the filter names its scope, and a miss offers a search of the whole projec
   try {
     await vi.waitFor(() => expect(row('src')).not.toBeNull());
     const filter = document.querySelector<HTMLInputElement>('[data-testid=files-filter]')!;
-    expect(filter.placeholder).toBe('Loaded rows');
+    expect(filter.placeholder).toBe('Filter files');
     await typeIn(filter, 'target');
-    expect(document.querySelector('[data-testid=files-empty]')?.textContent).toBe('No loaded row matches');
+    expect(document.querySelector('[data-testid=files-empty]')?.textContent).toBe('Nothing matches in the open folders');
     document.querySelector<HTMLButtonElement>('[data-testid=files-search]')!.click();
     await vi.waitFor(() => expect(row('src/lib/deep-target.ts')).not.toBeNull());
     // The folders on the way open; node_modules is never walked.

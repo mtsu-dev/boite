@@ -12,12 +12,12 @@ use super::{
     Old,
     marks::{ASLEEP, DONE, OUTLINE, WORDS, came, in_parts, mark, moved},
     notice, rows,
-    trash::{in_trash, is_deleted, is_known},
+    trash::{is_deleted, is_known},
 };
 use crate::{
     background, council,
     error::{Result, log},
-    goals, messages, mochis, pulls,
+    goals, messages, mochis, order, pulls,
     store::{Db, Tx},
     team, threads, titles, transcripts, turns, workflows,
 };
@@ -92,7 +92,7 @@ impl Old {
         let [left, asleep, apart] = self.app.read(|view| in_parts(view))?;
         let mut order = ids.into_iter().filter(|id| left.contains(id)).collect::<Vec<_>>();
         // The others stay as they were: those that a person sees first, first.
-        order.sort_by_key(|id| !first.contains(id));
+        order::by_key(&mut order, |id| !first.contains(id));
         log!(Info, "import: {} conversations are to come", order.len());
         self.app.coming.expect(order, first, [asleep, apart]);
         Ok(())
@@ -175,16 +175,13 @@ impl Old {
             }
             coming.rest(PAUSE);
         }
-        let gone = self.app.write(|tx| {
-            let before = in_trash(tx)?;
-            threads::tidy(tx)?;
-            Ok(before - in_trash(tx)?)
-        })?;
+        self.app.write(threads::watch)?;
+        let gone = threads::tidy(self.app)?;
         if gone > 0 {
             log!("import: {gone} conversations left the trash: the settings keep none that was deleted that long ago");
         }
         // Whether a child is over is only known with its turns and its letters.
-        team::sweep(self.app)?;
+        team::sweep(self.app);
         let whole = self.whole()?;
         self.app.write(|tx| tx.put_document(DONE, &whole))?;
         log!(Info, "import: the words of {} conversations in the trash stay in that journal", coming.asleep());

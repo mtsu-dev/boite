@@ -62,7 +62,7 @@ pub async fn point(boite: &Boite, rest: &[String]) -> Result<Said> {
 }
 
 fn line(Pointed { end, steps, frames, seconds, model }: &Pointed) -> Result<String> {
-    let end = serde_json::to_value(end)?;
+    let end = api::to_value(&end)?;
     let s = |count: &u32| if *count == 1 { "" } else { "s" };
     let model = model.as_ref().map(|model| format!(" ({model})")).unwrap_or_default();
     Ok(format!(

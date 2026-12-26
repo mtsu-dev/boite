@@ -114,7 +114,7 @@ pub fn settle(app: &'static App) {
     });
     let Ok(Some((host, ready))) = ready else { return };
     for known in ready.into_iter().filter(|known| is_turn(app, &host.card.core_id, &known.core_id)) {
-        tokio::spawn(go(app, host.clone(), known));
+        host::task::spawn(go(app, host.clone(), known));
     }
 }
 

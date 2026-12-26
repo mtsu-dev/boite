@@ -213,6 +213,7 @@ pub async fn open(
         client_request_id: None,
         preparation_id: None,
         subscribe: false,
+        first: None,
     };
     let thread = threads::create(Ctx { app, caller: Caller::Core, client: NOBODY }, new, None, |tx, id| {
         if made(tx)?.is_some() {

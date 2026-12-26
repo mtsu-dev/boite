@@ -376,7 +376,11 @@ fn check(tx: &Tx, profile: &Profile) -> Result<()> {
     let provider = tx.app.providers.get(&profile.provider_id)?;
     let account = tx.get::<Account>(profile.account_id)?;
     if account.provider_id != provider.id {
-        refuse!("The account {} is not one of {}.", account.label, provider.name);
+        refuse!(
+            { "says": "account-provider", "account": account.label, "name": provider.name },
+            "The account {} is not one of {}.",
+            account.label, provider.name
+        );
     }
     if profile.model.trim().is_empty() {
         refuse!("A subagent model needs a name.");

@@ -145,6 +145,11 @@ test('drafts survive reload and composer menus stay above the chrome', async () 
     await escape(page);
     await page.type('[data-testid=composer-input]', 'Unsent reply');
 
+    // The code of the panel may still be on its way, and a stand-in then holds its room without a slide.
+    await page.click('[data-testid=panel-toggle]');
+    await page.waitFor('document.querySelector("[data-testid=right-panel]")');
+    await page.click('[data-testid=panel-close]');
+    await page.waitFor('!document.querySelector("[data-testid=right-panel]")');
     // The panel's animations as they start: a slow runner can read the panel
     // after its slide ended, when `.entered` has already set it to none.
     await page.evaluate(`(() => { window.panelAnimations = []; document.addEventListener('animationstart', (event) => {

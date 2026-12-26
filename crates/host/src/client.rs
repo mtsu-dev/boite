@@ -83,7 +83,7 @@ impl Host {
             Link { dir: dir.into(), program: program.into(), outbox, children: children.clone(), stopped: false };
         let begin = Arc::new(Notify::new());
         let begun = begin.clone();
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             begun.notified().await;
             link.keep(stream).await;
         });

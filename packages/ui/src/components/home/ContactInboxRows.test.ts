@@ -5,6 +5,7 @@ import { FakeClient } from '../../lib/fake-client';
 import { Store, store as primary } from '../../lib/store.svelte';
 import { workspace } from '../../lib/workspace.svelte';
 import ContactInboxRows from './ContactInboxRows.svelte';
+import { PromptObserver } from '../../test/resize-observer';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let stores: Store[] = [];
@@ -41,6 +42,7 @@ const one = <T extends HTMLElement>(testid: string) => document.querySelector<T>
 
 /** jsdom lays nothing out: the clamp's box reports `lines` of text behind a four-line window. */
 function lay(lines: number) {
+  vi.stubGlobal('ResizeObserver', PromptObserver);
   const line = 20;
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('body') ? lines * line : 0; });
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('body') ? Math.min(lines, 4) * line : 0; });

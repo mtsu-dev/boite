@@ -3,7 +3,8 @@ import { DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, type Settings } from 
 import { browserBridge } from './browser-bridge';
 import { browserProfiles } from './browser-profiles.svelte';
 import { work } from './work-prefs.svelte';
-import { PANEL_DEFAULT, PANEL_MIN, PANEL_STORAGE_KEY, PANEL_VERSION, PANEL_WIDTH_KEY, RightPanelStore, clampPanel, panelOverChat } from './right-panel.svelte';
+import { PANEL_DEFAULT, PANEL_MIN, PANEL_STORAGE_KEY, PANEL_VERSION, PANEL_WIDTH_KEY, RightPanelStore, clampPanel, panelOverChat, panelSibling } from './right-panel.svelte';
+import { tourDrawn } from './onboarding.svelte';
 import { ZOOM_DEFAULT } from './zoom';
 import { label, tooltip } from './surface-labels';
 
@@ -522,6 +523,17 @@ describe('the right panel', () => {
     expect(panelOverChat(1024, 312 + 240)).toBe(true);
     expect(panelOverChat(1600, 0)).toBe(false);
     expect(panelOverChat(980, 0)).toBe(true);
+  });
+
+  test('the guide on screen counts as a column: the panel never crushes the chat between them', () => {
+    const layout = { sidebarCollapsed: false, sidebarWidth: 312, isNamedAgents: false };
+    const alone = panelSibling(layout as never, 1440);
+    const gone = tourDrawn();
+    expect(panelSibling(layout as never, 1440)).toBe(alone + 456);
+    expect(panelOverChat(1440, panelSibling(layout as never, 1440))).toBe(true);
+    expect(panelSibling(layout as never, 720)).toBe(0);
+    gone();
+    expect(panelSibling(layout as never, 1440)).toBe(alone);
   });
 
   test('a browser tab remembers its zoom, and only a real rung of the ladder', () => {

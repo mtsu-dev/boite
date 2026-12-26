@@ -8,7 +8,7 @@
   let sent = $state(false);
   let open = $state(false);
   let attempt: { text: string; id: string } | null = null;
-  const source = $derived(store.threads.find(item => item.id === thread.forkOrigin?.threadId));
+  const source = $derived(thread.forkOrigin ? store.rowOf(thread.forkOrigin.threadId) : undefined);
   const unavailable = $derived(store.connection !== 'ready' || thread.archived || !source || source.archived);
   async function submit() {
     if (pending || unavailable || !summary.trim() || summary.length > 4000) return;

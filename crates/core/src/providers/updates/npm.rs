@@ -119,8 +119,9 @@ impl Package {
     pub fn check_place(&self, name: &str) -> Result<()> {
         let around = self.folder.parent().into_iter().chain(self.commands.exists().then_some(&*self.commands));
         let Some(closed) = around.into_iter().find(|folder| !host::can_write(folder)) else { return Ok(()) };
-        let (prefix, closed, user) = (self.prefix.display(), closed.display(), user());
+        let (prefix, closed, user) = (self.prefix.to_string_lossy(), closed.to_string_lossy(), user());
         refuse!(
+            { "says": "update-prefix", "name": name, "prefix": prefix, "user": user, "closed": closed },
             "{name} is installed under {prefix}, and {user} cannot write {closed}, so its updater cannot replace it. \
              Install it under an npm prefix {user} owns and put that prefix's bin directory first on the core's PATH."
         )

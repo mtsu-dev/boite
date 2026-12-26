@@ -31,7 +31,7 @@
     color: var(--color-foreground);
     font-size: var(--text-sm);
     white-space: nowrap;
-    animation: rise var(--motion-duration) var(--motion-curve);
+    animation: rise var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
   /* A finger gets the platform's 44 px around it. */
   .jump::after { content: ''; position: absolute; inset: min(-1px, calc((100% - var(--touch-target)) / 2 - 1px)) -4px; border-radius: var(--radius-full); }

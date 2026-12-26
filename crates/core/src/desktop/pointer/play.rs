@@ -12,11 +12,11 @@ use crate::{update::VERSION, windows::picture::jpeg_bytes};
 use anyhow::{Context, Result, bail, ensure};
 use api::desktop::{End, Pointed, Until};
 use host::desktop::{Area, Motion, Mouse};
+use host::task::{Task, spawn_blocking};
 use image::RgbImage;
 use std::time::Duration;
 use tokio::{
     sync::{mpsc, oneshot},
-    task::{JoinHandle, spawn_blocking},
     time::{Instant, sleep, sleep_until, timeout},
 };
 
@@ -51,7 +51,7 @@ struct Ask {
 /// A mouse on a thread of its own: its display answers at once, and nobody else waits for it.
 struct Hand {
     asks: mpsc::UnboundedSender<Ask>,
-    holds: JoinHandle<()>,
+    holds: Task<()>,
 }
 
 impl Hand {

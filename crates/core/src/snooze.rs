@@ -1,7 +1,7 @@
 //! A conversation put aside until later. It comes back at that moment, or earlier if something waits for a person.
 
 use crate::{
-    error::{Error, Result},
+    error::{Result, refuse},
     store::Tx,
     timers::{self, Timer},
 };
@@ -9,7 +9,6 @@ use api::{
     ThreadId, Time,
     threads::{SnoozeParams, Thread},
 };
-use serde_json::json;
 use std::time::Duration;
 
 const LONGEST: Duration = Duration::from_secs(366 * 24 * 60 * 60);
@@ -17,21 +16,33 @@ const LONGEST: Duration = Duration::from_secs(366 * 24 * 60 * 60);
 pub fn snooze(tx: &mut Tx, SnoozeParams { thread_id, until }: SnoozeParams) -> Result<Thread> {
     let thread = tx.get::<Thread>(thread_id)?;
     if let Some(until) = until {
-        let refused = |field: &str, expected: &str, why: String| {
-            let data = json!({ "threadId": thread_id, "field": field, "expected": expected });
-            Err(Error::Because(why, data))
-        };
         if thread.incognito {
-            let why = format!("threadId: {thread_id} is an incognito conversation, which no list shows");
-            return refused("threadId", "a thread that is not incognito", why);
+            refuse!(
+                { "threadId": thread_id, "field": "threadId", "expected": "a thread that is not incognito" },
+                "threadId: {thread_id} is an incognito conversation, which no list shows"
+            );
         }
         if thread.archived {
-            let why = format!("threadId: {thread_id} is archived; restore it before putting it off");
-            return refused("threadId", "a thread that is not archived", why);
+            refuse!(
+                {
+                    "says": "archived-snooze",
+                    "threadId": thread_id,
+                    "field": "threadId",
+                    "expected": "a thread that is not archived"
+                },
+                "threadId: {thread_id} is archived; restore it before putting it off"
+            );
         }
         if until <= tx.now || until > tx.now + LONGEST {
-            let why = "Choose a moment within a year from now.".into();
-            return refused("until", "a future timestamp within a year, or null", why);
+            refuse!(
+                {
+                    "says": "snooze-when",
+                    "threadId": thread_id,
+                    "field": "until",
+                    "expected": "a future timestamp within a year, or null"
+                },
+                "Choose a moment within a year from now."
+            );
         }
         timers::set(tx, &Timer::Snooze(thread_id), until)?;
     }

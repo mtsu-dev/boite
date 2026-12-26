@@ -3,7 +3,7 @@
 use super::{Drawn, LARGEST, SIDES, boards::Board, draw, framed, kiwi, stem};
 use crate::{
     error::{Result, refuse},
-    policy,
+    order, policy,
     providers::unzip,
     web,
     words::{self, escaped},
@@ -63,13 +63,18 @@ fn named(url: &str) -> Result<(String, Option<String>)> {
     let is_theirs = |host: &str| host == "figma.com" || host.ends_with(".figma.com");
     let address = address
         .filter(|to| to.scheme_str() == Some("https") && to.host().is_some_and(|host| is_theirs(&host.to_lowercase())));
-    let Some(address) = address else { refuse!("{url} is not an address of figma.com.") };
+    let Some(address) = address else {
+        refuse!({ "says": "figma-address", "url": url }, "{url} is not an address of figma.com.")
+    };
     let mut path = address.path().split('/').skip(1);
     let plain =
         |key: &&str| !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte));
     let key = path.next().filter(|kind| matches!(*kind, "design" | "file" | "proto")).and_then(|_| path.next());
     let Some(key) = key.filter(plain) else {
-        refuse!("{url} names no file of Figma: its address is https://www.figma.com/design/<file>/<name>.");
+        refuse!(
+            { "says": "figma-file", "url": url },
+            "{url} names no file of Figma: its address is https://www.figma.com/design/<file>/<name>."
+        );
     };
     let node = address.query().unwrap_or_default().split('&').find_map(|part| part.strip_prefix("node-id="));
     let node = node.map(|node| percent_decode_str(node).decode_utf8_lossy().replace('-', ":"));
@@ -82,23 +87,38 @@ pub async fn fetch(url: &str, token: Option<&str>) -> Result<Fetched> {
     let known = env::var("FIGMA_TOKEN").ok();
     let mut tokens = [token, known.as_deref()].into_iter().flatten().map(str::trim);
     let Some(token) = tokens.find(|token| !token.is_empty()) else {
-        refuse!("Figma asks who reads its files: give a personal access token, or set FIGMA_TOKEN for the core.");
+        refuse!(
+            { "says": "figma-token" },
+            "Figma asks who reads its files: give a personal access token, or set FIGMA_TOKEN for the core."
+        );
     };
-    let Ok(mut token) = HeaderValue::from_str(token) else { refuse!("That is not a token of Figma.") };
+    let Ok(mut token) = HeaderValue::from_str(token) else {
+        refuse!({ "says": "figma-token-wrong" }, "That is not a token of Figma.")
+    };
     token.set_sensitive(true);
     let part = node.as_ref().map(|node| format!("/nodes?ids={}", escaped(node))).unwrap_or_default();
     let address = format!("https://api.figma.com/v1/files/{key}{part}");
     let request = Request::get(address).header("X-Figma-Token", token).body(vec![])?;
     let answer = match web::whole(web::open(request), LIMIT, LARGEST as usize).await {
         Ok(answer) => answer,
-        Err(error) => refuse!("Figma does not answer: {error}."),
+        Err(error) => refuse!(
+            { "says": "figma-silent", "error": error.to_string() },
+            "Figma does not answer: {error}."
+        ),
     };
     if answer.status() != StatusCode::OK {
-        refuse!("Figma answers HTTP {} for this file.", answer.status().as_u16());
+        refuse!(
+            { "says": "figma-http", "status": answer.status().as_u16() },
+            "Figma answers HTTP {} for this file.",
+            answer.status().as_u16()
+        );
     }
     let mut said: Value = match serde_json::from_slice(answer.body()) {
         Ok(said) => said,
-        Err(error) => refuse!("What Figma answers cannot be read: {error}."),
+        Err(error) => refuse!(
+            { "says": "figma-unreadable", "error": error.to_string() },
+            "What Figma answers cannot be read: {error}."
+        ),
     };
     let tree = match &node {
         Some(node) => {
@@ -111,7 +131,7 @@ pub async fn fetch(url: &str, token: Option<&str>) -> Result<Fetched> {
         None => said["document"].take(),
     };
     if !tree.is_object() {
-        refuse!("Figma has nothing at this address.");
+        refuse!({ "says": "figma-nothing" }, "Figma has nothing at this address.");
     }
     Ok(Fetched { key, node, name: said["name"].as_str().map(Into::into), tree })
 }
@@ -122,7 +142,7 @@ impl Fetched {
         let mut drawn = Drawn::default();
         draw::all(screens(vec![spelled(&tree, None, 0)]), &HashMap::new(), &mut drawn);
         if drawn.boards.is_empty() {
-            refuse!("The file of Figma has no frame that shows.");
+            refuse!({ "says": "figma-frames" }, "The file of Figma has no frame that shows.");
         }
         let node = node.map(|node| format!("?node-id={}", escaped(&node))).unwrap_or_default();
         drawn.origin = Some(format!("https://www.figma.com/design/{key}{node}"));
@@ -158,12 +178,15 @@ pub fn file(bytes: Vec<u8>, origin: Option<String>) -> Result<Drawn> {
     match tree.map(|tree| kiwi::read(&tree, LARGEST)) {
         Some(Ok(message)) => draw::all(screens(grown(&message)), &pictures, &mut drawn),
         Some(Err(error)) if preview => drawn.warnings.push(format!("Its frames cannot be read: {error}.")),
-        Some(Err(error)) => refuse!("Boite could not decode any frames from this .fig file: {error}."),
+        Some(Err(error)) => refuse!(
+            { "says": "fig-error", "error": error.to_string() },
+            "Boite could not decode any frames from this .fig file: {error}."
+        ),
         None => {}
     }
     if drawn.boards.is_empty() {
         if !preview {
-            refuse!("Boite could not decode any frames from this .fig file.");
+            refuse!({ "says": "fig-frames" }, "Boite could not decode any frames from this .fig file.");
         }
         drawn.warnings.push("No editable vector frames decoded; showing .fig thumbnail preview.".into());
         let name = drawn.name.as_deref().or(drawn.origin.as_deref().map(stem)).unwrap_or("Figma");
@@ -181,7 +204,10 @@ pub fn file(bytes: Vec<u8>, origin: Option<String>) -> Result<Drawn> {
 pub fn opened(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     match unzip(bytes, LARGEST) {
         Ok(files) => Ok(files),
-        Err(error) => refuse!("The archive cannot be opened: {error}."),
+        Err(error) => refuse!(
+            { "says": "import-archive", "error": error.to_string() },
+            "The archive cannot be opened: {error}."
+        ),
     }
 }
 
@@ -223,7 +249,7 @@ pub fn copied(html: &str) -> Option<anyhow::Result<Drawn>> {
 fn grown(message: &Value) -> Vec<Node> {
     let id = |of: &Value| of.is_object().then(|| (of["sessionID"].as_u64(), of["localID"].as_u64()));
     let mut listed: Vec<_> = message["nodeChanges"].as_array().into_iter().flatten().collect();
-    listed.sort_by_key(|node| node["parentIndex"]["position"].as_str().unwrap_or_default());
+    order::by_key(&mut listed, |node| node["parentIndex"]["position"].as_str().unwrap_or_default());
     let known: HashMap<_, _> = listed.iter().filter_map(|node| Some((id(&node["guid"])?, *node))).collect();
     let (mut roots, mut inside) = (vec![], HashMap::<_, Vec<&Value>>::new());
     for node in listed {

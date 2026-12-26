@@ -53,7 +53,7 @@
 {:else if pending}
   {@render pending()}
 {:else}
-  <p class="deferred" class:floating role="status" aria-busy="true" data-testid="deferred-loading">{strings.parts.loading}</p>
+  <p class="deferred loading-notice" class:floating role="status" aria-busy="true" data-testid="deferred-loading">{strings.parts.loading}</p>
 {/if}
 
 <style>

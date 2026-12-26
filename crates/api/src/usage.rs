@@ -4,7 +4,7 @@ use crate::{
     DEVICE, ProjectId, ThreadId, Time, TurnId, call::methods, none, rules::given, threads::AboutParams, turns::Usage,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
-use serde_json::{Value, from_value};
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// How many turns [`OfThread`] tells one by one, the last ones.
@@ -32,7 +32,7 @@ pub struct Totals {
 fn edges<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Time>, D::Error> {
     let wrong =
         |_| D::Error::custom(format!("expected 2 to {MOST_EDGES} strictly ascending timestamps in milliseconds"));
-    from_value(Value::deserialize(from)?).map_err(wrong)
+    crate::from_value(&Value::deserialize(from)?).map_err(wrong)
 }
 
 /// `null` is not the same as none: a client that means one agent never gets the spending of all.

@@ -23,7 +23,7 @@ use std::path::PathBuf;
 /// A file that is lent, with what only this side knows of it.
 #[derive(Serialize, Deserialize)]
 struct Lent {
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "api::apart")]
     shown: Override,
     /// The folder it is in.
     root: PathBuf,

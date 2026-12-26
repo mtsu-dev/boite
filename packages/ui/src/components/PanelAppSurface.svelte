@@ -27,7 +27,7 @@
   onDestroy(() => { disposed = true; });
 
   const ownerThread = $derived(app?.threadId);
-  const maintainer = $derived(ownerThread && store.threads.find(thread => thread.id === ownerThread)?.title);
+  const maintainer = $derived(ownerThread && store.rowOf(ownerThread)?.title);
   const owner = $derived(store.principal === 'owner');
   const pending = $derived(owner ? app?.sources.filter(source => !source.approved).length : 0);
   const errors = $derived(app?.sources.filter(source => source.error).length);
@@ -156,7 +156,7 @@
 {:else if failure}
   <section role="alert">{failure}<button type="button" onclick={() => retry++}>{strings.common.retry}</button></section>
 {:else}
-  <p class="muted" role="status">{strings.parts.loading}</p>
+  <p class="muted loading-notice" role="status">{strings.parts.loading}</p>
 {/if}
 
 <style>

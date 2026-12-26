@@ -74,7 +74,10 @@ pub async fn bun(app: &'static App, heard: impl Fn(f64)) -> Result<PathBuf> {
         return Ok(given);
     }
     let Some((name, sha256, archive_bytes, bytes)) = published(OS, ARCH) else {
-        refuse!("There is no {NAME} for {OS} on {ARCH}, which this plugin runs with.");
+        refuse!(
+            { "says": "plugin-runtime", "runtime": NAME, "os": OS, "arch": ARCH },
+            "There is no {NAME} for {OS} on {ARCH}, which this plugin runs with."
+        );
     };
     let home = home(app);
     let _alone = app.repositories.lock(home.clone()).await;

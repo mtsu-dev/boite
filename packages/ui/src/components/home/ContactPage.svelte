@@ -457,7 +457,7 @@
   .drawer { position: absolute; z-index: 4; inset: 0 0 0 auto; display: flex; flex-direction: column; width: min(var(--drawer-width), 100%); min-height: 0; background: var(--color-background); border-left: 1px solid var(--color-border); box-shadow: var(--shadow-overlay); transform: translateX(100%); visibility: hidden; transition: transform var(--dur-3) var(--ease-out-quint), visibility 0s linear var(--dur-3); }
   .open .drawer { transform: none; visibility: visible; transition: transform var(--dur-3) var(--ease-out-quint), visibility 0s; }
   .scrim { position: absolute; z-index: 3; inset: 0; display: none; width: auto; height: auto; padding: 0; border: 0; border-radius: 0; background: var(--sheet-scrim); }
-  .open .scrim { display: block; animation: fade var(--dur-2) var(--ease-out-quint); }
+  .open .scrim { display: block; animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   .drawer-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-height: 65px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--color-border); }
   .drawer-head h2 { margin: 0; font-size: var(--text-md); outline: none; }
   /* The cards keep the settings grammar (settings.css) in a column the drawer's width. */

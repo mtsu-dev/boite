@@ -115,13 +115,18 @@ pub async fn recover(ctx: Ctx, asked: RecoverParams) -> Result<Json<Thread>> {
         return look_again(ctx.app, &thread).await;
     }
     if is_there(&thread.cwd).await {
-        let message = format!("The folder {} is there: there is nothing to recover.", thread.cwd);
-        return Err(unfit(thread_id, "threadId", "a conversation whose folder is gone", message));
+        let expected = "a conversation whose folder is gone";
+        refuse!(
+            { "says": "folder-there", "folder": thread.cwd, "threadId": thread_id, "field": "threadId", "expected": expected },
+            "The folder {} is there: there is nothing to recover.", thread.cwd
+        );
     }
     let own = thread.project_id.filter(|_| thread.agent_session_id.is_none());
     let Some(own) = own else {
-        let message = "A mochi keeps its folder: put it back, then check again.";
-        return Err(unfit(thread_id, "threadId", "a conversation of a project", message));
+        refuse!(
+            { "says": "folder-mochi", "threadId": thread_id, "field": "threadId", "expected": "a conversation of a project" },
+            "A mochi keeps its folder: put it back, then check again."
+        );
     };
     let place = if action == FolderAction::Folder {
         in_folder(ctx, &thread, project_id).await?
@@ -201,8 +206,11 @@ async fn in_folder(ctx: Ctx, thread: &Thread, project: Option<ProjectId>) -> Res
 async fn in_worktree(ctx: Ctx, thread: &Thread, project: ProjectId) -> Result<Place> {
     let project = with_folder(ctx.app, thread, project).await?;
     if !has_git(&project).await {
-        let message = format!("{} is not a git repository: a worktree needs one. Choose another folder.", project.path);
-        return Err(unfit(thread.id, "projectId", "a project in a git repository", message));
+        let expected = "a project in a git repository";
+        refuse!(
+            { "says": "worktree-git", "folder": project.path, "threadId": thread.id, "field": "projectId", "expected": expected },
+            "{} is not a git repository: a worktree needs one. Choose another folder.", project.path
+        );
     }
     let mut start = back(ctx.app, Some(&project), thread).await?;
     if let (None, Some(branch)) = (&start, &thread.branch) {
@@ -248,15 +256,25 @@ async fn with_folder(app: &'static App, thread: &Thread, project: ProjectId) -> 
     if is_there(&project.path).await {
         return Ok(project);
     }
-    let message = format!("The folder {} of project {} does not exist.", project.path, project.name);
-    Err(unfit(thread.id, "projectId", "a project whose folder exists", message))
+    let Project { name, path, .. } = project;
+    refuse!(
+        {
+            "says": "project-folder",
+            "name": name,
+            "folder": path,
+            "threadId": thread.id,
+            "field": "projectId",
+            "expected": "a project whose folder exists"
+        },
+        "The folder {path} of project {name} does not exist."
+    )
 }
 
 /// Git and the disk took their time, and the conversation may have gone on meanwhile.
 fn still(tx: &Tx, before: &Thread) -> Result<Thread> {
     let now = movable(tx, before.id)?;
     if (now.project_id, &now.cwd) != (before.project_id, &before.cwd) {
-        refuse!("This conversation moved to {} meanwhile.", now.cwd);
+        refuse!({ "says": "thread-moved", "folder": now.cwd }, "This conversation moved to {} meanwhile.", now.cwd);
     }
     Ok(now)
 }

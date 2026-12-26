@@ -36,7 +36,7 @@
   /* The decoded copy is already opaque underneath, so the background never flashes through. */
   .leaving {
     opacity: 0;
-    animation: clear-blur var(--dur-2) var(--ease-out-quint) both;
+    animation: clear-blur var(--dur-2) var(--ease-out-quint) var(--motion-lead) both;
   }
 
   @keyframes clear-blur {

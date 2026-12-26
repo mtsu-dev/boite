@@ -72,13 +72,16 @@ pub async fn install(Ctx { app, .. }: Ctx, InstallParams { id, grants }: Install
             disk::OnDisk::Rejected(why) => {
                 let again = "Remove it, then add it again from its URL.";
                 let text = format!("{id} was refused ({}). {again}", why.message);
-                return Err(Error::Because(text, serde_json::to_value(why)?));
+                return Err(Error::Because(text, api::to_value(&why)?));
             }
             other => match other.installed() {
                 Some(Installed { manifest, source: Some(source), .. }) => {
                     Wanted { manifest, source: Some(source), pages: None }
                 }
-                _ => refuse!("{id} has no manifest to reinstall from. Remove it, then add it again from its URL."),
+                _ => refuse!(
+                    { "says": "plugin-manifest", "id": id },
+                    "{id} has no manifest to reinstall from. Remove it, then add it again from its URL."
+                ),
             },
         }
     };
@@ -90,7 +93,11 @@ pub fn start(app: &'static App, wanted: Wanted, grants: Option<&Value>) -> Resul
     let id = wanted.manifest.id.clone();
     let held = hold::alone(app, &id, Act::Install, "installing")?;
     if wanted.manifest.executable.is_some() && brings::artifact(&wanted.manifest).is_none() {
-        refuse!("{id} has no binary for {}", brings::platform());
+        refuse!(
+            { "says": "plugin-platform", "id": id, "platform": brings::platform() },
+            "{id} has no binary for {}",
+            brings::platform()
+        );
     }
     let ticked = grants.map(|grants| choices::ticked(grants, &wanted.manifest)).transpose()?;
     let (stop, stopped) = watch::channel(false);
@@ -101,7 +108,7 @@ pub fn start(app: &'static App, wanted: Wanted, grants: Option<&Value>) -> Resul
     }
     shown::tell(app, &id);
     let state = shown::state(app, &id);
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let last = disk::look(app, &id).installed();
         let is_first = last.is_none();
         let done = work(app, wanted, last, stopped.clone(), |installed, before| {
@@ -182,13 +189,20 @@ async fn bring(app: &'static App, mut wanted: Wanted, last: Option<&Installed>) 
     let id = wanted.manifest.id.clone();
     if let Some(entry) = recommended::of(&id) {
         // On its own: whoever stops the install, or is tired of waiting, does not leave it half done.
-        let _ = timeout(LOOK, tokio::spawn(updates::check(app, &entry.manifest.id))).await;
+        let _ = timeout(LOOK, host::task::spawn(updates::check(app, &entry.manifest.id))).await;
         wanted.manifest = updates::target(app, entry, last.map(|plugin| &plugin.manifest));
     }
     let manifest = &wanted.manifest;
     let artifact = brings::artifact(manifest);
     if artifact.is_none() && manifest.executable.is_some() {
-        refuse!("{id} {} has no binary for {}", manifest.version, brings::platform());
+        refuse!(
+            {
+                "says": "plugin-platform-version", "id": id, "version": manifest.version,
+                "platform": brings::platform()
+            },
+            "{id} {} has no binary for {}",
+            manifest.version, brings::platform()
+        );
     }
     let pages = match (&manifest.provides.ui, wanted.pages.take()) {
         (None, _) => Pages::default(),
@@ -215,6 +229,7 @@ async fn pages_again(app: &'static App, manifest: &Manifest, from: Option<&Sourc
     let (id, version) = (&manifest.id, &manifest.version);
     let Some(from) = from else {
         refuse!(
+            { "says": "plugin-pages", "id": id, "version": version },
             "{id} {version} provides an interface, which only a plugin added from its repository or run with boite \
              plugin dev can bring."
         );

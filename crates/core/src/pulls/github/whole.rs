@@ -1,6 +1,7 @@
 //! All that GitHub shows of one pull request, in one answer: what a watch and a review need.
 
 use super::{Answer, LINK, LIST, Pull, ask, missing, nodes, pull, text};
+use crate::order;
 use crate::pulls::{
     address::Address,
     reading::{BaseRun, Reading, Run, RunState},
@@ -298,7 +299,7 @@ fn said(node: &Value) -> Vec<Remark> {
             ..remark(node, RemarkKind::Line { reply: node["replyTo"].is_object() })
         }));
     }
-    remarks.sort_by(|a, b| a.at.cmp(&b.at));
+    order::by(&mut remarks, |a, b| a.at.cmp(&b.at));
     remarks
 }
 

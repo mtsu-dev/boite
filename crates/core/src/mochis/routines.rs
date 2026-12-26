@@ -63,7 +63,7 @@ pub fn of_key(key: &str) -> Option<RoutineId> {
 }
 
 fn owner(tx: &Tx, asked: &SaveParams, before: Option<&Routine>) -> Result<Mochi> {
-    let named = asked.value.get("agentId").map(|id| serde_json::from_value::<MochiId>(id.clone())).transpose()?;
+    let named = asked.value.get("agentId").map(api::from_value::<MochiId>).transpose()?;
     if let Some(thread_id) = asked.thread_id {
         let own = called(tx, Who { thread_id: Some(thread_id), agent_id: None })?;
         if named.or(before.map(|routine| routine.agent_id)).is_some_and(|id| id != own.profile.id) {
@@ -102,7 +102,7 @@ fn write(
     of_agent: bool,
 ) -> Result<Routine> {
     let new = json!({ "id": RoutineId::new(), "revision": 0, "createdAt": tx.now, "enabled": true });
-    let mut fields = before.as_ref().map_or(Ok(new), serde_json::to_value)?;
+    let mut fields = before.as_ref().map_or(Ok(new), api::to_value)?;
     let state = [
         "id",
         "revision",

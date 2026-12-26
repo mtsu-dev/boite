@@ -2,6 +2,7 @@ import { untrack } from 'svelte';
 import { startDiagnosticsReport } from './diagnostics-report';
 import { RpcErrorCode, type AgentShape, type Message, type MessageId, type RpcParams, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { Client } from './client';
+import { hasUnsentDraft } from './composer-queue';
 import { RpcFailure, wasClosed, wasDropped, wasUnreachable } from './rpc-error';
 import { strings } from './strings';
 import { followDesktopOf } from './experiments';
@@ -86,6 +87,13 @@ export class Store {
     this.#raise({ message: () => title, severity: 'major', offline: false, threadId, operation: 'turn:' + turnId });
   }
 
+  /** A conversation in sight says its failed turns itself, on their error cards. */
+  failuresSeen(threadId: string): void {
+    const seen = (entry: ShownError) => entry.threadId === threadId && entry.operation?.startsWith('turn:');
+    const errors = untrack(() => this.#errors);
+    if (errors.some(seen)) this.#errors = errors.filter(entry => !seen(entry));
+  }
+
   /** A notice about this device shown on this machine's view, read again when the app's language changes. */
   deviceNotice(text: () => string, severity: 'minor' | 'major' = 'major'): void { this.#raise({ message: text, severity, offline: false, device: true }); }
 
@@ -124,6 +132,7 @@ export class Store {
   get serverUpdater() { return this.#ctx.serverUpdater; }
   /** The draft preparation whose new worktree exists now, or null. */
   preparedFolder(draft: Draft | null): string | null { return this.#ctx.draftStartup.preparedFolder(draft); }
+  goingUp(data: string): { sent: number; total: number } | null { return this.#ctx.draftStartup.uploads.going(data); }
 
   // -------------------------------------------------------------------------
   // Wiring
@@ -192,7 +201,6 @@ export class Store {
     this.coordination = null;
     this.coordinationDirectory = null;
     this.coordinationLoading = false;
-    this.coordinationSaving = false;
     this.coordinationError = null;
     ctx.delegation.delegationEpoch++;
     ctx.delegation.delegationSelectionEpoch++;
@@ -201,7 +209,6 @@ export class Store {
     this.delegationThread = null;
     this.delegationSelectedAgentId = null;
     this.delegationLoading = false;
-    this.delegationSaving = false;
     this.delegationError = null;
     ctx.workflows.reset();
     for (const off of ctx.off) off();
@@ -219,6 +226,8 @@ export class Store {
   get connection() { return this.#ctx.connection.connection; }
   get threadListIssue() { return this.#ctx.connection.threadListIssue; }
   set connection(value) { this.#ctx.connection.connection = value; }
+  /** What the page draws of `connection`: a cut under a second is not told. */
+  get connectionShown() { return this.#ctx.connection.shown.current; }
   get returns() { return this.#ctx.connection.returns; }
   get caughtUp() { return this.#ctx.connection.caughtUp; }
   get core() { return this.#ctx.connection.core; }
@@ -234,8 +243,8 @@ export class Store {
   set paired(value) { this.#ctx.connection.paired = value; }
   get localCore() { return this.#ctx.connection.localCore; }
   set localCore(value) { this.#ctx.connection.localCore = value; }
-  get canForceCoreRestart() { return this.#ctx.connection.canForceCoreRestart; }
-  forceCoreRestart() { return this.#ctx.connection.forceCoreRestart(); }
+  get canForceCoreRestart() { return this.#ctx.connection.recovery.canForceRestart; }
+  forceCoreRestart() { return this.#ctx.connection.recovery.forceRestart(); }
   get localEndpointUrl() { return this.#ctx.connection.localEndpointUrl; }
   set localEndpointUrl(value) { this.#ctx.connection.localEndpointUrl = value; }
   get environments() { return this.#ctx.connection.environments; }
@@ -249,6 +258,7 @@ export class Store {
   /** A page read from the copy, still shown after the hello until the machine's page replaces it: read-only too. */
   fromCopy(threadId: string): boolean { return this.#ctx.connection.startup.copied.has(threadId); }
   get offlineCopyNotice() { return this.offlineCopy && this.#ctx.connection.startup.overdue; } // Shown past `COPY_NOTICE_MS`: the notice says so.
+  copyAsOf(threadId: string | undefined): number | undefined { return this.#ctx.connection.startup.asOf(threadId); }
   get startupProjectIdentity() { return this.#ctx.connection.startup.projectIdentity; }
   get startupCoreId() { return this.#ctx.connection.startup.identity?.machine; }
   get startupHistory() { return this.#ctx.connection.startup.history; }
@@ -594,6 +604,11 @@ export class Store {
   get imports() { return this.#ctx.imports.imports; }
   set imports(value) { this.#ctx.imports.imports = value; }
 
+  get glances() { return this.#ctx.threads.glances; }
+  glancesOf(...args: Parameters<Threads['glancesOf']>) { return this.#ctx.threads.glancesOf(...args); }
+  rowOf(threadId: ThreadId) { return this.#ctx.threads.rowOf(threadId); }
+  /** The state every list says of a conversation: its own, its helpers' and the requests held for it. Null at rest. */
+  stateOf(threadId: ThreadId) { return this.#ctx.threads.glances.of(threadId)?.listed ?? null; }
   threadsOf(...args: Parameters<Threads['threadsOf']>) { return this.#ctx.threads.threadsOf(...args); }
   moveBlocked(threadId: ThreadId) { return this.#ctx.threads.moveBlocked(threadId); }
   subagents(threadId: ThreadId) { return this.#ctx.threads.subagents(threadId); }
@@ -737,6 +752,7 @@ export class Store {
   landedFrom(id: string): string | undefined { return this.#ctx.composer.landings.get(id); }
   steer(...args: Parameters<Composer['steer']>) { return this.#ctx.composer.steer(...args); }
   sendQueuedNow(...args: Parameters<Composer['sendQueuedNow']>) { return this.#ctx.composer.sendQueuedNow(...args); }
+  get stopping() { return this.#ctx.composer.stopping; }
   stop(...args: Parameters<Composer['stop']>) { return this.#ctx.composer.stop(...args); }
 
   // -------------------------------------------------------------------------
@@ -755,6 +771,14 @@ export class Store {
   get questionRequests() { return this.#ctx.requests.questionRequests; }
   set questionRequests(value) { this.#ctx.requests.questionRequests = value; }
 
+  get answersLeaving(): boolean { return this.#ctx.requests.leaving.size > 0; }
+  get stopLeaving(): boolean { return this.#ctx.composer.stopsLeaving > 0; }
+  /** Whether something given here still waits to reach this machine: words its core does not have, a prompt, a Stop, an answer. */
+  get unsent(): boolean {
+    const { settled } = this.#ctx.sync;
+    return this.stopLeaving || this.answersLeaving
+      || Object.values(this.composerStates).some((state) => state.sending || (!settled && (hasUnsentDraft(state) || state.queued.length > 0)));
+  }
   answerQuestion(...args: Parameters<Requests['answerQuestion']>) { return this.#ctx.requests.answerQuestion(...args); }
   skipQuestion(...args: Parameters<Requests['skipQuestion']>) { return this.#ctx.requests.skipQuestion(...args); }
   answer(...args: Parameters<Requests['answer']>) { return this.#ctx.requests.answer(...args); }
@@ -769,8 +793,6 @@ export class Store {
   set coordinationDirectory(value) { this.#ctx.delegation.coordinationDirectory = value; }
   get coordinationLoading() { return this.#ctx.delegation.coordinationLoading; }
   set coordinationLoading(value) { this.#ctx.delegation.coordinationLoading = value; }
-  get coordinationSaving() { return this.#ctx.delegation.coordinationSaving; }
-  set coordinationSaving(value) { this.#ctx.delegation.coordinationSaving = value; }
   get coordinationError() { return this.#ctx.delegation.coordinationError; }
   set coordinationError(value) { this.#ctx.delegation.coordinationError = value; }
   get delegation() { return this.#ctx.delegation.delegation; }
@@ -781,8 +803,6 @@ export class Store {
   set delegationSelectedAgentId(value) { this.#ctx.delegation.delegationSelectedAgentId = value; }
   get delegationLoading() { return this.#ctx.delegation.delegationLoading; }
   set delegationLoading(value) { this.#ctx.delegation.delegationLoading = value; }
-  get delegationSaving() { return this.#ctx.delegation.delegationSaving; }
-  set delegationSaving(value) { this.#ctx.delegation.delegationSaving = value; }
   get delegationError() { return this.#ctx.delegation.delegationError; }
   set delegationError(value) { this.#ctx.delegation.delegationError = value; }
 

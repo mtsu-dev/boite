@@ -41,26 +41,22 @@ fn a_turn_is_on_what_it_said_that_it_took() {
     });
     assert_eq!(now, [], "it has not said so yet");
     let (asked, ids) = asked(&sent);
-    let settings = json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "high" } });
     let mode = json!({ "subtype": "set_permission_mode", "mode": "bypassPermissions" });
-    assert_eq!(asked, [settings, mode], "the fast mode is for the next turn");
-    let mode = Event::Mode(Some(PermissionMode::BypassPermissions));
-    assert_eq!(talk.reads(ids.iter().map(|id| takes(id))), [Event::Effort(Some("high".into())), mode]);
+    assert_eq!(asked, [mode], "how hard and how fast it works is for the next turn");
+    assert_eq!(talk.reads([takes(&ids[0])]), [Event::Mode(Some(PermissionMode::BypassPermissions))]);
     assert!(!talk.0.considers() && talk.0.unanswered().is_none());
 
-    // A word of the prompt cannot be taken back, and it can only be slower on the way.
-    let word = Session { effort: Some("ultrathink".into()), ..wanted.clone() };
-    assert_eq!(talk.does(|codec, out| codec.retune(&wanted, &word, out)), (vec![], vec![]));
+    // It can only be slower on the way.
     let (_, sent) = talk.does(|codec, out| codec.retune(&wanted, &Session { speed: None, ..wanted.clone() }, out));
     assert_eq!(talk.reads([takes(sent[0]["request_id"].as_str().unwrap())]), [Event::Speed(None)]);
 }
 
 #[test]
 fn what_it_refuses_in_a_turn_is_not_what_the_turn_is_on() {
-    let low = on("low", None, PermissionMode::Default);
-    let mut talk = at_work(&low);
-    let high = Session { effort: Some("high".into()), ..low.clone() };
-    let (_, sent) = talk.does(|codec, out| codec.retune(&low, &high, out));
+    let fast = on("low", Some("fast"), PermissionMode::Default);
+    let mut talk = at_work(&fast);
+    let slow = Session { speed: None, ..fast.clone() };
+    let (_, sent) = talk.does(|codec, out| codec.retune(&fast, &slow, out));
     assert_eq!(talk.reads([refuses(&asked(&sent).1[0])]), []);
     assert_eq!((talk.0.is_fit(), talk.0.is_spent()), (Some(true), false), "it is asked again before the next one");
 
@@ -130,4 +126,13 @@ fn a_mode_that_it_went_to_by_itself_ends_with_the_turn() {
     assert_eq!(sent, [json!({ "subtype": "set_permission_mode", "mode": "default" })]);
     talk.reads([takes(&ids[0]), init(), result(json!({}))]);
     assert_eq!(next(&mut talk).len(), 1, "nothing but the prompt");
+}
+
+#[test]
+fn what_an_older_core_saved_is_read() {
+    let mut talk = at_work(&on("low", None, PermissionMode::Default));
+    let mut saved: Value = serde_json::from_str(talk.0.save().get()).unwrap();
+    saved["changes"] = json!({ "b9": { "Effort": "high" } });
+    talk.0 = Protocol::Claude.resume(&serde_json::value::to_raw_value(&saved).unwrap()).unwrap();
+    assert_eq!(talk.reads([takes("b9")]), []);
 }

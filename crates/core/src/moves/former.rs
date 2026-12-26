@@ -53,14 +53,14 @@ pub fn take_over(
 /// known here, so all of it is new if that machine asks again.
 pub fn answered(tx: &mut Tx, name: &str, answer: Value) -> Result<()> {
     let (id, stage) = if let Some(id) = name.strip_prefix("thread-machine-receipt:") {
-        let stage = match serde_json::from_value(answer)? {
+        let stage = match api::from_value(&answer)? {
             Answer::Thread { thread } => Stage::Here { thread },
             Answer::Refused { refused } => Stage::Refused { reason: refused },
             _ => return Ok(()),
         };
         (id.replacen(':', "/", 1), stage)
     } else if let Some(id) = name.strip_prefix("agents:moved-in:") {
-        let receipt = serde_json::from_value(answer)?;
+        let receipt = api::from_value(&answer)?;
         (id.replacen(':', "/bot/", 1), Stage::Lives { receipt, before: None, list: Manifest::default() })
     } else {
         return Ok(());

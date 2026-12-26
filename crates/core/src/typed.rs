@@ -1,23 +1,23 @@
 //! JSON as somebody wrote it by hand: what it says, or which of its fields is wrong.
 
-use crate::error::misread;
+use crate::{
+    error::misread,
+    reading::{Misread, read_value},
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::iter::once;
 
 /// What it says, or what is wrong with it: `schedule.at must be a whole number`.
 pub fn read<T: DeserializeOwned>(typed: &Value) -> Result<T, String> {
-    tried(typed).map_err(|(place, reason)| {
-        let place = if place == "." { "" } else { &place };
-        match inside::<T>(typed, place, &reason) {
-            Some(name) => misread(format!("{place}.{name}").trim_start_matches('.'), &reason),
-            None => misread(place, &reason),
-        }
+    tried(typed).map_err(|Misread { path: place, reason }| match inside::<T>(typed, &place, &reason) {
+        Some(name) => misread(format!("{place}.{name}").trim_start_matches('.'), &reason),
+        None => misread(&place, &reason),
     })
 }
 
-fn tried<T: DeserializeOwned>(typed: &Value) -> Result<T, (String, String)> {
-    serde_path_to_error::deserialize(typed).map_err(|error| (error.path().to_string(), error.inner().to_string()))
+fn tried<T: DeserializeOwned>(typed: &Value) -> Result<T, Misread> {
+    read_value(&typed.to_string())
 }
 
 /// An object whose `kind` says what else it holds is read as a whole, so the error has only the place of the object.
@@ -30,7 +30,7 @@ fn inside<'a, T: DeserializeOwned>(typed: &'a Value, place: &str, reason: &str) 
         if let Some(object) = less.pointer_mut(&at).and_then(Value::as_object_mut) {
             object.retain(|name, _| is_kept(name));
         }
-        tried::<T>(&less).is_err_and(|(_, other)| other == reason)
+        tried::<T>(&less).is_err_and(|wrong| wrong.reason == reason)
     };
     // It is the object itself: none belongs there, or a field is missing, which names itself.
     if reason.starts_with("missing field") || fails_alike(&|_| false) {

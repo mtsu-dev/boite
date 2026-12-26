@@ -22,9 +22,9 @@ const root = join(import.meta.dir, '..', '..');
  * steps are the files that `STEPS` names; apps/shell/src-tauri/build.rs and
  * `crates/core/src/update/release.rs` count them the same way.
  */
-export function rustJournal(store = readFileSync(join(root, 'crates/core/src/store/mod.rs'), 'utf8')): number {
+export function rustJournal(store = readFileSync(join(root, 'crates/core/src/store/steps.rs'), 'utf8')): number {
   const steps = /const STEPS: &\[&str\] = &\[([\s\S]*?)\];/.exec(store)?.[1];
-  if (!steps) throw new Error('crates/core/src/store/mod.rs: expected `const STEPS: &[&str] = &[...];`');
+  if (!steps) throw new Error('crates/core/src/store/steps.rs: expected `const STEPS: &[&str] = &[...];`');
   return 1000 + steps.split('include_str!(').length - 1;
 }
 

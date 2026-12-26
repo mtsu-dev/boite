@@ -6,7 +6,8 @@
    * What the chat shows between the click on a thread and its first page: the
    * outline of a conversation in the transcript's own column, a prompt and two
    * replies in quiet shapes, repeated down to the composer so the page reads
-   * whole rather than stopping mid-screen. Once the core
+   * whole rather than stopping mid-screen. A page that comes within
+   * `--dur-quiet` never shows them (`.loading-notice`). Once the core
    * says what the page weighs, a bar and the numbers count it in;
    * before that (a page short enough to come whole, or a core that sends
    * answers whole) the shapes say it alone.
@@ -17,7 +18,7 @@
   const label = $derived(progress ? fill(strings.chat.openingProgress, { received: transferBytes(progress.received), total: transferBytes(progress.total) }) : '');
 </script>
 
-<div class="loading" data-testid="thread-loading" role="status" aria-live="polite">
+<div class="loading loading-notice" data-testid="thread-loading" role="status" aria-live="polite">
   <div class="top-bar" aria-hidden="true" data-testid="thread-opening-bar">
     {#if fraction !== null}
       <div class="top-fill" style:transform="scaleX({fraction})"></div>
@@ -91,11 +92,6 @@
     100% { transform: translateX(350%); }
   }
 
-  @keyframes loading-shapes-in {
-    from { opacity: 0.45; }
-    to { opacity: 1; }
-  }
-
   .column {
     display: flex;
     flex-direction: column;
@@ -124,7 +120,6 @@
     min-height: 0;
     overflow: hidden;
     mask-image: linear-gradient(to bottom, var(--color-foreground) calc(100% - 96px), transparent);
-    animation: loading-shapes-in var(--dur-1) var(--ease-out-quint) both;
   }
   .shapes > * { flex: none; }
 
@@ -164,9 +159,8 @@
   }
 
   :global(html[data-motion='reduced']) .shape,
-  :global(html[data-motion='reduced']) .shapes,
   :global(html[data-motion='reduced']) .top-shimmer { animation: none; }
   @media (prefers-reduced-motion: reduce) {
-    .shape, .shapes, .top-shimmer { animation: none; }
+    .shape, .top-shimmer { animation: none; }
   }
 </style>

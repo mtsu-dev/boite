@@ -85,9 +85,9 @@ impl Address {
             return;
         }
         let address = self.clone();
-        tokio::spawn(
-            async move { timeout(GOODBYE, address.send(Method::DELETE, String::new(), HeaderMap::new())).await },
-        );
+        host::task::spawn(async move {
+            timeout(GOODBYE, address.send(Method::DELETE, String::new(), HeaderMap::new())).await
+        });
     }
 
     pub async fn tell(&self, message: &Value) -> Result<(), Trouble> {
@@ -245,7 +245,7 @@ impl Drop for Left {
         if let Some(address) = self.0.take() {
             let params = json!({ "requestId": self.1 });
             let message = json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": params });
-            tokio::spawn(async move { timeout(SOON, address.tell(&message)).await });
+            host::task::spawn(async move { timeout(SOON, address.tell(&message)).await });
         }
     }
 }

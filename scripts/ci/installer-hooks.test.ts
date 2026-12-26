@@ -84,8 +84,8 @@ describe.skipIf(!ready)('installer hooks', () => {
     }
   }, 120_000);
 
-  // A running shell brings its core back within seconds of losing it
-  // (LOCAL_RECOVERY_MS in the UI), while the template's own check waits on
+  // A running shell brings its core back as soon as its page lost it
+  // (LocalCoreRecovery in the UI), while the template's own check waits on
   // an OK/Cancel box before it ends the shell. The hook must end the shell
   // first, or that restarted core holds boite-core.exe again. It ends only the
   // shell running from the install's directory: Boite and Boite Dev install
@@ -533,24 +533,19 @@ setInterval(() => { if (manner === 'leaves' && !alive(core)) setTimeout(() => pr
 `;
 
 /** What the shell and its UI do with a core that went away: start it again,
- * detached like a resident core, four seconds later. Each pid it starts is
- * written down so the test can see it and end it. */
+ * detached like a resident core, at once. Each pid it starts is written down
+ * so the test can see it and end it. */
 const FAKE_SHELL = `
 import { appendFileSync, readFileSync } from 'node:fs';
 const [coreExe, coreScript, dataDir, restarted] = process.argv.slice(2);
 const pidOf = () => JSON.parse(readFileSync(dataDir + '/core.json', 'utf8')).pid;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 let pid = pidOf();
-let waiting = false;
 setInterval(() => {
-  if (waiting || alive(pid)) return;
-  waiting = true;
-  setTimeout(() => {
-    const core = Bun.spawn([coreExe, coreScript, '--data-dir', dataDir], { stdout: 'ignore', stderr: 'ignore', windowsHide: true, detached: true });
-    appendFileSync(restarted, core.pid + '\\n');
-    core.unref();
-    pid = core.pid;
-    waiting = false;
-  }, 4000);
+  if (alive(pid)) return;
+  const core = Bun.spawn([coreExe, coreScript, '--data-dir', dataDir], { stdout: 'ignore', stderr: 'ignore', windowsHide: true, detached: true });
+  appendFileSync(restarted, core.pid + '\\n');
+  core.unref();
+  pid = core.pid;
 }, 100);
 `;

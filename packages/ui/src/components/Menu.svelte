@@ -8,7 +8,7 @@
   import MenuRows from './MenuRows.svelte';
 
   let {
-    items = [],
+    items,
     onpick,
     align = 'start',
     placement = 'top',
@@ -29,6 +29,7 @@
     onclose,
     children
   }: {
+    /** Read while the menu shows. With no default value here: Svelte reads a prop that has one as the menu is built. */
     items?: MenuItem[];
     onpick?: (id: string) => void;
     align?: 'start' | 'end';
@@ -66,7 +67,7 @@
   const popover = new AnchoredPopover(() => root, () => trigger);
   /** The rows a row's own `items` opened in place, until its way back or the close. */
   let nested = $state<MenuItem[] | null>(null);
-  let shownItems = $derived(nested ?? items);
+  let shownItems = $derived(nested ?? items ?? []);
   let ordered = $derived(dangerLast(shownItems));
   let root = $state<HTMLDivElement | undefined>(undefined);
   let trigger = $state<HTMLButtonElement | undefined>(undefined);
@@ -299,7 +300,7 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    animation: pop var(--motion-duration) var(--motion-curve);
+    animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead);
     transform-origin: bottom left;
   }
 
@@ -310,7 +311,7 @@
   .popover.panel.anchored { width: max-content; max-width: calc(100vw - 24px); }
 
   .popover.closing {
-    animation: pop-out var(--motion-duration) var(--motion-curve);
+    animation: pop-out var(--motion-duration) var(--motion-curve) var(--motion-lead);
     pointer-events: none;
   }
 

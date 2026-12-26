@@ -118,7 +118,7 @@ pub fn send(tx: &mut Tx, thread: &Thread, turn: TurnId, prompt: &str) -> Result<
         let is_lent = |lent: &super::Lent| lent.about.thread_id == thread.id && !lent.is_over(tx.now);
         if !is_ready && !tx.app.secrets.keys.lock().get(r#ref).is_some_and(is_lent) {
             refuse!(
-                { "field": "prompt", "expected": "a live key in this conversation" },
+                { "says": "key-expired", "field": "prompt", "expected": "a live key in this conversation" },
                 "This protected key expired or belongs to another conversation. Paste it again here."
             );
         }

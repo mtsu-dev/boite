@@ -260,12 +260,18 @@ fn name(program: &str) -> String {
 fn told(trouble: Trouble) -> Error {
     match trouble {
         Trouble::Unavailable(why) => Error::Unavailable(why),
-        Trouble::Gone => Error::Because("This window closed. List them again.".into(), json!({ "code": "gone" })),
+        Trouble::Gone => Error::Because(
+            "This window closed. List them again.".into(),
+            json!({ "says": "window-closed", "code": "gone" }),
+        ),
         Trouble::Minimized => {
             let why = "This window is minimized. Somebody has to restore it first.";
             Error::Because(why.into(), json!({ "code": "minimized" }))
         }
-        Trouble::Failed(why) => Error::Refused(format!("The window could not be captured: {why}.")),
+        Trouble::Failed(why) => Error::Because(
+            format!("The window could not be captured: {why}."),
+            json!({ "says": "window-capture", "why": why }),
+        ),
     }
 }
 

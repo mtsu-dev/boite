@@ -2,6 +2,7 @@ import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace, workspace as app } from './workspace.svelte';
 import { isolated } from './bidi';
 import { reveal } from './reveal';
+import { FOLLOW_AFTER_MS, followMachine } from './machine-routes';
 import { primaryMachine } from './workspace-boot';
 import { Store, store as primary } from './store.svelte';
 import { FakeClient } from './fake-client';
@@ -10,7 +11,7 @@ import { upsertEnvironment } from './endpoint';
 import * as endpoints from './endpoint';
 import * as shellPlatform from './shell-platform';
 import * as draftJournal from './draft-journal';
-import { PROTOCOL_VERSION, RpcErrorCode, type RpcMethodName } from '@boite/contracts';
+import { PROTOCOL_VERSION, RpcErrorCode, type RpcMethodName, type Thread } from '@boite/contracts';
 import { MemorySnapshotDb, setThreadSnapshots, ThreadSnapshots } from './thread-snapshots';
 import { GroupLinks } from './group-links.svelte';
 import { setLocaleSetting } from './i18n.svelte';
@@ -1890,6 +1891,49 @@ test('a machine out of reach at its own address, known from its copy here, gives
   const answers = { connection: 'ready', core: { ...names, coreId: 'b' } } as unknown as Store;
   w.machines = [{ id: 'http://192.168.1.20:1', label: 'Studio', store: away }, { id: 'http://100.64.0.2:1', label: 'Studio', store: answers }];
   expect(w.machinesOr(w.active).map((machine) => machine.id)).toEqual(['http://100.64.0.2:1']);
+});
+
+test('the window follows a machine out of reach at its own address to where it answers, once nothing given there waits', () => {
+  vi.useFakeTimers();
+  const w = new Workspace();
+  const entry = (id: string, connection: Store['connection'], coreId?: string) => {
+    const store = new Store();
+    Object.assign(store, { connection, core: { hostname: 'studio', dataDir: '/d', channel: 'stable', coreId: 'b' } });
+    return { id, label: 'Studio', store, ...(coreId === undefined ? {} : { coreId, groupId: 'grp', epoch: 1 }) };
+  };
+  const byHand = entry('http://192.168.1.20:1', 'connecting'), given = entry('http://100.64.0.2:1', 'ready', 'b');
+  // Another machine of the group that says it is this one.
+  const liar = entry('http://100.64.0.3:1', 'ready', 'c');
+  const select = vi.spyOn(w, 'select').mockResolvedValue();
+  const follow = () => { const back = followMachine(w); vi.advanceTimersByTime(FOLLOW_AFTER_MS); back?.(); };
+  w.settled = true;
+  w.active = byHand.store;
+  // Its agent works there: what it writes shows where the window goes.
+  byHand.store.openThread = { id: 't-trace', status: 'running' } as Thread;
+  w.machines = [byHand, liar];
+  follow();
+  w.machines = [byHand, liar, given];
+  byHand.store.composerStates = { 't-other': { text: 'Written on the train', attachments: [], queued: [] } } as unknown as Store['composerStates'];
+  follow();
+  // A prompt that left its box and that no core has yet.
+  byHand.store.composerStates = { 't-other': { text: '', attachments: [], queued: [], sending: true } } as unknown as Store['composerStates'];
+  follow();
+  byHand.store.composerStates = {};
+  byHand.store.page = 'settings';
+  follow();
+  byHand.store.page = 'chat';
+  // A socket that only closed answers again before the window goes.
+  const back = followMachine(w);
+  vi.advanceTimersByTime(FOLLOW_AFTER_MS - 1);
+  back?.();
+  vi.runAllTimers();
+  expect(select).not.toHaveBeenCalled();
+  follow();
+  expect(select.mock.calls).toEqual([[given.store, 't-trace']]);
+  // Where it answers, the window stays.
+  byHand.store.connection = 'ready';
+  follow();
+  expect(select).toHaveBeenCalledTimes(1);
 });
 
 test('a right-to-left machine name is isolated, so the tag after it stays after it; a Latin one is left as it is', () => {

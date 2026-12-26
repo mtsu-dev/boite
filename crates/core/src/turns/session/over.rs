@@ -2,7 +2,6 @@
 
 use super::{agent::Agent, due::PATIENCE};
 use crate::{
-    App, checkpoints,
     errand::patience,
     error::Result,
     logs::story,
@@ -16,7 +15,6 @@ use crate::{
 };
 use agents::{Command, Event, Out};
 use api::{
-    TurnId,
     logs::Level,
     threads::{BackgroundEnd, Thread},
 };
@@ -80,7 +78,6 @@ impl Agent {
             // What waited for its word has its turn with it, which says how it went.
             self.give(true)?;
         }
-        note_files(self.app, self.run.turn).await;
         if self.run.turn.is_some() {
             let mut out = Out::default();
             self.codec.dies(&mut out);
@@ -137,12 +134,5 @@ impl Agent {
         self.child.forget();
         dsh::clear(&self.run);
         Ok(())
-    }
-}
-
-/// A turn is about to end. What the person changes once they know is theirs.
-pub async fn note_files(app: &'static App, turn: Option<TurnId>) {
-    if let Some(turn) = turn {
-        checkpoints::after(app, turn).await;
     }
 }

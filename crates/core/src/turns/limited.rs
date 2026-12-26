@@ -29,6 +29,8 @@ const SAME_RESET: u64 = 120_000;
 /// How long whoever pays has to say how things stand, before it is asked again.
 const ASKED: Duration = Duration::from_secs(60);
 const NO_QUOTA: &str = "The selected account or model has no confirmed quota left.";
+/// The conversations that wait for the limit of a plan to end.
+const LIMITED: &str = "INDEXED BY threads_unsettled WHERE data ->> '$.retry.kind' = 'usage-limit'";
 const UNWANTED: &str = "the parent no longer accepts the subagent resume";
 
 /// The plan is used up until `resets_at`: the conversation can go on then, by itself if the settings say so.
@@ -92,8 +94,8 @@ pub fn moved(tx: &mut Tx, thread: &Thread) -> Result<()> {
 
 /// The plan of an account is back before its time.
 pub fn freed(tx: &mut Tx, account: AccountId) -> Result<()> {
-    let held = "WHERE data ->> '$.retry.kind' = 'usage-limit' AND data ->> '$.accountId' = ?1";
-    for thread in tx.rows::<Thread>(held, [account])? {
+    let held = format!("{LIMITED} AND data ->> '$.accountId' = ?1");
+    for thread in tx.rows::<Thread>(&held, [account])? {
         timers::set(tx, &Timer::Retry(thread.id), tx.now)?;
     }
     Ok(())
@@ -119,7 +121,7 @@ pub fn back(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<()> {
     timers::set(tx, &Timer::Retry(thread.id), tx.now + ASKED)?;
     let (thread, turn) = (thread.id, turn.id);
     tx.then(move |app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let is_wanted = far::here::is_wanted(app, thread).await;
             if let Err(error) = app.write(|tx| heard(tx, thread, turn, is_wanted)) {
                 log!("subagent {thread} after its limit: {error:?}");
@@ -176,7 +178,7 @@ pub fn still_waits(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<bool> {
         // The core can stop before the answer.
         timers::set(tx, &Timer::Retry(thread.id), tx.now + ASKED)?;
         let thread = thread.clone();
-        tx.then(move |app| drop(tokio::spawn(look(app, thread))));
+        tx.then(move |app| drop(host::task::spawn(look(app, thread))));
         return Ok(true);
     }
     // Another window of the same plan can last longer.
@@ -206,7 +208,7 @@ fn settle(tx: &mut Tx, asked: &Thread, room: Room) -> Result<()> {
 
 /// The settings no longer let a conversation go on by itself after a limit.
 pub fn forget_limits(tx: &mut Tx) -> Result<()> {
-    for thread in tx.rows::<Thread>("WHERE data ->> '$.retry.kind' = 'usage-limit'", [])? {
+    for thread in tx.rows::<Thread>(LIMITED, [])? {
         if let Some(retry) = &thread.retry {
             stay(tx, retry.turn_id)?;
         }

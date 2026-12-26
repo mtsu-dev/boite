@@ -2,7 +2,7 @@
 //! somebody added from a link, each with a small file that says where it came from.
 
 use super::catalogue::{CATALOGUE, Entry, Runtime, entry};
-use crate::{disk::write_whole, token};
+use crate::{disk::write_whole, order, token};
 use api::speech::{Backend, Kind, Model};
 use hyper::Uri;
 use percent_encoding::percent_decode_str;
@@ -121,7 +121,7 @@ impl Shelf {
         let notes = fs::read_dir(self.0.join("custom")).into_iter().flatten().flatten();
         let mut added: Vec<_> =
             notes.filter_map(|note| self.added(note.file_name().to_str()?.strip_suffix(".json")?)).collect();
-        added.sort_by_key(|added| added.name.to_lowercase());
+        order::by_key(&mut added, |added| added.name.to_lowercase());
         all.extend(added.into_iter().map(|added| Model {
             kind: Kind::Custom,
             installed: self.has(&added.id),

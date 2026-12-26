@@ -16,6 +16,7 @@ use agents::{
 use anyhow::{Context, Result, bail};
 pub use apart::{forget, set_apart};
 pub use context::{leave_out, own_folder};
+use host::task::Task;
 use serde_json::{Map, Value};
 use server::{Plan, Server};
 use std::{
@@ -33,7 +34,6 @@ use tokio::{
         mpsc::{UnboundedSender, unbounded_channel},
         oneshot,
     },
-    task::JoinHandle,
 };
 
 /// The program that BoiteOS has in the place of every agent. It runs the real one where no other program reaches the
@@ -94,7 +94,7 @@ struct Runner {
     number: u64,
     server: Option<Arc<Server>>,
     /// What tells the last server to stop, and what follows it until it did.
-    running: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
+    running: Option<(oneshot::Sender<()>, Task<()>)>,
 }
 
 /// Runs until Boite wants no more or OpenCode is gone, and tells the code to leave with.
@@ -166,11 +166,11 @@ impl Runner {
                     }
                     server::follow(&plan, config, number, &news, stopped).await;
                 };
-                self.running = Some((stop, tokio::spawn(follow)));
+                self.running = Some((stop, host::task::spawn(follow)));
             }
             Do::Call(call) => {
                 let (server, news) = (self.server.clone(), self.news.clone());
-                tokio::spawn(async move {
+                host::task::spawn(async move {
                     tokio::time::sleep(call.after).await;
                     let result = match server {
                         Some(server) => server.answer(&call).await,

@@ -86,7 +86,7 @@ impl Tab {
         }
         for lender in lenders {
             let held = set(&self.session, "WebAuthn.getCredentials", json!({ "authenticatorId": lender })).await?;
-            let Held { credentials } = serde_json::from_value(held)?;
+            let Held { credentials } = api::from_value(&held)?;
             let Some(made) = credentials.into_iter().find(|made| url_safe(&made.credential_id) == id) else { continue };
             let user = request.user.as_ref();
             return Ok(MadePasskey {

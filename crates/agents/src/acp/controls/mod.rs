@@ -122,7 +122,7 @@ struct Offered {
 
 impl Controls {
     pub fn new(known: &Value) -> Self {
-        let Known { options, own_option, mut own_listed } = Known::deserialize(known).unwrap_or_default();
+        let Known { options, own_option, mut own_listed } = api::from_value(known).unwrap_or_default();
         let option = |Offered { id, kind, values }| Choice { id, kind, current: None, values: Some(values) };
         let choices = options.into_iter().map(option).collect::<Vec<_>>();
         Self { has_options: !choices.is_empty(), choices, own_option, own_listed: own_listed.pop(), ..Self::default() }

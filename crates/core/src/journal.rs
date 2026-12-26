@@ -4,7 +4,7 @@ use crate::{
     error::{Error, Result},
     router::Routes,
     store::{Db, View},
-    usage,
+    threads, usage,
 };
 use api::{
     TurnId,
@@ -139,7 +139,11 @@ fn check_thread(db: &Db, page: &mut Page, thread: &Thread) -> Result<()> {
     Ok(())
 }
 
+/// Nothing is found in one that goes for good: its turns are sums before its last words are gone.
 fn check_turn(db: &Db, page: &mut Page, turn: &Turn) -> Result<()> {
+    if threads::is_leaving(db, turn.thread_id)? {
+        return Ok(());
+    }
     page.thread(db, turn.thread_id)?;
     if turn.queue_hold.is_some() && (turn.status != TurnStatus::Queued || turn.started_at.is_some()) {
         let expected = "an unstarted queued turn held after core restart";
@@ -149,6 +153,9 @@ fn check_turn(db: &Db, page: &mut Page, turn: &Turn) -> Result<()> {
 }
 
 fn check_message(db: &Db, page: &mut Page, head: &Head) -> Result<()> {
+    if threads::is_leaving(db, head.thread_id)? {
+        return Ok(());
+    }
     page.thread(db, head.thread_id)?;
     let Some(turn) = turn_of(db, head.turn_id)? else {
         page.add(Fault::MissingTurn, "turn_id", "an existing turn");

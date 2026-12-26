@@ -29,7 +29,7 @@ pub enum Timer {
     Mail(MailboxId),
     /// Some requests are too old for a client to repeat.
     Requests,
-    /// A conversation has been done, or deleted, for long enough.
+    /// Some conversation may have been done, or deleted, for long enough.
     Tidy,
     /// A conversation goes on after a failure.
     Retry(ThreadId),
@@ -112,7 +112,7 @@ impl Timer {
         match self {
             Self::Mail(mailbox) => mochis::mail::due(tx, mailbox),
             Self::Requests => turns::forget_requests(tx),
-            Self::Tidy => threads::tidy(tx),
+            Self::Tidy => threads::due(tx),
             Self::Retry(thread) => turns::due(tx, thread),
             Self::Compact(thread) => turns::compact_if_full(tx, thread),
             Self::Warm(thread) => turns::ping(tx, thread),
@@ -189,7 +189,7 @@ pub fn unset(tx: &mut Tx, timer: &Timer) -> Result<()> {
 
 pub fn start(app: &'static App) -> Result<()> {
     fire(app)?;
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         loop {
             let waited = wait(app).await;
             // Whatever comes due from here on is for the next core.

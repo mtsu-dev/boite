@@ -15,7 +15,11 @@
   const composerIds = $derived(JSON.stringify(Object.entries(store.composerStates)
     .filter(([id, input]) => id !== DRAFT_STASH_KEY && !!(input.text || input.attachments.length || input.previewReferences?.length || input.queued.length || input.sending || input.editing))
     .map(([id]) => id)));
-  const panelIds = $derived(JSON.stringify(store.threads.filter((row) => rightPanel.documents.drafted(store.threadKey(row.id))).map((row) => row.id)));
+  const draftKeys = $derived(JSON.stringify(rightPanel.documents.drafts));
+  const panelIds = $derived.by(() => {
+    const drafts = new Set(JSON.parse(draftKeys) as string[]);
+    return JSON.stringify(drafts.size === 0 ? [] : store.glances.all.filter(({ id }) => drafts.has(store.threadKey(id))).map(({ id }) => id));
+  });
   $effect(() => {
     const client = store.connection === 'ready' ? store.client : null;
     const thread = store.openThread;

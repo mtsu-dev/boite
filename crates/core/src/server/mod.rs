@@ -9,7 +9,9 @@ mod lock;
 mod magic_dns;
 mod opening;
 mod others;
+mod pieces;
 mod proxies;
+mod quiet;
 mod reach;
 mod relay;
 mod sealed;
@@ -70,7 +72,7 @@ use std::{
     time::Duration,
 };
 use strangers::Strangers;
-use tokio::{net::TcpStream, sync::watch, task::spawn_blocking, time::timeout};
+use tokio::{net::TcpStream, sync::watch, time::timeout};
 
 pub use about::{hostname, machine_name};
 pub use answers::{Body, reply, text, whole};
@@ -227,10 +229,10 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     // Whoever started it may have stopped listening.
     let _ = writeln!(io::stdout(), "boite-core ready {}", app.url);
     let here = Listening::open(server, listener, Door::Everybody);
-    tokio::spawn(reach::follow(server, host.is_some()));
+    host::task::spawn(reach::follow(server, host.is_some()));
     let ending = server.ended().await;
     // Whoever asks twice does not want to wait. A terminal that closes asks for nothing.
-    tokio::spawn(async {
+    host::task::spawn(async {
         while host::told_to_end().await == Wish::Gone {}
         process::exit(1);
     });
@@ -265,11 +267,11 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
         if timeout(HOST_ENDS_WITHIN, app.host.stop()).await.is_err() {
             log!(Warn, "the host did not end in time");
         }
-        let _ = spawn_blocking(move || marks.iter().for_each(|mark| host::desktop::clear(mark))).await;
+        let _ = host::task::spawn_blocking(move || marks.iter().for_each(|mark| host::desktop::clear(mark))).await;
         let _ = incognito::erase_all(app).await;
     }
     // The agents that had it are gone by now.
-    transcripts::erase(app).await;
+    transcripts::erase_last(app).await;
     // Every connection holds on to this until it said goodbye.
     let _ = tokio::join!(timeout(Duration::from_secs(1), app.ending.closed()), app.telemetry.close());
     drop(here);

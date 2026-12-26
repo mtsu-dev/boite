@@ -5,6 +5,7 @@ import type { Message } from '@boite/contracts';
 import ImageViewer from './ImageViewer.svelte';
 import ContextMenu from './ContextMenu.svelte';
 import { contextMenu } from '../lib/context-menu.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 import ChatFile from './ChatFile.svelte';
 import UserMessage from './UserMessage.svelte';
 import type { MediaItem } from '../lib/media-gallery';
@@ -83,6 +84,14 @@ test('a plain wheel zooms the image and the reverse step fits it again', () => {
   query<HTMLButtonElement>('button[aria-label="Fit image"]').click();
   flushSync();
   expect(zoomLabel()).toBe('100%');
+});
+
+test('the zoom writes its percent sign as French does', async () => {
+  await setLocaleSetting('fr');
+  try {
+    open([item('shot.png')]);
+    expect(query('.fit').textContent?.trim()).toBe('100\u00a0%');
+  } finally { await setLocaleSetting('en'); }
 });
 
 test('a menu keeps the gallery still, returns focus on Escape and saves the active video', async () => {
@@ -355,4 +364,25 @@ test.each([['image/svg+xml', 368], ['image/png', 130]])('a 130 px %s opens %i px
     // jsdom keeps them on Element: the stand-ins on HTMLElement go, and its zeros read again.
     for (const key of Object.keys(sizes)) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
   }
+});
+
+test('Settings opening over the chat, which presses the page itself, closes the viewer', () => {
+  const onclose = open([item('a')]);
+  pointer(query('[data-testid=image-viewer]'), 'pointerdown', 0, 0);
+  expect(onclose).not.toHaveBeenCalled();
+  pointer(document.body, 'pointerdown', 0, 0);
+  const shown = document.querySelector('[data-testid=image-viewer]');
+  shown?.dispatchEvent(new Event('animationend'));
+  flushSync();
+  expect(onclose).toHaveBeenCalled();
+});
+
+test('a viewer that arrives after Settings covered its conversation leaves at once; one opened in Settings stays', () => {
+  const layer = document.body.appendChild(document.createElement('div'));
+  layer.className = 'settings-layer over';
+  expect(open([item('a')])).toHaveBeenCalledOnce();
+  const onclose = vi.fn();
+  mounted.push(mount(ImageViewer, { target: layer, props: { items: [item('a')], onclose } }));
+  flushSync();
+  expect(onclose).not.toHaveBeenCalled();
 });

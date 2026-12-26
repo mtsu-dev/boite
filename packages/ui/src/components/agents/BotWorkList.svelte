@@ -59,7 +59,7 @@
   /** The live timer of a running thread this client holds. */
   function since(watch: AgentWatch): number | null {
     if (watch.coreId !== undefined) return null;
-    const thread = store.threads.find(row => row.id === watch.threadId);
+    const thread = store.rowOf(watch.threadId);
     return thread?.status === 'running' ? thread.runningSince ?? null : null;
   }
 </script>

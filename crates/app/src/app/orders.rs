@@ -352,6 +352,7 @@ impl App {
             client_request_id: None,
             preparation_id: None,
             subscribe: false,
+            first: None,
         };
         self.link.try_ask::<threads::Create>(params, move |answer| {
             let made = answer.map_err(|problem| problem.message);

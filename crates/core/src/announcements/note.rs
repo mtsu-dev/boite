@@ -140,7 +140,7 @@ fn find(db: &Db, version: &str) -> Result<Option<Note>> {
 /// Asks the model that writes the titles, and keeps what it says.
 async fn say(app: &'static App, note: VersionNote) -> Result<Vec<Section>> {
     let Some(writer) = app.read(|view| titles::writer(app, view, None))? else {
-        refuse!("No title model is available for translation");
+        refuse!({ "says": "translate-nobody" }, "No title model is available for translation");
     };
     let Writer { account, model, effort, .. } = writer;
     let prompt = Prompt { text: request(&note.text.en)?, ..Prompt::default() };

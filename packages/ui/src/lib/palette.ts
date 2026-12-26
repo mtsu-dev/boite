@@ -5,7 +5,8 @@
  */
 
 import { originalSearchRange, type SearchRange } from '@boite/contracts';
-import { matchThreadFields, mergeSearchRanges, type MatchHint, type ThreadField } from './palette-search';
+import { ThreadMatcher, mergeSearchRanges, type MatchHint, type SearchText } from './palette-search';
+import type { Place } from './palette-threads.svelte';
 
 export type PaletteKind = 'thread' | 'mention' | 'project' | 'file' | 'machine' | 'command';
 
@@ -29,11 +30,13 @@ export interface PaletteItem {
   swatch?: { ground: string; accent: string };
   /** The row is what is in use now, such as the colour theme: it carries a check. */
   current?: boolean;
-  fields?: ThreadField[];
+  fields?: readonly SearchText[];
   titleRanges?: SearchRange[];
   matchHint?: MatchHint;
   /** A query that matched a folder or a command alias outside the visible label. */
   matchedText?: string;
+  /** What the row draws beside its words, asked only of the rows drawn. */
+  place?(): Place | null;
 }
 
 /** A text a query word may land on, and what landing there costs against the label. */
@@ -195,7 +198,7 @@ export const BOTS_SECTION = 'bots';
 /** The colour themes, under the commands: a query reaches them, the resting list stays short. */
 export const THEME_SECTION = 'theme';
 /** Every heading the palette draws, in its one order, typed or not. */
-export const SECTION_ORDER: readonly string[] = ['needs', 'running', 'finished', 'done', 'archived', 'project', 'file', 'machine', BOTS_SECTION, 'command', THEME_SECTION];
+export const SECTION_ORDER: readonly string[] = ['needs', 'running', 'finished', 'done', 'archived', 'project', 'machine', BOTS_SECTION, 'command', THEME_SECTION, 'file'];
 
 /**
  * A thread's group. Done wins over archived, since the core keeps a thread marked done among its archived ones with
@@ -219,8 +222,28 @@ export const RESTING_ROWS: Readonly<Record<string, number>> = { needs: 8, runnin
 export const MATCHED_ROWS: Readonly<Record<string, number>> = { needs: 8, running: 8, finished: 8, done: 6, archived: 6, project: 6, file: 6, machine: 6, [BOTS_SECTION]: 6, [THEME_SECTION]: 8 };
 
 /** A thread row that names the conversation which started it. */
-function handedOut(item: PaletteItem): boolean {
-  return item.fields?.some((field) => field.field === 'parent') ?? false;
+function handedOut({ fields }: Ranked): boolean {
+  return fields?.some((field) => field.field === 'parent') ?? false;
+}
+
+interface Ranked { item: PaletteItem; score: number; order: number; fields: readonly SearchText[] | undefined }
+
+function bestFirst(a: Ranked, b: Ranked): number { return b.score - a.score || a.order - b.order; }
+
+/** At an equal match, a conversation comes before the threads it handed work to (its subagents, a council's members):
+ * their prompts are newer than it, and the row to open is the one they report to. */
+function threadsFirst(a: Ranked, b: Ranked): number {
+  return (a.fields && b.fields ? b.score - a.score || Number(handedOut(a)) - Number(handedOut(b)) : 0)
+    || (b.item.at ?? 0) - (a.item.at ?? 0) || a.order - b.order;
+}
+
+/** Puts `row` in its place among the `most` first: a heading draws eight of the thousands that match. */
+function place(rows: Ranked[], row: Ranked, most: number, compare: (a: Ranked, b: Ranked) => number): void {
+  let at = rows.length;
+  while (at > 0 && compare(row, rows[at - 1]!) < 0) at--;
+  if (at >= most) return;
+  rows.splice(at, 0, row);
+  if (rows.length > most) rows.pop();
 }
 
 /**
@@ -230,31 +253,27 @@ function handedOut(item: PaletteItem): boolean {
 export function paletteSections(query: string, items: readonly PaletteItem[], projectScope = false): PaletteSection[] {
   const typed = query.trim().length > 0;
   const caps = typed ? MATCHED_ROWS : RESTING_ROWS;
-  const sections = new Map<string, { kind: PaletteKind; rows: { item: PaletteItem; score: number; order: number }[] }>();
+  const matcher = typed ? new ThreadMatcher(query) : null;
+  const sections = new Map<string, { kind: PaletteKind; rows: Ranked[]; total: number }>();
   items.forEach((item, order) => {
-    const match = typed && item.fields ? matchThreadFields(query, item.fields) : null;
-    const score = typed ? (item.fields ? match?.score : scoreFields(query, itemFields(item))) : 0;
+    const fields = matcher ? item.fields : undefined;
+    const score = !matcher ? 0 : fields ? matcher.score(fields) : scoreFields(query, itemFields(item));
     if (score == null || score < 0) return;
     const id = item.section ?? item.kind;
-    const section = sections.get(id) ?? { kind: item.kind, rows: [] };
+    const section = sections.get(id) ?? { kind: item.kind, rows: [], total: 0 };
     sections.set(id, section);
-    section.rows.push({ item: match ? { ...item, ...match } : item, score, order });
+    section.total++;
+    place(section.rows, { item, score, order, fields }, projectScope ? PALETTE_LIMIT : caps[id] ?? PALETTE_LIMIT, section.kind === 'thread' ? threadsFirst : bestFirst);
   });
   const out: PaletteSection[] = [];
   for (const id of [...SECTION_ORDER, ...[...sections.keys()].filter((key) => !SECTION_ORDER.includes(key))]) {
     const section = sections.get(id);
-    if (!section) continue;
-    // At an equal match, a conversation comes before the threads it handed work to (its subagents, a council's
-    // members): their prompts are newer than it, and the row to open is the one they report to.
-    if (section.kind === 'thread') section.rows.sort((a, b) =>
-      (typed && a.item.fields && b.item.fields ? b.score - a.score || Number(handedOut(a.item)) - Number(handedOut(b.item)) : 0)
-      || (b.item.at ?? 0) - (a.item.at ?? 0) || a.order - b.order);
-    else section.rows.sort((a, b) => b.score - a.score || a.order - b.order);
-    const rows = section.rows.slice(0, projectScope ? PALETTE_LIMIT : caps[id] ?? PALETTE_LIMIT).map(({ item }) => {
-      if (!typed || (item.kind !== 'command' && item.kind !== 'project')) return item;
-      return showMatch(query, item);
+    if (!section || section.rows.length === 0) continue;
+    const rows = section.rows.map(({ item, fields }) => {
+      if (matcher && fields) return { ...item, ...matcher.match(fields) };
+      return typed && (item.kind === 'command' || item.kind === 'project') ? showMatch(query, item) : item;
     });
-    if (rows.length > 0) out.push({ id, kind: section.kind, items: rows, ...(section.rows.length > rows.length ? { more: section.rows.length - rows.length } : {}) });
+    out.push({ id, kind: section.kind, items: rows, ...(section.total > rows.length ? { more: section.total - rows.length } : {}) });
   }
   // A query that is a row's whole name, such as a command's label typed out, puts that row first: Enter runs it.
   const exact = typed ? fold(query.trim()) : '';

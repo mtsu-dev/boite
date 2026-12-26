@@ -1,4 +1,5 @@
 import { activityEvents, activityKind, activityListedState, feedThread, NEEDS_RANK, rowAsks, statusRank, type ActivityKind, type Delegated, type PermissionRequest, type Project, type QuestionRequest, type RowSource, type RpcParams, type ThreadState, type ThreadSummary } from '@boite/contracts';
+import type { Glance } from './store/glances.svelte';
 import { projectName } from './format';
 import { fill, strings } from './strings';
 import { describeTool, permissionSentence } from './tool-summary';
@@ -126,15 +127,13 @@ function reasonOf<M>(owner: Owner, entry: FeedSource<M>, kind: ThreadState | nul
 /** Activity's events: the shared derivation (contracts/src/activity.ts). */
 const feedEvents = <M extends { id: string; store: RowSource<Delegated> }>(all: readonly FeedSource<M>[]) => activityEvents(all);
 
-/** One machine's Needs you count over some of its threads (a project's, say): the same rows, the same number. */
-export function storeNeedsYou(store: RowSource<Delegated>, threads: readonly ThreadSummary[]): number {
-  return storeNeeds(store, threads).count;
-}
-
-/** The same count with how many of its rows are failures, so a project's head wears the mark of what it counts. */
-export function storeNeeds(store: RowSource<Delegated>, threads: readonly ThreadSummary[]): { count: number; failed: number } {
+/**
+ * One machine's Needs you count over some of its conversations (a project's `awake` ones, say), and how many of its rows
+ * are failures, so a project's head wears the mark of what it counts: Activity's own rows, the same number.
+ */
+export function storeNeeds(store: RowSource<Delegated>, glances: readonly Pick<Glance, 'row'>[]): { count: number; failed: number } {
   const machine = { id: '', store };
-  const ranks = feedEvents(threads.filter(feedThread).map(thread => ({ machine, thread, project: undefined }))).map(({ rank }) => rank).filter(rank => rank <= NEEDS_RANK);
+  const ranks = feedEvents(glances.map(({ row }) => ({ machine, thread: row, project: undefined }))).map(({ rank }) => rank).filter(rank => rank <= NEEDS_RANK);
   return { count: ranks.length, failed: ranks.filter(rank => rank === statusRank('error')).length };
 }
 

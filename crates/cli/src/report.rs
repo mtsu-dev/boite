@@ -147,7 +147,7 @@ fn why(boite: &Boite, what: &str) -> Result<String> {
 }
 
 fn one_of<T: DeserializeOwned>(option: &str, named: &str, among: &str) -> Result<T> {
-    match serde_json::from_value(named.into()) {
+    match api::from_value(&named.into()) {
         Ok(one) => Ok(one),
         Err(_) => usage!("{option} is {among}, not {named}"),
     }

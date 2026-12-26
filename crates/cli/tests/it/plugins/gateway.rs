@@ -254,7 +254,8 @@ async fn the_logins_of_this_machine_move_into_it() {
     assert_eq!((nowhere.origin, nowhere.management_token), (None, false));
     let refused = core.refused::<Move>(json!({ "ids": ["x"], "target": "plugin" })).await;
     assert_eq!(refused.message, "start the Douane plugin first: moving logins needs it running");
-    assert_eq!(refused.data, Some(json!({ "field": "target", "expected": "a running Douane plugin" })));
+    let expected = json!({ "says": "douane-stopped", "field": "target", "expected": "a running Douane plugin" });
+    assert_eq!(refused.data, Some(expected));
     core.ask::<Install>(json!({ "id": "douane" })).await;
     let port = becomes(&core, "running").await["port"].clone();
     let home = folder.data().join("douane");
@@ -292,7 +293,8 @@ async fn the_logins_of_this_machine_move_into_it() {
     };
     let refused = core.refused::<Move>(asked(json!({}))).await;
     assert!(refused.message.ends_with("(HTTP 401): enter its management token"), "{refused:?}");
-    assert_eq!(refused.data, Some(json!({ "field": "managementToken" })));
+    let expected = json!({ "says": "douane-refused", "origin": plan.origin, "code": 401, "field": "managementToken" });
+    assert_eq!(refused.data, Some(expected));
     let moved = async |more: Value| {
         let outcomes = core.ask::<Move>(asked(more)).await.outcomes;
         let line = |one: &api::gateway::Outcome| {

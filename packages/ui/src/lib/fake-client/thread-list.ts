@@ -3,7 +3,7 @@ import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
 import { toSummary } from './shared';
 
-export function threadListMethods(ctx: FakeContext): Pick<FakeMethods, 'threads.list' | 'threads.listChanges' | 'threads.search'> {
+export function threadListMethods(ctx: FakeContext): Pick<FakeMethods, 'threads.list' | 'threads.archived' | 'threads.listChanges' | 'threads.search'> {
   const pages = new ThreadListPages();
   return {
     // This read finishes in one task, so there is no pending worker for replacePending to cancel.
@@ -31,6 +31,8 @@ export function threadListMethods(ctx: FakeContext): Pick<FakeMethods, 'threads.
         .filter((t) => (params.includeArchived ? true : !t.archived))
         .map((t) => structuredClone(toSummary(t)));
     },
+    'threads.archived': async ({ projectId }) => [...ctx.threads.values()]
+      .filter(t => t.archived && (projectId === undefined || t.projectId === projectId)).map(t => structuredClone(toSummary(t))),
     // The core's answer (`threads/list-changes.ts`): whole, or the rows changed since plus every row with a load.
     'threads.listChanges': async (params) => {
       const { since, page } = params ?? {};

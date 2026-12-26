@@ -10,9 +10,9 @@ use crate::{
     thread::{drives, target},
     usage,
 };
-use anyhow::{Context, Result};
+use anyhow::{Result, anyhow};
 use api::{
-    Empty, ProjectId, ThreadId, agent,
+    Empty, ProjectId, ThreadId, agent, code,
     messages::{Light, Message, Part, Role},
     mochis::{self, Watch, WatchState},
     permissions,
@@ -22,7 +22,7 @@ use api::{
         List as Rows, ListParams as RowsParams, Read as ReadRow, ReadParams as ReadRowParams, Row, View, Ward,
     },
     talk::{ListArchived, ReadParams},
-    threads::{AboutParams, Get, GetParams, List, ListParams, Thread, ThreadParams},
+    threads::{AboutParams, Get, GetParams, List, ListParams, Snapshot, Thread, ThreadParams},
     wakes::{JobWake, JobWakeParams, Outcome},
 };
 use futures_util::future::{join_all, try_join, try_join3};
@@ -61,7 +61,7 @@ async fn archived(boite: &Boite, thread_id: ThreadId) -> Result<Said> {
     Said::new(or_none(found.iter().map(rows::archived).collect()), &found)
 }
 
-pub async fn all(boite: &Boite, project_id: Option<ProjectId>, include_archived: bool) -> Result<Vec<Thread>> {
+async fn all(boite: &Boite, project_id: Option<ProjectId>, include_archived: bool) -> Result<Vec<Thread>> {
     Ok(boite.call::<List>(ListParams { project_id, include_archived }).await?.read()?)
 }
 
@@ -207,13 +207,10 @@ async fn within_reach(boite: &Boite, typed: &str) -> Result<Said> {
 
 /// The same for the owner.
 async fn shown(boite: &Boite, id: ThreadId) -> Result<Said> {
-    let (threads, owned) = try_join(all(boite, None, true), owned(boite, Some(id))).await?;
-    let thread = threads.iter().find(|thread| thread.id == id);
-    let thread = thread.with_context(|| format!("no thread {id}; boite threads lists them"))?;
-    let messages = said(boite, id, 20).await?;
+    let ((thread, messages), owned) = try_join(said(boite, id, 20), owned(boite, Some(id))).await?;
     let mut answers = messages.iter().rev().filter(|message| message.head.role == Role::Assistant).map(text);
     let last = answers.find_map(|text| rows::answer(&text));
-    let row = owned.row(thread);
+    let row = owned.row(&thread);
     let mut lines = vec![rows::line(&row), format!("cwd: {}", thread.cwd)];
     lines.extend(rows::woken(thread.wake.as_ref()));
     lines.extend(owned.questions.iter().flat_map(|question| ask::lines(question, None)));
@@ -221,16 +218,22 @@ async fn shown(boite: &Boite, id: ThreadId) -> Result<Said> {
     lines.push(rows::last(last.as_ref()));
     let (questions, permissions) = (&owned.questions, &owned.permissions);
     let detail = json!({
-        "thread": row, "questions": questions, "permissions": permissions, "lastAnswer": last, "wake": thread.wake,
+        "thread": api::to_value(&row)?, "questions": api::to_value(questions)?,
+        "permissions": api::to_value(permissions)?, "lastAnswer": last, "wake": thread.wake,
     });
     Said::new(lines, &detail)
 }
 
-async fn said(boite: &Boite, thread_id: ThreadId, limit: usize) -> Result<Vec<Message>> {
+/// A conversation, and the last messages of it.
+async fn said(boite: &Boite, thread_id: ThreadId, limit: usize) -> Result<(Thread, Vec<Message>)> {
     let light = Light { full_text: true, ..Light::default() };
     let params = GetParams { limit: Some(limit), light, ..GetParams::page(thread_id) };
-    let page = boite.call::<Get>(params).await?.read()?.shown;
-    Ok(page.messages.iter().map(|message| message.read()).collect::<Result<_, _>>()?)
+    let page = boite.ask::<Get>(&params).await.map_err(|problem| match problem.code {
+        code::NOT_FOUND => anyhow!("no thread {thread_id}; boite threads lists them"),
+        _ => anyhow!(problem.message),
+    })?;
+    let Snapshot { thread, shown } = page.read()?;
+    Ok((thread, shown.messages.iter().map(|message| message.read()).collect::<Result<_, _>>()?))
 }
 
 /// The text of a message, without its calls and its reasoning.
@@ -248,8 +251,7 @@ pub async fn read(boite: Boite) -> Result<Said> {
     if boite.agent.is_some() || is_page {
         return talk::read(&boite).await;
     }
-    boite.no_more_than(1)?;
-    let messages = said(&boite, boite.named_thread()?, boite.args.value("--last")?.unwrap_or(20)).await?;
+    let (_, messages) = said(&boite, boite.named_thread()?, boite.args.value("--last")?.unwrap_or(20)).await?;
     let lines = messages.iter().map(|message| (message.head.role, text(message))).filter(|(_, text)| !text.is_empty());
     let shown = lines.map(|(role, text)| format!("{}: {text}", word(&role)));
     Said::new(shown, &messages)

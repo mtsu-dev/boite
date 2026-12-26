@@ -1,7 +1,9 @@
 //! What the lines of a time come to: how many there are, the problems, the conversations they are about, and the machine.
 
 use super::{causes, reach};
-use crate::{App, error::Result, logs, router::Ctx, settings::settings, store::View, threads, veil::Veil, words};
+use crate::{
+    App, error::Result, logs, order, router::Ctx, settings::settings, store::View, threads, veil::Veil, words,
+};
 use api::{
     ThreadId, Time,
     logs::{Data, Environment, Installed, Level, Mentioned, Record, Summary, SummaryParams, Trouble},
@@ -10,7 +12,7 @@ use api::{
     settings::Settings,
     threads::Thread,
 };
-use host::machine;
+use host::{machine, task::spawn_blocking};
 use serde_json::Value;
 use std::{
     cmp::Reverse,
@@ -22,7 +24,6 @@ use std::{
     thread::available_parallelism,
     time::Duration,
 };
-use tokio::task::spawn_blocking;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How an agent stands that a conversation can start with.
@@ -72,21 +73,22 @@ fn summary(
     let paths: HashMap<_, _> = view.rows::<Project>("", [])?.into_iter().map(|it| (it.id, it.path)).collect();
     let named: HashSet<_> =
         records.iter().flat_map(|record| [record.line.thread_id, record.parent_thread_id]).flatten().collect();
-    let threads = view.rows::<Thread>("", [])?.into_iter().filter(|thread| {
-        let moved = !thread.archived && thread.updated_at >= since;
-        family.is_none_or(|family| family.contains(&thread.id)) && (moved || named.contains(&thread.id))
-    });
+    let threads = "WHERE rowid IN (SELECT rowid FROM threads WHERE NOT archived AND updated >= ?1
+                          UNION SELECT rowid FROM threads WHERE id IN (SELECT value FROM json_each(?2)))";
+    let threads = view.rows::<Thread>(threads, (since, serde_json::to_string(&named)?))?.into_iter();
+    let threads = threads.filter(|thread| family.is_none_or(|family| family.contains(&thread.id)));
+    let mut wrong = HashMap::<_, Vec<_>>::new();
+    for Record { line, .. } in records.iter().filter(|record| record.line.level >= Level::Warn) {
+        wrong.entry((line.thread_id, line.level)).or_default().push(line);
+    }
     let mentioned = threads.map(|thread| {
-        let of = |level| {
-            let is_it = move |record: &&Record| record.line.thread_id == Some(thread.id) && record.line.level == level;
-            records.iter().filter(is_it)
-        };
+        let of = |level| wrong.get(&(Some(thread.id), level)).map_or(&[][..], Vec::as_slice);
         Mentioned {
             thread_id: thread.id,
             project: veil.project(thread.project_id.and_then(|id| paths.get(&id)).map(String::as_str)),
-            warnings: of(Level::Warn).count(),
-            errors: of(Level::Error).count(),
-            last_error: of(Level::Error).next().map(|record| words::start(&record.line.message, 300)),
+            warnings: of(Level::Warn).len(),
+            errors: of(Level::Error).len(),
+            last_error: of(Level::Error).first().map(|line| words::start(&line.message, 300)),
             provider_id: thread.provider_id.clone(),
             model: thread.model.clone(),
             effort: thread.effort.clone(),
@@ -135,7 +137,7 @@ fn troubles(records: &[Record]) -> Vec<Trouble> {
         }
     }
     let mut troubles: Vec<_> = troubles.into_values().collect();
-    troubles.sort_by_key(|trouble| Reverse((trouble.level, trouble.last_at)));
+    order::by_key(&mut troubles, |trouble| Reverse((trouble.level, trouble.last_at)));
     troubles
 }
 
@@ -165,7 +167,7 @@ fn environment(app: &App, view: &View, veil: &Veil) -> Result<Environment> {
 
 /// The settings that are a number or a switch, and of some others as much as names nothing of the person.
 fn chosen(settings: &Settings) -> Result<Data> {
-    let Value::Object(all) = serde_json::to_value(settings)? else { unreachable!("settings are an object") };
+    let Value::Object(all) = api::to_value(settings)? else { unreachable!("settings are an object") };
     let mut chosen: Data = all.into_iter().filter(|(_, value)| value.is_boolean() || value.is_number()).collect();
     let proxy = settings.subscription_proxy.as_ref().is_some_and(|proxy| proxy.enabled);
     if let Some(by) = &settings.title_model {

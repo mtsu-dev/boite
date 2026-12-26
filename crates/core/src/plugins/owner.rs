@@ -41,7 +41,10 @@ pub async fn autostart(Ctx { app, .. }: Ctx, AutostartParams { id, autostart }: 
     let plugin = shown::usable(app, &id)?;
     let (has_app, has_gateway) = (brings::has_app(&plugin.manifest), brings::has_gateway(&plugin.manifest));
     if !has_app && !has_gateway {
-        refuse!("{id} provides no desktop app, service or gateway to start with Boite.");
+        refuse!(
+            { "says": "plugin-startless", "id": id },
+            "{id} provides no desktop app, service or gateway to start with Boite."
+        );
     }
     let _held = hold::shared(app, &id)?;
     choices::change(app, &id, |chosen| {
@@ -58,7 +61,10 @@ pub async fn autostart(Ctx { app, .. }: Ctx, AutostartParams { id, autostart }: 
 pub async fn set_enabled(Ctx { app, .. }: Ctx, EnabledParams { id, enabled }: EnabledParams) -> Result<Plugin> {
     shown::known(app, &id)?;
     if disk::look(app, &id).installed().is_none() {
-        refuse!("Install {id} first: only an installed plugin turns off and on.");
+        refuse!(
+            { "says": "plugin-install-first", "id": id },
+            "Install {id} first: only an installed plugin turns off and on."
+        );
     }
     if choices::of(app, &id)?.is_off != enabled {
         return shown::state(app, &id);
@@ -115,7 +121,10 @@ fn declared(app: &'static App, id: &str) -> Result<Manifest> {
     shown::known(app, id)?;
     match disk::look(app, id).installed() {
         Some(plugin) => Ok(plugin.manifest),
-        None => refuse!("Install {id} first: its settings come from its manifest."),
+        None => refuse!(
+            { "says": "plugin-settings-first", "id": id },
+            "Install {id} first: its settings come from its manifest."
+        ),
     }
 }
 

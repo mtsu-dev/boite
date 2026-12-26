@@ -6,6 +6,7 @@
 //! What comes in pieces goes through a [`Mask`], which keeps back an end that may be the start of a value until the
 //! rest shows what it is.
 
+use crate::order;
 use parking_lot::RwLock;
 use ring::{
     hmac::{self, HMAC_SHA256, Key, Tag},
@@ -67,7 +68,7 @@ impl Known {
             let start = *form.as_bytes().first_chunk().expect("it is not that short");
             marks.push(Mark { cover: cover.into(), start, len: form.len(), tag });
         }
-        marks.sort_by_key(|mark| std::cmp::Reverse(mark.len));
+        order::by_key(&mut marks, |mark| std::cmp::Reverse(mark.len));
     }
 
     /// A text that is all there.

@@ -2,14 +2,14 @@ use crate::{
     core::{Core, Folder, soon},
     devices::paired,
     internet::Internet,
+    threads::purged,
 };
 use api::{
-    Empty, Time,
+    Time,
     logs::{Query, Read},
     messages::Role,
     projects,
     threads::{AboutParams, Remove, ThreadParams},
-    trash,
     turns::Usage,
     usage::{Detail, History, HistoryParams, OfThread, Origin, Past, Totals},
 };
@@ -99,7 +99,7 @@ async fn what_was_spent_is_known_even_of_what_is_gone() {
     folder.journal().execute_batch(other).unwrap();
     // The prices are of today, so nobody is asked for them. A second request would find no answer here.
     let core = Core::start_with(&folder, web()).await;
-    assert!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().is_empty());
+    purged(&folder).await;
     let gone = past(&core).await;
     assert_eq!((gone.threads.len(), gone.projects[0].turns), (0, 1));
     assert_eq!((gone.rows[0].usage, gone.rows[0].price.as_ref()), (known.rows[0].usage, Some(price)));
@@ -237,7 +237,7 @@ async fn an_answer_that_is_tried_again_counts_where_it_was_given() {
     core.stop().await;
     folder.journal().execute_batch("UPDATE trash SET at = 0; UPDATE timers SET at = 0").unwrap();
     let core = Core::start(&folder).await;
-    assert!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().is_empty());
+    purged(&folder).await;
     let gone = past(&core).await;
     assert_eq!((gone.threads.len(), gone.projects[0].project_id, gone.projects[0].turns), (0, None, 2));
     core.stop().await;

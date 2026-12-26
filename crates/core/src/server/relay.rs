@@ -5,7 +5,7 @@
 //! takes a message only once the last one is gone, so whoever reads slowly makes the other side wait, and not this one
 //! remember.
 
-use super::{Body, Server, reply, socket, strangers::Knock};
+use super::{Body, Server, quiet::Quiet, reply, socket, strangers::Knock};
 use crate::{
     Caller,
     artifacts::views,
@@ -200,15 +200,16 @@ async fn carry(
         }
         return (close::OVERLOADED, "That machine does not answer.".into());
     };
-    let (mut far_to, mut far_from) = far.split();
+    let (mut far_to, far_from) = far.split();
     if let Some((_, hello)) = hello
         && far_to.send(WebFrame::text(hello.to_string())).await.is_err()
     {
         return (close::OVERLOADED, "That machine hung up.".into());
     }
+    let ((here, from), (there, far_from)) = (Quiet::of(from), Quiet::of(far_from));
     let (code, reason) = tokio::select! {
-        ended = pass(from, SILENCE, &mut far_to, PING_THERE) => ended,
-        ended = pass(&mut far_from, SILENCE_THERE, to, PING) => ended,
+        ended = pass(from, SILENCE, &mut far_to, (there, PING_THERE)) => ended,
+        ended = pass(far_from, SILENCE_THERE, to, (here, PING)) => ended,
         ended = watch(server, way, key, door) => ended,
     };
     // The one that ended it is not there to hear it any more.
@@ -244,7 +245,7 @@ async fn greet(
     let proof = if relay.is_string() { "token" } else { "device" };
     let why = if relay.is_null() { "which has no key" } else { "whose key opens nothing here" };
     here[proof] = relay;
-    let known = serde_json::from_value::<Hello>(here).map_err(|error| Error::Invalid(format!("hello.relay: {error}")));
+    let known = api::from_value::<Hello>(&here).map_err(|error| Error::Invalid(format!("hello.relay: {error}")));
     match known.and_then(|here| server.whose(&here)) {
         Ok(known) if !matches!(known.caller, Caller::Agent(_) | Caller::Plugin(_)) => {
             Ok((Some(known), Some((id, hello))))
@@ -261,18 +262,17 @@ async fn greet(
 
 fn refusal(id: &Value, error: Error) -> Frame {
     let id = to_raw_value(id).expect("a value serialises");
-    Frame::answer(&id, &Err::<(), _>(error))
+    Frame::answer(&id, Err(&error))
 }
 
-/// Passes on what one side says, which is never silent for so long, and asks the other every so often whether it is
-/// still there. Gives how that ended.
+/// Passes on what one side says, which is never silent for so long, and asks the other whether it is still there once
+/// that one has been quiet for a while. Gives how that ended.
 async fn pass(
-    from: &mut (impl Stream<Item = WebFrame> + Unpin),
+    mut from: impl Stream<Item = WebFrame> + Unpin,
     silence: Duration,
     to: &mut (impl Sink<WebFrame> + Unpin),
-    ping: Duration,
+    (quiet, long): (Quiet, Duration),
 ) -> (u16, String) {
-    let mut ping_at = Instant::now() + ping;
     let mut silent_at = Instant::now() + silence;
     let away = |why: &str| (close::OVERLOADED, why.to_string());
     loop {
@@ -290,8 +290,8 @@ async fn pass(
                     _ => frame,
                 }
             }
-            () = sleep_until(ping_at) => {
-                ping_at = Instant::now() + ping;
+            () = quiet.lasts(long) => {
+                quiet.starts_over();
                 WebFrame::ping("boite")
             }
             () = sleep_until(silent_at) => return away("The other side went silent."),

@@ -11,15 +11,16 @@ use crate::{
     team::far,
     token, workflows,
 };
-use api::{projects::Project, settings::WorktreeStorage, threads::Thread, worktrees::Start};
+use api::{ThreadId, projects::Project, settings::WorktreeStorage, threads::Thread, worktrees::Start};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
 use super::{
     CHECKOUT,
-    base::{commit, newest},
+    base::commit,
     gate, listed,
+    remote::{self, Hurry},
     undo::{self, take_back, undo},
 };
 
@@ -37,6 +38,8 @@ pub struct New {
     pub branch: Option<String>,
     /// The commit it starts from. What the project itself starts from, when nobody says.
     pub start: Option<Start>,
+    /// Who may not wait for what the remote says, and from when.
+    pub hurry: Hurry,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -65,12 +68,13 @@ pub async fn add<T>(
 }
 
 /// Chooses all of a new worktree, and makes nothing yet.
-pub async fn plan(app: &'static App, project: &Project, New { branch, start }: New) -> Result<Made> {
+pub async fn plan(app: &'static App, project: &Project, New { branch, start, hurry }: New) -> Result<Made> {
     projects::there_is(app, project).await?;
     if !listed::has_git(project).await {
         refuse!(
-            { "projectId": project.id, "path": project.path },
-            "{} is not a git repository: a worktree needs one", project.path
+            { "says": "worktree-git", "folder": project.path, "projectId": project.id, "path": project.path },
+            "{} is not a git repository: a worktree needs one",
+            project.path
         );
     }
     let git = Git::at(&project.path);
@@ -79,7 +83,7 @@ pub async fn plan(app: &'static App, project: &Project, New { branch, start }: N
     }
     let start = match start {
         Some(start) => start,
-        None => from_remote(app, &git, project).await?,
+        None => remote::newest(app, &git, project, hurry).await?,
     };
     let _alone = gate(app, &project.path).await;
     let root = app.read(|view| root(view, project))?;
@@ -109,13 +113,12 @@ pub async fn carry_out(app: &'static App, project: &str, made: &Made) -> Result<
     let code = added.status.code().unwrap_or(-1);
     let why = if said.is_empty() { format!("exit {code}") } else { said };
     refuse!(
-        { "path": project, "branch": made.branch, "worktree": made.path },
+        {
+            "says": "worktree-add", "project": project, "why": why, "path": project, "branch": made.branch,
+            "worktree": made.path
+        },
         "git worktree add failed in {project}: {why}"
     )
-}
-
-async fn from_remote(app: &'static App, git: &Git, project: &Project) -> Result<Start> {
-    app.worktrees.starts.get(listed::key(&project.path), newest(git, &project.path)).await
 }
 
 async fn has(git: &Git, branch: &str) -> Result<bool> {
@@ -124,12 +127,16 @@ async fn has(git: &Git, branch: &str) -> Result<bool> {
 
 async fn refuse_taken(git: &Git, project: &str, branch: &str, path: &Path) -> Result<()> {
     if has(git, branch).await? {
-        refuse!({ "branch": branch, "path": project }, "branch {branch} already exists in {project}");
+        refuse!(
+            { "says": "branch-taken", "branch": branch, "project": project, "path": project },
+            "branch {branch} already exists in {project}"
+        );
     }
     if path.symlink_metadata().is_ok() {
         refuse!(
-            { "path": path, "branch": branch },
-            "{} already exists: pick another branch name", path.display()
+            { "says": "branch-folder", "folder": path.display().to_string(), "path": path, "branch": branch },
+            "{} already exists: pick another branch name",
+            path.display()
         );
     }
     Ok(())
@@ -166,7 +173,10 @@ pub async fn place(app: &'static App, project: &Project, branch: &str) -> Result
 /// Refuses a branch name that a person cannot have.
 async fn fits(git: &Git, branch: &str) -> Result<()> {
     if branch.trim().is_empty() || branch.contains(char::is_whitespace) {
-        refuse!({ "branch": branch }, "\"{branch}\" is not a branch name: no spaces, not empty");
+        refuse!(
+            { "says": "branch-spaces", "branch": branch },
+            "\"{branch}\" is not a branch name: no spaces, not empty"
+        );
     }
     let length = branch.encode_utf16().count();
     if length > LONGEST {
@@ -181,7 +191,10 @@ async fn fits(git: &Git, branch: &str) -> Result<()> {
         );
     }
     if git.ask(["check-ref-format", "--branch", branch]).await?.is_none() {
-        refuse!({ "branch": branch }, "\"{branch}\" is not a branch name that git takes");
+        refuse!(
+            { "says": "branch-odd", "branch": branch },
+            "\"{branch}\" is not a branch name that git takes"
+        );
     }
     Ok(())
 }
@@ -219,16 +232,28 @@ pub async fn name_branch(app: &'static App, thread: &Thread, old: &str, slug: &s
         }
     };
     git.clone().of_person().run(["branch", "-m", old, &new]).await?;
-    app.write(|tx| {
-        // Others can stand in the same folder.
-        let holders = "WHERE data ->> 'cwd' = ?1 AND data ->> 'branch' = ?2";
-        for holder in tx.rows::<Thread>(holders, (&thread.cwd, old))? {
-            tx.edit(holder.id, |thread: &mut Thread| {
-                (thread.branch, thread.branch_naming_pending) = (Some(new.clone()), false);
-            })?;
+    follow(app, &thread.cwd, old, &new)
+}
+
+/// The conversations of a folder say the new name of its branch. One more can come in while they are looked for.
+fn follow(app: &'static App, cwd: &str, old: &str, new: &str) -> Result<()> {
+    let holders = "SELECT id FROM threads WHERE data ->> 'cwd' = ?1 AND data ->> 'branch' = ?2";
+    loop {
+        let found = app.read(|view| view.all(holders, (cwd, old), |row| row.get::<_, ThreadId>(0)))?;
+        if found.is_empty() {
+            return Ok(());
         }
-        Ok(())
-    })
+        app.write(|tx| {
+            for id in found {
+                if tx.find::<Thread>(id)?.is_some_and(|it| it.cwd == cwd && it.branch.as_deref() == Some(old)) {
+                    tx.edit(id, |thread: &mut Thread| {
+                        (thread.branch, thread.branch_naming_pending) = (Some(new.into()), false);
+                    })?;
+                }
+            }
+            Ok(())
+        })?;
+    }
 }
 
 pub fn random() -> String {
@@ -384,7 +409,7 @@ pub(super) async fn back(
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {
         // All it had is in the default branch by now.
-        let head = start.insert(from_remote(app, &git, project).await?.commit);
+        let head = start.insert(remote::newest(app, &git, project, None).await?.commit);
         will_start(app, thread, head)?;
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else {

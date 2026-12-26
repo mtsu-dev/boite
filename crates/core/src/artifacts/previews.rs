@@ -99,7 +99,7 @@ pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Resul
         None => {
             let doors = doors(app).await?;
             let (token, port) = (token::new(), doors[0].local_addr()?.port());
-            let serving = tokio::spawn(serve(app, doors, port)).abort_handle();
+            let serving = host::task::spawn(serve(app, doors, port)).abort_handle();
             let preview =
                 Preview { thread: thread_id, path: path.clone(), folder, way, token: token.clone(), port, serving };
             let mut previews = app.previews.lock();

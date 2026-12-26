@@ -86,6 +86,8 @@
 
 <style>
   .daily { display: grid; width: min(270px, 100vw - 56px); max-width: 100%; gap: var(--space-1); white-space: normal; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  /* A phone opens it in a sheet as wide as the screen: the numbers stand at its right edge. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .daily { width: 100%; } }
   .line { display: flex; justify-content: space-between; gap: var(--space-2); min-width: 0; }
   .line span, strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   small { font-size: var(--text-meta); color: var(--color-muted-foreground); }

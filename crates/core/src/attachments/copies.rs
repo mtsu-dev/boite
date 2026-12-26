@@ -1,7 +1,10 @@
 //! Files read back from the message that holds them, and the smaller copies of a picture that a conversation shows.
 //! A copy stands beside its picture and leaves with it.
 
-use super::{Stored, encoded, held, in_background, picture::opened};
+use super::{
+    Stored, encoded, held, in_background,
+    picture::{opened, sides},
+};
 use crate::{
     App, disk,
     error::{Error, Result},
@@ -16,13 +19,14 @@ use api::{
     messages::{File, Image, Part},
     threads::Thread,
 };
-use image::{DynamicImage, ImageDecoder, ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
+use image::{DynamicImage, ImageFormat, RgbaImage, imageops::FilterType};
 use parking_lot::Mutex;
 use std::{
     fs::{self, File as Opened},
     io::{Cursor, Read},
     path::{Path, PathBuf},
 };
+use webp::{Encoder, WebPConfig};
 
 /// The sides of a copy for a client that names none: a screen, and a thumbnail.
 const SCREEN: u32 = 1280;
@@ -67,14 +71,15 @@ pub async fn read(ctx: Ctx, ReadParams { part, copy, display, thumb }: ReadParam
 /// cannot draw has none, and goes as it is.
 pub(super) fn fitted(path: &Path, mime: &str, most: u32) -> Option<PathBuf> {
     let format = ImageFormat::from_mime_type(mime).filter(|format| *format != ImageFormat::Gif)?;
-    let (decoder, turn) = opened(path)?;
-    let (width, height) = decoder.dimensions();
+    let (width, height) = sides(path)?;
     if width.max(height) <= most {
         return None;
     }
     let copy = path.with_file_name(format!("{most}.{}", format.extensions_str().first()?));
     let _one = MAKING.lock();
     if !copy.is_file() {
+        let bytes = fs::read(path).ok()?;
+        let (decoder, turn) = opened(&bytes)?;
         let mut picture = DynamicImage::from_decoder(decoder).ok()?.resize(most, most, FilterType::Triangle);
         picture.apply_orientation(turn);
         let mut bytes = Cursor::new(vec![]);
@@ -113,33 +118,30 @@ pub fn given(
     if fits && file.bytes() <= LIGHT || side.is_none() || moves(&whole.path)? {
         return Ok(whole);
     }
-    let _one = MAKING.lock();
-    let kinds = [("jpg", "image/jpeg"), ("webp", "image/webp")];
-    let copy = |(kind, mime): (&str, &str)| Given {
-        path: whole.path.with_file_name(format!("{most}.{kind}")),
-        mime: mime.into(),
-        name: whole.name.clone(),
-        is_kept: whole.is_kept,
-    };
-    if let Some(made) = kinds.map(copy).into_iter().find(|copy| copy.path.is_file()) {
-        return Ok(made);
+    let copy =
+        Given { path: whole.path.with_file_name(format!("{most}.webp")), mime: "image/webp".into(), ..whole.clone() };
+    // One that is there is whole, and waits for no other.
+    let _one = if copy.path.is_file() { return Ok(copy) } else { MAKING.lock() };
+    if copy.path.is_file() {
+        return Ok(copy);
     }
-    let Some((decoder, turn)) = opened(&whole.path) else { return Ok(whole) };
+    let Ok(bytes) = fs::read(&whole.path) else { return Ok(whole) };
+    let Some((decoder, turn)) = opened(&bytes) else { return Ok(whole) };
     let Ok(picture) = DynamicImage::from_decoder(decoder) else { return Ok(whole) };
     let mut picture = if fits { picture } else { picture.resize(most, most, FilterType::Triangle) };
     picture.apply_orientation(turn);
-    let (picture, mut bytes) = (picture.to_rgba8(), Cursor::new(vec![]));
-    // A JPEG is several times smaller, and has no holes.
-    let made = if picture.pixels().all(|pixel| pixel.0[3] == 255) {
-        let picture = DynamicImage::from(picture).into_rgb8();
-        picture.write_with_encoder(JpegEncoder::new_with_quality(&mut bytes, 80))?;
-        copy(kinds[0])
-    } else {
-        picture.write_to(&mut bytes, ImageFormat::WebP)?;
-        copy(kinds[1])
-    };
-    disk::write_whole(&made.path, bytes.into_inner())?;
-    Ok(made)
+    let Some(bytes) = drawn(&picture.to_rgba8()) else { return Ok(whole) };
+    disk::write_whole(&copy.path, bytes)?;
+    Ok(copy)
+}
+
+/// A lossy WebP, holes and all: a screenshot is half of what it would be as a JPEG that is no sharper, and is made as
+/// fast. More effort than that takes more than twice the time, for a thirtieth of the weight.
+fn drawn(picture: &RgbaImage) -> Option<Vec<u8>> {
+    let mut how = WebPConfig::new().ok()?;
+    (how.quality, how.method) = (70.0, 2);
+    let made = Encoder::from_rgba(picture, picture.width(), picture.height()).encode_advanced(&how);
+    made.ok().map(|bytes| bytes.to_vec())
 }
 
 /// Whether a picture may have more than one frame, of which a copy would show the first.

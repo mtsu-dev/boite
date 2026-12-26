@@ -1,13 +1,21 @@
 //! One connection of a client: its requests come in, their answers and the events go out.
 
-use super::{Body, Server, answers::too_many, relay, reply, strangers::Knock, who::elsewhere};
+use super::{
+    Body, Server,
+    answers::too_many,
+    pieces::{Came, Pieces, Road},
+    quiet::Quiet,
+    relay, reply,
+    strangers::Knock,
+    who::elsewhere,
+};
 use crate::{
     attachments,
     devices::Known,
     drafts,
     error::{Error, Result},
     group,
-    hub::{Frame, Outgoing, Pace, To},
+    hub::{ClientId, Frame, Outgoing, Pace, To},
     logs::story::{self, Peer},
     origin,
     router::Caller,
@@ -15,34 +23,34 @@ use crate::{
 };
 use api::{
     Audience::Members,
-    PROTOCOL, Request as Call, close,
+    LARGEST, PACED, PROTOCOL, Request as Call, close,
     core::{Hello, Named, Welcome},
     logs::Level,
     threads::Thread,
 };
+use bytes::Bytes;
 use futures_util::{
-    FutureExt, SinkExt, StreamExt,
+    FutureExt, SinkExt, Stream, StreamExt,
     stream::{SplitSink, SplitStream},
 };
 use hyper::{Request, Response, StatusCode, body::Incoming, header::ORIGIN};
 use serde_json::{Value, json, value::RawValue};
-use std::{net::IpAddr, ops::RangeInclusive, time::Duration};
+use std::{future, net::IpAddr, ops::RangeInclusive, time::Duration};
 use tokio::{
     sync::watch,
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, timeout},
 };
 use yawc::{Frame as WebFrame, HttpStream, OpCode, Options, WebSocket, close::CloseCode};
 
-/// The largest message a client may send: a prompt with its images.
-const LARGEST: usize = 16 << 20;
-/// The same for a hello.
+/// The largest first message a client may send.
 pub const LARGEST_HELLO: usize = 64 << 10;
 /// How long the secret of a client may be that comes with a grant.
 const NONCE: RangeInclusive<usize> = 16..=256;
 /// How long a client has to say who it is.
 pub const HELLO: Duration = Duration::from_secs(5);
-/// How often a distant client is asked whether it still is there, and how long its silence may last.
-pub const PING: Duration = Duration::from_secs(30);
+/// After how much silence a distant client is asked whether it still is there, and how long it may last. A page at rest
+/// asks by itself before that, every 48 seconds, and some proxies hang up after a minute without a word.
+pub const PING: Duration = Duration::from_secs(55);
 pub const SILENCE: Duration = Duration::from_secs(75);
 
 pub type Sender = SplitSink<WebSocket<HttpStream>, WebFrame>;
@@ -79,7 +87,7 @@ pub fn upgrade(
     let page = server.page(request.headers());
     match WebSocket::upgrade_with_options(&mut request, options) {
         Ok((response, socket)) => {
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 let Ok(socket) = socket.await else { return };
                 let (to, from) = socket.split();
                 if let Some(way) = way {
@@ -87,7 +95,7 @@ pub fn upgrade(
                 } else {
                     // Even a phone that has no key yet says where it was served.
                     page.inspect(|page| group::served(server.app, page));
-                    converse(server, to, from, knock, is_sealed, door).await;
+                    converse(server, to, Quiet::of(from), knock, is_sealed, door).await;
                 }
             });
             response.map(|_| Body::default())
@@ -100,7 +108,7 @@ pub fn upgrade(
 async fn converse(
     server: &'static Server,
     mut to: Sender,
-    mut from: Receiver,
+    (quiet, mut from): (Quiet, impl Stream<Item = WebFrame> + Unpin),
     knock: Option<Knock>,
     is_sealed: bool,
     mut door: watch::Receiver<()>,
@@ -118,12 +126,14 @@ async fn converse(
                 let why = answer.as_ref().map(|(_, error)| error.problem().message);
                 story::turned_away(&called(greeting.as_ref()), near, why.as_deref().unwrap_or("it said no hello"));
                 if let Some((id, error)) = answer {
-                    tell(&mut to, Frame::answer(&id, &Err::<(), _>(error))).await;
+                    tell(&mut to, Frame::answer(&id, Err(&error))).await;
                 }
                 return end(&mut to, code, "The first message has to be a hello this core accepts.").await;
             }
         };
     drop(knock);
+    let (heard, road) = watch::channel(0);
+    let road = accepts.iter().any(|name| name == PACED).then(|| Road::new(road));
     let (client, outgoing, answer) = {
         let mut hub = server.app.hub.lock();
         let (client, outgoing) = hub.join(caller, key.clone(), is_sealed);
@@ -147,16 +157,16 @@ async fn converse(
         let project = server.app.read(|view| Ok(view.get::<Thread>(own)?.project_id));
         project.ok().flatten().into_iter().for_each(|project| server.app.hub.lock().watch(client, Members(project)));
     }
-    answer.fill(Frame::answer(&id, &Ok(Welcome { session: token, device, ..server.welcome(caller) })));
+    answer.fill(Frame::answer(&id, Ok(&Welcome { session: token, device, ..server.welcome(caller) })));
     group::presence(server.app, caller);
     let peer = Peer::new(client, caller, &program, near);
     peer.came();
     let ending = server.app.ending.subscribe();
-    let mut sending = tokio::spawn(async move {
-        send(to, outgoing, near).await;
+    let mut sending = host::task::spawn(async move {
+        send(to, outgoing, near, quiet, road).await;
         drop(ending);
     });
-    let mut code = None;
+    let (mut code, mut pieces) = (None, Pieces::default());
     let left = loop {
         let frame = tokio::select! {
             frame = timeout(if near { Duration::MAX } else { SILENCE }, from.next()) => frame,
@@ -171,21 +181,23 @@ async fn converse(
             Err(_) => break "it was silent for too long",
         };
         if frame.opcode() != OpCode::Text {
-            code = frame.close_code().map(u16::from).or(code);
+            code = frame.close_code().filter(|_| frame.opcode() == OpCode::Close).map(u16::from).or(code);
             continue;
         }
-        let refused = |id: &RawValue, error| {
-            server.app.hub.lock().send(To::Client(client), Frame::answer(id, &Err::<(), _>(error)));
-        };
-        let asked = api::json::mended(frame.payload());
-        match serde_json::from_str::<Call>(&asked) {
-            // The same greeting again only asks whether anybody is there.
-            Ok(Call { id: Some(id), method, .. }) if method == "hello" => {
-                server.app.hub.lock().send(To::Client(client), Frame::answer(&id, &Ok(server.welcome(caller))));
+        let said = match pieces.take(frame.into_payload()) {
+            Came::Whole(said) => said,
+            Came::Piece(bit, whole) => {
+                server.app.hub.lock().send(To::Client(client), Frame::taken(&bit));
+                let Some(whole) = whole else { continue };
+                whole
             }
-            Ok(call) => server.app.dispatch(caller, client, call),
-            Err(error) => refused(RawValue::NULL, Error::Invalid(format!("This is not a request: {error}"))),
-        }
+            Came::Heard => {
+                heard.send_modify(|count| *count += 1);
+                continue;
+            }
+            Came::TooMuch => break "it sent more than it may at once",
+        };
+        ask(server, caller, client, &said);
     };
     peer.left(began.elapsed(), left, code);
     server.app.hub.lock().leave(client);
@@ -194,6 +206,23 @@ async fn converse(
     attachments::forget(server.app, client);
     drafts::forget(server.app, client);
     server.app.news.notify_one();
+}
+
+fn ask(server: &'static Server, caller: Caller, client: ClientId, said: &[u8]) {
+    let answer = |frame| {
+        server.app.hub.lock().send(To::Client(client), frame);
+    };
+    match serde_json::from_str::<Call>(&api::json::mended(said)) {
+        // The same greeting again only asks whether anybody is there.
+        Ok(Call { id: Some(id), method, .. }) if method == "hello" => {
+            answer(Frame::answer(&id, Ok(&server.welcome(caller))));
+        }
+        Ok(call) => server.app.dispatch(caller, client, call),
+        Err(error) => {
+            let error = Error::Invalid(format!("This is not a request: {error}"));
+            answer(Frame::answer(RawValue::NULL, Err(&error)));
+        }
+    }
 }
 
 /// Why a client is not let in: the code its connection closes with, and what it is told before.
@@ -267,32 +296,43 @@ fn bad_nonce(params: &str) -> Option<String> {
     }
 }
 
-/// Sends what the hub has for a client: all that is ready at once, then a flush.
-async fn send(mut to: Sender, mut outgoing: Outgoing, near: bool) {
-    let mut ping_at = Instant::now() + PING;
+/// Sends what the hub has for a client: all that is ready at once, then a flush. A long answer that nothing hangs on
+/// leaves when there is nothing else, a piece at a time, so that a click never waits for a file.
+/// Through a `road` only as many leave as it takes.
+async fn send(mut to: Sender, mut outgoing: Outgoing, near: bool, quiet: Quiet, mut road: Option<Road>) {
     let mut pace = Pace::new(near);
     loop {
+        let has_room = road.as_ref().is_none_or(Road::has_room);
         let mut ready = tokio::select! {
-            frame = outgoing.next() => frame.map_or_else(Vec::new, |frame| pace.take(frame)),
-            () = pace.over() => pace.rest(),
-            () = sleep_until(ping_at), if !near => {
-                ping_at = Instant::now() + PING;
+            biased;
+            () = quiet.lasts(PING), if !near => {
+                quiet.starts_over();
                 if to.send(WebFrame::ping("boite")).await.is_err() {
                     return;
                 }
                 continue;
             }
+            frame = outgoing.next() => frame.map_or_else(Vec::new, |frame| pace.take(frame)),
+            () = pace.over() => pace.rest(),
+            () = heard(&mut road) => continue,
+            () = future::ready(()), if has_room && outgoing.keeps() => vec![],
         };
         loop {
-            for bytes in ready.into_iter().flat_map(Frame::sent) {
-                if to.feed(WebFrame::text(bytes)).await.is_err() {
+            for frame in ready {
+                if frame.gives_way() {
+                    outgoing.keep(frame, road.is_some());
+                } else if feed(&mut to, frame.sent()).await.is_err() {
                     return;
                 }
             }
             let Some(frame) = outgoing.next().now_or_never().flatten() else { break };
             ready = pace.take(frame);
         }
-        if to.flush().await.is_err() {
+        let piece = if has_room { outgoing.piece() } else { None };
+        if let (Some(road), Some(_)) = (&mut road, &piece) {
+            road.takes(Instant::now());
+        }
+        if feed(&mut to, piece).await.is_err() || to.flush().await.is_err() {
             return;
         }
         if outgoing.is_behind() {
@@ -306,6 +346,21 @@ async fn send(mut to: Sender, mut outgoing: Outgoing, near: bool) {
             return end(&mut to, code, reason).await;
         }
     }
+}
+
+/// Until the client has another of the pieces that are on their way.
+async fn heard(road: &mut Option<Road>) {
+    match road {
+        Some(road) => road.news().await,
+        None => future::pending().await,
+    }
+}
+
+async fn feed(to: &mut Sender, all: impl IntoIterator<Item = Bytes>) -> yawc::Result<()> {
+    for bytes in all {
+        to.feed(WebFrame::text(bytes)).await?;
+    }
+    Ok(())
 }
 
 /// Says one thing to a client that is about to be left.

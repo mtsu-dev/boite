@@ -6,3 +6,15 @@
 # of its own. CI sets the same cap in `.github/workflows/ci.yml`.
 [build]
 jobs = 8
+
+# SQLite without the two that `libsqlite3-sys` always asks for and nobody here uses: FTS5 does the searching.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_RTREE"
+# No table of how to unwind the C code (SQLite, zstd, ring): Rust lets no panic out into C. Nor a frame pointer, which
+# the `cc` crate would hand on from the flags of Rust below: zstd packs up to 5 % slower with it.
+CFLAGS_x86_64_unknown_linux_gnu = "-fno-asynchronous-unwind-tables -fomit-frame-pointer"
+
+# A frame pointer in every function: the table of how to unwind them is a fifth smaller, and what is on the stack is
+# reached in fewer bytes (docs/internals/ci.md#the-rust-core). arm64 and macOS have them, Windows has another table.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "force-frame-pointers=yes"]

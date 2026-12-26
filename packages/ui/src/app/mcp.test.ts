@@ -1,4 +1,4 @@
-import { expect, vi } from 'vitest';
+import { beforeAll, expect, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { RpcErrorCode } from '@boite/contracts';
 import McpConnect from '../components/McpConnect.svelte';
@@ -8,6 +8,9 @@ import { Store, store } from '../lib/store.svelte';
 import { mountOnFake, test, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
+
+// Settings is compiled when it is first shown: on a cold runner that takes longer than a scenario waits.
+beforeAll(async () => { await import('../components/SettingsShell.svelte'); }, 120_000);
 
 const installed = '[data-testid=mcp-installed]';
 const form = '[data-testid=mcp-form]';

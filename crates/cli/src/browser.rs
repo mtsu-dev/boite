@@ -69,21 +69,26 @@ fn leaves_a_page(action: &Action) -> bool {
 }
 
 impl Boite {
-    async fn act(&self, tab_id: Option<String>, action: Action) -> Result<Reply> {
+    async fn act(&self, tab: Option<String>, action: Action) -> Result<Reply> {
+        self.act_for(None, tab, action).await
+    }
+
+    async fn act_for(&self, script: Option<String>, tab_id: Option<String>, action: Action) -> Result<Reply> {
         // The core would say the same, a call later.
         if let Some(problem) = boite_core::browser_refusal(&action) {
             bail!(problem);
         }
-        self.call::<Command>(CommandParams { thread_id: self.thread()?, tab_id, action, boiteos: boiteos() }).await
+        let boiteos = boiteos();
+        self.call::<Command>(CommandParams { thread_id: self.thread()?, tab_id, script, action, boiteos }).await
     }
 
     /// One command, with the file it writes, and the lines that tell of it.
     async fn step(&self, asked: &Asked) -> Result<(Value, Vec<String>)> {
-        let Asked { action, tab, output, .. } = asked;
+        let Asked { action, tab, script, output, .. } = asked;
         if let Action::DownloadRead { download_id, .. } = action {
             return self.save(download_id, output.as_deref()).await;
         }
-        let mut reply = self.act(tab.clone(), action.clone()).await?;
+        let mut reply = self.act_for(script.clone(), tab.clone(), action.clone()).await?;
         if let Some(screenshot) = reply.screenshot.take() {
             return files::picture(&screenshot, output.as_deref(), reply.tab_id);
         }
@@ -91,7 +96,7 @@ impl Boite {
             return self.film(recording, reply.tab_id).await;
         }
         let lines = told::lines(action, &reply)?;
-        Ok((json!(reply), lines))
+        Ok((api::to_value(&reply)?, lines))
     }
 
     /// The page an action leaves, of the current tab: a click can have opened another.

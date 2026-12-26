@@ -1,6 +1,7 @@
 /**
  * What the UI's page holds after a long stretch of busy agents: the JS heap,
- * the DOM and the renderer's private memory, sampled with garbage collected,
+ * the DOM, the workers and the renderer's private memory, sampled with garbage
+ * collected, and how long a thread takes to open,
  * while the fake client streams what a machine with many agents at work sends
  * (`?fake=1&load=<n>`, `lib/fake-client/load.ts`) and the user moves from one
  * busy thread to the next. docs/internals/performance.md, "What a long day holds".
@@ -185,11 +186,20 @@ async function main(): Promise<void> {
     await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await page.send('Page.navigate', { url });
     await page.waitFor(`document.readyState === 'complete' && globalThis.__bench?.store?.booted`);
+    /** The openings since the last sample, each to the frame that shows its thread, in ms. */
+    let openings: number[] = [];
     const open = async (index: number): Promise<void> => {
-      const id = OPEN ?? ids[index % ids.length]!;
-      await page.evaluate(`globalThis.__bench.store.open(${JSON.stringify(id)})`);
-      await page.waitFor(`globalThis.__bench.store.openThread?.id === ${JSON.stringify(id)}`);
+      const id = JSON.stringify(OPEN ?? ids[index % ids.length]!);
+      openings.push(await page.evaluate<number>(`(async () => {
+        const store = globalThis.__bench.store, from = performance.now();
+        void store.open(${id});
+        do await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+        while (store.openThread?.id !== ${id} && performance.now() - from < 30_000);
+        if (store.openThread?.id !== ${id}) throw new Error('The thread never opened');
+        return performance.now() - from;
+      })()`));
     };
+    const median = (list: number[]) => list.toSorted((a, b) => a - b)[list.length >> 1];
     await open(0);
     if (HIDDEN) {
       // Headless Chrome never hides a page, minimized or not. What a hidden page
@@ -234,12 +244,12 @@ async function main(): Promise<void> {
       const { usedSize } = await page.send('Runtime.getHeapUsage') as { usedSize: number };
       const metrics = Object.fromEntries(((await page.send('Performance.getMetrics')) as { metrics: { name: string; value: number }[] }).metrics.map((metric) => [metric.name, metric.value]));
       const store = await page.evaluate<{ messages: number; parts: number; trace: number; rows: number; calls: string }>(`(() => { const s = globalThis.__bench.store; const calls = globalThis.__benchCalls ?? {}; globalThis.__benchCalls = {}; return { messages: s.openThread?.messages.length ?? 0, parts: s.openThread?.messages.reduce((sum, m) => sum + m.parts.length, 0) ?? 0, trace: s.trace.length, rows: s.threads.length, calls: Object.entries(calls).map(([k, v]) => k + ' ' + v).join(', ') + (globalThis.__benchFrames ? 'frames held ' + globalThis.__benchFrames.size : '') }; })()`);
-      return { usedSize, nodes: metrics['Nodes']!, listeners: metrics['JSEventListeners']!, privateBytes: await privateBytes(), ...store };
+      return { usedSize, nodes: metrics['Nodes']!, listeners: metrics['JSEventListeners']!, pictures: metrics['Resources']!, workers: metrics['WorkerGlobalScopes']!, privateBytes: await privateBytes(), ...store };
     };
     const mib = (bytes: number | null) => bytes === null ? 'n/a' : (bytes / 1048576).toFixed(1);
 
     console.log(`# ui-heap, ${CORE ? 'real core, echo agents' : 'fake client'}${MACHINES ? ', two machines' : ''}${HIDDEN ? ', page hidden' : ''}, ${LOAD} busy threads, tick ${TICK} ms, switch every ${SWITCH || 'never'} s, ${new Date().toISOString().slice(0, 10)}`);
-    console.log('minute | JS heap MiB | renderer private MiB | DOM nodes | listeners | open thread messages | trace rows | sidebar rows');
+    console.log('minute | JS heap MiB | renderer private MiB | DOM nodes | listeners | resources | workers | an opening, ms: median (worst) | open thread messages | trace rows | sidebar rows');
     const started = Date.now();
     let first: ReturnType<typeof census> | null = null;
     let switched = 0;
@@ -250,7 +260,8 @@ async function main(): Promise<void> {
       const now = Date.now();
       if (now >= nextSample) {
         const row = await sample();
-        console.log(`${((now - started) / 60_000).toFixed(1)} | ${mib(row.usedSize)} | ${mib(row.privateBytes)} | ${row.nodes} | ${row.listeners} | ${row.messages} (${row.parts} parts) | ${row.trace} | ${row.rows}${process.env.BENCH_CALLS || HIDDEN ? ` | ${row.calls}` : ''}`);
+        console.log(`${((now - started) / 60_000).toFixed(1)} | ${mib(row.usedSize)} | ${mib(row.privateBytes)} | ${row.nodes} | ${row.listeners} | ${row.pictures} | ${row.workers} | ${openings.length ? `${median(openings)!.toFixed(0)} (${Math.max(...openings).toFixed(0)})` : 'none'} | ${row.messages} (${row.parts} parts) | ${row.trace} | ${row.rows}${process.env.BENCH_CALLS || HIDDEN ? ` | ${row.calls}` : ''}`);
+        openings = [];
         if (SNAPSHOTS && first === null) first = await snapshot();
         nextSample += SAMPLE * 1000;
       }

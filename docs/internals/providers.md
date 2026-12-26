@@ -2364,9 +2364,10 @@ Only Douane can supply this agent. `subscription-proxy/dsh-sources.ts` builds
 its list from `GET /v1/models`: the DeepSeek models from V4 on, the newest
 checkpoint of each line per route, `:tee` twins and `-latest` aliases left
 out. A row's name ends with who serves it (`dshSourceName`). Its levels are the
-row's own among off, low, high and max, or all four when the row lists none;
-the highest is the default. The quota rows are those of the route's pool
-(`dshPools`); for Auto, room in any of its pools counts as room.
+row's own among off, low, high and max, or all four when the row lists no way
+to think that the agent knows; the highest is the default. The quota rows are
+those of the route's pool (`dshPools`); for Auto, room in any of its pools
+counts as room.
 
 `auto/deepseek-flash` is a model of Douane, set there as
 `[auto_models.deepseek-flash]` with the sources to try in order. Boite lists

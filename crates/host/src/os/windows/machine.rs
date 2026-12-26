@@ -5,7 +5,7 @@ use super::{checked, conpty, wide};
 use crate::machine::{Disk, Held, Memory, Times};
 use std::{
     env,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     ptr::null_mut,
 };
 use windows_sys::Win32::{
@@ -15,7 +15,7 @@ use windows_sys::Win32::{
         Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
         SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW, GlobalMemoryStatusEx, MEMORYSTATUSEX},
         Threading::GetSystemTimes,
-        WindowsProgramming::DRIVE_FIXED,
+        WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOTE},
     },
 };
 
@@ -125,6 +125,14 @@ pub fn room(path: &Path) -> Option<(u64, u64)> {
     // SAFETY: the text ends with a zero, both numbers are ours, and the last may be left out.
     unsafe { checked(GetDiskFreeSpaceExW(path.as_ptr(), &raw mut free, &raw mut total, null_mut())) }.ok()?;
     Some((free, total))
+}
+
+/// Whether what happens on the disk of a folder all goes through this system, which tells of nothing else.
+pub fn is_heard(folder: &Path) -> bool {
+    let Some(Component::Prefix(disk)) = folder.components().next() else { return true };
+    let root = wide(&format!("{}\\", disk.as_os_str().to_string_lossy()));
+    // SAFETY: the text ends with a zero.
+    unsafe { GetDriveTypeW(root.as_ptr()) != DRIVE_REMOTE }
 }
 
 fn disk(letter: char) -> Option<Disk> {

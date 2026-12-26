@@ -9,6 +9,7 @@
   import { decisionTail, showDecision } from '../lib/decision-tail.svelte';
   import { decisionTitle } from '../lib/decision-title';
   import { describeTool } from '../lib/tool-summary';
+  import { focusComposer, focusWithin } from '../lib/focus';
   import { fill, strings } from '../lib/strings';
   import { wordFit } from '../lib/word-fit';
   import DecisionActions from './DecisionActions.svelte';
@@ -34,12 +35,15 @@
 
   /** The permission whose answer is on its way: both buttons stay down until it lands, a newer one gets them back. */
   let sending = $state<string | null>(null);
+  let row = $state<HTMLElement>();
   let folderWords = $derived(permission.folder ? folderButtonWords(permission.folder) : null);
   /** A root command is allowed on its card only: the pill denies it or shows the card. */
   let cardOnly = $derived(allowedOnItsCard(permission.toolName));
   async function choose(choice: 'allow' | 'deny', always: PermissionAlways = false): Promise<void> {
     if (sending === permission.id) return;
     const id = permission.id;
+    // A button going down drops the focus it held.
+    if (focusWithin(row)) focusComposer();
     sending = id;
     // A refused or failed answer gives the buttons back, so the pill can try again.
     try {
@@ -51,7 +55,7 @@
 </script>
 
 {#if decisionTail.away && count > 0}
-  <div class="foot-row decision" data-testid="decision-pill" role="group" aria-label={`${lead} ${title}`}>
+  <div bind:this={row} class="foot-row decision" data-testid="decision-pill" role="group" aria-label={`${lead} ${title}`}>
     <button type="button" class="ghost show" data-testid="decision-pill-show" title={strings.composer.footShowHint} onclick={() => showDecision()}>
       <span class="dot" aria-hidden="true"></span>
       <span class="words">

@@ -97,7 +97,7 @@ pub fn changed(tx: &mut Tx, before: &Settings, now: &Settings) -> Result<()> {
         for member in group::others(tx, tx.app)? {
             let news = Stand { key: key.into(), value, able: None };
             tx.then(move |app| {
-                drop(tokio::spawn(async move { ask::ask::<SettingChanged>(app, &member, &news).await }));
+                drop(host::task::spawn(async move { ask::ask::<SettingChanged>(app, &member, &news).await }));
             });
         }
     }
@@ -126,7 +126,7 @@ pub async fn ask(app: &'static App, machine: &str, key: Option<&str>) -> Result<
 
 /// Its owner may have changed it before there was a card to close.
 pub fn look_again(app: &'static App, there: Member, key: String) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let now = ask::ask::<SettingRead>(app, &there, &Which { key }).await?;
         app.write(|tx| settle(tx, &there, &now))
     });

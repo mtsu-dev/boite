@@ -31,7 +31,7 @@ impl Talk {
     fn does(&mut self, act: impl FnOnce(&mut dyn Codec, &mut Out)) -> (Vec<Event>, Vec<Value>) {
         let mut out = Out::default();
         act(&mut *self.0, &mut out);
-        self.0 = Protocol::Claude.resume(self.0.save()).unwrap();
+        self.0 = Protocol::Claude.resume(&self.0.save()).unwrap();
         (out.events, out.stdin.lines().map(|line| serde_json::from_str(line).unwrap()).collect())
     }
 
@@ -106,8 +106,9 @@ fn begun() -> Talk {
 fn an_edit_is_written_then_done() {
     let mut talk = Talk::new(&Session::default());
     let prompt = talk.prompt("fix it");
-    let events = talk.reads([state(&prompt, "queued"), state(&prompt, "started"), init()]);
-    assert_eq!(events, [Event::Session { id: "s1".into(), resume_at: None }]);
+    let asks = json!({ "type": "system", "subtype": "status", "status": "requesting" });
+    let events = talk.reads([state(&prompt, "queued"), state(&prompt, "started"), init(), asks]);
+    assert_eq!(events, [Event::Session { id: "s1".into(), resume_at: None }, Event::phase(Phase::Waiting)]);
 
     let input = json!({ "file_path": "/a", "old_string": "x", "new_string": "y" });
     let written = [

@@ -105,12 +105,17 @@ test('opening outside the Recent window reveals the row and keeps its keyboard n
   await settle();
   expect.soft(document.querySelector(target)).not.toBeNull();
   const select = vi.spyOn(workspace, 'select').mockResolvedValue();
-  runCommand(store, 'thread-next', false);
-  expect(select).toHaveBeenCalledWith(store, 'row-41');
-  runCommand(store, 'thread-previous', false);
-  expect(select).toHaveBeenLastCalledWith(store, 'row-39');
-  runCommand(store, 'waiting-next', false);
-  expect(select).toHaveBeenLastCalledWith(store, 'row-41');
+  const opened = async (...commands: string[]) => {
+    select.mockClear();
+    for (const command of commands) runCommand(store, command, false);
+    await new Promise(requestAnimationFrame);
+    return select.mock.calls;
+  };
+  expect(await opened('thread-next')).toEqual([[store, 'row-41']]);
+  expect(await opened('thread-previous')).toEqual([[store, 'row-39']]);
+  expect(await opened('waiting-next')).toEqual([[store, 'row-41']]);
+  // A key held down opens the conversation it stops on, not those it passes.
+  expect(await opened('thread-next', 'thread-next', 'thread-next', 'thread-previous')).toEqual([[store, 'row-42']]);
 });
 
 test('a thread hidden until later leaves Recent for its fold, says when it comes back, and Show now lists it again', async () => {

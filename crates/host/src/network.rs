@@ -2,7 +2,11 @@
 
 use crate::os;
 use if_addrs::{IfAddr, Interface, get_if_addrs};
-use std::{io, net::Ipv4Addr};
+use std::{
+    collections::BTreeSet,
+    io,
+    net::{IpAddr, Ipv4Addr},
+};
 
 /// An address of this machine that others may reach.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +53,44 @@ const MADE: [&str; 22] = [
     "zerotier",
     "zt",
 ];
+
+/// Every address of this machine but those of the loopback, and when they change.
+pub struct Own {
+    heard: os::Addresses,
+    now: BTreeSet<(IpAddr, u8)>,
+}
+
+impl Own {
+    pub fn open() -> io::Result<Self> {
+        // It hears first and looks next: what comes in between is heard.
+        Ok(Self { heard: os::Addresses::open()?, now: own()? })
+    }
+
+    pub fn now(&self) -> impl Iterator<Item = IpAddr> {
+        self.now.iter().map(|(ip, _)| *ip)
+    }
+
+    /// Returns once they are others. A network says the same ones again and again.
+    pub async fn changed(&mut self) -> io::Result<()> {
+        loop {
+            self.heard.next().await?;
+            let now = own()?;
+            if now != self.now {
+                self.now = now;
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Each with how long its network is.
+fn own() -> io::Result<BTreeSet<(IpAddr, u8)>> {
+    let length = |one: &Interface| match &one.addr {
+        IfAddr::V4(own) => own.prefixlen,
+        IfAddr::V6(own) => own.prefixlen,
+    };
+    Ok(get_if_addrs()?.iter().filter(|one| !one.is_loopback()).map(|one| (one.ip(), length(one))).collect())
+}
 
 /// The addresses that this machine has now.
 pub fn addresses() -> io::Result<Vec<Address>> {

@@ -104,7 +104,7 @@
   }
 
   function known(machine: Machine, threadId: string): boolean {
-    return machine.store.threads.some((entry) => entry.id === threadId);
+    return machine.store.rowOf(threadId) !== undefined;
   }
 </script>
 

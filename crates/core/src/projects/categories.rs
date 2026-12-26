@@ -70,8 +70,12 @@ pub fn rename_category(tx: &mut Tx, asked: RenameCategoryParams) -> Result<Categ
     let place = place(&all, &asked.category_id, RenameCategory::NAME)?;
     if let Some(taken) = same(&all, &name).filter(|taken| taken.id != asked.category_id) {
         refuse!(
-            { "field": "name", "expected": "a name no other category has" },
-            "{}.name is already the category {:?}", RenameCategory::NAME, taken.name
+            {
+                "says": "category-taken", "name": taken.name, "field": "name",
+                "expected": "a name no other category has"
+            },
+            "{}.name is already the category {:?}",
+            RenameCategory::NAME, taken.name
         );
     }
     if all[place].name != name {

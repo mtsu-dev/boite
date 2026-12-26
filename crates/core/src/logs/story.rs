@@ -188,7 +188,7 @@ pub fn attempt_ended(turn: &Turn, how: &End) {
     let Some(last) = attempts.as_ref().and_then(|attempts| attempts.get(&turn.id)) else { return };
     let (status, is_lost, cause) = match how {
         End::Said(Outcome::Done) => ("done", false, None),
-        End::Said(Outcome::Stopped) | End::StartsOver | End::Swaps => ("stopped", false, None),
+        End::Said(Outcome::Stopped) | End::StartsOver | End::HadOldKey | End::Swaps => ("stopped", false, None),
         End::Said(Outcome::Failed { why, message }) => ("error", matches!(why, Failure::Lost), Some(message)),
         End::GaveWay { why } | End::Cut { why, .. } => ("error", false, Some(why)),
     };

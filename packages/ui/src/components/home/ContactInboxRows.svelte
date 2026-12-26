@@ -42,7 +42,7 @@
   type Row = { machine: Machine; view: ContactsView; key: string; createdAt: number }
     & ({ request: ContactRequest; letter?: undefined } | { letter: HeldContactLetter; request?: undefined });
   const watched = watchContacts(() => workspace.machinesOr(store).filter(machine => contactsShown(machine.store)));
-  const rows = $derived(watched().flatMap(({ machine, view }): Row[] => machine.store.connection !== 'ready' ? [] : [
+  const rows = $derived(watched().flatMap(({ machine, view }): Row[] => machine.store.connectionShown !== 'ready' ? [] : [
     ...(view.state?.requests ?? []).filter(waitsForOwner)
       .map(request => ({ machine, view, key: `${machine.id}:${request.id}`, createdAt: request.createdAt, request })),
     ...(view.state?.mail ?? []).map(letter => ({ machine, view, key: `${machine.id}:mail:${letter.id}`, createdAt: letter.createdAt, letter }))

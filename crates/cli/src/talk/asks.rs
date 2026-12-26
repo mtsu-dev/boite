@@ -73,14 +73,14 @@ pub async fn ask(boite: Boite) -> Result<Said> {
     params.extend(target.map(|to| ("target".into(), json!(to))));
     params.extend(want.map(|want| ("want".into(), json!(want))));
     let answer: Value = boite.raw("collaboration.ask", params.into()).await?;
-    let request = Request::deserialize(&answer)?;
+    let request: Request = api::from_value(&answer)?;
     let (mut lines, from) = match &request.follow_up {
         Some(sent) => followed(&request, sent),
         None => (asked(&request, want), None),
     };
     let is_followed = request.follow_up.is_some();
     if args.has("--wait") && (from.is_some() || !is_followed) {
-        lines.extend(answers(&boite, from, &own(&boite).await?.own).await?);
+        lines.extend(answers(&boite, from, &own(&boite).await?.own).await?.0);
     } else if !is_followed {
         lines.push(
             "The answer comes back to this thread as a message: the thread to write to with boite send, or the reason \
@@ -149,7 +149,7 @@ struct InTouch {
 pub async fn contacts(boite: Boite) -> Result<Said> {
     let answer: Value = boite.raw("collaboration.contacts", json!({ "threadId": boite.thread()? })).await?;
     let mut lines = vec![];
-    for Linked { name, link, projects, relations } in Vec::<Linked>::deserialize(&answer)? {
+    for Linked { name, link, projects, relations } in api::from_value::<Vec<_>>(&answer)? {
         let opened =
             if projects.is_empty() { String::new() } else { format!(", opened to you: {}", projects.join(", ")) };
         lines.push(format!("{name}  ({}{opened})", word(&link)));

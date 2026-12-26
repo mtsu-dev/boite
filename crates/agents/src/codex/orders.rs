@@ -2,6 +2,7 @@
 
 use super::{Asked, Change, Codex, State, protected, settings};
 use crate::{Command, Event, Out, Prompt, Session};
+use api::threads::Phase;
 use serde_json::{Value, json};
 use std::mem::{discriminant, take};
 
@@ -129,6 +130,7 @@ impl Codex {
             turn["sandboxPolicy"] = self.sandbox(sandbox);
         }
         self.rpc.ask(out, "turn/start", turn, Asked::Turn);
+        out.event(Event::phase(Phase::Waiting));
         self.state = State::Starting;
     }
 

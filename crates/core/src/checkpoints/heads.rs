@@ -39,7 +39,7 @@ pub struct Head {
     stash: Option<Vec<String>>,
 }
 
-/// The files of a turn that git changed too, by their names in the folder.
+/// The files of a turn that git or somebody else changed too, by their names in the folder.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Brought {
     /// They are as git left them.
@@ -47,6 +47,15 @@ pub struct Brought {
     pub alone: HashSet<String>,
     /// Somebody else changed them as well: nobody can take back the one without the other.
     pub mixed: HashSet<String>,
+}
+
+impl Brought {
+    /// With what somebody wrote once the turn was over.
+    pub fn and(mut self, since: HashSet<String>) -> Self {
+        self.alone.retain(|name| !since.contains(name));
+        self.mixed.extend(since);
+        self
+    }
 }
 
 /// One thing git did, from a commit to another.
@@ -75,11 +84,11 @@ impl Head {
             if String::from_utf8_lossy(&known.stderr).contains("not a git repository (or any") {
                 return Ok(None);
             }
-            refuse!("Git could not say where this folder stands.");
+            refuse!({ "says": "git-where" }, "Git could not say where this folder stands.");
         };
         let commit = lines.next().filter(|_| known.status.success()).unwrap_or_default().to_owned();
         if commit.is_empty() && git.ask(["symbolic-ref", "--quiet", "HEAD"]).await?.is_none() {
-            refuse!("HEAD names no commit and no branch.");
+            refuse!({ "says": "git-head" }, "HEAD names no commit and no branch.");
         }
         let stash = stash.ok().filter(|stash| stash.status.success());
         let stash = stash.map(|stash| String::from_utf8_lossy(&stash.stdout).lines().map(Into::into).collect());
@@ -113,7 +122,10 @@ pub async fn brought(
     changed: &HashMap<String, Option<Change>>,
 ) -> Result<Brought> {
     let (Some(aside), Some(left)) = (&before.stash, &after.stash) else {
-        refuse!("Git could not list what is in the stash, so nobody knows what came back out of it.");
+        refuse!(
+            { "says": "git-stash" },
+            "Git could not list what is in the stash, so nobody knows what came back out of it."
+        );
     };
     let git = repository.theirs();
     let mut brought = if before.moved(after) {
@@ -149,12 +161,12 @@ async fn moved(
     changed: &HashMap<String, Option<Change>>,
 ) -> Result<Brought> {
     if after.commit.is_empty() {
-        refuse!("HEAD is on no commit any more.");
+        refuse!({ "says": "git-head-gone" }, "HEAD is on no commit any more.");
     }
     let moves = match moves(git, &repository.root, before, after).await? {
         Some(moves) => moves,
         None if before.commit == after.commit => {
-            refuse!("Git moved and came back, and does not say where it was.")
+            refuse!({ "says": "git-came-back" }, "Git moved and came back, and does not say where it was.")
         }
         None => vec![Move { from: before.commit.clone(), to: after.commit.clone(), is_commit: false }],
     };
@@ -217,7 +229,11 @@ async fn moves(git: &Git, folder: &Path, before: &Head, after: &Head) -> Result<
     }
     let moves = joined(&before.commit, &after.commit, &entries);
     if moves.len() > MOST_MOVES {
-        refuse!("Git moved {} times, and {MOST_MOVES} at most are read.", moves.len());
+        refuse!(
+            { "says": "git-moves", "count": moves.len(), "max": MOST_MOVES },
+            "Git moved {} times, and {MOST_MOVES} at most are read.",
+            moves.len()
+        );
     }
     Ok((!moves.is_empty()).then_some(moves))
 }
@@ -228,7 +244,10 @@ type Entry = (String, String, String);
 async fn written(git: &Git, folder: &Path, before: &Head, after: &Head) -> Result<Vec<Entry>> {
     let length = after.log - before.log;
     if length > MOST_LOG {
-        refuse!("The log of git grew by {length} bytes, and {MOST_LOG} at most are read.");
+        refuse!(
+            { "says": "git-log-bytes", "length": length, "max": MOST_LOG },
+            "The log of git grew by {length} bytes, and {MOST_LOG} at most are read."
+        );
     }
     let path = folder.join(git.line(["rev-parse", "--git-path", "logs/HEAD"]).await?);
     let mut file = File::open(path).await?;
@@ -249,7 +268,10 @@ async fn written(git: &Git, folder: &Path, before: &Head, after: &Head) -> Resul
 async fn counted(git: &Git, before: &Head, after: &Head) -> Result<Vec<Entry>> {
     let count = after.log - before.log;
     if count > MOST_ENTRIES {
-        refuse!("The log of git grew by {count} entries, and {MOST_ENTRIES} at most are read.");
+        refuse!(
+            { "says": "git-log-entries", "count": count, "max": MOST_ENTRIES },
+            "The log of git grew by {count} entries, and {MOST_ENTRIES} at most are read."
+        );
     }
     let most = format!("--max-count={}", count + 1);
     let log = ["log", "--walk-reflogs", "--no-color", "--no-show-signature", &most, "--format=%H%x09%gs", "HEAD", "--"];

@@ -381,7 +381,7 @@
 .name { color: var(--color-subtle); }
 .level { color: var(--color-foreground); font-weight: 500; }
 /* Every menu's one edge, radius and shadow. */
-.popover { --track-pad: 15px; position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 40; width: 272px; padding: 10px 12px 12px; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); animation: pop var(--dur-2) var(--ease-out-quint); transform-origin: bottom left; }
+.popover { --track-pad: 15px; position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 40; width: 272px; padding: 10px 12px 12px; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead); transform-origin: bottom left; }
 .popover.closing { animation-name: pop-out; pointer-events: none; }
 /* Three columns: the fast bolt on the left, the level in the middle whatever the bolt's width. */
 .heading { display: grid; grid-template-columns: 1fr auto 1fr; column-gap: 8px; align-items: center; min-height: 28px; margin-bottom: 10px; color: var(--color-foreground); font-size: var(--text-base); font-weight: 600; }
@@ -390,9 +390,9 @@
 .level.previewing { color: var(--color-muted-foreground); }
 .word { grid-area: 1 / 1; --roll: 9px; }
 .word.down { --roll: -9px; }
-.word.rolls { animation: word-in var(--dur-3) var(--ease-out-quint) both; }
+.word.rolls { animation: word-in var(--dur-3) var(--ease-out-quint) var(--motion-lead) both; }
 /* The name it replaces, drawn from an attribute: it leaves the other way and is no text of the page. */
-.word.rolls::before { content: attr(data-from); position: absolute; left: 50%; top: 0; translate: -50% 0; pointer-events: none; animation: word-out var(--dur-3) var(--ease-out-quint) both; }
+.word.rolls::before { content: attr(data-from); position: absolute; left: 50%; top: 0; translate: -50% 0; pointer-events: none; animation: word-out var(--dur-3) var(--ease-out-quint) var(--motion-lead) both; }
 @keyframes word-in { from { opacity: 0; transform: translateY(var(--roll)); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
 /* The leaving name rides on the arriving one: twice the travel back, so it ends one step past where it stood. */
 @keyframes word-out { from { opacity: 1; transform: translateY(calc(-1 * var(--roll))); } to { opacity: 0; transform: translateY(calc(-2 * var(--roll))); } }

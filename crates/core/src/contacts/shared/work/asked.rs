@@ -14,12 +14,12 @@ use crate::{
 };
 use api::shared::{Job, JobStatus, Task, ThreadRef};
 use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::{Value, to_value};
+use serde_json::Value;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Start {
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "api::apart")]
     task: Task,
     source: ThreadRef,
     repository: String,
@@ -41,16 +41,16 @@ struct Named {
 }
 
 fn read<T: DeserializeOwned>(method: &str, params: Value) -> Result<T> {
-    serde_json::from_value(params).map_err(|error| Error::Invalid(format!("{method}: {error}")))
+    api::from_value(&params).map_err(|error| Error::Invalid(format!("{method}: {error}")))
 }
 
 /// What the other side asks of the work that is done here.
 pub async fn hear(app: &'static App, asking: &Asking, method: &str, params: Value, request: &str) -> Result<Value> {
     if method == "compute.models" {
-        if read::<Value>(method, params)?.get("host") != Some(&to_value(asking.kept.local())?) {
+        if read::<Value>(method, params)?.get("host") != Some(&api::to_value(&asking.kept.local())?) {
             refuse!("compute.host: expected this associated project host");
         }
-        return Ok(to_value(models(app, &asking.kept).await?)?);
+        return Ok(api::to_value(&models(app, &asking.kept).await?)?);
     }
     if method == "compute.start" {
         let Start { task, source, repository } = read(method, params)?;
@@ -60,7 +60,7 @@ pub async fn hear(app: &'static App, asking: &Asking, method: &str, params: Valu
         if speaker(&asking.who) != Some(source) {
             refuse!("compute.source: expected the authenticated source agent");
         }
-        return Ok(to_value(admit(app, asking, checked(task)?, repository).await?)?);
+        return Ok(api::to_value(&admit(app, asking, checked(task)?, repository).await?)?);
     }
     let named: Named = read(method, params)?;
     let theirs = |db: &Db| match db.find::<Work>(named.job_id.clone())? {
@@ -68,15 +68,15 @@ pub async fn hear(app: &'static App, asking: &Asking, method: &str, params: Valu
         _ => refuse!("{UNKNOWN}"),
     };
     Ok(match method {
-        "compute.get" => to_value(app.read(|view| theirs(view))?.job)?,
+        "compute.get" => api::to_value(&app.read(|view| theirs(view))?.job)?,
         "compute.send" => {
             let said = text("text", named.text.as_deref().unwrap_or_default(), 4000, true)?;
             app.write(|tx| {
                 let work = theirs(tx)?;
-                to_value(say(tx, &work.job.id, &said, request)?).map_err(Into::into)
+                api::to_value(&say(tx, &work.job.id, &said, request)?).map_err(Into::into)
             })?
         }
-        "compute.cancel" => to_value(give_up(app, asking, named).await?)?,
+        "compute.cancel" => api::to_value(&give_up(app, asking, named).await?)?,
         _ => refuse!("contact.project.method: {method} is not supported"),
     })
 }

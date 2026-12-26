@@ -20,7 +20,7 @@ pub fn bring(app: &'static App, provider: &Arc<Provider>) -> Result<()> {
         app.providers.doing.lock().remove(&id);
         return Err(error);
     }
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         log_start(app, &id);
         let done = brought(app, &id).await;
         app.providers.doing.lock().remove(&id);

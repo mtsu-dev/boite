@@ -8,7 +8,7 @@ use crate::{
     tab::{Page, Tab},
 };
 use anyhow::{Result, anyhow, bail};
-use api::browser::{Acted, Action, Click, Reply, Screenshot, Sizing};
+use api::browser::{Acted, Action, Click, Property, Reply, Screenshot, Sizing};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -31,7 +31,12 @@ pub async fn act(tab: &Arc<Tab>, action: &Action) -> Result<Reply> {
     match action {
         Action::Snapshot(look) => read(tab.snapshot(look).await?),
         Action::Get { what, selector, name } => {
-            let frame = tab.frame_of(selector.as_deref().unwrap_or_default())?;
+            let target = selector.as_deref().unwrap_or_default();
+            if *what == Property::Count && !target.starts_with("text=") {
+                let counts = tab.holders(target).await?.into_iter().map(|(_, count)| count);
+                return read(counts.sum::<usize>().into());
+            }
+            let frame = tab.frame_of(target).await?;
             read(frame.call("get", &[json!(what), json!(selector), json!(name)]).await?)
         }
         Action::Evaluate { expression } => {
@@ -77,7 +82,7 @@ pub async fn act(tab: &Arc<Tab>, action: &Action) -> Result<Reply> {
                 (before, page.asks.as_ref().map(|asks| asks.request.id.clone()))
             };
             let followed: Option<String> = match target(action) {
-                Some(target) => tab.frame_of(target)?.call("check", &[target.into()]).await?,
+                Some(target) => tab.frame_of(target).await?.call("check", &[target.into()]).await?,
                 None => None,
             };
             let mut done = perform(tab, action).await?;
@@ -147,8 +152,8 @@ async fn perform(tab: &Arc<Tab>, action: &Action) -> Result<Done> {
         Action::Hover { selector } => tab.hover(selector).await?,
         Action::Check { selector, force } => done.note = tab.tick(selector, *force, true).await?,
         Action::Uncheck { selector, force } => done.note = tab.tick(selector, *force, false).await?,
-        Action::Focus { selector } => tab.frame_of(selector)?.call("focus", &[json!(selector)]).await?,
-        Action::Scrollintoview { selector } => tab.frame_of(selector)?.call("reveal", &[json!(selector)]).await?,
+        Action::Focus { selector } => tab.frame_of(selector).await?.call("focus", &[json!(selector)]).await?,
+        Action::Scrollintoview { selector } => tab.frame_of(selector).await?.call("reveal", &[json!(selector)]).await?,
         Action::Fill { selector, text } => done.note = tab.write(selector, text, true).await?,
         Action::Type { selector, text } => done.note = tab.write(selector, text, false).await?,
         Action::Select { selector, values } => {
@@ -157,7 +162,7 @@ async fn perform(tab: &Arc<Tab>, action: &Action) -> Result<Done> {
         }
         Action::Press { key } => tab.press(key).await?,
         Action::Scroll { x, y, selector } => {
-            let frame = tab.frame_of(selector.as_deref().unwrap_or_default())?;
+            let frame = tab.frame_of(selector.as_deref().unwrap_or_default()).await?;
             done.value = Some(frame.call("scroll", &[json!(x), json!(y), json!(selector)]).await?);
         }
         Action::Wait(wait) => tab.wait(wait).await?,

@@ -2,6 +2,7 @@
   import QuotaExtras from './QuotaExtras.svelte';
   import QuotaWindow from './QuotaWindow.svelte';
   import type { AccountQuota } from '@boite/contracts';
+  import { saidText } from '../lib/errors';
   import { fill, strings } from '../lib/strings';
   import { exactTime, weekdayTime } from '../lib/format';
   /** An account's windows, drawn under a row that already names the account. */
@@ -17,7 +18,7 @@
       {:else}
         {#each row.windows as limit (limit.id)}<QuotaWindow {limit} owner={row.providerName} />{/each}
         <QuotaExtras {row} />
-        {#if row.error}<p class="error" role="status">{row.error}</p>{/if}
+        {#if row.error}<p class="error" role="status">{saidText(row.error, row.said)}</p>{/if}
         {#if row.checkedAt}<small>{row.status === 'ready' ? (row.source === 'observation' ? fill(strings.quotas.observed, { time: exactTime(row.checkedAt) }) : fill(strings.quotas.checked, { time: weekdayTime(row.checkedAt) })) : `${strings.quotas.stale} · ${weekdayTime(row.checkedAt)}`}</small>
         {:else if !row.error}<p class="muted">{strings.quotas.unavailable}</p>{/if}
       {/if}

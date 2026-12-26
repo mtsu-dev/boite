@@ -19,7 +19,8 @@
   import { BOTS_SECTION, THEME_SECTION, paletteSections, type PaletteItem, type PaletteSection } from '../lib/palette';
   import { colorMode, COLORS_EVENT, PALETTES, presetPalette, type PaletteId } from '../lib/theme-colors';
   import { currentPreset, usePreset } from '../lib/theme-presets';
-  import { askOf, paletteThreads, type Place } from '../lib/palette-threads';
+  import { askOf, ThreadSearch, type Place } from '../lib/palette-threads.svelte';
+  import { whenIdle } from '../lib/idle';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -38,7 +39,7 @@
 
   const overlay = new Closing();
   let query = $state('');
-  let scope = $state<{ id: string; query: string; label: string } | null>(null);
+  let scope = $state.raw<{ id: string; query: string; label: string; place: Place } | null>(null);
   let selection = $state<string | null>(null);
   /** The selection moved by the keys: the row then draws the focus ring, as a row reached by Tab does anywhere else. */
   let keyed = $state(false);
@@ -171,34 +172,45 @@
   /** A heading names its machine as a project card does (lib/machine-host.ts): this app's own goes unsaid. */
   const home = $derived(machines.find(machine => machine.store === workspace.primary)?.id);
 
-  let threadData = $derived(paletteThreads(machines, shelved, several));
+  const searches = new WeakMap<Machine, ThreadSearch>();
+  const threads = $derived(machines.map(machine => {
+    const search = searches.get(machine) ?? new ThreadSearch(machine, { shelved: () => shelved.get(machine.store) ?? [], several: () => several });
+    searches.set(machine, search);
+    return search;
+  }));
+
+  // The words of thousands of titles are read between the opening and the first letter, never while a key waits.
+  $effect(() => {
+    if (!store.paletteOpen) return;
+    let stop = () => {};
+    // Asked again when rows come, the done and archived ones a moment after it opened: what is read already costs nothing.
+    const steps = threads.flatMap(search => search.prepare()).reverse();
+    const more = () => {
+      const until = performance.now() + 8;
+      while (steps.length > 0 && performance.now() < until) steps.pop()!();
+      if (steps.length > 0) stop = whenIdle(more, { fallback: 16 });
+    };
+    stop = whenIdle(more, { fallback: 16 });
+    return () => stop();
+  });
 
   const mentionRows = $derived.by(() => {
     const rows = new Map<string, { item: PaletteItem; place: Place; hit: ThreadMessageMatch }>();
     for (const { machine, hit } of mentions) {
-      const place = threadData.places.get(`thread:${machine.store.threadKey(hit.threadId)}`);
+      const place = threads.find(search => search.machine === machine)?.placeOf(hit.threadId);
       if (!place?.thread) continue;
       const label = place.bot && place.thread.agentSessionId ? place.bot.name : place.thread.title;
       const id = `mention:${JSON.stringify([machine.id, hit.messageId])}`;
-      rows.set(id, { item: { id, kind: 'mention', label }, place, hit });
+      rows.set(id, { item: { id, kind: 'mention', label, place: () => place }, place, hit });
     }
     return rows;
   });
 
   /** A project opens its own machine's conversations inside the palette. */
-  let projectData = $derived.by(() => {
-    const items: PaletteItem[] = [];
-    const places = new Map<string, Place>();
-    for (const machine of machines) {
-      for (const project of machine.store.projects) {
-        if (project.archived) continue;
-        const id = `project:${JSON.stringify([machine.id, project.id])}`;
-        places.set(id, { machine, project, thread: null });
-        items.push({ id, kind: 'project', label: projectName(project), hint: [several ? machine.label : '', project.path].filter(Boolean).join(' ') });
-      }
-    }
-    return { items, places };
-  });
+  let projectItems = $derived(machines.flatMap(machine => machine.store.projects.filter(project => !project.archived).map((project): PaletteItem => ({
+    id: `project:${JSON.stringify([machine.id, project.id])}`, kind: 'project', label: projectName(project),
+    hint: [several ? machine.label : '', project.path].filter(Boolean).join(' '), place: () => ({ machine, project, thread: null }),
+  }))));
 
   /** Every machine by its name, its Machines and updates page once picked: a query finds it even when it is the only one. */
   const MACHINE = 'machine:';
@@ -274,16 +286,14 @@
     // Keep the exit animation's rows without subscribing a closed search to live updates.
     if (!store.paletteOpen) return snapshot.sections;
     if (scope) {
-      const project = projectData.places.get(scope.id);
-      const threads = threadData.items.filter(item => {
-        const place = threadData.places.get(item.id);
-        return project && place?.machine.store === project.machine.store && place.thread?.projectId === project.project?.id;
-      });
-      return snapshot.sections = paletteSections(query, threads, true);
+      const { machine, project } = scope.place;
+      const inside = threads.find(search => search.machine.store === machine.store)?.items.filter(item => item.glance.projectId === project?.id);
+      return snapshot.sections = paletteSections(query, inside ?? [], true);
     }
-    const ranked = paletteSections(query, [...threadData.items, ...projectData.items, ...fileItems, ...machineItems, ...commandItems, ...themeItems]);
+    const ranked = paletteSections(query, [...threads.flatMap(search => search.items), ...projectItems, ...machineItems, ...commandItems, ...themeItems]);
     const results = [...mentionRows.values()].map(row => row.item);
-    // Last: they arrive from the cores after the rest is drawn, and must not move a row under the pointer or Enter.
+    // Last: files and mentions arrive from the cores after the rest is drawn, and must not move a row under the pointer or Enter.
+    ranked.push(...paletteSections(query, fileItems));
     if (results.length > 0) ranked.push({ id: 'mentions', kind: 'mention', items: results });
     return snapshot.sections = ranked;
   });
@@ -336,7 +346,7 @@
 
   function pick(item: PaletteItem) {
     if (item.kind === 'project') {
-      scope = { id: item.id, query, label: item.label };
+      scope = { id: item.id, query, label: item.label, place: item.place!()! };
       query = '';
       if (list) list.scrollTop = 0;
       input?.focus({ preventScroll: true });
@@ -449,10 +459,6 @@
     return strings.palette.groups[section.id as keyof typeof strings.palette.groups] ?? section.id;
   }
 
-  function placeOf(id: string): Place | null {
-    return threadData.places.get(id) ?? projectData.places.get(id) ?? null;
-  }
-
   /** The first row of a section, so the walk keeps one index across headings. */
   function offset(at: number): number {
     let count = 0;
@@ -510,7 +516,7 @@
             {#each section.items as item, n (item.id)}
               {@const index = first + n}
               {@const mention = mentionRows.get(item.id)}
-              {@const place = mention?.place ?? placeOf(item.id)}
+              {@const place = item.place?.() ?? null}
               {@const ask = section.id === 'needs' && !mention && !item.matchHint ? askOf(place) : null}
               <button
                 type="button"
@@ -565,7 +571,7 @@
                   <!-- The time and place are on this result's title line. -->
                 {:else if place?.thread}
                   {#if place.project && !place.parent}<span class="where" data-testid="palette-where"><span class="ui-label">{projectName(place.project)}</span>{#if hostName(place.machine, machines, home)}<MachinePlace host={hostName(place.machine, machines, home)!} />{/if}</span>{/if}
-                  <span class="state"><ThreadState thread={place.thread} {now} subagents={rowAsks(place.machine.store, place.thread.id)} away={place.machine.store.connection !== 'ready'} mark /></span>
+                  <span class="state"><ThreadState thread={place.thread} {now} subagents={rowAsks(place.machine.store, place.thread.id)} away={place.machine.store.connectionShown !== 'ready'} mark /></span>
                 {:else if item.kind === 'project' && place}
                   <span class="meta">{#if several}<MachinePlace host={hostMark(place.machine)} />{/if}<span class="ui-label">{strings.palette.destination.project}</span></span>
                 {:else if item.kind === 'machine'}
@@ -616,7 +622,7 @@
     justify-content: center;
     padding-top: min(14vh, 120px);
     background: var(--color-scrim);
-    animation: fade var(--dur-2) var(--ease-out-quint);
+    animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .scrim.closing {
@@ -635,7 +641,7 @@
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
     overflow: hidden;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
 
   .palette.closing {

@@ -306,7 +306,7 @@ fn what_an_agent_was_told_before_the_change_of_core_is_not_told_again() {
         "remarksThrough": "2026-12-02T10:00:00.000Z", "remarkIds": ["comment:1"],
         "bodies": ["comment:1#0123456789abcdef"],
     });
-    let memory = Memory::from(serde_json::from_value::<Known>(known).unwrap());
+    let memory = Memory::from(api::from_value::<Known>(&known).unwrap());
     let old = || remark("IC_1", "Grace", "2");
     let told = |reading: Reading| -> Vec<String> {
         news(&memory, &reading).0.iter().flat_map(Change::lines).map(|line| line.trim().to_string()).collect()

@@ -58,7 +58,7 @@ pub fn follow(app: &'static App, viewer: Viewer, tab: &Arc<Tab>, input: Gesture)
         PointerAction::Down => {
             let (held, lifted) = oneshot::channel();
             presses.0.insert(viewer, Press { tab: tab.clone(), at, size: (width, height), _held: held });
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 tokio::select! {
                     _ = lifted => return,
                     () = left => {}

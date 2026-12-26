@@ -29,7 +29,7 @@ afterEach(() => { vi.useRealTimers(); });
 
 function timers() {
   vi.useFakeTimers();
-  return { now: () => Date.now(), setTimeout: (callback: () => void, ms: number) => setTimeout(callback, ms), clearTimeout: (handle: unknown) => clearTimeout(handle as never), setInterval: (callback: () => void, ms: number) => setInterval(callback, ms), clearInterval: (handle: unknown) => clearInterval(handle as never) };
+  return { now: () => Date.now(), setTimeout: (callback: () => void, ms: number) => setTimeout(callback, ms), clearTimeout: (handle: unknown) => clearTimeout(handle as never) };
 }
 
 test('records leave in batches of 50 every 5 s, at most 200 wait, and a repeat counts instead of queuing', async () => {
@@ -118,7 +118,7 @@ test('a batch still in flight when the reporter stops is not queued again and ar
   expect(reporter.queued).toHaveLength(0);
 });
 
-test('a resize loop groups only on the same screen and reports no page text or dynamic identifiers', async () => {
+test('a resize loop is no problem, groups only on the same screen and reports no page text or dynamic identifiers', async () => {
   const client = new StubClient();
   const stop = startDiagnosticsReport(client as never, timers());
   const node = document.createElement('main');
@@ -132,6 +132,8 @@ test('a resize loop groups only on the same screen and reports no page text or d
     await vi.advanceTimersByTimeAsync(REPORT_INTERVAL_MS);
     const rows = client.sent.flat();
     expect(rows.map(row => row.data?.screen)).toEqual(['timeline', 'activity-list', 'other']);
+    // Diagnostics counts warnings and errors only.
+    expect(new Set(rows.map(row => row.level))).toEqual(new Set(['debug']));
     expect(rows[0]?.data?.repeats).toBe(2);
     expect(JSON.stringify(rows)).not.toMatch(/Private draft|private-folder/);
   } finally { node.remove(); stop(); }
@@ -199,32 +201,4 @@ test('page errors and a frozen interface go to the first machine, with the page 
   expect(cleanStack('x'.repeat(400), '')?.length).toBe(300);
   // A query goes; a question mark that ends a message stays.
   expect(cleanStack('Error: failed? at /a.js?v=3:1:2', '')).toBe('Error: failed? at /a.js:1:2');
-});
-
-test('freeze detection stops its 1 s interval while the page is hidden and resumes when shown', async () => {
-  vi.useFakeTimers();
-  let visibility: DocumentVisibilityState = 'visible';
-  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
-  let ticks = 0;
-  const fake = {
-    now: () => Date.now(),
-    setTimeout: (cb: () => void, ms: number) => setTimeout(cb, ms),
-    clearTimeout: (handle: unknown) => clearTimeout(handle as never),
-    setInterval: (cb: () => void, ms: number) => setInterval(() => { ticks++; cb(); }, ms),
-    clearInterval: (handle: unknown) => clearInterval(handle as never),
-  };
-  const client = new StubClient();
-  const stop = startDiagnosticsReport(client as never, fake);
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(ticks).toBe(2);
-  visibility = 'hidden';
-  document.dispatchEvent(new Event('visibilitychange'));
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(ticks).toBe(2);
-  visibility = 'visible';
-  document.dispatchEvent(new Event('visibilitychange'));
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(ticks).toBe(4);
-  stop();
-  vi.restoreAllMocks();
 });

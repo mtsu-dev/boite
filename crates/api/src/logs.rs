@@ -105,7 +105,7 @@ pub struct Record {
 
 /// A line about a conversation with a name that cannot be one still tells what happened.
 fn right<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
-    Ok(serde_json::from_value(Value::deserialize(from)?).ok())
+    Ok(crate::from_value(&Value::deserialize(from)?).ok())
 }
 
 /// How long something took, for a person.

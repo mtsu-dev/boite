@@ -6,7 +6,7 @@ use api::devices::{
     Network::{self, Domain, Private, Public},
 };
 use parking_lot::Mutex;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{collections::BTreeSet, env, time::Duration};
 use tokio::process::Command;
@@ -144,9 +144,9 @@ fn judge(seen: &Seen) -> (Firewall, BTreeSet<String>) {
 }
 
 /// The system writes a list of one as the one.
-fn list<T: for<'a> Deserialize<'a>>(value: &Value) -> Vec<T> {
+fn list<T: DeserializeOwned>(value: &Value) -> Vec<T> {
     let all = value.as_array().map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
-    all.iter().filter_map(|one| T::deserialize(one).ok()).collect()
+    all.iter().filter_map(|one| api::from_value(one).ok()).collect()
 }
 
 #[cfg(test)]

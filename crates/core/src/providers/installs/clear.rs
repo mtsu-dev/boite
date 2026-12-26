@@ -10,11 +10,9 @@ use crate::{
     turns,
 };
 use api::installs::{InstallState, Progress, ProviderParams};
+use host::task::spawn_blocking;
 use std::{fs, path::Path, pin::pin, sync::Arc, time::Duration};
-use tokio::{
-    task::spawn_blocking,
-    time::{Instant, timeout_at},
-};
+use tokio::time::{Instant, timeout_at};
 
 /// How long the processes of an agent that has nothing to do have to end.
 const ENDING: Duration = Duration::from_secs(5);
@@ -48,7 +46,7 @@ pub fn tidy(app: &'static App) {
 pub fn clear(app: &'static App, id: &str) -> Result<()> {
     if !sweep(app, id)? {
         let id = id.to_string();
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             loop {
                 // Before looking, so that what ends right after is heard.
                 let mut ended = pin!(app.providers.ended.notified());

@@ -89,7 +89,7 @@ fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAn
         if runs.values().filter(|(thread, _)| *thread == thread_id).count() >= MOST {
             let expected = format!("fewer than {MOST}");
             refuse!(
-                { "threadId": thread_id, "field": "running", "expected": expected },
+                { "says": "commands-full", "max": MOST, "threadId": thread_id, "field": "running", "expected": expected },
                 "A conversation runs at most {MOST} commands at once. Stop one first."
             );
         }
@@ -100,7 +100,7 @@ fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAn
     let left = Left::IsWaitedFor;
     let spec = Spec { cwd, env: shell::around(tx.app, Some(thread_id))?, left, ..spec(&command) };
     tx.then(move |app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             let started = Time::now();
             let outcome = follow(app, spec, &stop).await;
             app.terminals.runs.0.lock().remove(&id);

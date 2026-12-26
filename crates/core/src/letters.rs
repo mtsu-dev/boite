@@ -37,6 +37,8 @@ const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const ABOUT_TO: &str = "Queued for provider delivery";
 const UNSURE: &str = "Provider turn did not complete; not retried automatically";
 
+/// Those of a `filter`. One that is only for letters under way begins with the condition of the index `letters_open`, for
+/// thousands were read.
 pub fn all(db: &Db, filter: &str, params: impl Params) -> Result<Vec<Letter>> {
     let found = db.all(&format!("SELECT data FROM letters {filter}"), params, |row| row.get::<_, String>(0))?;
     Ok(found.iter().map(|letter| serde_json::from_str(letter)).collect::<serde_json::Result<_>>()?)
@@ -155,7 +157,8 @@ pub fn for_machine(db: &Db, writer: ThreadId, machine: &str) -> Result<Vec<Lette
 
 /// Whoever a letter is for has it.
 pub fn delivered(tx: &mut Tx, id: &str) -> Result<()> {
-    tx.execute("UPDATE letters SET data = json_set(data, '$.status', 'delivered') WHERE id = ?1", [id]).map(drop)
+    tx.execute("UPDATE letters SET data = json_set(data, '$.status', 'delivered') WHERE id = ?1", [id])?;
+    talk::mail::tell(tx, id)
 }
 
 /// What a letter tells of is over: nobody has to read it any more.
@@ -199,7 +202,7 @@ pub fn expire(tx: &mut Tx, id: &str) -> Result<()> {
             };
             withdraw(tx, id, why)?;
             told(tx, &letter);
-            Ok(())
+            talk::mail::tell(tx, id)
         }
         _ => Ok(()),
     }
@@ -210,7 +213,7 @@ pub fn reject(tx: &mut Tx, letter: &Letter, why: &str) -> Result<()> {
     let sql = "UPDATE letters SET data = json_set(data, '$.status', 'rejected', '$.error', ?2) WHERE id = ?1";
     tx.execute(sql, (&letter.id, why))?;
     told(tx, letter);
-    Ok(())
+    talk::mail::tell(tx, &letter.id)
 }
 
 /// Tells both ends of a letter that it is not what it was.
@@ -348,6 +351,7 @@ fn stand(tx: &mut Tx, letters: Vec<Letter>, status: LetterStatus, error: Option<
         let letter = Letter { status, error: error.map(Into::into), ..letter };
         take_over(tx, &letter)?;
         told(tx, &letter);
+        talk::mail::tell(tx, &letter.id)?;
     }
     Ok(())
 }

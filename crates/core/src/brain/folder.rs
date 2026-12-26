@@ -64,7 +64,10 @@ impl Folder {
     fn read_at(root: &str, now: SystemTime) -> Result<Self> {
         let real = match host::real(root) {
             Ok(real) if real.is_dir() => real,
-            _ => refuse!("{root}: the folder of your instructions cannot be read. Choose it again in the settings."),
+            _ => refuse!(
+                { "says": "brain-folder", "root": root },
+                "{root}: the folder of your instructions cannot be read. Choose it again in the settings."
+            ),
         };
         let coarse = now.checked_sub(COARSE);
         let mut folder = Self {

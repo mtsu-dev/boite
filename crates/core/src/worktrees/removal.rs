@@ -14,7 +14,7 @@ use super::{
     vacant,
 };
 use crate::{
-    App,
+    App, checkpoints,
     error::{Error, Result, log, refuse},
     git::Git,
 };
@@ -84,6 +84,7 @@ pub(super) async fn remove(app: &'static App, it: &Settled<'_>, late: impl Fn() 
     // Before anybody is asked: a turn that begins from here on waits, and one that began is seen.
     let _leaving = Leaving::new(app, &one.key);
     vacant(app, project, one, it.giving).await?;
+    checkpoints::settle(app, Path::new(&one.path)).await?;
     late()?;
     let git = Git::at(&project.path).of_person().within(CHECKOUT);
     let (own, aside) = aside(&one.path)?;
@@ -146,7 +147,7 @@ impl Drop for Leaving {
 fn aside(path: &str) -> Result<(PathBuf, String)> {
     let path = Path::new(path);
     let (Some(above), Some(name)) = (path.parent(), path.file_name()) else {
-        refuse!("{} is no worktree.", path.display());
+        refuse!({ "says": "worktree-not", "folder": path.display().to_string() }, "{} is no worktree.", path.display());
     };
     let own = above.join(format!("{ASIDE}{}", name.to_string_lossy()));
     let aside = own.join("checkout").to_string_lossy().into_owned();

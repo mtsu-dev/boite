@@ -3,6 +3,7 @@ import { GroupLinks } from './group-links.svelte';
 import { RpcFailure } from './rpc-error';
 import type { Store } from './store.svelte';
 import { strings } from './strings';
+import { errorText } from './errors';
 import type { Workspace } from './workspace.svelte';
 
 /** Resolve an answer's thread address on its owning machine, including an unlisted archive. */
@@ -41,7 +42,7 @@ export async function openThreadLink(workspace: Workspace, owner: Store, from: s
       && target.navigationGeneration === targetNavigation;
     try {
       // The active list excludes archives. Probe only the contextual owner, without navigating or subscribing.
-      if (!target.threads.some(thread => thread.id === threadId))
+      if (target.rowOf(threadId) === undefined)
         await targetClient.call('threads.get', { threadId, limit: 1, maxBytes: INITIAL_PAGE_BYTES,
           compactTools: true, compactFiles: true, compactImages: true, compactToolParts: true });
       if (targetCurrent()) await workspace.select(target, threadId);
@@ -49,7 +50,7 @@ export async function openThreadLink(workspace: Workspace, owner: Store, from: s
     } catch (error) {
       if (!targetCurrent()) return;
       if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.NotFound) {
-        owner.error = error instanceof Error ? error.message : String(error);
+        owner.error = errorText(error);
         return;
       }
       // A resolved explicit owner stays authoritative even if a directory repeats its name elsewhere.
@@ -60,7 +61,7 @@ export async function openThreadLink(workspace: Workspace, owner: Store, from: s
   if (owner.connection !== 'ready') return;
   // An unqualified address can still name the sole known remote holder after local NotFound.
   const holders = workspace.machines.filter(machine => machine.store.connection === 'ready'
-    && machine.store.threads.some(thread => thread.id === threadId));
+    && machine.store.rowOf(threadId) !== undefined);
   if (where === null && holders.length === 1) { await workspace.select(holders[0]!.store, threadId); return; }
   if (client && from) {
     try {

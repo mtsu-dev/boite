@@ -145,3 +145,22 @@ test('a match is the nth its own row draws: those a fold leaves out count for no
   expect(at()).toBe(0);
   vi.unstubAllGlobals();
 });
+
+test('closing the bar gives the keys back to what held them, or to the message box', async () => {
+  const origin = document.createElement('button');
+  document.body.append(origin);
+  origin.focus();
+  const first = await bar(THREAD);
+  expect(document.activeElement).toBe(first.input);
+  await unmount(running!, { outro: false });
+  expect(document.activeElement).toBe(origin);
+
+  origin.remove();
+  const box = document.createElement('textarea');
+  box.dataset.testid = 'composer-input';
+  document.body.append(box);
+  await bar(THREAD);
+  await unmount(running!, { outro: false });
+  running = null;
+  expect(document.activeElement).toBe(box);
+});

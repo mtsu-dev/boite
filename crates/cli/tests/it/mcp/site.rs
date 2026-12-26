@@ -89,7 +89,7 @@ impl Site {
         let address = listener.local_addr().unwrap().to_string();
         let site = Self { address, asked: Arc::default(), heard, next: Arc::default() };
         let stage = Arc::new((answer, site.asked.clone(), site.next.clone(), tell));
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let stage = stage.clone();
                 let service = service_fn(move |request: Request<Incoming>| {
@@ -116,7 +116,7 @@ impl Site {
                         Ok::<_, Infallible>(answer.body(Full::new(Bytes::from(body))).unwrap())
                     }
                 });
-                tokio::spawn(http1::Builder::new().serve_connection(TokioIo::new(stream), service));
+                host::task::spawn(http1::Builder::new().serve_connection(TokioIo::new(stream), service));
             }
         });
         site

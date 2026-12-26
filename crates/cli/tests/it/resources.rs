@@ -169,8 +169,10 @@ async fn an_agent_at_work_shows_what_it_uses_and_can_be_ended() {
 
     let killed = core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await.killed;
     assert!(killed >= 1);
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Error);
-    assert!(core.call::<resources::List>(api::Empty {}).await.is_empty(), "nothing of it is left");
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Stopped);
+    let row = core.row(thread.id).await;
+    assert_eq!((row.retry, row.recovery), (None, None), "a person ended it: it does not go on by itself");
+    soon("nothing of it is left", async || core.call::<resources::List>(api::Empty {}).await.is_empty()).await;
     core.stop().await;
 }
 
@@ -310,7 +312,7 @@ async fn what_an_agent_moves_is_counted_while_somebody_looks() {
     fs::write(folder.path().join("talk"), talk).unwrap();
     let turn = core.prompt(thread.id, &format!("/run bash {}", folder.path().join("talk").display())).await;
     let (mut reads, mut heard) = (server.accept().await.unwrap().0, tokio::io::sink());
-    tokio::spawn(async move { tokio::io::copy(&mut reads, &mut heard).await });
+    host::task::spawn(async move { tokio::io::copy(&mut reads, &mut heard).await });
 
     let first = core.call::<resources::Usage>(resources::UsageParams { watch: true }).await.agents.remove(0);
     assert_eq!((first.disk.read_bytes, first.disk.read_bytes_per_second), (Some(0), None), "nobody looked before");

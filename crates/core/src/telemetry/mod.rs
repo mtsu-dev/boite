@@ -107,7 +107,7 @@ pub fn start(app: &'static App) {
     let telemetry = &app.telemetry;
     if telemetry.relay.is_some() {
         telemetry.launch();
-        tokio::spawn(telemetry.follow());
+        host::task::spawn(telemetry.follow());
     }
 }
 

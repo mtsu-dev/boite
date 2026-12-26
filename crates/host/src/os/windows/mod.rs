@@ -34,7 +34,7 @@ pub use git::git;
 pub use group::{Group, METERS, Orphans, Table, traffic};
 pub use keeper::Keeper;
 pub use look::{look, look_at, make_file, open_itself};
-pub use machine::{hostname, room};
+pub use machine::{hostname, is_heard, room};
 pub use processes::{FOLLOWS, end_process, programs};
 pub use sandbox::{Walls, place};
 pub use screen::{Screen, conpty, open};
@@ -106,6 +106,9 @@ pub fn read_once(_: &fs::File) {}
 
 /// The system does that well by itself.
 pub fn share_memory() {}
+
+/// And this.
+pub fn give_back_memory() {}
 
 /// Programs here do not read one.
 pub fn name_locale() {}

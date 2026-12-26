@@ -93,7 +93,7 @@ struct Desk<'a, 'b> {
 
 async fn at_work<T>(ctx: Ctx, thread: ThreadId, work: impl FnOnce(&mut Desk) -> Result<T>) -> Result<T> {
     if !experiments::has("panel-apps") {
-        refuse!("Panel apps are an experiment of the Nightly.");
+        refuse!({ "says": "panel-apps" }, "Panel apps are an experiment of the Nightly.");
     }
     let is_agent = ctx.caller.is_agent();
     let done = ctx.app.write(|tx| {

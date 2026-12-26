@@ -27,7 +27,7 @@ use super::{
 use crate::{
     App, disk,
     error::{Error, Result, log, refuse},
-    mcp,
+    mcp, order,
     requests::Request,
     router::{Ctx, Routes},
     store::{Db, Document, Tx, View},
@@ -145,7 +145,7 @@ fn preview(view: &View, asked: PreviewParams) -> Result<Previewed> {
         return Ok(Previewed { candidates, plan: None });
     }
     let into = asked.into.filter(|into| chosen.contains(into)).unwrap_or(chosen[0]);
-    chosen.sort_by_key(|id| *id != into);
+    order::by_key(&mut chosen, |id| *id != into);
     let olds = read(view, view.app, &chosen)?;
     let layout = Layout::of(&olds, MochiId::new(), olds[0].mochi.name(), Time::now())?;
     Ok(Previewed { candidates, plan: Some(plan(view, &olds, &layout)?) })
@@ -247,7 +247,7 @@ async fn merge(ctx: Ctx, asked: MergeParams) -> Result<Merged> {
             discard(app, id).unwrap_or_else(|error| log!("the folder of a merge that failed: {error:?}"));
         })
     };
-    tokio::task::spawn_blocking(work).await?
+    host::task::spawn_blocking(work).await?
 }
 
 fn request(asked: &MergeParams) -> Result<Option<Request>> {

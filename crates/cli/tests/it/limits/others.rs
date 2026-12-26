@@ -55,6 +55,7 @@ async fn a_login_that_is_over_is_renewed_as_its_agent_does() {
     let row = look(&core).await.into_iter().find(|quota| quota.provider_id == "grok").unwrap();
     assert_eq!((row.status, used(&row).len()), (QuotaStatus::Unavailable, 1), "what was known stays");
     assert!(row.error.unwrap().contains("Reconnect in Providers"));
+    assert_eq!(row.said.unwrap()["says"], "limits-signed-out", "a person reads it in their language");
     assert_eq!((machine.asked("/oauth2/token"), read(&login)["other"]["key"].clone()), (1, json!("never")));
     core.stop().await;
 }

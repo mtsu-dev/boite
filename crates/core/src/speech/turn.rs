@@ -11,6 +11,7 @@ use api::{
     DONE, Done,
     speech::{CancelParams, Engine, Heard, KeyState, Status, TranscribeParams},
 };
+use serde_json::json;
 use std::sync::Arc;
 use tokio::{sync::Notify, time::timeout};
 
@@ -40,7 +41,7 @@ pub async fn transcribe(Ctx { app, client, .. }: Ctx, asked: TranscribeParams) -
     };
     let heard = turn.within(work).await?;
     if heard.text.len() > LONGEST_TEXT {
-        refuse!("What came back is no text of a dictation.");
+        refuse!({ "says": "speech-no-text" }, "What came back is no text of a dictation.");
     }
     // It comes a sentence a line, and reads as one.
     let text: Vec<_> = heard.text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
@@ -54,17 +55,23 @@ pub fn check(app: &App, id: &str, revision: &str) -> Result<Status> {
     }
     let status = status(app);
     if !status.ready {
-        refuse!("Dictation is not ready: configure the selected engine in the Voice settings first.");
+        refuse!(
+            { "says": "speech-unready" },
+            "Dictation is not ready: configure the selected engine in the Voice settings first."
+        );
     }
     if revision != status.revision {
-        refuse!("The Voice settings changed during the recording. Record it again.");
+        refuse!({ "says": "speech-settings" }, "The Voice settings changed during the recording. Record it again.");
     }
     Ok(status)
 }
 
 /// Asks the services one after the other. The last one says why there is no text.
 async fn services(app: &App, kept: &Kept, sound: &[u8]) -> Result<Heard> {
-    let mut why = Error::Refused("No service has a key that works. See the Voice settings.".into());
+    let mut why = Error::Because(
+        "No service has a key that works. See the Voice settings.".into(),
+        json!({ "says": "speech-key" }),
+    );
     for service in kept.services() {
         let key = kept.file.key(service);
         match cloud::hear(service, key, &kept.file.config.language, sound).await {
@@ -102,7 +109,10 @@ impl Turn {
         let mut asked = app.speech.asked.lock();
         let room = if engine == Engine::Local { 1 } else { 2 };
         if asked.len() >= room || asked.iter().any(|one| one.client == client) {
-            refuse!("There is another transcription being written. Try again in a moment.");
+            refuse!(
+                { "says": "speech-writing" },
+                "There is another transcription being written. Try again in a moment."
+            );
         }
         let stop = Arc::new(Notify::new());
         asked.push(Asked { client, id, stop: stop.clone() });
@@ -115,10 +125,14 @@ impl Turn {
         tokio::select! {
             done = timeout(LIMIT, work) => match done {
                 Ok(done) => done,
-                Err(_) => refuse!("The text took more than {} minutes and was given up.", LIMIT.as_secs() / 60),
+                Err(_) => refuse!(
+                    { "says": "speech-late", "minutes": LIMIT.as_secs() / 60 },
+                    "The text took more than {} minutes and was given up.",
+                    LIMIT.as_secs() / 60
+                ),
             },
-            () = self.stop.notified() => refuse!("The dictation was cancelled."),
-            () = gone => refuse!("The dictation was cancelled."),
+            () = self.stop.notified() => refuse!({ "says": "speech-cancelled" }, "The dictation was cancelled."),
+            () = gone => refuse!({ "says": "speech-cancelled" }, "The dictation was cancelled."),
         }
     }
 }

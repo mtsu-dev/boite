@@ -9,6 +9,7 @@ use crate::{
 };
 use anyhow::{Context, bail, ensure};
 use api::mobiles::{Platform, Size};
+use host::task::Task;
 use scrcpy::{opening, piece, said};
 use sdk::{LIMIT, Ran, run};
 use std::{
@@ -22,7 +23,6 @@ use tokio::{
     io::{AsyncWriteExt as _, BufReader},
     net::{TcpListener, TcpStream},
     sync::mpsc,
-    task::JoinHandle,
     time::{sleep, timeout},
 };
 
@@ -52,7 +52,7 @@ impl Adb<'_> {
 struct Left {
     /// What `adb` still leads to this machine.
     socket: Option<String>,
-    server: Option<JoinHandle<Ran>>,
+    server: Option<Task<Ran>>,
 }
 
 impl Film {
@@ -136,7 +136,7 @@ impl Film {
         adb: &Adb<'_>,
         id: &str,
         left: &'a mut Left,
-    ) -> anyhow::Result<(TcpStream, TcpStream, &'a mut JoinHandle<Ran>)> {
+    ) -> anyhow::Result<(TcpStream, TcpStream, &'a mut Task<Ran>)> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let port = format!("tcp:{}", listener.local_addr()?.port());
         let socket = left.socket.insert(scrcpy::socket(id)).clone();
@@ -151,7 +151,7 @@ impl Film {
         let path = adb.path.clone();
         // It runs for as long as the film does.
         let runs = async move { run(&path, &words.iter().map(String::as_str).collect::<Vec<_>>(), FOREVER).await };
-        let server = left.server.insert(tokio::spawn(runs));
+        let server = left.server.insert(host::task::spawn(runs));
         let both = async { std::io::Result::Ok((listener.accept().await?.0, listener.accept().await?.0)) };
         let (film, control) = tokio::select! {
             both = timeout(CONNECTED, both) => {
@@ -211,7 +211,7 @@ impl Left {
 }
 
 fn close(adb: PathBuf, serial: String, socket: String) {
-    tokio::spawn(async move { run(&adb, &["-s", &serial, "reverse", "--remove", &socket], LIMIT).await });
+    host::task::spawn(async move { run(&adb, &["-s", &serial, "reverse", "--remove", &socket], LIMIT).await });
 }
 
 fn ended(ran: &Ran) -> String {

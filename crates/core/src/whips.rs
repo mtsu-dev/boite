@@ -5,6 +5,7 @@
 
 use crate::{
     error::Result,
+    order,
     router::Routes,
     store::{Tx, View},
     usage::span,
@@ -77,11 +78,11 @@ fn stats(view: &View, StatsParams { edges }: StatsParams) -> Result<Tally> {
     let total = buckets.iter().sum();
     let named: u64 = threads.values().map(|thread| thread.count).sum();
     let mut threads: Vec<_> = threads.into_values().collect();
-    threads.sort_by_key(|thread| Reverse((thread.count, thread.last_at)));
+    order::by_key(&mut threads, |thread| Reverse((thread.count, thread.last_at)));
     threads.truncate(RANKED);
     let mut models: Vec<_> =
         models.into_iter().map(|((provider_id, model), count)| OfModel { provider_id, model, count }).collect();
-    models.sort_by(|one, next| {
+    order::by(&mut models, |one, next| {
         (next.count, &one.provider_id, &one.model).cmp(&(one.count, &next.provider_id, &next.model))
     });
     let all_time = view.one::<i64>("SELECT count(*) FROM whips", [])?.unwrap_or_default().cast_unsigned();

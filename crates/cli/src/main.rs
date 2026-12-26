@@ -83,6 +83,14 @@ fn main() -> ExitCode {
     }
     let args: Vec<_> = typed.iter().skip(1).map(String::as_str).collect();
     let own = args.strip_prefix(&["core"]).or(is_core.then_some(&args[..]));
+    // What follows another word of `boite-core`, `cli` or `desktop-run`, is for the program that it names.
+    let is_ours = |word: &&str| word.starts_with('-') || matches!(*word, "pair" | "accounts" | "group" | "tailscale");
+    if own
+        .is_some_and(|own| own.first().is_some_and(is_ours) && own.iter().any(|word| matches!(*word, "--help" | "-h")))
+    {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     if let Some([name, options @ ..]) = own
         && let Some(code) = owner::run(name, options)
     {
@@ -148,7 +156,7 @@ mod tests {
     fn a_thread_that_something_blocks_holds_no_program_back() {
         let began = Instant::now();
         let work = async {
-            tokio::task::spawn_blocking(|| sleep(Duration::from_secs(60)));
+            host::task::spawn_blocking(|| sleep(Duration::from_secs(60)));
             "done"
         };
         assert_eq!(until_done(&mut Builder::new_current_thread(), work).unwrap(), "done");

@@ -52,9 +52,9 @@ impl Scene {
         script(&folder.path().join("bin/opencode2"), &PROGRAM.replace("ADDRESS", &address));
         let ((ask, asked), (events, _)) = (unbounded_channel(), broadcast::channel(64));
         let (heard, is_read) = (events.clone(), Arc::new(AtomicBool::default()));
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(serve(stream, ask.clone(), heard.clone(), is_read.clone()));
+                host::task::spawn(serve(stream, ask.clone(), heard.clone(), is_read.clone()));
             }
         });
         let core = Core::start(&folder).await;

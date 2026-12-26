@@ -9,7 +9,7 @@
 
 import { onboardingSeen, writeOnboarding } from './onboarding';
 
-const mirror = $state<{ open: boolean; seen: boolean }>({ open: false, seen: onboardingSeen() });
+const mirror = $state<{ open: boolean; seen: boolean; drawn: boolean }>({ open: false, seen: onboardingSeen(), drawn: false });
 
 /** Asked for from the palette or from Settings, rather than opened on its own. */
 export function tourRequested(): boolean {
@@ -31,4 +31,15 @@ export function closeTour(): void {
   mirror.open = false;
   mirror.seen = true;
   writeOnboarding();
+}
+
+/** The card is on screen, until what this returns is called. */
+export function tourDrawn(): () => void {
+  mirror.drawn = true;
+  return () => { mirror.drawn = false; };
+}
+
+/** What the card takes from the columns of a desktop window: `--tour-width` and a frame gap on each side of it. */
+export function tourRoom(viewport: number): number {
+  return mirror.drawn ? Math.min(440, Math.max(340, viewport * 0.32)) + 16 : 0;
 }

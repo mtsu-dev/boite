@@ -29,6 +29,7 @@ use api::{
     logs::Level,
     threads::Thread,
 };
+use host::task::spawn_blocking;
 pub use outfit::{counts_anew, outfit, scratch};
 pub use remove::gone;
 use serde_json::json;
@@ -36,7 +37,6 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
-use tokio::task::spawn_blocking;
 
 /// The agents whose own login a person took out of Boite: it does not come back by itself.
 const REMOVED: &str = "accounts.removed";
@@ -148,7 +148,11 @@ fn add(app: &'static App, asked: AddParams) -> Result<Account> {
     let linked = asked.antigravity_cli.map(|asked| linked::find(app, &provider, &asked)).transpose()?;
     let isolated = linked.is_none() && (!asked.use_default_location || provider.isolation.always_isolated);
     if isolated && provider.profile.isolation.is_empty() && provider.login.is_none() {
-        refuse!("{} has one login on this machine, the one it already uses.", provider.name);
+        refuse!(
+            { "says": "login-one", "name": provider.name },
+            "{} has one login on this machine, the one it already uses.",
+            provider.name
+        );
     }
     let account = app.write(|tx| {
         if linked.is_some() {

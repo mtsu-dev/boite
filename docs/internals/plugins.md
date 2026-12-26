@@ -402,7 +402,7 @@ executable in the background with no argument and no window, on any machine,
 a headless server included. It is started, stopped, kept running and
 relaunched after a crash exactly like a [desktop app](#desktop-apps): the same
 Start, Stop and Restart and Start with Boite switch behind its gear
-(`plugins.app`), the same 2, 10 and 30 second retries and the same `crashed`
+(`plugins.app`), the same retries, at once, then after 10 and 30 seconds, and the same `crashed`
 state after a fourth exit within five minutes. Its state is
 `PluginState.app` with `kind: "service"`.
 
@@ -832,8 +832,8 @@ Exits and stops:
 
 - An exit with code 0 leaves the app stopped. It starts again on the next core
   start while Start with Boite is on, or when the owner starts it.
-- Any other exit, or a signal, starts it again after 2 seconds, then 10, then
-  30. A fourth crash within five minutes leaves it crashed, with the exit code
+- Any other exit, or a signal, starts it again at once, then after 10 seconds,
+  then 30. A fourth crash within five minutes leaves it crashed, with the exit code
   and a message on its card, until the owner starts it.
 - Stop kills the app's process tree and turns it off until the next core
   start, or for good while Start with Boite is off. Start and Restart turn it
@@ -952,7 +952,7 @@ Its stdout and stderr go to the core log line by line (`source: plugins`,
 `event: gateway.output`), never to a client. It counts as started once
 `/health` answers, within 30 seconds; one that stays silent is stopped and
 treated as a crash. Crashes, Stop, uninstall and core shutdown follow the
-[desktop apps](#desktop-apps)' rules: 2, 10 and 30 seconds, then `crashed`
+[desktop apps](#desktop-apps)' rules: at once, after 10 and after 30 seconds, then `crashed`
 after a fourth exit within five minutes; whether it is on and whether it
 starts with Boite are kept in `<dataDir>/plugins/<id>/gateway.json`, and the
 same switch sits behind its gear.

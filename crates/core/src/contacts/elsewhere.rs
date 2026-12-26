@@ -10,6 +10,7 @@ use crate::{
     App,
     error::{Error, Result},
     group::{self, links, readers::admission},
+    order,
     store::{Db, Tx},
     words::{start, text},
 };
@@ -93,7 +94,7 @@ pub fn hear(tx: &mut Tx, via: &str, held: Vec<Held>) -> Result<()> {
     after.retain(|kept| kept.via != via);
     after.extend(held.into_iter().map(|held| Kept { held, via: via.into(), admission: admission.clone() }));
     // Of two machines that have the same one, it is always the same that carries for the agents here.
-    after.sort_by(|one, other| one.via.cmp(&other.via));
+    order::by(&mut after, |one, other| one.via.cmp(&other.via));
     keep(tx, &after)
 }
 

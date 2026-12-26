@@ -70,7 +70,7 @@ fn away(why: &str) -> Error {
 pub fn check(db: &Db, provider: &Provider) -> Result<()> {
     if super::is_needed(provider) && super::of(db, provider)?.is_none() {
         refuse!(
-            { "providerId": provider.id },
+            { "says": "douane-only", "name": provider.name, "providerId": provider.id },
             "{} runs only through Douane; turn it on in Settings to list its models",
             provider.name
         );

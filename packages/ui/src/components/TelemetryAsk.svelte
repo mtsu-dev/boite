@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ChartColumnBig } from '@lucide/svelte';
-  import { threadActive, type TelemetryState } from '@boite/contracts';
+  import { threadActive, type TelemetryState, type ThreadId } from '@boite/contracts';
   import Notice from './Notice.svelte';
   import { Closing } from '../lib/closing.svelte';
   import { errorText } from '../lib/errors';
@@ -30,7 +30,7 @@
   const card = new Closing();
   let dismissed = $state(askDismissed());
   /** The conversations seen running at the last look: one that stops while still listed has answered. */
-  let running = new Set<string>();
+  let running = new Set<ThreadId>();
   /** An answer came back since the app opened. */
   let answered = $state(false);
   /** Read the core once per quiet stretch: a card closed by a page change may come back at the next one. */
@@ -39,9 +39,8 @@
   let error = $state('');
 
   $effect(() => {
-    const threads = store.threads;
-    const now = new Set(threads.filter(thread => threadActive(thread.status)).map(thread => thread.id));
-    if ([...running].some(id => !now.has(id) && threads.some(thread => thread.id === id))) answered = true;
+    const now = new Set(store.glances.awake.filter(({ row }) => threadActive(row.status)).map(({ id }) => id));
+    if ([...running].some(id => !now.has(id) && store.glances.of(id))) answered = true;
     running = now;
   });
   /** The conversation in front is at work: agents running elsewhere in the background do not hold the question. */
@@ -108,8 +107,8 @@
 
 <style>
   /* Under the dialogs (60), like the other arriving cards (PluginUpdateNotice.svelte). */
-  .telemetry-ask { z-index: 54; animation: rise var(--dur-3) var(--ease-out-quint); }
-  .telemetry-ask.closing { animation: fade-out var(--dur-2) var(--ease-out-quint); pointer-events: none; }
+  .telemetry-ask { z-index: 54; animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
+  .telemetry-ask.closing { animation: fade-out var(--dur-2) var(--ease-out-quint) var(--motion-lead); pointer-events: none; }
   .fine, .error { display: block; margin-top: 4px; font-size: var(--text-xs); line-height: 1.5; }
   .error { color: var(--color-danger); overflow-wrap: anywhere; }
   @media (prefers-reduced-motion: reduce) {

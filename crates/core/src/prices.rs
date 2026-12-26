@@ -49,6 +49,10 @@ const SINCE: &str = "2025-01-01";
 /// Input, output, what the cache gives back, what is written to it.
 type Rate = (f64, f64, Option<f64>, Option<f64>);
 
+/// The public price of a model, and the name that it is under.
+#[derive(Clone, Copy)]
+pub struct Quote<'a>(&'a str, Rate);
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Table {
     source: String,
@@ -120,7 +124,7 @@ pub fn missed(app: &'static App, table: &Arc<Table>, model: &str) {
 fn look(app: &'static App, state: &mut State, known: Arc<Table>) {
     let Some(source) = SOURCE.as_deref().filter(|_| !policy::forbids(Rule::ModelPrices)) else { return };
     state.is_looking = true;
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let fetched = fetch(source, &known).await;
         let mut state = app.prices.0.lock();
         state.is_looking = false;
@@ -234,32 +238,47 @@ impl Table {
         Pricing { origin, source: self.source.clone(), updated_at: self.at, models: self.models.len() }
     }
 
-    /// What a use of a model costs, and at which price.
-    pub fn cost(&self, model: &str, usage: &Usage) -> Option<(f64, Price)> {
-        let (name, &(input, output, read, write)) = self.find(model)?;
-        // Without a price of its own, the cache is no cheaper than the rest.
-        let mut rates = Rates { input, output, cache_read: read.unwrap_or(input), cache_write: write.unwrap_or(input) };
-        // Anthropic lists what a write for five minutes costs. One for an hour costs twice the input.
-        let long = if name.starts_with("claude-") { usage.cache_write_hour_tokens.unwrap_or(0) } else { 0 };
-        let cost = usage.input_tokens as f64 * rates.input
-            + usage.output_tokens as f64 * rates.output
-            + usage.cache_read_tokens as f64 * rates.cache_read
-            + usage.cache_write_tokens.saturating_sub(long) as f64 * rates.cache_write
-            + long as f64 * input * 2.0;
-        if long * 2 > usage.cache_write_tokens {
-            rates.cache_write = input * 2.0;
-        }
-        Some((cost / 1e6, Price { model: name.into(), rates }))
-    }
-
     /// Agents add things to the name of a model: who sells it, the size of its window, a date, an effort.
-    fn find(&self, model: &str) -> Option<(&str, &Rate)> {
+    pub fn quote(&self, model: &str) -> Option<Quote<'_>> {
         let name = model.trim().to_lowercase();
         let name = name.split('[').next()?.rsplit('/').next()?.split('@').next()?;
         let sellers = ["anthropic.", "openai.", "google.", "xai.", "meta."];
         let name = sellers.iter().find_map(|seller| name.strip_prefix(seller)).unwrap_or(name);
         let found = successors(Some(name), |name| shorter(name)).find_map(|name| self.models.get_key_value(name))?;
-        Some((found.0, found.1))
+        Some(Quote(found.0, *found.1))
+    }
+}
+
+impl Quote<'_> {
+    /// What a use costs.
+    pub fn cost(&self, usage: &Usage) -> f64 {
+        let (long, rates) = (self.long(usage), self.rates());
+        let cost = usage.input_tokens as f64 * rates.input
+            + usage.output_tokens as f64 * rates.output
+            + usage.cache_read_tokens as f64 * rates.cache_read
+            + usage.cache_write_tokens.saturating_sub(long) as f64 * rates.cache_write
+            + long as f64 * rates.input * 2.0;
+        cost / 1e6
+    }
+
+    /// The price of a use, with that of most of what it wrote.
+    pub fn price(&self, usage: &Usage) -> Price {
+        let mut rates = self.rates();
+        if self.long(usage) * 2 > usage.cache_write_tokens {
+            rates.cache_write = rates.input * 2.0;
+        }
+        Price { model: self.0.into(), rates }
+    }
+
+    /// Anthropic lists what a write for five minutes costs. One for an hour costs twice the input.
+    fn long(&self, usage: &Usage) -> u64 {
+        if self.0.starts_with("claude-") { usage.cache_write_hour_tokens.unwrap_or(0) } else { 0 }
+    }
+
+    /// Without a price of its own, the cache is no cheaper than the rest.
+    fn rates(&self) -> Rates {
+        let (input, output, read, write) = self.1;
+        Rates { input, output, cache_read: read.unwrap_or(input), cache_write: write.unwrap_or(input) }
     }
 }
 
@@ -292,7 +311,7 @@ mod tests {
             ("default", None),
             ("", None),
         ] {
-            assert_eq!(table.find(name).map(|(found, _)| found), model, "{name}");
+            assert_eq!(table.quote(name).map(|found| found.0), model, "{name}");
         }
     }
 
@@ -301,9 +320,10 @@ mod tests {
         let usage = Usage { input_tokens: 1_000_000, output_tokens: 1_000_000, ..Usage::default() };
         let cached = Usage { cache_read_tokens: 1_000_000, cache_write_tokens: 1_000_000, ..Usage::default() };
         let long = Usage { cache_write_hour_tokens: Some(1_000_000), ..cached };
-        let cost = |usage| Table::shipped().cost("claude-opus-5-5", &usage).unwrap();
-        assert_eq!([usage, cached, long].map(|usage| cost(usage).0), [24.0, 5.2, 8.2]);
-        assert_eq!([cached, long].map(|usage| cost(usage).1.rates.cache_write), [5.0, 8.0]);
+        let table = Table::shipped();
+        let quote = table.quote("claude-opus-5-5").unwrap();
+        assert_eq!([usage, cached, long].map(|usage| quote.cost(&usage)), [24.0, 5.2, 8.2]);
+        assert_eq!([cached, long].map(|usage| quote.price(&usage).rates.cache_write), [5.0, 8.0]);
     }
 
     #[test]

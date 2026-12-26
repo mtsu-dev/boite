@@ -89,7 +89,7 @@ impl Provider {
         let profile = file.profiles.remove(host::OS).unwrap_or_default();
         let said: Map<String, Value> = serde_json::from_str(&text).expect("it was just read");
         let enabled = switch.unwrap_or(said.get("experimental") != Some(&json!(true)));
-        let protocol = serde_json::from_value(json!(file.speaks)).ok();
+        let protocol = api::from_value(&json!(file.speaks)).ok();
         // The echo is this program itself, unless its file names another.
         let is_here = file.speaks == "echo" && profile.executable.is_empty();
         let found = if is_here {
@@ -176,7 +176,11 @@ impl Provider {
         };
         match self.protocol {
             Some(protocol) => Ok((protocol, program)),
-            None => refuse!("This version of Boite cannot run {} yet.", self.name),
+            None => refuse!(
+                { "says": "provider-unknown", "name": self.name },
+                "This version of Boite cannot run {} yet.",
+                self.name
+            ),
         }
     }
 

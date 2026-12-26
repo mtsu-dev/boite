@@ -23,7 +23,7 @@ use super::{Provider, installs, newest};
 use crate::{
     App,
     error::{Error, Result, refuse},
-    policy,
+    order, policy,
     router::Ctx,
     store::{Db, Tx},
 };
@@ -255,7 +255,7 @@ pub fn rows(db: &Db, app: &App) -> Result<Vec<AgentUpdate>> {
     let mut all = app.providers.all();
     // The program of one that is being replaced may be gone for a moment.
     all.retain(|provider| route(provider).is_some() || is_held(app, &provider.id));
-    all.sort_by_key(|provider| provider.name.to_lowercase());
+    order::by_key(&mut all, |provider| provider.name.to_lowercase());
     Ok(all.iter().map(|provider| row(app, provider, known.get(&provider.id).unwrap_or(&none))).collect())
 }
 

@@ -47,7 +47,7 @@ impl Talk {
     /// The same, in a run.
     fn running(session: &Session) -> Self {
         let mut talk = Self::open(session);
-        assert_eq!(talk.tell(prompt("go")).1, ["prompt"]);
+        assert_eq!(talk.tell(prompt("go")), (vec![Event::phase(Phase::Waiting)], vec!["prompt".into()]));
         assert_eq!(talk.does("prompt", json!({})).1, ["get_state"]);
         assert_eq!(talk.does("get_state", state("b", true)), (vec![], vec![]));
         talk
@@ -62,7 +62,7 @@ impl Talk {
     }
 
     fn hear(&mut self, line: Value) -> Said {
-        self.pi = serde_json::from_value(self.pi.save()).unwrap();
+        self.pi = serde_json::from_str(self.pi.save().get()).unwrap();
         let mut out = Out::default();
         self.pi.line(&line.to_string(), &mut out);
         self.said(out)

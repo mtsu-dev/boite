@@ -120,7 +120,7 @@ fn write(app: &'static App, targets: Option<Vec<String>>) -> Result<()> {
 
 /// Makes the way in be as the contacts need it: closed when none does, and where this core is now.
 pub fn settle(app: &'static App) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let _turn = turn(app).await;
         if let Err(error) = follow(app).await {
             log!("contacts: what Tailscale serves could not be changed: {:#}", error.into_anyhow());
@@ -161,7 +161,7 @@ pub fn watch(app: &'static App, url: String) {
         before.abort();
     }
     show(app, Some(Funnel { url: url.clone(), status: Status::Checking, checked_at: None, repaired: false }));
-    *watching = Some(tokio::spawn(keep_looking(app, url)).abort_handle());
+    *watching = Some(host::task::spawn(keep_looking(app, url)).abort_handle());
 }
 
 async fn keep_looking(app: &'static App, mut url: String) {

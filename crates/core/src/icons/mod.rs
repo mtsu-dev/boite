@@ -2,7 +2,7 @@
 
 mod declared;
 
-use crate::{files::mime, token, words};
+use crate::{files::mime, order, token, words};
 use api::projects::ProjectIcon;
 use std::{
     cmp::Reverse,
@@ -121,7 +121,7 @@ fn image(root: &Path) -> Option<(&'static str, Vec<u8>)> {
     for (place, path) in declared::all(root).into_iter().enumerate() {
         images.add(path, 3000 + place);
     }
-    images.found.sort_by_key(|image| (image.0, image.1));
+    order::by_key(&mut images.found, |image| (image.0, image.1));
     images.found.into_iter().find_map(|(.., path)| {
         let mime = mime(KINDS[kind(&path)?]);
         // It may have grown since.

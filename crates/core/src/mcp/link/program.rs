@@ -73,7 +73,7 @@ impl Program {
         }
         let (orders, asked) = unbounded_channel();
         let work = Work { child: app.host.spawn(child, spec), grace, cover, ear, waiting: HashMap::new() };
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             work.serve(asked).await;
             app.mcp.servers.lock().remove(&child);
         });

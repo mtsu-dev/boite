@@ -6,7 +6,7 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use std::{
     fs,
-    io::{Cursor, Read},
+    io::{self, Cursor, Read},
     path::Path,
 };
 
@@ -25,9 +25,14 @@ pub(super) fn outline(path: &Path, mime_type: &str) -> Result<Outline> {
     Ok(outline)
 }
 
+/// Every picture is read here, from its bytes: another kind of source would be a second copy of all the decoders.
+pub fn reader(bytes: &[u8]) -> io::Result<ImageReader<Cursor<&[u8]>>> {
+    ImageReader::new(Cursor::new(bytes)).with_guessed_format()
+}
+
 /// An image that can be drawn, and which of its sides is up.
-pub(super) fn opened(path: &Path) -> Option<(impl ImageDecoder, Orientation)> {
-    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+pub(super) fn opened(bytes: &[u8]) -> Option<(impl ImageDecoder, Orientation)> {
+    let mut reader = reader(bytes).ok()?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(128 << 20);
     reader.limits(limits);
@@ -36,19 +41,24 @@ pub(super) fn opened(path: &Path) -> Option<(impl ImageDecoder, Orientation)> {
     Some((decoder, turn))
 }
 
+/// The size of a picture in a file.
+pub(super) fn sides(path: &Path) -> Option<(u32, u32)> {
+    begun(|most| {
+        let mut start = vec![];
+        fs::File::open(path).ok()?.take(most as u64).read_to_end(&mut start).ok()?;
+        Some(start)
+    })
+}
+
 /// The size of a picture that is given as text.
 pub fn measure(data: &str) -> Option<(u32, u32)> {
-    // The start of a file says it. Only a photo may have a long description of itself first.
-    let start = |letters: usize| BASE64_STANDARD.decode(&data.as_bytes()[..data.len().min(letters)]).ok();
-    let read = |bytes: Vec<u8>| {
-        ImageReader::new(Cursor::new(&bytes))
-            .with_guessed_format()
-            .ok()?
-            .into_dimensions()
-            .ok()
-            .or_else(|| written(&bytes))
-    };
-    start(64 << 10).and_then(read).or_else(|| start(data.len()).and_then(read))
+    begun(|most| BASE64_STANDARD.decode(&data.as_bytes()[..data.len().min(most)]).ok())
+}
+
+/// The size of a picture, which its start says. Only a photo may have a long description of itself first.
+fn begun(start: impl Fn(usize) -> Option<Vec<u8>>) -> Option<(u32, u32)> {
+    let read = |bytes: Vec<u8>| reader(&bytes).ok()?.into_dimensions().ok().or_else(|| written(&bytes));
+    start(64 << 10).and_then(read).or_else(|| start(usize::MAX).and_then(read))
 }
 
 /// The size of a picture that we do not draw, or whose rest is wrong, from how it begins.
@@ -90,16 +100,15 @@ fn boxes(mut rest: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 
 /// The size an image is drawn at, and a blur of it.
 fn picture(path: &Path) -> Option<(u32, u32, Option<String>)> {
-    let Some((decoder, turn)) = opened(path) else {
-        let mut start = vec![];
-        fs::File::open(path).ok()?.take(64 << 10).read_to_end(&mut start).ok()?;
-        return written(&start).map(|(width, height)| (width, height, None));
+    let bytes = fs::read(path).ok()?;
+    let Some((decoder, turn)) = opened(&bytes) else {
+        return written(&bytes).map(|(width, height)| (width, height, None));
     };
     let (width, height) = decoder.dimensions();
     let blur = DynamicImage::from_decoder(decoder).ok().and_then(|image| {
         let (mut blur, mut png) = (image.thumbnail(BLUR, BLUR), Cursor::new(vec![]));
         blur.apply_orientation(turn);
-        blur.to_rgba8().write_to(&mut png, ImageFormat::Png).ok()?;
+        DynamicImage::from(blur.to_rgba8()).write_to(&mut png, ImageFormat::Png).ok()?;
         Some(format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png.into_inner())))
     });
     use Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};

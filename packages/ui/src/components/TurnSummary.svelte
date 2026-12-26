@@ -84,17 +84,20 @@
   const hidden = $derived(page.hidden);
   const running = $derived(turn.status === 'running');
   const stale = $derived(running && heard !== null);
+  /** The person clicked Stop: the line says so from then on, for as long as the agent takes to end. */
+  const stopping = $derived(running && !stale && store?.stopping === turn.id);
   /** A running turn held on the user (a permission or a question): the card that asks says so, so the line says no time and no "Working". */
-  const held = $derived(running && waiting && !stale);
+  const held = $derived(running && waiting && !stale && !stopping);
   /** The second clock ticks while the turn runs and the page is on screen; a settled turn keeps the time it stopped at. */
   const now = $derived((running ? secondClock.now : Date.now()) + clockOffset);
   const compactOperation = $derived(turn.execution?.operation === 'compact');
   const observed = $derived(running && !waiting && !stale && progress?.turnId === turn.id ? progress : null);
-  const compacting = $derived(running && !waiting && !stale && (compactOperation || observed?.phase === 'compacting'));
+  const compacting = $derived(running && !waiting && !stale && !stopping && (compactOperation || observed?.phase === 'compacting'));
   const starting = $derived(observed?.phase === 'starting');
   const lastUpdate = $derived(!stale ? '' : now - heard! < 60_000 ? strings.chat.lastUpdateNow : fill(strings.chat.lastUpdate, { time: relativeTime(heard!, now) }));
   const label = $derived.by(() => {
     if (stale) return lastUpdate;
+    if (stopping) return strings.terminal.run.stopping;
     if (compacting) return strings.chat.compacting;
     if (starting) return strings.chat.progress.starting;
     if (turn.status === 'done') return compactOperation ? strings.chat.compactionUnknown : strings.notify.done;
@@ -178,7 +181,7 @@
 {/snippet}
 {#snippet memoryMark()}
   {#if memory}
-    <span class="metric">
+    <span class="metric" class:memory-line={memoryNews}>
       <span class="dot ui-label" aria-hidden="true">·</span>
       <button type="button" class="mark memory" data-status={memory.pass.status} title={memoryTitle} aria-label={memoryTitle} disabled={!memory.open} onclick={memory.open} data-testid="memory-pass">
         <span class="ui-label">{fold.memory[memory.pass.status]}</span>
@@ -186,7 +189,7 @@
     </span>
   {/if}
 {/snippet}
-{#if turn.status !== 'queued' && !(held && !still && !steps) && !(running && activeTool && !steps && !waiting && !stale && background.length === 0 && !observed && !compacting) && !(tucked && settled && !marked)}
+{#if turn.status !== 'queued' && !(held && !still && !steps) && !(running && activeTool && !steps && !waiting && !stale && background.length === 0 && !observed && !compacting && !stopping) && !(tucked && settled && !marked)}
   <div class="summary" class:compacting class:stale class:settled class:pointed class:marked class:resting class:paused={hidden || waiting} data-testid="turn-summary" data-status={turn.status} data-tucked={tucked ? '' : undefined} data-reveal={`turn:${turn.id}`} role="status" aria-label={label} title={label}>
     {#if compacting}
       <span class="compaction-icon"><Spinner size={16} paused={hidden || waiting} /></span>
@@ -200,7 +203,7 @@
     {:else}
     <!-- A finished turn needs no tick: its time and the answer above already say it ended; only a failure or a stop is marked. -->
     {#if turn.status === 'error'}{#if !carded}<CircleAlert size={14} />{/if}{:else if turn.status === 'stopped'}<Square size={12} />{:else if turn.status !== 'done' && !activeContent && !activeTool && !stale && !held}<Spinner size={12} paused={hidden || waiting} />{/if}
-    {@const said = stale ? lastUpdate : starting ? label + (own === null ? '' : ` · ${elapsed(own)}`) : spent === null || held ? '' : fill(elapsedLabel, { time: elapsed(spent) })}
+    {@const said = stale ? lastUpdate : starting || stopping ? label + (own === null ? '' : ` · ${elapsed(own)}`) : spent === null || held ? '' : fill(elapsedLabel, { time: elapsed(spent) })}
     {#if said && (stale || !steps)}<span class="ui-label" data-testid={stale ? 'turn-last-update' : 'turn-elapsed'} title={stale ? exactTime(heard!) : ownLabel}>{said}</span>{/if}
     {#if steps}{@render opener(steps, stale ? '' : said)}{/if}
     {#if running && waitedLabel}{@render metric('turn-waited', waitedLabel)}{/if}
@@ -232,7 +235,7 @@
       <!-- What only a pointer or a focus asks for, last: nothing at rest stands after room it would leave empty. -->
       <span class="metas" data-testid="turn-metas">
         <!-- This reply's own share, beside the total it is part of; where there is no pointer, the "i" says it too. -->
-        {#if ownLabel && own !== null && !stale && !starting && !held}{@render metric('turn-own-time', fill(strings.chat.turnOwnShare, { time: elapsed(own) }), ownLabel)}{/if}
+        {#if ownLabel && own !== null && !stale && !starting && !stopping && !held}{@render metric('turn-own-time', fill(strings.chat.turnOwnShare, { time: elapsed(own) }), ownLabel)}{/if}
         {#if !running && waitedLabel}{@render metric('turn-waited', waitedLabel)}{/if}
         {#if turn.finishedAt !== null}{@render metric('turn-finished-at', finishedLabel, exactTime(turn.finishedAt))}{/if}
         {#if !running}
@@ -258,9 +261,11 @@
   .summary { display: flex; flex-wrap: wrap; align-self: stretch; align-items: center; gap: 4px 6px; margin: var(--chat-block-gap) 0 0 4px; font-size: var(--text-sm); color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
   .metric { display: inline-flex; flex: none; align-items: center; gap: 6px; min-width: 0; }
   .tail { display: inline-flex; }
-  /* The machine is away: how old the turn's last known state is comes before it, at the top of its message (a
-     flex column), and what it said follows as history (AssistantMessage's `stale`). */
-  .summary.stale { order: -1; margin-top: 0; margin-bottom: var(--chat-block-gap); color: var(--color-foreground); }
+  /* The machine is away: how old the turn's last known state is, where its clock ran, so a link that drops for a second
+     moves nothing under the eye. Past `--dur-away` it goes first in its message (a flex column), and what the turn said
+     follows as history (AssistantMessage's `stale`). */
+  .summary.stale { color: var(--color-foreground); animation: away-first 0s var(--dur-away) forwards; }
+  @keyframes away-first { to { order: -1; margin-top: 0; margin-bottom: var(--chat-block-gap); } }
   /* Read on demand: the message under the pointer or the keyboard shows it, a finger always does. */
   .summary.settled { opacity: 0; transition: opacity var(--dur-2); }
   :global(.message:hover) .summary.settled, .summary.settled.pointed, .summary.settled:has(:focus-visible), .summary.settled:not(:has(.tail)) { opacity: 1; }
@@ -299,6 +304,13 @@
     /* The row starts where the answer's text does. */
     .summary.settled:not(.compacting) { margin-left: 0; }
   }
+  /* On a phone a memory pass that runs or failed, which comes and goes after the turn, stands on a line of its own under
+     the buttons, whose places it leaves alone. Under the thread's last answer it stands in the room below, so nothing moves. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .memory-line { order: 1; flex-basis: 100%; height: 18px; margin-top: -6px; }
+    .memory-line > .dot { display: none; }
+    .summary.settled.resting:has(.memory-line) { margin-bottom: -16px; }
+  }
   /* The turn's changes on the line: the count right after the time, its diff button at the line's end, the list
      and the diff under the line. */
   .summary :global(:is(.turn-files.inline .fold, .fold.inline)) { margin-left: 0; }
@@ -310,6 +322,7 @@
   .mark::after { inset-inline: 0; }
   /* Its words start where the answer's do. */
   .mark.steps { margin-left: -2px; }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .mark.memory::after { bottom: 0; } }
   .mark:hover:not(:disabled), .mark:focus-visible { color: var(--color-foreground); background: none; }
   .mark:disabled { cursor: default; }
   .mark.memory[data-status='running'] { animation: pulse 1.6s var(--loop-ease-in-out-48) infinite var(--loops); }

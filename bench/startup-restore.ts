@@ -7,7 +7,7 @@
  *
  *   bun run build:ui
  *   bun run bench/startup-restore.ts [--runs 5] [--rtt 150] [--only desktop|phone] [--link loopback|slow] [--cpu 4] [--json out.json]
- *     [--profile launch.cpuprofile] [--agent echo|acp]
+ *     [--profile launch.cpuprofile] [--agent echo|acp] [--against <interface>] [--folder <data folder>] [--shots <dir>]
  *
  * The core holds the long conversation of `tests/e2e/lib/long-thread.ts` (200
  * messages, about 48 MB of parts) and a short one. Each run is a new browser
@@ -22,7 +22,7 @@
  *   is tapped once it is drawn and the slide that brings it in has ended, then
  *   the key sent.
  * The phone's CPU is slowed `--cpu` times (4 by default, about a mid-range
- * phone's WebView, as `mobile-navigation.ts`); the desktop runs at full speed.
+ * phone's WebView, as `ui-latency.ts --cpu 4`); the desktop runs at full speed.
  * Each on loopback and through a relay that holds each direction for half of
  * `--rtt`, as for a phone on 4G or a desktop opening another machine. The
  * entry page and the socket cross it; the service worker serves the cached
@@ -47,15 +47,25 @@
  * changes and comes back, so the machine forgets every list it read, as after a restart, and the agent stays the
  * same one: the device's plain models cache still matches it. The first visit waits for the effort chip, so the
  * device's copy and cache hold the scale.
+ *
+ * `--against` names the built interface of another checkout (`tests/e2e/.artifacts/prod-ui` there): each run is then
+ * done on it, then on this one, both on this checkout's core.
+ *
+ * `--folder` takes a copy of that data folder for each core instead, and restores the first conversation of its list: a
+ * folder with thousands of conversations is a launch of its own.
+ *
+ * `--shots` first does each launch once more, not counted, and pictures it one frame after another, each named after its
+ * milliseconds; a launch that never restores its conversation is pictured as it stands then.
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { connect } from '../packages/core/src/client.ts';
 import { BrowserPage } from '../tests/e2e/lib/cdp.ts';
-import { mintPairing, pairingUrlOf, removeDirectory } from '../tests/e2e/lib/core.ts';
+import { mintPairing, pairingUrlOf, removeDirectory, startCore, type RunningCore } from '../tests/e2e/lib/core.ts';
 import { startCoreWithLongThread } from '../tests/e2e/lib/long-thread.ts';
 import { ensureProductionUi } from '../tests/e2e/lib/prod-ui.ts';
+import { holds, KEY, keptOnDisk, PROBE, type Marks } from './lib/restore-probe.ts';
 import { startWire, type Wire } from './lib/wire.ts';
 
 function flag(name: string, fallback: string): string {
@@ -69,129 +79,18 @@ const ONLY = flag('only', '');
 const LINK = flag('link', '');
 const JSON_OUT = flag('json', '');
 const PROFILE_OUT = flag('profile', '');
+const SHOTS = flag('shots', '');
 const CPU = Number(flag('cpu', '4'));
+const AGAINST = flag('against', '');
+const FOLDER = flag('folder', '');
 const AGENT = flag('agent', 'echo');
 if (AGENT !== 'echo' && AGENT !== 'acp') throw new Error(`--agent: expected echo or acp, got ${AGENT}`);
-const KEY = 'h';
 /** The model the ACP conversation runs, whose effort scale the composer draws. */
 const ACP_MODEL = 'fake-smart';
 const RETAP_MS = 1_000;
 
-/** Milliseconds from navigation start, null when it never happened within the run. */
-interface Marks {
-  fcp: number | null;
-  /** The first socket opened, and its first frame back: the hello's answer. */
-  socket: number | null;
-  hello: number | null;
-  /** A message of the long conversation in the timeline. */
-  transcript: number | null;
-  /** Phone only: the launch drew the list, not the conversation, and the conversation's row was tapped. */
-  list: number | null;
-  /** The composer's field on screen and reachable: its centre in the viewport and not under another layer. */
-  composer: number | null;
-  /** The field took the focus: by itself on desktop, from the tap on a phone. */
-  focus: number | null;
-  /** The typed key's `input` event on the field. */
-  typed: number | null;
-  /** Send enabled with the typed key in the field: the machine's own page replaced the copy. */
-  send: number | null;
-  /** The store's `boite:ready` mark. */
-  ready: number | null;
-  /** Pixels, not a time: the farthest the field moved up or down after it was first reachable. */
-  jump: number;
-  /** Phone only: what the first tap aimed at the drawn field reached instead of it, by its test id. */
-  missed: string | null;
-  /** Whether the effort chip was on screen in the frame the field first was reachable; null when it never was. */
-  chip: boolean | null;
-  /** The conversation whose field the first input event left holding the key alone; null when it held more or none. */
-  typedOn: string | null;
-}
 /** `taps`: the taps on the phone's field before it took the focus, 0 on desktop. */
 interface Run extends Marks { kept: boolean; taps: number; /** The first input event in any field, kept or not. */ typedAny: number | null }
-
-/** Installed before the page's own scripts on every document of the measured launch. */
-const PROBE = `(() => {
-  const marks = window.__restore = { list: null, fcp: null, socket: null, hello: null, transcript: null, composer: null, focus: null, typed: null, send: null, ready: null, jump: 0, missed: null, chip: null, typedOn: null };
-  const Native = WebSocket;
-  window.WebSocket = class extends Native {
-    constructor(...args) {
-      super(...args);
-      this.addEventListener('open', () => { marks.socket ??= performance.now(); });
-      this.addEventListener('message', () => { marks.hello ??= performance.now(); });
-    }
-  };
-  const field = () => document.querySelector('[data-testid="composer-input"]');
-  const threadOf = (node) => node?.closest('[data-testid="composer"]')?.dataset.composerThread ?? null;
-  document.addEventListener('input', (event) => {
-    if (event.target !== field() || marks.typed !== null) return;
-    marks.typed = performance.now();
-    // A prefilled draft or another conversation's field would not count the key as taken where it had to be. The field
-    // may take it before the transcript is drawn: what counts is the conversation it belongs to.
-    marks.typedOn = event.target.value === ${JSON.stringify(KEY)} ? threadOf(event.target) : null;
-  }, true);
-  document.addEventListener('focusin', (event) => { if (event.target === field()) marks.focus ??= performance.now(); }, true);
-  document.addEventListener('pointerdown', (event) => {
-    if (marks.composer === null || marks.focus !== null || event.target === field()) return;
-    marks.missed ??= event.target.closest?.('[data-testid]')?.dataset.testid ?? event.target.nodeName;
-  }, true);
-  // A message of the long conversation the user can see: on a phone, not the one kept hidden under the list.
-  const shown = () => [...document.querySelectorAll('[data-testid="timeline"] [data-mid^="msg_fixture"]')].some(node => {
-    if (!node.checkVisibility({ visibilityProperty: true })) return false;
-    const box = node.getBoundingClientRect();
-    return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
-  });
-  // On a phone the conversation's field is built under the list, and slides in from the side once a row is tapped.
-  const reachable = (node) => {
-    if (!node?.checkVisibility({ visibilityProperty: true })) return false;
-    const box = node.getBoundingClientRect();
-    const x = box.left + box.width / 2, y = box.top + box.height / 2;
-    return x > 0 && x < innerWidth && y > 0 && y < innerHeight && node.contains(document.elementFromPoint(x, y));
-  };
-  // Read in each animation frame, where the layout is due anyway, so the probe forces none of its own. A state counts
-  // from the start of the first frame that shows it, a paint's few milliseconds before that frame is on screen: a
-  // message posted from the frame to time its end waited behind the page's own tasks, 30 ms late on a desktop.
-  let drawnAt = null;
-  const frame = () => {
-    const now = performance.now();
-    if (marks.transcript === null && shown()) marks.transcript = now;
-    if (marks.composer === null && reachable(field())) {
-      marks.composer = now;
-      marks.chip = !!document.querySelector('[data-testid="composer-effort"]')?.checkVisibility();
-    }
-    if (marks.focus === null && field() && document.activeElement === field()) marks.focus = now;
-    const send = document.querySelector('[data-testid="composer-send"]');
-    if (marks.typed !== null && marks.send === null && send && !send.disabled && field()?.value) marks.send = now;
-    const ready = performance.getEntriesByName('boite:ready')[0];
-    if (marks.ready === null && ready) marks.ready = ready.startTime;
-    const paint = performance.getEntriesByName('first-contentful-paint')[0];
-    if (marks.fcp === null && paint) marks.fcp = paint.startTime;
-    // A field that moves once drawn takes a tap aimed at it somewhere else: the row under it changing height, say.
-    if (marks.composer !== null) {
-      const top = field()?.getBoundingClientRect().top;
-      if (top !== undefined) { drawnAt ??= top; marks.jump = Math.max(marks.jump, Math.round(Math.abs(top - drawnAt))); }
-    }
-    // On to the end of the run, the second after the key included: a late page can still move the field.
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
-})()`;
-
-/** Whether this device holds an encrypted page of `threadId` and a startup list (`lib/thread-snapshots.ts`). */
-const holds = (threadId: string) => `new Promise(resolve => {
-  const request = indexedDB.open('boite-thread-snapshots-v1');
-  request.onerror = () => resolve(false);
-  request.onsuccess = () => {
-    const db = request.result;
-    if (!db.objectStoreNames.contains('meta')) { db.close(); resolve(false); return; }
-    const keys = db.transaction('meta').objectStore('meta').getAllKeys();
-    keys.onerror = () => { db.close(); resolve(false); };
-    keys.onsuccess = () => {
-      db.close();
-      const names = keys.result.map(([, key]) => key);
-      resolve(names.some(key => key.startsWith('transcript:') && key.endsWith(':${threadId}')) && names.some(key => key.startsWith('startup-list:')));
-    };
-  };
-})`;
 
 const VIEWPORTS = { desktop: { width: 1280, height: 900, mobile: false }, phone: { width: 390, height: 844, mobile: true } } as const;
 type Device = keyof typeof VIEWPORTS;
@@ -257,8 +156,19 @@ async function typeWhenReady(page: BrowserPage, device: Device, longId: string, 
   return taps;
 }
 
-async function once(target: string, firstUrl: () => Promise<string>, longId: string, device: Device, beforeLaunch: () => Promise<void>): Promise<Run> {
+/** Pictures of `page` from now on, named after their milliseconds, until told to stop. */
+function film(page: BrowserPage, name: string): () => Promise<void> {
+  const start = performance.now();
+  let going = true;
+  const done = (async () => {
+    while (going) await page.screenshot(join(SHOTS, `${name}-${String(Math.round(performance.now() - start)).padStart(5, '0')}.png`)).catch(() => sleep(20));
+  })();
+  return () => { going = false; return done; };
+}
+
+async function once(target: string, firstUrl: () => Promise<string>, long: string | null, device: Device, beforeLaunch: () => Promise<void>, filmed?: string): Promise<Run> {
   const profile = mkdtempSync(join(tmpdir(), 'boite-bench-restore-'));
+  let longId: string;
   try {
     // The visit before: the long conversation opened, then kept on this device.
     let page = await browser(profile, device);
@@ -266,7 +176,7 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       await page.navigate(await firstUrl());
       await page.waitFor('document.querySelector("[data-testid=status-connection]")?.dataset.state === "ready"', 60_000);
       if (device === 'phone') {
-        const row = `[data-testid="mobile-thread-${longId}"]`;
+        const row = long === null ? '[data-testid^="mobile-thread-thr_"]' : `[data-testid="mobile-thread-${long}"]`;
         await page.waitFor(`document.querySelector('${row}') || document.querySelector('[data-testid="mobile-back"]')`, 30_000);
         if (await page.evaluate<boolean>('!!document.querySelector(\'[data-testid="mobile-back"]\')')) {
           await page.click('[data-testid="mobile-back"]');
@@ -275,17 +185,20 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
         await sleep(600);
         await page.click(row);
       } else {
-        const row = `[data-testid="thread-row"][data-thread-id="${longId}"]`;
+        const row = long === null ? '[data-testid="thread-row"]' : `[data-testid="thread-row"][data-thread-id="${long}"]`;
         await page.waitFor(`document.querySelector('${row}')`, 30_000);
         await page.click(row);
       }
-      await page.waitFor('document.querySelector(\'[data-testid="timeline"] [data-mid^="msg_fixture"]\')', 60_000);
+      if (long === null) await sleep(1_000);
+      longId = long ?? await page.evaluate<string>(`document.querySelector('[data-testid="composer"]').dataset.composerThread`);
+      await page.waitFor('document.querySelector(\'[data-testid="timeline"] [data-mid]\')', 60_000);
       await page.waitFor(holds(longId), 30_000);
       // The scale the agent names for this model alone, read before the copy is kept.
       if (AGENT === 'acp') await page.waitFor('!!document.querySelector(\'[data-testid="composer-effort"]\')?.checkVisibility()', 30_000);
       // The startup list is written when the page is idle: the launch waits for a kept copy that opens this conversation
       // (with the effort scale of its model for ACP), or it could start from one written before the open.
       await page.waitFor(`performance.getEntriesByName('boite:startup-list').some(entry => entry.detail?.open === '${longId}'${AGENT === 'acp' ? ` && entry.detail?.scaled.includes('${ACP_MODEL}')` : ''})`, 30_000);
+      for (const by = Date.now() + 30_000; !keptOnDisk(profile); await sleep(100)) if (Date.now() > by) throw new Error('the browser never wrote the key of this device to its disk');
     } finally {
       await page.close();
     }
@@ -305,13 +218,20 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
         await page.send('Profiler.start', {});
       }
       await page.send('Page.navigate', { url: target });
+      const cut = filmed === undefined ? undefined : film(page, filmed);
       const deadline = Date.now() + 60_000;
       const taps = await typeWhenReady(page, device, longId, deadline);
       // A launch that never takes the key is a result, not a crash: its phases stay null and read "never".
       await page.waitFor('window.__restore.transcript !== null && window.__restore.send !== null && window.__restore.ready !== null', Math.max(1, deadline - Date.now()))
-        .catch(() => undefined);
-      // Long enough for a late page or reconnect to replace the field.
-      await sleep(1_000);
+        .catch(async () => {
+          // What the person was left with says more than "never".
+          console.log(`left with: ${JSON.stringify(await page.evaluate<string>('document.body.innerText.replace(/\\s+/g, " ").slice(0, 600)'))}`);
+          console.log(`marks: ${JSON.stringify(await page.evaluate<unknown>('({ marks: window.__restore, url: location.href, keys: Object.keys(localStorage) })'))}`);
+          if (SHOTS !== '') await page.screenshot(join(SHOTS, `${device}-${Date.now()}.png`));
+        });
+      // Long enough for a late page or reconnect to replace the field, and for the list to be written again.
+      await sleep(3_000);
+      await cut?.();
       const marks = await page.evaluate<Marks>('window.__restore');
       if (PROFILE_OUT !== '') writeFileSync(PROFILE_OUT, JSON.stringify(((await page.send('Profiler.stop', {})) as { profile: unknown }).profile));
       // A key typed into some field counts only in the conversation the launch had to restore: its first input event left
@@ -340,10 +260,11 @@ function median(values: (number | null)[]): number | null {
   return present.length % 2 === 1 ? present[middle]! : (present[middle - 1]! + present[middle]!) / 2;
 }
 
-const PHASES: [Exclude<keyof Marks, 'jump' | 'missed' | 'chip' | 'typedOn'>, string][] = [
+const PHASES: [Exclude<keyof Marks, 'jump' | 'missed' | 'chip' | 'typedOn' | 'held' | 'heldLate'>, string][] = [
   ['fcp', 'first contentful paint'],
   ['socket', 'socket open'],
   ['hello', 'first frame from the machine'],
+  ['rows', 'list drawn'],
   ['list', 'phone on its list: row tapped'],
   ['transcript', 'transcript drawn'],
   ['composer', 'composer drawn'],
@@ -366,70 +287,87 @@ function describeAcp(dataDir: string, run: number): void {
   }));
 }
 
+/** A core that holds the long conversation and serves one of the interfaces compared, with an address per link. */
+interface Tree { tree: string; core: RunningCore; /** The conversation restored; null for the first one listed. */ long: string | null; messages: number; bases: Record<'loopback' | 'slow', string>; wire: Wire; beforeLaunch(): Promise<void> }
+
+/** A core on a copy of `--folder`. */
+async function startCoreOnCopy(env: Record<string, string>): Promise<RunningCore> {
+  const dataDir = mkdtempSync(join(tmpdir(), 'boite-bench-restore-folder-'));
+  // Not what the core of before left to say where it was: its address, its lock and its host's socket.
+  cpSync(FOLDER, dataDir, { recursive: true, filter: (path) => !/(core\.json|\.lock|\.sock)$/.test(path) });
+  return startCore({ dataDir, env });
+}
+
+async function plant(tree: string, env: Record<string, string>, directory: string): Promise<Tree> {
+  const { core, long, messages, bytes } = FOLDER !== '' ? { core: await startCoreOnCopy(env), long: null, messages: 0, bytes: 0 } : await startCoreWithLongThread({ env }, directory, undefined,
+    AGENT === 'acp' ? { providerId: 'bench-acp', model: ACP_MODEL, effort: 'high', prepare: dataDir => describeAcp(dataDir, 0) } : undefined);
+  console.log(`fixture: ${messages} messages, ${(bytes / 1048576).toFixed(1)} MB of parts`);
+  // One address per link for the whole series: what the first visit stored is where the launch goes.
+  const wire = startWire(core.port, RTT_MS / 2);
+  const asOwner = async (act: (owner: Awaited<ReturnType<typeof connect>>) => Promise<unknown>) => {
+    const owner = await connect(core.url, core.token, { client: { name: 'bench', version: '0' } });
+    try { await act(owner); } finally { owner.close(); }
+  };
+  // The relay's address is another origin to the core: allowed the way an owner allows a page served elsewhere.
+  await asOwner(owner => owner.call('settings.set', { browserOrigins: [wire.url] }));
+  let launches = 0;
+  return {
+    tree, core, long, messages, wire, bases: { loopback: core.url, slow: wire.url },
+    async beforeLaunch() {
+      if (AGENT !== 'acp') return;
+      // Changed and back: the machine forgets the lists it read, as after a restart, and the agent is the same one.
+      await asOwner(async owner => {
+        describeAcp(core.dataDir, ++launches);
+        await owner.call('providers.reload', {});
+        describeAcp(core.dataDir, 0);
+        await owner.call('providers.reload', {});
+      });
+    },
+  };
+}
+
 async function main(): Promise<void> {
   ensureProductionUi();
   const directory = mkdtempSync(join(tmpdir(), 'boite-bench-restore-project-'));
-  const seeded = await startCoreWithLongThread({}, directory, undefined,
-    AGENT === 'acp' ? { providerId: 'bench-acp', model: ACP_MODEL, effort: 'high', prepare: dataDir => describeAcp(dataDir, 0) } : undefined);
-  const { core } = seeded;
-  let launches = 0;
-  const beforeLaunch = async () => {
-    if (AGENT !== 'acp') return;
-    const owner = await connect(core.url, core.token, { client: { name: 'bench', version: '0' } });
-    try {
-      // Changed and back: the machine forgets the lists it read, as after a restart, and the agent is the same one.
-      describeAcp(core.dataDir, ++launches);
-      await owner.call('providers.reload', {});
-      describeAcp(core.dataDir, 0);
-      await owner.call('providers.reload', {});
-    } finally { owner.close(); }
-  };
-  const wires: Wire[] = [];
-  const results: { device: Device; link: string; runs: Run[] }[] = [];
+  const trees: Tree[] = [];
+  const results: { device: Device; link: string; tree: string; runs: Run[] }[] = [];
   try {
-    console.log(`fixture: ${seeded.messages} messages, ${(seeded.bytes / 1048576).toFixed(1)} MB of parts`);
+    if (AGAINST !== '') trees.push(await plant('before', { BOITE_UI_DIR: resolve(AGAINST) }, directory));
+    trees.push(await plant('after', {}, directory));
     for (const link of ['loopback', 'slow'] as const) {
       if (LINK !== '' && LINK !== link) continue;
-      // One address per link for the whole series: what the first visit stored is where the launch goes.
-      const wire = link === 'slow' ? startWire(core.port, RTT_MS / 2) : null;
-      if (wire) {
-        wires.push(wire);
-        // The relay's address is another origin to the core: allowed the way an owner allows a page served elsewhere.
-        const owner = await connect(core.url, core.token, { client: { name: 'bench', version: '0' } });
-        try { await owner.call('settings.set', { browserOrigins: [wire.url] }); } finally { owner.close(); }
-      }
-      const base = wire?.url ?? core.url;
       for (const device of ['desktop', 'phone'] as const) {
         if (ONLY !== '' && ONLY !== device) continue;
-        const firstUrl = async () => {
-          const url = new URL(device === 'phone' ? await mintPairing(core) : pairingUrlOf(core));
-          const at = new URL(base);
-          url.host = at.host;
-          return url.toString();
-        };
-        const runs: Run[] = [];
-        for (let index = 0; index < RUNS; index += 1) {
-          const run = await once(`${base}/`, firstUrl, seeded.long, device, beforeLaunch);
-          runs.push(run);
-          const ms = (value: number | null) => value === null ? 'never' : `${Math.round(value)}`;
-          console.log(`${device} ${link} run ${index + 1}: ${PHASES.map(([key]) => `${key} ${ms(run[key])}`).join(', ')}${device === 'phone' ? `, taps ${run.taps}` : ''}, jump ${run.jump}, chip ${run.chip === null ? 'never' : run.chip ? 'drawn' : 'missing'}${run.missed === null ? '' : `, missed on ${run.missed}`}${run.kept ? '' : `, TYPED KEY LOST (input at ${ms(run.typedAny)})`}`);
+        const rows = trees.map(({ tree }) => ({ device, link, tree, runs: [] as Run[] }));
+        results.push(...rows);
+        for (let index = SHOTS === '' ? 0 : -1; index < RUNS; index += 1) {
+          for (const [at, { tree, core, long, bases, beforeLaunch }] of trees.entries()) {
+            const firstUrl = async () => {
+              const url = new URL(device === 'phone' ? await mintPairing(core) : pairingUrlOf(core));
+              url.host = new URL(bases[link]).host;
+              return url.toString();
+            };
+            const run = await once(`${bases[link]}/`, firstUrl, long, device, beforeLaunch, index < 0 ? `${device}-${link}-${tree}` : undefined);
+            if (index < 0) continue;
+            rows[at]!.runs.push(run);
+            const ms = (value: number | null) => value === null ? 'never' : `${Math.round(value)}`;
+            console.log(`${device} ${link} ${tree} run ${index + 1}: ${PHASES.map(([key]) => `${key} ${ms(run[key])}`).join(', ')}${device === 'phone' ? `, taps ${run.taps}` : ''}, held ${Math.round(run.held)} then ${Math.round(run.heldLate)}, jump ${run.jump}, chip ${run.chip === null ? 'never' : run.chip ? 'drawn' : 'missing'}${run.missed === null ? '' : `, missed on ${run.missed}`}${run.kept ? '' : `, TYPED KEY LOST (input at ${ms(run.typedAny)})`}`);
+          }
         }
-        results.push({ device, link, runs });
       }
     }
   } catch (error) {
-    console.error(`core output:\n${core.output().slice(-4000)}`);
+    for (const { tree, core } of trees) console.error(`${tree}, core output:\n${core.output().slice(-4000)}`);
     throw error;
   } finally {
-    for (const wire of wires) wire.stop();
-    await core.stop();
+    for (const { wire, core } of trees) { wire.stop(); await core.stop(); }
     await removeDirectory(directory);
   }
 
   const label = (link: string) => link === 'slow' ? `+${RTT_MS} ms RTT` : 'loopback';
   // Shared machines skew every phase: the load says how far.
-  console.log(`\n${new Date().toISOString().slice(0, 10)}, ${RUNS} runs each, medians (worst) in ms from navigation start, ${seeded.messages}-message conversation restored on ${AGENT === 'acp' ? 'a cold ACP agent' : 'Echo'}, phone CPU slowed ${CPU}x${PROFILE_OUT === '' ? '' : ', PROFILED: not comparable'}, load ${loadavg().map((value) => value.toFixed(1)).join(' ')} on ${availableParallelism()} threads`);
-  console.log(`| phase | ${results.map((result) => `${result.device}, ${label(result.link)}`).join(' | ')} |`);
+  console.log(`\n${new Date().toISOString().slice(0, 10)}, ${RUNS} runs each, medians (worst) in ms from navigation start, ${FOLDER === '' ? `${trees[0]!.messages}-message conversation` : `first conversation of ${FOLDER}`} restored on ${AGENT === 'acp' ? 'a cold ACP agent' : 'Echo'}, phone CPU slowed ${CPU}x${PROFILE_OUT === '' ? '' : ', PROFILED: not comparable'}, load ${loadavg().map((value) => value.toFixed(1)).join(' ')} on ${availableParallelism()} threads`);
+  console.log(`| phase | ${results.map((result) => `${result.device}, ${label(result.link)}${AGAINST === '' ? '' : `, ${result.tree}`}`).join(' | ')} |`);
   console.log(`| --- | ${results.map(() => '---:').join(' | ')} |`);
   for (const [key, name] of PHASES) {
     console.log(`| ${name} | ${results.map((result) => {
@@ -441,10 +379,12 @@ async function main(): Promise<void> {
       return `${Math.round(value)} (${Math.round(worst)})${missing > 0 ? `, never in ${missing}` : ''}`;
     }).join(' | ')} |`);
   }
-  console.log(`| field moved after it was drawn, px | ${results.map((result) => {
-    const values = result.runs.map((run) => run.jump);
-    return `${median(values)} (${Math.max(...values)})`;
-  }).join(' | ')} |`);
+  for (const [key, name] of [['held', 'longest the page was held'], ['heldLate', 'longest it was held once Send was live'], ['jump', 'field moved after it was drawn, px']] as const) {
+    console.log(`| ${name} | ${results.map((result) => {
+      const values = result.runs.map((run) => Math.round(run[key]));
+      return `${median(values)} (${Math.max(...values)})`;
+    }).join(' | ')} |`);
+  }
   console.log(`| first tap on the field took it | ${results.map((result) => {
     if (result.device !== 'phone') return '-';
     const missed = [...new Set(result.runs.flatMap((run) => run.missed === null ? [] : [run.missed]))];

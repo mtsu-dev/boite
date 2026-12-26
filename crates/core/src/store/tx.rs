@@ -3,7 +3,7 @@
 use super::{Db, Row};
 use crate::{
     App, Caller, contacts,
-    error::Result,
+    error::{Result, log},
     hub::{ClientId, Frame, Live, Piece, To},
     mochis::{self, afar},
     projects,
@@ -17,7 +17,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     mem::take,
     ops::Deref,
+    panic::Location,
+    thread,
+    time::{Duration, Instant},
 };
+
+/// Every change waits for the one before it. One that takes longer is named in the log.
+const LONG: Duration = Duration::from_millis(10);
 
 /// What clients hear of a change, in the order it was made.
 enum Told {
@@ -69,10 +75,25 @@ impl Deref for Tx<'_> {
 impl App {
     /// Changes the journal in one transaction. It runs right here, so the closure can borrow, and every other
     /// change waits for it, so it must be quick. A change inside a change would wait for itself.
+    #[track_caller]
     pub fn write<T>(&'static self, change: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
         self.write_for(Caller::Core, None, change)
     }
 
+    /// A change that nobody waits for, one of many: after it the journal is left to others for as long as it took.
+    /// `None` once the core ends.
+    #[track_caller]
+    pub fn write_aside<T>(&'static self, change: impl FnOnce(&mut Tx) -> Result<T>) -> Option<Result<T>> {
+        if self.ending.borrow().is_some() {
+            return None;
+        }
+        let since = Instant::now();
+        let done = self.write(change);
+        thread::sleep(since.elapsed());
+        Some(done)
+    }
+
+    #[track_caller]
     pub(crate) fn write_for<T>(
         &'static self,
         caller: Caller,
@@ -80,7 +101,7 @@ impl App {
         change: impl FnOnce(&mut Tx) -> Result<T>,
     ) -> Result<T> {
         let (mut change, mut made) = (Some(change), None);
-        self.transact(caller, client, &mut |tx| {
+        self.transact(caller, client, Location::caller(), &mut |tx| {
             made = change.take().map(|change| change(tx)).transpose()?;
             Ok(())
         })?;
@@ -92,9 +113,11 @@ impl App {
         &'static self,
         caller: Caller,
         client: Option<ClientId>,
+        place: &Location,
         change: &mut dyn FnMut(&mut Tx) -> Result<()>,
     ) -> Result<()> {
         let db = self.store.writer(client.is_some())?;
+        let since = Instant::now();
         let mut tx = Tx {
             app: self,
             caller,
@@ -112,11 +135,13 @@ impl App {
             mochis: false,
             answer: None,
         };
-        change(&mut tx)?;
-        let effects = tx.commit()?;
+        let done = change(&mut tx).and_then(|()| tx.commit());
         drop(tx);
         drop(db);
-        effects.into_iter().for_each(|effect| effect(self));
+        if since.elapsed() > LONG {
+            log!(Debug, "slow: the change at {place} held the journal for {:?}", since.elapsed());
+        }
+        done?.into_iter().for_each(|effect| effect(self));
         Ok(())
     }
 }
@@ -158,13 +183,18 @@ impl Tx<'_> {
 
     /// Any other statement. Says how many rows it touched.
     pub fn execute(&mut self, sql: &str, params: impl Params) -> Result<usize> {
+        self.open()?;
+        Ok(self.db.0.prepare_cached(sql)?.execute(params)?)
+    }
+
+    fn open(&mut self) -> Result<()> {
         if !self.wrote {
             if self.db.begin(self.client.is_some())? {
                 self.now = Time::now();
             }
             self.wrote = true;
         }
-        Ok(self.db.0.prepare_cached(sql)?.execute(params)?)
+        Ok(())
     }
 
     /// Tells the clients, once this is true.

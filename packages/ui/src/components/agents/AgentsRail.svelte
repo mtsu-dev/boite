@@ -11,6 +11,7 @@
   import { agentRows, liveActivity, previewOf, statusOf, waitingOn, type ActivityKind, type AgentMood, type AgentRowData, type AgentsView } from '../../lib/agents.svelte';
   import { contextMenu } from '../../lib/context-menu.svelte';
   import type { AgentPane } from '../../lib/store/layout.svelte';
+  import { keptText } from '../../lib/kept-words';
   import { strings } from '../../lib/strings';
   import { workspace, type Machine } from '../../lib/workspace.svelte';
   import RailFrame from '../RailFrame.svelte';
@@ -59,7 +60,7 @@
   const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const multi = $derived(workspace.machinesOr(view.store).length > 1);
   /** A row names its machine only when the bot lives on another one, or its own is out of reach: on this window's machine the glyph says nothing. */
-  const elsewhere = (machine: Machine) => multi && (machine.store !== workspace.primary || machine.store.connection !== 'ready') ? machine : undefined;
+  const elsewhere = (machine: Machine) => multi && (machine.store !== workspace.primary || machine.store.connectionShown !== 'ready') ? machine : undefined;
   /** The phone header's search, which this page lent it; a desktop column has none. */
   const needle = $derived(tabHeader.query.trim().toLowerCase());
   const rows = $derived(lists
@@ -71,7 +72,7 @@
 
   /** The thread's row, live between two snapshots, when this client holds it. */
   function threadOf(machine: Machine, status: AgentStatus | null): ThreadSummary | null {
-    return status?.threadId ? machine.store.threads.find(t => t.id === status.threadId) ?? null : null;
+    return status?.threadId ? machine.store.rowOf(status.threadId) ?? null : null;
   }
   type Tone = 'idle' | 'working' | 'queued' | 'waiting' | 'error' | 'asleep';
   /** The row's words for the rail's states: one decision (`railBotState`) for both. */
@@ -97,7 +98,7 @@
     }
     if (tone === 'queued') return { text: labels.state.queued, icon: Hourglass };
     if (tone === 'waiting') return { text: waitingOn(machine.store, row.status?.threadId) ?? labels.state.waiting, icon: MessageCircleQuestionMark };
-    if (tone === 'error') return { text: row.status?.problem ?? labels.state.error, icon: TriangleAlert };
+    if (tone === 'error') return { text: keptText(row.status?.problem ?? '') || labels.state.error, icon: TriangleAlert };
     // At rest, as the desktop card: an answer not read yet, else its next wake, else what it last said, never its description.
     const last = row.status?.last ? previewOf(row.status.last.text) : null;
     const wake = row.profile.status === 'active' ? row.status?.nextWake : null;
@@ -162,8 +163,8 @@
         {@const tone = toneOf(row, thread, !!waitingOn(machine.store, row.status?.threadId))}
         {@const line = lineOf(machine, row, thread, tone)}
         {@const unread = row.status?.unread ?? 0}
-        {@const wait = machine.store.connection === 'ready' && row.profile.status === 'active' && tone !== 'error' ? threadWait(thread, machine.store) : null}
-        <AgentRow title={row.profile.name} builtin={!!row.profile.builtin} open={owner === view && active === row.profile.id} {unread} away={machine.store.connection !== 'ready'}
+        {@const wait = machine.store.connectionShown === 'ready' && row.profile.status === 'active' && tone !== 'error' ? threadWait(thread, machine.store) : null}
+        <AgentRow title={row.profile.name} builtin={!!row.profile.builtin} open={owner === view && active === row.profile.id} {unread} away={machine.store.connectionShown !== 'ready'}
           at={row.status?.last?.at ?? 0} {now} tone={wait && tone === 'idle' ? 'working' : tone === 'queued' ? 'idle' : tone} detail={line.text} icon={line.icon} {wait}
           since={tone === 'working' ? earliest(thread?.requestSince, thread?.runningSince) : null}
           wake={tone === 'idle' && row.profile.status === 'active' && row.status?.nextWake ? row.status.nextWake : null}

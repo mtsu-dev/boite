@@ -35,7 +35,7 @@
   // A machine that reads only its total (macOS) is left out of both sides, not counted as idle.
   const memoryUsed = $derived(read.reduce((sum, row) => row.memory.availableBytes === null ? sum : { used: sum.used + row.memory.totalBytes - row.memory.availableBytes, total: sum.total + row.memory.totalBytes }, { used: 0, total: 0 }));
   const busy = $derived(machines.reduce((sum, m) => sum + m.store.threads.filter(thread => (thread.load?.processes ?? 0) > 0).length, 0));
-  const online = $derived(machines.filter(m => m.store.connection === 'ready').length);
+  const online = $derived(machines.filter(m => m.store.connectionShown === 'ready').length);
   // Windows names each agent's GPU share; elsewhere the column is left out rather than shown empty.
   const agentGpu = $derived(readings[selected.id]?.agentGpu ?? null);
   const gpuShare = $derived(new Map((agentGpu ?? []).map(row => [row.threadId, row.percent])));
@@ -135,7 +135,7 @@
     <div><span>{strings.taskManager.machines}</span><strong>{count(machines.length)}</strong><small>{strings.taskManager.online(online, machines.length)}</small></div>
     <div><span>{strings.taskManager.agents}</span><strong>{count(busy)}</strong></div>
     <div><span>{strings.taskManager.memoryInUse}</span><strong>{memoryUsed.total > 0 ? strings.taskManager.machine.of(bytes(memoryUsed.used), bytes(memoryUsed.total)) : strings.resources.unknown}</strong></div>
-    <span class="live" class:paused={owner.connection !== 'ready' || !!error || !snapshot}><span aria-hidden="true"></span><span class="ui-label">{owner.connection !== 'ready' ? strings.taskManager.disconnected : error ? strings.taskManager.paused : !snapshot ? strings.taskManager.loading : strings.taskManager.live}</span></span>
+    <span class="live" class:paused={owner.connectionShown !== 'ready' || !!error || !snapshot}><span aria-hidden="true"></span><span class="ui-label">{owner.connectionShown !== 'ready' ? strings.taskManager.disconnected : error ? strings.taskManager.paused : !snapshot ? strings.taskManager.loading : strings.taskManager.live}</span></span>
   </div>
   <div class="machines">
     {#each machines as machine (machine.id)}
@@ -159,7 +159,7 @@
     <div class="error-notice"><Notice icon={CircleAlert} tone="danger" testid="task-manager-error" detail={error}>
       {#snippet actions()}<button type="button" class="small" onclick={() => retry++}><span class="ui-label">{strings.common.refresh}</span></button>{/snippet}
     </Notice></div>
-  {:else if owner.connection !== 'ready'}
+  {:else if owner.connectionShown !== 'ready'}
     <p class="hint" role="status">{strings.taskManager.disconnected}</p>
   {:else if !snapshot}
     <p class="hint" role="status">{strings.taskManager.loading}</p>

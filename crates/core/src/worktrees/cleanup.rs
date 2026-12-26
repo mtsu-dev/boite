@@ -65,7 +65,7 @@ pub fn hasten(tx: &mut Tx) -> Result<()> {
 
 pub fn due(tx: &mut Tx) -> Result<()> {
     tx.then(|app| {
-        tokio::spawn(async move {
+        host::task::spawn(async move {
             // Somebody who has it look at everything does more than this would.
             if let Ok(_one) = app.worktrees.pass.try_lock()
                 && let Err(error) = pass(app, true, true).await

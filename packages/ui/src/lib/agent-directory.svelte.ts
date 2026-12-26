@@ -44,6 +44,8 @@ export class AgentDirectory {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private loading = false;
   private again = false;
+  /** The snapshot was asked on the connection of now: what changed during a cut was told to nobody here. */
+  private live = false;
   private users = 0;
   /** Views on screen that list every mochi's desk (`readDesks`): the sidebar's Mochis category, open. */
   private deskReaders = 0;
@@ -120,9 +122,12 @@ export class AgentDirectory {
     this.timer = null;
   }
 
-  /** Follows a reconnection: a new client is a new subscription and a fresh snapshot. */
+  /** Follows a reconnection: a new client is a new subscription, and each connection a fresh snapshot. */
   refresh(): void {
-    if (this.users > 0) this.attach();
+    if (this.users === 0) return;
+    this.attach();
+    if (this.store.connection !== 'ready') this.live = false;
+    else if (!this.live && this.feeders === 0) void this.load();
   }
 
   /** Reads the snapshot again now, after a change this client made. */
@@ -140,6 +145,7 @@ export class AgentDirectory {
     const client = this.client;
     if (!client) return;
     this.loading = true;
+    this.live = this.store.connection === 'ready';
     try {
       const snapshot = await client.call('agents.snapshot', this.allDesks ? {} : { desk: null });
       if (client === this.client) { this.snapshot = snapshot; this.snapshotClient = client; noteUpkeep(this.store, snapshot); }
@@ -167,8 +173,8 @@ export class AgentDirectory {
   get entrusted(): { agent: AgentProfile; thread: ThreadSummary }[] {
     return [...(this.snapshot?.entrusted ?? [])].sort((a, b) => b.at - a.at).flatMap(e => {
       const agent = this.snapshot?.profiles.find(a => a.id === e.agentId);
-      const thread = this.store.threads.find(t => t.id === e.threadId && !t.archived);
-      return agent && thread ? [{ agent, thread }] : [];
+      const thread = this.store.rowOf(e.threadId);
+      return agent && thread && !thread.archived ? [{ agent, thread }] : [];
     });
   }
 
@@ -180,10 +186,10 @@ export class AgentDirectory {
   }
 
   /** The agent a thread belongs to, through its session or its parent's. */
-  ownerOf(thread: Pick<ThreadSummary, 'agentSessionId' | 'parentThreadId'>): AgentProfile | null {
+  ownerOf(thread: { agentSessionId?: string | null; parentThreadId?: string | null }): AgentProfile | null {
     const snapshot = this.snapshot;
     if (!snapshot) return null;
-    const sessionId = thread.agentSessionId ?? (thread.parentThreadId ? this.store.threads.find(t => t.id === thread.parentThreadId)?.agentSessionId : undefined);
+    const sessionId = thread.agentSessionId ?? (thread.parentThreadId ? this.store.glances.of(thread.parentThreadId)?.agentSessionId : undefined);
     if (!sessionId) return null;
     const agentId = snapshot.sessions.find(s => s.id === sessionId)?.agentId;
     return agentId ? snapshot.profiles.find(a => a.id === agentId) ?? null : null;
@@ -210,7 +216,7 @@ export class AgentDirectory {
     const snapshot = this.snapshot;
     if (!snapshot) return [];
     const byThread = new Map<string, AgentAtWork>();
-    for (const thread of this.store.threads) {
+    for (const { row: thread } of this.store.glances.awake) {
       if (!agentThreadLive(thread)) continue;
       const agent = this.ownerOf(thread);
       if (agent) byThread.set(thread.id, { agent, thread, waiting: thread.status === 'waiting' });
@@ -219,7 +225,7 @@ export class AgentDirectory {
     for (const status of snapshot.status ?? []) {
       if (!status.threadId || byThread.has(status.threadId)) continue;
       if (status.state !== 'working' && status.state !== 'queued' && status.state !== 'waiting') continue;
-      const thread = this.store.threads.find(t => t.id === status.threadId);
+      const thread = this.store.rowOf(status.threadId);
       const agent = snapshot.profiles.find(a => a.id === status.agentId);
       if (!thread || !agent || thread.archived) continue;
       const waiting = status.state === 'waiting';
@@ -262,7 +268,7 @@ export function followAgentDirectories(stores: () => readonly Store[], on: () =>
   });
   $effect(() => {
     if (!on()) return;
-    // A reconnection is a new client: each directory follows its own.
-    for (const owner of stores()) { void owner.client; untrack(() => agentDirectory(owner).refresh()); }
+    // Each directory follows its own client, and its client's connections.
+    for (const owner of stores()) { void owner.client; void owner.connection; untrack(() => agentDirectory(owner).refresh()); }
   });
 }

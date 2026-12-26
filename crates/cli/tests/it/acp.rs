@@ -320,14 +320,17 @@ async fn opencode_2_is_told_again_what_it_lost() {
 }
 
 #[tokio::test]
-async fn a_model_changes_between_two_prompts() {
-    let script = [vec![Say::Text("first")], vec![Say::Text("second")]];
+async fn a_model_chosen_during_a_turn_is_that_of_the_next() {
+    let script = [vec![Say::Text("one two "), Say::Hold, Say::Text("three")], vec![Say::Text("second")]];
     let Some(scene) = Scene::open("opencode", script).await else { return };
     let mut core = scene.core().await;
     let thread = scene.warm(&core).await;
-    core.turn(thread, "hello").await;
+    let turn = core.prompt(thread, "hello").await;
+    hear(&mut core, "one two").await;
     let before = processes(&core).await;
     core.change(thread, json!({ "model": "stage/two", "effort": "high", "permissionMode": "plan" })).await;
+    scene.stage.go_on();
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     assert_eq!(core.turn(thread, "more").await.status, TurnStatus::Done);
     let asked = scene.stage.asked();
     assert_eq!((&asked[0]["model"], &asked[1]["model"]), (&json!("one"), &json!("two")));
@@ -335,8 +338,7 @@ async fn a_model_changes_between_two_prompts() {
     assert!(asked[1]["messages"].to_string().contains("Plan"), "it is told to plan");
     assert_eq!(processes(&core).await, before, "in the same process");
 
-    let gone = json!({ "threadId": thread, "model": "stage/none" });
-    let refused = core.refused::<threads::Update>(gone).await;
+    let refused = core.refused::<threads::Update>(json!({ "threadId": thread, "model": "stage/none" })).await;
     assert!(refused.message.contains("does not offer stage/none"), "{refused:?}");
     scene.folder.is_on(thread, "stage/none", "high");
     let error = core.turn(thread, "and now").await.error.unwrap();

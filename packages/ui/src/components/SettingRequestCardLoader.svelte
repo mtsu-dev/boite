@@ -15,7 +15,7 @@
 </script>
 
 {#await loading}
-  <p class="hint" role="status" data-testid="setting-card-loading">{props.text}</p>
+  <p class="hint loading-notice" role="status" data-testid="setting-card-loading">{props.text}</p>
 {:then module}
   <module.default {...props} />
 {:catch}

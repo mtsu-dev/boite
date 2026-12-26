@@ -1,4 +1,4 @@
-import { NEEDS_RANK, statusRank, threadState, type Delegated, type ThreadState } from '@boite/contracts';
+import { NEEDS_RANK, statusRank, type ThreadState } from '@boite/contracts';
 
 /** The status order and a row's asks: Activity's derivation, shared with the core (contracts/src/activity.ts). */
 export { rowAsks, type RowSource } from '@boite/contracts';
@@ -8,9 +8,9 @@ export function needsYou(state: ThreadState | null): boolean {
   return statusRank(state) <= NEEDS_RANK;
 }
 
-/** A thread's rank, its delegated agents read where the list knows them. */
-export function threadRank(thread: Parameters<typeof threadState>[0], delegated: Delegated = 0): number {
-  return statusRank(threadState(thread, delegated));
+/** At work: a turn, its delegated agents', what it left running or a pull request it watches. Nothing for the user to do yet. */
+export function atWork(state: ThreadState | null): boolean {
+  return state !== null && state !== 'done' && !needsYou(state) && state !== 'interrupted';
 }
 
 /**

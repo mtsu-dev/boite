@@ -61,9 +61,9 @@
 
 <style>
   /* The look is the notice's; a toast only arrives and leaves. */
-  .toast { animation: rise var(--motion-duration) var(--motion-curve); }
+  .toast { animation: rise var(--motion-duration) var(--motion-curve) var(--motion-lead); }
   .toast.closing {
-    animation: fade-out var(--motion-duration) var(--motion-curve);
+    animation: fade-out var(--motion-duration) var(--motion-curve) var(--motion-lead);
     pointer-events: none;
   }
 </style>

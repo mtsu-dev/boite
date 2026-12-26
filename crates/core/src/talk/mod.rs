@@ -90,6 +90,12 @@ pub fn config(db: &Db, thread: ThreadId) -> Result<Config> {
     Ok(Kept::of(db, thread)?.config)
 }
 
+/// The same as its agent is told of it. A stop pauses only until its person writes, which is before an agent reads this.
+pub fn told_config(db: &Db, thread: ThreadId) -> Result<Config> {
+    let Kept { config, stopped } = Kept::of(db, thread)?;
+    Ok(Config { paused: config.paused && !stopped, ..config })
+}
+
 /// Tells whoever looks at the letters of a conversation, or waits for one, to look again.
 pub fn changed(tx: &mut Tx, thread: ThreadId) {
     tx.emit(&Changed { thread_id: thread });
@@ -350,7 +356,7 @@ fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
         ))?,
         send_limit: None,
         wakes: count(
-            "SELECT count(*) FROM turns WHERE thread = ?1 AND data ->> 'queuedAt' > ?2
+            "SELECT count(*) FROM turns WHERE thread = ?1 AND queued > ?2
                        AND data -> 'execution' ->> 'operation' = 'coordination'",
         )?,
         wake_limit: None,

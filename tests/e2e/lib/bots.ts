@@ -1,5 +1,6 @@
 import type { BrowserPage } from './cdp.ts';
 import { mobileAction } from './mobile.ts';
+import { still } from './still.ts';
 
 /**
  * The mochis on a desktop: a card each in the Mochis category at the head of
@@ -27,11 +28,18 @@ export async function openSidebarBot(page: BrowserPage, agentId: string, timeout
   await page.waitFor(`document.querySelector('[data-testid="agents-page"]') && document.querySelector('${sidebarBot(agentId)}')?.getAttribute('aria-current') === 'page'`, timeoutMs);
 }
 
-/** A real right click on `selector`, at its centre: the menu a desktop opens there. */
+/**
+ * A real right click on `selector`, at its centre once that stands still: the menu a desktop opens there. Opening a
+ * mochi folds the threads under the card open before it, and every card below glides up by them, from two or three
+ * frames later: a press aimed on the way lands on the next card, or between two.
+ */
 export async function rightClick(page: BrowserPage, selector: string): Promise<void> {
-  await page.waitFor(`document.querySelector('${selector}')?.getBoundingClientRect().width > 0`);
-  const at = await page.evaluate<{ x: number; y: number }>(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-  for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...at, button: 'right', buttons: type === 'mousePressed' ? 2 : 0, clickCount: 1 });
+  const centre = await page.evaluate<string>(still(`(() => {
+    const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
+    return r?.width > 0 ? [r.left + r.width / 2, r.top + r.height / 2].map(Math.round) : '';
+  })()`));
+  const [x, y] = centre.split(',').map(Number);
+  for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', buttons: type === 'mousePressed' ? 2 : 0, clickCount: 1 });
 }
 
 /** The `+` menu for a new bot or team, beside the Mochis category's header in a desktop's sidebar. */

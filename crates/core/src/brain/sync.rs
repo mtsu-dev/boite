@@ -19,12 +19,13 @@ pub async fn run(app: &'static App, push: bool) -> Result<()> {
     let _alone = app.brain.alone.lock().await;
     let config = app.read(|view| config(view))?;
     let Some(path) = config.path.as_ref().map(Path::new).filter(|path| path.join(".git").exists()) else {
-        refuse!("The brain has to be the root of a Git checkout to synchronize.");
+        refuse!({ "says": "brain-checkout" }, "The brain has to be the root of a Git checkout to synchronize.");
     };
     let git = Git::at(path);
     let (before, head) = look(&git, path).await?;
     if !before.changes.is_empty() {
         refuse!(
+            { "says": "brain-changes" },
             "Brain has local file changes. Commit or resolve them before synchronizing; Boite leaves them untouched."
         );
     }
@@ -39,10 +40,14 @@ pub async fn run(app: &'static App, push: bool) -> Result<()> {
     reach(&git, ["fetch", "--no-tags", "--", &remote]).await?;
     let (now, still) = look(&git, path).await?;
     if (&now.branch, &now.upstream, &still) != (&before.branch, &before.upstream, &head) {
-        refuse!("Brain branch, upstream or HEAD changed during synchronization. Retry from the intended branch.");
+        refuse!(
+            { "says": "brain-moved" },
+            "Brain branch, upstream or HEAD changed during synchronization. Retry from the intended branch."
+        );
     }
     if !now.changes.is_empty() || now.ahead > 0 && now.behind > 0 {
         refuse!(
+            { "says": "brain-diverged" },
             "Brain has local changes or diverging commits. Resolve them before synchronizing; Boite does not merge \
              conflicts."
         );
@@ -72,7 +77,10 @@ async fn look(git: &Git, path: &Path) -> Result<(GitStatus, String)> {
 async fn reach<const N: usize>(git: &Git, args: [&str; N]) -> Result<()> {
     if !git.finish(args, &[]).await?.status.success() {
         let what = args[0];
-        refuse!("Git could not {what}. Check the upstream of the brain and how git signs in on this machine.");
+        refuse!(
+            { "says": "brain-git", "what": what },
+            "Git could not {what}. Check the upstream of the brain and how git signs in on this machine."
+        );
     }
     Ok(())
 }
@@ -93,7 +101,7 @@ pub async fn pull(app: &'static App) {
 }
 
 pub fn due(tx: &mut Tx) -> Result<()> {
-    tx.then(|app| drop(tokio::spawn(pull(app))));
+    tx.then(|app| drop(host::task::spawn(pull(app))));
     let config = config(tx)?;
     schedule(tx, &config)
 }

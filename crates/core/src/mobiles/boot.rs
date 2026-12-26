@@ -40,7 +40,7 @@ pub enum Boot {
 /// Starts a device, or makes sure that it is up. Every conversation that shows it waits for the same.
 pub fn start(app: &'static App, thread: ThreadId, all: &mut All, Found { mobile, serial }: Found) {
     // The one who waits for the lock of `all` finds this task in it.
-    let task = tokio::spawn(settle(app, thread, mobile.clone(), serial.clone())).abort_handle();
+    let task = host::task::spawn(settle(app, thread, mobile.clone(), serial.clone())).abort_handle();
     let boot = Boot::Going { serial, task };
     match all.known.entry(mobile.id.clone()) {
         Entry::Occupied(mut known) => {
@@ -162,7 +162,7 @@ fn launch(app: &'static App, thread: ThreadId, id: &MobileId) -> Result<oneshot:
     }
     let (tells, ended) = oneshot::channel();
     let child = app.host.spawn(child, spec);
-    tokio::spawn(async move { tells.send(follow(child).await) });
+    host::task::spawn(async move { tells.send(follow(child).await) });
     Ok(ended)
 }
 
@@ -206,7 +206,10 @@ pub async fn shut_down(app: &App, id: &MobileId) -> Result<()> {
     let known = |what: fn(&Device) -> bool| app.mobiles.all.lock().known.get(id).is_some_and(what);
     let is_starting = || known(|device| matches!(device.boot, Boot::Going { .. }));
     if known(|device| device.mobile.kind == Kind::Physical) {
-        refuse!({ "deviceId": id }, "a connected phone is not powered off from Boite; close it without shutdown");
+        refuse!(
+            { "says": "device-phone", "deviceId": id },
+            "a connected phone is not powered off from Boite; close it without shutdown"
+        );
     }
     let found = app.mobiles.all.lock().known.get(id).map(|device| (device.mobile.clone(), device.serial().cloned()));
     let Some((mobile, Some(serial))) = found else { return Ok(()) };
@@ -219,7 +222,11 @@ pub async fn shut_down(app: &App, id: &MobileId) -> Result<()> {
     // Off is what was asked for. But one that starts may do so right after it said that.
     let was_off = ran.why.contains("Unable to shutdown device in current state: Shutdown");
     if !ran.ok && (!was_off || was_starting || is_starting()) {
-        refuse!({ "deviceId": id }, "powering {} off failed: {}", mobile.name, ran.why);
+        refuse!(
+            { "says": "device-off", "name": mobile.name, "why": ran.why, "deviceId": id },
+            "powering {} off failed: {}",
+            mobile.name, ran.why
+        );
     }
     Ok(())
 }
@@ -232,7 +239,7 @@ pub fn end(app: &'static App, mut device: Device) {
     }
     let has_heard = device.serial().is_some();
     let Some(child) = device.child else { return };
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         if has_heard {
             sleep(GRACE).await;
         }

@@ -2,16 +2,17 @@
 
 use crate::core::{Core, Folder, soon};
 use api::{
-    Empty, MessageId, QuestionId, ThreadId,
+    Empty, MessageId, ProjectId, QuestionId, ThreadId,
     branches::{self, ForkParams, Memory, PointParams, RewindParams},
     capabilities,
     devices::Focus,
     messages::Role,
     questions,
     rules::SomeId,
+    settings,
     threads::{
-        self, ArchiveParams, Changes, ChangesKind, ChangesParams, Cursor, FromPromptParams, PinParams, ThreadParams,
-        ThreadStatus,
+        self, ArchiveParams, ArchivedParams, Changes, ChangesKind, ChangesParams, Cursor, FromPromptParams, ListPage,
+        PinParams, ThreadParams, ThreadStatus,
     },
     trash,
     turns::TurnStatus,
@@ -19,6 +20,13 @@ use api::{
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
+
+/// Nothing is left of what was in the trash for long, which nobody is told.
+pub async fn purged(folder: &Folder) {
+    let left = "SELECT (SELECT count(*) FROM trash) + (SELECT count(*) FROM documents WHERE id GLOB 'leaving/*')";
+    let left = || folder.journal().query_row(left, [], |row| row.get::<_, i64>(0)).unwrap();
+    soon("what was deleted long ago goes", async || left() == 0).await;
+}
 
 impl Core {
     /// A prompt, and the end of its turn.
@@ -210,7 +218,7 @@ async fn a_deleted_conversation_can_come_back_for_a_while() {
     core.stop().await;
     folder.journal().execute_batch("UPDATE trash SET at = 0; UPDATE timers SET at = 0").unwrap();
     let core = Core::start(&folder).await;
-    assert!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().is_empty());
+    purged(&folder).await;
     let left =
         "SELECT (SELECT count(*) FROM messages) + (SELECT count(*) FROM parts) + (SELECT count(thread) FROM turns)";
     assert_eq!(folder.journal().query_row(left, [], |row| row.get::<_, i64>(0)).unwrap(), 0);
@@ -245,7 +253,43 @@ async fn a_conversation_that_is_done_leaves_the_list_then_the_core() {
     let long_ago = "UPDATE threads SET data = json_set(data, '$.doneAt', 1); UPDATE timers SET at = 0";
     folder.journal().execute_batch(long_ago).unwrap();
     let core = Core::start(&folder).await;
-    assert_eq!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().len(), 1);
+    let deleted = async || core.call::<trash::Deleted>(Empty {}).await.read().unwrap().len();
+    soon("it goes to the trash", async || deleted().await == 1).await;
+    core.stop().await;
+}
+
+/// A person who puts one conversation away does not wait for all that were put away before.
+#[tokio::test]
+async fn what_is_old_goes_by_itself() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let mut ids = vec![];
+    for _ in 0..3 {
+        ids.push(core.thread(&folder).await.id);
+    }
+    core.say(ids[0], "hello").await;
+    let put_away = |id: &ThreadId| json!({ "threadId": id });
+    core.ask::<threads::Remove>(put_away(&ids[0])).await;
+    let journal = folder.journal();
+    let count = |sql: &str| journal.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    journal.execute("UPDATE trash SET at = 0", []).unwrap();
+
+    core.ask::<threads::Archive>(put_away(&ids[1])).await;
+    core.ask::<threads::Remove>(put_away(&ids[2])).await;
+    core.ask::<settings::Set>(json!({ "shortAnswers": false })).await;
+    assert_eq!(count("SELECT count(*) FROM trash"), 2, "none of these did the work of another");
+    assert_eq!(count("SELECT count(*) FROM timers WHERE what = '\"Tidy\"'"), 1, "it is to be looked for");
+    core.stop().await;
+
+    // A core that stopped in the middle left what was said in one that is gone.
+    let halfway = "INSERT INTO documents SELECT 'leaving/' || id, '[]' FROM trash WHERE at = 0; DELETE FROM trash;
+                   UPDATE timers SET at = 0";
+    journal.execute_batch(halfway).unwrap();
+    assert_eq!(count("SELECT count(*) FROM messages"), 2);
+    let core = Core::start(&folder).await;
+    purged(&folder).await;
+    assert_eq!(count("SELECT (SELECT count(*) FROM messages) + (SELECT count(thread) FROM turns)"), 0);
+    assert_eq!(count("SELECT count(*) FROM turns"), 1, "what it used still counts");
     core.stop().await;
 }
 
@@ -253,7 +297,7 @@ async fn a_conversation_that_is_done_leaves_the_list_then_the_core() {
 async fn a_conversation_somebody_writes_in_leaves_by_their_hand_alone() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
-    let (id, other) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    let id = core.thread(&folder).await.id;
     let unsent =
         |ids: &[ThreadId], all| json!({ "threadId": null, "protectedThreadIds": ids, "protectAllThreads": all });
     for unsent in [unsent(&[id], false), unsent(&[], true)] {
@@ -265,13 +309,20 @@ async fn a_conversation_somebody_writes_in_leaves_by_their_hand_alone() {
 
     let put_away = |id: ThreadId| json!({ "threadId": id, "onlyIfIdle": true });
     assert!(core.ask::<threads::Archive>(put_away(id)).await.read().unwrap().done_at.is_some(), "a person may");
-    let long_ago = "UPDATE threads SET data = json_set(data, '$.doneAt', 1) WHERE id = ?1";
-    folder.journal().execute(long_ago, [id.to_string()]).unwrap();
-    for (unsent, deleted) in [(unsent(&[id], false), 0), (unsent(&[], false), 1)] {
+    let long_ago = "UPDATE threads SET data = json_set(data, '$.doneAt', 1) WHERE data ->> 'doneAt' > 0";
+    let is_deleted = |id: ThreadId| {
+        let sql = "SELECT count(*) FROM trash WHERE id = ?1";
+        folder.journal().query_row(sql, [id.to_string()], |row| row.get::<_, i64>(0)).unwrap() == 1
+    };
+    for (unsent, days, leaves) in [(unsent(&[id], false), 20, false), (unsent(&[], false), 21, true)] {
         core.ask::<Focus>(unsent).await;
-        // Whatever leaves the list has the core look at what was done for long.
+        let other = core.thread(&folder).await.id;
         core.ask::<threads::Archive>(put_away(other)).await;
-        assert_eq!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().len(), deleted);
+        folder.journal().execute(long_ago, []).unwrap();
+        // Another choice has the core look at what was done for long: the first of them before the last.
+        core.ask::<settings::Set>(json!({ "threadDoneRetentionDays": days })).await;
+        soon("one that nobody writes in leaves", async || is_deleted(other)).await;
+        assert_eq!(is_deleted(id), leaves);
     }
     core.stop().await;
 }
@@ -327,6 +378,30 @@ async fn a_long_conversation_opens_like_a_short_one() {
     core.stop().await;
 }
 
+/// What a client asks beside it as it starts waits behind the first page.
+#[tokio::test]
+async fn a_long_list_begins_with_a_short_page() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let one = core.thread(&folder).await.id;
+    // Many of the same moment, so that a page ends between two of them.
+    let fill = "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+        INSERT INTO threads (id, data) SELECT printf('thr_%020d', i),
+            json_set(data, '$.id', printf('thr_%020d', i), '$.updatedAt', i / 400) FROM n, threads WHERE id = ?1";
+    folder.journal().execute(fill, [one.to_string()]).unwrap();
+
+    let (mut pages, mut page) = (vec![], Some(ListPage::First(true)));
+    while let Some(asked) = page {
+        let read = core.call::<threads::ListChanges>(ChangesParams { since: None, page: Some(asked) }).await;
+        pages.push(read.threads.read().unwrap().iter().map(|thread| thread.id).collect::<Vec<_>>());
+        page = read.next.map(ListPage::Next);
+    }
+    // The later ones go on to a megabyte.
+    assert_eq!((pages[0].len(), pages.len()), (256, 3));
+    assert_eq!(pages.concat(), core.listed().await, "in the order of the whole list, and none of them twice");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_client_that_was_away_hears_only_what_moved() {
     let folder = Folder::new();
@@ -347,6 +422,13 @@ async fn a_client_that_was_away_hears_only_what_moved() {
         (moved.kind, listed(&moved), &moved.removed),
         (ChangesKind::Changes, vec![pinned.id], &Some(vec![archived.id]))
     );
+    // What is put away is asked for alone.
+    for (project_id, those) in
+        [(None, vec![archived.id]), (archived.project_id, vec![archived.id]), (Some(ProjectId::new()), vec![])]
+    {
+        let away = core.call::<threads::ListArchived>(ArchivedParams { project_id }).await;
+        assert_eq!(away.read().unwrap().iter().map(|thread| thread.id).collect::<Vec<_>>(), those);
+    }
     let nothing = since(Some(&moved.cursor)).await;
     assert_eq!((listed(&nothing), &nothing.removed), (vec![], &Some(vec![])));
     // A place in another journal says nothing of this one.

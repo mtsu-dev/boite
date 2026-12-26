@@ -204,7 +204,7 @@ pub async fn ask_as<T: DeserializeOwned>(
         known(view, kept)
     })?;
     let source = Some(who.clone());
-    let asked = Asked { source, request_id: request.into(), ..said(kept, method, serde_json::to_value(params)?) };
+    let asked = Asked { source, request_id: request.into(), ..said(kept, method, api::to_value(&params)?) };
     let answer = ask_contact::<operations::Project>(app, &known, &asked).await?;
     app.read(|view| {
         kept.check_same(view)?;
@@ -216,7 +216,7 @@ pub async fn ask_as<T: DeserializeOwned>(
         Ok(())
     })?;
     let unread = |_| Error::Refused(format!("{} gave no {method} that this version can read", known.name));
-    serde_json::from_value(answer).map_err(unread)
+    api::from_value(&answer).map_err(unread)
 }
 
 /// Does what was asked under a name, unless it was done already: then what came of it.
@@ -228,7 +228,7 @@ pub fn once(
     make: impl FnOnce(&mut Tx) -> Result<String>,
 ) -> Result<String> {
     let request = words::text("requestId", request, 100, true)?;
-    let mut what = serde_json::to_value(what)?;
+    let mut what = api::to_value(&what)?;
     what.sort_all_objects();
     let hash = Sha256::digest(serde_json::to_vec(&what)?).to_vec();
     let sql = "SELECT hash, answer FROM shared_receipts WHERE actor = ?1 AND request = ?2";

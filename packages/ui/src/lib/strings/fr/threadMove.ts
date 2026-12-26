@@ -12,7 +12,7 @@ export const fr: Translation = {
       confirmTitle: 'Déplacer cette conversation vers {machine} ?',
       confirmBody: 'Boite transfère le travail Git et les échanges récents. Si un tour est en cours, le déplacement attend sa fin. Envoyer un nouveau message pendant cette attente annule le déplacement.',
       confirm: 'Déplacer la conversation',
-      proposed: 'L’agent propose de déplacer cette conversation',
+      proposed: 'L\'agent propose de déplacer cette conversation',
       waiting: 'Passe sur {machine} à la fin de ce tour',
       moving: 'Transfert des échanges et du travail vers {machine}',
       confirming: 'En attente de la confirmation de {machine}',

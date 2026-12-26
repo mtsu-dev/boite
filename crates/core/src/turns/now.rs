@@ -38,7 +38,7 @@ pub fn moving(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
 
 /// The others where something runs that an agent left running.
 pub fn left_running(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
-    let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
+    let sql = "SELECT runs.id FROM runs CROSS JOIN threads ON threads.id = runs.id
         WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";
     let (moving, left) = (moving(db, provider)?, db.all(sql, [provider], |row| row.get(0))?);
     Ok(left.into_iter().filter(|thread| !moving.contains(thread)).collect())

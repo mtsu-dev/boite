@@ -63,6 +63,8 @@ struct Over {
     /// None when it returned nothing, which `null` is not.
     #[serde(default, deserialize_with = "here")]
     result: Option<Value>,
+    /// The one of its last step.
+    tab: Option<String>,
     #[serde(rename = "where")]
     place: Option<String>,
     error: Option<String>,
@@ -119,17 +121,21 @@ impl Boite {
         let over = loop {
             let told = self.act(None, Action::Script(next)).await?.value.unwrap_or_default();
             if told["over"] == true {
-                break serde_json::from_value::<Over>(told)?;
+                break api::from_value::<Over>(&told)?;
             }
+            let script = told["id"].as_str().map(String::from);
             let mut answers = vec![];
-            for ask in serde_json::from_value::<Vec<Ask>>(told["asks"].clone())? {
+            for ask in api::from_value::<Vec<Ask>>(&told["asks"])? {
                 match ask {
                     Ask::Say { to, text } if to == "site" => sites.extend(host(&text)),
                     Ask::Say { to, text } if to == "err" => eprintln!("{text}"),
                     Ask::Say { text, .. } => println!("{text}"),
                     Ask::Step { id, label, words, action, output, tab: own } => {
                         let done = match asked(&words, action, output, own.or_else(|| tab.clone())) {
-                            Ok(asked) => self.perform(&label, &asked, &mut tab, &mut sites).await,
+                            Ok(asked) => {
+                                let asked = Asked { script: script.clone(), ..asked };
+                                self.perform(&label, &asked, &mut tab, &mut sites).await
+                            }
                             Err(error) => Err(error),
                         };
                         answers.push(match done {
@@ -139,11 +145,12 @@ impl Boite {
                     }
                 }
             }
-            next = Script { id: told["id"].as_str().map(String::from), start: None, answers };
+            next = Script { id: script, start: None, answers };
         };
         if let Some(why) = over.parse {
             bail!("{name} does not parse: {why}");
         }
+        let tab = tab.or_else(|| over.tab.clone());
         self.ended(over, tab, sites).await
     }
 
@@ -226,7 +233,7 @@ fn asked(words: &[String], action: Value, output: Option<String>, tab: Option<St
         let asked = parse::read(words)?;
         Asked { tab: asked.tab.or(tab), ..asked }
     } else {
-        Asked { action: typed::read(&action).map_err(Error::msg)?, tab, output, quiet: false }
+        Asked { action: typed::read(&action).map_err(Error::msg)?, tab, script: None, output, quiet: false }
     };
     // A script reads whole pages, and leaves what the agent last saw as it is.
     if let Action::Snapshot(look) = &mut asked.action {

@@ -122,7 +122,7 @@ request, when the agent allows it:
 
 | Agent | Effort during a turn | Speed during a turn |
 | --- | --- | --- |
-| Claude Code | Yes | Turning fast off, yes; on, next turn |
+| Claude Code | Next turn | Turning fast off, yes; on, next turn |
 | Codex | Yes | Yes |
 | ACP agents, such as OpenCode | As the agent applies it | Next turn |
 | pi | Yes | Next turn |

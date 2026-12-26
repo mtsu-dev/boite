@@ -73,12 +73,16 @@ for (const [width, height] of [[390, 844], [360, 760]] as const) {
       await tap(page, composer('composer-input'));
       await page.send('Input.insertText', { text: 'Watch the deploy [sleep:60000]' });
       await tap(page, composer('composer-send'));
+      const sent = performance.now();
       await waitFor(() => turns(threadId).at(-1)?.status === 'running', 15_000);
       // A thread of the bot's finished while it worked, long enough ago to wake it at once.
       expect(harness.core.agentRuntime.fact(agent.id, { urgent: true, key: `turn:deploy-${width}`, text: 'The deploy thread finished. [sleep:60000]', delay: 0 })).toBe(true);
       await page.waitFor(`document.querySelector('${composer('composer-stop')}')`);
       await page.screenshot(join(ARTIFACTS, `phone-stop-${width}-running.png`));
 
+      // The second of a double tap belongs to Send, whose place Stop took (ComposerBar.svelte), and Chrome counts one for
+      // up to 400 ms: this tap comes later and means Stop.
+      await Bun.sleep(Math.max(0, 600 - (performance.now() - sent)));
       await tap(page, composer('composer-stop'));
       await waitFor(() => turns(threadId).at(-1)?.status === 'stopped' && free(threadId), 10_000);
       // Three ticks of the bot's runtime: the fact would have started its turn in the first.

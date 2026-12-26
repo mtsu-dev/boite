@@ -15,6 +15,7 @@ use crate::{
     web,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
+use host::task::spawn_blocking;
 use hyper::{Request, Uri};
 use ring::digest::{Context as Hash, SHA512};
 use serde_json::Value;
@@ -24,7 +25,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::{task::spawn_blocking, time::timeout};
+use tokio::time::timeout;
 
 const REGISTRY: &str = "https://registry.npmjs.org";
 /// The folders that package managers keep what they install in.

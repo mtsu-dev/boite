@@ -137,6 +137,42 @@ async fn what_the_administrator_decides_is_no_setting_of_the_person() {
 }
 
 #[tokio::test]
+async fn nobody_asks_for_the_file_of_the_administrator_to_be_seen() {
+    let folder = Folder::new();
+    // Neither it nor its folder is there when the core starts.
+    let place = folder.path().join("etc/boite");
+    let file = place.join("policy.json");
+    let mut core = Core::start_with(&folder, [("BOITE_POLICY_FILE", file.to_string_lossy().into_owned())]).await;
+    for _ in 0..2 {
+        fs::create_dir_all(&place).unwrap();
+        fs::write(&file, r#"{ "agentDesktop": false }"#).unwrap();
+        core.hear::<policy::Changed>(|event| event.0.locked == [Rule::AgentDesktop]).await;
+        fs::write(place.join("next"), r#"{ "agentBrowser": false }"#).unwrap();
+        fs::rename(place.join("next"), &file).unwrap();
+        core.hear::<policy::Changed>(|event| event.0.locked == [Rule::AgentBrowser]).await;
+        fs::remove_dir_all(folder.path().join("etc")).unwrap();
+        core.hear::<policy::Changed>(|event| !event.0.present).await;
+    }
+    core.stop().await;
+}
+
+/// The system tells of the link only, not of what it leads to.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_behind_a_link_counts_within_half_a_minute() {
+    let folder = Folder::new();
+    let [file, link] = ["kept/policy.json", "etc/policy.json"].map(|name| folder.path().join(name));
+    for place in [&file, &link] {
+        fs::create_dir_all(place.parent().unwrap()).unwrap();
+    }
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let mut core = Core::start_with(&folder, [("BOITE_POLICY_FILE", link.to_string_lossy().into_owned())]).await;
+    fs::write(&file, r#"{ "agentDesktop": false }"#).unwrap();
+    core.hear::<policy::Changed>(|event| event.0.locked == [Rule::AgentDesktop]).await;
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn what_could_not_follow_from_the_file_does_once_it_can() {
     let folder = Folder::new();
     let file = folder.path().join("policy.json");

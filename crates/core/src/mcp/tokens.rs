@@ -42,7 +42,7 @@ pub fn take(grant: &mut Grant) -> Option<Left> {
 /// The same, there as here.
 pub fn forget(grant: &mut Grant) {
     if let Some(left) = take(grant) {
-        tokio::spawn(revoke(left));
+        host::task::spawn(revoke(left));
     }
 }
 
@@ -78,7 +78,7 @@ pub async fn token(app: &'static App, server: &Server, refused: Option<&str>) ->
 /// place of the old token would be lost with them: it goes on without them.
 async fn renewed(app: &'static App, id: String, stale: String, is_refused: bool) -> Result<Option<String>> {
     let all = async move { app.mcp.renewals.get(id.clone(), renew(app, &id, &stale, is_refused)).await };
-    tokio::spawn(all).await?
+    host::task::spawn(all).await?
 }
 
 async fn renew(app: &'static App, id: &str, stale: &str, is_refused: bool) -> Result<Option<String>> {
@@ -116,7 +116,7 @@ async fn renew(app: &'static App, id: &str, stale: &str, is_refused: bool) -> Re
             })?;
             if is_kept.is_none() {
                 // Its person signed out, or in again. This one belongs to nobody.
-                tokio::spawn(revoke((grant.revocation_endpoint.clone(), Some(client.clone()), tokens)));
+                host::task::spawn(revoke((grant.revocation_endpoint.clone(), Some(client.clone()), tokens)));
                 return Ok(live().map(|(tokens, _)| tokens.access_token));
             }
             app.mcp.attempts.lock().entry(id.into()).or_default().renewed(None);

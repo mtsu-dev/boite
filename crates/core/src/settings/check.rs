@@ -1,7 +1,11 @@
 //! Reads settings, and says which one is wrong. Each has [its own rule](api::rules); what is here is about several
 //! at once.
 
-use crate::{error::misread, guide};
+use crate::{
+    error::misread,
+    guide,
+    reading::{self, Misread},
+};
 use api::settings::{AutoCompact, ProxyKind, ProxyMode, Settings, UserAgentMode, WorktreeStorage};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -25,17 +29,18 @@ fn wrong<T>(field: impl Into<String>, expected: &str) -> Result<T, Wrong> {
 }
 
 pub fn read(chosen: &Map<String, Value>) -> Result<Settings, Wrong> {
-    let mut settings: Settings = serde_path_to_error::deserialize(chosen).map_err(|error| {
-        let field = error.path().to_string();
-        if field == "boiteInstructions" {
-            return Wrong { message: format!("{field} must be an object of block id to text"), field };
-        }
-        if field.starts_with("titleModel") {
-            let message = "titleModel must be null, or a provider and one of its models".into();
-            return Wrong { message, field };
-        }
-        Wrong { message: misread(&field, &error.inner().to_string()), field }
-    })?;
+    let mut settings =
+        reading::read_value::<Settings>(&serde_json::to_string(chosen).unwrap_or_default()).map_err(|wrong| {
+            let Misread { path: field, reason } = wrong;
+            if field == "boiteInstructions" {
+                return Wrong { message: format!("{field} must be an object of block id to text"), field };
+            }
+            if field.starts_with("titleModel") {
+                let message = "titleModel must be null, or a provider and one of its models".into();
+                return Wrong { message, field };
+            }
+            Wrong { message: misread(&field, &reason), field }
+        })?;
     if let Some(rule) = &mut settings.auto_compact {
         compacts("autoCompact", rule)?;
     }

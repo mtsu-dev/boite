@@ -68,7 +68,7 @@
     padding: 12px;
     border-radius: var(--radius-lg);
     background: var(--color-surface);
-    animation: arrive var(--dur-2) var(--ease-out-quint);
+    animation: arrive var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
   .top { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .faces { display: grid; grid-template-columns: repeat(2, 16px); gap: 2px; flex: none; }

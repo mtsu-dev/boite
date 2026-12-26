@@ -58,7 +58,12 @@ impl Group {
         Self::start(command, agent)
     }
 
-    /// The same, for who holds [`HANDED`].
+    /// Starts a command that is soon over, which is nothing special here.
+    pub fn brief(command: &mut Command) -> io::Result<(Child, Self)> {
+        Self::spawn(command, None)
+    }
+
+    /// As `spawn`, for who holds [`HANDED`].
     pub(super) fn start(command: &mut Command, agent: Option<(&Keeper, &str)>) -> io::Result<(Child, Self)> {
         let group = Self::new()?;
         // It runs nothing before it is in its job, or what it starts first would be out of it. A core that ends in

@@ -95,9 +95,10 @@ fn wake(directory: &Path, budget: Duration) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "the running shell did not acknowledge Show"));
     let mut stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), timeout()?)?;
     stream.set_write_timeout(Some(timeout()?))?;
+    // Before the request: macOS refuses it on a connection whose owner has already answered and closed.
+    stream.set_read_timeout(Some(timeout()?))?;
     stream.write_all(format!("show {token}").as_bytes())?;
     stream.shutdown(Shutdown::Write)?;
-    stream.set_read_timeout(Some(timeout()?))?;
     let mut reply = [0; 2];
     stream.read_exact(&mut reply)?;
     if &reply == b"ok" { return Ok(()); }
@@ -139,13 +140,18 @@ mod tests {
         assert!(acquire(&root).unwrap().is_none(), "the second launch must still lose the lock");
         assert!(second.join().unwrap().is_none());
         assert_eq!(woken.load(Ordering::SeqCst), 1);
+        // However quickly the owner answers and closes, its answer is read.
+        for _ in 0..500 {
+            wake(&root, WAKE_TIMEOUT).unwrap();
+        }
+        assert_eq!(woken.load(Ordering::SeqCst), 501);
         // A local program that read only the port cannot raise the window.
         let port: u16 = std::fs::read_to_string(root.join(WAKE_FILE)).unwrap().split(' ').next().unwrap().parse().unwrap();
         let mut stranger = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
         stranger.write_all(b"show nope").unwrap();
         drop(stranger);
         std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        assert_eq!(woken.load(Ordering::SeqCst), 501);
         drop(_owner);
         std::fs::remove_dir_all(root).unwrap();
     }

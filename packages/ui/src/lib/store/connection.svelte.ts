@@ -1,35 +1,34 @@
 import { RELEASE_VERSION } from '../release';
 import { parseGroupRelayUrl, RpcErrorCode, type CoreInfo, type ListCursor, type Principal, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import { RpcFailure, WsClient, type Client, type ClientState, type ObservableClient } from '../client';
-import { confirm } from '../confirm.svelte';
 import { deviceLabel, deviceName, noteThisComputer } from '../device';
 import { deviceKey } from '../device-key';
-import { clearStoredEndpoint, droppedSince, relayKeyFor, rememberDevice, revokeDeviceKey, forgetGroupOf, rememberSession, refreshLocalEnvironment, removeBrought, fromTauri, shellEndpointError, takeShellRestartGeneration, restartTauriCore, parsePairingLink, readEnvironments, removeEnvironment, revokeEnvironment, resolveEndpoint, servesThisPage, storeEndpoint, upsertEnvironment, type Endpoint, type StoredEnvironment } from '../endpoint';
+import { clearStoredEndpoint, droppedSince, relayKeyFor, rememberDevice, revokeDeviceKey, forgetGroupOf, rememberSession, refreshLocalEnvironment, removeBrought, parsePairingLink, readEnvironments, removeEnvironment, revokeEnvironment, resolveEndpoint, servesThisPage, storeEndpoint, upsertEnvironment, type Endpoint, type StoredEnvironment } from '../endpoint';
+import { whenIdle } from '../idle';
 import { onboardingSeen } from '../onboarding';
 import { rightPanel } from '../right-panel.svelte';
-import { fill, strings } from '../strings';
+import { strings } from '../strings';
 import { reconcileRows, unlistedPanels } from '../thread-rows';
 import { work } from '../work-prefs.svelte';
 import { installStatesOf } from './accounts.svelte';
 import type { StoreContext } from './context';
 import { heardBuild, isExperimentEnabled } from '../experiments';
 import { SETTINGS_TABS, type SettingsTab } from '../settings-tabs';
+import { wholeAgain } from './list-payload';
+import type { KeptSince } from '../thread-snapshots';
+import { unanswered } from './optimistic';
 import { retainRows, type SnapshotRead } from './snapshot-reads';
 import { applyThreadChanges, readThreadList } from './thread-list';
 import { CaughtUp } from './caught-up.svelte';
 import { desktopShell } from '../shell-platform';
 import { AgentLists } from './agent-lists';
+import { ShownConnection } from './shown-connection.svelte';
+import { LocalCoreRecovery } from './local-core.svelte';
 import { StartupListState } from './startup-list.svelte';
 import { drawShellCopy, resolveStartupEndpoint } from './shell-copy';
 
 /** Use the build version for the device's `hello`, including on nightlies. */
 export const UI_VERSION: string = RELEASE_VERSION;
-
-/** Give a shell core time to restart on its own port before asking the shell for it again. */
-export const LOCAL_RECOVERY_MS = 4_000;
-/** The longest wait between two asks while the shell's core keeps failing to start. */
-const LOCAL_RECOVERY_MAX_MS = 60_000;
-const FORCE_RESTART_SILENCE_MS = 30_000;
 
 export function observable(client: Client): client is ObservableClient {
   return 'onState' in client;
@@ -37,7 +36,10 @@ export function observable(client: Client): client is ObservableClient {
 
 /** Core selection, boot, recovery and the reload that fills the Store. */
 export class Connection {
-  connection = $state<ClientState>('idle');
+  #connection = $state<ClientState>('idle');
+  readonly shown = new ShownConnection();
+  get connection(): ClientState { return this.#connection; }
+  set connection(state) { this.#connection = state; this.shown.hear(state); }
   /** Times this client was ready again after it had been ready: the link came back. */
   returns = $state(0);
   readonly #caughtUp = new CaughtUp();
@@ -69,16 +71,10 @@ export class Connection {
   #composerSync: { client: Client; generation: number; promise: Promise<void> } | null = null;
   #readEpoch = 0;
   /** Reuse the cursor on reconnect. A different client or a deferred list needs a full read. */
-  #threadList: { client: Client; generation: number; cursor: ListCursor } | null = null;
+  #threadList: { client: Client; generation: number; cursor: ListCursor; whole: number } | null = null;
   /** Moves each time a list keeps no cursor, so a list asked before then keeps none either. */
   #listDrops = 0;
   #threadRead: { epoch: number; promise: Promise<void> } | null = null;
-  #localRecovery: ReturnType<typeof setTimeout> | null = null;
-  #restartOfferTimer: ReturnType<typeof setTimeout> | null = null;
-  #restartOffer = $state<number | null>(null);
-  #restarting = $state(false);
-  /** Moves on every stop, so an ask still out from an earlier loss never reschedules. */
-  #recoveryGeneration = 0;
   /** The endpoint came with neither a token nor a grant: the page's own origin, asked with nothing. */
   #keyless = false;
   /** Its hellos carry this device's key: one that opens says a group of that machine knows the device. */
@@ -86,8 +82,14 @@ export class Connection {
 
   readonly startup: StartupListState;
   readonly agents: AgentLists;
+  /** The way back to the core this shell started, once it is lost. */
+  readonly recovery: LocalCoreRecovery;
 
-  constructor(private readonly ctx: StoreContext) { this.startup = new StartupListState(ctx); this.agents = new AgentLists(ctx); }
+  constructor(private readonly ctx: StoreContext) {
+    this.startup = new StartupListState(ctx);
+    this.agents = new AgentLists(ctx);
+    this.recovery = new LocalCoreRecovery(ctx, this, endpoint => this.#switchTo(endpoint, true));
+  }
 
   /**
    * What this client may ask of the core. A paired device reaches the list in `packages/core/src/access.ts` and nothing
@@ -421,118 +423,6 @@ export class Connection {
     await s.automatic(() => s.openWhereLeft());
   }
 
-  /**
-   * The core this shell started, lost for `LOCAL_RECOVERY_MS`: the shell is asked for it again, which starts a new core
-   * when the old one exited (a crash, a kill), and the store follows it if it moved. A start that fails (a full disk,
-   * #596) is asked again, twice as late each time up to `LOCAL_RECOVERY_MAX_MS`, until a core answers. A client closed
-   * on purpose ("Stop this core") is not watched: that stop is meant to hold.
-   */
-  watchLocalCore(client: Client, state: ClientState): void {
-    if (state !== 'connecting' || !this.localCore) {
-      this.#clearRestartOffer();
-      if (this.#localRecovery !== null) clearTimeout(this.#localRecovery);
-      this.#localRecovery = null;
-      this.#recoveryGeneration += 1;
-      return;
-    }
-    if (this.#localRecovery !== null) return;
-    this.#recoverLocalCore(client, LOCAL_RECOVERY_MS);
-  }
-
-  #clearRestartOffer(): void {
-    if (this.#restartOfferTimer !== null) clearTimeout(this.#restartOfferTimer);
-    this.#restartOfferTimer = null;
-    this.#restartOffer = null;
-  }
-
-  #offerRestart(client: Client, generation: number): void {
-    if (!(client instanceof WsClient) || this.#restartOffer === generation) return;
-    this.#clearRestartOffer();
-    const offer = () => {
-      this.#restartOfferTimer = null;
-      if (this.localCore && this.ctx.client === client && client.state === 'connecting') this.#restartOffer = generation;
-    };
-    const remaining = FORCE_RESTART_SILENCE_MS - (Date.now() - client.lastFrameAt);
-    if (remaining > 0) this.#restartOfferTimer = setTimeout(offer, remaining);
-    else offer();
-  }
-
-  get canForceCoreRestart(): boolean {
-    return this.localCore && this.#restartOffer !== null && !this.#restarting;
-  }
-
-  async forceCoreRestart(): Promise<void> {
-    const client = this.ctx.client;
-    const offer = this.#restartOffer;
-    const outage = this.#recoveryGeneration;
-    if (!client || offer === null || !this.canForceCoreRestart) return;
-    const accepted = await confirm.ask({
-      title: strings.errors.forceCoreRestart,
-      body: strings.errors.forceCoreRestartBody,
-      confirmLabel: strings.errors.forceCoreRestart,
-      cancelLabel: strings.common.cancel,
-      danger: true
-    });
-    if (!accepted || !this.canForceCoreRestart || this.#restartOffer !== offer
-      || this.ctx.client !== client || this.#recoveryGeneration !== outage) return;
-    this.#restarting = true;
-    try {
-      const local = await restartTauriCore(offer);
-      if (this.ctx.client === client && this.localCore) await this.#moveLocalCore(local);
-    } catch (error) {
-      if (this.ctx.client === client) this.ctx.fail(error);
-    } finally {
-      this.#restarting = false;
-    }
-  }
-
-  #recoverLocalCore(client: Client, delay: number): void {
-    const generation = this.#recoveryGeneration;
-    const lost = () => this.ctx.client === client && client.state === 'connecting';
-    this.#localRecovery = setTimeout(() => {
-      if (!lost()) { this.#localRecovery = null; return; }
-      void this.#followLocalCore(client, true).then((outcome) => {
-        if (generation !== this.#recoveryGeneration) return;
-        this.#localRecovery = null;
-        if (outcome === 'moved' || !lost() || !this.localCore) return;
-        if (outcome === 'refused' && this.ctx.store.error !== null) this.ctx.store.error = `${this.ctx.store.error} ${strings.errors.coreRetrying}`;
-        this.#recoverLocalCore(client, Math.min(delay * 2, LOCAL_RECOVERY_MAX_MS));
-      });
-    }, delay);
-  }
-
-  /**
-   * Asks the shell where its core is now and moves this store there when the
-   * address changed: `moved`. `same` when there is nothing to follow (not the
-   * shell's core, or the same address), `refused` when the shell has no core
-   * to give, its reason then being the store's error.
-   */
-  async #followLocalCore(client: Client, reconnecting = false): Promise<'moved' | 'same' | 'refused'> {
-    if (!this.localCore || !desktopShell()) return 'same';
-    const local = await fromTauri(reconnecting);
-    if (this.ctx.client !== client || client.state === 'ready') return 'same';
-    if (!local) {
-      const restart = takeShellRestartGeneration();
-      if (restart !== null) {
-        this.#offerRestart(client, restart);
-        return 'same';
-      }
-      this.#clearRestartOffer();
-      const refusal = shellEndpointError();
-      this.ctx.store.error = refusal ? fill(strings.errors.coreStart, { reason: refusal }) : strings.errors.noEndpoint;
-      return 'refused';
-    }
-    this.#clearRestartOffer();
-    if (local.url === this.endpointUrl) return 'same';
-    await this.#moveLocalCore(local);
-    return 'moved';
-  }
-
-  async #moveLocalCore(local: Endpoint): Promise<void> {
-    this.rememberShellLocal(local);
-    await this.#switchTo(local, true);
-  }
-
   rememberShellLocal(endpoint: Endpoint): void {
     this.localEndpointUrl = endpoint.url;
     this.environments = refreshLocalEnvironment(endpoint);
@@ -546,7 +436,8 @@ export class Connection {
     // A closed client of the shell's own core, or the unopened one a saved copy kept when it did not start (`boot`):
     // its core may be gone, and the shell starts another on this ask, maybe on a new port.
     const lost = client.state === 'closed' || client.state === 'idle' && this.connection === 'closed';
-    if (lost && await this.#followLocalCore(client) !== 'same') return;
+    const followed = lost ? await this.recovery.follow(client) : 'same';
+    if (followed === 'moved' || followed === 'refused') return;
     try {
       const core = await client.connect(admit);
       if (!this.ctx.currentClient(client, generation)) return;
@@ -573,7 +464,7 @@ export class Connection {
       if (error instanceof RpcFailure && error.code === RpcErrorCode.Unauthorized && !this.localCore) {
         this.#authenticationFailed(error);
       }
-      else this.ctx.fail(error, 'connection');
+      else if (!this.recovery.keeps(error)) this.ctx.fail(error, 'connection');
     }
   }
 
@@ -730,31 +621,55 @@ export class Connection {
     return promise;
   }
 
+  /** Where the machine's log of changes stands for the rows held here, which a launch asks from (`StartupListState.keptList`). */
+  get listSince(): KeptSince | undefined {
+    const list = this.#threadList;
+    return list && this.core && this.ctx.currentClient(list.client, list.generation) ? { cursor: list.cursor, version: this.core.version, whole: list.whole } : undefined;
+  }
+
   retryThreadList(): Promise<void> {
     const client = this.ctx.client;
     if (!client || client.state !== 'ready' || this.threadListIssue !== 'failed') return Promise.resolve();
     return this.#loadThreads(client, this.ctx.clientGeneration, this.#readEpoch, null);
   }
 
-  #loadThreads(client: Client, generation: number, epoch: number, reopening: string | null, lease?: SnapshotRead<ThreadSummary>): Promise<void> {
+  /** The list read whole once the page is at rest, when it has lived on its changes for a day: no launch waits for it. */
+  #readWhole(client: Client, generation: number, epoch: number): void {
+    const due = () => this.ctx.currentClient(client, generation) && this.#readEpoch === epoch && this.#threadList !== null && wholeAgain(this.#threadList.whole);
+    if (due()) whenIdle(() => { if (due()) void this.#loadThreads(client, generation, epoch, null, undefined, true); }, { timeout: 5000, fallback: 2000 });
+  }
+
+  #loadThreads(client: Client, generation: number, epoch: number, reopening: string | null, lease?: SnapshotRead<ThreadSummary>, whole = false): Promise<void> {
     if (this.#threadRead?.epoch === epoch) return this.#threadRead.promise;
     const s = this.ctx.store;
     const current = () => this.ctx.currentClient(client, generation) && this.#readEpoch === epoch;
     const threadRead = lease ?? this.ctx.threadReads.begin();
     const lastList = this.#threadList;
     const listDrops = this.#listDrops;
-    const since = lastList?.client === client && lastList.generation === generation ? lastList.cursor : null;
+    const last = !whole && lastList?.client === client && lastList.generation === generation ? lastList : null, since = last?.cursor ?? null;
     const previewList = since === null && s.threads.length === 0 && this.threadListIssue === null;
     if (this.threadListIssue !== null) this.threadListIssue = 'retrying';
-    const promise = readThreadList(client, this.core, since, rows => {
+    const ask = (from: ListCursor | null) => readThreadList(client, this.core, from, rows => {
       if (current() && previewList) s.threads = reconcileRows(s.threads, threadRead.preview(rows, s.threads));
-    }, current).then(answer => {
+    }, current);
+    /** The rows held here, or a launch's copy of them, brought up to the machine's; all of its rows when there are none. */
+    const fresh = async (): Promise<{ rows: ThreadSummary[]; cursor: ListCursor | null; whole: number }> => {
+      const kept = since === null && !whole ? await this.startup.keptList() : null;
+      let answer = await ask(since ?? kept?.since.cursor ?? null);
+      if (kept && answer.kind === 'changes' && current() && !this.startup.stillKept(kept)) answer = await ask(null);
+      if (answer.kind === 'full') return { rows: answer.threads, cursor: answer.cursor, whole: Date.now() };
+      // A copy also holds the archived conversation it opened on, which is not of the list.
+      const held = kept ? (kept.rows ?? s.threads).filter(row => !row.archived || unanswered(row)) : s.threads;
+      return { rows: applyThreadChanges(held, answer.threads, answer.removed), cursor: answer.cursor, whole: (last ?? kept?.since)?.whole ?? 0 };
+    };
+    const promise = fresh().then(answer => {
       if (!current()) return;
-      const fresh = answer.kind === 'full' ? answer.threads : applyThreadChanges(s.threads, answer.threads, answer.removed);
       const applied = threadRead.active;
-      s.threads = reconcileRows(s.threads, threadRead.apply(fresh, s.threads));
+      const rows = reconcileRows(s.threads, threadRead.apply(answer.rows, s.threads));
+      // The same rows, patched in place: whatever reads the list has nothing to work out again.
+      if (rows.length !== s.threads.length || rows.some((row, index) => row !== s.threads[index])) s.threads = rows;
       const kept = applied && answer.cursor && !threadRead.deferred && listDrops === this.#listDrops;
-      this.#threadList = kept ? { client, generation, cursor: answer.cursor! } : null;
+      this.#threadList = kept ? { client, generation, cursor: answer.cursor!, whole: answer.whole } : null;
       if (!kept) this.#listDrops += 1;
       this.threadListIssue = null;
       const listedLive = () => {
@@ -780,6 +695,8 @@ export class Connection {
       work.settle(s.threads.length > 0 || onboardingSeen());
     }).catch(error => {
       if (!current()) return;
+      // The rows held stand as they were, and the next launch reads them whole again.
+      if (whole) return void console.error('Could not read the thread list whole again', error);
       this.#threadList = null;
       this.#listDrops += 1;
       this.threadListIssue = 'failed';
@@ -883,6 +800,7 @@ export class Connection {
     try {
       await Promise.all([essential, ...secondary]);
       if (!current()) return;
+      this.#readWhole(client, generation, epoch);
       void s.loadHarnessUpdates().then(() => { if (current()) return s.freshenHarnessUpdates(); });
       void s.loadGroup();
       void s.refreshMemory();

@@ -14,6 +14,8 @@ import { fr as subscriptionProxy } from './strings/fr/subscriptionProxy';
 import { fr as settingRequest } from './strings/fr/settingRequest';
 import { fr as agentSettingRequest } from './strings/fr/agentSettingRequest';
 import { fr as decisions } from './strings/fr/decisions';
+import { fr as said } from './strings/fr/said';
+import { fr as kept } from './strings/fr/kept';
 import { fr as mailAccess } from './strings/fr/mailAccess';
 import { fr as agentRights } from './strings/fr/agentRights';
 import { fr as agentRemote } from './strings/fr/agentRemote';
@@ -122,6 +124,8 @@ export const fr: Translation = {
   ...settingRequest,
   ...agentSettingRequest,
   ...decisions,
+  ...said,
+  ...kept,
   ...mailAccess,
   ...agentRights,
   ...agentRemote,

@@ -9,7 +9,7 @@ export const fr: Translation = {
     name: 'Nom du groupe', namePlaceholder: 'Maison',
     join: 'Rejoindre', joining: 'Connexion', joinLabel: "Lien d'une autre machine",
     joinInvalid: "Ce lien ne permet pas à cette machine de rejoindre un groupe. Sur une machine de l'autre groupe, ouvrez Réglages, Machines et mises à jour, Ajouter un appareil, copiez le Lien pour un ordinateur en entier et collez-le ici.",
-    nameEmpty: 'Un groupe a besoin d’un nom. Tapez-en un, ou appuyez sur Échap pour garder le nom actuel.',
+    nameEmpty: 'Un groupe a besoin d\'un nom. Tapez-en un, ou appuyez sur Échap pour garder le nom actuel.',
     joinOwn: 'Ce lien vient de cette machine et de son propre groupe. Collez-le sur la machine qui doit le rejoindre.',
     joinHint: "Sur une machine du groupe, ouvrez Réglages, Machines et mises à jour, Ajouter un appareil, copiez le lien et collez-le ici. Cette machine rejoint ce groupe avec ses téléphones.",
     members: 'Machines et appareils du groupe', self: 'Cette machine', connected: 'Connectée', connecting: 'Connexion',

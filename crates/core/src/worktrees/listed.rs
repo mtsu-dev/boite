@@ -11,11 +11,12 @@ use crate::{
 };
 use api::{ThreadId, Time, projects::Project, worktrees::Worktree};
 use futures_util::{StreamExt, TryStreamExt, stream};
+use host::task::spawn_blocking;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
-use tokio::{fs, task::spawn_blocking};
+use tokio::fs;
 
 /// Reads that decide nothing see the commits as they were made, and fetch none.
 const AS_MADE: [&str; 2] = ["--no-replace-objects", "--no-lazy-fetch"];

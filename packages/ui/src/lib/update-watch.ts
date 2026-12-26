@@ -5,6 +5,9 @@ import { androidApp, appUpdater } from './app-update.svelte';
 import type { Store } from './store.svelte';
 import { freshenUpdates } from './update-freshness';
 
+/** How long the updater waits for a first frame. A window that starts in the tray draws none. */
+const FRAME_MS = 2_000;
+
 /**
  * This window's update checks: the app's updater once the first frame is
  * drawn, so the check never delays it, and every stale reading checked again
@@ -13,16 +16,18 @@ import { freshenUpdates } from './update-freshness';
  */
 export function watchUpdates(stores: () => readonly Store[]): () => void {
   let stopAppUpdater: () => void = () => undefined;
-  let delay: number | undefined;
-  const start = () => { delay = window.setTimeout(() => { stopAppUpdater = appUpdater.start(); }, 0); };
-  const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(start) : undefined;
-  if (frame === undefined) start();
+  const start = () => { stopAppUpdater = appUpdater.start(); };
+  let delay = window.setTimeout(start, FRAME_MS);
+  const frame = requestAnimationFrame(() => {
+    clearTimeout(delay);
+    delay = window.setTimeout(start, 0);
+  });
   const freshen = () => { if (!document.hidden) freshenUpdates(stores(), appUpdater); };
   document.addEventListener('visibilitychange', freshen);
   window.addEventListener('focus', freshen);
   return () => {
-    if (frame !== undefined) cancelAnimationFrame(frame);
-    if (delay !== undefined) clearTimeout(delay);
+    cancelAnimationFrame(frame);
+    clearTimeout(delay);
     stopAppUpdater();
     document.removeEventListener('visibilitychange', freshen);
     window.removeEventListener('focus', freshen);

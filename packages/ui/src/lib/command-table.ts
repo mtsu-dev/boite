@@ -1,5 +1,5 @@
 // Owns command labels and actions shared by the palette and keyboard settings.
-import { rowAsks, threadState, type KeybindingCommand, type ThreadId } from '@boite/contracts';
+import type { KeybindingCommand, ThreadId } from '@boite/contracts';
 import { tick } from 'svelte';
 import { archiveThread, reopenLastArchived } from './archive';
 import { openArchived } from './archived-view.svelte';
@@ -40,15 +40,26 @@ function requestComposer(store: Store, command: 'stash' | 'send-and-draft'): voi
 }
 
 const machineOf = (id: string) => workspace.machines.find(machine => machine.id === id);
-const threadOf = (machineId: string, threadId: ThreadId) => machineOf(machineId)?.store.threads.find(thread => thread.id === threadId);
-/** True for the conversation on screen. */
+const threadOf = (machineId: string, threadId: ThreadId) => machineOf(machineId)?.store.rowOf(threadId);
+/** Where the last step goes, until the frame that opens it: a key held down repeats faster than conversations open, and only the one it stops on does. */
+let ahead: SidebarRow | null = null;
+
+/** True for the conversation on screen, or the one a step of this frame is about to put there. */
 function onScreen(row: SidebarRow): boolean {
+  if (ahead) return row.store === ahead.store && row.threadId === ahead.threadId;
   return row.store === workspace.active && row.store.openThread?.id === row.threadId;
 }
 
 /** Opens a conversation and hands the keyboard to its message box, as a click on its row does. */
-async function openToWrite(store: Store, row: SidebarRow): Promise<void> {
+function openToWrite(store: Store, row: SidebarRow): void {
   if (!workspace.machines.some(machine => machine.store === row.store)) return;
+  const asked = ahead !== null;
+  ahead = row;
+  if (!asked) requestAnimationFrame(() => void openAhead(store));
+}
+async function openAhead(store: Store): Promise<void> {
+  const row = ahead!;
+  ahead = null;
   store.showChat();
   await workspace.select(row.store, row.threadId);
   await tick();
@@ -59,7 +70,7 @@ async function openToWrite(store: Store, row: SidebarRow): Promise<void> {
 function stepThread(store: Store, step: 1 | -1): void {
   const rows = sidebarRows.all();
   const row = rows[stepAround(rows.length, rows.findIndex(onScreen), step)];
-  if (row) void openToWrite(store, row);
+  if (row) openToWrite(store, row);
 }
 
 /** The card the open conversation asks with, given a focus of its own so Tab goes on to its buttons. */
@@ -74,9 +85,8 @@ function decisionCard(): HTMLElement | null {
  * keyboard to its card first.
  */
 function stepWaiting(store: Store, step: 1 | -1): void {
-  const pending = new Map(workspace.machines.map(({ store }) => [store, new Map(store.threads
-    .filter(thread => !thread.archived && threadState(thread, rowAsks(store, thread.id)) === 'waiting')
-    .map(thread => [thread.id, thread]))]));
+  const pending = new Map(workspace.machines.map(({ store }) => [store, new Map(store.glances.awake
+    .filter(({ archived, listed }) => !archived && listed === 'waiting').map(({ id, row }) => [id, row]))]));
   const list = sidebarRows.all().filter(row => pending.get(row.store)?.delete(row.threadId));
   for (const [owner, threads] of pending) {
     for (const thread of threads.values()) if (!thread.parentThreadId) list.push({ store: owner, threadId: thread.id });
@@ -85,15 +95,15 @@ function stepWaiting(store: Store, step: 1 | -1): void {
   const card = at >= 0 ? decisionCard() : null;
   if (card && !focusWithin(card)) { card.focus({ preventScroll: false }); return; }
   const row = list[stepAround(list.length, at, step)];
-  if (row && !onScreen(row)) void openToWrite(store, row);
+  if (row && !onScreen(row)) openToWrite(store, row);
 }
 
 /** The previous or next project of the sidebar: its newest conversation on screen, else its own row. */
 function stepProject(store: Store, step: 1 | -1): void {
   const projects = drawnProjects();
-  const active = workspace.active;
+  const active = ahead?.store ?? workspace.active;
   const machineId = workspace.machines.find(machine => machine.store === active)?.id;
-  const projectId = active.openThread?.projectId ?? active.draft?.projectId;
+  const projectId = (ahead ? active.rowOf(ahead.threadId) : active.openThread)?.projectId ?? active.draft?.projectId;
   // A folded project reached before holds the keyboard on its row and opened nothing: go on from it.
   const held = projects.findIndex(project => project.header?.contains(document.activeElement));
   const at = held >= 0 ? held : projects.findIndex(project => project.machineId === machineId && project.projectId === projectId);
@@ -102,7 +112,7 @@ function stepProject(store: Store, step: 1 | -1): void {
   const when = (threadId: ThreadId) => { const thread = threadOf(target.machineId, threadId); return thread ? Number(thread.lastUserMessageAt ?? thread.createdAt) : -Infinity; };
   const newest = target.rows.reduce<(typeof target.rows)[number] | null>((best, row) => best && when(best.threadId) >= when(row.threadId) ? best : row, null);
   const owner = machineOf(target.machineId)?.store;
-  if (newest && owner) void openToWrite(store, { store: owner, threadId: newest.threadId });
+  if (newest && owner) openToWrite(store, { store: owner, threadId: newest.threadId });
   else target.header?.focus();
 }
 

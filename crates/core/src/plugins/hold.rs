@@ -53,7 +53,10 @@ pub fn alone(app: &'static App, id: &str, act: Act, before: &str) -> Result<Held
                 Hold::Alone(act) => act.name(),
                 Hold::Shared(_) => "command",
             };
-            refuse!({ "id": id, "operation": by }, "Wait for the current plugin operation before {before}.")
+            refuse!(
+                { "says": "plugin-busy-before", "before": before, "id": id, "operation": by },
+                "Wait for the current plugin operation before {before}."
+            )
         }
     }
     Ok(Held { app, id: id.into() })
@@ -64,7 +67,7 @@ pub fn shared(app: &'static App, id: &str) -> Result<Held> {
         Hold::Shared(many) => *many += 1,
         Hold::Alone(act) => {
             let act = act.name();
-            refuse!({ "id": id, "operation": act }, "Wait for {id} to be {act}ed.")
+            refuse!({ "says": "plugin-busy", "id": id, "operation": act }, "Wait for {id} to be {act}ed.")
         }
     }
     Ok(Held { app, id: id.into() })

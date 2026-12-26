@@ -28,7 +28,7 @@ pub async fn state(boite: Boite) -> Result<Said> {
         usage!("{USAGE}");
     };
     let reading = boite.call::<State>(StateParams { thread_id: boite.thread, domain }).await?;
-    let mut value = json!(reading);
+    let mut value = api::to_value(&reading)?;
     match &reading {
         Reading::Inbox { .. } => value["scope"] = json!("local"),
         Reading::Summary { summary } => {
