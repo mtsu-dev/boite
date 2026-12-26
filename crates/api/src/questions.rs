@@ -28,6 +28,10 @@ pub struct Question {
     /// The agent works on without the answer.
     #[serde(default, skip_serializing_if = "none")]
     pub r#async: Option<bool>,
+    /// The agent works on, but asked with the tool of its harness, which has no other way to reach the person: it
+    /// notifies like a question that waits.
+    #[serde(default, skip_serializing_if = "none")]
+    pub own_tool: Option<bool>,
     /// It is a card about a setting, which closes by itself once the person changes it.
     #[serde(default, skip_serializing_if = "none")]
     pub setting: Option<SettingAsk>,

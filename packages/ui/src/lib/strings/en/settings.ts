@@ -351,7 +351,7 @@ export const strings = {
     notificationsDenied: 'Notifications are blocked for Boite on this system; allow them in its settings.',
     notificationsUnavailable: 'This computer cannot show notifications. Install notify-send (libnotify), then turn them on again.',
     phoneAlerts: 'Notify me on this phone',
-    blockingQuestion: 'A conversation needs your answer to continue',
+    phoneQuestion: 'An agent needs your answer',
     notificationKinds: { direct: 'Direct messages', optional: 'Other questions', updates: 'App updates', approvals: 'Approvals', questions: 'Questions', finished: 'Finished', errors: 'Errors', limits: 'Limits' },
     focusGuard: 'Keep agent windows out of the foreground',
     muteAgents: 'Mute agent audio',

@@ -162,13 +162,14 @@ cloud storage and work folders such as `~/.worktrees` remain readable.
    on iOS 16.4 or later), open Settings, General, Notifications, Enable
    notifications. In the Android app, skip to step 3.
 2. Tap Send test notification to check the push service accepts it.
-3. Choose which alerts this phone receives. Approvals, Questions that need
-   an answer to continue, and Direct messages from a mochi start on.
+3. Choose which alerts this phone receives. Approvals, Questions and
+   Direct messages from a mochi start on.
    The Android app also offers App updates, a silent notice once per version
    when you can install an update on your channel. Boite respects alerts you
    already turned off.
-4. Turn on Other questions if you want to hear from agents that can keep
-   working while they wait. Finished, Errors and Limits are also optional.
+4. Turn on Other questions to also hear of the cards an agent leaves with
+   `boite ask` while it keeps working. Finished, Errors and Limits are
+   also optional.
 
 The app gets the notifications of the machine it was installed from, and
 through it those of every other machine of the group. A finished turn waits

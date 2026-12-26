@@ -184,7 +184,7 @@ pub fn open(
                 raise(tx, Held { asked, ask: ask.clone(), place, path: None, is_root: false })?;
                 (part, None)
             } else {
-                let asked = Question { r#async: Some(true), ..asked };
+                let asked = Question { r#async: Some(true), own_tool: Some(true), ..asked };
                 let part = cards::part(&asked, None, None)?;
                 raise(tx, Held { asked, ask: String::new(), place, path: None, is_root: false })?;
                 (part, Some(Reply::Later))

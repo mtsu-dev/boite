@@ -51,6 +51,7 @@ impl Draw {
             allow_text,
             multiple,
             r#async: None,
+            own_tool: None,
             setting,
             agent_setting,
             model_switch,
