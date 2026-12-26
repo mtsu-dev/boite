@@ -180,9 +180,8 @@ export const fr: Translation = {
     wakeHide: "Masquer ce que l'agent a lu",
     day: { today: "Aujourd'hui", yesterday: 'Hier', withYear: '{day} {year}' },
     fold: {
-      worked: 'A travaillé {time}', workedBare: 'A travaillé',
       quiet: 'Vérifié, rien à signaler', quietWith: 'Vérifié : {reason}',
-      quietSeries: 'Vérifié {count} fois, rien à signaler', quietSeriesWith: 'Vérifié {count} fois : {reason}',
+      quietSeries: 'Vérifié {count} fois, rien à signaler', quietSeriesWith: 'Vérifié {count} fois : {reason}', quietSeriesLast: 'Vérifié {count} fois, en dernier : {reason}',
       showSeries: 'Afficher chaque vérification', hideSeries: 'Replier ces vérifications',
       showSteps: 'Voir les étapes', hideSteps: 'Masquer les étapes',
       showTurn: 'Voir tout le tour', hideTurn: 'Replier ce tour',

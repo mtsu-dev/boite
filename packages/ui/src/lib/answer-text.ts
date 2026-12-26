@@ -25,8 +25,14 @@ export function promptText(part: Extract<MessagePart, { type: 'text' }>): string
   return part.displayText ?? visibleUserText(part.text);
 }
 
+/** The mark a persistent agent opens an answer with when it has nothing for the user: for the core, never to read. */
+const QUIET_MARK = /^\s*(\*\*|__|`|)\[quiet\]\1[ \t:]*/i;
+/** The same on the last line of a report. The words after it stay. */
+const QUIET_SIGN_OFF = /(\n[ \t]*)(\*\*|__|`|)\[quiet\]\2[ \t:]*(?=[^\n]*\s*$)/i;
+
 /** Hide protocol-only lines, including a marker that is still streaming. */
-export function visibleAnswer(text: string): string {
+export function visibleAnswer(whole: string): string {
+  const text = whole.replace(QUIET_MARK, '').replace(QUIET_SIGN_OFF, '$1');
   // Only the last line that is not blank can hold the marker, so the regex reads
   // from the break before it rather than trying every offset of the answer.
   const from = Math.max(0, text.trimEnd().lastIndexOf('\n'));

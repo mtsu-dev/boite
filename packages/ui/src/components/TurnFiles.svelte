@@ -132,8 +132,8 @@
     <button type="button" class="ghost small fold" class:inline use:slotBefore={beforeAnchor} data-testid="turn-files-toggle" aria-expanded={open} aria-controls={open ? `${uid}-tree` : undefined} title={`${strings.chat.turnFiles}: ${changeText(total)}`} onclick={() => (open = !open)}>
       <!-- On the tool line the count is the opener: the run's own caret is just before it. -->
       {#if !inline}<ChevronRight size={14} class={open ? 'fold-caret open' : 'fold-caret'} /><span class="ui-label">{strings.chat.turnFiles}</span>{/if}
-      <!-- "1 file, +7 −2": the one count of changes (lib/change-count.ts). On the tool line, whose words already count the files, the lines alone when known. -->
-      <span class="count"><ChangeCount files={inline && diffs.length > 0 ? null : files.length} added={diffs.length > 0 ? lines.total.added : null} removed={diffs.length > 0 ? lines.total.removed : null} testid="turn-lines" /></span>
+      <!-- "1 file, +7 −2": the one count of changes (lib/change-count.ts). On the tool line, whose words already count the files, the lines alone when known; the turn's own line counts nothing else. -->
+      <span class="count"><ChangeCount files={inline && !between && !beforeAnchor && diffs.length > 0 ? null : files.length} added={diffs.length > 0 ? lines.total.added : null} removed={diffs.length > 0 ? lines.total.removed : null} testid="turn-lines" /></span>
     </button>
     {@render between?.()}
     <span class="controls" use:slotBefore={afterAnchor}>

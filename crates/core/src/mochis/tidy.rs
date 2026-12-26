@@ -137,7 +137,7 @@ fn is_held(db: &Db, mochi: &Mochi) -> Result<bool> {
 fn said(db: &Db, mochi: &Mochi, nights: &Nights, until: Time) -> Result<Vec<Said>> {
     let since = if nights.until == Time(0) { before(until, FIRST) } else { nights.until.max(before(until, FURTHEST)) };
     let which = "messages.thread = ?1 AND messages.data ->> 'createdAt' >= ?2 AND messages.data ->> 'createdAt' < ?3
-        AND turns.data ->> 'quiet' IS NULL
+        AND turns.data ->> 'quiet' IS NOT 1
         AND coalesce(turns.data ->> '$.execution.operation', '') NOT IN ('compact', 'keepalive')";
     quotes::said(db, which, (mochi.thread(), since, until), READ)
 }

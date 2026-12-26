@@ -10,6 +10,7 @@ import { BrowserPage } from './lib/cdp.ts';
 import { clickAddProject } from './lib/views.ts';
 import { CORE_VERSION, mintPairing, pairingUrlOf, removeDirectory, startCore, type RunningCore } from './lib/core.ts';
 import { developmentMarkers, ensureProductionUi, UI_DIST } from './lib/prod-ui.ts';
+import { openSteps } from './lib/steps.ts';
 
 const TIMEOUT = 60_000;
 /** The reconnect has its own budget: a backoff that needs a minute is a bug. */
@@ -283,7 +284,9 @@ test(
     expect(samples.length).toBeGreaterThan(1);
     for (const sample of samples) expect(sample).toEqual({ expanded: 'false', input: '', label: 'Running a command' });
 
-    // The parsed input took over and the card folded back to its one line.
+    // The parsed input took over, and the finished turn put its call behind the line under the answer.
+    await openSteps(page);
+    await page.waitFor(`document.querySelector('${testid('tool-card')}')`);
     expect(await page.evaluate<string>(`document.querySelector('${testid('tool-card')}').dataset.streaming`)).toBe(
       'false',
     );
@@ -303,10 +306,14 @@ test(
 test(
   'a diff document stays folded until its preview is requested',
   async () => {
+    const folded = `document.querySelectorAll('${testid('turn-steps')}').length`;
+    const before = await page.evaluate<number>(folded);
     await page.type(testid('composer-input'), 'now [diff] please');
     await clickWhenEnabled(testid('composer-send'));
-    await page.waitFor(`document.querySelector('${testid('tool-diff-counts')}')`, 30_000);
-    await page.waitFor(`document.querySelector('${testid('thread-header')}[data-status]').dataset.status === 'idle'`, 30_000);
+    // The finished turn puts its edit behind the line under the answer.
+    await page.waitFor(`${folded} > ${before} && document.querySelector('${testid('thread-header')}[data-status]').dataset.status === 'idle'`, 30_000);
+    await openSteps(page);
+    await page.waitFor(`document.querySelector('${testid('tool-diff-counts')}')`);
 
     // The edit's line counts what it changed without expanding its preview; the removed count wears a true minus sign.
     expect((await page.text(testid('tool-diff-counts'))).replace(/\s+/g, ' ').trim()).toBe('+2 \u22121');

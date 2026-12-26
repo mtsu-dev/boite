@@ -276,7 +276,7 @@ async fn what_works_for_it_stops_on_what_it_may_not_use() {
 }
 
 #[tokio::test]
-async fn a_quiet_line_hides_nothing_that_matters() {
+async fn its_last_words_say_whether_a_turn_of_its_own_is_quiet() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let (id, own) = born(&mut core, &folder, "Pixel").await;
@@ -292,9 +292,12 @@ async fn a_quiet_line_hides_nothing_that_matters() {
     };
     for (prompt, quiet) in [
         ("/tool look\n/say [quiet] The tray.", Some(true)),
-        ("/say [quiet]", None),
-        ("/say [quiet] [spotted] An empty tray.", None),
+        ("I look at the tray.\n/tool look\n[quiet] The tray.", Some(true)),
+        ("/say [quiet]", Some(true)),
         ("/tool look\nThe tray is empty.\n[quiet] The tray.", None),
+        ("- The blue tray is empty.\n/tool look\n[quiet] The tray.", None),
+        ("[quiet] The tray.\n/tool look\nThe tray is full.", None),
+        ("/say [quiet] [spotted] An empty tray.", None),
         ("/ask Which tray?\n/say [quiet] The tray.", None),
     ] {
         let due = routine(&core, id, hourly.clone(), prompt).await;
@@ -306,8 +309,22 @@ async fn a_quiet_line_hides_nothing_that_matters() {
         let ended = core.hear::<Finished>(|ended| ended.0.id == turn).await.0;
         assert_eq!(ended.quiet, quiet, "{prompt}");
     }
-    assert_eq!(ends(&mut core, "/pause 700\n/say [quiet] The tray.", true).await.quiet, None, "it waits for more");
+    let more = ends(&mut core, "/pause 700\n/say [quiet] The tray.", true).await.quiet;
+    assert_eq!(more, Some(false), "it waits for more");
     assert_eq!(ends(&mut core, "/say [quiet] The tray.", false).await.quiet, Some(true), "it waited for that before");
+
+    // Whatever began it, nobody hears of a turn with no word for them: here, the end of what it left running.
+    core.turn(own, "/leave 300 [quiet] The build.\n/say Started.").await;
+    core.ask::<api::threads::MarkRead>(json!({ "threadId": own })).await;
+    assert_eq!(woken(&mut core, own, Operation::Background).await.0.quiet, Some(true));
+    assert!(!core.row(own).await.unread);
+
+    // A person who writes in a turn of its own waits for an answer.
+    let due = routine(&core, id, hourly.clone(), "/hear\n/say [quiet] The tray.").await;
+    let turn = core.runs(&due).await;
+    let asked = json!({ "threadId": own, "turnId": turn, "prompt": "And the toner?", "clientRequestId": "toner" });
+    assert!(core.ask::<api::turns::Steer>(asked).await.accepted);
+    assert_eq!(core.hear::<Finished>(|ended| ended.0.id == turn).await.0.quiet, None);
 
     // What it found is told once a day, until its person says something.
     let find = routine(&core, id, hourly.clone(), "/say [spotted] An empty tray.").await;

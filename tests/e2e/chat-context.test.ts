@@ -319,7 +319,7 @@ test('running edits group by default and expose successful files and diffs on de
     await page.waitFor(`document.querySelector('[data-testid="turn-files-toggle"][aria-expanded="false"]') && document.querySelector('[data-testid="tool-group"][data-count="5"]')`);
     await update(`thread.turns[0].status='done';thread.turns[0].finishedAt=Date.now();thread.status='idle';thread.messages.at(-1).state='complete';`);
     await page.waitFor(`document.querySelector('[data-testid="turn-summary"]').dataset.status === 'done'`);
-    expect(await page.evaluate(`document.querySelectorAll('[data-testid="turn-files"]').length`)).toBe(1);
+    await page.waitFor(`document.querySelectorAll('[data-testid="turn-files"]').length === 1`);
     expect(await page.evaluate(`document.querySelector('[data-testid="turn-files-toggle"]').title`)).toBe('Changed files: 2 files, +3 −2');
   } finally {
     await update(`const {setChatPref} = await import('/src/lib/chat-prefs.svelte.ts'); for (const [key,value] of Object.entries(window.__savedChatPrefs)) setChatPref(key,value);`);

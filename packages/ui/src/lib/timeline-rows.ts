@@ -1,5 +1,6 @@
 import type { MemoryEvent, Message, MessagePart } from '@boite/contracts';
 import { ITEM, placedPath, promptText, visibleAnswer } from './answer-text';
+import { drawnPart } from './drawn-parts';
 import { failedRun, failureKind } from './failed-attempts';
 import { writtenPlan } from './plan';
 import { textSlotEstimate } from './message-window';
@@ -419,14 +420,16 @@ function sliceRows(message: Message, count: number, pieces: { part: number; slic
 }
 
 /**
- * The row of `messageId` that draws `part`, or its first row with no part
- * named. A long text cut in slices answers the slice that holds character
- * `offset` of its shown text, its first slice without one. -1 when the
- * message is not listed.
+ * The row of `messageId` that draws part `whole` of the message the core
+ * holds, or its first row with no part named. A long text cut in slices answers
+ * the slice that holds character `offset` of its shown text, its first slice
+ * without one. -1 when the message is not listed or a fold leaves the part out.
  */
-export function rowIndexOf(rows: readonly TimelineRow[], messageId: string, part?: number, offset = 0): number {
+export function rowIndexOf(rows: readonly TimelineRow[], messageId: string, whole?: number, offset = 0): number {
   let at = rows.findIndex(row => row.id === messageId || row.failures?.some(message => message.id === messageId));
-  if (at < 0 || part === undefined) return at;
+  if (at < 0 || whole === undefined) return at;
+  const part = drawnPart(rows[at]!.message, whole);
+  if (part < 0) return -1;
   for (let next = rows[at + 1]; next?.message === rows[at]!.message && (next.from < part || (next.from === part && (next.text?.start ?? 0) <= offset)); next = rows[at + 1]) at += 1;
   return at;
 }

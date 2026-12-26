@@ -56,6 +56,7 @@
   import { chatPrefs } from '../lib/chat-prefs.svelte';
   import { shownText as shownTextOf, type TextSlice } from '../lib/timeline-rows';
   import { viewAt } from '../lib/inline-view';
+  import { wholePart } from '../lib/drawn-parts';
   import { headingAt } from '../lib/markdown';
   import KeepaliveMarker from './KeepaliveMarker.svelte';
   import TurnErrorCard from './TurnErrorCard.svelte';
@@ -242,7 +243,7 @@
       <div class="part" data-kind={activity.every((part) => part.type === 'thinking') ? 'thinking' : 'tool'}>
         <ToolGroup parts={activity} {compactions} {thinkingLive} {isBackground} {store} {threadId} {carded} changes={hosted}
           loadOutput={toolId => store.loadToolOutput(threadId, message.id, toolId)}
-          loadThinking={part => store.loadThinking(threadId, message.id, message.parts.indexOf(part))}
+          loadThinking={part => store.loadThinking(threadId, message.id, wholePart(message, message.parts.indexOf(part)))}
           acquireOutput={toolId => store.acquireToolOutput(threadId, message.id, toolId)}
           permissionRequest={requestId => store.permissionRequests[requestId] ?? null}
           answerPermission={(requestId, decision, always) => store.answer(requestId, decision, always)} />
@@ -284,9 +285,9 @@
         {#if part.omitted && open}<p class="omitted" data-testid="text-omitted">{fill(strings.chat.textOmitted, { count: count(part.omitted) })}</p>{/if}
 
       {:else if part.type === 'artifact' && part.view}
-        <InlineView {part} {store} {threadId} messageId={message.id} partIndex={index} />
+        <InlineView {part} {store} {threadId} messageId={message.id} partIndex={wholePart(message, index)} />
       {:else if part.type === 'file' || (part.type === 'artifact' && !part.windowCapture)}
-        <ChatFile file={part} {store} {threadId} messageId={message.id} partIndex={index} />
+        <ChatFile file={part} {store} {threadId} messageId={message.id} partIndex={wholePart(message, index)} />
       {:else if part.type === 'tool' && planOf(part.name, part.input) !== null}
         {@render plan(planOf(part.name, part.input) ?? '')}
       {:else if part.type === 'question' && part.async === true && (part.answer ?? null) === null && store.pendingQuestions.some((q) => q.id === part.questionId)}

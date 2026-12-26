@@ -1,6 +1,8 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { continuesRequest, queueOrder, wakeAnswer, type AgentStatus, type Message, type MessagePart, type Turn } from '@boite/contracts';
-import { runSummary, type CompactionPart, type ToolPart } from './tool-groups';
+import { beganByItself, isMessageOnTheWay, queueOrder, wakeAnswer, type AgentStatus, type Message, type MessagePart, type Turn } from '@boite/contracts';
+import { pairPermissions, runSummary, standsAlone, thinkingShown, type CompactionPart, type ToolPart } from './tool-groups';
+import { drawnPart, placeParts } from './drawn-parts';
+import { planOf } from './plan';
 import { userRunOf } from './user-run';
 import { fill, strings } from './strings';
 import { elapsed } from './format';
@@ -8,14 +10,15 @@ import { AgentsView } from './agents.svelte';
 import type { Store } from './store.svelte';
 
 /**
- * How a persistent agent's thread reads like a message app: a finished turn
- * shows its answer, its steps (the calls, the reasoning and the narration
- * between them) folded away, the count on the quiet line under the answer
- * ("2 min · 4 steps"), and a wake that had nothing for the user folds whole
- * to one "Checked: <what it checked>" line. Quiet wakes that follow one another
- * with nothing between them and the same reason fold to one line with their
- * count. A running turn stays open and live. A click on the count or the line
- * opens the turn as it ran, or the series to one line per wake.
+ * How a thread reads like a message app: a turn shows what the agent says, and
+ * its steps (the calls, the reasoning, what it wrote between them) wait behind
+ * the line under the answer ("Worked for 51s"), which opens them in place. A
+ * call that made a page or a picture stays: what it made is the point. A
+ * running turn shows the sentence it is on and the calls made since; a
+ * persistent agent's shows the sentence alone, and nothing until it ends when
+ * nobody asked for that turn, since it may have nothing to say. Such a turn
+ * then folds whole to one "Checked: <what it checked>" line, and those that
+ * follow one another share one line with their count.
  */
 
 /** The id a fold row takes in the timeline: the prefix, then its turn. */
@@ -23,22 +26,18 @@ export const FOLD_PREFIX = 'fold:';
 
 export interface TurnFold {
   turnId: string;
-  /** `worked`: the steps above an answer. `quiet`: the whole of a wake that needed nothing. */
+  /** `worked`: the steps of a turn that shows its answer. `quiet`: the whole of a wake that needed nothing. */
   kind: 'worked' | 'quiet';
-  /** The calls the turn made. */
-  steps: number;
-  /** The same calls in words, "Read 1 file and ran 4 commands" (`runSummary`), never a bare count. */
-  words: string;
-  /** How long it ran, when both ends are known. */
-  ms: number | null;
+  /** The calls the turn made, in words once it ended: "Read 1 file and ran 4 commands" (`runSummary`). */
+  readonly words: string;
   /** What a quiet wake says it checked, after `[quiet]`; empty when it said nothing. */
   reason: string;
   open: boolean;
-  /** Identical quiet wakes in a row folded to this one line: their turns in order. Its `turnId` is the series key, not a turn. */
-  series?: { turnIds: string[]; lastAt: number };
+  /** Quiet wakes in a row folded to this one line: their turns in order. Its `turnId` is the series key, not a turn. `same`: they all say the same. */
+  series?: { turnIds: string[]; lastAt: number; same: boolean };
 }
 
-/** The key a series of identical quiet wakes opens under, from its first turn. */
+/** The key a series of quiet wakes opens under, from its first turn. */
 export const SERIES_PREFIX = 'quiet-series:';
 
 /** Remember all members of an expanded series together. Paging can drop either end. */
@@ -50,55 +49,112 @@ export function workedTime(ms: number): string {
   return elapsed(Math.max(1000, ms));
 }
 
-/** The row's words: "Worked 3m 00s · Ran 4 commands", or "Checked: <reason> · Read 2 files", the work it did first. */
+/** The words of a quiet wake's row: "Checked: <reason>", or how many times it checked and what the last one said. */
 export function foldText(fold: TurnFold): string {
   const t = strings.chat.fold;
-  const steps = fold.words ? [fold.words] : [];
-  if (fold.series) {
-    const count = String(fold.series.turnIds.length);
-    return fold.reason ? fill(t.quietSeriesWith, { count, reason: fold.reason }) : fill(t.quietSeries, { count });
-  }
-  if (fold.kind === 'quiet') return [fold.reason ? fill(t.quietWith, { reason: fold.reason }) : t.quiet, ...steps].join(' · ');
-  return [fold.ms === null ? t.workedBare : fill(t.worked, { time: workedTime(fold.ms) }), ...steps].join(' · ');
+  const { reason } = fold;
+  if (!fold.series) return reason ? fill(t.quietWith, { reason }) : t.quiet;
+  const count = String(fold.series.turnIds.length);
+  return reason ? fill(fold.series.same ? t.quietSeriesWith : t.quietSeriesLast, { count, reason }) : fill(t.quietSeries, { count });
 }
 
 const settled = (turn: Pick<Turn, 'status'>) => turn.status === 'done' || turn.status === 'stopped' || turn.status === 'error';
-const isStep = (part: MessagePart) => part.type === 'tool' || part.type === 'thinking';
-/** Narration is a plain text part; one that carries a notice (a move, a thread started) is not. */
-const narration = (part: MessagePart) => part.type === 'text' && !part.moved && !part.newConversation && !part.started && !part.startedBy && !part.activity;
+const isCall = (part: MessagePart): part is ToolPart => part.type === 'tool' && planOf(part.name, part.input) === null;
+/** A call, the reasoning before it or the answer to what it asked. A proposed plan is its own card. */
+const isStep = (part: MessagePart) => part.type === 'thinking' || part.type === 'permission' || isCall(part);
+/** Plain words; a text that carries a notice (a move, a thread started), a proof or an alert is not. */
+const isWords = (part: MessagePart): part is Extract<MessagePart, { type: 'text' }> =>
+  part.type === 'text' && !part.moved && !part.newConversation && !part.started && !part.startedBy && !part.activity && !part.proof && !part.backgroundLost;
 
-/** Older cores could mark a turn quiet even when it also contained news.
- * Keep alerts and rejected markers in full, including text before a tool. */
-function wakeFold(turn: Turn, messages: readonly Message[]): string | null | false {
-  const operation = turn.execution?.operation;
-  if (operation !== 'routine' && operation !== 'event') return null;
-  if (turn.execution?.checkFailed) return false;
+/** Whether a turn a persistent agent began by itself had nothing for the user, and what it says it checked; null when it had. */
+function quietReason(turn: Turn, messages: readonly Message[]): string | null {
+  // `false`: the core knows of something new that waits for the user. Absent on older turns, whose words say it.
+  if (turn.status !== 'done' || turn.quiet === false || turn.execution?.checkFailed || !beganByItself(turn)) return null;
   const answer = wakeAnswer(messages);
-  if (answer.kind === 'quiet' && turn.quiet && turn.status === 'done') return answer.reason;
-  if (turn.quiet || answer.kind === 'quiet' || answer.kind === 'attention') return false;
-  return null;
+  return answer.kind === 'quiet' ? answer.reason : null;
 }
 
-/** A turn's last step: the message holding it, the part, and the message's index in the timeline. */
-type Step = { message: Message; index: number; at: number };
+/** What a turn's closed fold leaves out: by message, the parts by index. */
+interface Shape { reason: string | null; hidden: ReadonlyMap<Message, ReadonlySet<number>>; words: () => string }
+
+/** What the parts a turn's fold leaves out are read from: nothing else changes once it ended. */
+interface Seen { turn: readonly unknown[]; messages: readonly Message[]; parts: readonly (readonly MessagePart[])[]; counts: readonly number[]; shape: Shape }
+
+/**
+ * The parts of `messages`, a turn's in the order of the timeline, that its
+ * closed fold leaves out. A message of the user cuts the turn in stretches: the
+ * words that end one answered what was asked before it, so they stay. Of a live
+ * turn's last part only the kind is read, so a streamed word shapes nothing.
+ * `apart`: the calls that keep a row of their own.
+ */
+function hiddenParts(turn: Turn, messages: readonly Message[], mochi: boolean, apart: (part: ToolPart) => boolean): Map<Message, Set<number>> {
+  type Place = { message: Message; index: number; part: MessagePart };
+  const stretches: Place[][] = [[]];
+  for (const message of messages) {
+    if (message.role === 'user') { if (stretches.at(-1)!.length) stretches.push([]); continue; }
+    if (message.role !== 'assistant') continue;
+    message.parts.forEach((part, index) => stretches.at(-1)!.push({ message, index, part }));
+  }
+  // Until the agent goes on, what it was on when the user wrote is still where the turn stands.
+  if (stretches.length > 1 && !stretches.at(-1)!.length) stretches.pop();
+  const live = !settled(turn);
+  // A user who writes to it meanwhile waits for its words.
+  const silent = live && mochi && beganByItself(turn) && messages.findLastIndex(message => message.role === 'user') <= 0;
+  const hidden = new Map<Message, Set<number>>();
+  stretches.forEach((places, at) => {
+    const last = at === stretches.length - 1;
+    const says = ({ part }: Place, index: number) => isWords(part) && ((live && last && index === places.length - 1) || part.text.trim() !== '');
+    const lastCall = places.findLastIndex(place => isCall(place.part));
+    let from = places.findIndex((place, index) => index > lastCall && says(place, index));
+    // Nothing said since its last call: the sentence that announced it, and the calls since, are where the turn stands.
+    if (from < 0) from = last ? Math.max(0, places.findLastIndex(says)) : places.length;
+    const working = last && !mochi && turn.status !== 'done';
+    const kept = live ? waitingCalls(places) : null;
+    places.forEach((place, index) => {
+      const { part, message } = place;
+      const before = index < from;
+      const leaves = isStep(part) ? (before || !working) && !kept?.has(part) && !(isCall(part) && apart(part))
+        : part.type === 'compaction' ? before || (!working && lastCall >= 0)
+        : isWords(part) && (silent || (before && !isMessageOnTheWay(part.text)));
+      if (!leaves) return;
+      const own = hidden.get(message);
+      if (own) own.add(place.index); else hidden.set(message, new Set([place.index]));
+    });
+  });
+  return hidden;
+}
+
+/** The permissions that wait for the user, and the calls they are asked for: their card draws both. */
+function waitingCalls(places: readonly { message: Message; part: MessagePart }[]): ReadonlySet<MessagePart> | null {
+  const waiting = places.filter(({ part }) => part.type === 'permission' && part.decision === null);
+  if (!waiting.length) return null;
+  const kept = new Set(waiting.map(({ part }) => part));
+  for (const message of new Set(waiting.map(place => place.message))) {
+    for (const [permission, call] of pairPermissions(message.parts)) if (kept.has(message.parts[permission]!)) kept.add(message.parts[call]!);
+  }
+  return kept;
+}
 
 /** What the fold rows and the trimmed messages were last time: a row that did not change keeps its object, so the list measures nothing again. */
 export class TurnFolds {
   #rows = new Map<string, { key: string; message: Message }>();
-  #trimmed = new WeakMap<Message, { key: string; message: Message }>();
+  #trimmed = new WeakMap<Message, { parts: readonly MessagePart[]; message: Message }>();
+  #seen = new Map<string, Seen>();
   /** The folds of the last build, by row id. */
   folds: ReadonlyMap<string, TurnFold> = new Map();
   /** The compactions a closed fold left out with its steps, by turn: its line carries them instead. */
   compactions: ReadonlyMap<string, CompactionPart[]> = new Map();
 
   /**
-   * `timeline` with each finished turn folded: the steps left out of its
-   * messages (the summary line under the answer carries the count), or a
-   * quiet wake down to one row alone. The turns in `opened` keep every
-   * message. The same array comes back when nothing folds.
+   * `timeline` with the steps of each turn left out of its messages (the
+   * summary line under the answer opens them), and in a persistent agent's
+   * thread (`mochi`) each quiet wake down to one row. The turns in `opened`
+   * keep every message. `groupChanges` false: the user has each edit on a row
+   * of its own. The same array comes back when nothing folds.
    */
-  build(timeline: readonly Message[], turns: readonly Turn[], opened: Opened, foldable: (turn: Turn) => boolean = () => true): Message[] {
+  build(timeline: readonly Message[], turns: readonly Turn[], opened: Opened, mochi = true, groupChanges = true): Message[] {
     const folds = new Map<string, TurnFold>();
+    const shapes = new Map<string, Shape>();
     const byTurn = new Map<string, Message[]>();
     for (const message of timeline) {
       const list = byTurn.get(message.turnId);
@@ -106,62 +162,79 @@ export class TurnFolds {
     }
     for (const turn of turns) {
       const messages = byTurn.get(turn.id);
-      if (!messages || !settled(turn) || !foldable(turn)) continue;
-      const calls = messages.flatMap(message => message.role === 'assistant' ? message.parts.filter((part): part is ToolPart => part.type === 'tool') : []);
-      const steps = calls.length;
-      const reason = wakeFold(turn, messages);
-      if (reason === false || (reason === null && steps === 0)) continue;
-      const ms = turn.startedAt !== null && turn.finishedAt !== null ? Math.max(0, turn.finishedAt - turn.startedAt) : null;
-      folds.set(FOLD_PREFIX + turn.id, { turnId: turn.id, kind: reason === null ? 'worked' : 'quiet', steps, words: runSummary(calls), ms, reason: reason ?? '', open: opened.has(turn.id) });
+      const operation = turn.execution?.operation;
+      if (!messages || turn.status === 'queued' || operation === 'compact' || operation === 'keepalive') continue;
+      const shape = this.#shape(turn, messages, mochi, groupChanges);
+      if (shape.reason === null && shape.hidden.size === 0) continue;
+      shapes.set(turn.id, shape);
+      folds.set(FOLD_PREFIX + turn.id, { turnId: turn.id, kind: shape.reason === null ? 'worked' : 'quiet', get words() { return shape.words(); }, reason: shape.reason ?? '', open: opened.has(turn.id) });
     }
-    const seriesOf = folds.size > 1 && Array.from(folds.values()).some(fold => fold.kind === 'quiet')
-      ? quietSeries(timeline, turns, folds, opened) : null;
+    for (const id of this.#seen.keys()) if (!byTurn.has(id)) this.#seen.delete(id);
+    const seriesOf = mochi && folds.size > 1 ? quietSeries(timeline, folds, opened) : null;
     this.folds = folds;
-    const hidden = new Map<string, CompactionPart[]>();
-    this.compactions = hidden;
+    const left = new Map<string, CompactionPart[]>();
+    this.compactions = left;
     if (folds.size === 0) return timeline as Message[];
-    const hide = (turnId: string, parts: readonly MessagePart[]) => {
+    const leave = (turnId: string, parts: readonly MessagePart[]) => {
       const found = parts.filter((part): part is CompactionPart => part.type === 'compaction');
-      if (found.length) hidden.set(turnId, [...(hidden.get(turnId) ?? []), ...found]);
+      if (found.length) left.set(turnId, [...(left.get(turnId) ?? []), ...found]);
     };
 
     const out: Message[] = [];
     const placed = new Set<string>();
-    /** Where each folded turn's last step sits, its part and its place in the timeline: what comes after it is the answer. */
-    const lastStep = new Map<string, Step>();
-    timeline.forEach((message, at) => {
-      if (message.role !== 'assistant' || !folds.has(FOLD_PREFIX + message.turnId)) return;
-      const index = message.parts.findLastIndex(isStep);
-      if (index >= 0) lastStep.set(message.turnId, { message, index, at });
-    });
-    for (const [at, message] of timeline.entries()) {
+    const drawn = new Set<string>();
+    for (const message of timeline) {
       const fold = folds.get(FOLD_PREFIX + message.turnId);
       // A command the user ran is theirs, not one of the turn's steps: no fold hides it.
-      if (!fold || userRunOf(message)) { out.push(message); continue; }
+      if (!fold || userRunOf(message)) { drawn.add(message.turnId); out.push(message); continue; }
       const series = seriesOf?.get(fold.turnId);
       if (series) {
         const seriesId = FOLD_PREFIX + series.turnId;
         if (!placed.has(seriesId)) { placed.add(seriesId); out.push(this.#row(seriesId, series, message)); }
         // A folded series hides its wakes whole; opened, each reads as its own row again.
-        if (!series.open) { if (message.role === 'assistant') hide(fold.turnId, message.parts); continue; }
+        if (!series.open) { if (message.role === 'assistant') leave(fold.turnId, message.parts); continue; }
       }
       const id = FOLD_PREFIX + fold.turnId;
-      // A quiet wake's row comes before its opening line; a worked turn gets no row, its count sits under the answer.
+      // A quiet wake's row comes before its opening line; a worked turn gets no row, its line sits under the answer.
       if (fold.kind === 'quiet' && !placed.has(id)) { placed.add(id); out.push(this.#row(id, fold, message)); }
       if (fold.open) { out.push(message); continue; }
-      if (fold.kind === 'quiet' || message.role !== 'assistant') {
-        if (fold.kind !== 'quiet') out.push(message); else if (message.role === 'assistant') hide(fold.turnId, message.parts);
-        continue;
-      }
-      const kept = this.#trim(message, at, lastStep.get(fold.turnId));
-      if (kept !== message) hide(fold.turnId, message.parts.filter(part => !kept?.parts.includes(part)));
-      if (kept) out.push(kept);
+      if (fold.kind === 'quiet') { if (message.role === 'assistant') leave(fold.turnId, message.parts); continue; }
+      const hidden = shapes.get(fold.turnId)!.hidden.get(message);
+      if (!hidden) { drawn.add(message.turnId); out.push(message); continue; }
+      leave(fold.turnId, message.parts.filter((_, index) => hidden.has(index)));
+      // A turn that left nothing to read still has its line, which needs a row to sit under.
+      const kept = this.#trim(message, hidden, message === byTurn.get(message.turnId)!.at(-1) && !drawn.has(message.turnId));
+      if (kept) { drawn.add(message.turnId); out.push(kept); }
     }
     return out;
   }
 
+  /** What a turn's fold leaves out, read again only while it runs or when its messages changed. */
+  #shape(turn: Turn, messages: readonly Message[], mochi: boolean, groupChanges: boolean): Shape {
+    const state = [turn.status, turn.quiet, turn.execution?.operation, turn.execution?.checkFailed, mochi, groupChanges];
+    const parts = messages.map(message => message.parts);
+    const seen = this.#seen.get(turn.id);
+    if (seen && same(seen.turn, state) && same(seen.messages, messages) && same(seen.parts, parts) && parts.every((list, at) => list.length === seen.counts[at])) return seen.shape;
+    const reason = mochi || turn.quiet ? quietReason(turn, messages) : null;
+    const hidden = reason === null ? hiddenParts(turn, messages, mochi, part => !mochi && standsAlone(part, groupChanges)) : new Map<Message, Set<number>>();
+    const live = !settled(turn);
+    // Reasoning with nothing to show is left out like the rest, but it alone opens on nothing.
+    const opens = Array.from(hidden).some(([message, indices]) => Array.from(indices).some(index => {
+      const part = message.parts[index]!;
+      return part.type === 'thinking' ? thinkingShown(part, false) : !isWords(part) || live || part.text.trim() !== '';
+    }));
+    let words: string | undefined;
+    const shape: Shape = {
+      reason, hidden: opens || reason !== null ? hidden : new Map(),
+      words: () => live ? '' : words ??= runSummary(messages.flatMap(message => message.role === 'assistant' ? message.parts.filter(isCall) : [])),
+    };
+    if (live) this.#seen.delete(turn.id);
+    else this.#seen.set(turn.id, { turn: state, messages: [...messages], parts, counts: parts.map(list => list.length), shape });
+    return shape;
+  }
+
   #row(id: string, fold: TurnFold, at: Message): Message {
-    const key = `${fold.kind}|${fold.words}|${fold.ms}|${fold.reason}|${fold.open}|${at.createdAt}|${fold.series?.turnIds.join(',') ?? ''}|${fold.series?.lastAt ?? ''}`;
+    const key = `${fold.reason}|${fold.open}|${at.createdAt}|${fold.series?.turnIds.join(',') ?? ''}|${fold.series?.lastAt ?? ''}`;
     const known = this.#rows.get(id);
     if (known?.key === key) return known.message;
     // The folded row shows the last check's time. Expanded, restore the original day dividers.
@@ -171,52 +244,49 @@ export class TurnFolds {
     return message;
   }
 
-  /** The message with its steps left out: the calls, the reasoning and the narration before the last of them. */
-  #trim(message: Message, at: number, last: Step | undefined): Message | null {
-    // Messages after the one holding the last step are all answer, by their order: two can share a millisecond.
-    const cut = last?.message === message ? last.index : last && at < last.at ? message.parts.length : -1;
-    // A compaction among the steps goes with them: the summary line carries its mark (`compactions`).
-    const parts = message.parts.filter((part, index) => index > cut || !(isStep(part) || narration(part) || part.type === 'compaction'));
-    if (parts.length === message.parts.length) return message;
-    if (parts.length === 0) return null;
-    const key = `${cut}|${parts.length}`;
+  /** The message without its `hidden` parts, null when nothing is left of it and no `empty` one is asked for. */
+  #trim(message: Message, hidden: ReadonlySet<number>, empty: boolean): Message | null {
+    const indices: number[] = [];
+    message.parts.forEach((_, index) => { if (!hidden.has(index)) indices.push(index); });
+    if (indices.length === 0 && !empty) return null;
+    const parts = indices.map(index => message.parts[index]!);
     const known = this.#trimmed.get(message);
-    if (known?.key === key) return known.message;
+    if (known && same(known.parts, parts) && known.message.state === message.state) return known.message;
     const trimmed = { ...message, parts };
-    this.#trimmed.set(message, { key, message: trimmed });
+    this.#trimmed.set(message, { parts, message: trimmed });
+    placeParts(trimmed, indices);
     return trimmed;
   }
 }
 
+const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((value, index) => value === b[index]);
+
 /**
- * Quiet wakes that follow one another in the timeline with the same kind of
- * wake and the same reason, each run of two or more folded to one series row
- * added to `folds`; by member turn. Any message of another turn between
- * them, a command the user ran, or a change of reason or kind ends the run.
+ * Quiet wakes that follow one another in the timeline, whatever woke each,
+ * every run of two or more folded to one series row added to `folds`; by
+ * member turn. Any message of another turn between them, or a command the user
+ * ran, ends the run.
  */
-function quietSeries(timeline: readonly Message[], turns: readonly Turn[], folds: Map<string, TurnFold>, opened: Opened): Map<string, TurnFold> {
-  const operation = new Map(turns.map(turn => [turn.id, turn.execution?.operation]));
+function quietSeries(timeline: readonly Message[], folds: Map<string, TurnFold>, opened: Opened): Map<string, TurnFold> {
   const startedAt = new Map<string, number>();
-  type Run = { turnIds: string[]; reason: string; steps: number; key: string };
-  const runs: Run[] = [];
-  let run: Run | null = null;
+  const runs: TurnFold[][] = [];
+  let run: TurnFold[] | null = null;
   for (const message of timeline) {
     const fold = folds.get(FOLD_PREFIX + message.turnId);
     if (fold?.kind !== 'quiet' || userRunOf(message)) { run = null; continue; }
-    if (run?.turnIds.at(-1) === fold.turnId) continue;
+    if (run?.at(-1) === fold) continue;
     if (startedAt.has(fold.turnId)) { run = null; continue; }
     startedAt.set(fold.turnId, message.createdAt);
-    const opening = message.role === 'assistant' ? undefined : message.parts.find(part => part.type === 'text');
-    const key: string = JSON.stringify([operation.get(fold.turnId), opening?.displayText, fold.reason]);
-    if (!run || run.key !== key) { run = { turnIds: [], reason: fold.reason, steps: 0, key }; runs.push(run); }
-    run.turnIds.push(fold.turnId);
-    run.steps += fold.steps;
+    if (!run) runs.push(run = []);
+    run.push(fold);
   }
   const byMember = new Map<string, TurnFold>();
-  for (const { turnIds, reason, steps } of runs) {
-    if (turnIds.length < 2) continue;
+  for (const members of runs) {
+    if (members.length < 2) continue;
+    const turnIds = members.map(member => member.turnId);
     const turnId = SERIES_PREFIX + turnIds[0]!;
-    const series: TurnFold = { turnId, kind: 'quiet', steps, words: '', ms: null, reason, open: turnIds.some(id => opened.has(SERIES_PREFIX + id)), series: { turnIds, lastAt: startedAt.get(turnIds.at(-1)!)! } };
+    const { reason } = members.at(-1)!;
+    const series: TurnFold = { turnId, kind: 'quiet', words: '', reason, open: turnIds.some(id => opened.has(SERIES_PREFIX + id)), series: { turnIds, lastAt: startedAt.get(turnIds.at(-1)!)!, same: members.every(member => member.reason === reason) } };
     folds.set(FOLD_PREFIX + turnId, series);
     for (const member of turnIds) byMember.set(member, series);
   }
@@ -230,11 +300,11 @@ export type MemoryPass = NonNullable<AgentStatus['memory']>;
  * The turn a memory pass followed: the last one that ended before it with an
  * answer the user saw. A quiet wake, a cache ping or a compaction starts none.
  */
-export function memoryTurn(turns: readonly Turn[], pass: Pick<MemoryPass, 'at'>): string | null {
+export function memoryTurn(turns: readonly Turn[], pass: Pick<MemoryPass, 'at'>, folds?: ReadonlyMap<string, TurnFold>): string | null {
   let best: Turn | null = null;
   for (const turn of turns) {
     const operation = turn.execution?.operation;
-    if (!settled(turn) || turn.status === 'stopped' || turn.quiet || operation === 'keepalive' || operation === 'compact') continue;
+    if (!settled(turn) || turn.status === 'stopped' || turn.quiet || folds?.get(FOLD_PREFIX + turn.id)?.kind === 'quiet' || operation === 'keepalive' || operation === 'compact') continue;
     if (turn.finishedAt === null || turn.finishedAt > pass.at) continue;
     if (!best || turn.finishedAt >= (best.finishedAt ?? 0)) best = turn;
   }
@@ -248,17 +318,6 @@ export function memoryPassOf(store: Store, threadId: string): MemoryPass | null 
 }
 
 const NO_COMPACTIONS: ReadonlyMap<string, CompactionPart[]> = new Map();
-
-/**
- * A turn Boite opened to carry on the user's request in an ordinary thread:
- * a pull request it watches changed, a delegated agent or background work
- * wrote back. Another agent's message to a thread at rest opens a request of
- * its own but is a wake all the same. Once settled its steps fold like a bot's,
- * its answer stays.
- */
-export function wakeFolds(turn: Turn): boolean {
-  return (continuesRequest(turn) || turn.execution?.opensRequest === true) && turn.execution?.operation !== 'compact';
-}
 
 /** A compaction Boite ran by itself that went through: housekeeping, said on the line of the turn before it. */
 export const quietCompaction = (turn: Pick<Turn, 'status' | 'execution'>) => turn.execution?.operation === 'compact' && turn.execution.automatic === true && turn.status === 'done';
@@ -294,20 +353,19 @@ export function foldCompactions(timeline: Message[], turns: readonly Turn[]): { 
 }
 
 /**
- * A thread as it reads. A persistent agent's: its finished turns folded, and
- * the turn its last memory pass followed, whose summary line carries the mark.
- * Any other: the turns Boite opened to carry a request on fold their steps
- * (`wakeFolds`). Both: an automatic compaction that went through is a mark
- * on the line of the turn before it (`foldCompactions`).
+ * A thread as it reads: the steps of its turns folded (`TurnFolds`), and an
+ * automatic compaction that went through a mark on the line of the turn before
+ * it (`foldCompactions`). A persistent agent's also folds its quiet wakes, and
+ * marks the turn its last memory pass followed.
  */
 export class AgentTimeline {
   #folds = new TurnFolds();
-  /** `pass` undefined: not an agent's own thread. */
-  build(timeline: Message[], turns: readonly Turn[], pass: MemoryPass | null | undefined): ShapedTimeline {
+  /** `pass` undefined: not an agent's own thread. `groupChanges` false: each edit has a row of its own there. */
+  build(timeline: Message[], turns: readonly Turn[], pass: MemoryPass | null | undefined, groupChanges = true): ShapedTimeline {
     const { timeline: kept, compactions: after } = foldCompactions(timeline, turns);
-    const shaped = pass === undefined ? this.#folds.build(kept, turns, openedTurns, wakeFolds) : this.#folds.build(kept, turns, openedTurns);
+    const shaped = this.#folds.build(kept, turns, openedTurns, pass !== undefined, groupChanges);
     const compactions = seriesCompactions(joinCompactions(this.#folds.compactions, after), this.#folds.folds);
-    return { timeline: shaped, folds: this.#folds.folds, compactions, memoryTurnId: pass ? memoryTurn(turns, pass) : null, pass: pass ?? null };
+    return { timeline: shaped, folds: this.#folds.folds, compactions, memoryTurnId: pass ? memoryTurn(turns, pass, this.#folds.folds) : null, pass: pass ?? null };
   }
 }
 
@@ -355,13 +413,24 @@ export function toggleTurn(turnId: string, series?: TurnFold['series']): void {
   if (!closed) for (const key of keys) openedTurns.set(key, keys);
 }
 
+/** Opens the fold that leaves part `index` of a message out, or the whole message, so a search or a link can bring it up. False when it is drawn already. */
+export function revealPart(shaped: ShapedTimeline, message: Message | undefined, index?: number): boolean {
+  const fold = message && shaped.folds.get(FOLD_PREFIX + message.turnId);
+  if (!fold) return false;
+  const drawn = shaped.timeline.find(other => other.id === message.id);
+  if (drawn && (index === undefined || drawnPart(drawn, index) >= 0)) return false;
+  for (const entry of shaped.folds.values()) if (entry.series?.turnIds.includes(message.turnId) && !entry.open) toggleTurn(entry.turnId, entry.series);
+  if (!fold.open) toggleTurn(message.turnId);
+  return true;
+}
+
 /** What a turn's summary line carries: its folded steps, opened from the line, the compactions that followed it, and in an agent's thread the mark of the memory pass that followed it. */
-export function summaryMarks(shaped: ShapedTimeline, turnId: string, openDesk: () => void): { steps?: { count: number; words: string; open: boolean; toggle: () => void }; memory?: { pass: MemoryPass; open: () => void }; compactions?: CompactionPart[] } {
+export function summaryMarks(shaped: ShapedTimeline, turnId: string, openDesk: () => void): { steps?: { words: string; open: boolean; toggle: () => void }; memory?: { pass: MemoryPass; open: () => void }; compactions?: CompactionPart[] } {
   const fold = shaped.folds.get(FOLD_PREFIX + turnId);
   const compactions = shaped.compactions.get(turnId);
   return {
     ...(compactions ? { compactions } : {}),
-    ...(fold?.kind === 'worked' ? { steps: { count: fold.steps, words: fold.words, open: fold.open, toggle: () => toggleTurn(turnId) } } : {}),
+    ...(fold?.kind === 'worked' ? { steps: { words: fold.words, open: fold.open, toggle: () => toggleTurn(turnId) } } : {}),
     ...(shaped.memoryTurnId === turnId && shaped.pass ? { memory: { pass: shaped.pass, open: openDesk } } : {}),
   };
 }

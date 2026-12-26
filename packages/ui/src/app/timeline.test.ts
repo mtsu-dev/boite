@@ -5,10 +5,20 @@ import { SEEDED_THINKING, STREAMED_TOOL_INPUT, query, sendPrompt, test, waitFor,
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 
+/** Opens the steps of the last turn, once it has ended. Every test's fake numbers its turns alike, and an opened one stays so for the session. */
+async function openSteps(): Promise<void> {
+  const steps = () => document.querySelector<HTMLButtonElement>(`[data-turn="${store.openThread?.turns.at(-1)?.id}"] [data-testid=turn-steps]`);
+  await waitFor(() => store.openThread?.status === 'idle' && steps() !== null);
+  if (steps()!.getAttribute('aria-expanded') === 'false') steps()!.click();
+  flushSync();
+}
+
 test('a thinking part is folded, opens on its toggle, and a new turn shows it before the answer', async ({ app: _app }) => {
   await waitFor(() => document.querySelector('[data-thread-id="t-trace"]') !== null);
   query<HTMLButtonElement>('[data-thread-id="t-trace"]').click();
   await waitFor(() => store.openThread?.id === 't-trace');
+  // A finished turn keeps its answer: how long it worked opens the rest.
+  await openSteps();
   await waitFor(() => document.querySelector('[data-testid=thinking-part]') !== null);
 
   const toggle = query<HTMLButtonElement>('[data-testid=thinking-toggle]');
@@ -39,7 +49,9 @@ test('a thinking part is folded, opens on its toggle, and a new turn shows it be
     startedAt: expect.any(Number), finishedAt: expect.any(Number)
   });
   expect(answer?.parts[1]).toEqual({ type: 'text', text: 'what the trace panel needs' });
-  expect(document.querySelectorAll('[data-testid=thinking-part]').length).toBe(2);
+  expect(document.querySelectorAll('[data-testid=thinking-part]').length).toBe(1);
+  await openSteps();
+  await waitFor(() => document.querySelectorAll('[data-testid=thinking-part]').length === 2);
 });
 
 test('an async question waits at the top of the composer card, stacked, and its turn draws no second copy', async ({ app: _app }) => {
@@ -113,9 +125,9 @@ test('a tool card stays folded while its input arrives and reveals parsed detail
   query<HTMLButtonElement>('[data-testid=composer-send]').click();
 
   await waitFor(() => document.querySelector('[data-testid=tool-card][data-streaming=true]') !== null);
-  const card = query('[data-testid=tool-card][data-streaming=true]');
+  let card = query('[data-testid=tool-card][data-streaming=true]');
   let samples = 0;
-  while (card.dataset.streaming === 'true') {
+  while (card.isConnected && card.dataset.streaming === 'true') {
     expect(card.querySelector('[data-testid=tool-toggle]')?.getAttribute('aria-expanded')).toBe('false');
     expect(card.querySelector('[data-testid=tool-input]')).toBeNull();
     expect(card.querySelector('.line')?.textContent).toBe('Running a command');
@@ -124,7 +136,9 @@ test('a tool card stays folded while its input arrives and reveals parsed detail
   }
   expect(samples).toBeGreaterThan(1);
 
-  await waitFor(() => card.dataset.streaming === 'false');
+  await openSteps();
+  await waitFor(() => document.querySelector('[data-testid=tool-card][data-streaming=false]') !== null);
+  card = query('[data-testid=tool-card]');
   expect(card.querySelector('[data-testid=tool-toggle]')?.getAttribute('aria-expanded')).toBe('false');
   expect(card.querySelector('.disclosure-fold')?.classList.contains('open')).toBe(false);
   expect(card.querySelector('.line')?.textContent).toBe('Ran 1 command');
@@ -204,7 +218,10 @@ test('a tool card shows the diff, the markdown and the image it produced', async
   await waitFor(() => !query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
   query<HTMLButtonElement>('[data-testid=composer-send]').click();
 
-  // The edit and the read fold into one run; the screenshot a tool made stands alone.
+  // The screenshot a tool made stays with the answer: it is the point. The rest waits behind the time the turn worked.
+  await waitFor(() => document.querySelector('[data-testid=tool-card] [data-testid=tool-document-chip]') !== null);
+  await openSteps();
+  // The edit and the read fold into one run; the screenshot stands alone.
   await waitFor(() => document.querySelector('[data-testid=tool-group]')?.getAttribute('data-count') === '2' && !!document.querySelector('[data-testid=tool-document-chip]'));
   expect(document.querySelectorAll('[data-testid=tool-document-chip]')).toHaveLength(1);
   query<HTMLButtonElement>('[data-testid=tool-group-toggle]').click();
@@ -311,7 +328,9 @@ test('a permission left pending is read back on connect and answered from its ca
   expect(query('[data-testid=permission-input-text]').textContent).toContain('run.ts');
 
   query<HTMLButtonElement>('[data-testid=permission-allow]').click();
-  await waitFor(() => query('[data-testid=permission-card]').getAttribute('data-decision') === 'allow');
+  // Decided, it is a step like the call it was for: the turn ends and keeps it with them.
+  await openSteps();
+  await waitFor(() => document.querySelector('[data-testid=permission-card][data-decision=allow]') !== null);
   expect(store.pendingPermissions.some((p) => p.threadId === 't-bench')).toBe(false);
   // The receipt: the verdict, then what was allowed, on one line.
   expect(query('[data-testid=permission-verdict]').textContent?.trim()).toBe('Allowed:');

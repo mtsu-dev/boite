@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { startUi } from './lib/ui.ts';
 import { mobileAction, newMobileThread as newThreadFromList, openMobilePanel, screensSettled } from './lib/mobile.ts';
+import { openSteps } from './lib/steps.ts';
 import { closeDisplayOptions, openProjectFilter, showThreadView } from './lib/views.ts';
 
 let server: { close(): Promise<void> };
@@ -200,6 +201,7 @@ test('a compaction mark takes its own line under a long run label on a phone, ne
   const origin = await page.evaluate<string>('location.origin');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 1, mobile: true });
   await page.navigate(`${origin}/?fake=1&readability=1&open=recent`);
+  await openSteps(page, 0);
   await page.waitFor(`document.querySelector('[data-testid=tool-group-compaction]')`);
   await page.evaluate('document.fonts.ready.then(() => true)');
   const rows = await page.evaluate<Array<{ label: number; head: number; mark: number; labelBottom: number }>>(`[...document.querySelectorAll('[data-testid=tool-group-toggle]')]

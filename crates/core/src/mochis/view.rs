@@ -91,7 +91,7 @@ fn status(view: &View, mochi: &Mochi, routines: &[Routine], all_paused: bool, no
 /// The last thing it said that was not for itself.
 fn last(db: &Db, mochi: &Mochi) -> Result<Option<Said>> {
     const LONGEST: usize = 280;
-    let sql = "WHERE thread = ?1 AND status = 'done' AND data ->> 'quiet' IS NULL
+    let sql = "WHERE thread = ?1 AND status = 'done' AND data ->> 'quiet' IS NOT 1
         AND coalesce(data ->> '$.execution.operation', '') NOT IN ('compact', 'keepalive')
         ORDER BY queued DESC, rowid DESC LIMIT 3";
     for turn in db.rows::<Turn>(sql, [mochi.thread()])? {

@@ -1,7 +1,21 @@
-import { attachmentError, previewReferencesError, type Attachment, type Message, type PreviewReference } from '@boite/contracts';
+import { attachmentError, machineMoveLocks, previewReferencesError, type Attachment, type Message, type PreviewReference } from '@boite/contracts';
 import { emptyBox, returnPrompt, sentPrompt, type ComposerState } from './composer-queue';
 import type { Store } from './store.svelte';
 import { strings } from './strings';
+
+/**
+ * What a thread takes back. Edit and retry go through the core's rewind, fork
+ * through its fork, and `edits` only on a thread at rest: a turn still running
+ * is stopped first (Escape), and a prompt that waits in the queue, or is on its
+ * way to the core, would run after the edit, on the rewound thread. A
+ * persistent agent's thread rewinds like any other, but has no project to fork into.
+ */
+export function branching(store: Store, threadId: string): { forks: boolean; edits: boolean } {
+  const thread = store.openThread;
+  if (thread?.id !== threadId || machineMoveLocks(thread.machineMove) || (!thread.agentSessionId && thread.projectId === null)) return { forks: false, edits: false };
+  const composer = store.composerStates[threadId];
+  return { forks: !thread.agentSessionId, edits: !thread.archived && !store.busy && !composer?.queued.length && !composer?.sending };
+}
 
 /**
  * An edit goes on screen at once: the box empties, the edited message and what
