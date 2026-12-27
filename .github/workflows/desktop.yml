@@ -517,9 +517,8 @@ jobs:
             file=$(bun scripts/ci/android-server-bundle.ts "$RUNNER_TEMP/desktop-bundles")
             bun run --cwd apps/shell tauri signer sign --password '' --app-version "$version" "$file"
           fi
-      # Before anything leaves this runner: a refusal at publication would come after the tag and the server images.
-      - name: Signatures of the bundles
-        run: bun scripts/ci/updater-signature.ts "$RUNNER_TEMP/desktop-bundles"
+          # Before anything leaves this runner: a refusal at publication would come after the tag and the server images.
+          bun scripts/ci/updater-signature.ts "$RUNNER_TEMP/desktop-bundles"
       # Last: a phone's core is built with the bundles.
       - name: Keep the Rust core
         if: env.BOITE_CORE_KEPT != '' && steps.kept.outputs.hit != 'true' && github.ref == 'refs/heads/main'
