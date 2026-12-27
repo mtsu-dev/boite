@@ -96,7 +96,7 @@ export const fr: Translation = {
       'agent.done': 'Conversations que vous lancez, pas les sous-agents ni les mochis.',
       'agent.desktop': 'Sous Linux, après Captures de fenêtres.',
       'agent.ask': 'Tant que les questions sans arrêt sont activées.',
-      'agent.decisions': 'Tant que l’expérience Choix que vous n’avez pas demandés est activée.',
+      'agent.decisions': 'Tant que l\'expérience Choix que vous n\'avez pas demandés est activée.',
       'agent.logs': 'Tant que les agents peuvent lire les journaux de Boite. Sans skill de signalement, la ligne s\'arrête après `boite logs problems`.',
       'agent.skillList': 'Une entrée par skill, après Skills.',
       'agent.plugins': 'Par plugin installé : chaque ligne seulement quand le plugin ajoute des commandes, des skills ou un prompt, une entrée pour chacun.',

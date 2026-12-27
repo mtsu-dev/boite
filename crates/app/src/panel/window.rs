@@ -1,12 +1,12 @@
 //! The window of a program that an agent shows in the panel. It is only looked at, and no picture of it is taken until
 //! the person asks to see it.
 
-use super::{Asks, Pane, Wish, page::Page};
+use super::{Asks, Pane, Wish, cover::cover, page::Page};
 use crate::{
     app::{Order, View},
     pictures,
     sheet::{Look, Sheet, spinner},
-    texts::{CLOSE, Text},
+    texts::{CLOSE, HIDE, PICTURE, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -21,7 +21,6 @@ use egui::{
 };
 use std::time::{Duration, Instant};
 
-const BAR: f32 = 46.0;
 const FOOT: f32 = 30.0;
 /// The widest picture the core is asked for.
 const LARGEST: u32 = 2048;
@@ -99,47 +98,26 @@ impl Window {
     }
 
     /// Which window it is, and what puts it away.
-    fn head(&self, ui: &Ui, view: &View, watch: &Watched, bar: Rect, orders: &mut Vec<Order>) {
+    fn top(&self, ui: &Ui, view: &View, watch: &Watched, bar: Rect, orders: &mut Vec<Order>) {
         let (set, theme, middle) = (view.set, view.set.theme, bar.height() / 2.0);
         let mut sheet = Sheet::default();
-        let mut right = bar.width() - 10.0;
+        let mut right = bar.width();
         let closes = self.thread.map(|thread_id| Order::tell::<Close>(ThreadParams { thread_id }));
         let hides = self.seen.then(|| flip("hide"));
         for (name, order) in [(CLOSE, closes), (HIDE, hides)] {
             let Some(order) = order else { continue };
             right = sheet.button(set, right, middle, set.words.say(name), Look::Bare, order) - 4.0;
         }
-        sheet.mark(Align2::CENTER_CENTER, pos2(22.0, middle), set.icon(icon::MONITOR, 16.0, theme.muted));
+        sheet.mark(Align2::CENTER_CENTER, pos2(8.0, middle), set.icon(icon::APP_WINDOW, 16.0, theme.muted));
         let name = Theme::text(Face::Title, TEXT_BODY, theme.foreground);
-        let name = set.line(&watch.process, name, (right - 40.0).max(0.0));
-        let left = 38.0 + name.size().x + 10.0;
-        sheet.text(pos2(38.0, middle - name.size().y / 2.0), name);
+        let name = set.line(&watch.process, name, (right - 24.0).max(0.0));
+        let left = 22.0 + name.size().x + 10.0;
+        sheet.text(pos2(22.0, middle - name.size().y / 2.0), name);
         if let Some(title) = &watch.title {
             let title = set.line(title, Theme::text(Face::Text, TEXT_META, theme.muted), (right - left).max(0.0));
             sheet.text(pos2(left, middle - title.size().y / 2.0), title);
         }
         sheet.draw(ui, Id::unique("window head"), bar.min, orders);
-    }
-
-    /// What hides it until the person wants to look.
-    fn cover(ui: &Ui, view: &View, watch: &Watched, room: Rect, orders: &mut Vec<Order>) {
-        let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let (middle, wide) = (room.width() / 2.0, room.width() - 40.0);
-        let mut sheet = Sheet::default();
-        sheet.mark(Align2::CENTER_CENTER, pos2(middle, 0.0), set.icon(icon::MONITOR, 22.0, theme.muted));
-        let title = words.fill(COVER, &view.store.machine);
-        for (text, face, ink, top) in [
-            (&*title, Face::Title, theme.foreground, 32.0),
-            (&watch.process, Face::Text, theme.muted, 56.0),
-            (words.say(COVERED), Face::Text, theme.muted, 78.0),
-        ] {
-            let line = set.line(text, Theme::text(face, TEXT_BODY, ink), wide);
-            sheet.text(pos2(middle, top) - line.size() / 2.0, line);
-        }
-        let name = words.say(SHOW);
-        let wide = crate::form::button_wide(set, name);
-        sheet.button(set, middle + wide / 2.0, 116.0, name, Look::Primary, flip("show"));
-        sheet.draw(ui, Id::unique("window cover"), pos2(room.left(), room.center().y - 70.0), orders);
     }
 
     fn picture(&mut self, ui: &Ui, view: &View, watch: &Watched, room: Rect, orders: &mut Vec<Order>) {
@@ -192,6 +170,16 @@ impl Pane for Window {
         }
     }
 
+    fn has_head(&self, _: &View) -> bool {
+        self.watched().is_some()
+    }
+
+    fn head(&mut self, ui: &mut Ui, view: &View, room: Rect, orders: &mut Vec<Order>) {
+        if let Some(watch) = self.watched().cloned() {
+            self.top(ui, view, &watch, room, orders);
+        }
+    }
+
     fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
         let words = view.set.words;
         let Some(watch) = self.watched().cloned() else {
@@ -203,10 +191,11 @@ impl Pane for Window {
             return self.page.show(ui, view, self.revision, orders, |rows| rows.missing(said.as_ref()));
         };
         let whole = ui.max_rect();
-        self.head(ui, view, &watch, whole.with_max_y(whole.top() + BAR), orders);
-        let room = Rect::from_min_max(whole.min + vec2(0.0, BAR), whole.max - vec2(0.0, FOOT));
+        let room = whole.with_max_y(whole.bottom() - FOOT);
         if !self.seen {
-            return Self::cover(ui, view, &watch, room, orders);
+            let title = words.fill(COVER, &view.store.machine);
+            let said = (icon::MONITOR, [&*title, &watch.process, words.say(COVERED)]);
+            return cover(ui, view.set, ("window cover", room), said, flip("show"), orders);
         }
         self.picture(ui, view, &watch, room, orders);
         let (said, ink) = match &self.problem {
@@ -224,12 +213,9 @@ fn flip(what: &str) -> Order {
     Order::Panel(Wish::Flip(what.into()))
 }
 
-const HIDE: Text = Text("Hide", "Masquer");
-const SHOW: Text = Text("Show", "Afficher");
 const COVER: Text = Text("An agent opened a window of {} here", "Un agent a ouvert ici une fenêtre de {}");
 const COVERED: Text =
     Text("Nothing is captured until you show it.", "Rien n'est capturé tant que vous ne l'affichez pas.");
-const PICTURE: Text = Text("Live view of {}", "Vue en direct de {}");
 const ONLY: Text = Text(
     "View only: nothing you do here reaches the window.",
     "Lecture seule : vos actions ici n'agissent pas sur la fenêtre.",

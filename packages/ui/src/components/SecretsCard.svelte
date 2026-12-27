@@ -16,7 +16,7 @@
   let busy = $state<string | null>(null);
 
   function threadTitle(row: SecretHeld): string {
-    return store.threads.find(thread => thread.id === row.threadId)?.title || s.unknownThread;
+    return store.rowOf(row.threadId)?.title || s.unknownThread;
   }
 
   function limit(row: SecretHeld): string {

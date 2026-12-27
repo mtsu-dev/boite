@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { VERSION as svelteCompilerVersion } from 'svelte/compiler';
-import { lucideGlyph } from './icon-plugin.ts';
+import { lucideGlyphs } from './icon-plugin.ts';
 import { completeCatalogues } from './catalogue-plugin.ts';
 import { DurationSequencer } from './test-sequencer.ts';
 import { FlakyReporter } from './flaky-reporter.ts';
@@ -17,7 +17,7 @@ const retryFailed = process.env.BOITE_TEST_RETRY === 'failed';
  */
 export default defineConfig({
   plugins: [
-    lucideGlyph(),
+    lucideGlyphs(),
     completeCatalogues(),
     svelte(),
     {

@@ -94,7 +94,7 @@
     box-shadow: var(--shadow-e3);
     transform: rotate(-1.5deg) scale(1.03);
     transform-origin: 20% 50%;
-    animation: lift var(--dur-2) var(--ease-out-quint);
+    animation: lift var(--dur-2) var(--ease-out-quint) var(--motion-lead);
     transition:
       border-color var(--dur-2) var(--ease-out-quint),
       box-shadow var(--dur-2) var(--ease-out-quint),
@@ -143,7 +143,7 @@
     color: var(--color-muted-foreground);
     background: var(--color-surface-3);
     box-shadow: var(--shadow-e1);
-    animation: lift var(--dur-3) var(--ease-out-quint);
+    animation: lift var(--dur-3) var(--ease-out-quint) var(--motion-lead);
     transition: background var(--dur-2) var(--ease-out-quint), color var(--dur-2) var(--ease-out-quint);
   }
   .hint.armed {

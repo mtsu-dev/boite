@@ -1,11 +1,11 @@
-//! Choosing the folder of a new project among those of the machine the core runs on.
+//! Choosing the folder of a new project among those of a machine.
 
 use crate::{
-    app::Order,
-    cut,
+    app::{Order, Reached, View},
+    cut, menu,
     sheet::{Look, Setter, press},
     store::News,
-    texts::{CANCEL, Text},
+    texts::{CANCEL, MACHINE, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::projects::{Add, AddParams, Browsed};
@@ -35,8 +35,8 @@ impl Folders {
     }
 
     /// Draws it over the window. Says whether it stays.
-    pub fn show(&mut self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) -> bool {
-        let theme = set.theme;
+    pub fn show(&mut self, ui: &Ui, view: &View, orders: &mut Vec<Order>) -> bool {
+        let (set, theme) = (view.set, view.set.theme);
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.surface_2);
         let mut chosen = false;
         let shown = Modal::new(Id::unique("folders")).frame(frame).show(ui.ctx(), |ui| {
@@ -47,6 +47,7 @@ impl Folders {
                 pos2(area.right(), area.bottom() - 44.0),
             );
             self.list(ui, set, list, orders);
+            machine(ui, view, area.left_bottom(), orders);
             let path = self.at.as_ref().map(|at| at.path.clone());
             let choose = end(ui, set, area.right_bottom(), set.words.say(CHOOSE_FOLDER), Look::Primary);
             if let Some(path) = path.filter(|_| choose.1) {
@@ -99,7 +100,7 @@ impl Folders {
                     ui.painter().galley(pos2(place.left() + 12.0, place.center().y - 8.0), mark, set.theme.muted);
                     let text = set.line(*name, Theme::text(Face::Text, TEXT_BODY, set.theme.foreground), f32::INFINITY);
                     let line = Rect::from_min_max(pos2(place.left() + 38.0, place.top()), place.max - vec2(12.0, 0.0));
-                    cut::line(ui, text, line, set.theme.surface_2);
+                    cut::line(ui, text, line);
                     if pressed.clicked() {
                         orders.push(Order::Browse(Some((*path).clone())));
                     }
@@ -109,13 +110,47 @@ impl Folders {
     }
 }
 
+/// Whose folders these are, and those of which other machine a person can have instead.
+fn machine(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) {
+    let (set, machines) = (view.set, view.machines);
+    if !machines.is_several() {
+        return;
+    }
+    let ink = set.theme.foreground;
+    let name = machines.name(view.seat);
+    let text = set.line(name, Theme::text(Face::Text, TEXT_META, ink), 180.0);
+    let place = Align2::LEFT_BOTTOM.anchor_size(at, vec2(text.size().x + 66.0, 34.0));
+    let said = format!("{}: {name}", set.words.say(MACHINE));
+    let pressed = press(ui, end_id("machine"), place, &said, Look::Outline, set.theme);
+    for (mark, left) in [(icon::MONITOR, place.left() + 12.0), (icon::CHEVRON_DOWN, place.right() - 24.0)] {
+        let mark = set.icon(mark, 14.0, set.theme.muted);
+        ui.painter().galley(pos2(left, place.center().y - 7.0), mark, set.theme.muted);
+    }
+    ui.painter().galley(pos2(place.left() + 34.0, place.center().y - text.size().y / 2.0), text, ink);
+    menu::under(&pressed, |ui| {
+        for (seat, _) in machines.all() {
+            if (seat == view.seat || machines.reached(seat) == Reached::Ready)
+                && menu::choice(ui, set, seat == view.seat, machines.name(seat), None)
+            {
+                orders.push(Order::Browse(None).on(seat));
+                ui.close();
+            }
+        }
+    });
+}
+
+/// What the keyboard knows the button of this name by.
+pub fn end_id(name: &str) -> Id {
+    Id::unique(("folders", name))
+}
+
 /// A button whose lower right corner is `at`: its lower left one, and whether it was pressed.
-fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bool) {
+pub fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bool) {
     let ink = if look == Look::Primary { set.theme.accent_ink } else { set.theme.foreground };
     let text = set.line(name, Theme::text(Face::Title, TEXT_BODY, ink), f32::INFINITY);
     let size = vec2(text.size().x + 32.0, 34.0);
     let place = Align2::RIGHT_BOTTOM.anchor_size(at, size);
-    let pressed = press(ui, Id::unique(("folders", name)), place, name, look, set.theme).clicked();
+    let pressed = press(ui, end_id(name), place, name, look, set.theme).clicked();
     ui.painter().galley(place.center() - text.size() / 2.0, text, ink);
     (place.left_bottom(), pressed)
 }

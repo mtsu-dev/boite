@@ -68,13 +68,26 @@ webview builder's traffic-light position, so the shell sets their AppKit frames.
 ## WebKitGTK renderer on Linux
 
 Before the first webview, `before_webview` in
-`apps/shell/src-tauri/src/platform/posix.rs` sets
-`WEBKIT_DISABLE_DMABUF_RENDERER=1` when `disable_dmabuf` says so: the NVIDIA
-proprietary driver is loaded (`/proc/driver/nvidia/version` exists, where the
-DMA-BUF renderer paints an empty window) or Boite runs from an AppImage
-(`APPIMAGE` or `APPDIR` is set). A value the user exported, `0` included, is
-left alone, so `WEBKIT_DISABLE_DMABUF_RENDERER=0` keeps the DMA-BUF renderer in
-an AppImage.
+`apps/shell/src-tauri/src/platform/posix.rs` sets what `renderer` chooses:
+
+| Where Boite runs | What the shell sets |
+|---|---|
+| NVIDIA proprietary driver 620 or later (`/proc/driver/nvidia/version`), on Wayland | `WEBKIT_FORCE_DMABUF_RENDERER=1`, `__NV_DISABLE_EXPLICIT_SYNC=1`: the card draws |
+| That driver on X11, or an older one | `WEBKIT_DISABLE_DMABUF_RENDERER=1`: the processor draws |
+| An AppImage (`APPIMAGE` or `APPDIR` is set) on another card | `WEBKIT_DISABLE_DMABUF_RENDERER=1` |
+| Anywhere else | nothing |
+
+A `WEBKIT_DISABLE_DMABUF_RENDERER` or `WEBKIT_FORCE_DMABUF_RENDERER` the user
+exported, `0` included, is left alone and the shell sets nothing. None of what
+the shell set reaches the core or an agent.
+
+WebKitGTK turns its DMA-BUF renderer off by itself on the NVIDIA driver, whose
+older versions paint an empty window with it: hence the variable that forces it.
+Measured on one machine (Arch, Hyprland, an RTX 3070, driver 620.85, the bundled
+WebKitGTK 2.50.4, a page of 2560x1600 that scrolls): 5 images a second and 96 %
+of a core drawn by the processor, 31 and 26 % with the two variables, 32 in
+Chrome. Without the second one the window closes with `Error 71`. No other card,
+driver or desktop was tried, so an older driver and X11 keep the processor.
 
 The AppImage rule comes from a measurement on 2026-12-15: Debian 13, software
 GL driver, nightly 2.1.0-nightly.20261214.1, 1920x1080 window, the first-run tour
@@ -95,7 +108,7 @@ nightly predates the AppImage change. It left DMA-BUF enabled unless overridden.
 
 Turning compositing off helps the AppImage about as much but costs the .deb
 and drops accelerated CSS. The shell leaves compositing alone and disables
-DMA-BUF by default in AppImages and on the proprietary NVIDIA driver.
+DMA-BUF by default in AppImages.
 The page also stills its animations by itself when frames come too slowly
 ([development](development.md#slow-computers)) and loops the tour only while
 visible ([onboarding](onboarding.md#the-screens)).
@@ -110,8 +123,8 @@ visible ([onboarding](onboarding.md#the-screens)).
 | Dictation on Linux | WebKitGTK ships with media capture off and Tauri answers no permission request, so the Linux app says dictation is unavailable. A browser client on the same core can dictate. |
 | macOS window | The window keeps the native frame and traffic lights over the title bar, and a menu bar with Edit items for copy and paste. Cmd+W and Cmd+Q belong to the page (`close-surface`, the held quit); Quit in the menu is a click. |
 | Linux window | The window manager draws the native title bar and chooses the window buttons, their order, resizing and title-bar actions. The app's toolbar contains navigation and thread actions without duplicate caption buttons. |
-| Environment | A desktop launch may have no locale: the core fills in a UTF-8 `LANG` when none of `LANG`, `LC_ALL` and `LC_CTYPE` is set. The macOS terminal starts a login shell, as Terminal.app does, so `~/.zprofile` (Homebrew) is read. An AppImage's runtime, GTK and Python variables are removed from the core's environment, and so are the entries `AppRun` adds from its mount to `PATH`, `LD_LIBRARY_PATH`, `PYTHONPATH`, `PERLLIB`, `XDG_DATA_DIRS` and the Qt and GStreamer plugin paths; what the user had set there stays. Agents therefore run the system's programs on the system's libraries (`apps/shell/src-tauri/src/platform/posix.rs`): with the bundle's, a distribution's `node` and `python3` do not start. On the NVIDIA proprietary driver and inside an AppImage the Linux shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`, unless the user set it either way ([WebKitGTK renderer](#webkitgtk-renderer-on-linux)). |
-| Notifications | Linux runs `notify-send --app-name=Boite` with the title and body as arguments. On macOS, the installed app sends through `UNUserNotificationCenter` under its bundle identity, with banners also available when Boite is focused. macOS asks for authorization on the first send and respects the system setting. A bare development executable skips delivery. A click on either platform does not open the thread. `notify_supported` is false on Linux without `notify-send`: the UI then turns the switch off and says so once. |
+| Environment | A desktop launch may have no locale: the core fills in a UTF-8 `LANG` when none of `LANG`, `LC_ALL` and `LC_CTYPE` is set. The macOS terminal starts a login shell, as Terminal.app does, so `~/.zprofile` (Homebrew) is read. An AppImage's runtime, GTK and Python variables are removed from the core's environment, and so are the entries `AppRun` adds from its mount to `PATH`, `LD_LIBRARY_PATH`, `PYTHONPATH`, `PERLLIB`, `XDG_DATA_DIRS` and the Qt and GStreamer plugin paths; what the user had set there stays. Agents therefore run the system's programs on the system's libraries (`apps/shell/src-tauri/src/platform/posix.rs`): with the bundle's, a distribution's `node` and `python3` do not start. The same clean-up applies to the system's programs the shell starts itself (`notify-send`, `zenity`, `kdialog`). On the NVIDIA proprietary driver and inside an AppImage the Linux shell chooses what draws its window, unless the user did ([WebKitGTK renderer](#webkitgtk-renderer-on-linux)). |
+| Notifications | Linux runs `notify-send --app-name=Boite` with the title and body as arguments, and waits for it: one that fails is in the shell's log with what it said (`shell.notify.failed`). On macOS, the installed app sends through `UNUserNotificationCenter` under its bundle identity, with banners also available when Boite is focused. macOS asks for authorization on the first send and respects the system setting. A bare development executable skips delivery. A click on either platform does not open the thread. `notify_supported` is false on Linux without a `notify-send` that starts: the UI then turns the switch off and says so once. |
 | CLI discovery | Desktop startup adds common installation directories. It does not source shell configuration or discover arbitrary Node version-manager directories. A CLI available only in an interactive shell may remain unavailable. |
 | Provider installation | Install and login capabilities depend on each descriptor's OS profile. The bundled echo fixture does not prove a real provider's authentication or update command. See [providers](providers.md). |
 | Linux data directory | Both shell and core use `$XDG_DATA_HOME/boite2` when the variable names an absolute directory, otherwise `~/.local/share/boite2`. Empty and relative values are ignored. If the old location has a journal and the XDG location has none, both keep the old location so an upgrade preserves conversations. Data is not moved automatically. The directory remains mode 0700. `BOITE_DATA_DIR` overrides either default. |

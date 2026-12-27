@@ -313,3 +313,32 @@ test('projects sink after losing recent threads and the sidebar follows a select
     expect(page.errors()).toEqual([]);
   } finally { await page.close(); }
 }, 40_000);
+
+test('a conversation on its way stays quiet for its first moments, then shows its outline', async () => {
+  const page = await BrowserPage.launch({ url, windowSize: { width: 1280, height: 900 } });
+  try {
+    await page.waitFor(`${state}?.connection === 'ready' && document.querySelector('${id('thread-row')}')`);
+    await page.evaluate(`(async () => {
+      const { client } = ${state}, call = client.call.bind(client);
+      client.call = async (method, ...asked) => { if (method === 'threads.get') await new Promise(done => setTimeout(done, 600)); return call(method, ...asked); };
+      // How long the outline stood there unseen, then the frames that drew it.
+      window.quiet = 0; window.drawn = 0;
+      let since = null;
+      const look = () => {
+        const outline = document.querySelector('${id('thread-loading')}');
+        if (outline) {
+          since ??= performance.now();
+          if (outline.checkVisibility({ visibilityProperty: true })) drawn++;
+          else quiet = performance.now() - since;
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+      // Nothing reads an archived conversation ahead.
+      const next = (await call('threads.list', { includeArchived: true })).find(thread => thread.archived && thread.projectId);
+      void globalThis.__boiteTest.workspace.select(${state}, next.id);
+    })()`);
+    await page.waitFor(`drawn > 0 && !document.querySelector('${id('thread-loading')}')`);
+    expect(await page.evaluate<number>('quiet')).toBeGreaterThan(100);
+  } finally { await page.close(); }
+}, 30_000);

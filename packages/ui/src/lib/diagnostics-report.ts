@@ -11,14 +11,15 @@
  * (an older one) or refuses it turns the reporter off for that client.
  */
 import { RpcErrorCode, type CoreLogLevel, type DiagnosticReportRecord, type LogData, type RpcMethodName } from '@boite/contracts';
+import { beat } from './beat';
 import { RpcFailure, wasDropped, wasUnanswered, type Client, type ClientState, type ConnectionOutage, type ObservableClient } from './client';
 
 export const REPORT_BATCH = 50;
 export const REPORT_QUEUE = 200;
 export const REPORT_INTERVAL_MS = 5_000;
-/** A gap this long between two ticks of a one-second timer, while the page is visible, is a frozen interface. */
+/** A beat this late, while the page is visible, is a frozen interface. */
 const FREEZE_MS = 2_000;
-const FREEZE_TICK_MS = 1_000;
+const FREEZE_BEAT_MS = 1_000;
 /** Longer than this, the machine most likely slept: not the app's fault. */
 const SLEEP_MS = 60_000;
 const STACK_CHARS = 300;
@@ -27,16 +28,12 @@ type Timers = {
   now: () => number;
   setTimeout: (callback: () => void, ms: number) => unknown;
   clearTimeout: (handle: unknown) => void;
-  setInterval: (callback: () => void, ms: number) => unknown;
-  clearInterval: (handle: unknown) => void;
 };
 
 const browserTimers: Timers = {
   now: () => Date.now(),
   setTimeout: (callback, ms) => setTimeout(callback, ms),
   clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
-  setInterval: (callback, ms) => setInterval(callback, ms),
-  clearInterval: handle => clearInterval(handle as ReturnType<typeof setInterval>),
 };
 
 /** A stack without the page's address, which names the machine the UI was served from, cut to 300 characters. */
@@ -255,52 +252,35 @@ function watchPage(timers: Timers): () => void {
     const reporter = firstReporter();
     if (!reporter) return;
     const { message, stack } = describe(event.error ?? event.message);
-    // A native resize-loop event has no callback stack. Only record a known surface,
-    // never DOM text, routes, project identifiers or user-defined component names.
-    const screen = message.startsWith('ResizeObserver loop')
-      ? ['confirm-dialog', 'palette-input', 'activity-list', 'mobile-list', 'first-run', 'timeline']
-        .find(id => document.querySelector(`[data-testid="${id}"]`)) ?? 'other'
-      : undefined;
-    reporter.push('error', 'window', 'ui.error', `The interface hit an error: ${message}`, { data: { ...(screen ? { screen } : {}), ...(stack ? { stack } : {}), ...(where ? { at: where.slice(0, 300) } : {}) } });
+    if (message.startsWith('ResizeObserver loop')) {
+      // The browser saying that a size told on the way is told again with the next frame: nothing failed, so it is no
+      // problem of the machine, only a line of the log. It has no stack. Only record a known surface, never DOM text,
+      // routes, project identifiers or user-defined component names.
+      const screen = ['confirm-dialog', 'palette-input', 'activity-list', 'mobile-list', 'first-run', 'timeline']
+        .find(id => document.querySelector(`[data-testid="${id}"]`)) ?? 'other';
+      reporter.push('debug', 'window', 'ui.resized-late', message, { data: { screen } });
+      return;
+    }
+    reporter.push('error', 'window', 'ui.error', `The interface hit an error: ${message}`, { data: { ...(stack ? { stack } : {}), ...(where ? { at: where.slice(0, 300) } : {}) } });
   };
   const onRejection = (event: PromiseRejectionEvent) => firstReporter()?.error('window', 'ui.unhandled-rejection', event.reason, 'A background task failed and nothing handled it');
   window.addEventListener('error', onError);
   window.addEventListener('unhandledrejection', onRejection);
 
-  // A one-second tick that arrives late means the main thread was busy for the difference.
-  // Stop the tick while hidden so a page in the tray or minimized never wakes every second.
+  // A beat that comes late means the main thread was busy for the difference.
   let last = timers.now();
-  let visible = typeof document === 'undefined' || document.visibilityState === 'visible';
-  let tick: unknown = null;
-  const startTick = () => {
-    if (tick !== null) return;
-    last = timers.now();
-    tick = timers.setInterval(() => {
-      const now = timers.now();
-      const gap = now - last - FREEZE_TICK_MS;
-      last = now;
-      if (!visible || gap < FREEZE_MS || gap > SLEEP_MS) return;
-      firstReporter()?.push('warn', 'window', 'ui.frozen', `The interface stopped responding for ${seconds(gap)}`, { durationMs: gap });
-    }, FREEZE_TICK_MS);
-  };
-  const stopTick = () => {
-    if (tick === null) return;
-    timers.clearInterval(tick);
-    tick = null;
-  };
-  const onVisibility = () => {
-    visible = document.visibilityState === 'visible';
-    if (visible) startTick();
-    else stopTick();
-  };
-  document.addEventListener('visibilitychange', onVisibility);
-  if (visible) startTick();
+  const stopBeat = beat((waited) => {
+    const now = timers.now();
+    const gap = now - last - (waited ?? 0);
+    last = now;
+    if (waited === null || gap < FREEZE_MS || gap > SLEEP_MS) return;
+    firstReporter()?.push('warn', 'window', 'ui.frozen', `The interface stopped responding for ${seconds(gap)}`, { durationMs: gap });
+  }, FREEZE_BEAT_MS);
 
   return () => {
     window.removeEventListener('error', onError);
     window.removeEventListener('unhandledrejection', onRejection);
-    document.removeEventListener('visibilitychange', onVisibility);
-    stopTick();
+    stopBeat();
   };
 }
 

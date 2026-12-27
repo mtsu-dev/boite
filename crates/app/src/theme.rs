@@ -1,15 +1,33 @@
 //! How Boite looks. The values are those of `packages/ui/src/styles/tokens.css`, under the same names.
 
+mod faces;
+mod grain;
 pub mod icon;
+mod lift;
+pub mod mix;
+mod own;
+pub mod palettes;
 
 use egui::{
-    Color32, Context, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Id, Stroke, TextFormat, epaint::Shadow,
-    epaint::text::VariationCoords,
+    Color32, Context, FontId, Id, Stroke, TextFormat,
+    epaint::{self, text::VariationCoords},
 };
-use std::sync::{Arc, LazyLock};
+pub use faces::{FORMULAS, Face, INTER, OURS, OURS_CODE};
+pub use grain::Ground;
+pub use lift::raised;
+pub use own::{Family, Fonts, Own};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::LazyLock,
+};
 
-#[derive(Clone)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Theme {
+    pub dark: bool,
+    /// Over the fade and the grain of `theme/grain.rs`.
+    pub grain: bool,
+    /// Another number for each choice of fonts, whose text is not as wide.
+    letters: u32,
     pub background: Color32,
     pub frame: Color32,
     pub frame_edge: Color32,
@@ -36,6 +54,9 @@ pub struct Theme {
     pub suggestion: Color32,
     pub selection: Color32,
     pub card: Color32,
+    /// Under the code of a text, and its ink.
+    pub code: Color32,
+    pub code_ink: Color32,
     pub composer_focus: Color32,
     pub shadow: Color32,
     /// Around a switch that is off.
@@ -63,7 +84,7 @@ const fn veil(red: u8, green: u8, blue: u8, alpha: u8) -> Color32 {
 }
 
 /// The accents a person can choose from: blue, violet, rose, orange, amber, green and teal.
-const HUES: [f32; 7] = [260.0, 295.0, 355.0, 50.0, 85.0, 145.0, 190.0];
+pub const HUES: [f32; 7] = [260.0, 295.0, 355.0, 50.0, 85.0, 145.0, 190.0];
 /// Violet: the one the palettes are written with.
 pub const ACCENT: usize = 1;
 
@@ -74,10 +95,10 @@ static ACCENTED: LazyLock<Vec<(Theme, Theme)>> = LazyLock::new(|| {
         let [red, green, blue, _] = accent.to_array();
         let accent_text = oklch(text.0, text.1, hue);
         let (accent_soft, accent_edge) = (veil(red, green, blue, 46), veil(red, green, blue, 89));
-        Theme { accent, accent_soft, accent_edge, accent_text, ..theme.clone() }
+        Theme { accent, accent_soft, accent_edge, accent_text, ..*theme }
     };
     let one = |(place, hue)| match place {
-        ACCENT => (DARK.clone(), LIGHT.clone()),
+        ACCENT => (DARK, LIGHT),
         _ => (with(&DARK, hue, (0.755, 0.141)), with(&LIGHT, hue, (0.529, 0.171))),
     };
     HUES.into_iter().enumerate().map(one).collect()
@@ -85,7 +106,10 @@ static ACCENTED: LazyLock<Vec<(Theme, Theme)>> = LazyLock::new(|| {
 
 /// A colour by its lightness, its strength and its hue, as the style sheets write them.
 fn oklch(light: f32, strong: f32, hue: f32) -> Color32 {
-    let (a, b) = (strong * hue.to_radians().cos(), strong * hue.to_radians().sin());
+    oklab(light, strong * hue.to_radians().cos(), strong * hue.to_radians().sin())
+}
+
+fn oklab(light: f32, a: f32, b: f32) -> Color32 {
     let l = (light + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
     let m = (light - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
     let s = (light - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
@@ -97,6 +121,9 @@ fn oklch(light: f32, strong: f32, hue: f32) -> Color32 {
 }
 
 static DARK: Theme = Theme {
+    dark: true,
+    grain: false,
+    letters: 0,
     background: Color32::from_rgb(17, 17, 20),
     frame: Color32::from_rgb(3, 3, 6),
     frame_edge: veil(255, 255, 255, 23),
@@ -122,8 +149,10 @@ static DARK: Theme = Theme {
     suggestion: Color32::from_rgb(146, 146, 148),
     selection: veil(227, 227, 233, 46),
     card: Color32::from_rgb(25, 25, 28),
+    code: Color32::from_rgb(33, 33, 36),
+    code_ink: Color32::WHITE,
     composer_focus: veil(255, 255, 255, 51),
-    shadow: Color32::from_black_alpha(100),
+    shadow: Color32::from_black_alpha(128),
     switch_rim: Color32::from_gray(154),
     wave_think: Color32::from_rgb(117, 118, 120),
     wave_read: Color32::from_rgb(137, 137, 139),
@@ -137,6 +166,9 @@ static DARK: Theme = Theme {
 };
 
 static LIGHT: Theme = Theme {
+    dark: false,
+    grain: false,
+    letters: 0,
     background: Color32::from_rgb(243, 243, 246),
     frame: Color32::from_rgb(223, 223, 229),
     frame_edge: veil(0, 0, 0, 36),
@@ -162,8 +194,10 @@ static LIGHT: Theme = Theme {
     suggestion: Color32::from_rgb(108, 108, 111),
     selection: veil(28, 28, 35, 36),
     card: Color32::from_rgb(250, 250, 251),
+    code: Color32::WHITE,
+    code_ink: Color32::from_rgb(11, 11, 14),
     composer_focus: veil(0, 0, 0, 61),
-    shadow: Color32::from_black_alpha(26),
+    shadow: Color32::from_black_alpha(36),
     switch_rim: Color32::from_gray(95),
     wave_think: Color32::from_rgb(113, 113, 116),
     wave_read: Color32::from_rgb(104, 104, 107),
@@ -232,56 +266,84 @@ pub const RADIUS_LG: u8 = 12;
 pub const RADIUS_BUBBLE: u8 = 18;
 
 pub const TITLEBAR: f32 = 46.0;
+/// Under the button that closes the window, as on Windows, and its sign.
+pub const CAPTION_CLOSE: Color32 = Color32::from_rgb(196, 43, 28);
+pub const CAPTION_INK: Color32 = Color32::WHITE;
 pub const SIDEBAR: f32 = 312.0;
+/// The list of the settings, in its place.
+pub const NAV: f32 = 264.0;
 pub const FRAME_GAP: f32 = 8.0;
 pub const COLUMN: f32 = 820.0;
 pub const CONTROL_HEAD: f32 = 32.0;
 
-/// A weight of Inter, the fixed width face, or the icons.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Face {
-    Text,
-    /// Between the text and a title: what a control is set to.
-    Medium,
-    Title,
-    Bold,
-    Mono,
-    MonoBold,
-    Icon,
+/// What a person chose to see.
+#[derive(Clone, Copy)]
+pub struct Worn {
+    pub dark: Theme,
+    pub light: Theme,
+    pub column: f32,
+    pub hides_bars: bool,
 }
 
-impl From<Face> for FontFamily {
-    fn from(face: Face) -> Self {
-        match face {
-            Face::Text => Self::Proportional,
-            Face::Medium => Self::Name("medium".into()),
-            Face::Title => Self::Name("title".into()),
-            Face::Bold => Self::Name("bold".into()),
-            Face::Mono => Self::Monospace,
-            Face::MonoBold => Self::Name("mono-bold".into()),
-            Face::Icon => Self::Name("icon".into()),
-        }
-    }
-}
+/// How much of a bar shows while the pointer is far from it, when it does not hide.
+const BAR: f32 = 0.5;
 
 impl Theme {
     /// The one the person or the system asks for.
-    pub fn of(ctx: &Context) -> &'static Self {
-        let accent = ctx.data(|data| data.get_temp::<usize>(Id::unique("accent"))).unwrap_or(ACCENT);
-        let (dark, light) = &ACCENTED[accent.min(HUES.len() - 1)];
-        match ctx.theme() {
-            egui::Theme::Dark => dark,
-            egui::Theme::Light => light,
+    pub fn of(ctx: &Context) -> Self {
+        let dark = ctx.theme() == egui::Theme::Dark;
+        let worn = ctx.data(|data| data.get_temp::<Worn>(Id::unique("worn")));
+        let theme = worn.map_or_else(|| *Self::plain(dark, ACCENT), |worn| if dark { worn.dark } else { worn.light });
+        Self { letters: own::number(ctx), ..theme }
+    }
+
+    /// Chooses the two that are worn, one by day and one by night, and how wide a conversation is.
+    pub fn wear(ctx: &Context, worn: Worn) {
+        ctx.data_mut(|data| data.insert_temp(Id::unique("worn"), worn));
+        for (theme, look) in [(egui::Theme::Dark, &worn.dark), (egui::Theme::Light, &worn.light)] {
+            ctx.style_mut_of(theme, |style| {
+                look.visuals(&mut style.visuals);
+                style.spacing.scroll.dormant_handle_opacity = if worn.hides_bars { 0.0 } else { BAR };
+            });
         }
     }
 
-    /// Chooses the accent, by its place among the hues.
-    pub fn wear(ctx: &Context, accent: usize) {
-        ctx.data_mut(|data| data.insert_temp(Id::unique("accent"), accent));
+    /// How wide a conversation is at most.
+    pub fn column(ctx: &Context) -> f32 {
+        ctx.data(|data| data.get_temp::<Worn>(Id::unique("worn"))).map_or(COLUMN, |worn| worn.column)
     }
 
-    pub fn is_dark(&self) -> bool {
-        self.background == DARK.background
+    /// Another number for each: what is laid out with one is laid out again with the next.
+    pub fn number(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// The inks of a code: a word of the language, a value, a remark.
+    pub fn syntax(&self) -> [Color32; 3] {
+        let (share, value) = if self.dark { (0.2, oklch(0.8, 0.1, 225.0)) } else { (0.45, oklch(0.5, 0.13, 240.0)) };
+        [mix::blend(mix::number(self.accent), mix::number(self.foreground), share), value, self.subtle]
+    }
+
+    pub const fn is_dark(&self) -> bool {
+        self.dark
+    }
+
+    /// The few colours egui itself draws with.
+    fn visuals(&self, visuals: &mut egui::Visuals) {
+        visuals.selection.bg_fill = self.selection;
+        visuals.selection.stroke = Self::hairline(self.foreground);
+        visuals.text_cursor.stroke = Self::hairline(self.accent_text);
+        visuals.weak_text_color = Some(self.suggestion);
+        visuals.window_fill = self.surface_2;
+        visuals.window_stroke = Self::hairline(self.over_edge());
+        visuals.window_shadow = self.shadow();
+        visuals.popup_shadow = self.low_shadow();
+        // White letters as heavy as a browser draws them: egui thickens them.
+        if self.dark {
+            visuals.text_options.color_transfer_function = epaint::FontColorTransferFunction::Gamma(0.8);
+        }
     }
 
     /// Text as the interface sets it: its lines are 1.5 times its size.
@@ -302,29 +364,25 @@ impl Theme {
         }
     }
 
-    pub fn shadow(&self) -> Shadow {
-        Shadow { offset: [0, 6], blur: 14, spread: 0, color: self.shadow }
+    /// Under the one that is chosen among a few side by side: a step over them, and white on a light page.
+    pub fn lit(&self) -> Color32 {
+        if self.dark { self.surface_3.lerp_to_gamma(self.foreground, 0.09) } else { self.surface_2 }
     }
 
     pub fn hairline(color: Color32) -> Stroke {
         Stroke::new(1.0, color)
     }
 
-    /// Installs the faces, and the few colours egui itself draws with.
+    /// Installs the faces, and how egui itself draws.
     pub fn install(ctx: &Context) {
-        ctx.set_fonts(fonts());
+        ctx.set_fonts(faces::fonts(&Own::default()));
+        ctx.add_plugin(crate::markdown::Copied);
         for (theme, look) in [(egui::Theme::Dark, &DARK), (egui::Theme::Light, &LIGHT)] {
             ctx.style_mut_of(theme, |style| {
-                style.visuals.selection.bg_fill = look.selection;
-                style.visuals.selection.stroke = Self::hairline(look.foreground);
-                style.visuals.text_cursor.stroke = Self::hairline(look.foreground);
+                look.visuals(&mut style.visuals);
                 style.visuals.text_cursor.blink = false;
-                style.visuals.weak_text_color = Some(look.suggestion);
-                style.visuals.window_fill = look.surface_2;
-                style.visuals.window_stroke = Self::hairline(look.edge);
                 style.visuals.window_corner_radius = RADIUS_LG.into();
                 style.visuals.menu_corner_radius = RADIUS_LG.into();
-                style.visuals.popup_shadow = look.shadow();
                 style.interaction.multi_widget_text_select = true;
                 style.spacing.menu_margin = 5.into();
                 style.interaction.tooltip_delay = 0.38;
@@ -332,40 +390,4 @@ impl Theme {
             });
         }
     }
-}
-
-fn fonts() -> FontDefinitions {
-    const INTER: &[u8] = include_bytes!("../fonts/Inter-latin.ttf");
-    const INTER_REST: &[u8] = include_bytes!("../fonts/Inter-latin-ext.ttf");
-    let mut fonts = FontDefinitions::empty();
-    let mut add = |family: Face, faces: &[(&'static str, &'static [u8])], weight: Option<f32>| {
-        let names = faces.iter().map(|(name, bytes)| {
-            let name = weight.map_or_else(|| (*name).to_string(), |weight| format!("{name}-{weight}"));
-            let coords = VariationCoords::new(weight.map(|weight| (b"wght", weight)));
-            let face = FontData::from_static(bytes).tweak(FontTweak { coords, ..FontTweak::default() });
-            fonts.font_data.insert(name.clone(), Arc::new(face));
-            name
-        });
-        let names = names.collect();
-        fonts.families.insert(family.into(), names);
-    };
-    let inter = [("inter", INTER), ("inter-ext", INTER_REST)];
-    add(Face::Text, &inter, Some(400.0));
-    add(Face::Medium, &inter, Some(500.0));
-    add(Face::Title, &inter, Some(600.0));
-    add(Face::Bold, &inter, Some(700.0));
-    let geist: [(&str, &[u8]); 3] = [
-        ("geist", include_bytes!("../fonts/GeistMono-latin.ttf")),
-        ("geist-ext", include_bytes!("../fonts/GeistMono-latin-ext.ttf")),
-        ("geist-rest", include_bytes!("../fonts/GeistMono-rest.ttf")),
-    ];
-    add(Face::Mono, &geist, Some(400.0));
-    add(Face::MonoBold, &geist, Some(700.0));
-    add(Face::Icon, &[("icon", include_bytes!("../fonts/Icons.ttf"))], None);
-    let symbols = FontData::from_static(include_bytes!("../fonts/NotoSansSymbols2-pictographs.ttf"));
-    fonts.font_data.insert("symbols".into(), Arc::new(symbols));
-    for family in [Face::Text, Face::Medium, Face::Title, Face::Bold, Face::Mono, Face::MonoBold] {
-        fonts.families.entry(family.into()).or_default().push("symbols".into());
-    }
-    fonts
 }

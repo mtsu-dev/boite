@@ -2,6 +2,7 @@
 
 use crate::{
     app::Order,
+    decision::Verdict,
     diff,
     pictures::Picture,
     runs::Fold,
@@ -12,7 +13,7 @@ use crate::{
     work::Source,
 };
 use api::{
-    messages::{Decision, Document, Part, Tool, ToolStatus},
+    messages::{Document, Part, Tool, ToolStatus},
     questions::QuestionAnswer,
     steps::Deed,
 };
@@ -57,15 +58,15 @@ pub fn about(words: &Words, parts: &[Part], index: usize) -> About {
                 (_, changed) => changed,
             },
         },
-        Some(Part::Permission { tool_name, decision, .. }) => {
+        Some(Part::Permission { tool_name, decision, unanswered, .. }) => {
             // It is asked for the call before it.
             let call = parts[..index]
                 .iter()
                 .rev()
                 .find_map(|part| if let Part::Tool(call) = part { Some(call) } else { None });
-            let detail = match decision {
-                Some(Decision::Allow) => words.say(ALLOWED),
-                Some(Decision::Deny) => words.say(DENIED),
+            let detail = match Verdict::of(*decision, *unanswered) {
+                Some(Verdict::Allowed) => words.say(ALLOWED),
+                Some(verdict) => words.say(verdict.receipt()).trim_end_matches([' ', '\u{a0}', ':', '{', '}']),
                 None => "",
             };
             let name = call.and_then(subject).unwrap_or(tool_name).into();
@@ -107,7 +108,12 @@ pub fn title(call: &Tool) -> String {
     match (deed(call), subject(call)) {
         (Deed::Command, Some(line)) => line.into(),
         (_, Some(line)) => format!("{} {line}", call.name),
-        (_, None) => call.name.clone(),
+        // A tool nobody knows is told by the first words it was given.
+        (_, None) => {
+            let given = call.input.as_object().and_then(|all| all.values().find_map(|one| one.as_str()));
+            let line = given.and_then(|text| text.lines().next()).filter(|line| !line.is_empty());
+            line.map_or_else(|| call.name.clone(), |line| format!("{} {line}", call.name))
+        }
     }
 }
 
@@ -136,6 +142,17 @@ pub fn change(part: &Part) -> Vec<(diff::Side, &str)> {
     texts.flat_map(|(old, new)| diff::lines(old, new)).collect()
 }
 
+/// Whether the page only has a light copy of a call.
+pub fn is_light(part: &Part) -> bool {
+    matches!(part, Part::Tool(call)
+        if [call.input_deferred, call.output_deferred, call.documents_deferred].contains(&Some(true)))
+}
+
+/// Whether a call changed a file, or does.
+pub fn edits(call: &Tool) -> bool {
+    deed(call) == Deed::Edit && !matches!(call.status, ToolStatus::Error | ToolStatus::Denied)
+}
+
 /// Whether a step has more than its line to show.
 pub fn opens(part: &Part) -> bool {
     match part {
@@ -146,8 +163,7 @@ pub fn opens(part: &Part) -> bool {
                 || thought.text.len() > 90
         }
         Part::Tool(call) => {
-            let light = [call.input_deferred, call.output_deferred, call.documents_deferred];
-            light.contains(&Some(true))
+            is_light(part)
                 || !call.documents.is_empty()
                 || call.output.as_deref().is_some_and(|output| !output.trim().is_empty())
                 || subject(call).is_some()
@@ -185,7 +201,7 @@ impl Card<'_> {
             match document {
                 Document::Diff { path, old_text, new_text } => {
                     self.head(path);
-                    self.change(old_text, new_text);
+                    self.change(path, old_text, new_text);
                 }
                 Document::Markdown { title, text } => {
                     self.head(title.as_deref().unwrap_or_default());
@@ -223,10 +239,10 @@ impl Card<'_> {
         if self.sheet.size.y > 0.0 { self.sheet.size.y + 6.0 } else { 0.0 }
     }
 
-    fn change(&mut self, old: &str, new: &str) {
+    fn change(&mut self, path: &str, old: &str, new: &str) {
         let lines = diff::lines(old, new);
         let top = self.top();
-        let shown = diff::sheet(self.set, &lines[..lines.len().min(self.most)], self.width, 7);
+        let shown = diff::sheet(self.set, path, &lines[..lines.len().min(self.most)], self.width, 7);
         self.sheet.place(&shown, vec2(0.0, top));
         if lines.len() > self.most {
             self.more();
@@ -271,7 +287,7 @@ impl Card<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::RequestId;
+    use api::{RequestId, messages::Decision};
     use serde_json::json;
 
     fn call(name: &str, deed: Deed, input: serde_json::Value) -> Tool {

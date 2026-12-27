@@ -193,16 +193,20 @@ test('a message whose stored tool outputs exceed one frame opens compacted and r
   } finally { await harness.stop(); }
 });
 
+/** Calls that each wrote a whole file: it is in the input of the call, and its diff carries it again. */
+function heavyWrites(count: number) {
+  const file = 'generated line\n'.repeat(400_000);
+  return Array.from({ length: count }, (_, index) => ({ type: 'tool' as const, toolId: `write-${index}`, name: 'Write', status: 'done' as const,
+    input: { file_path: `out-${index}.txt`, content: file }, output: 'written',
+    documents: [{ kind: 'diff' as const, path: `out-${index}.txt`, oldText: '', newText: file }] }));
+}
+
 test('no message keeps a thread from opening: heavy inputs, documents and texts are deferred or cut, and live parts follow', async () => {
   const harness = await startTestCore();
   try {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client);
-    // A Write carries the whole file in its input, and its diff carries it again.
-    const file = 'generated line\n'.repeat(400_000);
-    const writes = Array.from({ length: 4 }, (_, index) => ({ type: 'tool' as const, toolId: `write-${index}`, name: 'Write', status: 'done' as const,
-      input: { file_path: `out-${index}.txt`, content: file }, output: 'written',
-      documents: [{ kind: 'diff' as const, path: `out-${index}.txt`, oldText: '', newText: file }] }));
+    const writes = heavyWrites(4);
     // Calls under every per-call threshold whose inputs alone still outweigh a message's budget;
     // their outputs fold away whatever their length.
     const many = Array.from({ length: 600 }, (_, index) => ({ type: 'tool' as const, toolId: `grep-${index}`, name: 'Grep', status: 'done' as const,
@@ -239,7 +243,7 @@ test('no message keeps a thread from opening: heavy inputs, documents and texts 
     expect(prose.type === 'text' && prose.text.length).toBeGreaterThan(3_500_000);
 
     const full = await client.call('messages.toolPart', { threadId, messageId: 'writes', toolId: 'write-3' });
-    expect(full.part).toMatchObject({ input: { content: file }, documents: [{ newText: file }], output: 'written' });
+    expect(full.part).toMatchObject({ input: writes[3]!.input, documents: [{ newText: writes[3]!.input.content }], output: 'written' });
     expect(full.part).not.toHaveProperty('inputDeferred');
     expect(await thrown(client.call('messages.toolPart', { threadId, messageId: 'writes', toolId: 'missing' }))).toThrow('not a tool of message');
 
@@ -247,13 +251,20 @@ test('no message keeps a thread from opening: heavy inputs, documents and texts 
     const live = client.next('message.part', event => event.messageId === 'last');
     harness.core.bus.emit('message.part', { threadId, messageId: 'last', partIndex: 1, part: writes[0]! });
     expect((await live).part).toMatchObject({ inputDeferred: true, documentsDeferred: true });
+  } finally { await harness.stop(); }
+});
 
-    // fullText returns complete prose up to RPC_MAX_FRAME_BYTES while keeping heavy tool parts deferred.
+test('fullText returns complete prose up to RPC_MAX_FRAME_BYTES while keeping heavy tool parts deferred', async () => {
+  const harness = await startTestCore();
+  try {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const light = { compactTools: true, compactToolParts: true } as const;
     const mixedText = 'x'.repeat(9_000_000);
     const mixedPos = harness.core.journal.listMessages(threadId).length;
     harness.core.journal.putMessage({
       id: 'mixed', threadId, turnId: 'heavy-turn', role: 'assistant', state: 'complete', createdAt: 99,
-      parts: [{ type: 'text', text: mixedText }, ...writes],
+      parts: [{ type: 'text', text: mixedText }, ...heavyWrites(1)],
     });
     const previewMixed = await client.call('messages.list', { threadId, from: mixedPos, limit: 1, ...light });
     expect(previewMixed.messages[0]?.parts[0]).toMatchObject({ type: 'text', omitted: expect.any(Number) });

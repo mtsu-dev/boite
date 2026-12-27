@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     app::{Order, View},
+    chords::Chord,
     composer,
     edge::{Pull, pull},
     motion::glide,
@@ -22,7 +23,7 @@ use api::{
     terminals::{Close, List, Terminal, TerminalId, TerminalParams},
     threads::ThreadParams,
 };
-use egui::{Context, CursorIcon, Event, Id, Key, Modifiers, Rect, Sense, StrokeKind, Ui, UiBuilder, lerp, pos2, vec2};
+use egui::{Context, CursorIcon, Id, Rect, Sense, StrokeKind, Ui, UiBuilder, lerp, pos2, vec2};
 
 const HEAD: f32 = 32.0;
 const LEAST: f32 = 120.0;
@@ -135,36 +136,27 @@ impl Drawer {
             return;
         };
         let full = shell.live.lock().screen.mode().contains(TermMode::ALT_SCREEN);
-        let pressed = |with: Modifiers, wanted: Key| {
-            let is = |event: &Event| matches!(event, Event::Key { key, modifiers, pressed: true, .. } if *key == wanted && modifiers.matches_exact(with));
-            ui.input_mut(|input| {
-                let count = input.events.len();
-                input.events.retain(|event| !is(event));
-                input.events.len() < count
-            })
+        let beside = if let TerminalId::Beside(_, number) = id { Some(number) } else { None };
+        let may = |id: &str, chord: Chord| {
+            let is_inside = matches!(id, "terminal-find" | "terminal-history");
+            !(full && chord.is_of_a_program()) && (is_inside || beside.is_some())
         };
-        let both = Modifiers::COMMAND | Modifiers::SHIFT;
-        let look = &mut *shell.look.lock();
-        if pressed(both, Key::F) {
-            look.find = look.find.take().xor(Some(Find::default()));
-        }
-        if pressed(both, Key::H) {
-            look.recent = look.recent.take().xor(Some(Recent::default()));
-        }
-        let TerminalId::Beside(_, number) = id else {
+        let Some(pressed) = view.store.chords.in_shell(ui, may) else {
             return;
         };
-        let wishes = [
-            (Modifiers::COMMAND, Key::N, Wish::New),
-            (Modifiers::COMMAND, Key::D, Wish::Split(false)),
-            (both, Key::D, Wish::Split(true)),
-            (Modifiers::COMMAND, Key::W, Wish::Close(number)),
-            (Modifiers::COMMAND, Key::PageDown, Wish::Step(1)),
-            (Modifiers::COMMAND, Key::PageUp, Wish::Step(-1)),
-        ];
-        let kept = |with: Modifiers, key: Key| full && !with.shift && key.name().len() == 1;
-        let wished = wishes.into_iter().filter(|(with, key, _)| !kept(*with, *key) && pressed(*with, *key));
-        orders.extend(wished.flat_map(|(.., wish)| does(wish, id)));
+        let look = &mut *shell.look.lock();
+        let wish = match (pressed, beside) {
+            ("terminal-find", _) => return look.find = look.find.take().xor(Some(Find::default())),
+            ("terminal-history", _) => return look.recent = look.recent.take().xor(Some(Recent::default())),
+            ("terminal-new", _) => Wish::New,
+            ("terminal-split", _) => Wish::Split(false),
+            ("terminal-split-vertical", _) => Wish::Split(true),
+            ("terminal-close", Some(number)) => Wish::Close(number),
+            ("terminal-next-tab", _) => Wish::Step(1),
+            ("terminal-previous-tab", _) => Wish::Step(-1),
+            _ => return,
+        };
+        orders.extend(does(wish, id));
     }
 
     /// Draws it, once the page is. Says whether how it stands was changed.

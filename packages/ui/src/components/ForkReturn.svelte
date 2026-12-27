@@ -1,22 +1,36 @@
+<script module lang="ts">
+  /** The last send, per conversation: sent again under the same id, after a lost answer or from a form that came back, it makes one letter. */
+  const attempts = new Map<string, { text: string; id: string }>();
+</script>
+
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import { clearStash, readStash, writeStash } from '../lib/prefs';
   import type { ThreadSummary } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
   let { store, thread }: { store: Store; thread: ThreadSummary } = $props();
-  let summary = $state('');
+  /** What is written stays on the device, beside the composer's stashes, until it is sent. */
+  const key = untrack(() => `fork:${store.threadKey(thread.id)}`);
+  let summary = $state(readStash(key) ?? '');
+  $effect(() => { if (summary) writeStash(key, summary); else clearStash(key); });
   let pending = $state(false);
   let sent = $state(false);
-  let open = $state(false);
-  let attempt: { text: string; id: string } | null = null;
-  const source = $derived(store.threads.find(item => item.id === thread.forkOrigin?.threadId));
+  let open = $state(untrack(() => summary !== ''));
+  const source = $derived(thread.forkOrigin ? store.rowOf(thread.forkOrigin.threadId) : undefined);
   const unavailable = $derived(store.connection !== 'ready' || thread.archived || !source || source.archived);
   async function submit() {
     if (pending || unavailable || !summary.trim() || summary.length > 4000) return;
-    if (attempt?.text !== summary) attempt = { text: summary, id: crypto.randomUUID() };
+    const last = attempts.get(key);
+    const attempt = last?.text === summary ? last : { text: summary, id: crypto.randomUUID() };
+    attempts.set(key, attempt);
     pending = true;
     try {
       const receipt = await store.mergeBack(thread.id, attempt.text, attempt.id);
-      if (receipt) { sent = true; open = false; summary = ''; attempt = null; }
+      if (!receipt) return;
+      sent = true; open = false; summary = '';
+      // Left before the answer, and written on since: the text on the device is the newer form's.
+      if (readStash(key) === attempt.text) clearStash(key);
     } finally { pending = false; }
   }
 </script>

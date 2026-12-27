@@ -121,6 +121,17 @@
   /** Nothing reaches a machine out of reach: no Stop, and Send queues what is written for its return. */
   // A running loop's bar holds the one Stop, for the turn and the loop (`ThreadActivity`).
   let stopShown = $derived(stopping && store.openThread?.activity?.loop?.status !== 'active' && !answering && !waiting && !(canSend && typed) && !machineAway(store));
+  /** When Send was last pressed, on the clock of the events. */
+  let sentAt = -Infinity;
+  /**
+   * Stop takes Send's very place as the turn begins, so the second click of a double click on Send lands on it and
+   * ended what the first had just begun. That click is let go: counted by the browser, or by the time between two
+   * taps where a phone counts none. Only that one: a third click is somebody who means Stop.
+   */
+  function stop(event: MouseEvent): void {
+    if (event.detail === 2 || (event.detail === 1 && touchScreen() && event.timeStamp - sentAt < 300)) return;
+    void store.stop();
+  }
   /** Send declines: a permission waits and the box holds something to send. */
   let declines = $derived(!answering && !waiting && canSend && declining ? declineHint(declining, store.pendingPermissions.filter((request) => request.threadId === key).length) : null);
   /** Why Answer cannot act yet: nothing picked or typed. */
@@ -449,7 +460,7 @@
   {/if}
   <!-- While a turn runs on an empty box, Stop takes Send's place; typing brings Send back, and the turn's Stop moves to the foot's line (Composer's `stopsTurn`). -->
   {#if stopShown}
-    <button type="button" class="icon quiet stop" data-testid="composer-stop" title={strings.composer.stop} aria-label={strings.composer.stop} onmousedown={keepFocus} onclick={() => void store.stop()}>
+    <button type="button" class="icon quiet stop" data-testid="composer-stop" title={strings.composer.stop} aria-label={strings.composer.stop} onmousedown={keepFocus} onclick={stop}>
       <Square size={12} strokeWidth={2.5} />
     </button>
   {/if}
@@ -475,7 +486,7 @@
     aria-label={waiting ? strings.composer.sendWhenLoaded : strings.composer.send}
     disabled={!canSend}
     onmousedown={keepFocus}
-    onclick={() => onsubmit()}
+    onclick={(event) => { sentAt = event.timeStamp; onsubmit(); }}
   >
     {#if waiting}<LoaderCircle size={16} strokeWidth={2.25} class="spinner" />{:else}<ArrowUp size={16} strokeWidth={2.25} />{/if}
   </button>

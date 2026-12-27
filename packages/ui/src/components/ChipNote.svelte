@@ -60,8 +60,8 @@
     font-weight: 400;
     line-height: 1.5;
     white-space: normal;
-    animation: pop var(--motion-duration) var(--motion-curve);
+    animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
-  .chip-note.closing { animation: pop-out var(--motion-duration) var(--motion-curve); }
+  .chip-note.closing { animation: pop-out var(--motion-duration) var(--motion-curve) var(--motion-lead); }
   .chip-note:global([data-mobile-sheet='true']) { max-width: none; padding: 14px 16px; font-size: var(--text-md); }
 </style>

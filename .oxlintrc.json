@@ -21,6 +21,10 @@
     {
       "files": ["crates/browser/src/*.js"],
       "rules": { "no-unused-expressions": "off" }
+    },
+    {
+      "files": ["crates/app/src/panel/design/*.js"],
+      "rules": { "no-unused-vars": "off" }
     }
   ],
   "ignorePatterns": [

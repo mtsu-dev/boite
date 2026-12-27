@@ -70,7 +70,7 @@
 {#each running as task (task.id)}
   <div class="task">
     <CircleDot size={14} /><span>{task.description}</span>
-    {#if store.connection === 'ready'}<span class="time">{elapsed(secondClock.now - task.startedAt)}</span>{/if}
+    {#if store.connectionShown === 'ready'}<span class="time">{elapsed(secondClock.now - task.startedAt)}</span>{/if}
   </div>
 {/each}
 {#if files.length}
@@ -103,7 +103,7 @@
   <button type="button" class="ghost trace" data-testid="work-trace" onclick={() => { close(); store.panel.open('trace'); }}>
     <ListTree size={15} />{strings.thread.trace}
     {#if process}<span class="exe ui-label">{process.exe.split(/[\\/]/).at(-1)}</span>{/if}
-    {#if thread.load}<span class="time">{thread.load.processes} {strings.trace.active}</span>{/if}
+    {#if thread.load}<span class="time">{strings.trace.active(thread.load.processes)}</span>{/if}
   </button>
 {/if}
 

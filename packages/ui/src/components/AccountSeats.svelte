@@ -309,7 +309,7 @@
     gap: 1px;
     align-self: stretch;
     margin: var(--space-3) -6px 0;
-    animation: unfold var(--dur-2) var(--ease-out-quint);
+    animation: unfold var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
   /* Every overlay's section head (Menu.svelte): the accounts read as their own group, apart from the models. */
   .section-head {

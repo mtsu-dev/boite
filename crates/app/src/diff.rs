@@ -1,15 +1,58 @@
 //! What changed between two texts: the lines that went and those that came, and how they are drawn.
 
+mod change;
+mod laid;
+mod script;
+mod words;
+
+pub use change::Change;
+pub use laid::Laid;
+
 use crate::{
     sheet::{Setter, Sheet},
     theme::{Face, TEXT_META, Theme},
+    tint::language,
 };
-use egui::{Color32, CornerRadius, Rect, pos2, text::LayoutJob, vec2};
+use egui::{Color32, CornerRadius, Rect, Vec2, pos2, text::LayoutJob, vec2};
+use script::{Step, steps};
+use serde::{Deserialize, Serialize};
 
 pub const CODE: f32 = 13.0;
 pub const LEADING: f32 = 21.0;
-/// More pairs of lines than this are not compared one by one: what is between the ends all went, and all came.
-const PAIRS: usize = 1 << 20;
+/// Under this, two columns of code are too narrow to read.
+const COLUMNS: f32 = 560.0;
+
+/// How a person reads the changes, in every file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ways {
+    /// What went beside what came.
+    pub split: bool,
+    pub wrap: bool,
+    /// White space does not count.
+    pub ignore: bool,
+}
+
+impl Default for Ways {
+    fn default() -> Self {
+        Self { split: false, wrap: true, ignore: false }
+    }
+}
+
+impl Ways {
+    pub fn fits(width: f32) -> bool {
+        width >= COLUMNS
+    }
+
+    /// The same in that room.
+    pub fn within(self, width: f32) -> Self {
+        Self { split: self.split && Self::fits(width), ..self }
+    }
+
+    const fn wraps(self) -> bool {
+        self.wrap || self.split
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -19,40 +62,18 @@ pub enum Side {
 
 /// The lines two texts do not share, in their order.
 pub fn lines<'a>(old: &'a str, new: &'a str) -> Vec<(Side, &'a str)> {
-    let (mut old, mut new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
-    let same = old.iter().zip(&new).take_while(|(old, new)| old == new).count();
-    (old, new) = (old.split_off(same), new.split_off(same));
-    while !old.is_empty() && old.last() == new.last() {
-        old.pop();
-        new.pop();
-    }
-    let gone = |line: &&'a str| (Side::Gone, *line);
-    let come = |line: &&'a str| (Side::Come, *line);
-    if old.len() * new.len() > PAIRS {
-        return old.iter().map(gone).chain(new.iter().map(come)).collect();
-    }
-    // How many lines the two share from a pair of places to their ends.
-    let wide = new.len() + 1;
-    let mut shared = vec![0_u32; (old.len() + 1) * wide];
-    for a in (0..old.len()).rev() {
-        for b in (0..new.len()).rev() {
-            let (down, right) = (shared[(a + 1) * wide + b], shared[a * wide + b + 1]);
-            shared[a * wide + b] = if old[a] == new[b] { shared[(a + 1) * wide + b + 1] + 1 } else { down.max(right) };
+    let (old, new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+    let (mut gone, mut come) = (old.iter(), new.iter());
+    let changed = |step| match step {
+        Step::Same => {
+            gone.next();
+            come.next();
+            None
         }
-    }
-    let (mut a, mut b, mut changed) = (0, 0, Vec::new());
-    while a < old.len() || b < new.len() {
-        if a < old.len() && b < new.len() && old[a] == new[b] {
-            (a, b) = (a + 1, b + 1);
-        } else if b == new.len() || a < old.len() && shared[(a + 1) * wide + b] >= shared[a * wide + b + 1] {
-            changed.push(gone(&old[a]));
-            a += 1;
-        } else {
-            changed.push(come(&new[b]));
-            b += 1;
-        }
-    }
-    changed
+        Step::Gone => gone.next().map(|line| (Side::Gone, *line)),
+        Step::Come => come.next().map(|line| (Side::Come, *line)),
+    };
+    steps(&old, &new).into_iter().filter_map(changed).collect()
 }
 
 /// How many came, and how many went.
@@ -73,25 +94,39 @@ pub fn tally(set: &Setter, (come, gone): (usize, usize)) -> std::sync::Arc<egui:
 }
 
 /// Lines under each other, each on the ground of its side, with round corners at both ends.
-pub fn sheet(set: &Setter, lines: &[(Side, &str)], width: f32, corner: u8) -> Sheet {
+pub fn sheet(set: &Setter, path: &str, lines: &[(Side, &str)], width: f32, corner: u8) -> Sheet {
     let mut sheet = Sheet::default();
-    let mut format = Theme::text(Face::Mono, CODE, set.theme.foreground);
-    format.line_height = Some(LEADING);
     let runs: Vec<_> = lines.chunk_by(|(one, _), (next, _)| one == next).collect();
     for (number, run) in runs.iter().enumerate() {
-        let (sign, wash) = match run[0].0 {
-            Side::Gone => ('-', set.theme.gone),
-            Side::Come => ('+', set.theme.come),
+        let side = run[0].0;
+        let (sign, wash) = match side {
+            Side::Gone => ("- ", set.theme.gone),
+            Side::Come => ("+ ", set.theme.come),
         };
-        let text: Vec<_> = run.iter().map(|(_, line)| format!("{sign} {line}")).collect();
-        let said = set.text(text.join("\n"), format.clone(), width - 22.0);
-        let top = sheet.size.y;
+        // What came in the place of each line that went, and the words that are not in both.
+        let other = match side {
+            Side::Gone => runs.get(number + 1),
+            Side::Come => number.checked_sub(1).map(|before| &runs[before]),
+        };
+        let (mut text, mut marks) = (String::new(), Vec::new());
+        for (nth, (_, line)) in run.iter().enumerate() {
+            text += if nth == 0 { "" } else { "\n" };
+            text += sign;
+            let facing = other.and_then(|other| other.get(nth)).and_then(|(_, facing)| words::changed(line, facing));
+            let own = facing.map(|[own, _]| own).unwrap_or_default();
+            marks.extend(own.into_iter().map(|mark| mark.start + text.len()..mark.end + text.len()));
+            text += line;
+        }
+        let (mut said, top) = (Sheet::default(), sheet.size.y);
+        let marked = (marks, laid::ground(set.theme, Some(side)));
+        let of = (laid::format(set), width - 22.0);
+        let size = said.code(set, pos2(11.0, top), (text, marked), language(path, None), of);
         let (first, last) = (number == 0, number + 1 == runs.len());
         let round = |end: bool| if end { corner } else { 0 };
         let corners = CornerRadius { nw: round(first), ne: round(first), sw: round(last), se: round(last) };
-        let ground = Rect::from_min_size(pos2(0.0, top), vec2(width, said.size().y));
+        let ground = Rect::from_min_size(pos2(0.0, top), vec2(width, size.y));
         sheet.fill(ground, corners, wash, Color32::TRANSPARENT);
-        sheet.text(ground.min + vec2(11.0, 0.0), said);
+        sheet.place(&said, Vec2::ZERO);
     }
     sheet
 }

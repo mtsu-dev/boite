@@ -20,6 +20,8 @@ test('a held prompt resumes once on its owning store, retaining input and execut
   const held = client.holdAfterRestart('t-trace', 'keep this exact prompt');
   await store.open('t-trace');
   await expect(client.call('threads.archive', { threadId: held.threadId, onlyIfIdle: true })).rejects.toThrow('threadId: a turn is still running; expected an idle conversation family');
+  await store.archive(held.threadId, true);
+  expect(store.error).toBe(`An agent is still at work in "${store.openThread!.title}". Wait for its end, or stop it.`);
   const before = store.openThread!.messages.filter(message => message.turnId === held.id && message.role === 'user');
   const spy = vi.spyOn(client, 'call');
   view = mount(ThreadRecovery, { target: document.body, props: { store } });
@@ -102,8 +104,8 @@ test('the core\'s no-quota reason after a switch reads in the user\'s language',
     expect(document.body.textContent).not.toContain('The quota reset time is unknown.');
     await setLocaleSetting('fr');
     flushSync();
-    expect(document.body.textContent).toContain('Le compte ou le modèle choisi n’a plus de quota confirmé.');
-    expect(document.body.textContent).not.toContain('L’heure de réinitialisation du quota est inconnue.');
+    expect(document.body.textContent).toContain('Le compte ou le modèle choisi n\'a plus de quota confirmé.');
+    expect(document.body.textContent).not.toContain('L\'heure de réinitialisation du quota est inconnue.');
     expect(document.body.textContent).not.toContain(LIMIT_SWITCH_NO_QUOTA);
   } finally { await setLocaleSetting('en'); }
 });

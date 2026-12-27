@@ -28,7 +28,7 @@ function worker(code = source, cacheNames = ['boite-ui-v1', 'another-app'], lang
   const put = vi.fn().mockResolvedValue(undefined);
   const cached = new Response('previous shell');
   const cache = { put, match: vi.fn().mockResolvedValue(cached), addAll: vi.fn().mockResolvedValue(undefined) };
-  const caches = { open: vi.fn().mockResolvedValue(cache), keys: vi.fn().mockResolvedValue(cacheNames), delete: vi.fn().mockResolvedValue(true) };
+  const caches = { open: vi.fn().mockResolvedValue(cache), match: vi.fn().mockResolvedValue(undefined), keys: vi.fn().mockResolvedValue(cacheNames), delete: vi.fn().mockResolvedValue(true) };
   const fetch = vi.fn().mockResolvedValue(new Response('current shell'));
   const setAppBadge = vi.fn().mockResolvedValue(undefined);
   const clearAppBadge = vi.fn().mockResolvedValue(undefined);
@@ -158,7 +158,7 @@ test('a core slower than the patience gets the cached shell now and its answer k
     sw.fetch.mockReturnValue(new Promise<Response>((resolve) => { land = resolve; }));
     const request = { method: 'GET', mode: 'navigate', url: 'https://boite.test/', headers: new Headers() };
     const answered = sw.emit('fetch', { request }) as Promise<Response>;
-    await vi.advanceTimersByTimeAsync(2500);
+    await vi.advanceTimersByTimeAsync(100);
     expect(await (await answered).text()).toBe('previous shell');
     expect(sw.put).not.toHaveBeenCalled();
     land(new Response('current shell'));
@@ -224,20 +224,30 @@ test('installation also caches the one catalogue this device speaks, so an offli
 test('activation keeps other apps caches and RPC is never handled', async () => {
   const sw = worker();
   await sw.emit('activate');
-  expect(sw.caches.delete).toHaveBeenCalledExactlyOnceWith('boite-ui-v1');
+  expect(sw.caches.delete).not.toHaveBeenCalledWith('another-app');
   await sw.emit('fetch', { request: { method: 'GET', mode: 'cors', url: 'https://boite.test/rpc', headers: new Headers() } });
   expect(sw.fetch).not.toHaveBeenCalled();
 });
 
-test("a build's worker opens a cache of its own, and activating it drops the previous build's files", async () => {
+test("a build's worker opens a cache of its own, and activating it leaves of the others the previous build's alone", async () => {
   const stamped = stampWorkerCache(source, '0123456789abcdef');
   expect(stamped).not.toBe(source);
-  const sw = worker(stamped, ['boite-ui-v6', 'boite-ui-v7-fedcba9876543210', 'boite-ui-v7-0123456789abcdef', 'another-app']);
+  const names = ['boite-ui-v6', 'boite-ui-v7-fedcba9876543210', 'boite-ui-v8-0123456789abcdef', 'another-app'];
+  const sw = worker(stamped, names);
 
   await sw.emit('install');
-  expect(sw.caches.open).toHaveBeenCalledWith('boite-ui-v7-0123456789abcdef');
+  expect(sw.caches.open).toHaveBeenCalledWith('boite-ui-v8-0123456789abcdef');
   await sw.emit('activate');
-  expect(sw.caches.delete.mock.calls.map(([name]) => name)).toEqual(['boite-ui-v6', 'boite-ui-v7-fedcba9876543210']);
+  expect(sw.caches.delete.mock.calls.map(([name]) => name)).toEqual(['boite-ui-v6']);
+
+  // A page of the build before opens a part it has not shown yet, which the core no longer has.
+  sw.cache.match.mockResolvedValue(undefined);
+  sw.fetch.mockResolvedValue(new Response('not found', { status: 404 }));
+  sw.caches.match.mockImplementation(async () => new Response('settings of the build before'));
+  const ask = (path: string) => sw.emit('fetch', { request: { method: 'GET', mode: 'cors', url: `https://boite.test${path}`, headers: new Headers() } }) as Promise<Response>;
+  expect(await (await ask('/assets/SettingsShell-old.js')).text()).toBe('settings of the build before');
+  // A font keeps its name from one build to the next: that of this build is asked for.
+  expect((await ask('/fonts/Inter-greek.woff2')).status).toBe(404);
 
   // A second build is a different file, which is what makes the browser install it.
   expect(stampWorkerCache(source, 'fedcba9876543210')).not.toBe(stamped);

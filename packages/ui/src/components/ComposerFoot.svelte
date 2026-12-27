@@ -48,7 +48,7 @@
   let permissions = $derived(thread ? store.pendingPermissions.filter((request) => request.threadId === thread.id) : []);
   let permission = $derived(permissions[0] ?? null);
   /** What this thread's subagents wait on approval for: the thread's row says "Needs you", so the ask shows here, where it is read. */
-  let kids = $derived(thread ? new Map(store.threads.filter((row) => row.parentThreadId === thread.id && !row.archived).map((row) => [row.id, row] as const)) : null);
+  let kids = $derived(thread ? new Map(store.glances.childrenOf(thread.id).map(({ id, row }) => [id, row] as const)) : null);
   let childAsks = $derived(kids?.size ? store.pendingPermissions.filter((request) => kids.has(request.threadId)) : []);
 
   let open = $state(false);
@@ -75,7 +75,7 @@
     {#if queued}
       <ComposerQueue queued={queued.queued}
         disabled={queued.sending || blocked}
-        paused={queued.paused} sending={queued.sending} outgoing={queued.outgoing ?? 0} connected={store.connection === 'ready'} {machine} starts={!thread}
+        paused={queued.paused} sending={queued.sending} outgoing={queued.outgoing ?? 0} connected={store.connectionShown === 'ready'} {machine} starts={!thread}
         {sendNow}
         {onrestore} onremove={(at) => store.removeQueued(key, at)} onretry={(at) => store.retryQueued(key, at)}
         {onsendnow} />
@@ -126,7 +126,7 @@
     border-bottom: none;
     border-radius: var(--foot-radius) var(--foot-radius) 0 0;
     background: var(--color-composer-surface);
-    animation: rise var(--motion-duration) var(--motion-curve);
+    animation: rise var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
   .foot.alone { margin-bottom: 8px; border-bottom: 1px solid var(--color-composer-edge); border-radius: var(--foot-radius); }
   .foot:not(:has(.foot-row)) { display: none; }

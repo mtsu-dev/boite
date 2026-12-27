@@ -1,24 +1,28 @@
 //! What the window does about each piece of news. What there is to know of one is written down by the store, which is
 //! called by name here.
 
-use super::{App, Shown};
+use super::{App, HOME, Order, Shown, keeping, regions::Region, telling};
 use crate::{
-    back,
+    desk::update::Updater,
     export::{self, Export, To},
     facts::Fact,
-    files::Given,
-    mochis::{self, Here, Sheet},
-    panel, portraits,
-    store::{Change, Conversation, Message, News, Said},
+    mochis::{self, Here, Sheet, merge::Merging},
+    pages::{self, accounts},
+    panel::{self, Brought, Saving, Surface},
+    pictures, portraits, secret,
+    shown::Held,
+    store::{Change, News, Said},
+    whip,
 };
 use api::{
-    MessageId, ThreadId,
-    accounts::{Named, SignIn},
+    ThreadId,
+    accounts::{Named, Remove},
     composer::Queued,
     core::CoreInfo,
+    group,
     mcp::{self, SignInState},
-    messages::Attachment,
     projects::{Project, SetCategory, SetCategoryParams},
+    settings, talk,
     threads::Thread,
     turns::Turn,
 };
@@ -28,24 +32,58 @@ use egui::Context;
 impl App {
     pub(super) fn hear(&mut self, ctx: &Context, news: News) {
         match news {
+            News::People(heard) => self.met(heard),
             News::Store(change) => {
                 let asks = self.store.asks_anew(&change);
+                let waits = telling::waits(&change);
+                let keeps = keeping::is_on(&self.store);
                 self.store.apply(change);
+                if keeping::is_on(&self.store) != keeps {
+                    self.ask_apps();
+                }
+                self.meet();
+                self.tell_waits(ctx, waits);
                 if asks {
                     self.requests();
                 }
+                self.catch_up(ctx);
             }
             News::Said(thread, said) => self.store.said(thread, said),
-            News::Connected(core) => self.connected(*core),
-            News::Refused(reason) => self.store.problem = Some(reason),
-            News::Done => {}
+            News::Connected(core) => {
+                pictures::again(ctx);
+                self.connected(*core);
+            }
+            News::Refused(reason) => {
+                self.store.problems.say(reason);
+                self.give_up_early();
+            }
+            News::Apps(thread, apps) => self.kept_apps(thread, apps),
+            News::Done | News::Inside => {}
+            News::Update(heard) => self.updated(ctx, heard),
+            News::Then(order) => drop(self.obey(ctx, *order)),
+            News::Left(thread, kind, problem) => self.left((thread, kind), problem),
+            News::Returned(thread, problem) => {
+                self.forked.hear(thread, problem.is_none());
+                problem.into_iter().for_each(|problem| self.store.problems.say(problem.message));
+            }
+            News::Mailbox(id, page) => {
+                if let Some(url) = page {
+                    self.store.mailbox = Some(id);
+                    ctx.open_url(egui::OpenUrl::new_tab(url));
+                }
+            }
+            News::Wrong(line) => self.wrong(&line),
 
             News::Projects(projects) => {
                 projects.iter().for_each(|project| portraits::fetch_logo(ctx, &self.link, project));
+                self.ask_incidents(projects.iter().map(|project| project.id).collect());
                 self.store.apply(Change::Projects(projects));
             }
             News::Project(project) => {
                 portraits::fetch_logo(ctx, &self.link, &project);
+                if self.store.project(project.id).is_none() {
+                    self.ask_incidents(vec![project.id]);
+                }
                 self.store.apply(Change::Project(project));
             }
             News::Begun(project) => self.begun(project),
@@ -53,30 +91,79 @@ impl App {
                 self.tell::<SetCategory>(SetCategoryParams { project_id, category_id: Some(category) });
             }
             News::Joined(account) => {
-                self.tell::<SignIn>(Named { account_id: account.id });
+                let sign_in = accounts::enter(ctx, &self.store, &account);
                 self.store.apply(Change::Account(account));
+                if let Some(order) = sign_in {
+                    self.obey(ctx, order);
+                }
             }
 
+            News::NotJoined(account_id, reason) => {
+                self.store.problems.say(reason);
+                self.tell::<Remove>(Named { account_id });
+            }
+            News::Cleared(agent, state) => {
+                if let Some(order) = accounts::cleared(ctx, &self.store, &agent, &state) {
+                    self.obey(ctx, order);
+                }
+            }
+
+            News::Handed(mark, taken, news) => {
+                self.store.facts.settle(mark, taken);
+                self.hear(ctx, *news);
+            }
             News::Learned(fact) => self.learned(fact),
             // Something the page shows changed, and no event says what.
             News::Stale => self.ask_page(),
+            News::Group => {
+                self.ask_group();
+                self.ask_page();
+            }
+            News::Today(past) => self.store.today = Some(*past),
             News::Sign(sign) => self.sign(ctx, sign),
 
             News::MochisChanged => self.mochis_changed(),
             News::Made(agent_id) => drop(self.obey(ctx, mochis::meet(agent_id))),
-            News::Met(thread) => self.visit(Shown::Thread(thread)),
+            News::Met(thread, what) => {
+                self.visit(Shown::Thread(thread));
+                if what.is_some() {
+                    self.obey(ctx, Order::Mochi(what));
+                }
+            }
+            News::Goes(heard) => {
+                let order = mochis::moves::hear(self.words, &mut self.store, *heard);
+                if let Some(order) = order {
+                    self.obey(ctx, order);
+                }
+            }
+            News::Targets(thread, found) => {
+                if let Some((_, waits)) = self.store.targets.as_mut().filter(|(of, _)| *of == thread) {
+                    *waits = Some(found);
+                }
+            }
+            News::Copy(text) => ctx.copy_text(text),
 
             News::Created(thread, prompt) => self.created(*thread, prompt),
-            News::NotSent(shown, prompt, reason) => {
-                self.composer.drafts.of(shown).back(prompt);
-                self.store.problem = Some(reason);
+            News::Apart(project, shown, prompt) => {
+                self.store.apply(Change::Project(project));
+                self.begin(shown, prompt);
             }
+            News::Cold(thread, said) => drop(self.weighed(ctx, thread, said)),
+            News::NotSent(shown, prompt, reason) => {
+                self.composer.drafts.of(shown).not_begun(prompt);
+                self.store.problems.say(reason);
+            }
+            News::Answered(shown) => self.composer.drafts.of(shown).answered(),
             News::NotSentAgain(thread, prompt, files, reason) => {
-                self.give_back(Shown::Thread(thread), &prompt, files);
-                self.store.problem = Some(reason);
+                self.give_back(Shown::Thread(thread), prompt, files);
+                self.store.problems.say(reason);
             }
             News::Chosen(thread, problem) => self.chosen(thread, problem),
-            News::ThreadGone(thread) => {
+            News::ThreadGone(thread, for_good) => {
+                // One that was deleted or left with its project can come back, and so does what was typed there.
+                if for_good {
+                    self.store.typed.forget(thread);
+                }
                 self.store.apply(Change::ThreadGone(thread));
                 if self.shown == Shown::Thread(thread) {
                     self.shown = Shown::Nothing;
@@ -84,10 +171,14 @@ impl App {
             }
 
             News::Opened(open) => drop(self.opened(open)),
-            News::Older(thread, older, before) => self.prepend(thread, older, before),
-            News::Turn(turn) => self.turned(turn),
+            News::Older(thread, asked, older) => self.prepend(thread, asked, older),
+            News::Turn(turn) => {
+                self.tell_ended(ctx, &turn);
+                self.turned(turn);
+            }
             News::Turned(thread) if self.shown == Shown::Thread(thread) => self.open(thread, None),
-            News::TakenBack(open, prompt, files) => self.taken_back(open, &prompt, files),
+            News::TakenBack(open, prompt, files) => self.taken_back(open, prompt, files),
+            News::Replaced(thread, message, prompt, answer) => self.replaced(thread, message, *prompt, answer),
             News::Again(open, prompt, files) => self.again(open, prompt, files),
             News::Stirred(thread) if self.shown == Shown::Thread(thread) => {
                 self.panel.again();
@@ -102,61 +193,133 @@ impl App {
 
             News::Box(heard) => {
                 let problem = self.composer.hear(ctx, &self.link, *heard);
-                self.store.problem = problem.or(self.store.problem.take());
+                problem.into_iter().for_each(|why| self.store.problems.say(why));
+                self.shown = self.composer.drafts.named(self.shown);
+                self.hand_on();
             }
             News::Unsent(records, last) => {
                 records.into_iter().for_each(|record| self.composer.drafts.hear(record));
+                self.shown = self.composer.drafts.named(self.shown);
+                self.composer.drafts.carried.has_boxes |= last.is_none();
                 last.into_iter().for_each(|last| self.unsent(Some(last)));
             }
             News::Exported(export, Some(before)) => export.read(&self.link, Some(before)),
             News::Exported(export, None) => drop(self.exported(ctx, &export)),
+            News::Notice(heard) => self.noticed(ctx, heard),
+            News::Memory(event) => self.toasts.memory.hear(*event),
+            News::Secret(heard) => {
+                let waits = telling::keys(&heard);
+                if secret::hear(&mut self.store, &mut self.composer.secret, heard) {
+                    self.timeline.renew();
+                    self.ask_page();
+                }
+                self.tell_waits(ctx, waits);
+            }
             News::Aside(answer) => {
                 if let Some(aside) = &mut self.composer.aside {
                     aside.hear(answer);
                 }
             }
+            News::Voice(told) => self.composer.listen(ctx, self.shown, told),
+            News::Microphones(names) => self.pages.voice.input.names = Some(names),
+            News::Fonts(own) => self.store.fonts.wear(ctx, &own),
+            News::Presence(heard) => self.own_mut().presence.hear(heard),
+            News::Whipped => {
+                self.store.cracks += 1;
+                self.own_mut().presence.cracks();
+            }
+            News::Unwhipped => whip::count(&self.link, None),
             News::Shells(thread, list) => self.drawer.listed(&mut self.sidebar.kept.shells, thread, list),
             News::Panel(heard) => self.panel.hear((&self.link, &self.store), heard),
-            News::Told(told) => self.told(&told),
-            News::Picture(picture, image) => image.into_iter().for_each(|image| picture.keep(ctx, image)),
+            News::File(saving) => self.saving(saving),
+            News::Told(told) => self.told(ctx, &told),
+            News::Picture(picture, image) => picture.keep(ctx, image),
+            News::Taken(taken) => self.taken(ctx, taken),
             News::Portrait(name, image) => portraits::keep(ctx, name, image),
             News::Browsed(folder) => {
-                if let Some(folders) = &mut self.folders {
+                if let Some(folders) = self.folders.as_mut().filter(|_| self.asks == self.hub.seat) {
                     folders.found(folder);
                 }
             }
+            News::Allowed(project, apps) => drop(self.store.allowed.insert(project, apps)),
+            News::Imports(heard) => {
+                if let Some(thread) = self.imports.as_mut().and_then(|dialog| dialog.hear(heard)) {
+                    self.imports = None;
+                    self.created(*thread, None);
+                }
+            }
+            News::Page(address) => self.browse(ctx, &address),
+            News::Web(page, event) => drop(self.surfed(ctx, &page, &event)),
+            News::Framed(thread, which, served) => drop(self.framed(thread, which, served)),
+            News::Fetched(thread, which, want, Ok(step)) => drop(self.had(ctx, thread, which, want, step)),
+            News::Fetched(thread, which, want, Err(why)) => {
+                self.store.said(thread, Said::File(which, Some(Held::Failed(want, why))));
+            }
+            News::Located(thread, path, with, found) => drop(self.located(thread, &path, with, &found)),
             News::Found(found) => {
                 if let Some(search) = &mut self.search {
-                    search.hear(found);
+                    search.hear(self.hub.seat, found);
                 }
             }
         }
-        self.land();
+        if !self.is_beside() {
+            self.land();
+        }
     }
 
-    /// The window shows something as soon as there is a project: the last one.
-    fn land(&mut self) {
-        if self.shown == Shown::Nothing
-            && let Some(project) = self.store.projects.iter().max_by_key(|project| project.created_at.0)
-        {
-            self.shown = Shown::Draft(project.id);
+    /// The file says what became of it itself while it is in view.
+    fn saving(&mut self, saving: Saving) {
+        let (thread, file) = saving.surface();
+        let seen = self.shown == Shown::Thread(thread) && self.sidebar.kept.panel.shows(thread, &file);
+        let problem = saving.hear(&self.link, &self.store, self.words);
+        problem.filter(|_| !seen).into_iter().for_each(|why| self.store.problems.say(why));
+        self.panel.again();
+    }
+
+    /// The window shows something as soon as it is known where it opens.
+    pub(super) fn land(&mut self) {
+        if self.settles() && self.shown == Shown::Nothing && self.store.is_told() {
+            self.shown = Shown::draft_of(self.home());
         }
     }
 
     /// Everything is asked again: the core is new, or was away.
     fn connected(&mut self, core: CoreInfo) {
+        self.name_machine(&core);
         self.store.connected(core);
+        self.stood();
         self.composer.drafts.again();
         self.panel.again();
         self.drawer.again();
         self.store.shells.again(&self.link);
+        self.looks.again();
+        self.store.introduced.clear();
+        self.introduce();
+        if self.hub.seat == HOME {
+            self.updater.iter_mut().for_each(Updater::again);
+        }
         self.greet();
+        self.reach_others();
+    }
+
+    /// Tells the core what this window is set to, when it does not know yet. One without the method is left alone.
+    pub(super) fn introduce(&mut self) {
+        let told = pages::told(&self.sidebar.kept, self.words);
+        let said = serde_json::to_string(&told).unwrap_or_default();
+        if self.store.connected && said != self.store.introduced {
+            self.store.introduced = said;
+            self.link.teller::<settings::Prefer>()(told);
+        }
     }
 
     fn begun(&mut self, project: Project) {
         let shown = Shown::Draft(project.id);
         self.store.apply(Change::Project(project));
-        self.composer.drafts.carry(shown);
+        // What was written for no project goes with the person.
+        if self.shown.draft().is_some_and(|project| project.is_none() || project == self.store.apart()) {
+            self.composer.drafts.carry(self.shown, shown);
+        }
+        self.hub.begins = self.is_beside();
         self.visit(shown);
     }
 
@@ -165,7 +328,16 @@ impl App {
         if fact.about.is_some_and(|mochi| self.sheet.as_ref().and_then(Sheet::about) != Some(mochi)) {
             return;
         }
-        fact.read::<mcp::List>().into_iter().for_each(|all| self.signs(all));
+        if self.store.facts.is_late(&fact) {
+            return self.store.facts.keep(fact);
+        }
+        fact.read::<mcp::List>().into_iter().for_each(|all| self.signs(&all.servers));
+        let own = fact.read::<mcp::Connectors>();
+        own.into_iter().for_each(|own| self.signs(own.connectors.iter().map(|one| &one.server)));
+        fact.read::<group::Get>().into_iter().for_each(|group| self.grouped(group));
+        let settings = fact.read::<settings::Set>().cloned();
+        settings.into_iter().for_each(|all| self.store.apply(Change::Settings(Box::new(all))));
+        self.meet();
         self.store.facts.keep(fact);
     }
 
@@ -178,6 +350,7 @@ impl App {
 
     fn turned(&mut self, turn: Box<Turn>) {
         let over = turn.finished_at.is_some() && self.shown == Shown::Thread(turn.thread_id);
+        self.store.turns += u64::from(turn.finished_at.is_some());
         self.store.said(turn.thread_id, Said::Turn(turn));
         if over {
             self.panel.again();
@@ -197,19 +370,28 @@ impl App {
 
     fn mochis_changed(&mut self) {
         self.mochis();
+        self.merging.iter_mut().for_each(Merging::doubts);
         self.ask_sheet();
         if self.shown.thread().and_then(|thread| Here::of(&self.store, thread)).is_some() {
             self.panel.again();
         }
     }
 
-    fn created(&mut self, thread: Thread, prompt: Option<Queued>) {
+    fn created(&mut self, thread: Thread, prompt: Option<(Shown, Queued)>) {
         let shown = Shown::Thread(thread.id);
         self.store.apply(Change::Thread(Box::new(thread)));
-        if !std::mem::take(&mut self.stays) {
+        if let Some((from, prompt)) = &prompt {
+            self.composer.drafts.of(*from).freed(&prompt.id);
+        }
+        let stays = prompt.as_ref().is_some_and(|(_, prompt)| self.stays.remove(&prompt.id));
+        if !stays {
+            if let Some((from, _)) = &prompt {
+                self.composer.follow(*from, shown);
+                self.composer.drafts.aside.carry(*from, shown);
+            }
             self.visit(shown);
         }
-        if let Some(prompt) = prompt {
+        if let Some((_, prompt)) = prompt {
             self.composer.drafts.of(shown).send(prompt, false);
         }
     }
@@ -223,50 +405,22 @@ impl App {
         }
     }
 
-    /// Says whether it is on screen: the answer may come after the person went elsewhere.
-    fn opened(&mut self, open: Box<Conversation>) -> bool {
-        let here = self.shown == Shown::Thread(open.thread);
-        if here {
-            self.store.open(*open);
+    /// An event for the surface in front, or that brings one to the front of its conversation.
+    fn told(&mut self, ctx: &Context, told: &Told) {
+        let has = |one: &Brought| one.surface != Surface::Design || self.store.designs;
+        if let Some(brought) = panel::brings(told).filter(has) {
+            let brought = self.brought(brought);
+            let writes = ctx.text_edit_focused() || panel::is_in_page(ctx);
+            let behind = writes && self.shown.thread() == Some(brought.thread) && self.is_in(ctx, Region::Panel);
+            self.sidebar.kept.panel.bring(brought, behind);
         }
-        here
-    }
-
-    fn taken_back(&mut self, open: Box<Conversation>, prompt: &str, files: Vec<Attachment>) {
-        let shown = Shown::Thread(open.thread);
-        self.opened(open);
-        self.give_back(shown, prompt, files);
-    }
-
-    /// Puts what was sent back in the box, with its files.
-    fn give_back(&mut self, shown: Shown, prompt: &str, files: Vec<Attachment>) {
-        self.composer.drafts.of(shown).restore(prompt);
-        let files = files.into_iter().map(|file| Given::Sent(Box::new(file))).collect();
-        self.composer.attach(&self.link, shown, files);
-    }
-
-    fn prepend(&mut self, thread: ThreadId, older: Vec<Message>, before: Option<MessageId>) {
-        if self.shown == Shown::Thread(thread) {
-            self.timeline.shifted(older.len());
-        }
-        self.store.said(thread, Said::Older(older, before));
-    }
-
-    /// The answer goes away, and its prompt is sent once more.
-    fn again(&mut self, open: Box<Conversation>, prompt: String, files: Vec<Attachment>) {
-        back::again(&self.link, open.thread, prompt, files);
-        if self.opened(open) {
-            self.timeline.go_to_end();
-        }
-    }
-
-    /// An event for the surface in front, or that brings one there.
-    fn told(&mut self, told: &Told) {
-        let on = (&self.link, &self.store);
-        if let Some((thread, surface)) = panel::brings(told).filter(|(thread, _)| self.shown == Shown::Thread(*thread))
+        self.app_changed(told);
+        if let Ok(talk::Changed { thread_id }) = told.read()
+            && self.shown == Shown::Thread(thread_id)
         {
-            self.panel.grant(panel::Wish::Show(surface), &mut self.sidebar.kept.panel, on, thread);
+            self.cut(thread_id);
         }
+        let on = (&self.link, &self.store);
         self.panel.told(on, told);
     }
 }

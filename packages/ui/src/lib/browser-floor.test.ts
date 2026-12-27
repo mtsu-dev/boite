@@ -16,10 +16,12 @@ function sources(directory: string): string[] {
   });
 }
 
-test('the check names a lookbehind and a copying array method', () => {
+test('the check names a lookbehind, a copying array method, a signal that times out by itself and URL.canParse', () => {
   expect(tooNewForFloor('a.split(/(?<=\\n)/)')).toHaveLength(1);
   expect(tooNewForFloor('/(?<!x)y/')).toHaveLength(1);
   expect(tooNewForFloor('xs.toSorted((a, b) => a - b); ys.toReversed()')).toHaveLength(2);
+  expect(tooNewForFloor('fetch(url, { signal: AbortSignal.timeout(2_500) })')).toHaveLength(1);
+  expect(tooNewForFloor('URL.canParse(address)')).toHaveLength(1);
   // A named group is fine on Safari 15.4.
   expect(tooNewForFloor('/(?<year>\\d{4})/.exec(s)')).toEqual([]);
 });

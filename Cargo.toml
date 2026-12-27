@@ -19,6 +19,7 @@ browser = { path = "crates/browser", package = "boite-browser" }
 boite_core = { path = "crates/core", package = "boite-core" }
 client = { path = "crates/client", package = "boite-client" }
 host = { path = "crates/host", package = "boite-host" }
+page = { path = "crates/page", package = "boite-page" }
 
 anyhow = "1"
 base64 = "0.22"

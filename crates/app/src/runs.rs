@@ -6,25 +6,24 @@ mod step;
 pub use line::{Line, under};
 
 use crate::{
-    edits,
-    said::Scene,
+    edits, plan,
+    said::{Scene, asked},
     sheet::{Sheet, meta},
     store::Message,
-    texts::Text,
+    texts::THINKING,
     theme::{Face, TEXT_BODY, Theme, icon},
     tool::{self},
     words::Words,
     work::Source,
 };
 use api::{
-    Time, TurnId,
-    messages::{Decision, Part, Thinking, ToolStatus},
+    MessageId, ThreadId, Time, TurnId,
+    messages::{Part, Thinking, ToolStatus},
     steps::Deed,
 };
-use egui::{Color32, Rect, pos2};
+use egui::{Color32, Rect, pos2, vec2};
 use step::{Step, steps};
 
-const THINKING: Text = Text("Thinking", "Réflexion");
 pub const LINE: f32 = 30.0;
 pub const MIDDLE: f32 = LINE / 2.0;
 pub const GAP: f32 = 4.0;
@@ -47,6 +46,21 @@ pub enum Fold {
     File(Source),
     Diff(TurnId),
     Team(TurnId),
+    /// The code of a drawing, by its place in a text.
+    Drawn(Source, usize),
+    /// What an agent chose unasked, under its message.
+    Choices(MessageId),
+    /// What an agent read when something woke it, and what a new session was told.
+    Wake(MessageId),
+    Switch(TurnId),
+    /// What an agent was told of a move, and what it will be.
+    Moved(MessageId),
+    Moving(ThreadId),
+    /// A time that an agent woke for nothing, and those that say the same from one on.
+    Quiet(TurnId),
+    Series(TurnId),
+    /// The attempts that failed one after the other, by the first.
+    Failures(TurnId),
 }
 
 /// What a message is made of: something that was said, or steps without a word between them.
@@ -56,17 +70,20 @@ pub enum Piece {
     Run(Vec<usize>),
 }
 
-pub fn pieces(parts: &[Part]) -> Vec<Piece> {
+/// A change of a file is alone on its line, unless they are `grouped`.
+pub fn pieces(parts: &[Part], grouped: bool) -> Vec<Piece> {
     let mut pieces = Vec::new();
+    let alone = |index: usize| !grouped && matches!(&parts[index], Part::Tool(call) if tool::edits(call));
     for (index, part) in parts.iter().enumerate() {
         let step = match part {
             Part::Text(text) if text.text.trim().is_empty() => continue,
             Part::Thinking(thought) if !shows(thought) => continue,
+            Part::Tool(_) if plan::of(part).is_some() => false,
             Part::Thinking(_) | Part::Tool(_) | Part::Permission { .. } => true,
             _ => false,
         };
         match pieces.last_mut() {
-            Some(Piece::Run(run)) if step => run.push(index),
+            Some(Piece::Run(run)) if step && !alone(index) && !alone(run[0]) => run.push(index),
             _ if step => pieces.push(Piece::Run(vec![index])),
             _ => pieces.push(Piece::Part(index)),
         }
@@ -94,13 +111,18 @@ pub fn run(scene: &Scene, message: &Message, run: &[usize], width: f32) -> Sheet
     let turn = message.head.turn_id;
     let goes = scene.open.running().is_some_and(|running| running.id == turn);
     let steps = steps(scene.set.words, message, run, goes);
+    let (answers, mut steps): (Vec<_>, Vec<_>) = steps.into_iter().partition(|step| step.answered().is_some());
     let (mut edits, last) = edits::of(scene, turn);
     if last.is_none_or(|(id, index)| id != message.head.id || !run.contains(&index)) {
         edits.clear();
     }
+    // All that the turn changed is open under its last change already.
+    if scene.store.reading.diffs && edits.is_empty() {
+        steps.iter_mut().for_each(Step::unfold);
+    }
     let room = if edits.is_empty() { width } else { width - 160.0 };
     let mut sheet = match &*steps {
-        [] => return Sheet::default(),
+        [] => return answered(scene, &answers, Sheet::default(), width),
         [step] => step.line(scene, (edits.is_empty(), true), room),
         steps => head(scene, steps, room),
     };
@@ -129,7 +151,45 @@ pub fn run(scene: &Scene, message: &Message, run: &[usize], width: f32) -> Sheet
         }
         _ => {}
     }
+    answered(scene, &answers, sheet, width)
+}
+
+/// Under the steps, what the person decided of a call that is not one of them.
+fn answered(scene: &Scene, answers: &[Step], mut sheet: Sheet, width: f32) -> Sheet {
+    for (verdict, tool) in answers.iter().filter_map(Step::answered) {
+        let top = if sheet.size.y > 0.0 { sheet.size.y + GAP } else { 0.0 };
+        sheet.place(&asked::permission(scene.set, verdict, tool, width), vec2(0.0, top));
+    }
     sheet
+}
+
+/// The steps of a turn that did something, the last one first and as many of them as asked, and how many there are.
+pub fn log(scene: &Scene, turn: TurnId, most: usize, width: f32) -> (Sheet, usize) {
+    let goes = scene.open.running().is_some_and(|running| running.id == turn);
+    let (mut sheet, mut count) = (Sheet::default(), 0);
+    for message in scene.open.messages.iter().rev().filter(|message| message.head.turn_id == turn) {
+        let call = |at: &usize| matches!(message.parts[*at], Part::Tool(_) | Part::Permission { .. });
+        let run: Vec<_> = (0..message.parts.len()).filter(call).collect();
+        for step in steps(scene.set.words, message, &run, goes).iter().rev().filter(|step| step.call().is_some()) {
+            count += 1;
+            if count > most {
+                continue;
+            }
+            under(&mut sheet, &step.line(scene, (true, false), width), 0.0);
+            if let Some(card) = step.card(scene, width) {
+                under(&mut sheet, &card, CARD);
+                sheet.size.y += 8.0;
+            }
+        }
+    }
+    (sheet, count)
+}
+
+/// All that a message did, in words.
+pub fn did(words: &Words, message: &Message) -> Option<String> {
+    let calls = (0..).zip(&message.parts).filter(|(_, part)| matches!(part, Part::Tool(_))).map(|(index, _)| index);
+    let calls: Vec<_> = calls.collect();
+    (!calls.is_empty()).then(|| label(words, &steps(words, message, &calls, false)))
 }
 
 /// What a run says of all its steps.
@@ -144,9 +204,7 @@ fn head(scene: &Scene, steps: &[Step], width: f32) -> Sheet {
     let from = steps.iter().filter_map(|step| step.times().0).min_by_key(|from| from.0);
     let to = steps.iter().filter_map(|step| step.times().1).max_by_key(|to| to.0);
     line.time(from, to, live.is_some(), open);
-    let verdicts: Vec<_> = steps.iter().filter_map(|step| step.verdict).collect();
-    let denied = verdicts.iter().find(|verdict| **verdict == Decision::Deny);
-    line.verdict(denied.or(verdicts.first()).copied());
+    line.verdict(steps.iter().filter_map(|step| step.verdict).min());
     let failed = steps.iter().filter(|step| step.failed()).count();
     if failed > 0 {
         line.add(8.0, set.icon(icon::WARNING, 12.0, set.theme.muted));
@@ -237,7 +295,20 @@ mod tests {
         let read = || call(Deed::Read, json!({ "file_path": "a" }), ToolStatus::Done);
         let parts =
             [thought("Why"), read(), "\n".to_string().into(), read(), "Here".to_string().into(), thought(""), read()];
-        assert_eq!(pieces(&parts), [Piece::Run(vec![0, 1, 3]), Piece::Part(4), Piece::Run(vec![6])]);
+        assert_eq!(pieces(&parts, true), [Piece::Run(vec![0, 1, 3]), Piece::Part(4), Piece::Run(vec![6])]);
+    }
+
+    #[test]
+    fn a_change_is_alone_unless_they_are_grouped() {
+        let does = |deed, status| call(deed, json!({ "file_path": "a" }), status);
+        let parts = [
+            does(Deed::Read, ToolStatus::Done),
+            does(Deed::Edit, ToolStatus::Done),
+            does(Deed::Read, ToolStatus::Done),
+            does(Deed::Edit, ToolStatus::Error),
+        ];
+        assert_eq!(pieces(&parts, true), [Piece::Run(vec![0, 1, 2, 3])]);
+        assert_eq!(pieces(&parts, false), [Piece::Run(vec![0]), Piece::Run(vec![1]), Piece::Run(vec![2, 3])]);
     }
 
     #[test]

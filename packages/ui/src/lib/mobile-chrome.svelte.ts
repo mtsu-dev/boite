@@ -112,7 +112,8 @@ function writePlace(place: PhonePlace | null): void {
 /**
  * A phone's tab notes the conversation or the Settings page on screen, for that tab alone (`sessionStorage`), and a
  * reload of the tab, the user's or the phone reclaiming it, reopens it once the same machine answered, unless the
- * user went somewhere first. A conversation gone since leaves the list there.
+ * user went somewhere first. A conversation gone since leaves the list there. A notification's address
+ * (`takeNotificationTarget`) names where the tab goes: an iPhone opens it in the tab that was there, place and all.
  */
 export function keepPhonePlace(
   workspace: Pick<Workspace, 'active'>,
@@ -120,7 +121,7 @@ export function keepPhonePlace(
   screen: () => 'chat' | 'threads' | 'activity',
   showChat: () => void
 ): void {
-  let left = readPlace();
+  let left = /[?&](thread|limits)=/.test(window.location.search) ? null : readPlace();
   $effect.pre(() => {
     const store = workspace.active;
     if (!phone()) return;
@@ -134,7 +135,7 @@ export function keepPhonePlace(
       if (core !== place.core || store.userNavigation > 0) return;
       untrack(() => {
         if ('settings' in place) { store.automatic(() => store.showSettings(place.settings)); return; }
-        if (!store.threads.some(thread => thread.id === place.thread)) return;
+        if (store.rowOf(place.thread) === undefined) return;
         void store.automatic(() => store.open(place.thread)).then(() => { if (store.openThread?.id === place.thread && store.userNavigation === 0) showChat(); });
       });
       return;

@@ -303,7 +303,7 @@ export class Layout {
       kinds: readNotificationKinds()
     });
     if (!go) return;
-    const title = s.threads.find((t) => t.id === threadId)?.title ?? strings.app.name;
+    const title = s.rowOf(threadId)?.title ?? strings.app.name;
     const { origin, core, viaGroup } = this.#route();
     const key = s.threadKey(threadId);
     const delivered = (async () => {

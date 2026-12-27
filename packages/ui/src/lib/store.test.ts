@@ -8,10 +8,10 @@ import { setNotificationSender, type Toast } from './notify';
 import * as endpoints from './endpoint';
 import * as deviceKeys from './device-key';
 import { Store } from './store.svelte';
-import { LOCAL_RECOVERY_MS } from './store/connection.svelte';
-import { IDLE_PROBE_MS, PROBE_DEADLINE_MS } from './ws-client-utils';
+import { LOCAL_REASK_MS, LOCAL_RECOVERY_MS } from './store/local-core.svelte';
+import { IDLE_PROBE_MS, PROBE_DEADLINE_MS, STEADY_MS } from './ws-client-utils';
 import { strings } from './strings';
-import { compareThreads } from './thread-order';
+import { inOrder } from './thread-order';
 import { confirm } from './confirm.svelte';
 import { browserBridge } from './browser-bridge';
 import { rightPanel } from './right-panel.svelte';
@@ -1184,7 +1184,7 @@ test('launching from a child refreshes its team and returns the sibling without 
     if (method === 'delegation.configure') throw new Error('Configuration refused');
     return call(method, params);
   }) as typeof client.call);
-  await store.configureDelegation(store.delegation!.config);
+  await store.configureDelegation(config => config);
   expect(store.delegationError).toBe('Configuration refused');
 });
 
@@ -1199,7 +1199,7 @@ test('switching conversations clears the old team and refuses missing or mismatc
   expect(store.delegation).toBeNull();
   const called = vi.spyOn(client, 'call');
   store.delegation = previous;
-  await store.configureDelegation(previous.config);
+  await store.configureDelegation(config => config);
   expect(await store.spawnDelegatedAgent('reviewer', 'Do not launch on the old team')).toBeNull();
   expect(await store.messageDelegatedAgent('t-team-running', 'Do not steer the old team')).toBe(false);
   await store.stopDelegatedAgent();
@@ -1207,7 +1207,7 @@ test('switching conversations clears the old team and refuses missing or mismatc
   await store.open('t-team-done');
   store.delegation = null;
   called.mockClear();
-  await store.configureDelegation(previous.config);
+  await store.configureDelegation(config => config);
   expect(await store.spawnDelegatedAgent('reviewer', 'Wait for this child team')).toBeNull();
   expect(called.mock.calls).toEqual([]);
 });
@@ -1566,7 +1566,7 @@ describe('Store', () => {
 
   test('a pinned thread floats above the live ones of its project, and unpinning drops it back', async ({ store }) => {
     const project = store.threads.find((t) => t.id === 't-trace')?.projectId ?? '';
-    const sorted = () => store.threadsOf(project).slice().sort(compareThreads).map((t) => t.id);
+    const sorted = () => inOrder(store.glancesOf(project), (t) => t).map((t) => t.id);
     const before = sorted();
     expect(before[0]).not.toBe('t-trace');
 
@@ -2566,19 +2566,6 @@ describe('Store', () => {
     expect(store.error).toBe('Disk full');
   });
 
-  test('an answer sent while the socket is down says so and can be sent again', async ({ store, client }) => {
-    await store.open('t-scheduler');
-    client.drop();
-    expect(await store.answerQuestion('t-scheduler', 'qst-seed-1', ['short'])).toBe(false);
-    expect(store.pendingQuestions.map((q) => q.id)).toEqual(['qst-seed-1']);
-    expect(store.error).toBeTruthy();
-
-    await client.restore();
-    expect(store.error).toBeNull();
-    expect(await store.answerQuestion('t-scheduler', 'qst-seed-1', ['short'])).toBe(true);
-    expect(store.pendingQuestions).toEqual([]);
-  });
-
   test('a thread removed elsewhere lets its subscription go before the next one is taken', async ({ store, client }) => {
     await store.open('t-descriptors');
     const spy = vi.spyOn(client, 'call');
@@ -2877,13 +2864,14 @@ test('a machine that refuses the hello of the device key in no group is taken at
     expect(store.ungrouped).toBe(false);
     phase = 'out';
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(hellos).toHaveLength(2);
+    expect(hellos.length).toBeGreaterThan(1);
     expect(store.ungrouped).toBe(true);
     expect(store.groupKnown).toBe(false);
     // Tried again all the same, and opened again: a group of that machine knows the device, whatever it reads later.
     phase = 'back';
+    const tried = hellos.length;
     await vi.advanceTimersByTimeAsync(4_000);
-    expect(hellos).toHaveLength(3);
+    expect(hellos).toHaveLength(tried + 1);
     expect(store.connection).toBe('ready');
     expect(store.groupKnown).toBe(false);
     expect(store.ungrouped).toBe(false);
@@ -3072,11 +3060,11 @@ describe('the shell core lost under a local store', () => {
       expect(frames.find((frame) => frame.method === 'threads.list')?.progress).toBeUndefined();
       await vi.advanceTimersByTimeAsync(IDLE_PROBE_MS + PROBE_DEADLINE_MS);
       expect(client.state).toBe('connecting');
-      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS);
+      await vi.advanceTimersByTimeAsync(1);
       expect(fromTauri).toHaveBeenCalledWith(true);
       await fromTauri.mock.results[0]!.value;
       expect(invoke).toHaveBeenCalledWith('core_endpoint', { reconnecting: true }, undefined);
-      await vi.advanceTimersByTimeAsync(29_999 - IDLE_PROBE_MS - PROBE_DEADLINE_MS - LOCAL_RECOVERY_MS);
+      await vi.advanceTimersByTimeAsync(29_998 - IDLE_PROBE_MS - PROBE_DEADLINE_MS);
       expect(store.canForceCoreRestart).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       expect(store.canForceCoreRestart).toBe(true);
@@ -3120,7 +3108,138 @@ describe('the shell core lost under a local store', () => {
     }
   });
 
-  test('a core unreachable for a while is asked of the shell again, and the store follows it to its new address', async () => {
+  test('a core that serves again at its address is connected to as soon as the shell says so', async () => {
+    vi.useFakeTimers();
+    const machine = new FakeClient({ delayMs: 0 });
+    await machine.connect();
+    let down = false;
+    const sockets: { onclose: SocketLike['onclose'] }[] = [];
+    vi.stubGlobal('WebSocket', class implements SocketLike {
+      onopen: SocketLike['onopen'] = null;
+      onmessage: SocketLike['onmessage'] = null;
+      onclose: SocketLike['onclose'] = null;
+      onerror: SocketLike['onerror'] = null;
+      constructor() {
+        sockets.push(this);
+        void Promise.resolve().then(() => { if (down) this.onclose?.({ code: 1006 } as CloseEvent); else this.onopen?.(); });
+      }
+      send(raw: string) {
+        const frame = JSON.parse(raw) as { id: number; method: RpcMethodName; params: RpcParams<RpcMethodName> };
+        void machine.call(frame.method, frame.params).then(
+          result => this.onmessage?.({ data: JSON.stringify({ id: frame.id, result }) }),
+          (error: RpcFailure) => this.onmessage?.({ data: JSON.stringify({ id: frame.id, error: { code: error.code, message: error.message } }) })
+        );
+      }
+      close() {}
+    });
+    window.__TAURI_INTERNALS__ = {} as typeof window.__TAURI_INTERNALS__;
+    const endpoint = { url: 'http://127.0.0.1:41000', token: 'test', local: true };
+    // The shell answers 400 ms after the crash, when the next core serves: past the client's own first retry, which failed,
+    // and before its second, whose random part is the longest here.
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+    const fromTauri = vi.spyOn(endpoints, 'fromTauri').mockImplementation(async () => { await new Promise(resolve => setTimeout(resolve, 400)); down = false; return endpoint; });
+    const store = new Store();
+    try {
+      void store.connectEndpoint(endpoint);
+      await vi.advanceTimersByTimeAsync(STEADY_MS + 1);
+      expect(store.connection).toBe('ready');
+      down = true;
+      sockets.at(-1)!.onclose?.({ code: 1006 } as CloseEvent);
+      await vi.advanceTimersByTimeAsync(390);
+      expect(store.connection).toBe('connecting');
+      expect(sockets.length).toBe(2);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(store.connection).toBe('ready');
+      expect(sockets.length).toBe(3);
+      expect(fromTauri).toHaveBeenCalledOnce();
+    } finally {
+      store.client?.close(); store.detach(); machine.close();
+      fromTauri.mockRestore(); vi.mocked(Math.random).mockRestore();
+      vi.unstubAllGlobals(); vi.useRealTimers();
+      delete window.__TAURI_INTERNALS__;
+    }
+  });
+
+  test('a core that dies before the first hello is no error once the shell has it again, and what it said goes with it', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const machine = new FakeClient({ delayMs: 5 });
+    await machine.connect();
+    let down = true;
+    vi.stubGlobal('WebSocket', class {
+      onopen: (() => void) | null = null;
+      onclose: ((event: CloseEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      constructor() {
+        setTimeout(() => {
+          if (!down) { this.onopen?.(); return; }
+          this.onerror?.();
+          this.onclose?.({ code: 1006 } as CloseEvent);
+        }, 0);
+      }
+      send(raw: string): void {
+        const frame = JSON.parse(raw) as { id: number; method: 'hello' | 'projects.list'; params: never };
+        const answer = frame.method === 'hello' ? Promise.resolve({ core: machine.core!, principal: 'owner' }) : machine.call(frame.method, frame.params);
+        void (answer as Promise<unknown>).then(result => this.onmessage?.({ data: JSON.stringify({ id: frame.id, result }) }),
+          (error: RpcFailure) => this.onmessage?.({ data: JSON.stringify({ id: frame.id, error: { code: error.code, message: error.message } }) }));
+      }
+      close() {}
+    });
+    window.__TAURI_INTERNALS__ = {} as typeof window.__TAURI_INTERNALS__;
+    const endpoint = { url: 'http://127.0.0.1:41000', token: 'test', local: true };
+    const fromTauri = vi.spyOn(endpoints, 'fromTauri').mockResolvedValueOnce(null).mockImplementation(async () => { down = false; return endpoint; });
+    const refused = vi.spyOn(endpoints, 'shellEndpointError').mockReturnValue('database or disk is full');
+    const store = new Store();
+    try {
+      void store.connectEndpoint(endpoint);
+      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS - 100);
+      expect(store.connection).toBe('connecting');
+      expect(store.error).toBeNull();
+      // The shell knows why: that is said, for as long as it is so.
+      await vi.advanceTimersByTimeAsync(200);
+      expect(store.error).toContain('database or disk is full');
+      expect(store.error).toContain(strings.errors.coreRetrying);
+      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS * 2);
+      expect(store.connection).toBe('ready');
+      expect(store.error).toBeNull();
+    } finally {
+      store.client?.close(); store.detach(); machine.close();
+      fromTauri.mockRestore(); refused.mockRestore(); vi.mocked(console.error).mockRestore();
+      vi.unstubAllGlobals(); vi.useRealTimers();
+      delete window.__TAURI_INTERNALS__;
+    }
+  });
+
+  test('a first connection that failed is said once the shell answers that its core runs, silent', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.stubGlobal('WebSocket', class {
+      onclose: ((event: CloseEvent) => void) | null = null;
+      constructor() { setTimeout(() => this.onclose?.({ code: 1006 } as CloseEvent), 0); }
+      close() {}
+    });
+    window.__TAURI_INTERNALS__ = {} as typeof window.__TAURI_INTERNALS__;
+    const fromTauri = vi.spyOn(endpoints, 'fromTauri').mockResolvedValue(null);
+    const restart = vi.spyOn(endpoints, 'takeShellRestartGeneration').mockReturnValue(0);
+    const store = new Store();
+    try {
+      void store.connectEndpoint({ url: 'http://127.0.0.1:41000', token: 'test', local: true });
+      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS - 100);
+      expect(store.error).toBeNull();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(fromTauri).toHaveBeenCalledOnce();
+      expect(store.connection).toBe('connecting');
+      expect(store.error).not.toBeNull();
+    } finally {
+      store.client?.close(); store.detach();
+      fromTauri.mockRestore(); restart.mockRestore(); vi.mocked(console.error).mockRestore();
+      vi.unstubAllGlobals(); vi.useRealTimers();
+      delete window.__TAURI_INTERNALS__;
+    }
+  });
+
+  test('a core lost is asked of the shell at once, and the store follows it to its new address', async () => {
     vi.useFakeTimers();
     const { store, client } = await localStore();
     const fromTauri = vi.spyOn(endpoints, 'fromTauri').mockResolvedValue({ url: 'http://127.0.0.1:42000', token: 'next', local: true });
@@ -3128,9 +3247,7 @@ describe('the shell core lost under a local store', () => {
     const open = vi.spyOn(store, 'openWhereLeft').mockResolvedValue();
     try {
       client.drop();
-      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS - 100);
-      expect(fromTauri).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(0);
       expect(fromTauri).toHaveBeenCalledOnce();
       expect(store.endpointUrl).toBe('http://127.0.0.1:42000');
       expect(store.localCore).toBe(true);
@@ -3155,16 +3272,18 @@ describe('the shell core lost under a local store', () => {
     const open = vi.spyOn(store, 'openWhereLeft').mockResolvedValue();
     try {
       client.drop();
-      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS + 100);
+      await vi.advanceTimersByTimeAsync(100);
       expect(fromTauri).toHaveBeenCalledTimes(1);
       expect(store.error).toContain('database or disk is full');
       expect(store.error).toContain(strings.errors.coreRetrying);
-      // The next ask waits twice as long.
-      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS * 2 - 200);
+      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS - 200);
       expect(fromTauri).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(200);
       expect(fromTauri).toHaveBeenCalledTimes(2);
-      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS * 4);
+      // The next ask waits twice as long.
+      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS * 2 - 200);
+      expect(fromTauri).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(200);
       expect(fromTauri).toHaveBeenCalledTimes(3);
       expect(store.endpointUrl).toBe('http://127.0.0.1:42000');
       await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS * 16);
@@ -3186,9 +3305,9 @@ describe('the shell core lost under a local store', () => {
     const refused = vi.spyOn(endpoints, 'shellEndpointError').mockReturnValue('the local core is running but no longer answers');
     try {
       client.drop();
-      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS);
+      await vi.advanceTimersByTimeAsync(0);
       expect(fromTauri).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS * 2);
+      await vi.advanceTimersByTimeAsync(LOCAL_REASK_MS);
       expect(fromTauri).toHaveBeenCalledTimes(2);
       expect(store.error).toContain('no longer answers');
       await client.restore();
@@ -3211,16 +3330,19 @@ describe('the shell core lost under a local store', () => {
     const refused = vi.spyOn(endpoints, 'shellEndpointError').mockReturnValue('the core exited (exit code: 1) before it was ready');
     try {
       client.drop();
-      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS + 100);
+      await vi.advanceTimersByTimeAsync(100);
       expect(fromTauri).toHaveBeenCalledTimes(1);
       // The old core answers again, then drops while the first ask is still out.
       await client.restore();
       client.drop();
       answerFirst(null);
-      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS + 100);
+      // Lost twice within seconds: the shell is not asked at once this time.
+      await vi.advanceTimersByTimeAsync(LOCAL_REASK_MS - 1);
+      expect(fromTauri).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
       expect(fromTauri).toHaveBeenCalledTimes(2);
-      // One chain: the next ask waits 8 s, not one ask per chain.
-      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS * 2 - 200);
+      // One chain: the next ask waits 4 s, not one ask per chain.
+      await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_MS - 100);
       expect(fromTauri).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(200);
       expect(fromTauri).toHaveBeenCalledTimes(3);

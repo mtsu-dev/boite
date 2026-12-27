@@ -4,7 +4,7 @@ use crate::{
     app::{Order, View},
     choices,
     sheet::{Look, Setter, Sheet},
-    texts::{PAUSED, Text},
+    texts::{NONE, PAUSED, Text},
     theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme},
     words::Words,
 };
@@ -28,7 +28,6 @@ const RETIRED: Text = Text(
     "This setting no longer exists: a mochi reaches every active project and wakes for the conversations it follows. Nothing to apply.",
     "Ce réglage n'existe plus\u{a0}: un mochi accède à tous les projets actifs et se réveille pour les conversations qu'il suit. Rien à appliquer.",
 );
-const NOTHING: Text = Text("None", "Aucun");
 /// How much of a text shows.
 const LETTERS: usize = 900;
 
@@ -47,7 +46,7 @@ pub fn show(view: &View, asked: &Question, width: f32) -> Option<Sheet> {
     let (thread_id, question_id) = (asked.thread_id, asked.id);
     if let Some(SettingAsk::Bot { bot, model, .. }) = &asked.setting {
         let or_none = |text: &str| {
-            if text.is_empty() { words.say(NOTHING).into() } else { text.to_string() }
+            if text.is_empty() { words.say(NONE).into() } else { text.to_string() }
         };
         let facts = [(Key::Name, &bot.name), (Key::Domain, &bot.domain), (Key::Model, model)];
         let agree = Order::tell::<Approve>(CardParams { thread_id, question_id, value: None });
@@ -72,7 +71,7 @@ pub fn show(view: &View, asked: &Question, width: f32) -> Option<Sheet> {
         facts: if retired { Vec::new() } else { facts.into() },
         note: if retired { words.say(RETIRED).into() } else { asked.text.clone() },
         refuse: Text("Refuse", "Refuser"),
-        agree: (!retired).then_some((Text("Apply", "Appliquer"), agree)),
+        agree: (!retired).then_some((crate::texts::APPLY, agree)),
     };
     Some(card.draw(set, width))
 }
@@ -82,7 +81,8 @@ impl Card {
         let (theme, words) = (set.theme, set.words);
         let wide = width - 52.0;
         let mut sheet = Sheet::default();
-        let title = set.text(self.asks, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), wide);
+        // The button that folds it is at the end of its first line.
+        let title = set.text(self.asks, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), width - 80.0);
         sheet.fill(Rect::from_center_size(pos2(22.0, 26.0), Vec2::splat(6.0)), 3, theme.live, Color32::TRANSPARENT);
         let mut top = 14.0 + title.size().y + 10.0;
         sheet.text(pos2(38.0, 14.0), title);
@@ -155,7 +155,7 @@ fn said(view: &View, ask: &Ask, value: &Value) -> String {
             .say(match status.as_str() {
                 "active" => Text("Active", "Actif"),
                 "paused" => PAUSED,
-                _ => super::head::ARCHIVED,
+                _ => crate::texts::ARCHIVED,
             })
             .into(),
         (Key::Notify, mode) => super::sheet::notifies(words, mode),
@@ -169,7 +169,7 @@ fn said(view: &View, ask: &Ask, value: &Value) -> String {
 /// The first letters of a text, with how many there are after them.
 fn short(words: &Words, text: String) -> String {
     match text.char_indices().nth(LETTERS) {
-        _ if text.is_empty() => words.say(NOTHING).into(),
+        _ if text.is_empty() => words.say(NONE).into(),
         Some((end, _)) => {
             let rest = text[end..].chars().count();
             format!(

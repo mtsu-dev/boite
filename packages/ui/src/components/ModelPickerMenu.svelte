@@ -541,8 +541,8 @@
       <!-- The first answer is on its way: the descriptor's list would jump
            to another one, so the column holds placeholders until it lands.
            The reading line comes first, where a short phone column still shows it. -->
-      <p class="none subtle probing first" data-testid="picker-probing">{strings.composer.probing}</p>
-      <div class="skeletons" aria-hidden="true">
+      <p class="none subtle probing first loading-notice" data-testid="picker-probing">{strings.composer.probing}</p>
+      <div class="skeletons loading-notice" aria-hidden="true">
         {#each [0, 1, 2] as index (index)}<span class="skeleton"></span>{/each}
       </div>
     {:else}
@@ -585,7 +585,7 @@
         </button>
       {/if}
       {#if probing}
-        <p class="none subtle probing" data-testid="picker-probing">{strings.composer.probing}</p>
+        <p class="none subtle probing loading-notice" data-testid="picker-probing">{strings.composer.probing}</p>
       {/if}
     {/if}
     </div>
@@ -668,7 +668,7 @@
     border: 1px solid var(--overlay-edge);
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
     transform-origin: top left;
     overflow: hidden;
   }

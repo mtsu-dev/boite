@@ -1,5 +1,6 @@
 <script lang="ts">
   import { lockedBy } from '../lib/policy';
+  import { keptText } from '../lib/kept-words';
   import { onMount } from 'svelte';
   import { RefreshCw } from '@lucide/svelte';
   import { providerEnabled } from '@boite/contracts';
@@ -76,7 +77,7 @@
           </div>
         {/if}
         {#if update?.state === 'failed' || install?.state === 'failed'}
-          <p class="error" role="status">{update?.message ?? (install?.state === 'failed' ? install.message : null) ?? strings.harnessUpdates.failed(provider.name)}</p>
+          <p class="error" role="status">{keptText(update?.message ?? (install?.state === 'failed' ? install.message : null) ?? strings.harnessUpdates.failed(provider.name))}</p>
         {/if}
       </div>
     {:else}

@@ -14,8 +14,7 @@ use crate::{
     times::local,
 };
 use api::{
-    MochiId,
-    mochis::{Brain, GetBrain, PassStatus, Who},
+    mochis::{Brain, GetBrain, PassStatus, Snapshot, Who},
     routines::{Remove, Routine, RoutineParams},
 };
 use egui::Ui;
@@ -105,7 +104,7 @@ fn planned(rows: &mut Rows, view: &View, here: &Here) {
     } else if own.is_empty() {
         rows.none(words.say(routines::NONE));
     }
-    own.into_iter().for_each(|routine| rows.row(plan(view, id, routine)));
+    own.into_iter().for_each(|routine| rows.row(plan(view, here.known, routine)));
     rows.row(Row {
         mark: Some(Mark::Icon(icon::PLUS, theme.muted)),
         title: words.say(routines::ADD).into(),
@@ -115,11 +114,11 @@ fn planned(rows: &mut Rows, view: &View, here: &Here) {
     });
 }
 
-fn plan(view: &View, id: MochiId, routine: &Routine) -> Row {
-    let (words, theme) = (view.set.words, view.set.theme);
-    let mut tools: Vec<_> = routines::acts(words, routine)
+fn plan(view: &View, known: &Snapshot, routine: &Routine) -> Row {
+    let (words, theme, id) = (view.set.words, view.set.theme, routine.agent_id);
+    let mut tools: Vec<_> = routines::acts(words, known, routine)
         .into_iter()
-        .map(|(mark, name, order)| (mark, name.to_string(), Act::Does(order)))
+        .filter_map(|(mark, name, order)| Some((mark, name.to_string(), Act::Does(order?))))
         .collect();
     let edit = Order::Mochi(Some(What::Routine(id, Some(routine.id))));
     let remove = Order::tell::<Remove>(RoutineParams { routine_id: routine.id, thread_id: None });
@@ -149,7 +148,7 @@ fn memory(rows: &mut Rows, view: &View, here: &Here, brain: Result<&Brain, Optio
     }
     let pass = here.status.and_then(|status| status.memory.as_ref());
     if let Some(pass) = pass.filter(|pass| pass.status == PassStatus::Error) {
-        rows.words(pass.summary.as_deref().unwrap_or(words.say(FAILED)), theme.danger);
+        rows.words(&words.kept(pass.summary.as_deref().unwrap_or(words.say(FAILED))), theme.danger);
     }
     if notes.is_empty() {
         rows.none(words.say(EMPTY));

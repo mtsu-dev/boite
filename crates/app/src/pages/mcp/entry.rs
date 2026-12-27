@@ -3,7 +3,7 @@
 use crate::{
     form::{CONTROL, Field, Form, switch},
     sheet::icon_button,
-    texts::{REMOVE_IT, Text},
+    texts::{REMOVE_IT, Text, VALUE},
     theme::{Face, TEXT_META, Theme, icon},
 };
 use api::mcp::{Patch, Values};
@@ -11,7 +11,6 @@ use egui::{Rect, pos2, vec2};
 use std::collections::BTreeSet;
 
 pub const KEY: Text = Text("Key", "Clé");
-const VALUE: Text = Text("Value", "Valeur");
 const SECRET: Text = Text("Secret", "Secret");
 const SAVED: Text = Text("Leave blank to keep the saved value.", "Laissez vide pour conserver la valeur.");
 const TWICE: Text = Text("Use each key only once.", "Utilisez chaque clé une seule fois.");

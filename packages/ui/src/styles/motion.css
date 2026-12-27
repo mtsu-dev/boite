@@ -47,7 +47,7 @@ html[data-motion='reduced'] {
    the page stilled itself (OnboardingScene.svelte); loops stand still through
    `--loops` below. */
 @media (prefers-reduced-motion: reduce) {
-  *:not([data-testid='onboarding-animation'], [data-testid='onboarding-animation'] *),
+  *:not([data-testid='onboarding-animation'], [data-testid='onboarding-animation'] *, .loading-notice),
   *:not([data-testid='onboarding-animation'] *)::before,
   *:not([data-testid='onboarding-animation'] *)::after {
     animation-duration: 0.01ms !important;
@@ -56,7 +56,7 @@ html[data-motion='reduced'] {
     transition-delay: 0s !important;
   }
 }
-html[data-motion='reduced'] *:not([data-testid='onboarding-animation'], [data-testid='onboarding-animation'] *),
+html[data-motion='reduced'] *:not([data-testid='onboarding-animation'], [data-testid='onboarding-animation'] *, .loading-notice),
 html[data-motion='reduced'] *:not([data-testid='onboarding-animation'] *)::before,
 html[data-motion='reduced'] *:not([data-testid='onboarding-animation'] *)::after {
   animation-duration: 0.01ms !important;
@@ -64,6 +64,10 @@ html[data-motion='reduced'] *:not([data-testid='onboarding-animation'] *)::after
   transition-duration: 0.01ms !important;
   transition-delay: 0s !important;
 }
+/* Words and shapes that say something loads: what comes within their first moments never shows them, since they would
+   only flicker. A wait, not a motion: the cut above leaves it alone. Hidden, they are not read out either. */
+.loading-notice { animation: loading-notice 1ms step-end var(--dur-quiet) backwards; }
+@keyframes loading-notice { from { visibility: hidden; } }
 /* That cut is for transitions a component wrote. An element that wrote none
    still has `transition-property: all`, and the duration above would give it
    a transition on every property: a width, a height or a padding set by a

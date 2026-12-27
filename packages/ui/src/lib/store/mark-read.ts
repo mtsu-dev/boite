@@ -2,6 +2,7 @@ import type { RpcParams } from '@boite/contracts';
 import { RpcErrorCode } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { StoreContext } from './context';
+import { readWhile } from './optimistic';
 
 /**
  * With Move to Done, each finished thread leaves the feed at once, then the
@@ -15,15 +16,16 @@ export async function markRead(ctx: StoreContext, requests: readonly RpcParams<'
   const rows = ctx.threads;
   if (!client || requests.length === 0) return;
   const ids = new Set(requests.filter(request => request.interruptionAt === undefined).map(request => request.threadId));
-  const unread = rows.threads.filter(thread => ids.has(thread.id) && thread.unread).map(thread => thread.id);
-  rows.threads = rows.threads.map((t) => (ids.has(t.id) && t.unread ? { ...t, unread: false } : t));
-  const results = await Promise.allSettled(requests.map(request => client.call('threads.markRead', request)));
+  const unread = [...ids].filter(id => rows.rowOf(id)?.unread);
+  const results = await readWhile(unread.map(id => rows.rowOf(id)!), Promise.allSettled(requests.map(request => client.call('threads.markRead', request))));
   if (!ctx.currentClient(client, clientGeneration)) return;
   const failed = results.flatMap((result, index) => result.status === 'rejected' && !(result.reason instanceof RpcFailure && result.reason.code === RpcErrorCode.NotFound)
     ? [{ reason: result.reason, request: requests[index]! }] : []);
   if (failed.length === 0) return;
   // What the core refused stays unread, as it is there.
-  const restore = new Set(failed.filter(({ request }) => request.interruptionAt === undefined && unread.includes(request.threadId)).map(({ request }) => request.threadId));
-  rows.threads = rows.threads.map((t) => (restore.has(t.id) ? { ...t, unread: true } : t));
+  for (const { request } of failed) {
+    const row = request.interruptionAt === undefined && unread.includes(request.threadId) ? rows.rowOf(request.threadId) : undefined;
+    if (row) row.unread = true;
+  }
   ctx.fail(failed[0]!.reason);
 }

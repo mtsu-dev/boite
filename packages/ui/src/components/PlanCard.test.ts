@@ -1,7 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { FILES_LIST_MAX } from '@boite/contracts';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import PlanCard from './PlanCard.svelte';
 import { phoneWidth } from '../test/phone-width';
+import { threadList } from '../test/thread-list';
 
 let running: Record<string, unknown> | null = null;
 
@@ -15,7 +17,7 @@ afterEach(() => {
 const PLAN = '# Trace tab\n\n1. Read `trace.get`.';
 
 function draw(owner: boolean, call = vi.fn()) {
-  const store = { owner, connection: 'ready', error: null as string | null, client: { call }, threads: [] };
+  const store = { owner, connection: 'ready', error: null as string | null, client: { call }, ...threadList([]) };
   running = mount(PlanCard, { target: document.body, props: { store: store as never, threadId: 't-1', plan: PLAN } });
   flushSync();
   return { card: document.body.querySelector<HTMLElement>('[data-testid=plan-card]')!, store, call };
@@ -53,8 +55,19 @@ test('saving writes the next free plan file at the root of the thread folder', a
   expect(save.disabled).toBe(true);
 });
 
+test('a folder listed in part keeps the plan it has under that name', async () => {
+  const call = vi.fn(async (method: string, params: { path?: string }) => method === 'files.list'
+    ? Array.from({ length: FILES_LIST_MAX }, (_, n) => ({ name: `a${n}`, path: `a${n}`, kind: 'file', bytes: 1, modifiedAt: 0 }))
+    : method === 'files.locate' ? (params.path === 'plan-trace-tab.md' ? ['plan-trace-tab.md'] : ['old/plan-trace-tab-2.md'])
+    : { bytes: PLAN.length, modifiedAt: 1 });
+  const { card } = draw(true, call);
+  card.querySelector<HTMLButtonElement>('[data-testid=plan-save]')!.click();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('files.write', { threadId: 't-1', path: 'plan-trace-tab-2.md', text: PLAN }));
+  expect(call.mock.calls.filter(([method]) => method === 'files.write')).toHaveLength(1);
+});
+
 test('ticked steps count in the head', () => {
-  const store = { owner: false, connection: 'ready', error: null, client: { call: vi.fn() }, threads: [] };
+  const store = { owner: false, connection: 'ready', error: null, client: { call: vi.fn() }, ...threadList([]) };
   running = mount(PlanCard, { target: document.body, props: { store: store as never, threadId: 't-1', plan: '## Plan\n\n- [x] Read\n- [ ] Write\n- [ ] Test' } });
   flushSync();
   const card = document.body.querySelector<HTMLElement>('[data-testid=plan-card]')!;

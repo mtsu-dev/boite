@@ -11,7 +11,8 @@
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { projectView } from '../lib/project-view.svelte';
   import { threadsNeedingYou } from '../lib/app-rail';
-  import { feedThread, inbox } from '../lib/inbox.svelte';
+  import { inbox } from '../lib/inbox.svelte';
+  import { listEntries } from '../lib/list-entry';
   import { activityFeed, readableThreads } from '../lib/activity-feed';
   import { workCountLabel, workRows } from '../lib/work-counts';
     import Menu from './Menu.svelte';
@@ -52,7 +53,7 @@
   const tally = (value: number) => value > 99 ? '99+' : count(value);
 
   /** The work count opens today's tokens, on the machines that answer; the others are named, never counted as zero. */
-  const usageMachines = $derived(machines.filter(machine => machine.store.client !== null && machine.store.connection === 'ready'));
+  const usageMachines = $derived(machines.filter(machine => machine.store.client !== null && machine.store.connectionShown === 'ready'));
   const usageMissing = $derived(machines.filter(machine => !usageMachines.includes(machine)).map(machineName));
   function openUsage(close: () => void) {
     close();
@@ -155,7 +156,7 @@
 
   function clearFinished(event: MouseEvent) {
     if (event.button !== 1) return;
-    const rows = activityFeed(machines.flatMap(machine => machine.store.threads.filter(feedThread).map(thread => ({ machine, thread, project: undefined }))));
+    const rows = activityFeed(listEntries(machines, 'awake'));
     for (const [machine, requests] of readableThreads(rows)) void machine.store.markRead(requests);
   }
 

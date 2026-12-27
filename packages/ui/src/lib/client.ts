@@ -17,6 +17,10 @@ export type EventHandler<E extends RpcEventName> = (payload: RpcEvents[E]) => vo
  */
 export interface CallOptions {
   onProgress?: (received: number, total: number) => void;
+  /** The same for a long request to a machine across a network, as the core has more of it. */
+  onSent?: (sent: number, total: number) => void;
+  /** Gives up a long request as long as part of it is still here. One that left whole is answered as any other. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -182,13 +186,13 @@ export interface WsClientOptions {
   openDeadline?: (attempt: number) => number;
 }
 
-/** True once `client` is ready again, false when it closes or `waitMs` passes first. */
+/** True once `client` is ready again, false when it closes or `waitMs` passes first; `Infinity` waits for as long as it takes. */
 export function readyAgain(client: Client, waitMs = 15_000): Promise<boolean> {
   if (client.state === 'ready') return Promise.resolve(true);
   if (!('onState' in client) || client.state === 'closed') return Promise.resolve(false);
   return new Promise((resolve) => {
     const done = (ready: boolean) => { clearTimeout(timer); stop(); resolve(ready); };
-    const timer = setTimeout(() => done(false), waitMs);
+    const timer = waitMs === Infinity ? undefined : setTimeout(() => done(false), waitMs);
     const stop = (client as ObservableClient).onState((state) => {
       if (state === 'ready' || state === 'closed') done(state === 'ready');
     });

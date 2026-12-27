@@ -3,7 +3,10 @@ import { flushSync, mount, unmount } from 'svelte';
 import type { Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { SENDING_PREFIX } from '../lib/composer-queue';
+import { DRAFT_STASH_KEY } from '../lib/prefs';
 import { strings } from '../lib/strings';
+import ComposerAttachments from './ComposerAttachments.svelte';
 import UserMessage from './UserMessage.svelte';
 import { reactive } from '../test/reactive.svelte';
 
@@ -141,5 +144,43 @@ test('a sent voice note keeps its length after reload and fetches deferred audio
     if (mounted) await unmount(mounted);
     mounted = undefined;
     play.mockRestore(); pause.mockRestore(); vi.unstubAllGlobals();
+  }
+});
+
+test('a photo on its way to the machine says how much of it is there, in the box and in the message, until it is', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store(); store.attach(client);
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const call = client.call.bind(client);
+  let sent: ((sent: number, total: number) => void) | undefined;
+  let arrive = (): void => undefined;
+  vi.spyOn(client, 'call').mockImplementation((method, params, options) => {
+    if (method !== 'attachments.upload') return call(method, params as never, options);
+    sent = options?.onSent;
+    return new Promise<void>((resolve) => { arrive = resolve; }).then(() => call(method, params as never)) as never;
+  });
+  try {
+    await store.connect(); store.startDraft('p-boite', { fresh: true });
+    const data = btoa('x'.repeat(200 * 1024));
+    const photo = { kind: 'image' as const, name: 'photo.png', mimeType: 'image/png' as const, data };
+    store.composerStates[DRAFT_STASH_KEY]!.attachments = [photo];
+    flushSync();
+    await vi.waitFor(() => expect(sent).toBeDefined());
+    const message: Message = {
+      id: `${SENDING_PREFIX}one`, threadId: 't-trace', turnId: `${SENDING_PREFIX}one`, role: 'user', state: 'complete', createdAt: Date.now(),
+      parts: [{ type: 'text', text: 'Look' }, { type: 'image', mimeType: 'image/png', data, alt: 'photo.png' }],
+    };
+    mounted = mount(UserMessage, { target: document.body, props: { store, message, turn: undefined, accepted: false, responded: false } });
+    const box = mount(ComposerAttachments, { target: document.body, props: { store, attachments: [photo], onremove: () => undefined, onfocus: () => undefined } });
+    const bars = () => { flushSync(); return [...document.querySelectorAll<HTMLProgressElement>('[data-testid=upload-progress]')]; };
+    expect(bars()).toEqual([]);
+    sent!(1, 4);
+    expect(bars().map(bar => [bar.value / bar.max, bar.getAttribute('aria-valuetext')])).toEqual([[0.25, '50 kB / 200 kB'], [0.25, '50 kB / 200 kB']]);
+    expect(document.querySelector('[data-testid=image-open]')?.textContent?.trim()).toBe('50 kB / 200 kB');
+    arrive();
+    await vi.waitFor(() => expect(bars()).toEqual([]));
+    await unmount(box);
+  } finally {
+    client.close(); vi.restoreAllMocks();
   }
 });

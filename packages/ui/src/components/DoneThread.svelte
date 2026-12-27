@@ -52,7 +52,7 @@
   const plugin = $derived(reason?.type === 'plugin' ? reason : null);
   const byPlugin = $derived(plugin && fill(strings.sidebar.archivedByPlugin, { name: plugin.pluginName }));
   const meta = $derived(project || pr || plugin);
-  const offline = $derived(owner.connection !== 'ready');
+  const offline = $derived(owner.connectionShown !== 'ready');
   /** Put away, it still has its address: the box on screen can name it for the agent to read. */
   const mention = $derived<MentionSource>({ kind: 'thread', store: owner, threadId: thread.id, title: thread.title });
   const items = $derived<MenuItem[]>([

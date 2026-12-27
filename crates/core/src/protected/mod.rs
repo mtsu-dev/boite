@@ -214,7 +214,7 @@ fn secrets(app: &App, db: &Db, thread: ThreadId, bound: &Bound) -> Result<Vec<Pa
     let data = plain(&app.dir).unwrap_or_else(|| app.dir.clone());
     // A project in the folder of the core has a room of its own there. The rest of that folder stays out all the same.
     let own = match bound.checkout.starts_with(&data) && bound.checkout != data {
-        true => ["boite.db", "core.json", "keys.json"].map(|name| data.join(name)).to_vec(),
+        true => ["boite.db", "core.json", "keys.json", "machines"].map(|name| data.join(name)).to_vec(),
         false => vec![data],
     };
     let home = env::home_dir().unwrap_or_default();

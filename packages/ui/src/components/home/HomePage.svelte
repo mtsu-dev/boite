@@ -55,7 +55,7 @@
         </Notice>
       </div>
     {/if}
-    {#if data && store.connection !== 'ready'}<div class="banner"><Notice icon={WifiOff} detail={labels.stale} /></div>{/if}
+    {#if data && store.connectionShown !== 'ready'}<div class="banner"><Notice icon={WifiOff} detail={labels.stale} /></div>{/if}
 
     {#if !data}
       <p class="hint">{view.loadError ? labels.loadFailed : strings.app.loading}</p>
@@ -109,7 +109,7 @@
 
 <style>
   .contacts { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .contacts .page { flex: 1; min-height: 0; animation: fade var(--dur-2) var(--ease-out-quint); }
+  .contacts .page { flex: 1; min-height: 0; animation: fade var(--dur-2) var(--ease-out-quint) var(--motion-lead); }
   /* A contact's page is its chat, edge to edge: it scrolls inside, never the page. */
   .contacts > .page.contact-view { display: flex; flex-direction: column; padding: 0; overflow: hidden; scrollbar-gutter: auto; }
   .contact-view > .banner { flex: none; max-width: none; margin: 12px 16px 0; }

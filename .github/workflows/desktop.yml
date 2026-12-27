@@ -57,8 +57,12 @@ on:
         description: Run the shell's Rust unit and window tests before packaging.
         type: boolean
         default: true
+      window:
+        description: What the packages open, `web` for the shell of apps/shell or `native` for the window of crates/app.
+        type: string
+        default: web
       native-e2e:
-        description: Drive the built Windows shell with tests/e2e/shell.test.ts.
+        description: Drive the built Windows shell with tests/e2e/shell.test.ts, and with the native window start the installed app.
         type: boolean
         default: true
       retention-days:
@@ -74,6 +78,8 @@ env:
   # How the Rust core is built (docs/internals/ci.md#build-cost): what is published, for whoever runs it, the rest
   # in less than half the time, and only when no run of main has made it of the same sources.
   BOITE_CORE_PROFILE: ${{ inputs.sign-updates && 'release' || 'quick' }}
+  # Which window crates/app/package/bundle.ts packs.
+  BOITE_WINDOW: ${{ inputs.window }}
   BOITE_CORE_KEPT: ${{ !inputs.sign-updates && inputs.version == '' && 'target/kept' || '' }}
 
 jobs:
@@ -232,12 +238,24 @@ jobs:
       # a fresh profile's cookie database held the first document request for
       # up to 10 s.
       - name: Native shell end-to-end tests
-        if: inputs.native-e2e
+        if: inputs.native-e2e && inputs.window != 'native'
         env:
           BOITE_E2E_PREBUILT_UI: '1'
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: bun test tests/e2e/shell.test.ts
+      # That page is not there with the native window, whose own tests are in rust.yml: the installed app is started, as
+      # on the other systems.
+      - name: Installed native window
+        if: inputs.native-e2e && inputs.window == 'native'
+        run: |
+          $setup = Get-ChildItem apps/shell/src-tauri/target/release/bundle/nsis/*-setup.exe
+          $done = Start-Process -Wait -PassThru $setup.FullName -ArgumentList '/S'
+          if ($done.ExitCode -ne 0) { throw "The installer ended with $($done.ExitCode)" }
+          bun scripts/ci/desktop-smoke.ts "$env:LOCALAPPDATA/Boite/boite-shell.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $done = Start-Process -Wait -PassThru "$env:LOCALAPPDATA/Boite/uninstall.exe" -ArgumentList '/S'
+          if ($done.ExitCode -ne 0) { throw "The uninstaller ended with $($done.ExitCode)" }
       - uses: ./.github/actions/upload-artifact
         with:
           name: windows-installer
@@ -294,7 +312,7 @@ jobs:
         run: |
           fuse=libfuse2
           if apt-cache show libfuse2t64 >/dev/null 2>&1; then fuse=libfuse2t64; fi
-          bash scripts/ci/ubuntu-apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xvfb dbus-x11 xdg-utils binutils squashfs-tools "$fuse"
+          bash scripts/ci/ubuntu-apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxkbcommon-x11-0 patchelf xvfb dbus-x11 xdg-utils binutils squashfs-tools "$fuse"
       - name: Run Intel binaries under Rosetta
         if: runner.os == 'macOS' && env.BOITE_TARGET == 'x86_64-apple-darwin'
         run: arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
@@ -366,13 +384,17 @@ jobs:
             export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_OPT_LEVEL=s
             export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none
           fi
+          # The profile of the native window strips it, and its symbols are split from it below.
+          if [ "$BOITE_WINDOW" = native ]; then export CARGO_PROFILE_RELEASE_STRIP=none; fi
           # Both bundlers read the finished release binary. Split its symbols
           # before they patch in the installer type and sign the packages.
           # shellcheck disable=SC2086 # BUNDLE_CONFIGS holds several arguments.
-          bun apps/shell/scripts/tauri.ts build $BUNDLE_CONFIGS --no-bundle
+          bun crates/app/package/bundle.ts build $BUNDLE_CONFIGS --no-bundle
           bash apps/shell/scripts/linux-symbols.sh split "${BUNDLE_DIR%/bundle}/boite-shell" "$RUNNER_TEMP/boite-shell.debug"
           # shellcheck disable=SC2086
-          bun apps/shell/scripts/tauri.ts bundle $BUNDLE_CONFIGS --bundles deb
+          bun crates/app/package/bundle.ts bundle $BUNDLE_CONFIGS --bundles deb
+          # A light desktop has none, and an update brings none: the native window then takes the one of its package.
+          sudo dpkg --remove --force-depends libxkbcommon-x11-0
           sudo dpkg -i "$BUNDLE_DIR"/deb/*.deb
           bash apps/shell/scripts/linux-symbols.sh verify /usr/bin/boite-shell "$RUNNER_TEMP/boite-shell.debug"
           # The group launcher as the package and its installation hold it: the one built here, a static executable, 0755.
@@ -399,7 +421,7 @@ jobs:
           log="$RUNNER_TEMP/appimage-bundle.log"
           for attempt in 1 2 3; do
             # shellcheck disable=SC2086 # BUNDLE_CONFIGS holds several arguments.
-            if bun apps/shell/scripts/tauri.ts bundle $BUNDLE_CONFIGS --bundles appimage --verbose 2>&1 | tee "$log"; then break; fi
+            if bun crates/app/package/bundle.ts bundle $BUNDLE_CONFIGS --bundles appimage --verbose 2>&1 | tee "$log"; then break; fi
             if [ "$attempt" = 3 ] || ! grep -qE 'failed to bundle project: .http status: 5[0-9]{2}' "$log"; then exit 1; fi
             echo "::warning::AppImage tool download failed with a server error (attempt $attempt of 3); retrying in $((attempt * 30)) s"
             sleep $((attempt * 30))
@@ -446,7 +468,7 @@ jobs:
           fi
           # A busy disk image is bundled again; any other failure stops here.
           # shellcheck disable=SC2086 # BUNDLE_CONFIGS holds several arguments.
-          bun scripts/ci/hdiutil-retry.ts "$BUNDLE_DIR" -- bun apps/shell/scripts/tauri.ts build $BUNDLE_CONFIGS --bundles app,dmg --verbose
+          bun scripts/ci/hdiutil-retry.ts "$BUNDLE_DIR" -- bun crates/app/package/bundle.ts build $BUNDLE_CONFIGS --bundles app,dmg --verbose
           cp -R "$BUNDLE_DIR/macos/Boite.app" "$RUNNER_TEMP/Boite.app"
           # Dictation: without both, macOS refuses or kills the microphone request.
           plutil -extract NSMicrophoneUsageDescription raw "$RUNNER_TEMP/Boite.app/Contents/Info.plist"

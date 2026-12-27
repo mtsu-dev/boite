@@ -18,8 +18,8 @@ use super::{
     last_begun, live, tell,
 };
 use crate::{
-    accounts, asks, background,
-    error::{Result, log},
+    App, accounts, asks, background,
+    error::{Error, Result, log},
     files::place,
     gateway, hooks, limits,
     logs::story,
@@ -227,6 +227,20 @@ impl Run {
             resume_at: None,
             early: Early::default(),
         }
+    }
+
+    /// A change that an agent makes, as long as it has its conversation: one that is deleted takes it from its agent
+    /// at once, and may come back with another one before the task of the first is over.
+    pub fn change<T>(&mut self, app: &'static App, make: impl FnOnce(&mut Self, &mut Tx) -> Result<T>) -> Result<T> {
+        app.write(|tx| {
+            let its = tx.one::<String>("SELECT data -> 'child' FROM runs WHERE id = ?1", [self.thread])?;
+            if its.is_none_or(|child| child != self.child.to_string()) {
+                // It may have started after it was told to end.
+                app.host.discard(self.child);
+                return Err(Error::missing(Self::NAME, self.thread));
+            }
+            make(self, tx)
+        })
     }
 
     /// A core from before the key had a hash of its own saved one of all the variables, and what it started goes on.

@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import type { ThreadSummary } from '@boite/contracts';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
@@ -209,4 +210,61 @@ test('the failure filter counts the sub-agent when its parent is idle', async ()
   await settle();
   expect(listed()).toEqual(expect.arrayContaining(['t-trace', parent.id, 'failed-child']));
   expect(listed()).not.toContain('t-scheduler');
+});
+
+test('requests keep their place under the mouse: one that comes goes last, and the order settles once the mouse leaves', async () => {
+  await seeded();
+  mounted = mount(ActivityList, { target: document.body, props: { store } });
+  await settle();
+  const before = listed();
+  expect(before.length).toBeGreaterThan(2);
+  const point = (target: Element) => target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+  const change = async (id: string, fields: Partial<ThreadSummary>) => { store.threads = store.threads.map(thread => thread.id === id ? { ...thread, ...fields } : thread); await settle(); };
+  const add = async (id: string, updatedAt: number) => { store.threads = [...store.threads, { ...store.threads.find(thread => thread.id === 't-trace')!, id, updatedAt }]; await settle(); };
+  point(document.querySelector('[data-testid=activity-list]')!);
+  const last = Date.now() + 60_000;
+  const asking = before.filter(id => id === 't-scheduler' || id === 't-bench');
+  await change(asking[1]!, { updatedAt: last });
+  expect(listed()).toEqual(before);
+  await add('t-later', last + 1);
+  await add('t-latest', last + 2);
+  // Nothing above them in the whole page: neither the ones there, Updates included, nor the first newcomer move.
+  expect(listed()).toEqual([...before, 't-later', 't-latest']);
+  // An update that starts to ask, and a request that turns into an update, stay where they are too.
+  const titles = () => [...document.querySelectorAll('[data-testid=activity-updates], [data-thread-id]')].map(node => (node as HTMLElement).dataset.threadId ?? 'updates');
+  const places = titles();
+  expect(places.indexOf('updates')).toBe(before.indexOf('t-descriptors'));
+  await change('t-descriptors', { status: 'error', agentDoneAt: null });
+  await change('t-trace', { status: 'idle', agentDoneAt: 1 });
+  expect(titles()).toEqual(places);
+  await change('t-descriptors', { status: 'idle', agentDoneAt: 1 });
+  await change('t-trace', { status: 'error', agentDoneAt: null });
+  // One that left and comes back is a newcomer.
+  const gone = store.threads.find(thread => thread.id === 't-trace')!;
+  store.threads = store.threads.filter(thread => thread !== gone); await settle();
+  store.threads = [...store.threads, gone]; await settle();
+  expect(listed()).toEqual([...before.filter(id => id !== 't-trace'), 't-later', 't-latest', 't-trace']);
+  point(document.body);
+  await settle();
+  expect(listed().slice(0, 2)).toEqual([asking[1], asking[0]]);
+  expect(titles().at(-2)).toBe('updates');
+  expect(listed().indexOf('t-latest')).toBeLessThan(listed().indexOf('t-later'));
+});
+
+test('the filters wait for the mouse to leave the requests they would push down', async () => {
+  await seeded();
+  const all = store.threads;
+  store.threads = all.filter(thread => thread.id === 't-scheduler');
+  mounted = mount(ActivityList, { target: document.body, props: { store } });
+  await settle();
+  const point = (target: Element) => target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+  const filters = () => document.querySelector('[data-testid=activity-filters]');
+  point(document.querySelector('[data-testid=activity-list]')!);
+  store.threads = all;
+  await settle();
+  expect(listed()).toContain('t-bench');
+  expect(filters()).toBeNull();
+  point(document.body);
+  await settle();
+  expect(filters()).not.toBeNull();
 });

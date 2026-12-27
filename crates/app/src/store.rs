@@ -12,49 +12,137 @@ pub use open::{Conversation, Doing, Message};
 pub use requests::{Request, Which};
 pub use threads::Threads;
 
-use crate::{chords::Chords, facts::Facts, mochis::Mochi, order::spoken, terminal::Shells};
+use crate::{
+    chords::Chords,
+    desk::away::Away,
+    drafts::Entry,
+    facts::Facts,
+    habits::{Control, Hidden},
+    incidents::Register,
+    kept::{Reading, copy::Copied},
+    mochis::{Mochi, moves::Moves},
+    order::spoken,
+    panel::{Asides, Typed},
+    presence::Presence,
+    terminal::Shells,
+    theme::Fonts,
+    toasts::Problems,
+};
 use api::{
-    Json, ProjectId, ThreadId,
+    Json, MailboxId, ProjectId, ThreadId,
     accounts::{Account, AccountStatus, Login},
+    activity::ActivityKind,
     composer::Choice,
+    core::{CoreInfo, Endpoint},
+    group::Machine,
     mcp::SignIn,
     messages,
-    projects::{Category, Project},
+    moves::Target,
+    panel_apps::Summary,
+    projects::{Category, Project, ProjectKind},
     providers::Provider,
     pulls::Badge,
+    secrets::{SecretHeld, SecretRequest},
     settings::ModelFavorite,
     steps::Step,
-    threads::Thread,
+    threads::{PermissionMode, Thread},
+    usage::Past,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    mem,
+};
+
+/// Where a conversation can go, or why nobody knows.
+pub type Targets = Result<Vec<Target>, String>;
 
 #[derive(Default)]
 pub struct Store {
     pub connected: bool,
+    /// The contacts, while they are on.
+    pub people: crate::people::People,
+    /// Why it is not, or why the core it is connected to says nothing.
+    pub away: Away,
+    /// That the window broke the last time, to say once the core is there.
+    pub broke: Option<String>,
+    /// How far the next Boite is, when a package brought this one.
+    pub update: Option<crate::desk::update::State>,
+    /// An icon beside the clock brings the window back.
+    pub tray: bool,
+    /// What the group says of this machine, if there is one.
+    pub known: Option<Machine>,
+    /// What names the core, whatever machine it is on.
+    pub core: String,
+    /// The version of Boite that it is.
+    pub boite: String,
     /// What the core is on, by its name.
     pub machine: String,
+    pub os: String,
     /// What that core has and another may not, as it said when the window came to it.
     pub features: Map<String, Value>,
+    /// How it follows the programs of an agent, in its words.
+    pub tracking: Value,
+    /// Where it answers.
+    pub endpoint: Option<Endpoint>,
+    /// All that it said of itself then.
+    pub info: Option<CoreInfo>,
     /// The projects were heard: that there is none means it.
     pub listed: bool,
     pub projects: Vec<Project>,
     pub categories: Vec<Category>,
     pub accounts: Vec<Account>,
     pub providers: Vec<Provider>,
+    /// The accounts, then the agents, then the conversations, were heard: that there is none means it.
+    pub heard: [bool; 3],
+    /// The conversations could not be read the last time they were asked for.
+    pub unlisted: bool,
+    /// The buttons that the person put away.
+    pub hidden: Hidden,
+    /// What the last conversation that began here may do without asking.
+    pub mode: Option<PermissionMode>,
+    pub reading: Reading,
+    /// How the work goes is a button away, in the list and in the title bar.
+    pub follows: bool,
     /// The agents whose models were asked for: those of the list are only what they are known for.
     pub asked: HashSet<String>,
     /// The keys of its commands.
     pub chords: Chords,
+    /// The project of what is on screen.
+    pub here: Option<ProjectId>,
     /// The conversations in whose box something waits to be sent.
     pub unsent: HashSet<ThreadId>,
+    /// The conversations that are written and not sent, the newest first.
+    pub drafts: Vec<Entry>,
+    /// What this machine was told of the window last.
+    pub introduced: String,
     /// The terminals that this window shows.
     pub shells: Shells,
+    /// What is typed in the files and not saved.
+    pub typed: Typed,
+    /// The canvas of designs is on.
+    pub designs: bool,
+    /// What is written elsewhere in the panel and not sent.
+    pub aside: Asides,
+    /// What is left of the model in use shows at the foot of the list.
+    pub pinned: bool,
+    /// Whether the rope of the Whip is out. Nothing while there is no Whip.
+    pub whip: Option<bool>,
+    /// How many of its cracks the core counted since the window opened.
+    pub cracks: u64,
     /// The settings by their names, and those of this window as `window`.
     pub settings: Map<String, Value>,
+    /// How many turns ended since the window opened.
+    pub turns: u64,
+    /// The fonts of the computer.
+    pub fonts: Fonts,
+    /// What friends see of the work here.
+    pub presence: Presence,
     /// What the page in view asked for.
     pub facts: Facts,
+    /// The programs whose windows the agents of each project may see.
+    pub allowed: HashMap<ProjectId, Result<api::windows::Allowed, String>>,
     /// The sign-ins that run, and how the last ones ended.
     pub logins: Vec<Login>,
     /// Where the sign-in of each MCP server stands.
@@ -62,22 +150,42 @@ pub struct Store {
     /// The models marked with a star, in their order.
     pub favorites: Vec<ModelFavorite>,
     pub mochis: Vec<Mochi>,
+    pub moves: Moves,
+    /// Those of the projects, while their page is open.
+    pub incidents: Register,
+    /// The apps that agents keep in the panel of the conversation on screen.
+    pub apps: Vec<Summary>,
     pub threads: Threads,
     /// What the person chose last for a conversation, and how many choices the core did not answer yet. What it says
     /// meanwhile is about an older one.
     pub choosing: HashMap<ThreadId, (usize, Choice)>,
     /// What waits on the person, whatever its conversation, the newest first.
     pub requests: Vec<Request>,
+    /// The keys that agents wait for, the first that was asked for first, and those that conversations hold.
+    pub secrets: Vec<SecretRequest>,
+    pub held: Vec<SecretHeld>,
     /// The pull request of each conversation that was asked about, and what the turn of each of those at work did.
     /// Both are forgotten when it stops: what it did may have changed them.
     pub pulls: HashMap<ThreadId, Option<Badge>>,
     pub steps: HashMap<ThreadId, Vec<Step>>,
     /// Another number each time something of a list changes, never of what is said in a conversation.
     pub version: u64,
+    /// The core said which conversations were put away, of all projects.
+    pub archive: bool,
+    /// Where a conversation can go in the group, once the core said it.
+    pub targets: Option<(ThreadId, Option<Targets>)>,
+    /// What the window keeps of these lists, for when the machine is away.
+    pub copied: Copied,
     /// The conversation on screen.
     pub open: Option<Conversation>,
-    /// What went wrong last, until it is dismissed.
-    pub problem: Option<String>,
+    /// What was spent today, once it was asked for. It stays until the core says it again.
+    pub today: Option<Result<Past, String>>,
+    /// What went wrong, until it is dismissed.
+    pub problems: Problems,
+    /// A goal or a loop that is out of sight, and removed unless it is taken back.
+    pub leaving: Option<(ThreadId, ActivityKind)>,
+    /// The mailbox whose page of sign-in the person went to.
+    pub mailbox: Option<MailboxId>,
 }
 
 /// The records of a list this build can read.
@@ -91,8 +199,42 @@ pub fn page(messages: &[Json<messages::Message>]) -> Vec<Message> {
 }
 
 impl Store {
+    /// What is of the window goes with the machine that is in front.
+    pub fn trade(&mut self, other: &mut Self) {
+        mem::swap(&mut self.whip, &mut other.whip);
+        mem::swap(&mut self.fonts, &mut other.fonts);
+        mem::swap(&mut self.broke, &mut other.broke);
+        mem::swap(&mut self.tray, &mut other.tray);
+        mem::swap(&mut self.hidden, &mut other.hidden);
+        mem::swap(&mut self.pinned, &mut other.pinned);
+        mem::swap(&mut self.mode, &mut other.mode);
+        mem::swap(&mut self.problems, &mut other.problems);
+        self.settings.extend(other.settings.remove_entry("window"));
+    }
+
+    /// Whether it is there and said which projects and conversations it has.
+    pub const fn is_heard(&self) -> bool {
+        self.connected && self.listed && self.heard[2]
+    }
+
+    /// Whether its projects and its conversations can be shown: what it says now, or said before it left. A project is
+    /// not shown before, as one where nobody ever wrote.
+    pub const fn is_told(&self) -> bool {
+        self.listed && (self.heard[2] || self.unlisted || self.copied.at.is_some())
+    }
+
     pub fn project(&self, id: ProjectId) -> Option<&Project> {
         self.projects.iter().find(|project| project.id == id)
+    }
+
+    /// The project of the conversations that are about none, once there was one.
+    pub fn apart(&self) -> Option<ProjectId> {
+        self.projects.iter().find(|project| project.kind == Some(ProjectKind::Drafts)).map(|project| project.id)
+    }
+
+    /// Whether the window has this button.
+    pub fn shows(&self, control: Control) -> bool {
+        !self.hidden.0.contains(&control)
     }
 
     pub fn thread(&self, id: ThreadId) -> Option<&Thread> {
@@ -115,24 +257,39 @@ impl Store {
         self.providers.iter().find(|provider| provider.id == id)
     }
 
-    /// The agents to choose from: those that can run on an account, and the one in use. All of them when none can.
-    pub fn offered<'a>(&'a self, used: &'a str) -> impl Iterator<Item = &'a Provider> {
-        let ready = |agent: &Provider| {
-            let mut own = self.accounts.iter().filter(|account| account.provider_id == agent.id);
-            let free = agent.sign_in_optional == Some(true);
-            agent.available
-                && own.any(|account| match account.status {
-                    AccountStatus::Ok => true,
-                    AccountStatus::Unknown | AccountStatus::Error => free,
-                    AccountStatus::Unauthenticated => false,
-                })
-        };
-        let any = self.providers.iter().any(|agent| agent.enabled && ready(agent));
-        self.providers.iter().filter(move |agent| agent.enabled && (!any || ready(agent) || agent.id == used))
+    /// Whether the core said which agents there are, and on which accounts.
+    pub fn knows_agents(&self) -> bool {
+        self.heard[..2] == [true; 2]
     }
 
+    /// Whether an agent is on, there, and signed in to an account when it needs one.
+    pub fn is_ready(&self, agent: &Provider) -> bool {
+        let mut own = self.accounts.iter().filter(|account| account.provider_id == agent.id);
+        let free = agent.sign_in_optional == Some(true);
+        agent.enabled
+            && agent.available
+            && own.any(|account| match account.status {
+                AccountStatus::Ok => true,
+                AccountStatus::Unknown | AccountStatus::Error => free,
+                AccountStatus::Unauthenticated => false,
+            })
+    }
+
+    /// The agents to choose from: those that can run on an account, and the one in use. All of them when none can.
+    pub fn offered<'a>(&'a self, used: &'a str) -> impl Iterator<Item = &'a Provider> {
+        let any = self.providers.iter().any(|agent| self.is_ready(agent));
+        self.providers.iter().filter(move |agent| agent.enabled && (!any || self.is_ready(agent) || agent.id == used))
+    }
+
+    /// The account of an agent that is the most likely to run.
     pub fn account(&self, provider: &str) -> Option<&Account> {
-        self.accounts.iter().find(|account| account.provider_id == provider)
+        let own = self.accounts.iter().filter(|account| account.provider_id == provider);
+        own.min_by_key(|account| match account.status {
+            AccountStatus::Ok => 0,
+            AccountStatus::Unknown => 1,
+            AccountStatus::Error => 2,
+            AccountStatus::Unauthenticated => 3,
+        })
     }
 
     /// Whether a model has a star.

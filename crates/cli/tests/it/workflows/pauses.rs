@@ -6,7 +6,7 @@ use crate::{
     team::spawn,
 };
 use api::{
-    team::{ResumeTeam, StopTeam},
+    team::{Configure, ResumeTeam, StopTeam},
     workflows::{RunStatus, StepStatus},
 };
 use serde_json::json;
@@ -78,4 +78,28 @@ async fn a_step_that_goes_on_at_once_is_not_taken_for_a_stopped_one() {
     core.ask::<ResumeTeam>(json!({ "threadId": thread })).await;
     let over = when(&mut core, &run, |run| run.finished_at.is_some()).await;
     assert_eq!((over.error.as_deref(), states(&over)), (None, vec![("saw", StepStatus::Done, 1)]));
+}
+
+/// Nobody would know why a run that is over says nothing.
+#[tokio::test]
+async fn a_run_whose_end_waits_for_a_paused_team_says_so() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let run = run(&core, thread, json!([{ "id": "saw", "task": "/ask which?" }])).await;
+    let which = asks(&mut core, "which?").await;
+    // Its conversation is at work, and hears nothing before it is done.
+    core.prompt(thread, "/ask more?").await;
+    let more = asks(&mut core, "more?").await;
+    core.reply(&which, "that one").await;
+    let over = when(&mut core, &run, |run| run.status == RunStatus::Done).await;
+    assert_eq!((over.delivered, over.delivery_error), (false, None));
+    let paused = json!({ "enabled": true, "paused": true, "profiles": [], "anyModel": true });
+    core.ask::<Configure>(json!({ "threadId": thread, "config": paused })).await;
+    core.reply(&more, "no").await;
+    let held = when(&mut core, &run, |_| true).await;
+    assert!(!held.delivered && held.delivery_error.is_some());
+    core.ask::<ResumeTeam>(json!({ "threadId": thread })).await;
+    let told = when(&mut core, &run, |run| run.delivered).await;
+    assert_eq!(told.delivery_error, None);
 }

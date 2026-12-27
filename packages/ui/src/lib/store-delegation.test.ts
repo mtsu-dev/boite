@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import type { RpcEventName, RpcEvents } from '@boite/contracts';
+import { DEFAULT_DELEGATION_CONFIG, defaultCoordinationConfig, type RpcEventName, type RpcEvents } from '@boite/contracts';
 import { FakeClient } from './fake-client';
 import { Store } from './store.svelte';
 
@@ -178,16 +178,14 @@ test('a directory request joining an event read waits for the directory too', as
   } finally { gate.spy.mockRestore(); fixture.close(); }
 });
 
-test('saved coordination unlocks controls before refresh and rejects the previous save refresh', async () => {
+test('a saved coordination is shown before its refresh, and rejects the refresh of the save before', async () => {
   const fixture = await team();
   const { store, client } = fixture;
   const gate = hold(client, 'collaboration.get');
   try {
     await store.configureCoordination({ ...store.coordination!.config, mode: 'brief', resources: 'First assignment' });
-    expect(store.coordinationSaving).toBe(false);
     expect(store.coordination!.config.resources).toBe('First assignment');
     await store.configureCoordination({ ...store.coordination!.config, resources: 'Second assignment' });
-    expect(store.coordinationSaving).toBe(false);
     expect(store.coordination!.config.resources).toBe('Second assignment');
     await gate.releases.shift()!();
     expect(store.coordination!.config.resources).toBe('Second assignment');
@@ -196,6 +194,67 @@ test('saved coordination unlocks controls before refresh and rejects the previou
     await vi.waitFor(() => expect(store.coordinationLoading).toBe(false));
     expect(store.coordination!.config.resources).toBe('Second assignment');
   } finally { gate.spy.mockRestore(); fixture.close(); }
+});
+
+// On a slow link the save of the second conversation starts once the third is open, after the answer of the first.
+test.each(['delegation', 'collaboration'] as const)('a %s setting changed on a slow link builds on what its own conversation holds, never on the defaults', async kind => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  const [first, second, third] = store.threads.filter(row => !row.parentThreadId && !row.archived).map(row => row.id);
+  const closed = kind === 'delegation' ? { ...DEFAULT_DELEGATION_CONFIG, enabled: false, paused: true, profiles: [{ id: 'echo', name: 'Echo', providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: null }] }
+    : { ...defaultCoordinationConfig(), mode: 'off' as const, paused: true, remote: false };
+  await client.call(`${kind}.configure`, { threadId: second!, config: closed } as never);
+  const held = async () => (await client.call(`${kind}.get`, { threadId: second! })).config;
+  const before = await held();
+  const load = () => kind === 'delegation' ? store.loadDelegation() : store.loadCoordination(undefined, false);
+  const change = () => kind === 'delegation' ? store.configureDelegation(() => ({ anyModel: false })) : store.configureCoordination({ resources: 'The second one' });
+  const real = client.call.bind(client);
+  let answer!: () => void;
+  const link = new Promise<void>(resolve => { answer = resolve; });
+  const spy = vi.spyOn(client, 'call').mockImplementation((async (name: string, params: never) => {
+    if (name === `${kind}.configure`) await link;
+    return real(name as never, params);
+  }) as typeof client.call);
+  try {
+    await store.open(first!);
+    await load();
+    const saves = [change()];
+    await store.open(second!);
+    await load();
+    saves.push(change());
+    await store.open(third!);
+    await load();
+    answer();
+    await Promise.all(saves);
+    expect(await held()).toEqual({ ...before, ...(kind === 'delegation' ? { anyModel: false } : { resources: 'The second one' }) });
+  } finally { spy.mockRestore(); store.detach(); client.close(); }
+});
+
+test('a save still waiting for a conversation left meanwhile leaves the read of the one on screen alone', async () => {
+  const fixture = await team();
+  const { store, client } = fixture;
+  const real = client.call.bind(client);
+  const release = { 'collaboration.configure': () => {}, 'collaboration.get': () => {} };
+  const held = Object.fromEntries(Object.keys(release).map(name => [name, new Promise<void>(resolve => { release[name as keyof typeof release] = resolve; })]));
+  const spy = vi.spyOn(client, 'call').mockImplementation((async (name: string, params: never) => {
+    await held[name];
+    return real(name as never, params);
+  }) as typeof client.call);
+  try {
+    const saves = [store.configureCoordination({ resources: 'First' }), store.configureCoordination({ paused: true })];
+    await store.open('t-trace');
+    const reading = store.loadCoordination(undefined, false);
+    // The second save starts here, with the read of the conversation on screen under way.
+    release['collaboration.configure']();
+    await saves[0];
+    await new Promise(resolve => setTimeout(resolve, 5));
+    release['collaboration.get']();
+    await Promise.all([...saves, reading]);
+    expect(store.coordination?.self.threadId).toBe('t-trace');
+    expect(store.coordinationLoading).toBe(false);
+  } finally { spy.mockRestore(); fixture.close(); }
 });
 
 test('a child load updates the current team without a get and survives an in-flight get', async () => {

@@ -1,14 +1,16 @@
 <script lang="ts">
   import Notice from './Notice.svelte';
   import FileLines from './FileLines.svelte';
+  import FilePlayer from './FilePlayer.svelte';
+  import FileQuestion from './FileQuestion.svelte';
   // One file per tab: a text editor with a gutter and a save, a picture with
   // zoom and pan, the native player for a sound or a video, and a download for
   // anything else. Everything reaches the disk through the core, never through
   // the browser's own file system.
   import { tick, untrack } from 'svelte';
   import { AtSign, Check, Download, Maximize2, Minus, Plus, Save, Scan, CircleAlert, FileX } from '@lucide/svelte';
-  import type { FileContent } from '@boite/contracts';
-  import { bytes } from '../lib/format';
+  import { FILE_MAX_BYTES, type FileContent } from '@boite/contracts';
+  import { bytes, percent } from '../lib/format';
   import { baseName } from '../lib/right-panel.svelte';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
@@ -97,6 +99,8 @@
   let stored = $derived(content?.kind === 'text' ? ((path === null ? undefined : panel.disk(path)) ?? content.text) : '');
   let draft = $derived(content?.kind === 'text' ? (panel.draft(surface.id) ?? stored) : '');
   let dirty = $derived(content?.kind === 'text' && draft !== stored);
+  /** Somebody else wrote the file under this edit: the person says which of the two stays. */
+  let changed = $derived(dirty && path !== null && !!panel.document(path)?.changed);
   /** This very text is leaving: another edit can be saved behind it. */
   let saving = $derived(dirty && path !== null && panel.outgoing(path) === draft);
   let readOnly = $derived(content?.kind === 'text' && (content.truncated || content.lossy || !store.owner));
@@ -144,8 +148,8 @@
     content = answer.value;
     if (answer.value.kind === 'text') {
       // An edit made before this tab was last unmounted comes back over the
-      // disk's text, and the dirty dot with it.
-      offset = 0;
+      // disk's text, and the dirty dot with it. An editor already there keeps its place.
+      offset = area?.scrollTop ?? 0;
     } else {
       natural = null;
       fitted = true;
@@ -179,7 +183,7 @@
   async function downloadText(): Promise<void> {
     const file = content, id = threadId;
     if (file?.kind !== 'text') return;
-    let text = draft;
+    let text = panel.document(file.path)?.written(draft) ?? draft;
     if (file.url && !dirty && id !== null) {
       // An address is good for the file as it was read, and a log grows: this one is asked for now.
       const answer = await store.readFile(id, file.path);
@@ -227,14 +231,33 @@
     // The panel sends it once the file's write out answered, and settles the
     // draft from the disk, not from this editor: a key typed meanwhile, here or
     // in an editor mounted after this one was closed, stays a draft.
-    const { text, answer } = await panel.save(wanted, draft, (sent) => store.writeFile(id, wanted, sent));
+    const { text, answer } = await panel.save(wanted, draft, (sent) => store.writeFile(id, wanted, sent), async () => {
+      const now = await store.readFile(id, wanted);
+      return now.ok ? { text: now.value.kind === 'text' ? now.value.text : null } : null;
+    });
     if (!answer.ok) {
       missing = null;
-      problem = fill(strings.files.writeFailed, { reason: answer.error });
+      // The question stands over the editor, which an older problem would hide.
+      problem = answer.changed ? null : fill(strings.files.writeFailed, { reason: answer.error });
       return;
     }
     problem = null;
     content = { ...file, text, bytes: answer.value.bytes, modifiedAt: answer.value.modifiedAt };
+    // Past the limit the core reads only its start: the file is from now on one that opens read only.
+    if (answer.value.bytes > FILE_MAX_BYTES && threadId === id && path === wanted) void load(id, wanted);
+  }
+
+  function keepMine(): void {
+    if (path === null) return;
+    panel.document(path)?.keepMine();
+    void save();
+  }
+
+  /** The edit goes. The file is read again: what is in it now may no longer be a text to change here. */
+  function takeTheirs(): void {
+    if (path === null || threadId === null) return;
+    panel.keepDraft(surface.id, null);
+    void load(threadId, path);
   }
 
   /**
@@ -450,7 +473,7 @@
       >
         <Minus size={13} strokeWidth={1.75} />
       </button>
-      <span class="percent ui-label" data-testid="file-zoom">{Math.round(scale * 100)}%</span>
+      <span class="percent ui-label" data-testid="file-zoom">{percent(scale * 100)}</span>
       <button
         type="button"
         class="ghost small icon"
@@ -558,6 +581,7 @@
     {:else if readOnly && !content.truncated}
       <p class="notice" data-testid="file-readonly">{strings.files.readOnly}</p>
     {/if}
+    {#if changed}<FileQuestion {readOnly} busy={saving} {keepMine} {takeTheirs} />{/if}
     {#if markdown}<MarkdownFile {tab} text={draft} {store} threadId={threadId ?? undefined} {source} />{:else}{@render source()}{/if}
   {:else if content.kind === 'image'}
     <!-- The picture is placed by hand: `object-fit` would hide the numbers the
@@ -585,15 +609,8 @@
         onload={onImageLoad}
       />
     </div>
-  {:else if content.kind === 'video'}
-    <div class="player">
-      <!-- svelte-ignore a11y_media_has_caption -->
-      <video class="media" controls preload="metadata" src={content.url} data-testid="file-video"></video>
-    </div>
-  {:else if content.kind === 'audio'}
-    <div class="player">
-      <audio class="media sound" controls preload="metadata" src={content.url} data-testid="file-audio"></audio>
-    </div>
+  {:else if content.kind === 'video' || content.kind === 'audio'}
+    <FilePlayer kind={content.kind} url={content.url} />
   {:else if pdf}
     {@const binary = content}
     <iframe class="pdf" title={baseName(content.path)} src={pdf} referrerpolicy="no-referrer" data-testid="file-pdf"></iframe>
@@ -834,28 +851,6 @@
     /* The size is the one the zoom computed, never the browser's own fit. */
     image-rendering: auto;
     user-select: none;
-  }
-
-  /* --------------------------------------------------------- the two players */
-
-  .player {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 12px;
-    border-top: 1px solid var(--color-border);
-    background: var(--color-surface-2);
-  }
-
-  .media {
-    max-width: 100%;
-    max-height: 100%;
-  }
-
-  .sound {
-    width: 100%;
   }
 
   .pdf { flex: 1; min-height: 0; width: 100%; border: 0; border-top: 1px solid var(--color-border); background: var(--color-surface-2); }

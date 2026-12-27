@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'vitest';
 import { flushSync } from 'svelte';
 import { keepPhonePlace, placeStartupList, startupFrame } from './mobile-chrome.svelte';
 import type { Workspace } from './workspace.svelte';
+import { threadList } from '../test/thread-list';
 
 type Boot = { phone: boolean; primary: boolean; booted: boolean; painted: boolean; navigated: boolean; blank?: boolean };
 
@@ -92,7 +93,7 @@ afterEach(() => { sessionStorage.clear(); });
 function phoneTab(coreId = 'core-a') {
   const store = $state({
     booted: false, core: { coreId } as { coreId: string } | null, page: 'chat', settingsTab: 'general',
-    openThread: null as { id: string } | null, threads: [{ id: 't-1' }, { id: 't-2' }], userNavigation: 0,
+    openThread: null as { id: string } | null, ...threadList([{ id: 't-1' as never }, { id: 't-2' as never }]), userNavigation: 0,
     automatic<T>(move: () => T): T { return move(); },
     async open(id: string) { store.openThread = { id }; },
     showSettings(tab: string) { store.page = 'settings'; store.settingsTab = tab; }
@@ -139,4 +140,16 @@ test('a reloaded phone tab reopens the conversation or the Settings page it show
   tab.store.booted = true; await settle();
   expect(tab.store.openThread).toBeNull();
   tab.stop();
+});
+
+test('a notification opened in a phone tab that kept a place goes to its own conversation', async () => {
+  for (const [link, kept] of [['/?thread=t-1', null], ['/?limits=1', null], ['/', 't-2']] as const) {
+    sessionStorage.setItem('boite.phonePlace', JSON.stringify({ core: 'core-a', thread: 't-2' }));
+    window.history.replaceState(null, '', link);
+    const tab = phoneTab();
+    window.history.replaceState(null, '', '/');
+    tab.store.booted = true; await settle();
+    expect(tab.store.openThread?.id ?? null, link).toBe(kept);
+    tab.stop();
+  }
 });

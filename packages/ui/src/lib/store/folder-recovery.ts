@@ -22,7 +22,7 @@ export async function recoverFolder(store: Store, threadId: ThreadId, action: Th
   try {
     const row = await client.call('threads.recoverFolder', { threadId, action, ...(projectId === undefined ? {} : { projectId }) });
     if (!current()) return null;
-    const held = store.threads.find((thread) => thread.id === threadId);
+    const held = store.rowOf(threadId);
     if (held) patchRow(held, row);
     if (store.openThread?.id === threadId) patchFields(store.openThread, row);
     return row;

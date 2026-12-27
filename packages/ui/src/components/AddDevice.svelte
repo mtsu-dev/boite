@@ -28,7 +28,8 @@
   const invite = $derived(store.deviceInvite);
   const loopback = $derived(!!invite && isLoopback(invite.url));
 
-  let qr = $state('');
+  /** The code's drawing: empty while it is made, its place kept, and null when it cannot be. */
+  let qr = $state<string | null>('');
   $effect(() => {
     // The phone's part only: the invitation a computer joins with stays in the copied link, and out of a denser code.
     const url = invite?.url.split('#')[0];
@@ -36,7 +37,7 @@
     qr = '';
     if (!url) return;
     let live = true;
-    void qrSvg(url).then((svg) => { if (live) qr = svg; }, () => undefined);
+    void qrSvg(url).then((svg) => { if (live) qr = svg; }, () => { if (live) qr = null; });
     return () => { live = false; };
   });
 
@@ -80,12 +81,12 @@
   }
   let firewall: FirewallNotice | undefined = $state();
 
-  /** A new link brings its buttons into view: on a phone the panel opened with Copy link and close below the screen. */
+  /** A new link comes into view whole, its buttons first where it is taller than the screen: it opened partly below. */
   let panel = $state<HTMLElement>();
   $effect(() => {
     if (!invite?.url || !panel) return;
     const shown = panel;
-    void tick().then(() => shown.querySelector('.buttons')?.scrollIntoView?.({ block: 'nearest' }));
+    void tick().then(() => { for (const part of [shown, shown.querySelector('.buttons')]) part?.scrollIntoView?.({ block: 'nearest' }); });
   });
 
   /**
@@ -143,8 +144,8 @@
 
 {#if invite}
   <div class="add-device" data-testid="add-device" data-link={invite.url} bind:this={panel}>
-    {#if qr && !loopback && !expired}
-      <div class="qr" data-testid="add-device-qr" role="img" aria-label={strings.group.qr}>{@html qr}</div>
+    {#if qr !== null && !loopback && !expired}
+      <div class="qr" data-testid="add-device-qr" role="img" aria-label={strings.group.qr} aria-busy={qr === '' || undefined}>{@html qr}</div>
     {/if}
     <div class="text">
       {#if expired}
@@ -199,7 +200,7 @@
     padding: 16px;
     border-radius: var(--radius-lg);
     background: var(--color-surface-2);
-    animation: rise var(--dur-3) var(--ease-out-quint);
+    animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
   .qr {
     flex: none;

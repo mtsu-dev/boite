@@ -149,7 +149,7 @@ for (const phone of [false, true]) {
     expect(document.querySelector('[data-testid=composer-strip-lines] [data-testid=agent-dock]')).not.toBeNull();
     const toggle = document.querySelector<HTMLButtonElement>('[data-testid=composer-foot-fold]')!;
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(document.querySelector<HTMLElement>('[data-testid=agent-dock-label]')!.dataset.text).toBe('Waiting on 1 workflow');
+    expect(document.querySelector<HTMLElement>('[data-testid=agent-dock-label]')!.textContent).toBe('Waiting on 1 workflow');
     // The held prompt is no count on the line: it stands above it as its own dashed bubble, folded or not.
     expect(document.querySelector('[data-testid=agent-dock-queued]')).toBeNull();
     expect(document.querySelector<HTMLElement>('[data-testid=composer-held]')!.hidden).toBe(false);
@@ -166,7 +166,7 @@ for (const phone of [false, true]) {
     flushSync();
     // Unfolded: the same words, then one row per run; the queued bubble keeps its place with its Delete.
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(document.querySelector<HTMLElement>('[data-testid=agent-dock-label]')!.dataset.text).toBe('Waiting on 1 workflow');
+    expect(document.querySelector<HTMLElement>('[data-testid=agent-dock-label]')!.textContent).toBe('Waiting on 1 workflow');
     expect([...document.querySelectorAll('[data-testid=agent-dock-row] .words')].map(row => row.textContent)).toEqual([run!.name]);
     expect(document.querySelector<HTMLElement>('[data-testid=composer-held]')!.hidden).toBe(false);
     expect(document.querySelector('[data-testid=composer-queued-item] [data-testid=composer-queued-remove]')).not.toBeNull();

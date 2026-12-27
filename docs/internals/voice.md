@@ -189,6 +189,8 @@ loaded model instead of starting a process per request:
 
 - It listens on 127.0.0.1 only, on a random port, under a random request path,
   so another local process cannot reach it by guessing.
+- It opens its port once its model is read. When another program took that port
+  meanwhile, it is started again on another one, three starts in all.
 - It starts when recording starts (`speech.warm`, available to paired devices),
   so the model loads while the user speaks, and stops after 150 s without a
   request, when the model or runtime changes, and when the core stops.
@@ -232,8 +234,10 @@ shown; the invalid file is left untouched until then.
 
 Capture uses Web Audio and a same-origin AudioWorklet, with mono 16 kHz PCM WAV
 sent over authenticated RPC. The UI and server both enforce the size limit.
-The microphone is never played through speakers. No browser speech-recognition
-service is used.
+The browser fetches the worklet's file once the composer's microphone is there
+and the page idle, so a first press during a short cut does not need the core
+for it. The microphone is never played through speakers. No browser
+speech-recognition service is used.
 
 Browser microphone access requires the [secure origin](phone.md#https-and-installation)
 used for phone setup; a LAN HTTP address does not qualify, while localhost does

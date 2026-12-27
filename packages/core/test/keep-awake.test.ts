@@ -151,8 +151,10 @@ test.skipIf(process.platform === 'win32')('the helper holds until released, a re
   expect(keepAwakeCommands('macos', name => `/usr/bin/${name}`)).toEqual([['/usr/bin/caffeinate', '-i', '/usr/bin/cat']]);
   const lost: string[] = [];
   const release = posixKeepAwake(commands, reason => lost.push(reason))!;
-  await waitFor(() => existsSync(join(dir, 'held')));
-  expect(readFileSync(join(dir, 'held'), 'utf8')).toContain('--what=idle');
+  // A shell creates the file before it writes the line.
+  const held = () => existsSync(join(dir, 'held')) ? readFileSync(join(dir, 'held'), 'utf8') : '';
+  await waitFor(() => held().endsWith('\n'));
+  expect(held()).toContain('--what=idle');
   await pause(200);
   expect(existsSync(join(dir, 'held'))).toBe(true);
   release();

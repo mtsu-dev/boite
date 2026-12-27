@@ -1,38 +1,42 @@
 //! The bar over the conversation of a mochi: its face, its name, how it stands or what wakes it next, what can be done
 //! with it, and the doors to what stands beside.
 
-use super::{Here, What};
+use super::{Here, What, afresh, builtin, merge, moves};
 use crate::{
     app::{Order, View},
-    asks, cut, menu,
+    asks, cut,
+    desk::sure::Sure,
+    export, menu,
     naming::Named,
     order::{Row, State},
     panel::{Surface, Wish},
     portraits::Stand,
-    sheet::{Look, meta, press},
+    sheet::{Look, Setter, meta, press},
     sidebar::Sidebar,
     state,
-    texts::{ACTIONS_OF, ARCHIVE, PAUSE, PAUSED, RENAME, RESTORE, RESUME, SETTINGS, SETTINGS_OF, Text},
+    texts::{
+        ACTIONS_OF, ARCHIVE, ARCHIVED, FIND_HERE, PAUSE, PAUSED, RENAME, RESTORE, RESUME, SETTINGS, SETTINGS_OF, Text,
+    },
     theme::{Face, RADIUS_MD, TEXT_META, TITLEBAR, Theme, icon},
     times::elapsed,
 };
 use api::{
     MochiId, Time,
-    mochis::{NewSession, NewSessionParams, Save, SaveParams, Standing, Who},
+    mochis::{Profile, Save, SaveParams, Standing},
 };
-use egui::{FontId, Id, Rect, Role, Sense, Ui, WidgetInfo, containers::menu::SubMenu, pos2, vec2};
+use egui::{FontId, Id, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use serde_json::{Map, Value, json};
 
 const MIDDLE: f32 = TITLEBAR / 2.0;
 const TEXT: f32 = 14.0;
 const FACE: f32 = 11.0;
 pub const BRAIN: Text = Text("Brain", "Cerveau");
-const NEW_SESSION: Text = Text("New session", "Nouvelle session");
-const SESSION: Text = Text(
-    "It starts afresh, without rereading the earlier messages. Its memory, routines and settings stay.",
-    "Il repart d'une session neuve, sans relire les messages précédents. Sa mémoire, ses routines et ses réglages restent.",
+const ARCHIVE_IT: Text = Text("Archive \"{}\"?", "Archiver «\u{a0}{}\u{a0}»\u{a0}?");
+const ARCHIVE_BODY: Text = Text(
+    "Archiving stops this mochi and removes it from the list. Its conversation stays readable in Archived conversations, in Settings, General, where Restore brings it back.",
+    "L’archivage arrête ce mochi et le retire de la liste. Sa conversation reste lisible dans Conversations archivées, dans Réglages, Général, où Restaurer le ramène.",
 );
-pub const ARCHIVED: Text = Text("Archived", "Archivé");
+const NEEDS_ACCOUNT: Text = Text("Needs an account", "A besoin d’un compte");
 const FAILED: Text = Text("Its last turn failed", "Son dernier tour a échoué");
 const WAITS: Text = Text("Waiting for you: {}", "Vous attend\u{a0}: {}");
 const RESTS: Text = Text("Idle", "Au repos");
@@ -89,7 +93,9 @@ fn who(ui: &mut Ui, view: &View, here: &Here, (left, end): (f32, f32), orders: &
     let live = set.line(live, Theme::text(Face::Text, 12.5, ink), f32::INFINITY);
     let time = time.map(|time| meta(set, format!("· {time}"), theme.subtle));
     let marked = matches!(stands, State::Works | State::Waits | State::Failed);
-    let from = left + 34.0 + title.size().x + 10.0 + if marked { 16.0 } else { 0.0 };
+    let after_name = pos2(left + 34.0 + title.size().x + 8.0, MIDDLE);
+    let ships = builtin::wide(set, here.profile);
+    let from = after_name.x + 2.0 + ships + if marked { 16.0 } else { 0.0 };
     let after = time.as_ref().map_or(0.0, |time| time.size().x + 6.0);
     let wide = live.size().x.min(end - from - after - 40.0).max(0.0);
     let ground = Rect::from_min_max(pos2(left - 6.0, MIDDLE - 16.0), pos2(from + wide + after + 6.0, MIDDLE + 16.0));
@@ -101,13 +107,14 @@ fn who(ui: &mut Ui, view: &View, here: &Here, (left, end): (f32, f32), orders: &
     let stand = Stand { state: stands, asleep: !here.is_up(), lit: true, round: FACE };
     orders.extend(portrait.and_then(|own| own.show(ui, set, pos2(left + 13.0, MIDDLE), stand)).map(Order::Portrait));
     ui.painter().galley(pos2(left + 34.0, MIDDLE - title.size().y / 2.0), title, theme.foreground);
+    builtin::badge(ui, set, here.profile, after_name);
     if marked {
         state::mark(ui, set, stands, pos2(from - 10.0, MIDDLE));
     }
     let line = Rect::from_center_size(pos2(from + wide / 2.0, MIDDLE), vec2(wide, live.size().y));
     let said = ui.interact(line, Id::unique("mochi stands"), Sense::hover());
     said.widget_info(|| WidgetInfo::labeled(Role::Label, true, live.text()));
-    cut::line(ui, live, line, theme.frame);
+    cut::line(ui, live, line);
     if let Some(time) = time {
         ui.painter().galley(pos2(from + wide + 6.0, MIDDLE - time.size().y / 2.0), time, theme.subtle);
     }
@@ -122,7 +129,9 @@ fn live(view: &View, here: &Here, stands: State, since: Option<Time>) -> (String
         elapsed(words, since, Time::now())
     };
     let own = &here.profile.own;
+    let has_account = view.store.accounts.iter().any(|account| account.id == own.selection.account_id);
     let line = match stands {
+        State::Failed | State::Stopped | State::New | State::Rests if !has_account => words.say(NEEDS_ACCOUNT).into(),
         State::Works => {
             let progress = view.store.thread(here.thread).and_then(|thread| thread.progress.as_ref());
             let step = progress.and_then(|progress| words.phase(progress.phase)).or(words.state(State::Works));
@@ -188,9 +197,13 @@ fn choices(ui: &mut Ui, view: &View, here: &Here, orders: &mut Vec<Order>) {
     if menu::item(ui, set, icon::BRAIN, words.say(BRAIN)) {
         orders.push(Order::Mochi(Some(What::Brain(profile.id))));
     }
-    if menu::item(ui, set, icon::PENCIL, words.say(RENAME)) {
+    if menu::item(ui, set, icon::PENCIL_LINE, words.say(RENAME)) {
         orders.push(Order::Name(Named::Mochi(profile.id, profile.revision), profile.own.name.clone()));
     }
+    if menu::item(ui, set, icon::SEARCH, words.say(FIND_HERE)) {
+        orders.push(Order::FindHere);
+    }
+    export::choose(ui, set, here.thread, orders);
     menu::rule(ui, set);
     if profile.own.status == Standing::Archived {
         if menu::item(ui, set, icon::ARCHIVE, words.say(RESTORE)) {
@@ -198,33 +211,35 @@ fn choices(ui: &mut Ui, view: &View, here: &Here, orders: &mut Vec<Order>) {
         }
         return;
     }
-    afresh(ui, view, here, orders);
-    let (mark, does, status) =
-        if here.is_up() { (icon::MOON, words.say(PAUSE), "paused") } else { (icon::PLAY, words.say(RESUME), "active") };
-    if menu::item(ui, set, mark, does) {
-        orders.push(put(here, json!({ "status": status })));
-    }
+    afresh::item(ui, set, profile.id, orders);
+    moves::items(ui, view, profile, orders);
+    merge::items(ui, view, profile, orders);
+    rests(ui, set, profile, orders);
     menu::rule(ui, set);
-    // It stops all it does: it is asked for twice.
-    let away = menu::more(ui, set, icon::ARCHIVE, words.say(ARCHIVE));
-    SubMenu::new().show(ui, &away, |ui| {
-        if menu::item(ui, set, icon::ARCHIVE, &format!("{} {}", words.say(ARCHIVE), profile.own.name)) {
-            orders.push(put(here, json!({ "status": "archived" })));
-        }
-    });
+    leaves(ui, set, profile, orders);
 }
 
-/// A new session, with what that takes from it said before.
-fn afresh(ui: &mut Ui, view: &View, here: &Here, orders: &mut Vec<Order>) {
-    let (set, words) = (view.set, view.set.words);
-    let session = menu::more(ui, set, icon::PLUS, words.say(NEW_SESSION));
-    SubMenu::new().show(ui, &session, |ui| {
-        let said = set.text(words.say(SESSION), Theme::text(Face::Text, TEXT_META, set.theme.muted), 260.0);
-        let place = ui.allocate_response(said.size() + vec2(24.0, 16.0), Sense::hover()).rect;
-        ui.painter().galley(place.min + vec2(12.0, 8.0), said, set.theme.muted);
-        if menu::item(ui, set, icon::PLUS, words.say(NEW_SESSION)) {
-            let who = Who { agent_id: Some(here.profile.id), thread_id: None };
-            orders.push(Order::tell::<NewSession>(NewSessionParams { who, note: None }));
-        }
-    });
+/// Whether it wakes by itself.
+pub fn rests(ui: &mut Ui, set: &Setter, profile: &Profile, orders: &mut Vec<Order>) {
+    let words = set.words;
+    let up = profile.own.status == Standing::Active;
+    let (mark, does, status) = if up { (icon::PAUSE, PAUSE, "paused") } else { (icon::PLAY, RESUME, "active") };
+    if menu::item(ui, set, mark, words.say(does)) {
+        orders.push(change(profile.id, profile.revision, json!({ "status": status })));
+    }
+}
+
+/// The way to have it out of the list, or as Boite made it.
+pub fn leaves(ui: &mut Ui, set: &Setter, profile: &Profile, orders: &mut Vec<Order>) {
+    let words = set.words;
+    if builtin::item(ui, set, profile, orders) {
+        return;
+    }
+    // It stops all it does: it is asked for once more.
+    if menu::last(ui, set, icon::ARCHIVE, words.say(ARCHIVE)) {
+        let title = words.fill(ARCHIVE_IT, &profile.own.name);
+        let archived = change(profile.id, profile.revision, json!({ "status": "archived" }));
+        let sure = Sure::of(title, words.say(ARCHIVE_BODY).into(), ARCHIVE, archived);
+        orders.push(Order::Sure(Box::new(sure)));
+    }
 }

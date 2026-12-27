@@ -63,7 +63,7 @@
     border-radius: var(--radius-lg);
     background: var(--color-surface-2);
     box-shadow: var(--shadow-e3);
-    animation: rise var(--dur-3) var(--ease-out-quint);
+    animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
   .logo {
     display: grid;

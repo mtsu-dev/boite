@@ -3,7 +3,8 @@
   import { RpcErrorCode } from '@boite/contracts';
   import { untrack } from 'svelte';
   import { RpcFailure } from '../lib/client';
-  import { bytes } from '../lib/format';
+  import { bytes, percent } from '../lib/format';
+  import { recall } from '../lib/page-memory';
   import { strings } from '../lib/strings';
   import { machineName, type Machine } from '../lib/workspace.svelte';
   import MachineIcon from './MachineIcon.svelte';
@@ -24,18 +25,26 @@
   } = $props();
 
   const POINTS = 30;
-  let reading = $state.raw<MachineResourceSnapshot | null>(null);
+  /** A value not read yet: a space keeps its line's height. */
+  const BLANK = '\u00a0';
+  /** The client the reading on screen came from: a reconnect of the same one keeps it until the next. */
+  let readFrom: unknown = null;
+  const kept = recall(() => machine.store, 'machine-card', () => reading && { reading, from: readFrom });
+  if (kept) readFrom = kept.from;
+  let reading: MachineResourceSnapshot | null = $state.raw(kept && kept.reading);
   let cpuHistory = $state.raw<number[]>([]);
   let gpuHistory = $state.raw<number[]>([]);
   let failure = $state<'unsupported' | 'failed' | null>(null);
 
   const store = $derived(machine.store);
+  /** Nothing read yet: the rows are there at once, their values once the machine has answered, so what is under the card stays put. */
+  const waiting = $derived(!reading && !failure && store.connectionShown === 'ready');
   const agents = $derived(store.threads.filter(thread => (thread.load?.processes ?? 0) > 0).length);
   const gpu = $derived(reading?.gpus?.[0] ?? null);
   const used = $derived(reading && reading.memory.availableBytes !== null ? reading.memory.totalBytes - reading.memory.availableBytes : null);
   const details = $derived([reading?.osLabel, reading?.cpu.model, ...(reading?.gpus ?? []).map(row => row.name)].filter(Boolean).join(' · '));
   const share = (part: number, whole: number) => whole > 0 ? `${Math.min(100, Math.max(0, part / whole * 100)).toFixed(1)}%` : '0%';
-  const pct = (value: number | null | undefined) => value === null || value === undefined ? strings.resources.unknown : `${Math.round(value)}%`;
+  const pct = (value: number | null | undefined) => value === null || value === undefined ? strings.resources.unknown : percent(value);
 
   /** A line and its shaded area under it, in a 100 by 24 box the SVG stretches; `idle` when every sample is 0. */
   function spark(values: number[]): { line: string; area: string; idle: boolean } {
@@ -49,17 +58,15 @@
   const cpuSpark = $derived(spark(cpuHistory));
   const gpuSpark = $derived(spark(gpuHistory));
 
-  /** The client the reading on screen came from: a reconnect of the same one keeps it until the next. */
-  let readFrom: unknown = null;
   $effect(() => {
     const client = store.client;
     const ready = store.connection === 'ready';
     if (client !== readFrom || !client || store.connection === 'closed') {
       readFrom = client;
       reading = null; cpuHistory = []; gpuHistory = []; failure = null;
-      // The parent's callback is not what this reading depends on.
-      untrack(() => onreading(null));
     }
+    // The parent's callback is not what this reading depends on.
+    untrack(() => onreading(reading));
     if (!client || !ready) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -93,38 +100,38 @@
 <svelte:element this={pickable ? 'button' : 'div'} role={pickable ? undefined : 'group'} class="machine card" class:pickable class:selected={pickable && selected} aria-pressed={pickable ? selected : undefined} aria-label={pickable ? strings.taskManager.machine.show(machineName(machine)) : undefined} data-testid="task-manager-machine" data-machine-id={machine.id} onclick={pickable ? onselect : undefined}>
   <span class="head">
     <span class="icon"><MachineIcon icon={machine.icon} os={store.core?.os} size={18} /></span>
-    <span class="name"><span class="ui-label">{machineName(machine)}</span>{#if details}<small title={details}>{details}</small>{/if}</span>
-    {#if store.connection === 'ready'}<span class="count ui-label">{strings.taskManager.machine.agentCount(agents)}</span>{/if}
+    <span class="name"><span class="ui-label">{machineName(machine)}</span>{#if details}<small title={details}>{details}</small>{:else if waiting}<small>{strings.taskManager.machine.reading}</small>{/if}</span>
+    {#if store.connectionShown === 'ready'}<span class="count ui-label">{strings.taskManager.machine.agentCount(agents)}</span>{/if}
   </span>
-  {#if reading}
+  {#if reading || waiting}
     <span class="metric" data-testid="task-manager-machine-cpu">
-      <span class="line"><span>{strings.taskManager.machine.cpu}</span><b>{pct(reading.cpu.percent)}</b></span>
+      <span class="line"><span>{strings.taskManager.machine.cpu}</span><b>{reading ? pct(reading.cpu.percent) : BLANK}</b></span>
       <svg class="spark cpu" class:idle={cpuSpark.idle} viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={cpuSpark.area} /><path d={cpuSpark.line} /></svg>
     </span>
     <span class="metric" data-testid="task-manager-machine-gpu">
-      {#if gpu}
-        <span class="line"><span>{strings.taskManager.machine.gpu}{#if gpu.memoryUsedBytes !== null && gpu.memoryTotalBytes !== null}<small>{strings.taskManager.machine.vram(bytes(gpu.memoryUsedBytes), bytes(gpu.memoryTotalBytes))}</small>{/if}</span><b>{pct(gpu.percent)}</b></span>
-        {#if gpu.percent !== null}<svg class="spark gpu" class:idle={gpuSpark.idle} viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={gpuSpark.area} /><path d={gpuSpark.line} /></svg>{/if}
+      {#if gpu || !reading}
+        <span class="line"><span>{strings.taskManager.machine.gpu}{#if gpu && gpu.memoryUsedBytes !== null && gpu.memoryTotalBytes !== null}<small>{strings.taskManager.machine.vram(bytes(gpu.memoryUsedBytes), bytes(gpu.memoryTotalBytes))}</small>{/if}</span><b>{gpu ? pct(gpu.percent) : BLANK}</b></span>
+        {#if gpu?.percent !== null}<svg class="spark gpu" class:idle={gpuSpark.idle} viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={gpuSpark.area} /><path d={gpuSpark.line} /></svg>{/if}
       {:else}
         <span class="line"><span>{strings.taskManager.machine.gpu}</span><small class="none">{reading.gpus === null ? strings.taskManager.machine.gpuUnmeasured : strings.taskManager.machine.noGpu}</small></span>
       {/if}
     </span>
     <span class="metric" data-testid="task-manager-machine-memory">
-      <span class="line"><span>{strings.taskManager.machine.memory}<small>{strings.taskManager.machine.agents(bytes(reading.memory.agentBytes))}</small></span><b>{used === null ? bytes(reading.memory.totalBytes) : strings.taskManager.machine.of(bytes(used), bytes(reading.memory.totalBytes))}</b></span>
-      <span class="track"><span class="boite" style:width={share(reading.memory.agentBytes, reading.memory.totalBytes)}></span>{#if used !== null}<span class="rest" style:width={share(Math.max(0, used - reading.memory.agentBytes), reading.memory.totalBytes)}></span>{/if}</span>
+      <span class="line"><span>{strings.taskManager.machine.memory}{#if reading}<small>{strings.taskManager.machine.agents(bytes(reading.memory.agentBytes))}</small>{/if}</span><b>{reading ? used === null ? bytes(reading.memory.totalBytes) : strings.taskManager.machine.of(bytes(used), bytes(reading.memory.totalBytes)) : BLANK}</b></span>
+      <span class="track">{#if reading}<span class="boite" style:width={share(reading.memory.agentBytes, reading.memory.totalBytes)}></span>{/if}{#if reading && used !== null}<span class="rest" style:width={share(Math.max(0, used - reading.memory.agentBytes), reading.memory.totalBytes)}></span>{/if}</span>
     </span>
     <span class="metric" data-testid="task-manager-machine-storage">
       <span class="line"><span>{strings.taskManager.machine.storage}</span></span>
-      {#each reading.volumes as volume (volume.name)}
+      {#each reading?.volumes ?? [] as volume (volume.name)}
         {@const low = volume.freeBytes < volume.totalBytes * 0.1}
         <span class="volume" title={low ? strings.taskManager.machine.lowSpace : undefined}><span class="ui-label">{volume.name}</span><span class="track"><span class="disk" class:low style:width={share(volume.totalBytes - volume.freeBytes, volume.totalBytes)}></span></span><span class="free" class:low>{strings.taskManager.machine.free(bytes(volume.freeBytes), bytes(volume.totalBytes))}</span></span>
       {:else}
-        <small class="none">{strings.taskManager.machine.noVolumes}</small>
+        <small class="none">{reading ? strings.taskManager.machine.noVolumes : BLANK}</small>
       {/each}
     </span>
   {/if}
-  {#if !reading || store.connection !== 'ready'}
-    <span class="state hint">{store.connection !== 'ready' ? (store.connection === 'closed' ? strings.taskManager.machine.offline : strings.taskManager.machine.connecting) : failure === 'unsupported' ? strings.taskManager.machine.unsupported : failure === 'failed' ? strings.taskManager.machine.failed : strings.taskManager.machine.reading}</span>
+  {#if (!reading && !waiting) || store.connectionShown !== 'ready'}
+    <span class="state hint">{store.connectionShown !== 'ready' ? (store.connectionShown === 'closed' ? strings.taskManager.machine.offline : strings.taskManager.machine.connecting) : failure === 'unsupported' ? strings.taskManager.machine.unsupported : strings.taskManager.machine.failed}</span>
   {/if}
 </svelte:element>
 

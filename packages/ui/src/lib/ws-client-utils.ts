@@ -1,5 +1,6 @@
 // Owns WebSocket timing, addresses and browser transport helpers.
 import { RPC_MAX_FRAME_BYTES, RPC_PATH, withoutTrailingSlashes } from '@boite/contracts';
+import { beat } from './beat';
 import type { FrameSocket, SocketLike } from './client';
 
 /** Closes a socket with its handlers taken off first, so its close reaches nothing. */
@@ -12,19 +13,20 @@ export function closeQuietly(socket: SocketLike): void {
 }
 
 /**
- * 1 s, 2 s, 4 s, 8 s, then 10 s forever, each 20 % either way at random, so
- * the phones of a core that restarts do not all knock at the same instant.
+ * A sixth of a second, then 1.5 times longer each time up to 10 s: a machine
+ * that was away is tried again within half the time it was. Each is 20 %
+ * either way at random, so the phones of a core that restarts do not all
+ * knock at the same instant.
  */
 export function defaultBackoff(attempt: number, random: () => number = Math.random): number {
-  return Math.round(Math.min(1000 * 2 ** attempt, 10_000) * (0.8 + random() * 0.4));
+  return Math.round(Math.min(250 * 1.5 ** (attempt - 1), 10_000) * (0.8 + random() * 0.4));
 }
 
 /**
  * The first retry after a socket that was ready goes down: 125 to 250 ms, at
- * random, rather than the 1 s of `defaultBackoff(0)`. A core that restarts, or
- * a link that blinks, is usually back by then, and the spread still keeps the
- * phones of one core apart. The attempt counts like any other: if it fails, the
- * next waits `defaultBackoff(1)`.
+ * random. A core that restarts, or a link that blinks, is usually back by
+ * then, and the spread still keeps the phones of one core apart. The attempt
+ * counts like any other: if it fails, the next waits `defaultBackoff(1)`.
  */
 export function quickRetry(random: () => number = Math.random): number {
   return Math.round(125 + random() * 125);
@@ -76,6 +78,15 @@ export function streamUrl(coreUrl: string, path: string): string {
  */
 export const IDLE_PROBE_MS = 12_000;
 /**
+ * The same while nobody uses the page (`data-at-rest`, lib/at-rest.ts): a
+ * phone's radio stays up for about ten seconds after each frame, so asking
+ * every twelve would never let it rest. Looked at every twelve seconds, so it
+ * asks after 48: before the 55 after which the core asks a silent client by
+ * itself (`PING` in `server/socket.rs`), which would wake the radio again.
+ */
+const REST_PROBE_MS = 45_000;
+export const probeAfter = (): number => (pageAtRest() ? REST_PROBE_MS : IDLE_PROBE_MS);
+/**
  * How long a probe waits for any frame at all, the same 10 s a new socket gets
  * to say hello. Frames arrive in order, so a probe's answer queues behind a long
  * answer still downloading; a remote client asks the core to slice every answer
@@ -110,47 +121,34 @@ export const RESUME_PROBE_MS = 4_000;
  * first, so a dead socket costs one handshake rather than the probe's 4 s too.
  */
 export const RACE_AFTER_HIDDEN_MS = 8_000;
-/** How often a visible page compares its clocks to notice that the system slept. */
-const WAKE_TICK_MS = 1_000;
-/** A wall clock that ran this much further than the page's own clock in one tick: the system slept. */
+/**
+ * A socket asked whether it is alive has this long before another opens beside
+ * it. After a cut, TCP tries it again later and later, up to as long as the cut
+ * was: a new one is through as soon as the network is back.
+ */
+export const SECOND_SOCKET_MS = 2_000;
+/** How often a page in use compares its clocks to notice that the system slept. */
+const WAKE_BEAT_MS = 1_000;
+/** A wall clock that ran this much further than the page's own clock between two beats: the system slept. */
 const WAKE_JUMP_MS = 5_000;
 
 /**
  * Calls `woke(slept)` when the system wakes from a sleep the page stayed
- * visible through, a laptop lid closed on the app: a tick every second while
- * the page is visible compares how far `Date.now()` moved with how far
- * `performance.now()` did, which does not count the sleep. One timer for the
- * whole app, stopped while the page is hidden, where `resume()` on the way back
- * does the same work. Returns the stop.
+ * visible through, a laptop lid closed on the app: each beat (`lib/beat.ts`)
+ * compares how far `Date.now()` moved with how far `performance.now()` did,
+ * which does not count the sleep. One watch for the whole app, stopped while
+ * the page is hidden, where `resume()` on the way back does the same work.
+ * Returns the stop.
  */
-export function watchWake(woke: (slept: number) => void, tick = WAKE_TICK_MS): () => void {
-  let timer: ReturnType<typeof setInterval> | null = null;
+export function watchWake(woke: (slept: number) => void): () => void {
   let wall = 0;
   let mono = 0;
-  const start = (): void => {
-    if (timer !== null || pageHidden()) return;
+  return beat((waited) => {
+    const jump = (Date.now() - wall) - (performance.now() - mono);
     wall = Date.now();
     mono = performance.now();
-    timer = setInterval(() => {
-      const nowWall = Date.now();
-      const nowMono = performance.now();
-      const jump = (nowWall - wall) - (nowMono - mono);
-      wall = nowWall;
-      mono = nowMono;
-      if (jump > WAKE_JUMP_MS) woke(Math.round(jump));
-    }, tick);
-  };
-  const stop = (): void => {
-    if (timer !== null) clearInterval(timer);
-    timer = null;
-  };
-  const visibility = (): void => { if (pageHidden()) stop(); else start(); };
-  document.addEventListener('visibilitychange', visibility);
-  start();
-  return () => {
-    document.removeEventListener('visibilitychange', visibility);
-    stop();
-  };
+    if (waited !== null && jump > WAKE_JUMP_MS) woke(Math.round(jump));
+  }, WAKE_BEAT_MS);
 }
 
 /**
@@ -191,6 +189,11 @@ export function isLoopbackUrl(url: string): boolean {
 
 export function pageHidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+/** Shown, and nobody uses it (`lib/at-rest.ts`). */
+export function pageAtRest(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.hasAttribute('data-at-rest');
 }
 
 /** WebSocket close code 1009: the peer refused a frame over its size limit. */

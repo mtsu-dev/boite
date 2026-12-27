@@ -41,6 +41,13 @@ import { codexReplay, replayPause } from './replay.ts';
 /** The last token info a compaction sent, which `replay-last` sends again. */
 let lastTokenUsage: Record<string, unknown> | null = null;
 
+/** Usage a turn sends after its completion waits for the test: sent on a timer, a slow core still has the turn open. */
+async function usageGate(): Promise<void> {
+  const gate = process.env['CODEX_FAKE_USAGE_GATE'];
+  if (!gate) throw new Error('a turn with late usage needs holdLateUsage() before it starts');
+  while (!existsSync(gate)) await Bun.sleep(10);
+}
+
 /** Keeps the token info Codex may send again, for this process and, in the thread's history, a new one. */
 function keepUsage(usage: Record<string, unknown>): Record<string, unknown> {
   lastTokenUsage = usage;
@@ -725,9 +732,7 @@ async function runTurn(turnId: string, text: string): Promise<void> {
           notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { total: first, last: first } });
         }
         notify('turn/completed', { threadId, turn: turnRecord(turnId, 'completed') });
-        const gate = process.env['CODEX_FAKE_USAGE_GATE'];
-        if (gate) while (!existsSync(gate)) await Bun.sleep(10);
-        else await Bun.sleep(80);
+        await usageGate();
         for (let i = 0; i < 2; i++) notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { last: { inputTokens: 80, cachedInputTokens: 20, outputTokens: 10 }, modelContextWindow: 200000 } });
         return;
       }
@@ -757,7 +762,7 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         interrupted.delete(turnId);
         notify('turn/completed', { threadId, turn: turnRecord(turnId, 'interrupted') });
         if (directive === 'slow-usage') {
-          await Bun.sleep(80);
+          await usageGate();
           notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { last: { inputTokens: 80, cachedInputTokens: 20, outputTokens: 10 } } });
         }
         return;

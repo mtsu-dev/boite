@@ -9,7 +9,7 @@ import { secureId } from './secure-id';
 
 import type { PanelSurface } from '@boite/contracts';
 import { untrack } from 'svelte';
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { DEFAULT_BROWSER_PROFILE, featureCompiled } from '@boite/contracts';
 import { browserBridge, type BrowserEvent } from './browser-bridge';
 import { browserProfiles } from './browser-profiles.svelte';
@@ -19,6 +19,7 @@ import { desktopShell } from './shell-platform';
 import { CONTACTS_RAIL_WIDTH, contactsRail } from './contacts-rail.svelte';
 import { visibleSidebarWidth, type SidebarPage } from './prefs';
 import { isExperimentEnabled } from './experiments';
+import { tourRoom } from './onboarding.svelte';
 import { FileDocuments, type FileDocument, type FileSaved, type FileWrite } from './file-documents.svelte';
 
 /**
@@ -223,14 +224,14 @@ function parse(raw: string): Record<string, PanelState> {
 /**
  * What shares the row with the chat and the panel: the thread list on the
  * left, on every page the Mochis one included, and the contacts column on the
- * right. A phone gives the panel the whole screen.
+ * right, or the guide's card. A phone gives the panel the whole screen.
  */
 export function panelSibling(
   layout: { sidebarCollapsed: boolean; sidebarWidth: number; page?: SidebarPage } & Parameters<typeof contactsRail.shown>[0],
   viewport: number
 ): number {
   if (viewport <= 720) return 0;
-  return (layout.sidebarCollapsed ? 0 : visibleSidebarWidth({ sidebarWidth: layout.sidebarWidth })) + (contactsRail.shown(layout) ? CONTACTS_RAIL_WIDTH : 0);
+  return (layout.sidebarCollapsed ? 0 : visibleSidebarWidth({ sidebarWidth: layout.sidebarWidth })) + (contactsRail.shown(layout) ? CONTACTS_RAIL_WIDTH : 0) + tourRoom(viewport);
 }
 
 /** The frame's gaps between the columns on a desktop window, plus the 80 px the left rail once took: the panel's limits did not move when it went. */
@@ -292,6 +293,9 @@ export class RightPanelStore {
    * storage must still find these panels open. Opening one takes it out.
    */
   readonly phoneShut = new SvelteSet<string>();
+
+  /** The tabs an agent asked for while the person was writing, by thread and tab. The one on screen stays as it is: here is what was asked of it. */
+  readonly asked = new SvelteMap<string, Surface | null>();
 
   #bound = new Map<string, BoundPanel>();
 
@@ -462,6 +466,7 @@ export class RightPanelStore {
       this.#bound.delete(key);
       this.documents.forget(key);
       this.phoneShut.delete(key);
+      for (const mark of [...this.asked.keys()]) if (mark.startsWith(`${key}\n`)) this.asked.delete(mark);
       const state = kept[key];
       if (!state) continue;
       // The strip goes with the layout, so nothing will ever list these surfaces
@@ -537,10 +542,7 @@ export class BoundPanel {
     const current = this.state;
     if (SINGLETON_KINDS.includes(kind)) {
       const existing = current.surfaces.find((surface) => surface.kind === kind);
-      if (existing) {
-        this.#write({ ...current, isOpen: true, activeSurfaceId: existing.id });
-        return existing;
-      }
+      if (existing) return this.#bring(existing);
     }
     const chosen = kind === 'browser' ? (profile ?? browserProfiles.defaultId) : DEFAULT_BROWSER_PROFILE;
     const surface: Surface = {
@@ -565,15 +567,7 @@ export class BoundPanel {
     const current = this.state;
     const id = surfaceId('file', path);
     const existing = current.surfaces.find((surface) => surface.id === id);
-    if (existing) {
-      const moved = line === undefined ? existing : { ...existing, line };
-      this.#write({
-        isOpen: true,
-        activeSurfaceId: id,
-        surfaces: current.surfaces.map((surface) => (surface.id === id ? moved : surface))
-      });
-      return moved;
-    }
+    if (existing) return this.#bring(existing, line === undefined ? undefined : { line });
     const surface: Surface = { id, kind: 'file', path, ...(line === undefined ? {} : { line }) };
     this.#write({ isOpen: true, activeSurfaceId: id, surfaces: [...current.surfaces, surface] });
     return surface;
@@ -647,11 +641,7 @@ export class BoundPanel {
     const current = this.state;
     const { id } = surface;
     const existing = current.surfaces.find((surface) => surface.id === id);
-    if (existing) {
-      const named = { ...existing, ...surface };
-      this.#write({ ...current, isOpen: true, activeSurfaceId: id, surfaces: current.surfaces.map((surface) => (surface.id === id ? named : surface)) });
-      return named;
-    }
+    if (existing) return this.#bring(existing, surface);
     this.#write({ isOpen: true, activeSurfaceId: id, surfaces: [...current.surfaces, surface] });
     return surface;
   }
@@ -670,6 +660,31 @@ export class BoundPanel {
     else if (surface.kind === 'workflow') this.openWorkflow(surface.runId);
     else if (surface.kind === 'design') { if (isExperimentEnabled('design')) this.openDesign(surface.slug, surface.frameId); }
     else this.open('trace');
+  }
+
+  /** Runs `show`. When it has to wait, what the person sees stays as it is, and the tab asked for is marked: then true. */
+  offer(show: () => void, waits: boolean): boolean {
+    const before = this.state;
+    show();
+    const asked = this.active;
+    if (!waits || !asked) return false;
+    const kept = before.isOpen ? before.surfaces.find((surface) => surface.id === before.activeSurfaceId) : undefined;
+    if (kept === asked) return true;
+    this.#write({ isOpen: before.isOpen, activeSurfaceId: kept?.id ?? asked.id, surfaces: this.surfaces.map((surface) => (surface.id === kept?.id ? kept : surface)) });
+    this.#root.asked.set(this.#mark(asked.id), kept?.id === asked.id ? asked : null);
+    return true;
+  }
+
+  #mark(id: string): string { return `${this.#key}\n${id}`; }
+
+  /** The tabs an agent asked for that nobody looked at yet. */
+  get asked(): Surface[] {
+    return this.surfaces.filter((surface) => this.#root.asked.has(this.#mark(surface.id)));
+  }
+
+  /** The tab comes on screen: one with a mark shows what was asked for. */
+  look(id: string): void {
+    untrack(() => { if (this.#root.asked.has(this.#mark(id))) this.activate(id); });
   }
 
   /** The document of a file tab, by its surface id. */
@@ -699,6 +714,11 @@ export class BoundPanel {
     return this.#root.documents.get(this.#key, path)?.outgoing ?? null;
   }
 
+  /** What is known of the file and of the edit over it, once an editor asked for it. */
+  document(path: string): FileDocument | undefined {
+    return this.#root.documents.get(this.#key, path);
+  }
+
   /** A read of the file through `fetch`, whose answer the document orders against its other reads and writes. */
   read<T>(path: string, fetch: () => Promise<T>, textOf: (answer: T) => string | null): Promise<T> {
     return this.#root.documents.hold(this.#key, path).read(fetch, textOf);
@@ -709,9 +729,9 @@ export class BoundPanel {
     this.#root.documents.hold(this.#key, path).edit(text);
   }
 
-  /** A save of the file through `send`, which leaves once the file's write out answered. */
-  save(path: string, text: string, send: (text: string) => Promise<FileWrite>): Promise<FileSaved> {
-    return this.#root.documents.hold(this.#key, path).save(text, send);
+  /** A save of the file through `send`, which leaves once the file's write out answered and `look` found the text the edit began from. */
+  save(path: string, text: string, send: (text: string) => Promise<FileWrite>, look: () => Promise<{ text: string | null } | null>): Promise<FileSaved> {
+    return this.#root.documents.hold(this.#key, path).save(text, send, look);
   }
 
   /** The ids a close action takes away, so the question asked and the tabs closed agree. */
@@ -733,6 +753,7 @@ export class BoundPanel {
   /** A closed tab's edit goes with it: reopening the file reads the disk again, once nothing of it is out. */
   #drop(ids: readonly string[]): void {
     for (const id of ids) {
+      this.#root.asked.delete(this.#mark(id));
       // Only a file tab's path names a file: the changes tab's is its selected row.
       const surface = this.state.surfaces.find((one) => one.id === id);
       if (surface?.kind === 'file' && surface.path !== undefined) this.#root.documents.close(this.#key, surface.path);
@@ -784,9 +805,17 @@ export class BoundPanel {
   }
 
   activate(id: string): void {
-    const current = this.state;
-    if (!current.surfaces.some((surface) => surface.id === id)) return;
-    this.#write({ ...current, isOpen: true, activeSurfaceId: id });
+    const found = this.surfaces.find((surface) => surface.id === id);
+    if (found) this.#bring(found);
+  }
+
+  /** The tab comes forward as it was asked for while it waited, under what is asked of it now, and its mark goes. */
+  #bring(surface: Surface, now?: Partial<Surface>): Surface {
+    const { id } = surface, waited = this.#root.asked.get(this.#mark(id)) ?? surface;
+    const shown = now ? { ...waited, ...now } : waited;
+    this.#root.asked.delete(this.#mark(id));
+    this.#write({ surfaces: this.surfaces.map((one) => (one.id === id ? shown : one)), isOpen: true, activeSurfaceId: id });
+    return shown;
   }
 
   /**

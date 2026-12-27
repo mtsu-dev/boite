@@ -23,7 +23,7 @@ import type {
 import { RpcErrorCode, TRACE_LIMIT } from '@boite/contracts';
 import { untrack } from 'svelte';
 import { strings } from '../strings';
-import { RpcFailure } from '../rpc-error';
+import { RpcFailure, wasDropped } from '../rpc-error';
 import { sameEpisode } from '../memory-timeline';
 import { coreHref } from '../endpoint';
 import type { FileAnswer } from '../store.svelte';
@@ -110,7 +110,8 @@ export class Workbench {
         this.memoryState = memory.state;
       }
     } catch (error) {
-      if (client === this.ctx.client && read === this.memoryRead) this.ctx.fail(error);
+      // Lost with the link: the next connection reads it again, and nobody asked for it.
+      if (client === this.ctx.client && read === this.memoryRead && !wasDropped(error)) this.ctx.fail(error);
     }
   }
 
@@ -183,7 +184,7 @@ export class Workbench {
   #projectOf(threadId: ThreadId): ProjectId | null {
     const s = this.ctx.store;
     if (s.openThread?.id === threadId) return s.openThread.projectId;
-    return s.threads.find((thread) => thread.id === threadId)?.projectId ?? null;
+    return s.rowOf(threadId)?.projectId ?? null;
   }
 
   /** File and Git surfaces get their own error instead of a toast. */

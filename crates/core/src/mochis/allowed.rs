@@ -113,17 +113,27 @@ pub fn may_run_afar(db: &Db, thread: ThreadId, provider: &str, model: Option<&st
         listed => listed.iter().any(same),
     };
     if !is_listed {
-        refuse!("account/model access was withdrawn from this mochi");
+        refuse!("{}", not_allowed(mochi.name(), provider, model));
     }
     Ok(())
 }
 
-/// Refuses a turn on what the person took back.
+/// Refuses a turn on what the person does not allow, or no longer does.
 pub fn check(db: &Db, thread: &Thread) -> Result<()> {
     if !may_go_on(db, thread)? {
-        refuse!("account/model access was withdrawn from this mochi");
+        let mochi = of_thread(db, thread.parent_thread_id.unwrap_or(thread.id))?;
+        let name = mochi.as_ref().map_or("this mochi", |mochi| mochi.name());
+        refuse!("{}", not_allowed(name, &thread.provider_id, thread.model.as_deref()));
     }
     Ok(())
+}
+
+/// Says what is refused and who decides. It may never have been allowed, so it does not speak of a withdrawal.
+fn not_allowed(name: &str, provider: &str, model: Option<&str>) -> String {
+    let model = model.unwrap_or("default");
+    format!(
+        "{name} is not allowed to use {provider}/{model}; its owner chooses its models and accounts in its settings"
+    )
 }
 
 /// The same for one that nobody checked as it was asked for: that of a subagent, or over a letter.

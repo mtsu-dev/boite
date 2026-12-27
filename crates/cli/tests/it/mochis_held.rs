@@ -185,11 +185,11 @@ async fn what_its_person_takes_back_stops_at_once() {
     let ended = core.hear::<Finished>(|ended| ended.0.thread_id == child).await.0;
     assert_eq!(ended.status, TurnStatus::Stopped);
     let why = core.refused::<Start>(json!({ "threadId": own, "prompt": "/say Still there." })).await.message;
-    assert!(why.contains("access was withdrawn from this mochi"), "{why}");
+    assert!(why.contains("Pixel is not allowed to use echo/"), "{why}");
     let late = spawn(&core, own, "/say Here.").await;
     let ended = core.hear::<Finished>(|ended| ended.0.thread_id == late).await.0;
     assert_eq!(ended.status, TurnStatus::Error, "nor does it have a subagent run there");
-    assert!(ended.error.is_some_and(|why| why.contains("access was withdrawn from this mochi")));
+    assert!(ended.error.is_some_and(|why| why.contains("Pixel is not allowed to use echo/")));
     grants(&core, json!([id])).await;
     let (_, told) = woken(&mut core, own, Operation::Delegation).await;
     assert!(told.contains(&child.to_string()), "it hears of what stopped once it may run: {told}");

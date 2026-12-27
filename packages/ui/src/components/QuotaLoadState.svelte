@@ -27,11 +27,11 @@
 {:else if pending}
   {#if !error}
     {#if size === 'page'}
-      <div class="skeleton" role="status" aria-label={strings.quotas.loading}>
+      <div class="skeleton loading-notice" role="status" aria-label={strings.quotas.loading}>
         <div class="card ghost-card"></div><div class="card ghost-card"></div>
       </div>
     {:else}
-      <p class="status size-{size}" role="status">{strings.quotas.loading}</p>
+      <p class="status size-{size} loading-notice" role="status">{strings.quotas.loading}</p>
     {/if}
   {/if}
 {:else}

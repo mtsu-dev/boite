@@ -19,12 +19,12 @@ export function placeName(where: RowPlace | undefined, bot: { name: string } | n
  * always with its state while it is out of reach; nothing when every row shares one project and one machine and no
  * title repeats.
  */
-export function rowPlaces<T extends Placed>(rows: readonly T[], home?: string): (row: T) => RowPlace | undefined {
+export function rowPlaces<T extends Placed>(rows: readonly T[], home?: string): (row: Placed) => RowPlace | undefined {
   const machines = [...new Map(rows.map(row => [row.machine.id, row.machine])).values()];
   const projects = new Set(rows.map(row => `${row.machine.id}\n${row.project?.id ?? ''}`));
-  const titles = new Map<string, number>();
-  for (const row of rows) titles.set(row.thread.title, (titles.get(row.thread.title) ?? 0) + 1);
   const mixed = machines.length > 1 || projects.size > 1;
+  const titles = new Map<string, number>();
+  if (!mixed) for (const { thread: { title } } of rows) titles.set(title, (titles.get(title) ?? 0) + 1);
   return row => {
     if (!mixed && (titles.get(row.thread.title) ?? 0) < 2) return undefined;
     const project = row.project ? projectName(row.project) : undefined;

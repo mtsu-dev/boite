@@ -4,12 +4,19 @@
  * running turn: every close path hands the focus back to something instead.
  */
 
+import { untrack } from 'svelte';
 import { touchScreen } from './device';
+import { closeAgentMerge } from './agent-merge.svelte';
+import { closeSnoozePicker } from './snooze-request.svelte';
+import { closeThreadExport } from './thread-export-request.svelte';
+
+/** A field text is written in. */
+export const TEXT_FIELD = 'textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file]):not([type=color]):not([type=hidden]):not([type=image]), [contenteditable]:not([contenteditable=false])';
 
 /** Automatic focus must not summon a touch keyboard. Keep existing typing uninterrupted. */
 export function focusInitial(preferred: HTMLElement | null | undefined, fallback?: HTMLElement | null): boolean {
   if (preferred && document.activeElement === preferred) return true;
-  const editsText = preferred?.matches('textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file]):not([type=color]):not([type=hidden]):not([type=image]), [contenteditable]:not([contenteditable=false])');
+  const editsText = preferred?.matches(TEXT_FIELD);
   const target = touchScreen() && editsText ? fallback : preferred;
   target?.focus({ preventScroll: true });
   return !!target && document.activeElement === target;
@@ -21,6 +28,37 @@ export function focusComposer({ typing = false }: { typing?: boolean } = {}): bo
   if (!box) return false;
   if (typing) { box.focus({ preventScroll: true }); return document.activeElement === box; }
   return focusInitial(box, box.closest<HTMLElement>('[data-testid=composer]'));
+}
+
+/**
+ * Settings comes over the chat. What was open in the chat closes, as a press elsewhere closes it, or Escape for a
+ * native modal, which would keep every press of Settings. The keyboard leaves it at once, for the next key belongs to
+ * Settings.
+ */
+function leaveChat(): void {
+  document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  for (const open of document.querySelectorAll('dialog[open]')) open.dispatchEvent(new Event('cancel', { cancelable: true }));
+  // Asked for, and its code still on its way: it would open over Settings.
+  closeThreadExport();
+  closeSnoozePicker();
+  // No native modal, so no cancel reached it above.
+  closeAgentMerge();
+  const held = document.activeElement;
+  if (held instanceof HTMLElement && !held.closest('.settings-layer')) held.blur();
+}
+
+/**
+ * What an effect calls with whether Settings is over the chat. The composer has the keyboard again once it is not, if
+ * `isBack` says that the chat is what shows. In the effect's body: its teardown still reads the page that was left.
+ */
+export function chatFocus(isBack: () => boolean): (covered: boolean) => void {
+  let left = false;
+  return (covered) => untrack(() => {
+    if (covered === left) return;
+    left = covered;
+    if (covered) leaveChat();
+    else if (isBack()) focusComposer();
+  });
 }
 
 /**

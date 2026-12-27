@@ -7,6 +7,7 @@ import { installExternalLinks } from '../lib/links';
 import { contextMenu } from '../lib/context-menu.svelte';
 import { confirm } from '../lib/confirm.svelte';
 import { fileNotice } from '../lib/file-open.svelte';
+import { threadList } from '../test/thread-list';
 
 /** `files.locate` for a file that is there as written. */
 const asWritten = async (_threadId: string, path: string) => ({ ok: true as const, value: [path] });
@@ -49,7 +50,7 @@ function storeOf(options: { os?: string; localCore?: boolean; owner?: boolean; c
   const store = {
     owner: options.owner ?? true, localCore: options.localCore ?? false,
     core: { os: options.os ?? 'linux', hostname: 'atelier' },
-    threads: [{ id: 'thread', cwd: options.cwd ?? '/srv/project' }],
+    ...threadList([{ id: 'thread' as never, cwd: options.cwd ?? '/srv/project' }]),
     openThread: { id: 'thread' },
     locateFile: vi.fn(options.locateFile ?? asWritten), listFiles: vi.fn(options.listFiles ?? (async () => ({ ok: true as const, value: [] }))),
     readFile: vi.fn(), reportError: vi.fn(), panel
@@ -378,20 +379,16 @@ test('fenced code inside a quote carries its copy button too', async () => {
 });
 
 test('a block that is still being written carries no button yet', async () => {
-  // The pass that hangs them walks every block of the answer, and it ran every
-  // 48 ms while the part streamed, for a button on code nobody can copy yet.
   running = mount(Prose, {
     target: document.body,
     props: { text: 'Run it:\n\n```sh\nbun run --cwd packages/ui te', live: true }
   });
   flushSync();
-  // An unfinished fenced block stays buffered while the complete paragraph is visible.
-  await new Promise((resolve) => setTimeout(resolve, 120));
-  flushSync();
   await tick();
 
-  expect(document.querySelector('pre')).toBeNull();
   expect(query('[data-testid=text-part]').textContent).toContain('Run it:');
+  // Code from its first line, as its finished block will be.
+  expect(query('pre[data-language=sh] > code').textContent).toBe('bun run --cwd packages/ui te');
   expect(document.querySelector('[data-testid=code-copy]')).toBeNull();
 });
 

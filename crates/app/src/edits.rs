@@ -21,7 +21,7 @@ use egui::{Align2, Rect, pos2};
 
 const SHOW_DIFF: Text = Text("Show diff", "Voir le diff");
 const HIDE_DIFF: Text = Text("Hide diff", "Masquer le diff");
-const CHANGED_FILES: Text = Text("Changed files", "Fichiers modifiés");
+pub const CHANGED_FILES: Text = Text("Changed files", "Fichiers modifiés");
 
 /// A file a turn changed: how many lines came and went, and the calls that did it.
 pub struct Edit<'a> {
@@ -63,7 +63,7 @@ pub fn changers(open: &Conversation, fold: Fold) -> Vec<Source> {
             Some(message) => message.head.turn_id,
             None => return Vec::new(),
         },
-        Fold::Run(_) | Fold::Files(_) | Fold::Team(_) => return Vec::new(),
+        _ => return Vec::new(),
     };
     let messages = open.messages.iter().filter(|message| message.head.turn_id == turn);
     let parts =
@@ -76,7 +76,7 @@ pub fn changers(open: &Conversation, fold: Fold) -> Vec<Source> {
 pub fn show(scene: &Scene, sheet: &mut Sheet, turn: TurnId, edits: &[Edit], width: f32) {
     let Scene { set, folds, .. } = *scene;
     let (theme, words) = (set.theme, set.words);
-    let whole = folds.contains(&Fold::Diff(turn));
+    let whole = folds.contains(&Fold::Diff(turn)) != scene.store.reading.diffs;
     let name = if whole { words.say(HIDE_DIFF) } else { words.say(SHOW_DIFF) };
     let said = meta(set, name, theme.muted);
     let button = Rect::from_min_max(pos2(width - said.size().x - 42.0, 1.0), pos2(width, LINE - 1.0));

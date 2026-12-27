@@ -7,7 +7,7 @@ import { lineCount } from './size.ts';
 export const ROOTS = [
   'packages/contracts/src', 'packages/core/src', 'packages/ui/src',
   'crates/agents/src', 'crates/api/src', 'crates/app/src', 'crates/browser/src',
-  'crates/cli/src', 'crates/client/src', 'crates/core/src', 'crates/host/src',
+  'crates/cli/src', 'crates/client/src', 'crates/core/src', 'crates/host/src', 'crates/page/src',
   'apps/android-server/termux', 'apps/android-server/app/src/main',
   'apps/shell/src-tauri/src', 'apps/shell/launcher/src',
 ];

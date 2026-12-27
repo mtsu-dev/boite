@@ -91,7 +91,7 @@
     gap: 8px;
   }
 
-  .notice { animation: rise var(--dur-3) var(--ease-out-quint); }
+  .notice { animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
 
   /* Settings would hide their own rows under it, and the Plugins page shows the same update. */
   .update-notices.off-chat { display: none; }

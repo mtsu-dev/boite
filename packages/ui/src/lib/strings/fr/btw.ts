@@ -2,7 +2,7 @@ import type { Translation } from '../../i18n.svelte';
 
 export const fr: Translation = {
   btw: {
-    fork: 'Fork', forking: 'Création du fork',
+    fork: 'Bifurquer', forking: 'Bifurcation en cours',
     title: 'Question de côté', description: "Poser une question de côté sans interrompre l'agent",
     loading: 'Réponse à votre question en cours', close: 'Fermer la réponse de côté',
     needsThread: 'Ouvrez une conversation avant de poser une question de côté.',

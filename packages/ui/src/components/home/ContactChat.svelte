@@ -384,7 +384,7 @@
         {/if}
       {/each}
     </div>
-    {#if owner?.store.connection !== 'ready'}<p class="note">{labels.disconnected}</p>
+    {#if owner?.store.connectionShown !== 'ready'}<p class="note">{labels.disconnected}</p>
     {:else if !supported}<p class="note">{labels.unavailable}</p>
     {:else if contact.link !== 'connected'}<p class="note">{labels.offline}</p>{/if}
     {#if error || readError}<p class="note failed" role="alert">{error || readError}</p>{/if}

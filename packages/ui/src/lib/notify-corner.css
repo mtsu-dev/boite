@@ -8,8 +8,8 @@
   bottom: calc(12px + var(--corner-lift));
   z-index: 80;
   width: min(340px, calc(100vw - 24px));
-  transition: inset var(--motion-duration) var(--motion-curve);
 }
+.notify-corner[data-stays] { transition: inset var(--motion-duration) var(--motion-curve); }
 
 /* Held while a thread loads (notify-corner.ts): out of sight until the page lands and its slot exists. */
 .notify-corner[data-held], .toast-slot[data-held] { visibility: hidden; }
@@ -18,8 +18,10 @@
 .notify-corner[data-slot='bottom'] { transition: none; right: auto; left: var(--toast-left, 50%); translate: -50% 0; }
 
 /* The visible phone screen gives way at its bottom so notices cover no controls. */
+/* Not inherited: the page alone reads it, and a notice that comes restyles none of what the page holds. */
+@property --corner-room { syntax: '<length>'; inherits: false; initial-value: 0px; }
 [data-corner-room='bottom'] { margin-bottom: var(--corner-room); }
-[data-testid=mobile-list] { transition: margin var(--dur-2) var(--ease-out-quint); }
+:is([data-testid=mobile-list], [data-testid=timeline])[data-stays] { transition: margin var(--dur-2) var(--ease-out-quint); }
 
 /* Desktop toasts use the top-right corner; phones keep room above the composer. */
 .toast-slot {

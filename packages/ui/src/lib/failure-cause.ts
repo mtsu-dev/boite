@@ -1,4 +1,5 @@
 import type { DelegatedAgent, WorkflowRun } from '@boite/contracts';
+import { keptText } from './kept-words';
 import { fill, strings } from './strings';
 import { workflowError } from './workflow-view';
 
@@ -17,7 +18,7 @@ export function agentFailure(agent: DelegatedAgent): string {
     const said = fill(strings.sidebar.state.interruptedBy, { what: wait.for, reason: strings.sidebar.state.interruption[wait.reason] });
     return said.charAt(0).toLocaleUpperCase() + said.slice(1);
   }
-  return firstLine(agent.lastTurn?.error) || strings.delegation.rowState.failed;
+  return keptText(firstLine(agent.lastTurn?.error)) || strings.delegation.rowState.failed;
 }
 
 /** Why a workflow run failed: the step that failed and its error, else the run's own; "Failed" when neither says. */

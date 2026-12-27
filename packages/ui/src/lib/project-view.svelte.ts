@@ -1,6 +1,5 @@
 import type { Project } from '@boite/contracts';
 import type { Machine } from './workspace.svelte';
-import { lastActivity } from './thread-order';
 
 export interface ProjectEntry { machine: Machine; project: Project }
 /**
@@ -9,8 +8,7 @@ export interface ProjectEntry { machine: Machine; project: Project }
  * Imported conversations can be older than the project that received them.
  */
 export function projectActivity(entry: ProjectEntry): number {
-  const threads = entry.machine.store.threadsOf(entry.project.id);
-  return threads.reduce((latest, thread) => Math.max(latest, lastActivity(thread)), entry.project.archivedActivityAt ?? 0);
+  return entry.machine.store.glancesOf(entry.project.id).reduce((latest, { at }) => Math.max(latest, at), entry.project.archivedActivityAt ?? 0);
 }
 export function projectKey(entry: ProjectEntry): string {
   const core = entry.machine.store.core ?? entry.machine.store.startupProjectIdentity;

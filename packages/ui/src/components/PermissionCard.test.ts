@@ -52,6 +52,25 @@ test('both buttons hold while an answer is out, and come back when it fails', as
   expect(sent).toEqual(['allow', 'deny']);
 });
 
+test('a decision given with a button hands the keys to the message box, from the card and from its pill', () => {
+  document.body.innerHTML = '<textarea data-testid="composer-input"></textarea>';
+  const box = document.querySelector('textarea')!;
+  const request: PermissionRequest = { id: 'perm-keys', threadId: 'thread', turnId: 'turn', toolName: 'Bash', input: { command: 'make' }, description: '', createdAt: 1 };
+  const answer = () => new Promise<void>(() => undefined);
+  running = mount(PermissionCard, { target: document.body, props: { toolName: 'Bash', decision: null, request, answer } });
+  const pill = mount(DecisionPill, { target: document.body, props: { permission: request, count: 1, answer } });
+  flushSync();
+  decisionTail.away = true; // Its row is out of view.
+  flushSync();
+  for (const id of ['permission-allow', 'decision-pill-allow']) {
+    const pressed = document.querySelector<HTMLButtonElement>(`[data-testid=${id}]`)!;
+    pressed.focus(); pressed.click(); flushSync();
+    expect(document.activeElement).toBe(box);
+    box.blur();
+  }
+  unmount(pill);
+});
+
 test('Allow says its scope, one call, and the keys live in the titles, not as keycaps', () => {
   running = mount(PermissionCard, {
     target: document.body,

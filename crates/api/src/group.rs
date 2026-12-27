@@ -3,7 +3,7 @@
 
 use crate::{
     Audience::Everyone,
-    ById, DEVICE, Done, Empty, OWNER, Time,
+    ById, DEVICE, Done, Empty, OWNER, SessionId, Time,
     call::{events, methods},
     devices::Role,
     none,
@@ -104,6 +104,9 @@ pub struct Device {
     /// It has a token, and no key of its own yet.
     #[serde(default, skip_serializing_if = "none")]
     pub legacy: Option<bool>,
+    /// What it is among the devices that this machine let in, [`List`](crate::devices::List).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<SessionId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

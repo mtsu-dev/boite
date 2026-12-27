@@ -20,6 +20,7 @@
   import { bytes, percent } from '../lib/format';
   import { providerGroups, type ProviderRow } from '../lib/provider-family';
   import { connected, freeOnly, GATEWAY_SECTION, nextAccountLabel, preferCurrentProviders, SETUP_URLS, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
+  import { keptText } from '../lib/kept-words';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -126,7 +127,7 @@
       return install.state === 'verifying' ? strings.install.verifying : strings.install.extracting;
     }
     if (step === 'install' && install) {
-      if (install.state === 'failed') return install.message;
+      if (install.state === 'failed') return keptText(install.message);
       if (install.state === 'absent') return strings.install.absent.replace('{size}', bytes(install.archiveBytes));
     }
     if (step === 'ready') {
@@ -439,7 +440,7 @@
           </button>
         </form>
       {:else}
-        <p class="output bad" data-testid="account-login-output">{login.output}</p>
+        <p class="output bad" data-testid="account-login-output">{keptText(login.output)}</p>
         <button type="button" class="quiet small" data-testid="account-login-dismiss" onclick={() => store.dismissLogin(loginAccount.id)}><span class="ui-label">{strings.common.close}</span></button>
       {/if}
     </div>
@@ -786,7 +787,7 @@
   /* Checking and unpacking give no byte count, so the bar sits full and pale. */
   .bar.indeterminate { width: 100% !important; opacity: 0.4; }
 
-  .login { display: grid; gap: 8px; padding: 12px; border-radius: var(--radius-md); background: var(--color-surface-2); animation: rise var(--dur-3) var(--ease-out-quint); }
+  .login { display: grid; gap: 8px; padding: 12px; border-radius: var(--radius-md); background: var(--color-surface-2); animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   /* The terminal's own height: a menu of a dozen lines fits without a scroll. */
   .screen { height: 280px; min-width: 0; border-radius: var(--radius-sm); overflow: hidden; }
   .output { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-muted-foreground); overflow-wrap: anywhere; }

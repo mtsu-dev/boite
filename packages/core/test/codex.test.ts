@@ -19,7 +19,7 @@ import { CONFIG_READ } from '../src/drivers/codex/config.ts';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
 import { thrown } from './settle.ts';
-import { harness, holdUsageDrain, startCore, startThread, fakeLog, codexAccount, codexThread, keepTitle, countLines, runTurn, closeCodexCore } from './codex-fixture.ts';
+import { harness, holdLateUsage, holdUsageDrain, startCore, startThread, fakeLog, codexAccount, codexThread, keepTitle, countLines, runTurn, closeCodexCore } from './codex-fixture.ts';
 
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
@@ -1360,8 +1360,7 @@ describe('codex driver', () => {
 
   test('a late reading from a turn begun before an uncounted compaction bills that turn but leaves the gauge pending', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 1 });
-    const gate = join(harness!.dataDir, 'usage-ready');
-    process.env['CODEX_FAKE_USAGE_GATE'] = gate;
+    const sendUsage = holdLateUsage();
     holdUsageDrain();
     process.env['CODEX_FAKE_COMPACT'] = 'silent';
     const earlier = await startTurn(client, threadId, '[late-context]', 20000);
@@ -1370,7 +1369,7 @@ describe('codex driver', () => {
     await client.call('threads.compact', { threadId });
     await finished;
     expect((await client.call('threads.get', { threadId })).context?.pending).toBe(true);
-    writeFileSync(gate, 'release');
+    sendUsage();
     await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 10);
     expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, pending: true });
     client.close();

@@ -28,8 +28,8 @@ const WORKTREE_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-worktree.png
 const KEYBOARD_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-keyboard.png');
 const RETITLE_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-retitle.png');
 const IMPORT_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-import.png');
-/** The cache `public/sw.js` opens, before the build appends its id; every other cache is deleted on activate. */
-const UI_CACHE_PREFIX = 'boite-ui-v7-';
+/** The cache `public/sw.js` opens, before the build appends its id; of the others, activate leaves the last. */
+const UI_CACHE_PREFIX = 'boite-ui-v8-';
 
 let core: RunningCore;
 let page: BrowserPage;
@@ -109,6 +109,16 @@ test(
     await page.waitFor(`${textOf('project-row')}.includes(${JSON.stringify(basename(projectDir))})`);
     await page.waitFor(`document.querySelector('${testid('draft-empty')}')`);
     expect(await page.evaluate<number>(`document.querySelectorAll('${testid('thread-row')}').length`)).toBe(0);
+    // A machine's name longer than the line is cut short; the word before it keeps its room.
+    const [wordEnd, nameStart, cut] = await page.evaluate<[number, number, boolean]>(`(() => {
+      const name = document.querySelector('${testid('draft-machine')}'); const label = name.firstElementChild; const kept = label.firstChild.data;
+      label.firstChild.data = 'a-machine-with-a-very-long-name-'.repeat(6);
+      const word = document.createRange(); word.selectNodeContents(name.previousElementSibling);
+      const said = [word.getBoundingClientRect().right, name.getBoundingClientRect().left, label.scrollWidth > label.clientWidth];
+      label.firstChild.data = kept; return said;
+    })()`);
+    expect(cut).toBe(true);
+    expect(nameStart).toBeGreaterThanOrEqual(wordEnd);
 
     // The picker: the echo tile on the rail, then its one model on the right, which closes it.
     await page.click(testid('composer-picker'));
@@ -630,7 +640,8 @@ test(
     // The core watched the write and announced it; the page redrew the row.
     await page.waitFor(`${keyOf('new-thread')} === 'Ctrl+Shift+N'`);
     expect(await page.evaluate<string>(keyOf('palette'))).toBe('Ctrl+K');
-    expect(await page.evaluate<string>(textOf('keybindings-path'))).toBe(file);
+    // The cards under the first window of the page come a moment after it.
+    await page.waitFor(`${textOf('keybindings-path')} === ${JSON.stringify(file)}`);
     // The row explains the error in the app's language and keeps the core's wording in its tooltip.
     expect(await page.evaluate<string>(textOf('keybinding-error-reason'))).toBe('"nope" is not a Boite command.');
     expect(await page.evaluate<string>(`document.querySelector('${testid('keybinding-error')}').title`)).toContain('"nope" is not a command Boite has');

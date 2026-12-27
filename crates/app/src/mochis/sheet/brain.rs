@@ -1,20 +1,23 @@
 //! What a mochi keeps in its files: its ways of working, its memory, what is open, its notebooks, and what each night made
 //! of them, which a person can take back.
 
-use super::Here;
+use super::{Here, builtin};
 use crate::{
     app::Order,
+    facts::Mark,
     form::{Field, Form},
     sheet::Look,
-    texts::{DONE, MEMORY, OPEN_LIST, Text},
+    texts::{DONE, MEMORY, OPEN_LIST, Text, UNDO},
 };
 use api::{
+    Time,
     mochis::{Brain, GetBrain, MochiParams, SaveBrain, SaveBrainParams, Who},
     notebooks::{
-        AddItem, AddItemParams, CloseItem, CloseItemParams, Item, ItemState, List, ListItems, ListTidies, Tidy,
-        TidyNote, TidyStatus, UndoParams, UndoTidy, UpdateItem, UpdateItemParams,
+        AddItem, AddItemParams, CloseItem, CloseItemParams, Item, ItemState, List, ListItems, ListTidies, Notebook,
+        Read, ReadParams, Tidy, TidyNote, TidyStatus, UndoParams, UndoTidy, UpdateItem, UpdateItemParams,
     },
 };
+use std::collections::HashMap;
 
 const FILES: Text = Text("Brain files", "Fichiers du cerveau");
 const FILES_HINT: Text = Text(
@@ -36,6 +39,11 @@ const WAITS_YOU: Text = Text("waits for you", "vous attend");
 const WAITS_OTHER: Text = Text("waits for someone else", "attend quelqu'un d'autre");
 const DUE: Text = Text("due {}", "pour le {}");
 const NOTEBOOKS: Text = Text("Notebooks", "Carnets");
+const NOTEBOOKS_HINT: Text = Text(
+    "One per domain, in notebooks/ of the brain folder. It opens one when its subject comes up.",
+    "Un par domaine, dans notebooks/ du dossier du cerveau. Il en ouvre un quand son sujet arrive.",
+);
+const READ: Text = Text("Read {}", "Lire {}");
 const NIGHTS: Text = Text("Nights", "Nuits");
 const NIGHTS_HINT: Text = Text(
     "What it did alone with its files, the last seven nights.",
@@ -43,11 +51,33 @@ const NIGHTS_HINT: Text = Text(
 );
 const NO_NIGHT: Text = Text("No night yet.", "Aucune nuit pour l'instant.");
 const TIDY: Text = Text("Tidy now", "Ranger maintenant");
-const UNDO: Text = Text("Undo", "Annuler");
 const UNDONE: Text = Text("undone", "annulée");
 const UNCHANGED: Text = Text("Nothing to tidy", "Rien à ranger");
 
-pub fn show(form: &mut Form, here: &Here) {
+/// The notebooks that were opened, each with how it was when its text was asked.
+#[derive(Default)]
+pub struct Shelf(HashMap<String, (Time, Mark)>);
+
+impl Shelf {
+    /// What is in one of them, once it is open. It is asked again when it was written since.
+    fn read(&mut self, form: &mut Form, who: Who, notebook: &Notebook) {
+        let (facts, theme) = (&form.view.store.facts, form.view.set.theme);
+        let asked = self.0.get(&notebook.name).filter(|(at, _)| *at == notebook.updated_at).map(|(_, mark)| *mark);
+        let mark = asked.unwrap_or_else(|| {
+            let mark = Mark::next();
+            self.0.insert(notebook.name.clone(), (notebook.updated_at, mark));
+            form.orders.push(Order::learn_to::<Read>(mark, ReadParams { who, name: notebook.name.clone() }));
+            mark
+        });
+        match facts.to::<Read>(mark) {
+            None => form.wait(),
+            Some(Err(problem)) => form.note(problem, theme.danger),
+            Some(Ok(read)) => form.note(&read.text, theme.foreground),
+        }
+    }
+}
+
+pub fn show(form: &mut Form, here: &Here, texts: &mut Shelf) {
     let (words, facts, theme) = (form.view.set.words, &form.view.store.facts, form.view.set.theme);
     form.card(words.say(FILES), |form| match facts.of::<GetBrain>() {
         None => form.wait(),
@@ -57,13 +87,19 @@ pub fn show(form: &mut Form, here: &Here) {
     let who = Who { agent_id: Some(here.profile.id), thread_id: None };
     form.card(words.say(OPEN_LIST), |form| open(form, who));
     if let Some(shelf) = facts.known::<List>().filter(|shelf| !shelf.notebooks.is_empty()) {
+        form.about(words.say(NOTEBOOKS_HINT));
         form.card(words.say(NOTEBOOKS), |form| {
             for notebook in &shelf.notebooks {
                 let size = words.either(
                     format!("{} characters", notebook.characters),
                     format!("{} caractères", notebook.characters),
                 );
-                form.told(&notebook.name, &notebook.path, &format!("{} · {size}", notebook.about), 0.0);
+                form.part(("notebook", &notebook.name), true, |form| {
+                    form.told(&notebook.name, &notebook.path, &format!("{} · {size}", notebook.about), 0.0);
+                    if form.unfold_as("its text", &words.fill(READ, &notebook.name)) {
+                        texts.read(form, who, notebook);
+                    }
+                });
             }
         });
     }
@@ -74,7 +110,11 @@ fn files(form: &mut Form, here: &Here, brain: &Brain) {
     let words = form.view.set.words;
     form.note(&format!("{} {}", words.say(FILES_HINT), brain.path), form.view.set.theme.muted);
     let memory = form.prose(words.say(MEMORY), words.say(MEMORY_HINT), &brain.memory, "");
-    let ways = form.prose(words.say(WAYS), words.say(WAYS_HINT), &brain.instructions, "");
+    let mut ways = None;
+    form.part("ways", true, |form| {
+        form.lock(builtin::lock(words, here.profile));
+        ways = form.prose(words.say(WAYS), words.say(WAYS_HINT), &brain.instructions, "");
+    });
     if ways.is_some() || memory.is_some() {
         form.orders.push(Order::change::<SaveBrain>(SaveBrainParams {
             agent_id: here.profile.id,

@@ -31,7 +31,7 @@
       .map(request => ({ machine, view, key: `${machine.id}:${request.id}`, createdAt: request.createdAt, request })),
     ...(view.state?.mail ?? []).map(letter => ({ machine, view, key: `${machine.id}:mail:${letter.id}`, createdAt: letter.createdAt, letter }))
   ]).sort((a, b) => a.createdAt - b.createdAt));
-  const pending = $derived(waiting.filter(row => row.machine.store.connection === 'ready'));
+  const pending = $derived(waiting.filter(row => row.machine.store.connectionShown === 'ready'));
   $effect(() => {
     // One per fact, as Activity lists them: identical asks merge into one row.
     inbox.contacts = mergeAsks(pending).length;
@@ -39,7 +39,7 @@
   });
   $effect(() => {
     // Counted as the contact rows read it, a contact a group holds twice once.
-    inbox.contactsUnread = unreadOf(contactRows(watched().filter(({ machine }) => machine.store.connection === 'ready')));
+    inbox.contactsUnread = unreadOf(contactRows(watched().filter(({ machine }) => machine.store.connectionShown === 'ready')));
     return () => { inbox.contactsUnread = 0; };
   });
   let seen = $state<string[]>([]);
@@ -110,8 +110,8 @@
 {/if}
 
 <style>
-  .notice { animation: rise var(--dur-3) var(--ease-out-quint); }
-  .notice.closing { animation: fade-out var(--dur-2) var(--ease-out-quint) forwards; pointer-events: none; }
+  .notice { animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
+  .notice.closing { animation: fade-out var(--dur-2) var(--ease-out-quint) var(--motion-lead) forwards; pointer-events: none; }
   /* A message is read here before it is delivered: a few lines of it, the rest on its contact's page. */
   .excerpt { display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
   .excerpt.short { -webkit-line-clamp: 2; line-clamp: 2; }

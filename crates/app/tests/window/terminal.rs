@@ -86,8 +86,7 @@ fn a_person_runs_commands_under_a_conversation() {
             window.harness.step();
         }
     }
-    window.harness.get_by_role_and_label(Role::Terminal, "Terminal 1").click();
-    window.harness.step();
+    window.take(Role::Terminal, "Terminal 1");
     // It goes on while nobody looks at it.
     window.types("sleep 0.3; echo later > done");
     window.key(Modifiers::COMMAND, Key::J);
@@ -128,7 +127,6 @@ fn a_person_works_in_several_shells() {
     // Those that ran are there again in a window that begins, as they stood.
     drop(window);
     let mut window = core.window();
-    window.click("Build it");
     window.until("both", |window| screen(window, "Terminal 1").is_some() && screen(window, "Terminal 2").is_some());
     window.reads("$ name=first");
 }
@@ -156,6 +154,47 @@ printf '\033]133;D;2\033\\'
     window.see("Terminal 1, site");
     window.harness.get_by_label("Terminal 1, site").hover();
     window.see("The last command failed (exit 2)");
+}
+
+#[test]
+fn a_shell_that_ends_takes_the_keys_that_were_for_it() {
+    let Some(core) = Core::among("ended", 0, plain) else { return };
+    core.rests(core.conversation("Done before", "Hello"));
+    core.conversation("Cleans", "/allow rm -rf target\n/choose");
+    let mut window = core.window();
+    window.click("Cleans");
+    window.see("Allow once");
+    window.drawer();
+    // Ctrl+Z is for the program, whatever could be taken back in the window.
+    window.hover("Done before");
+    window.click("Mark done");
+    window.see("Undo");
+    let shell = |window: &Harness<App>| Some(window.query_by_role_and_label(Role::Terminal, "Terminal 1")?.rect());
+    window.hit("the shell", shell);
+    window.types("cat");
+    // It runs once it says again what is written to it.
+    window.types("again");
+    window.until("the words of the program", |window| {
+        screen(window, "Terminal 1")
+            .is_some_and(|screen| screen.lines().filter(|line| line.trim_end() == "again").count() == 2)
+    });
+    window.key(Modifiers { ctrl: true, ..Modifiers::COMMAND }, Key::Z);
+    window.until("the program that sleeps", |window| {
+        screen(window, "Terminal 1").is_some_and(|screen| screen.contains("[1]"))
+    });
+    assert!(core.threads().iter().all(|thread| thread.title != "Done before"), "it stays away");
+    window.types("exit 0");
+    // One that has a job left says so first.
+    window.types("exit 0");
+    window.until("the end of the shell", |window| shell(window).is_none());
+    window.harness.step();
+    for key in [Key::Enter, Key::Escape] {
+        window.key(Modifiers::NONE, key);
+    }
+    window.wait();
+    window.see("Allow once");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.see("Which shape should the echo take?");
 }
 
 /// How long a file of 50 MB takes to go by, and what a frame costs meanwhile: `--ignored --nocapture`, best alone.

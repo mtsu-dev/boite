@@ -117,6 +117,21 @@ async fn another_one_is_told_what_was_said_when_it_does_not_start() {
 }
 
 #[tokio::test]
+async fn another_one_is_told_what_was_said_when_it_only_complains_of_a_lost_conversation() {
+    // As Claude Code does on Windows, where it can end before the line that says so has left it.
+    let lost = r#"[ "$kind" = resumed ] && echo 'No conversation found with session ID: s1' >&2 && exit 1"#;
+    let (folder, mut core, thread) = played(Plays { hangs: lost, ..PLAYS }).await;
+    is_done(&core.turn(thread, "The first question.").await);
+    is_done(&core.turn(thread, "The second question.").await);
+    // One that was made ready before the second question can have died of it too.
+    let started = read(&folder, "notes");
+    assert!(started.contains(&"resumed".into()) && started.last().unwrap() == "new", "{started:?}");
+    let told = read(&folder, "notes.told");
+    assert!(told.last().unwrap().contains("The first question."), "{told:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_turn_whose_agent_does_not_start_twice_says_so() {
     let (folder, mut core, thread) = played(Plays { hangs: "true", ..PLAYS }).await;
     let turn = core.turn(thread, "hello").await;

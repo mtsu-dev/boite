@@ -56,6 +56,8 @@
   const dashboard = $derived(proxyEnabled && !gatewayNative && !native);
   const gatewayError = $derived(gatewayNative && gateway.state?.status === 'unavailable' ? gateway.state.error : null);
 
+  /** The accounts are on their way: the settings under them wait out of sight, or they would be pushed down as they are read. A link to one shows it at once. */
+  let coming = $derived(reader.rows === null && !reader.error && !reader.outdated && !store.settingsSection);
   let shown = $derived(reader.rows === null ? null : shownQuotas(reader.rows, store.accounts, store.providers));
   /** The card above says why the gateway's bars are old; each bar only dims. */
   let gatewayRows = $derived(gatewayNative ? (shown ?? []).filter((row) => row.gateway).map((row) => gatewayError ? { ...row, error: null } : row) : []);
@@ -116,17 +118,19 @@
     if (!ok) input.checked = store.settings?.autoResumeLimitedThreads !== false;
   }
 
-  /** A device may set alerts too: they decide when a window it already reads notifies. */
+  /** A device may set alerts too: they decide when a window it already reads notifies. Says whether it was saved. */
   async function alert(accountId: string, period: QuotaAlertPeriod, thresholds: number[]) {
-    if (!store.client) return;
-    try { await reader.alert(store.client, accountId, period, thresholds); }
-    catch (error) { store.error = fill(strings.quotas.alertFailed, { error: errorText(error) }); }
+    if (!store.client) return false;
+    try { await reader.alert(store.client, accountId, period, thresholds); return true; }
+    catch (error) { store.error = fill(strings.quotas.alertFailed, { error: errorText(error) }); return false; }
   }
 
-  async function monitor(accountId: string, enabled: boolean) {
-    if (!store.client) return;
-    try { await reader.configure(store.client, accountId, enabled); }
-    catch (error) { store.error = String(error); }
+  /** A refusal can land once the page was left, or shows another machine: it names its provider (the page blurs account names), on the machine asked. */
+  async function monitor({ accountId, providerName }: AccountQuota, enabled: boolean) {
+    const asked = store;
+    if (!asked.client) return;
+    try { await reader.configure(asked.client, accountId, enabled); }
+    catch (error) { asked.error = fill(strings.quotas.trackedFailed, { provider: providerName, error: errorText(error) }); }
   }
 </script>
 
@@ -136,7 +140,7 @@
   </button>
 {/snippet}
 
-<div class="page limits-page" data-testid="limits-page">
+<div class="page limits-page" class:coming data-testid="limits-page">
   {#if dashboard}
     <SubscriptionProxyDashboard {store} onNative={() => native = true} />
   {:else}
@@ -198,7 +202,7 @@
             <label class="track-row">
               <ProviderLogo providerId={row.providerId} size={16} />
               <span class="who"><span class="provider">{row.providerName}</span><span class="account">{account}</span></span>
-              <SettingSwitch data-testid="quota-monitor" data-account-id={row.accountId} aria-label="{row.providerName} · {account}" checked={row.enabled} onchange={(event) => void monitor(row.accountId, event.currentTarget.checked)} />
+              <SettingSwitch data-testid="quota-monitor" data-account-id={row.accountId} aria-label="{row.providerName} · {account}" checked={row.enabled} onchange={(event) => void monitor(row, event.currentTarget.checked)} />
             </label>
             {#if entry}<AccountRename {store} account={entry} />{/if}
           </div>
@@ -232,6 +236,7 @@
   .refresh { flex: none; margin-left: auto; width: var(--control); height: var(--control); padding: 0; }
   .refresh :global(.spinning) { animation: spin 900ms linear infinite var(--loops); }
   .muted { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .limits-page.coming > :global(.resume), .coming > .disclosure { display: none; }
   .limits-page :global(.resume) { max-width: var(--settings-width); margin-top: 12px; padding: 6px var(--settings-padding); }
   .limits-page :global(.tracked) { display: grid; gap: 2px; max-width: var(--settings-width); margin-top: 12px; padding: var(--settings-padding); }
   .track-row { display: flex; align-items: center; gap: 10px; min-height: var(--row); cursor: pointer; }

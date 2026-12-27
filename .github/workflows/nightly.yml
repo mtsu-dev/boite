@@ -129,6 +129,8 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       sign-updates: ${{ !inputs.dry-run }}
       rust-tests: false
+      # Back to the window of apps/shell: `web`, and `apart: boite-app` for the tests below.
+      window: native
       native-e2e: true
     permissions:
       contents: read
@@ -142,8 +144,6 @@ jobs:
     uses: ./.github/workflows/rust.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
-      # The native window is in no package yet, and holds none back.
-      apart: boite-app
 
   # Boite Server, signed with the key of the native app, or the previous release's APK taken
   # back when apps/android-server outside termux/ and the key are unchanged

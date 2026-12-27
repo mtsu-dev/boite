@@ -3,31 +3,51 @@
 //! (`Conversation::hear`).
 
 use super::{Conversation, Message, Request, Which};
-use crate::{app::Shown, export::Export, facts::Fact, panel, pictures::Picture, sending};
+use crate::{
+    app::{Order, Shown, With},
+    back::Prompt,
+    composer::cold,
+    desk::away::Away,
+    export::Export,
+    facts::{Fact, Mark},
+    imports,
+    kept::copy::Copy,
+    mochis::{What, moves},
+    notices, panel,
+    pictures::Picture,
+    presence, search, secret, sending, shown,
+    theme::Own,
+    voice, web,
+};
 use api::{
-    AccountId, Json, MessageId, MochiId, Problem, ProjectId, ThreadId,
+    AccountId, Json, MailboxId, MessageId, MochiId, Problem, ProjectId, ThreadId,
     accounts::{Account, Login},
-    activity::ActivityChanged,
+    activity::{ActivityChanged, ActivityKind, Suggestion},
     asides::AsideAnswered,
     composer::{Key, Queued, Record},
     core::CoreInfo,
+    incidents::Incident,
     installs::InstallState,
     keybindings::Keybindings,
+    logs::Line,
     mcp::SignIn,
     messages::{self, Attachment, Part},
     mochis::Snapshot,
+    moves::Target,
+    panel_apps::Summary,
     permissions::Permission,
     projects::{Browsed, Category, Project},
     providers::{Model, Provider},
     pulls::{Badge, LinkedPullRequest},
     questions::Question,
-    search::Found,
     settings::Settings,
     steps::{Stepped, Work},
     team::Team,
     terminals::Terminal,
-    threads::{BackgroundChanged, CommandsChanged, ProgressChanged, Thread},
-    turns::Turn,
+    threads::{BackgroundChanged, CommandsChanged, LoadChanged, ProgressChanged, Thread},
+    trace::MemoryEvent,
+    turns::{self, Turn},
+    usage::Past,
 };
 use client::Told;
 use serde::de::DeserializeOwned;
@@ -36,6 +56,22 @@ use serde::de::DeserializeOwned;
 pub enum News {
     /// Only the store has to know.
     Store(Change),
+    /// The apps that agents keep in the panel of this conversation.
+    Apps(ThreadId, Vec<Summary>),
+    /// Of the contacts.
+    People(crate::people::Heard),
+    /// What was asked was done, and this comes after it.
+    Then(Box<Order>),
+    /// A goal or a loop is removed, or why it is not.
+    Left(ThreadId, ActivityKind, Option<Problem>),
+    /// How far the next Boite is.
+    Update(crate::desk::update::Heard),
+    /// The conclusions of a conversation left for the one it began in, or why they did not.
+    Returned(ThreadId, Option<Problem>),
+    /// Where a person signs in for a mochi to read this mailbox, unless they are already.
+    Mailbox(MailboxId, Option<String>),
+    /// The core wrote down that something failed.
+    Wrong(Box<Line>),
     /// Only the conversation has to, when it is on screen.
     Said(ThreadId, Said),
     /// The core is there, and says what it is.
@@ -48,67 +84,132 @@ pub enum News {
     Sorted(ProjectId, String),
     /// An account a person just added, which has to sign in.
     Joined(Account),
+    /// The sign-in of the account that was just made for it could not start, and why.
+    NotJoined(AccountId, String),
+    /// The files of an agent that is being repaired are gone, or not all of them.
+    Cleared(String, InstallState),
+    /// Whether the core took what a person wrote, and what else comes of it.
+    Handed(Mark, bool, Box<News>),
     /// An answer that a page shows, and that it has to ask for it again.
     Learned(Fact),
     Stale,
+    /// Which machines there are changed, or what is known of one.
+    Group,
+    Today(Box<Result<Past, String>>),
     /// Where the sign-in of an MCP server stands, after what the person just did about it here.
     Sign(SignIn),
     /// One of the mochis is no longer as it was.
     MochisChanged,
     /// A person made this one.
     Made(MochiId),
-    /// The conversation of one, found or made again.
-    Met(ThreadId),
+    /// The conversation of one, found or made again, and what of it covers that.
+    Met(ThreadId, Option<What>),
+    /// About a mochi that goes to another machine.
+    Goes(Box<moves::Heard>),
+    /// The machines a conversation can go to, or why they are not known.
+    Targets(ThreadId, Result<Vec<Target>, String>),
+    /// What the person wanted in their clipboard.
+    Copy(String),
     /// The conversation this window created, with the prompt that begins it.
-    Created(Box<Thread>, Option<Queued>),
+    Created(Box<Thread>, Option<(Shown, Queued)>),
+    /// The folders of the conversations of no project are there: one can begin, with its prompt.
+    Apart(Project, Shown, Queued),
     /// A prompt the core did not take: it goes back where it was typed.
     NotSent(Shown, Queued, String),
+    /// What becomes of a message for a conversation that its provider forgot.
+    Cold(ThreadId, cold::Said),
     /// The same, for one that was taken back and did not leave again.
-    NotSentAgain(ThreadId, String, Vec<Attachment>, String),
+    NotSentAgain(ThreadId, Prompt, Vec<Attachment>, String),
+    /// The core took what was written there as an answer.
+    Answered(Shown),
     /// The core took what was chosen for a conversation, or says why not.
     Chosen(ThreadId, Option<String>),
     Opened(Box<Conversation>),
-    Older(ThreadId, Vec<Message>, Option<MessageId>),
+    /// What was said before this message, and before which there is more. Or why it did not come.
+    Older(ThreadId, MessageId, Result<(Vec<Message>, Option<MessageId>), String>),
     Turn(Box<Turn>),
     /// Someone took back what was said, or gave it back, maybe from another device.
     Turned(ThreadId),
     /// The person took back a prompt, which is written again, and all that followed it.
-    TakenBack(Box<Conversation>, String, Vec<Attachment>),
+    TakenBack(Box<Conversation>, Prompt, Vec<Attachment>),
     /// The same, for a prompt that is sent again as it was.
-    Again(Box<Conversation>, String, Vec<Attachment>),
+    Again(Box<Conversation>, Prompt, Vec<Attachment>),
+    /// A prompt was taken out for this one, which goes in its place, or was not.
+    Replaced(ThreadId, MessageId, Box<Queued>, Result<Box<Conversation>, String>),
     /// The team of a conversation changed, and who is in it.
     Stirred(ThreadId),
     Team(ThreadId, Box<Team>),
-    ThreadGone(ThreadId),
+    /// A conversation is gone, and whether that is for good.
+    ThreadGone(ThreadId, bool),
     /// A conversation that is read to be exported, and the message before which it goes on, until there is none.
     Exported(Box<Export>, Option<MessageId>),
     /// What is written and not sent in some conversations, and the last of them when there are others.
     Unsent(Vec<Record>, Option<Key>),
     /// About what is written and not sent.
     Box(Box<sending::Heard>),
+    /// About a key that an agent asked for, or that a person lent.
+    Secret(secret::Heard),
+    /// About what a person is told of while they look elsewhere.
+    Notice(notices::Heard),
+    /// Something was stopped or held back for want of memory.
+    Memory(Box<MemoryEvent>),
     /// The answer to a question beside the turn.
     Aside(AsideAnswered),
+    /// About what a person says into their microphone.
+    Voice(voice::Told),
+    /// The microphones of this machine, by their names.
+    Microphones(Vec<String>),
+    /// The fonts that the person chose, found on this computer or not.
+    Fonts(Own),
+    Presence(presence::Heard),
+    /// The core counted a crack of the Whip, or knows nothing of the conversation it was on.
+    Whipped,
+    Unwhipped,
     /// The shells of a conversation that run.
     Shells(ThreadId, Vec<Terminal>),
     /// What a surface of the panel asked for, and what the core says to one that listens.
     Panel(panel::Heard),
+    /// A file that is being saved, which goes on without its surface.
+    File(panel::Saving),
     Told(Told),
     /// A picture, or nothing when there is none to show, and the one that a mochi wears.
     Picture(Picture, Option<egui::ColorImage>),
+    /// One for the clipboard, nothing when it is in the downloads, or why it is in neither.
+    Taken(Result<Option<egui::ColorImage>, String>),
     Portrait(String, Option<egui::ColorImage>),
     /// The folders in one of the machine.
     Browsed(Browsed),
-    /// The messages that say what was looked for.
-    Found(Found),
+    /// For the dialog that brings in a conversation from outside.
+    Imports(imports::Heard),
+    /// The programs whose windows the agents of a project may see.
+    Allowed(ProjectId, Result<api::windows::Allowed, String>),
+    /// What the search asked for.
+    Found(search::Heard),
+    /// What a path of a text may be, and what the person wants of it.
+    Located(ThreadId, String, With, Vec<String>),
+    /// Where a browser reads a page that an answer has in its text.
+    Page(String),
+    /// What a page of the person's own browser did, by the name of its tab.
+    Web(String, web::Event),
+    /// Where the core serves a page that an agent published.
+    Framed(ThreadId, shown::Which, Result<String, String>),
+    /// How far a file is that a person wants, or why it did not come.
+    Fetched(ThreadId, shown::Which, shown::Want, Result<shown::Step, String>),
     Refused(String),
     /// An answer that says nothing the events do not.
     Done,
+    /// One that is for the link itself, or that came too late: the window sleeps on.
+    Inside,
 }
 
 /// Something that the store knows is no longer as it was.
 pub enum Change {
     /// The core went away.
     Lost,
+    /// Why there is none, or why the one there says nothing. `Looking` when it does again.
+    Away(Away),
+    /// What it had the last time.
+    Copy(Box<Copy>),
     Projects(Vec<Project>),
     Categories(Vec<Category>),
     Project(Project),
@@ -128,12 +229,20 @@ pub enum Change {
     /// Where the sign-in of an MCP server stands.
     Sign(SignIn),
     Mochis(Box<Snapshot>),
+    /// The incidents of a project, or none when the core would not say, and one that changed.
+    Incidents(ProjectId, Option<Vec<Incident>>),
+    Incident(Box<Incident>),
     Threads(Vec<Thread>),
+    /// They could not be read.
+    Unlisted,
     /// Those of a project, with what was put away.
     PutAway(Vec<Thread>),
+    /// All of them, of every project.
+    Archive(Vec<Thread>),
     Thread(Box<Thread>),
     ThreadGone(ThreadId),
     Progress(ProgressChanged),
+    Load(LoadChanged),
     /// Every permission, then every question, that waits in any conversation.
     Permissions(Vec<Permission>),
     Questions(Vec<Question>),
@@ -155,15 +264,27 @@ pub enum Said {
     Part(MessageId, usize, Box<Part>),
     Ended(messages::Completed),
     Turn(Box<Turn>),
+    /// What a turn runs on, or what its agent was told, is not what it began with.
+    Switched(Box<turns::Switched>),
     Commands(CommandsChanged),
     /// What its agent set itself to do, and what it left running.
     Activity(ActivityChanged),
     Background(BackgroundChanged),
+    /// Something of it was stopped or held back for want of memory.
+    Memory(Box<MemoryEvent>),
+    /// What it thinks the person says next.
+    Suggested(Option<Suggestion>),
     /// The pull requests it is about.
     Pulls(Vec<LinkedPullRequest>),
     /// Who works for it, then what each of them did.
     Team(Box<Team>),
     Worked(Vec<Work>),
+    /// Whether a person has to let it write to the others again.
+    Cut(bool),
+    /// Where one of its files stands on this machine.
+    File(shown::Which, Option<shown::Held>),
+    /// How one of its pages stands in its answer.
+    Frame(shown::Which, shown::Frame),
 }
 
 impl From<Change> for News {
@@ -182,6 +303,15 @@ impl News {
         match record.and_then(|record| record.read().map_err(|error| error.to_string())) {
             Ok(record) => news(record).into(),
             Err(reason) => Self::Refused(reason),
+        }
+    }
+
+    /// Has what came of an answer know when it was asked for.
+    pub fn asked(self, since: Mark) -> Self {
+        match self {
+            Self::Learned(fact) => Self::Learned(fact.asked(since)),
+            Self::Handed(mark, taken, news) => Self::Handed(mark, taken, Box::new(news.asked(since))),
+            other => other,
         }
     }
 

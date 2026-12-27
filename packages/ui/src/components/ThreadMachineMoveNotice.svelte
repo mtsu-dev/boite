@@ -2,6 +2,7 @@
   import { ArrowRightLeft, LoaderCircle } from '@lucide/svelte';
   import { machineMoveLocks, type ThreadMachineMove, type ThreadSummary } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
+  import { keptText } from '../lib/kept-words';
   import { fill, strings } from '../lib/strings';
   import { canMoveToMachine, machineMovePicker, mayMoveMachine } from '../lib/thread-machine-move.svelte';
   import { workspace } from '../lib/workspace.svelte';
@@ -10,7 +11,7 @@
   let threadId = $derived(source.id);
   let labels = $derived(strings.threadMove.machine);
   let status = $derived(move.status === 'proposed' ? labels.proposed : fill(labels[move.status], { machine: move.target.machine }));
-  let reason = $derived('reason' in move ? move.reason : '');
+  let reason = $derived('reason' in move ? keptText(move.reason) : '');
   let transferring = $derived(move.status === 'moving' || move.status === 'confirming');
 </script>
 

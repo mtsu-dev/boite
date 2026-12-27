@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compare, leaves, loadCatalogues, partErrors } from './translations.ts';
+import { compare, leaves, loadCatalogues, partErrors, uncalled, uncalledIn } from './translations.ts';
 
 const en = {
   common: { yes: 'yes', no: 'no' },
@@ -72,4 +72,14 @@ test('every part of English has a file in each translation and is spread by each
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a sentence that takes a number is called wherever the UI writes it', async () => {
+  const paths = new Set(['trace.active']);
+  expect(uncalled('<span>{load.processes} {strings.trace.active}</span>', paths)).toEqual(['trace.active']);
+  expect(uncalled('{strings.trace.active(load.processes)} {strings.trace.activeNow} {strings.other.trace.active}', paths)).toEqual([]);
+  expect(uncalled('`${strings.trace.active}` {strings.trace.active ?? 0} + strings.trace.active; strings.trace.active + 1', paths)).toHaveLength(4);
+  // Called when there is one, or handed over to what will call it.
+  expect(uncalled('{strings.trace.active?.(2)} <Load format={strings.trace.active} /> {rows.map(strings.trace.active)}', paths)).toEqual([]);
+  expect(await uncalledIn()).toEqual([]);
 });

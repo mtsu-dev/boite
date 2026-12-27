@@ -18,16 +18,18 @@
    */
   let { store, count = 0, ontoggle, testid, inPanel = false }: { store: Store; count?: number; ontoggle?: () => void; testid: string; inPanel?: boolean } = $props();
   const mobile = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
+  /** An agent opened a tab here while the person was writing. */
+  const asked = $derived(store.panel.asked.length > 0);
   const named = $derived(inPanel && store.panelOpen && panelSwitch.store === store);
 </script>
 
 {#if !mobile.current && !inPanel}
-  <button type="button" class="icon-button panel-glyph" title={`${strings.thread.panelHint}${store.keyHint('panel')}`} aria-label={strings.thread.panelHint}
+  <button type="button" class="icon-button panel-glyph" class:asked title={`${strings.thread.panelHint}${store.keyHint('panel')}`} aria-label={strings.thread.panelHint}
     aria-pressed={store.panelOpen} data-testid={testid} data-preload-view="panel" onclick={() => ontoggle?.()}>
     <PanelRight size={16} strokeWidth={1.75} />
   </button>
 {:else}
-<span class="panel-door" class:on={named} class:in-panel={inPanel}>
+<span class="panel-door" class:asked class:on={named} class:in-panel={inPanel}>
   {#if named && panelSwitch.door}
     <panelSwitch.door {inPanel} />
   {:else}
@@ -46,6 +48,8 @@
 <style>
   /* Off the window's edge by the gap the crumb keeps on the left, its 32 px target kept. */
   .panel-glyph { flex: none; margin: calc((var(--icon-button-target) - var(--icon-button)) / 2); margin-right: 4px; }
+  .panel-glyph, .panel-door { position: relative; }
+  .asked::after { content: ''; position: absolute; top: 4px; right: 2px; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--color-accent); pointer-events: none; }
   /* Off the window's edge by the gap the crumb keeps on the left. */
   .panel-door { display: inline-flex; flex: none; min-width: 0; align-items: center; margin-right: 4px; }
   /* 32 px high as the title's menu and the sidebar fold; on a phone the button around the face keeps the touch height. */

@@ -145,7 +145,7 @@
   });
 
   function threadOf(machine: Machine, threadId: string | null | undefined) {
-    return threadId ? machine.store.threads.find(entry => entry.id === threadId) ?? null : null;
+    return threadId ? machine.store.rowOf(threadId) ?? null : null;
   }
   function botState({ machine, row }: Bot): RailBotState {
     const threadId = row.status?.threadId;

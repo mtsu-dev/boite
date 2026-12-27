@@ -1,5 +1,6 @@
 import type { DesktopUpdateStatus, HarnessUpdate, Os, ProviderId, ServerUpdateStatus } from '@boite/contracts';
 import { androidApp, appUpdater, showAppUpdateUi, type UpdateChannel, type UpdatePhase } from './app-update.svelte';
+import { keptText } from './kept-words';
 import { harnessOffered } from './machine-updates';
 import { strings } from './strings';
 import { listedName, workspace, type Machine } from './workspace.svelte';
@@ -86,7 +87,7 @@ function serverPart(server: NonNullable<MachineReading['server']>): PlannedPart 
   const mapped = state[server.phase];
   if (mapped === undefined) return null;
   return { id: 'boite', name: 'Boite', from: server.currentVersion || null, version: server.version, state: mapped, percent: percentOf(server.received, server.total), waitingFor: 0,
-    message: server.phase === 'error' ? server.error : null, startable: server.phase === 'available' || server.phase === 'error' };
+    message: server.phase === 'error' && server.error ? keptText(server.error) : null, startable: server.phase === 'available' || server.phase === 'error' };
 }
 
 /**
@@ -120,7 +121,7 @@ function agentPart(update: HarnessUpdate): PlannedPart | null {
   if (!updating && !harnessOffered(update)) return null;
   return { id: update.providerId, name: update.name, from: update.current, version: update.latest ?? '', state: updating ? 'updating' : update.state === 'failed' ? 'failed' : 'offered',
     ...(update.waitingThreadIds ? { waitingThreadIds: update.waitingThreadIds } : {}),
-    percent: null, waitingFor: update.waitingFor ?? 0, message: update.state === 'failed' ? update.message : null, startable: !updating };
+    percent: null, waitingFor: update.waitingFor ?? 0, message: update.state === 'failed' && update.message ? keptText(update.message) : null, startable: !updating };
 }
 
 /** The parts that are Boite itself rather than an agent. */
@@ -156,9 +157,12 @@ export function planOf(machines: readonly MachineReading[], app: AppReading | nu
   return planned.filter((machine) => machine.parts.length > 0).sort((a, b) => Number(b.local) - Number(a.local));
 }
 
-/** The keys "Later" remembers: one per release offered, so a newer one asks again. */
+/**
+ * The keys "Later" remembers: one per release offered, so a newer one asks again. The app's own keeps one key
+ * whether or not this computer's core is there, so a start or a reconnect does not offer again what was put off.
+ */
 export function offerKeys(plan: readonly PlannedMachine[]): string[] {
-  return plan.flatMap((machine) => machine.parts.filter((part) => part.startable).map((part) => `${machine.id}/${part.id}@${part.version}`));
+  return plan.flatMap((machine) => machine.parts.filter((part) => part.startable).map((part) => `${part.id === 'app' ? APP_MACHINE : machine.id}/${part.id}@${part.version}`));
 }
 
 /** One row of the card: a part as last seen, and when it finished if it did. */

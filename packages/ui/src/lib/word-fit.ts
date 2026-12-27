@@ -102,6 +102,7 @@ export function wordCut(text: string, width: number, lines: number, measure: (te
 const holding = new WeakMap<HTMLElement, string>();
 
 function release(node: HTMLElement): void {
+  node.style.textOverflow = '';
   const before = holding.get(node);
   if (before === undefined) return;
   holding.delete(node);
@@ -123,6 +124,8 @@ function show(node: HTMLElement, text: string, shown: string, cut?: Pick<FitStat
     // The whole text, read by assistive tech and laid out unpainted, keeps the box; the cut is drawn over it.
     whole.className = 'word-fit-whole';
     visible.className = 'word-fit-shown';
+    // The label's own ellipsis would be drawn too, a second one at the end of its box.
+    node.style.textOverflow = 'clip';
     if (!cut.positioned && !holding.has(node)) { holding.set(node, node.style.position); node.style.position = 'relative'; }
     node.replaceChildren(whole, visible);
     return;

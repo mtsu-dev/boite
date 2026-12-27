@@ -162,9 +162,10 @@ pub trait Codec: Send {
         false
     }
 
-    /// The agent is gone in the middle of a turn. Ends it when the agent had already said why.
-    fn dies(&mut self, out: &mut Out) {
-        let _ = out;
+    /// The agent is gone in the middle of a turn. Ends it when the agent had already said why, be it only in its
+    /// `complaint`: what it said beside its protocol.
+    fn dies(&mut self, complaint: &str, out: &mut Out) {
+        let _ = (complaint, out);
     }
 
     /// What ends with its process, by the names a person knows it by, beside what [`Event::Background`] told of.

@@ -50,7 +50,7 @@
     box-shadow: var(--shadow-composer);
     color: var(--color-foreground);
     font-size: var(--text-sm);
-    animation: rise var(--motion-duration) var(--motion-curve);
+    animation: rise var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
   .mark { display: inline-flex; flex: none; color: var(--color-muted-foreground); }
   .words { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }

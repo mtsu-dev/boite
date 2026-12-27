@@ -10,6 +10,7 @@ import { work } from './lib/work-prefs.svelte';
 import { projectThreadView, projectSections } from './lib/project-threads.svelte';
 import { recentPreferences } from './lib/recent.svelte';
 import type { ProjectEntry } from './lib/project-view.svelte';
+import { threadList } from './test/thread-list';
 
 /*
  * The Projects view in sections, over the in-memory fake: projects whose every
@@ -178,8 +179,8 @@ test('an unsent new draft or the conversation on screen keeps its project among 
     machine: {
       id: 'local', label: 'local',
       store: {
-        threadsOf: () => threads.map((t, i) => ({ id: `${id}-${i}`, status: 'idle', pinned: false, ...t })),
-        subagents: () => null, composerStates: {}, draft: open ? { projectId: id } : null, draftEntries: drafts,
+        ...threadList(threads.map((t, i) => ({ id: `${id}-${i}`, projectId: id, archived: false, status: 'idle', pinned: false, unread: false, ...t }))),
+        composerStates: {}, draft: open ? { projectId: id } : null, draftEntries: drafts,
         openThread: reading ? { id: `${id}-0`, projectId: id } : null
       }
     } as never,

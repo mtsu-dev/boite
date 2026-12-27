@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Message } from '@boite/contracts';
-import WakeMarker from './WakeMarker.svelte';
+import WakeMarker, { type WakeKind } from './WakeMarker.svelte';
 import { setLocaleSetting } from '../lib/i18n.svelte';
 
 let running: Record<string, unknown> | null = null;
@@ -21,6 +21,27 @@ test('the divider of a turn resumed after a restart reads in the reader\'s langu
   const label = document.querySelector('[data-testid=wake-marker]')!.textContent;
   expect(label).not.toContain('Resumed after a restart');
   expect(document.querySelector('[data-testid=wake-origin]')!.textContent).toBe('Reprise après un redémarrage');
+});
+
+test('a turn that goes on by itself says why, once and in the reader\'s language', async () => {
+  await setLocaleSetting('fr');
+  const said = (displayText: string, kind: WakeKind = 'resume') => {
+    const message = { id: 'm-why', threadId: 't-1', turnId: 'turn-why', role: 'system', state: 'complete', createdAt: 1,
+      parts: [{ type: 'text', text: 'What the agent was told.', displayText }] } as Message;
+    const shown = mount(WakeMarker, { target: document.body, props: { message, kind } });
+    flushSync();
+    const words = ['wake-origin', 'wake-result'].map((id) => document.querySelector(`[data-testid=${id}]`)?.textContent ?? '').join('|');
+    unmount(shown, { outro: false });
+    return words;
+  };
+  expect(said('Resumed after an error')).toBe('Reprise après une erreur|');
+  expect(said('Resumed after the Claude 2.1.0 update')).toBe('Reprise après la mise à jour de Claude 2.1.0|');
+  expect(said('Resumed: the Codex update failed')).toBe('Reprise : la mise à jour de Codex a échoué|');
+  expect(said('Scheduled wake', 'background')).toBe('Réveil programmé|');
+  expect(said('Just created', 'event')).toBe("Réveil|Vient d'être créé");
+  expect(said('3 project events', 'event')).toBe('Réveil|3 événements de projet');
+  expect(said('Routine · Morning brief', 'routine')).toBe('Routine|Point du matin');
+  expect(said('Routine · Read the tickets', 'routine')).toBe('Routine|Read the tickets');
 });
 
 test('a BoiteOS job\'s wake reads Job ended in the reader\'s language, under background work', async () => {

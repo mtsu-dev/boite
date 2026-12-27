@@ -276,7 +276,7 @@
 
 <style>
   /* What a row made sits under it, before the next row's rule. */
-  .under { display: grid; gap: 8px; padding-bottom: 16px; min-width: 0; animation: rise var(--dur-3) var(--ease-out-quint); }
+  .under { display: grid; gap: 8px; padding-bottom: 16px; min-width: 0; animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   .join-row { border-top: 1px solid var(--color-border); }
   .start { flex: none; }
   /* The guide: one question at a time, each answer a row with what it means under its name. */

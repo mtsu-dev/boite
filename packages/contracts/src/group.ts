@@ -48,6 +48,8 @@ export interface GroupDevice {
   online?: boolean;
   /** A pairing of the older kind, one key per member: it moves to a device key the next time it connects. */
   legacy?: true;
+  /** Its ids in the `sessions.list` of the core that answered. */
+  sessions?: string[];
 }
 
 /**

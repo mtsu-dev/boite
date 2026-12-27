@@ -89,7 +89,8 @@ while categories are shown.
 Categories are saved on the machine that holds the projects, so your phone
 and your other computers see the same ones. On the phone, use the menus:
 dragging is not available there. With several machines in the list, two
-categories with the same name, ignoring case, show as one.
+categories with the same name, ignoring case, show as one. The projects of a
+machine that is offline stay in their categories.
 
 Agents can manage categories too, for example:
 

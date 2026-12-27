@@ -4,6 +4,7 @@
   import type { Store } from '../lib/store.svelte';
   import TurnSummary, { type SummaryMemory, type SummarySteps } from './TurnSummary.svelte';
   import { lastHeard, machineAway } from '../lib/machine-away';
+  import { runningCall } from '../lib/part-fold.svelte';
   import type { CompactionPart } from '../lib/tool-groups';
 
   let { store, threadId, turn, turns = [], message, messages, pointed = false, tucked = false, resting = false, steps, memory, compactions, actions, changes, carded = false }: {
@@ -54,7 +55,7 @@
   {waited}
   clockOffset={store.clockOffset}
   progress={store.openThread?.id === threadId ? store.openThread.progress : undefined}
-  activeTool={active.some(current => current.parts.some(part => part.type === 'tool' && part.status === 'running'))}
+  activeTool={active.some(current => runningCall.of(current))}
   {activeContent}
   waiting={store.openThread?.status === 'waiting' && turn.status === 'running'}
   background={store.openThread?.turns.at(-1)?.id === turn.id ? store.openThread?.background ?? [] : []}

@@ -160,7 +160,7 @@
     border-radius: var(--radius-md);
     background: var(--color-surface);
     overflow: hidden;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
   .pin-card:hover,
   .pin-card:focus-within,
@@ -265,7 +265,7 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
     background: var(--color-background);
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead);
   }
   .pin-preview.closing {
     animation-name: pop-out;

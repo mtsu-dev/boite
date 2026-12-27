@@ -4,7 +4,7 @@
  * run again, and each update's hashed files would pile up in one cache for
  * good. The build names the cache after what it emitted instead
  * (`vite.config.ts`), so a new build is a new worker whose `activate` deletes
- * the previous build's cache along with every chunk in it.
+ * the caches of all builds but the previous one, whose page may still be open.
  */
 const CACHE_LINE = /const CACHE = '(boite-ui-v\d+)';/;
 

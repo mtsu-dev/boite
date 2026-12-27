@@ -4,6 +4,7 @@
   import { hierarchyOf, whereOf, type AgentMail, type Discussion } from '../lib/agent-mail';
   import { clockTime, count, exactTime } from '../lib/format';
   import { fill, strings } from '../lib/strings';
+  import { keptText } from '../lib/kept-words';
   import type { Store } from '../lib/store.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import AgentAvatar from './AgentAvatar.svelte';
@@ -166,7 +167,7 @@
       {:else}
         {@const letter = item.entry.letter}
         {@const failed = FAILED.includes(letter.status)}
-        {@const said = letter.error ? `${strings.coordination.status[letter.status]}. ${letter.error}` : strings.coordination.status[letter.status]}
+        {@const said = letter.error ? `${strings.coordination.status[letter.status]}. ${keptText(letter.error)}` : strings.coordination.status[letter.status]}
         <div class="msg" class:right={item.right} class:first={item.first} class:last={item.last} class:resident={letter.origin === 'resident'}
           class:flash={flash === letter.id} class:failed
           data-testid="agent-discussion-message" data-letter-id={letter.id} data-direction={item.entry.direction}>

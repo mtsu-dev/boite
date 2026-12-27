@@ -1,99 +1,211 @@
 //! The foot of the list: how many conversations wait for the person and how many are at work, whatever is folded above,
 //! then what is newer, what is left of the subscriptions, and the settings.
 
+mod today;
+
 use crate::{
-    app::{Order, Shown, View},
-    card::ring,
+    activity,
+    app::{HOME, Order, Shown, View},
     limits,
-    order::Card,
+    order::{Row, State},
     pages::Page,
-    sheet::{Look, press},
-    texts::{ACTIVITY, NEEDS_YOU, SETTINGS, Text, WORKING_WORD},
-    theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
-    updates,
+    sheet::{Look, Setter, press},
+    sidebar::Sidebar,
+    texts::{ACTIVITY, SETTINGS, Text},
+    theme::{Face, Ground, RADIUS_MD, TEXT_META, Theme, icon},
+    updates, whip,
 };
-use egui::{Id, Pos2, Rect, StrokeKind, Ui, Vec2, pos2, vec2};
+use api::mochis::Get;
+use egui::{Color32, Galley, Id, PointerButton, Pos2, Rect, Response, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use std::sync::Arc;
 
 pub const TALL: f32 = 32.0;
-const CREW: Text = Text("Subagents at work: {}", "Sous-agents au travail : {}");
+const NEEDS: Text = Text("{} needs you", "{} a besoin de vous");
+const NEED: Text = Text("{} need you", "{} ont besoin de vous");
+const WORKS: Text = Text("{} conversation at work", "{} conversation au travail");
+const WORK: Text = Text("{} conversations at work", "{} conversations au travail");
+const MOCHI: Text = Text("{} conversation or mochi at work", "{} conversation ou mochi au travail");
+const MOCHIS: Text = Text("{} conversations and mochis at work", "{} conversations et mochis au travail");
+const CLEAR: Text = Text(
+    "middle-click to send Done by their agent to Done and clear the failures",
+    "clic molette pour ranger dans Terminés ce que leur agent a fini et effacer les échecs",
+);
 
-/// Draws them. The counts go to the page that says what they count.
-pub fn show<'a>(ui: &Ui, view: &View, place: Rect, cards: impl Iterator<Item = &'a Card>, orders: &mut Vec<Order>) {
-    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    let (needs, works, agents) = cards.flat_map(|card| &card.rows).fold((0, 0, 0), |(needs, works, agents), row| {
+/// Draws them. The count of those that wait goes to the page that lists them, what works tells what was spent today.
+pub fn show(ui: &Ui, view: &View, (place, sidebar): (Rect, &mut Sidebar), rows: &[Row], orders: &mut Vec<Order>) {
+    let (needs, works, agents) = rows.iter().fold((0, 0, 0), |(needs, works, agents), row| {
         let of = |is| usize::from(is);
-        (needs + of(row.state.needs()), works + of(row.state.is_busy()), agents + row.crew + row.asking)
+        (needs + of(row.needs()), works + of(row.state.is_busy()), agents + row.crew + row.asking)
     });
-    let here = view.shown == Shown::Activity;
-    let mut left = place.left() + 1.0;
-    for (count, name, ink, waits) in
-        [(needs, words.say(NEEDS_YOU), theme.live, true), (works, words.say(WORKING_WORD), theme.accent_text, false)]
-    {
-        if count == 0 && !waits {
-            continue;
-        }
-        let said = (count > 0).then(|| set.line(count.to_string(), Theme::text(Face::Title, TEXT_META, ink), 60.0));
-        let wide = said.as_ref().map_or(TALL, |said| said.size().x + 35.0);
-        let button = Rect::from_min_size(pos2(left, place.top()), vec2(wide, TALL));
-        let name = match (waits, count) {
-            (true, 0) => words.say(ACTIVITY).into(),
-            (true, _) => format!("{}, {name}: {count}", words.say(ACTIVITY)),
-            (false, _) => format!("{name}: {count}"),
-        };
-        if waits && here {
-            chosen(ui, theme, button);
-        }
-        if press(ui, Id::unique(("foot", waits)), button, &name, Look::Bare, theme).on_hover_text(name).clicked() {
-            orders.push(if here { Order::Back } else { Order::Show(Shown::Activity) });
-        }
-        let sign = pos2(button.left() + if count > 0 { 14.0 } else { 16.0 }, button.center().y);
-        if waits {
-            let mark = set.icon(icon::INBOX, 17.0, theme.muted);
-            ui.painter().galley(sign - mark.size() / 2.0, mark, theme.muted);
-        } else {
-            ring(ui, theme, sign);
-        }
-        if let Some(said) = said {
-            ui.painter().galley(pos2(button.left() + 28.0, sign.y - said.size().y / 2.0), said, ink);
-        }
-        left = button.right() + 2.0;
+    let mochis = || view.machines.stores().flat_map(|(_, store)| &store.mochis);
+    let works = works + mochis().filter(|mochi| mochi.state.is_busy()).count();
+    let needs = needs + mochis().filter(|mochi| mochi.state == State::Waits).count();
+    let pressed = waiting(ui, view, place, needs + crate::people::waits(view.machines));
+    if pressed.clicked() {
+        orders.push(to_activity(view));
     }
-    crew(ui, view, pos2(left, place.top()), agents, orders);
-    ways(ui, view, place, orders);
+    if pressed.clicked_by(PointerButton::Middle) {
+        orders.extend(activity::clear(rows.iter()));
+    }
+    let left = crate::people::entry(ui, view, pressed.rect.right_top() + vec2(2.0, 0.0), orders);
+    let right = ways(ui, view, place, orders);
+    let right = sidebar.pick(ui, view, pos2(right, place.center().y), orders);
+    let room = Rect::from_min_max(pos2(left, place.top()), pos2(right, place.bottom()));
+    at_work(ui, view, room, (works, agents), orders);
 }
 
-/// How many subagents work for them.
-fn crew(ui: &Ui, view: &View, at: Pos2, count: usize, orders: &mut Vec<Order>) {
-    let (set, ink) = (view.set, view.set.theme.accent_text);
-    if count == 0 {
+/// How many conversations wait for the person. While none does, a dot says that there is news of Boite.
+fn waiting(ui: &Ui, view: &View, place: Rect, needs: usize) -> Response {
+    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
+    let news = activity::news::unread(view.store);
+    let told = match (needs, news) {
+        (0, 0) => None,
+        (0, _) => Some(words.unread(news)),
+        _ => Some(words.fill(if needs == 1 { NEEDS } else { NEED }, needs)),
+    };
+    let own = (words.say(ACTIVITY), told.as_deref(), Some(words.say(CLEAR)));
+    let on = view.shown == Shown::Activity;
+    let id = Id::unique(("foot", true));
+    let pressed = counted(ui, set, (id, on), place.min + vec2(1.0, 0.0), (icon::INBOX, needs, theme.live), own);
+    if needs == 0 && news > 0 {
+        let at = pressed.rect.center() + vec2(8.0, -8.0);
+        let ground = match on {
+            true => theme.active,
+            false if pressed.hovered() => theme.hover,
+            false => theme.seen(ui.ctx(), Ground::Frame, at),
+        };
+        ui.painter().circle_filled(at, 5.0, ground);
+        ui.painter().circle_filled(at, 3.0, theme.accent);
+    }
+    pressed
+}
+
+/// A button of the foot, with its count beside its sign while there is something to count. What it says has its name, what
+/// it tells of, and what else it does.
+pub fn counted(
+    ui: &Ui,
+    set: &Setter,
+    (id, on): (Id, bool),
+    at: Pos2,
+    (sign, count, ink): (char, usize, Color32),
+    (name, told, does): (&str, Option<&str>, Option<&str>),
+) -> Response {
+    let theme = set.theme;
+    let said = (count > 0).then(|| set.line(tally(count), Theme::text(Face::Title, TEXT_META, ink), 60.0));
+    let wide = said.as_ref().map_or(TALL, |said| said.size().x + 35.0);
+    let button = Rect::from_min_size(at, vec2(wide, TALL));
+    if on {
+        chosen(ui, theme, button);
+    }
+    let full = told.map_or_else(|| name.into(), |told| format!("{name}, {told}"));
+    let pressed = press(ui, id, button, &full, Look::Bare, theme);
+    let center = pos2(button.left() + if count > 0 { 14.5 } else { 16.0 }, button.center().y);
+    let muted = if on || pressed.hovered() { theme.foreground } else { theme.muted };
+    let mark = set.icon(sign, 17.0, muted);
+    ui.painter().galley(center - mark.size() / 2.0, mark, muted);
+    if let Some(said) = said {
+        ui.painter().galley(pos2(button.left() + 28.0, center.y - said.size().y / 2.0), said, ink);
+    }
+    let more: Vec<_> = told.into_iter().chain(does).collect();
+    let tip = if more.is_empty() { name.into() } else { format!("{name}\n{}", more.join(" · ")) };
+    pressed.on_hover_text(tip)
+}
+
+fn tally(count: usize) -> String {
+    if count > 99 { "99+".into() } else { count.to_string() }
+}
+
+/// How many conversations and mochis, and how many subagents, work. The subagents give way first in a narrow list.
+fn at_work(ui: &Ui, view: &View, room: Rect, (works, agents): (usize, usize), orders: &mut Vec<Order>) {
+    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
+    let inks = [theme.accent_text, theme.accent_text.lerp_to_gamma(theme.foreground, 0.4)];
+    let count =
+        |of: usize, ink| (of > 0).then(|| (set.line(tally(of), Theme::text(Face::Title, TEXT_META, ink), 60.0), ink));
+    let mut parts = [count(works, inks[0]), count(agents, inks[1])];
+    let wide = |parts: &[Option<(Arc<Galley>, Color32)>]| {
+        let each = parts.iter().flatten().map(|(said, _)| said.size().x + 18.5);
+        each.reduce(|all, one| all + 8.0 + one).map_or(0.0, |all| all + 10.0)
+    };
+    if wide(&parts) > room.width() && works > 0 {
+        parts[1] = None;
+    }
+    let wide = wide(&parts);
+    if wide == 0.0 || wide > room.width() {
         return;
     }
-    let said = set.line(count.to_string(), Theme::text(Face::Title, TEXT_META, ink), 60.0);
-    let button = Rect::from_min_size(at, vec2(said.size().x + 35.0, TALL));
-    let name = set.words.fill(CREW, count);
-    if press(ui, Id::unique("foot crew"), button, &name, Look::Bare, set.theme).on_hover_text(name).clicked() {
-        orders.push(Order::Show(Shown::Activity));
+    let has_mochis = view.machines.stores().any(|(_, store)| store.facts.known::<Get>().is_some());
+    let what = match (has_mochis, works) {
+        (true, 1) => MOCHI,
+        (true, _) => MOCHIS,
+        (false, 1) => WORKS,
+        (false, _) => WORK,
+    };
+    let names = [(works > 0).then(|| words.fill(what, works)), (agents > 0).then(|| words.subagents(agents))];
+    let name = names.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let button = Rect::from_min_size(room.min, vec2(wide, TALL));
+    let pressed = press(ui, Id::unique("foot work"), button, &name, Look::Bare, theme).on_hover_text(name);
+    let mut left = button.left() + 5.0;
+    for (nth, part) in parts.into_iter().enumerate() {
+        let Some((said, ink)) = part else { continue };
+        let sign = pos2(left + 6.5, button.center().y);
+        if nth == 0 {
+            // It stands still here: the rows are where work turns.
+            let points = (0..=36).map(|step| sign + 5.5 * Vec2::angled((f32::from(step as u8) * 7.5).to_radians()));
+            ui.painter().line(points.collect(), Stroke::new(2.0, ink));
+        } else {
+            let mark = set.icon(icon::BOT, 14.0, ink);
+            ui.painter().galley(sign - mark.size() / 2.0, mark, ink);
+        }
+        let wide = said.size().x;
+        ui.painter().galley(pos2(left + 18.5, sign.y - said.size().y / 2.0), said, ink);
+        left += wide + 26.5;
     }
-    let mark = set.icon(icon::BOT, 16.0, set.theme.muted);
-    ui.painter().galley(pos2(button.left() + 14.0, button.center().y) - mark.size() / 2.0, mark, ink);
-    ui.painter().galley(pos2(button.left() + 28.0, button.center().y - said.size().y / 2.0), said, ink);
+    today::under(view, &pressed, orders);
 }
 
-/// What stands at its right end.
-fn ways(ui: &Ui, view: &View, place: Rect, orders: &mut Vec<Order>) {
+/// What stands at its right end. Gives where it begins.
+fn ways(ui: &Ui, view: &View, place: Rect, orders: &mut Vec<Order>) -> f32 {
+    let gear = gear(ui, view, pos2(place.right() - 16.0, place.center().y), orders);
+    let left = limits::gauge(ui, view, gear.left_center() - vec2(2.0, 0.0), orders);
+    let has_whip = whip::button(ui, view.set, view.store.whip, pos2(left - 18.0, gear.center().y), orders);
+    let left = if has_whip { left - 34.0 } else { left };
+    let has_news = updates::show(ui, view, pos2(left - 18.0, gear.center().y), orders);
+    if has_news { left - 36.0 } else { left }
+}
+
+/// What stays in the bar while there is no list: the way to the settings, to Activity, and to what is new. Gives where
+/// the next one stands.
+pub fn above(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) -> f32 {
+    gear(ui, view, at, orders);
+    let place = Rect::from_center_size(at - vec2(TALL + 2.0, 0.0), Vec2::splat(TALL));
+    if waiting(ui, view, place.translate(vec2(-1.0, 0.0)), 0).clicked() {
+        orders.push(to_activity(view));
+    }
+    let next = place.center() - vec2(TALL + 2.0, 0.0);
+    if updates::show(ui, view, next, orders) { next.x - TALL - 2.0 } else { next.x }
+}
+
+fn to_activity(view: &View) -> Order {
+    if view.shown == Shown::Activity { Order::Back } else { Order::Show(Shown::Activity) }
+}
+
+fn gear(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) -> Rect {
     let (set, theme) = (view.set, view.set.theme);
-    let gear = Rect::from_center_size(pos2(place.right() - 16.0, place.center().y), Vec2::splat(TALL));
+    let gear = Rect::from_center_size(at, Vec2::splat(TALL));
     let name = set.words.say(SETTINGS);
     if matches!(view.shown, Shown::Settings(_)) {
         chosen(ui, theme, gear);
     }
     if press(ui, Id::unique("settings"), gear, name, Look::Bare, theme).on_hover_text(name).clicked() {
-        orders.push(Order::Show(Shown::Settings(Page::Home)));
+        // They open on this computer, and a person who is there already stays on the machine they chose.
+        let order = Order::Setting(Page::Home, None);
+        orders.push(if matches!(view.shown, Shown::Settings(_)) { order } else { order.on(HOME) });
     }
-    let mark = set.icon(icon::GEAR, 17.0, theme.muted);
-    ui.painter().galley(gear.center() - mark.size() / 2.0, mark, theme.muted);
-    let left = limits::gauge(ui, view, gear.left_center() - vec2(2.0, 0.0), orders);
-    updates::show(ui, view, pos2(left - 18.0, gear.center().y), orders);
+    let on = matches!(view.shown, Shown::Settings(_)) || ui.rect_contains_pointer(gear);
+    let ink = if on { theme.foreground } else { theme.muted };
+    let mark = set.icon(icon::GEAR, 17.0, ink);
+    ui.painter().galley(gear.center() - mark.size() / 2.0, mark, ink);
+    gear
 }
 
 fn chosen(ui: &Ui, theme: &Theme, place: Rect) {

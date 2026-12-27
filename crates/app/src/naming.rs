@@ -33,7 +33,7 @@ pub enum Named {
 
 pub struct Naming {
     pub what: Named,
-    text: String,
+    pub text: String,
     begun: bool,
 }
 
@@ -46,9 +46,21 @@ impl Naming {
     pub fn field(&mut self, ui: &mut Ui, set: &Setter, place: Rect, font: FontId, orders: &mut Vec<Order>) -> bool {
         let id = Id::unique("name");
         let (theme, ground) = (set.theme, place.expand2(vec2(6.0, 3.0)));
-        ui.painter().rect(ground, RADIUS_SM, theme.background, Theme::hairline(theme.edge), StrokeKind::Inside);
-        let edit = TextEdit::singleline(&mut self.text).id(id).frame(Frame::NONE).margin(Margin::ZERO).font(font);
-        let field = ui.place(place, edit.text_color(theme.foreground).desired_width(place.width()));
+        ui.painter().rect(
+            ground,
+            RADIUS_SM,
+            theme.background,
+            Theme::hairline(theme.background.blend(theme.edge)),
+            StrokeKind::Inside,
+        );
+        let edit = TextEdit::singleline(&mut self.text)
+            .id(id)
+            .frame(Frame::NONE)
+            .margin(Margin::ZERO)
+            .font(font)
+            .align(egui::Align2::LEFT_CENTER);
+        let field =
+            ui.place(place, edit.text_color(theme.foreground).min_size(place.size()).desired_width(place.width()));
         if !self.begun {
             self.begun = true;
             field.request_focus();

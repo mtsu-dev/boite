@@ -31,6 +31,7 @@ test('a transfer in flight fences archive, pin and delete, a queued message refu
   expect(source).toMatchObject({ archived: false, machineMove: { status: 'confirming' } });
   source.machineMove = null;
 
+  await desk.call('threads.subscribe', { threadId: 't-trace' });
   const held = new Promise<string>(resolve => { const off = desk.on('permission.requested', card => { if (card.threadId === 't-trace') { off(); resolve(card.id); } }); });
   await desk.call('turns.start', { threadId: 't-trace', prompt: '[permission]' });
   const requestId = await held;

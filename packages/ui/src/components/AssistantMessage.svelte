@@ -29,6 +29,7 @@
   import { showDecision } from '../lib/decision-tail.svelte';
   import { replyOf, repliesOf, sendAnswer, writeAnswer } from '../lib/question-reply.svelte';
   import type { Account, Message } from '@boite/contracts';
+  import { keptText } from '../lib/kept-words';
   import { fill, strings } from '../lib/strings';
   import type { Snippet } from 'svelte';
   import type { Store } from '../lib/store.svelte';
@@ -53,6 +54,7 @@
   import ToolGroup from './ToolGroup.svelte';
   import { activityShown, compactionText, runKey } from '../lib/tool-groups';
   import { MessageRuns } from '../lib/memory-timeline';
+  import { fallbackModel, lastStep, lastText, runningCall } from '../lib/part-fold.svelte';
   import { chatPrefs } from '../lib/chat-prefs.svelte';
   import { shownText as shownTextOf, type TextSlice } from '../lib/timeline-rows';
   import { viewAt } from '../lib/inline-view';
@@ -115,10 +117,6 @@
     changes?: { at: number; line: Snippet<[inline: boolean]> };
   } = $props();
 
-  function lastTextIndex(message: Message): number {
-    return message.parts.findLastIndex(part => part.type === 'text');
-  }
-
   const turn = $derived(turnById(store.openThread?.turns, message.turnId));
   const execution = $derived(turn?.execution);
   /**
@@ -130,12 +128,8 @@
     if (message.role !== 'assistant') return null;
     const list = store.openThread?.messages ?? [message];
     for (let i = list.length - 1; i >= 0; i--) {
-      const entry = list[i]!;
-      if (entry.turnId !== message.turnId) continue;
-      for (let j = entry.parts.length - 1; j >= 0; j--) {
-        const part = entry.parts[j]!;
-        if (part.type === 'notice' && part.notice.kind === 'model_fallback') return part.notice.to;
-      }
+      const said = list[i]!.turnId === message.turnId ? fallbackModel.of(list[i]!) : null;
+      if (said) return said;
     }
     return null;
   });
@@ -151,9 +145,9 @@
   const ping = $derived(execution?.operation === 'keepalive' ? turn : undefined);
   const compacting = $derived(execution?.operation === 'compact' ||
     store.openThread?.progress?.turnId === message.turnId && store.openThread.progress.phase === 'compacting');
-  const caretAt = $derived(message.state === 'streaming' ? lastTextIndex(message) : -1);
+  const caretAt = $derived(message.state === 'streaming' ? lastText.of(message) : -1);
   /** Until the message ends, even a closed text part can still be followed by a call. */
-  const lastStepAt = $derived(message.role === 'assistant' ? message.parts.findLastIndex(part => part.type === 'tool' || part.type === 'thinking') : -1);
+  const lastStepAt = $derived(message.role === 'assistant' ? lastStep.of(message) : -1);
   /** Whether a page of the turn stands at a cut, on either side of it: the bubbles there do not join. */
   const placesPage = (paths: readonly string[] | undefined) => !!views?.length && !!paths?.some(path => viewAt(views, path));
   /** A slice's bubble continues the slice above and below it, unless a page stands at the cut (`TextSlice.pages`). */
@@ -174,15 +168,15 @@
   const end = $derived(to ?? message.parts.length);
   /**
    * A running turn whose machine is out of reach: what it said is its last known
-   * state, an estimate in it as old as the turn's "Last update" line, which
-   * comes first (`TurnSummary`); its words read in the secondary tier, as history.
+   * state, an estimate in it as old as the turn's "Last update" line
+   * (`TurnSummary`); its words read in the secondary tier, as history, and smaller once the machine stays away.
    */
   const stale = $derived(message.role === 'assistant' && turn?.status === 'running' && store.openThread?.id === threadId && machineAway(store));
   // A run over the same parts stays the same object, so a new part does not redraw the groups above it.
   const runList = new MessageRuns();
   const runs = $derived(ping ? [] : runList.build(message.parts, [], from, end, chatPrefs.groupChanges));
-  const toolRunning = $derived(message.parts.some(part => part.type === 'tool' && part.status === 'running') ||
-    latestInTurn && store.openThread?.messages.some(current => current.turnId === message.turnId && current.role === 'assistant' && current.parts.some(part => part.type === 'tool' && part.status === 'running')));
+  const toolRunning = $derived(runningCall.of(message) ||
+    latestInTurn && store.openThread?.messages.some(current => current.turnId === message.turnId && current.role === 'assistant' && runningCall.of(current)));
   const isBackground = (toolId: string) => store.openThread?.background?.some((task) => task.toolId === toolId) ?? false;
   /**
    * The choices the agent made unasked, from every settled part of the message:
@@ -269,7 +263,7 @@
         {#if message.role === 'system'}
           <div class="system-event" data-testid="message-system" role="note" aria-label={strings.chat.system}>
             <Activity size={14} strokeWidth={1.75} aria-hidden="true" />
-            <div class="system-copy"><Prose text={shownText} {store} {threadId} /></div>
+            <div class="system-copy"><Prose text={keptText(shownText)} {store} {threadId} /></div>
           </div>
         {:else if proof}
           <CommandProof {proof} {store} {threadId} {views} />
@@ -278,7 +272,7 @@
         {:else}
         <Prose text={shownText} revision={textRevision(part)} live={open && index === caretAt && part.complete !== true} bubble={plain ? 'plain' : message.role === 'assistant'}
           joined={sliced ? joins(sliced) : undefined} anchor={sliced && reveal ? toHeading(index, whole) : undefined}
-          typing={open && !compacting && latestInTurn && !toolRunning && message.role === 'assistant' && store.connection === 'ready' && store.openThread?.status === 'running' && index === message.parts.length - 1 && index === caretAt && part.complete !== true} {store} {threadId}
+          typing={open && !compacting && latestInTurn && !toolRunning && message.role === 'assistant' && store.connectionShown === 'ready' && store.openThread?.status === 'running' && index === message.parts.length - 1 && index === caretAt && part.complete !== true} {store} {threadId}
           views={message.role === 'assistant' ? views : undefined} />
         {/if}
         {#if part.omitted && open}<p class="omitted" data-testid="text-omitted">{fill(strings.chat.textOmitted, { count: count(part.omitted) })}</p>{/if}
@@ -389,7 +383,7 @@
         <WindowCard {store} threadId={message.threadId} agent={agentName ?? (execution ? providerName(store, execution.providerId) : strings.windows.consent.anAgent)} {part} />
       {:else if part.type === 'error'}
         {@const account = store.owner ? signedOut : null}
-        <TurnErrorCard {store} message={part.message} call={failedCall(message)} reconnect={account ? () => store.openConnect(account.providerId, account.id) : undefined}
+        <TurnErrorCard {store} message={keptText(part.message)} call={failedCall(message)} reconnect={account ? () => store.openConnect(account.providerId, account.id) : undefined}
           resume={!account && resumable?.turnId === message.turnId ? resumable : null} />
       {/if}
     </div>
@@ -409,7 +403,8 @@
   @media (hover: none) { .model-attribution { opacity: 1; } }
   .part.plain { color: var(--color-muted-foreground); }
   .stale .part[data-kind='text'] { color: var(--color-muted-foreground); }
-  .stale .part[data-kind='text'] :global(.prose) { font-size: var(--text-sm); line-height: 1.5; }
+  .stale .part[data-kind='text'] :global(.prose) { animation: away-history 0s var(--dur-away) forwards; }
+  @keyframes away-history { to { font-size: var(--text-sm); line-height: 1.5; } }
   .system-event { display: flex; align-items: flex-start; gap: 8px; color: var(--color-muted-foreground); }
   .system-event > :global(svg) { flex: none; margin-top: 3px; color: var(--color-subtle); }
   .system-copy { min-width: 0; }

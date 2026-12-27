@@ -1,0 +1,121 @@
+//! The pages of a person's own browser: what they do to one, and what one does.
+
+use super::{App, Shown};
+use crate::{
+    pages::browser::{FIRST, profiles, usual},
+    panel::{Brought, Surface, Wish},
+    sheet::Setter,
+    store::News,
+    texts::Text,
+    theme::Theme,
+    web::{self, Deed, Event, PRIVATE, Site, Way, ground, points::TOO_MANY},
+};
+use api::references::PreviewReference;
+use egui::{Context, FocusDirection};
+use std::sync::Arc;
+
+const ADDED: Text = Text("Element added to your message.", "Élément ajouté à votre message.");
+
+impl App {
+    /// Has the system draw the pages of this frame, over the rest.
+    pub(super) fn surfs(&mut self, ctx: &Context, native: &eframe::Frame) {
+        self.tidy();
+        let layout = &mut self.sidebar.kept.panel;
+        let is_named = |page: &str| !matches!(web::profile(page), FIRST | PRIVATE);
+        // Until the settings are there, nobody knows which profiles are gone.
+        if !self.store.settings.is_empty() && layout.sites.iter().any(|site| is_named(&site.id)) {
+            let all = profiles(&self.store);
+            layout.leave(|page| is_named(page) && !all.iter().any(|one| one.id.0 == web::profile(page)));
+        }
+        self.webs.lists(ctx, &Setter { ctx, theme: &Theme::of(ctx), words: self.words });
+        let news = Arc::new(self.link.newsman());
+        self.webs.tend(ctx, native, &layout.sites, move |page, event| news(News::Web(page, event)));
+    }
+
+    /// Has an address that an agent shows open in a page of its own, where there are such pages.
+    pub(super) fn brought(&mut self, mut brought: Brought) -> Brought {
+        let shows = web::draws() && brought.surface == Surface::Browser;
+        if let Some(url) = brought.at.take_if(|_| shows) {
+            let site = Site::new(usual(&self.store), url);
+            brought.surface = site.surface();
+            self.sidebar.kept.panel.sites.push(site);
+        }
+        brought
+    }
+
+    /// Does what a person wants of a page.
+    pub(super) fn surf(&mut self, page: &str, deed: Deed) -> Option<()> {
+        self.webs.does(page, &deed);
+        let layout = &mut self.sidebar.kept.panel;
+        match deed {
+            Deed::Tab(profile, url) => {
+                let thread = layout.thread_of(page).or(self.shown.thread())?;
+                layout.visit(thread, Site::new(&profile, url));
+            }
+            Deed::Go(url) => layout.site(page)?.url = url,
+            Deed::Zoom(by) => layout.site(page)?.zoom = by,
+            Deed::Step(_) | Deed::Reload | Deed::Enter | Deed::Run(_) | Deed::Pick | Deed::Erase => {}
+        }
+        Some(())
+    }
+
+    /// Hears what a page did.
+    pub(super) fn surfed(&mut self, ctx: &Context, page: &str, event: &Event) -> Option<()> {
+        if page.starts_with(web::OURS) {
+            return self.lives(ctx, page, event);
+        }
+        if let Some(one) = self.webs.hear(page, event, self.sidebar.kept.panel.site(page)?) {
+            self.point(ctx, page, one)?;
+        }
+        if let Event::Window(url) = event {
+            self.surf(page, Deed::Tab(web::profile(page).into(), url.clone()))?;
+        }
+        Self::minds(ctx, page, event);
+        Some(())
+    }
+
+    /// Names what the person pointed at in the message they write.
+    fn point(&mut self, ctx: &Context, page: &str, one: PreviewReference) -> Option<()> {
+        let shown = Shown::Thread(self.sidebar.kept.panel.thread_of(page)?);
+        let is_in = self.composer.point(ctx, shown, one);
+        self.webs.note(page, if is_in { ADDED } else { TOO_MANY });
+        if is_in && self.panel.over {
+            self.grant(Wish::Toggle)?;
+        }
+        Some(())
+    }
+
+    /// Takes the keyboard that a page gives back, or leaves it to one.
+    pub(super) fn minds(ctx: &Context, page: &str, event: &Event) {
+        match event {
+            Event::Leaves(way) => ctx.memory_mut(|memory| {
+                memory.request_focus(ground(page));
+                match way {
+                    Way::Out => {}
+                    Way::Before => memory.move_focus(FocusDirection::Previous),
+                    Way::After => memory.move_focus(FocusDirection::Next),
+                }
+            }),
+            // What was held here would go on hearing the keys on a system that leaves the window its own.
+            Event::Holds(true) => ctx.memory_mut(|memory| {
+                if let Some(held) = memory.focused().filter(|held| *held != ground(page)) {
+                    memory.surrender_focus(held);
+                }
+            }),
+            _ => {}
+        }
+    }
+
+    /// A new page has a tab of its own, with the sign-ins that the person chose for new ones.
+    pub(super) fn anew(&mut self, wish: Wish) -> Wish {
+        match wish {
+            Wish::Show(Surface::Site(page)) | Wish::Key(Surface::Site(page)) if page.is_empty() => {
+                let site = Site::new(usual(&self.store), String::new());
+                let surface = site.surface();
+                self.sidebar.kept.panel.sites.push(site);
+                Wish::Show(surface)
+            }
+            wish => wish,
+        }
+    }
+}

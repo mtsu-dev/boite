@@ -4,7 +4,7 @@ import { SENDING_PREFIX, sentPrompt, takeOutgoing } from '../composer-queue';
 import { checkpoint } from '../composer-history';
 import { restorePreviewMentions } from '../preview-mentions';
 import { composerActivity, isComposerActivity } from '@boite/contracts';
-import { RpcFailure, readyAgain, wasUnanswered, type Client } from '../client';
+import { RpcFailure, wasUnanswered, type Client } from '../client';
 import { titleFrom } from '../format';
 import { patchFields } from '../thread-rows';
 import { DRAFT_STASH_KEY } from '../prefs';
@@ -19,6 +19,7 @@ import { readExperiments } from '../experiments';
 import type { Choice, Draft } from '../store.svelte';
 import type { StoreContext } from './context';
 import { draftKey } from './drafts.svelte';
+import { firstPrompt } from './thread-creation';
 
 /**
  * A prompt written while its machine could not be reached: the outbox. It goes
@@ -102,6 +103,10 @@ export class Composer {
    * link, a reconnect or a thread still being created never holds the box.
    */
   staged = $state<Record<string, Message>>({});
+  /** The turn that the person asked to stop here: its agent may take seconds to end it. */
+  stopping = $state<string | null>(null);
+  /** Stops on their way: while the machine is away, its offline notice says what becomes of them. */
+  stopsLeaving = $state(0);
   /** The local row a landed message took the place of: the timeline keeps its height and does not replay its rise. */
   readonly landings = new Map<string, string>();
 
@@ -117,7 +122,7 @@ export class Composer {
   async sendQueuedNow(threadId: string): Promise<void> {
     const s = this.ctx.store;
     const state = this.composerStates[threadId];
-    const thread = s.openThread?.id === threadId ? s.openThread : s.threads.find(row => row.id === threadId);
+    const thread = s.openThread?.id === threadId ? s.openThread : s.rowOf(threadId);
     if (!state || state.sending || !state.queued.length) return;
     if (threadId === DRAFT_STASH_KEY && s.draft) {
       // A refused creation can have follow-ups. Resume the draft in order,
@@ -142,7 +147,7 @@ export class Composer {
     const clientGeneration = this.ctx.clientGeneration;
     if (!client || s.connection !== 'ready' || this.blocked(threadId)) return false;
     if (attachments.some(unresolvedAssetId)) { s.error = strings.errors.draftAttachment; return null; }
-    const selectionVersion = (s.openThread?.id === threadId ? s.openThread : s.threads.find(row => row.id === threadId))?.selectionVersion ?? 0;
+    const selectionVersion = (s.openThread?.id === threadId ? s.openThread : s.rowOf(threadId))?.selectionVersion ?? 0;
     const content = JSON.stringify([turnId, prompt, attachments, previewReferences, selectionVersion]);
     let request = this.steerRequests.get(threadId);
     try {
@@ -478,7 +483,7 @@ export class Composer {
     // A message of pictures alone names its thread after the first file, never "[Image 1]" or nothing.
     const created = await this.createDraftThread(projectId, prompt.trim() ? prompt : attachments.find(attachment => attachment.name)?.name ?? '', choice, draft, {
       ...(reservation ? { preparationId: reservation.preparationId } : {}),
-      ...(overlap ? { subscribe: true } : {})
+      ...(overlap ? { subscribe: true, ...firstPrompt(composer?.starting, prompt, this.ctx.draftStartup.uploads.payload(attachments), previewReferences) } : {})
     });
     if (!created || !owner()) {
       if (reservation) void client.call('drafts.release', { preparationId: reservation.preparationId }).catch(() => undefined);
@@ -515,7 +520,7 @@ export class Composer {
     return current() && s.draft === draft && s.draftChoice === selection && !s.openThread;
   }
 
-  private createDraftThread(projectId: string, prompt: string, choice: Choice, draft: Draft, preparation: Pick<RpcParams<'threads.create'>, 'preparationId' | 'subscribe'>): Promise<ThreadSummary | null> {
+  private createDraftThread(projectId: string, prompt: string, choice: Choice, draft: Draft, preparation: Partial<RpcParams<'threads.create'>>): Promise<ThreadSummary | null> {
     const s = this.ctx.store;
     return s.createThread({
       ...preparation,
@@ -650,7 +655,7 @@ export class Composer {
     const [entry] = state.queued.splice(at, 1);
     if (entry?.request) {
       const s = this.ctx.store;
-      const thread = s.openThread?.id === threadId ? s.openThread : s.threads.find(row => row.id === threadId);
+      const thread = s.openThread?.id === threadId ? s.openThread : s.rowOf(threadId);
       this.pendingSends.set(threadId, { id: entry.request.id, prompt: entry.text, attachments: [...entry.attachments],
         previewReferences: $state.snapshot(entry.previewReferences ?? []), selectionVersion: thread?.selectionVersion ?? 0 });
     }
@@ -725,6 +730,7 @@ export class Composer {
       const selectionVersion = sent.selectionVersion;
       const ask = sent;
       const start = async () => {
+        await this.ctx.draftStartup.uploads.arrived(attachments);
         const payload = this.ctx.draftStartup.uploads.payload(attachments);
         const params = { threadId, prompt, clientRequestId: ask.id, expectedSelectionVersion: selectionVersion,
           ...(attachments.length > 0 ? payload : {}), ...(previewReferences.length > 0 ? { previewReferences } : {}) };
@@ -739,7 +745,7 @@ export class Composer {
       };
       // A socket lost under the call, or an answer that never came, loses the answer, maybe not the turn:
       // the same request id asks once more, and the core answers with the turn it took.
-      const accepted = await this.retryUnanswered(start, client, clientGeneration, threadId, ask, request);
+      const accepted = await this.ctx.again(client, start, () => !!request || this.pendingSends.get(threadId) === ask, 15_000);
       if (this.ctx.currentClient(client, clientGeneration)) {
         this.ctx.draftStartup.uploads.forget(attachments);
         s.recovered('send:' + ask.id);
@@ -772,7 +778,7 @@ export class Composer {
   /** Outbox input restores only model settings, never its original agent or account. */
   private deliverySelection(threadId: string, request?: OutboxRequest): { target: Choice; revision: number; needsUpdate: boolean } | null {
     const s = this.ctx.store;
-    const thread = s.openThread?.id === threadId ? s.openThread : s.threads.find(thread => thread.id === threadId);
+    const thread = s.openThread?.id === threadId ? s.openThread : s.rowOf(threadId);
     if (!thread) return null;
     const current: Choice = { providerId: thread.providerId, accountId: thread.accountId, model: thread.model,
       effort: thread.effort, permissionMode: thread.permissionMode, speed: thread.speed ?? null };
@@ -798,7 +804,7 @@ export class Composer {
   /** Unchanged input reuses its request id after an uncertain answer. */
   private rememberPending(threadId: string, prompt: string, attachments: Attachment[], previewReferences: PreviewReference[], request?: OutboxRequest): PendingSend {
     const s = this.ctx.store;
-    const selectionVersion = (s.openThread?.id === threadId ? s.openThread : s.threads.find((thread) => thread.id === threadId))?.selectionVersion ?? 0;
+    const selectionVersion = (s.openThread?.id === threadId ? s.openThread : s.rowOf(threadId))?.selectionVersion ?? 0;
     if (request) {
       return { id: request.id, prompt, attachments: [...attachments], previewReferences: $state.snapshot(previewReferences), selectionVersion };
     }
@@ -812,16 +818,6 @@ export class Composer {
       this.ctx.drafts.persist(threadId);
     }
     return pending;
-  }
-
-  private retryUnanswered(start: () => Promise<Turn>, client: Client, clientGeneration: number, threadId: string, ask: PendingSend, request?: OutboxRequest): Promise<Turn> {
-    const connection = this.ctx.connection;
-    return start().catch(async (error: unknown) => {
-      if (!wasUnanswered(error) || !this.ctx.currentClient(client, clientGeneration) || !(await readyAgain(client)) || !this.ctx.currentClient(client, clientGeneration)) throw error;
-      await connection.reloading?.essential;
-      if (!this.ctx.currentClient(client, clientGeneration) || (!request && this.pendingSends.get(threadId) !== ask)) throw error;
-      return start();
-    });
   }
 
   /** Failed delivery either waits, holds early input, or records a durable outbox request. */
@@ -877,16 +873,22 @@ export class Composer {
     this.composerStates[row.id] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
   }
 
+  /** A Stop that the network lost goes once the machine is back: it names its turn, and does nothing to another. */
   async stop(): Promise<void> {
     const client = this.ctx.client;
     const clientGeneration = this.ctx.clientGeneration;
     const open = this.ctx.store.openThread;
     if (!client || !open) return;
     const turn = open.turns.findLast(turn => turn.status === 'running') ?? open.turns.find(turn => turn.status === 'queued');
+    this.stopping = turn?.id ?? null;
+    this.stopsLeaving += 1;
     try {
-      await client.call('turns.stop', { threadId: open.id, expectedTurnId: turn?.id });
+      await this.ctx.again(client, () => client.call('turns.stop', { threadId: open.id, expectedTurnId: turn?.id }), () => !!turn);
     } catch (error) {
+      if (this.stopping === turn?.id) this.stopping = null;
       if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
+    } finally {
+      this.stopsLeaving -= 1;
     }
   }
 }

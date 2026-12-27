@@ -96,11 +96,14 @@
 }
 
 /* A line between every two rows of a card. What belongs to the row above (a
-   hint, an error, a status) joins it without one. */
+   hint, an error, a status) joins it without one. The first row under a title
+   is named by its tag: for `h2 + *` the engine read the style of every node
+   beside a new one again, a whole conversation when a message came in it. */
 :is(.settings .page > .card, .settings .page > form > .card, .settings .page > .settings-stack > .card) > :not(h2, :first-child) {
   border-top: 1px solid var(--color-border);
 }
-:is(.settings .page > .card, .settings .page > form > .card, .settings .page > .settings-stack > .card) > :is(h2 + *, .hint, [role=alert], .error, [hidden]) {
+:is(.settings .page > .card, .settings .page > form > .card, .settings .page > .settings-stack > .card) > :is(.hint, [role=alert], .error, [hidden]),
+:is(.settings .page > .card, .settings .page > form > .card, .settings .page > .settings-stack > .card) > h2 + :is(.hint, a, article, aside, button, code, details, div, dl, fieldset, figure, footer, form, h3, h4, header, img, input, label, nav, ol, p, pre, section, select, small, span, strong, svg, table, textarea, time, ul, video) {
   border-top: 0;
 }
 

@@ -14,6 +14,32 @@ afterEach(() => {
 });
 async function settle() { for (let i = 0; i < 6; i++) { flushSync(); await tick(); await new Promise(done => setTimeout(done, 0)); } }
 
+test('the sessions no conversation uses are compacted by themselves only once their switch is on, whatever the mode', async () => {
+  const store = new Store(), client = new FakeClient({ delayMs: 0 });
+  store.attach(client); await store.connect();
+  cleanups.push(() => { store.detach(); client.close(); });
+  running = mount(TranscriptStorage, { target: document.body, props: { store } });
+  await settle();
+  const automatic = () => document.querySelector<HTMLInputElement>('[data-testid=transcript-unlinked-auto]');
+  const apply = async (mode: string) => {
+    document.querySelector<HTMLButtonElement>(`[data-testid=transcript-mode-${mode}]`)!.click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=transcript-apply]')!.click();
+    await settle();
+  };
+  expect(automatic(), 'nothing runs before a mode is applied').toBeNull();
+  await apply('classic');
+  expect(automatic()!.checked).toBe(false);
+  automatic()!.click();
+  await settle();
+  expect(store.settings?.transcriptStorage).toEqual({ mode: 'classic', unlinked: true });
+  await apply('storage');
+  expect(store.settings?.transcriptStorage).toEqual({ mode: 'storage', unlinked: true });
+  automatic()!.click();
+  await settle();
+  expect(store.settings?.transcriptStorage).toEqual({ mode: 'storage' });
+});
+
 test('a custom delay out of range or in letters is refused with the range, never clamped or read as never', async () => {
   const store = new Store(), client = new FakeClient({ delayMs: 0 });
   store.attach(client); await store.connect();

@@ -58,7 +58,7 @@
   const pending = $derived(waitingOn(store, thread?.id));
   const state = $derived(liveState(agent, status, thread, !!pending));
   /** A failure outranks what the thread still waits on: its line says the error, never the shell or the checks left running. */
-  const wait = $derived(store.connection === 'ready' && agent.status === 'active' && state !== 'error' ? threadWait(thread, store) : null);
+  const wait = $derived(store.connectionShown === 'ready' && agent.status === 'active' && state !== 'error' ? threadWait(thread, store) : null);
   const step = $derived(liveStep(status, thread));
   const since = $derived(thread?.status === 'running' ? thread.runningSince ?? thread.progress?.since ?? null : null);
   /** The panel button, as on a thread's header: it opens the panel on the desk, whose selector holds every other panel. */
@@ -130,7 +130,7 @@
         {:else if state === 'paused' || state === 'archived'}
           <span class="agent-live-text">{labels.state[state]}</span>
         {:else if status?.nextWake}
-          <span class="agent-live-text">{nextWakeLine(status.nextWake, now)}</span>
+          <span class="agent-live-text wake">{nextWakeLine(status.nextWake, now)}</span>
         {:else}
           <span class="agent-live-text">{agent.domain || labels.state.idle}</span>
         {/if}

@@ -907,15 +907,21 @@ test('screens slide over the one they open from, the panel and sheets from their
   await page.waitFor(`document.querySelector('[data-testid=mobile-usage-tab-limits]')?.getAttribute('aria-selected') === 'true'`);
   await frames();
   expect(await moves()).toEqual([]);
-  // The page sliding off takes no tap, and neither does the home beneath it, which a tap through the page would reach.
-  const leavingPage = await page.evaluate<boolean[]>(`(async () => {
+  // Halfway off, the page takes the taps on what is left of it without a thing in it to press, and the home takes those
+  // on what the page has uncovered.
+  const halfway = await page.evaluate<{ over: string; beside: string; held: number }>(`(async () => {
     document.querySelector('[data-testid=mobile-settings-back]').click();
     await new Promise(resolve => setTimeout(resolve));
-    return [...document.querySelectorAll('.settings-screen')].map(screen => screen.inert);
+    const slides = document.getAnimations().filter(animation => /^screen-/.test(animation.animationName));
+    for (const animation of slides) { animation.pause(); animation.currentTime = 60; }
+    const leaving = document.querySelector('.settings-screen.left'), edge = leaving.getBoundingClientRect().left;
+    const at = x => { const hit = document.elementFromPoint(x, 300); return hit === leaving ? 'page' : hit?.closest('[data-testid=mobile-settings-home]') ? 'home' : hit?.className; };
+    const seen = { over: at((edge + innerWidth) / 2), beside: at(edge / 2), held: leaving.querySelectorAll(':scope > :not([inert])').length };
+    for (const animation of slides) animation.play();
+    return seen;
   })()`);
-  expect(leavingPage).toEqual([true, true]);
+  expect(halfway).toEqual({ over: 'page', beside: 'home', held: 0 });
   await page.waitFor(`document.querySelector('[data-testid=mobile-settings-home]') && !document.querySelector('[data-testid=mobile-settings-detail]') && ${still}`);
-  expect(await page.evaluate(`document.querySelector('.settings-screen').inert`)).toBe(false);
   expect(await moves()).toEqual(['screen-out', 'screen-under-in']);
   await page.click('[data-testid=settings-tab-appearance]');
   await page.waitFor(`!document.querySelector('[data-testid=mobile-settings-home]') && ${still}`);

@@ -1,84 +1,105 @@
 //! The list of conversations, in a card for each project.
 
+mod away;
+mod cards;
 pub mod categories;
+mod chips;
+mod display;
+mod drag;
+pub mod fold;
+mod ghost;
+mod landing;
+mod line;
+pub mod machines;
+mod made;
+mod mochis;
+mod parts;
 mod pieces;
+pub mod rollup;
+mod shelf;
+mod side;
+mod sorted;
 
 use crate::{
-    app::{Order, Shown, View},
-    card::{self, Counts, Open, Pressed, tile},
-    cut, foot,
+    app::{Order, Seat, View},
+    card::{Counts, Open},
+    drafts, foot, incidents,
     kept::Kept,
-    mochis,
-    motion::glide,
+    menu::{Later, Leaving},
     naming::Naming,
-    order::{Card, Display, Listing, Row},
+    order::{Card, Listing, Part, Row},
     phrases::Counted,
-    row,
-    store::Store,
-    texts::{DONE_ONES, SHOW_MORE, Text},
-    theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_META, Theme},
+    pinned,
 };
 use api::{ProjectId, ThreadId, projects::Project};
-use egui::{Id, Rect, ScrollArea, Sense, Ui, UiBuilder, containers::scroll_area::ScrollBarVisibility, pos2, vec2};
-use pieces::{first, fold, works};
+use drag::Held;
+use egui::{Id, Rect, ScrollArea, Ui, UiBuilder, containers::scroll_area::ScrollBarVisibility};
+use line::Line;
+use made::Made;
+use mochis::Mochis;
+use pieces::{first, melts, unlisted};
+use sorted::Sorted;
 use std::{collections::HashSet, hash::Hash};
 
-const ARCHIVED_GROUP: Text = Text("Archived", "Archivés");
-const HEAD: f32 = 46.0;
+/// How much of a card its head takes, with the air over it.
+const HEAD: f32 = 42.0;
 const LINE: f32 = 38.0;
 /// Of a small line: one that opens a part of a card, or names it, and a subagent.
 const SMALL: f32 = 28.0;
-/// A card of this many conversations or more shows its first ones, and those that are not quiet.
-const LONG: usize = 7;
-const FIRST: usize = 5;
 
 #[derive(Default)]
 pub struct Sidebar {
     pub kept: Kept,
     pub naming: Option<Naming>,
+    /// Asks when a conversation comes back.
+    pub later: Option<Later>,
+    /// Asks what becomes of what runs in a conversation that goes to another project.
+    pub leaving: Option<Leaving>,
     /// The projects of which all is shown, and the parts of others that were opened, or closed for those at work.
     whole: HashSet<ProjectId>,
     parts: HashSet<(ProjectId, Counted)>,
     /// The conversations whose subagents are shown.
     crews: HashSet<ThreadId>,
-    idle: bool,
+    /// The parts at its end that are open, and whether the core was asked for what was archived everywhere.
+    open: HashSet<Part>,
+    asked: bool,
+    /// The list was asked for while it had nothing to show.
+    wanted: bool,
+    /// What the keyboard went to, which is brought in view.
+    goal: Option<Id>,
+    /// The conversation that was brought in view last, and how far it is on its way there.
+    came: Option<(Seat, ThreadId)>,
+    comes: landing::Comes,
+    /// What a person drags to another place of the list.
+    held: Option<Held>,
+    sorted: Sorted,
+    /// The one machine that is listed. It is not kept: the next window would hide the others without a word.
+    machine: Option<Seat>,
+    mochis: Mochis,
     listing: Listing,
-    /// What the listing was made from, and the minute it was.
-    made: Option<(u64, Display, u64, bool)>,
-}
-
-/// A line of a card.
-enum Line<'a> {
-    Row(&'a Row),
-    /// A subagent of the row above.
-    Member(&'a Row),
-    /// Those at work, when the head has no room to say how many.
-    Works(usize),
-    More(usize),
-    /// The name of those that follow.
-    Part(&'static str),
-}
-
-impl Line<'_> {
-    fn height(&self, store: &Store) -> f32 {
-        match self {
-            Self::Row(row) => row::height(row, store),
-            Self::Member(_) | Self::Works(_) | Self::Part(_) => SMALL,
-            Self::More(_) => LINE,
-        }
-    }
+    /// The conversations that the foot counts: a filter hides none of them.
+    known: Vec<Row>,
+    /// The projects where all is at work, when those are a part of the list.
+    busy: HashSet<ProjectId>,
+    made: Option<Made>,
 }
 
 impl Sidebar {
     pub fn new(kept: Kept) -> Self {
-        Self { kept, ..Self::default() }
+        // The projects at rest or at work are in view until a person folds them.
+        Self { kept, open: HashSet::from([Part::Idle, Part::Busy]), ..Self::default() }
     }
 
     /// The conversations from the top of the list to its foot, without those that are not shown.
-    pub fn rows(&self, view: &View) -> Vec<ThreadId> {
-        let cards = self.listing.cards.iter().filter(|card| !self.is_folded(card) && !self.is_shut(card));
-        let lines = cards.flat_map(|card| self.lines(card, view));
-        lines.filter_map(|line| if let Line::Row(row) = line { Some(row.thread) } else { None }).collect()
+    pub fn rows(&self, view: &View) -> Vec<(Seat, ThreadId)> {
+        let hidden = |card: &Card| self.is_busy(card) && !self.open.contains(&Part::Busy);
+        let cards = self.listing.cards.iter();
+        let cards = cards.filter(|card| !self.is_folded(card) && !self.is_shut(card) && !hidden(card));
+        let parts = self.listing.parts.iter().filter(|card| card.part.is_some_and(|part| self.open.contains(&part)));
+        let idle = self.listing.idle.iter().filter(|card| !card.rows.is_empty() && !self.is_folded(card));
+        let cards = cards.chain(parts).chain(idle.filter(|_| self.open.contains(&Part::Idle)));
+        let lines = cards.filter_map(|card| Some(self.lines(card, &view.at(card.seat)?))).flatten();
+        lines.filter_map(|line| if let Line::Row(row) = line { Some((row.seat, row.thread)) } else { None }).collect()
     }
 
     /// The projects of which what was put away is shown.
@@ -88,7 +109,7 @@ impl Sidebar {
     }
 
     fn is_folded(&self, card: &Card) -> bool {
-        card.project.is_some_and(|project| self.kept.folded.contains(&project))
+        card.part.is_none() && card.project.is_some_and(|project| self.kept.folded.contains(&project))
     }
 
     fn open(&self, card: &Card) -> Open {
@@ -96,273 +117,87 @@ impl Sidebar {
         Open {
             folded: self.is_folded(card),
             sorted: self.display().categories,
-            // They are shown until a person hides them, or the other way round when they are to be grouped.
-            working: has(Counted::Working) == self.kept.display.group_working,
+            twin: card.twin,
+            moves: self.kept.display.own_order && !self.kept.display.recent && card.part.is_none(),
+            grouped: self.kept.display.group_working,
+            working: has(Counted::Working),
             done: has(Counted::Done),
             archived: has(Counted::Archived),
         }
-    }
-
-    fn lines<'a>(&'a self, card: &'a Card, view: &View) -> Vec<Line<'a>> {
-        let open = self.open(card);
-        let mut lines = Vec::new();
-        if let Some(project) = card.project.and_then(|id| view.store.project(id)) {
-            let counts = self.counts(project, card);
-            let own = counts.working > 0 && counts.needs() > 0 && !card::has_room(view.set, project, &counts);
-            lines.extend(own.then_some(Line::Works(counts.working)));
-        }
-        let shown = card.rows.iter().filter(|row| open.working || card.project.is_none() || !row.state.is_busy());
-        let shown: Vec<_> = shown.collect();
-        let all = shown.len() < LONG || card.project.is_none_or(|project| self.whole.contains(&project));
-        let kept = |(place, row): &(usize, &Row)| {
-            let quiet = matches!(row.state, crate::order::State::Rests);
-            all || *place < FIRST || !quiet || view.shown == Shown::Thread(row.thread)
-        };
-        let count = shown.len();
-        let rows: Vec<_> = shown.into_iter().enumerate().filter(kept).map(|(_, row)| row).collect();
-        let more = count - rows.len();
-        lines.extend(rows.into_iter().flat_map(|row| self.with_crew(row)));
-        lines.extend((more > 0).then_some(Line::More(more)));
-        let words = view.set.words;
-        for (on, name, rows) in
-            [(open.done, words.say(DONE_ONES), &card.done), (open.archived, words.say(ARCHIVED_GROUP), &card.archived)]
-        {
-            if on && !rows.is_empty() {
-                lines.push(Line::Part(name));
-                lines.extend(rows.iter().map(Line::Row));
-            }
-        }
-        lines
-    }
-
-    /// A conversation, and its subagents once they were asked for, as long as it has the chip that folds them.
-    fn with_crew<'a>(&'a self, row: &'a Row) -> impl Iterator<Item = Line<'a>> {
-        let open = row.crew + row.asking > 0 && self.crews.contains(&row.thread);
-        let crew = self.listing.crews.get(&row.thread).filter(|_| open);
-        [Line::Row(row)].into_iter().chain(crew.into_iter().flatten().map(Line::Member))
     }
 
     fn counts(&self, project: &Project, card: &Card) -> Counts {
         Counts::of(project, card, self.kept.display.done)
     }
 
-    /// Makes the listing again when it can have changed, or when a minute went by: ages and what was put off.
-    fn refresh(&mut self, ui: &Ui, store: &Store, area: Rect) {
-        let minute = ui.input(|input| (input.time / 60.0) as u64);
-        let held = ui.rect_contains_pointer(area);
-        let from = (store.version, self.display(), minute, held);
-        let same = |made: (u64, Display, u64, bool)| {
-            made == from || (made.0, made.1, made.2) == (from.0, from.1, from.2) && held
-        };
-        if !self.made.is_some_and(same) {
-            let still = held && self.made.is_some_and(|made| made.1 == from.1);
-            let mut listing = Listing::of(store, from.1);
-            if from.1.own_order {
-                listing.sort(&self.kept.order, store);
-            }
-            self.listing = if still { listing.held(&self.listing) } else { listing };
-        }
-        self.made = Some(from);
-        ui.ctx().request_repaint_after_secs(60.0);
-    }
-
-    /// Puts a project a place higher or lower: from then on the order is the person's.
-    pub fn shift(&mut self, project: ProjectId, up: bool) {
-        let shown = || self.listing.cards.iter().chain(&self.listing.idle);
-        let mut order: Vec<_> = shown().filter_map(|card| card.project).collect();
-        let Some(from) = order.iter().position(|id| *id == project) else {
-            return;
-        };
-        let to = if up { from.saturating_sub(1) } else { (from + 1).min(order.len() - 1) };
-        // Beside one of another category it would stay where it is.
-        let category =
-            |project| shown().find(|card| card.project == Some(project)).and_then(|card| card.category.as_ref());
-        if category(order[from]) != category(order[to]) {
-            return;
-        }
-        order.swap(from, to);
-        (self.kept.order, self.kept.display.own_order, self.made) = (order, true, None);
-    }
-
-    /// Every conversation that is listed, whatever is folded.
-    pub fn listed(&mut self, ui: &Ui, store: &Store) -> impl Iterator<Item = &Row> + use<'_> {
-        if self.kept.hidden {
-            self.refresh(ui, store, Rect::NOTHING);
-        }
-        self.listing.cards.iter().chain(&self.listing.idle).flat_map(|card| &card.rows)
-    }
-
     pub fn show(&mut self, ui: &mut Ui, view: &View, area: Rect, orders: &mut Vec<Order>) {
-        self.refresh(ui, view.store, area);
+        self.refresh(ui, view, area);
+        self.drags(ui);
         let cards = std::mem::take(&mut self.listing.cards);
         let idle = std::mem::take(&mut self.listing.idle);
-        foot::show(ui, view, area.with_min_y(area.bottom() - foot::TALL), cards.iter().chain(&idle), orders);
-        let area = area.with_max_y(area.bottom() - foot::TALL);
+        let parts = std::mem::take(&mut self.listing.parts);
+        let known = std::mem::take(&mut self.known);
+        foot::show(ui, view, (area.with_min_y(area.bottom() - foot::TALL), self), &known, orders);
+        self.known = known;
+        let mut area = area.with_max_y(area.bottom() - foot::TALL);
+        if view.store.pinned {
+            area = pinned::show(ui, view, area, orders);
+        }
+        area = self.chips(ui, view, area);
         ui.scope_builder(UiBuilder::new().max_rect(area).id_salt("list"), |ui| {
             ui.set_clip_rect(area);
-            let scroll =
-                ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden);
+            // What the keyboard goes to is in view in the next frame, or it would lose it.
+            let scroll = ScrollArea::vertical()
+                .auto_shrink(false)
+                .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
+                .animated(false);
             let seen = scroll.show(ui, |ui| {
-                mochis::show(ui, view, orders);
+                self.scrolls(ui, area);
+                let machines: Vec<_> = self.machines(view).into_iter().map(|(seat, _)| seat).collect();
+                for seat in &machines {
+                    view.on(*seat, orders, |view, orders| {
+                        unlisted(ui, view, self.kept.display.done, orders);
+                        drafts::loose(ui, view, orders);
+                    });
+                }
+                self.mochis(ui, view, &machines, orders);
+                incidents::entry(ui, view, orders);
                 if self.display().categories {
                     self.groups(ui, view, &cards, orders);
                 } else {
-                    cards.iter().for_each(|card| self.card(ui, view, card, orders));
+                    self.cards(ui, view, (&cards, !idle.is_empty()), orders);
                 }
-                if !idle.is_empty() {
-                    self.rest(ui, view, &idle, orders);
-                }
+                at_foot(ui, area, |ui| {
+                    self.parts(ui, view, (&idle, &parts), orders);
+                    ui.add_space(UNDER);
+                });
                 if view.store.connected && cards.is_empty() && idle.is_empty() {
-                    first(ui, view.set, orders);
+                    first(ui, view.set, view.store.is_told(), orders);
                 }
             });
-            if seen.content_size.y - seen.state.clamped_offset().y > area.height() + FRAME_GAP {
-                cut::foot(ui, area, view.set.theme.frame);
-            }
+            let above = seen.state.clamped_offset().y;
+            melts(ui, view.set.theme, area, (above, seen.content_size.y - above - area.height()));
         });
-        (self.listing.cards, self.listing.idle) = (cards, idle);
+        (self.listing.cards, self.listing.idle, self.listing.parts, self.goal) = (cards, idle, parts, None);
+        self.drop_it(ui, view, orders);
     }
+}
 
-    /// The projects where nothing goes on, as one line that opens on them.
-    fn rest(&mut self, ui: &mut Ui, view: &View, idle: &[Card], orders: &mut Vec<Order>) {
-        let place = ui.allocate_response(vec2(ui.available_width(), HEAD + FRAME_GAP), Sense::hover()).rect;
-        let place = place.with_max_y(place.top() + HEAD);
-        ui.painter().rect_filled(place, RADIUS_LG, view.set.theme.card);
-        if fold(
-            ui,
-            view.set,
-            Id::unique("idle"),
-            place.shrink2(vec2(4.0, 0.0)),
-            self.idle,
-            &view.set.words.idle(idle.len()),
-        ) {
-            self.idle = !self.idle;
-        }
-        if self.idle {
-            for card in idle {
-                self.card(ui, view, card, orders);
-            }
-        }
-    }
+/// The air under the last line of the list.
+const UNDER: f32 = 13.0;
 
-    fn card(&mut self, ui: &mut Ui, view: &View, card: &Card, orders: &mut Vec<Order>) {
-        let mut naming = self.naming.take();
-        let lines = if self.is_folded(card) { Vec::new() } else { self.lines(card, view) };
-        let mut places = Vec::with_capacity(lines.len());
-        let mut whole = if card.project.is_some() { HEAD } else { 4.0 };
-        for line in &lines {
-            places.push(whole);
-            whole += line.height(view.store);
-        }
-        whole += if lines.is_empty() { 0.0 } else { 4.0 };
-        let tall = glide(ui.ctx(), Id::unique(("card", card.project)), whole);
-        let place = ui.allocate_response(vec2(ui.available_width(), tall + FRAME_GAP), Sense::hover()).rect;
-        let place = place.with_max_y(place.top() + tall);
-        if !ui.is_rect_visible(place) {
-            drop(lines);
-            self.naming = naming;
-            return;
-        }
-        // Of its own, so that what it draws does not move the card that follows.
-        let ui = &mut ui.new_child(UiBuilder::new().max_rect(place).id_salt(("card", card.project)));
-        ui.painter().rect_filled(place, RADIUS_LG, view.set.theme.card);
-        ui.set_clip_rect(ui.clip_rect().intersect(place));
-        let inside = place.shrink2(vec2(4.0, 0.0));
-        let (mut unfolded, mut asked) = (Vec::new(), None);
-        for (line, top) in lines.iter().zip(places) {
-            let place = Rect::from_min_size(
-                pos2(inside.left(), inside.top() + top),
-                vec2(inside.width(), line.height(view.store)),
-            );
-            if ui.is_rect_visible(place) {
-                let pressed = self.line(ui, view, (card, line), place, &mut naming, orders);
-                match (pressed, line) {
-                    (true, Line::Row(row)) => unfolded.push(row.thread),
-                    (true, Line::Works(_)) => asked = Some(Pressed::Count(Counted::Working)),
-                    (true, Line::More(_)) => asked = Some(Pressed::Name),
-                    (true, Line::Member(_) | Line::Part(_)) | (false, _) => {}
-                }
-            }
-        }
-        drop(lines);
-        self.naming = naming;
-        unfolded.into_iter().for_each(|thread| toggle(&mut self.crews, thread));
-        let Some(project) = card.project.and_then(|id| view.store.project(id)) else {
-            return;
-        };
-        if asked == Some(Pressed::Name) {
-            self.whole.insert(project.id);
-            asked = None;
-        }
-        let head = (inside.with_max_y(inside.top() + HEAD), &self.counts(project, card), self.open(card));
-        asked = card::head(ui, view, project, head, &mut self.naming, orders).or(asked);
-        if let Some(asked) = asked {
-            self.press(project.id, asked, orders);
-        }
-    }
-
-    /// Folds the project, or opens the part of it that a count tells of.
-    fn press(&mut self, project: ProjectId, pressed: Pressed, orders: &mut Vec<Order>) {
-        let folded = self.kept.folded.contains(&project);
-        let Pressed::Count(part) = pressed else {
-            return toggle(&mut self.kept.folded, project);
-        };
-        if folded {
-            self.kept.folded.remove(&project);
-        }
-        let shown =
-            self.parts.contains(&(project, part)) != (part == Counted::Working && !self.kept.display.group_working);
-        // In a card that was folded, the count opens its part, whatever it was.
-        if !(folded && shown) {
-            toggle(&mut self.parts, (project, part));
-        }
-        if part != Counted::Working && self.parts.contains(&(project, part)) {
-            orders.push(Order::PutAway(project));
-        }
-    }
-
-    /// Says whether what it opens is to be opened, or closed.
-    fn line(
-        &self,
-        ui: &mut Ui,
-        view: &View,
-        (card, line): (&Card, &Line),
-        place: Rect,
-        naming: &mut Option<Naming>,
-        orders: &mut Vec<Order>,
-    ) -> bool {
-        let words = view.set.words;
-        match line {
-            Line::Row(row) => {
-                let mut place = place;
-                let project = view.store.thread(row.thread).and_then(|thread| view.store.project(thread.project_id?));
-                if let Some(project) = project.filter(|_| card.project.is_none()) {
-                    let mark = place.with_max_x(place.left() + 27.0);
-                    tile(ui, view.set, project, pos2(mark.left() + 15.0, mark.top() + 19.0));
-                    ui.interact(mark, Id::unique(("of", row.thread)), Sense::hover()).on_hover_text(&project.name);
-                    place = place.with_min_x(mark.right());
-                }
-                row::show(ui, view, (row, self.crews.contains(&row.thread)), place, naming, orders)
-            }
-            Line::Member(row) => {
-                row::member(ui, view, row, place, orders);
-                false
-            }
-            Line::Works(count) => works(ui, view.set, (card, *count), place, self.open(card).working),
-            Line::More(count) => {
-                fold(ui, view.set, Id::unique(("more", card.project)), place, true, &words.fill(SHOW_MORE, *count))
-            }
-            Line::Part(name) => {
-                let name =
-                    view.set.line(*name, Theme::text(Face::Text, TEXT_META, view.set.theme.suggestion), f32::INFINITY);
-                ui.painter().galley(
-                    pos2(place.left() + 10.0, place.center().y - name.size().y / 2.0),
-                    name,
-                    view.set.theme.suggestion,
-                );
-                false
-            }
-        }
+/// Draws what stands at the foot of the list as long as there is room.
+fn at_foot(ui: &mut Ui, area: Rect, draw: impl FnOnce(&mut Ui)) {
+    let id = Id::unique("foot of the list");
+    let known = ui.data(|data| data.get_temp::<f32>(id)).unwrap_or_default();
+    let above = ui.cursor().top() - ui.min_rect().top();
+    ui.add_space((area.height() - above - known).max(0.0));
+    let top = ui.cursor().top();
+    draw(ui);
+    let tall = ui.cursor().top() - top;
+    if (tall - known).abs() > 0.5 {
+        ui.data_mut(|data| data.insert_temp(id, tall));
+        ui.ctx().request_repaint();
     }
 }
 

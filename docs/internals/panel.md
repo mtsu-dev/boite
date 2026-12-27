@@ -75,8 +75,9 @@ approved source ids to their current values. Subscribe to redraw on changes.
 An app can have twelve sources, including pending requests. Only approved
 sources refresh without a model or open client. Data events skip the launcher.
 A read with a matching `knownVersion` reuses the client's HTML and returns
-an empty HTML field. File reads use the project root every five seconds,
-returning JSON for a .json file and text otherwise. The thread source follows
+an empty HTML field. A file of the project is read when the system says that it changed, and every
+minute; where the system cannot tell, every five seconds. It comes as JSON for a
+.json file and as text otherwise. The thread source follows
 status and timestamps. Public HTTPS JSON uses a fresh connection to a checked
 public address every minute, subject to [admin policy](enterprise.md).
 File and HTTPS responses are limited to 128 KiB. Revoke removes a grant and
@@ -349,7 +350,13 @@ order, so at most one write of a file is out: a save asked meanwhile waits and
 leaves with the last text saved. A read's answer replaces the confirmed disk
 text only when no newer read or write already set it and no write was out
 during the read. An edit stays until no write is out and the disk confirmed
-its text. A tab closed while a read or write is out drops its edit, and the
+its text. A write reads the file first and leaves only over the text the edit
+began from: what somebody else wrote there meanwhile is held beside the edit,
+which `FileSurface` asks about, and so is what a read finds under an edit. The
+look and the write are two calls, so a change in the moment between them is not
+seen; neither is one made while the app was closed, for an edit is stored without
+the text it began from. The text box holds LF only: a file whose lines all end
+with CRLF gets them back when it is written. A tab closed while a read or write is out drops its edit, and the
 document stays until that answer lands, so the reopened tab knows the new disk.
 Archiving the thread drops its edits the same way and keeps such a document, which
 the restored thread takes back.
@@ -524,6 +531,12 @@ surface forward. Only `artifacts.preview` sends a `browser` surface, with its
 artifact, to the panel itself. The store opens that surface on that thread's panel, and opens
 the panel itself when the thread is the one on screen. A thread nobody is
 watching keeps the request on its panel for the next open.
+
+While the person types in a field of the panel, a surface the agent asks for
+takes nobody's place (`lib/panel-offer.ts`): its tab is added, or its new
+version held back, and a dot marks it until it is looked at. The same holds
+when a closed panel would open over a message being written, on a phone or
+maximized. A phone lists the marked tabs first in the panel's menu.
 
 ## Keys
 

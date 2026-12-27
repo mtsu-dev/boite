@@ -8,6 +8,7 @@ use crate::{
     sheet::{Look, press},
     texts::Text,
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
+    web::points,
 };
 use egui::{
     CornerRadius, Galley, Id, Pos2, Rect, Shape, Stroke, Ui,
@@ -24,8 +25,17 @@ const SENT_AFTER: Text =
     Text("Sent after the next tool, or when the turn ends", "Envoyé après le prochain outil, ou à la fin du tour");
 const HELD_BACK: Text = Text("Held after a refused send", "Retenu après un envoi refusé");
 const SEND_NOW: Text = Text("Send now", "Envoyer maintenant");
+const NOW_HINT: Text = Text(
+    "Stops the current turn and sends pending messages. Enter in the empty composer does the same.",
+    "Arrête le tour en cours et envoie les messages en attente. Entrée dans le champ vide fait de même.",
+);
+const AGAIN_HINT: Text = Text(
+    "Sends all pending messages together again. Enter in the empty composer does the same.",
+    "Renvoie tous les messages en attente ensemble. Entrée dans le champ vide fait de même.",
+);
 const SEND_AGAIN: Text = Text("Send again", "Renvoyer");
 const A_FILE: Text = Text("Attached file", "Fichier joint");
+const PINS: Text = Text("{} design pins", "{} épingles design");
 
 /// The line under a prompt, and the one under them all.
 const STATE: f32 = 26.0;
@@ -54,14 +64,21 @@ pub fn show(ui: &Ui, view: &View, written: &Written, below: Rect, orders: &mut V
     }
     let mut bottom = below.top() - 8.0;
     let failed = written.queued.iter().any(|item| failure(item).is_some());
-    let does = if failed { (words.say(SEND_AGAIN), Wish::Again) } else { (words.say(SEND_NOW), Wish::Now) };
-    let left = word(ui, view, pos2(below.right(), bottom - FOOT / 2.0), does.0, || orders.push(Order::Waiting(does.1)));
+    let (name, hint, wish) =
+        if failed { (SEND_AGAIN, AGAIN_HINT, Wish::Again) } else { (SEND_NOW, NOW_HINT, Wish::Now) };
+    let name = (words.say(name), words.say(hint));
+    let left = word(ui, view, pos2(below.right(), bottom - FOOT / 2.0), name, || orders.push(Order::Waiting(wish)));
     let said = if failed { words.say(HELD_BACK) } else { words.say(SENT_AFTER) };
     let said = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), below.width());
     ui.painter().galley(pos2(left - 4.0 - said.size().x, bottom - FOOT / 2.0 - said.size().y / 2.0), said, theme.muted);
     bottom -= FOOT;
     for (number, item) in written.queued.iter().enumerate().rev() {
-        let text = if item.text.is_empty() { words.say(A_FILE) } else { &item.text };
+        let pins = points::read(&item.more).iter().filter(|one| points::is_pin(one)).count();
+        let text = match &*item.text {
+            "" if pins > 0 => &words.fill(PINS, pins),
+            "" => words.say(A_FILE),
+            text => text,
+        };
         let said = clamped(view, text, below.width() * 0.75 - 28.0);
         let state = Rect::from_min_max(pos2(below.left(), bottom - STATE), pos2(below.right(), bottom));
         under(ui, view, written, number, state, orders);
@@ -106,7 +123,7 @@ fn under(ui: &Ui, view: &View, written: &Written, number: usize, place: Rect, or
         orders.push(Order::Waiting(Wish::Before(item.id.clone(), number - 1)));
     }
     let (said, ink) = match failure(item) {
-        Some(why) => (words.fill(NOT_SENT, why), theme.danger),
+        Some(why) => (words.fill(NOT_SENT, words.kept(why)), theme.danger),
         None if item.attachments.is_empty() => return,
         None => (words.files(item.attachments.len()), theme.muted),
     };
@@ -115,14 +132,14 @@ fn under(ui: &Ui, view: &View, written: &Written, number: usize, place: Rect, or
 }
 
 /// A button that is only its word, ending at a point. Says where it begins.
-fn word(ui: &Ui, view: &View, right: Pos2, name: &str, does: impl FnOnce()) -> f32 {
+fn word(ui: &Ui, view: &View, right: Pos2, (name, hint): (&str, &str), does: impl FnOnce()) -> f32 {
     let theme = view.set.theme;
     let said = view.set.line(name, Theme::text(Face::Medium, TEXT_META, theme.foreground), f32::INFINITY);
     let size = vec2(said.size().x + 16.0, 28.0);
     let place = Rect::from_min_size(pos2(right.x - size.x, right.y - 14.0), size);
     let pressed = press(ui, Id::unique(name), place, name, Look::Bare, theme);
     ui.painter().galley(place.center() - said.size() / 2.0, said, theme.foreground);
-    if pressed.clicked() {
+    if pressed.on_hover_text(hint).clicked() {
         does();
     }
     place.left()

@@ -4,7 +4,9 @@
   import { activityFeed, feedGroups, feedTarget } from '../lib/activity-feed';
   import { contactsShownAnywhere } from '../lib/contacts-anywhere';
   import { contactsParts } from '../lib/contacts-entry';
-  import { feedPlace, feedThread, inbox } from '../lib/inbox.svelte';
+  import { feedPlace, inbox } from '../lib/inbox.svelte';
+  import { listEntries } from '../lib/list-entry';
+  import { ProjectHold } from '../lib/project-hold.svelte';
   import { minuteClock } from '../lib/clock.svelte';
   import { strings } from '../lib/strings';
   import ActivityFilters from './ActivityFilters.svelte';
@@ -27,17 +29,32 @@
    */
   let { store }: { store: Store } = $props();
   const machines = $derived(workspace.machinesOr(store));
-  const rows = $derived(activityFeed(machines.flatMap(machine => {
-    const byId = new Map(machine.store.projects.map(project => [project.id, project]));
-    return machine.store.threads.filter(feedThread).map(thread => ({ machine, thread, project: thread.projectId === null ? undefined : byId.get(thread.projectId) }));
-  }), feedPlace));
+  const rows = $derived(activityFeed(listEntries(machines, 'awake'), feedPlace));
   const needs = $derived(feedGroups(rows.filter(row => row.section === 'needs')));
-  const updates = $derived(feedGroups(rows.filter(row => row.section === 'updates')));
+  /**
+   * The rows stay where they are while the mouse is over them: a request that comes would put another one's button
+   * under it. A new one goes last in the whole page, and one that changes section keeps its place until the mouse leaves.
+   */
+  const hold = new ProjectHold();
+  type Entry = (typeof needs)[number];
+  const keyOf = ({ row }: Entry) => `${row.machine.id}:${row.thread.id}`;
+  let sections = new Map<string, string>();
+  const drawn = $derived.by(() => {
+    const all = [...needs, ...feedGroups(rows.filter(row => row.section === 'updates'))];
+    const was = hold.held ? sections : null;
+    sections = new Map(all.map(entry => [keyOf(entry), was?.get(keyOf(entry)) ?? entry.row.section]));
+    const page = hold.order('page', all, keyOf, '', true);
+    const cut = page.findIndex(entry => sections.get(keyOf(entry)) === 'updates');
+    return cut < 0 ? { above: page, below: [] } : { above: page.slice(0, cut), below: page.slice(cut) };
+  });
   /** The section's number, the rail's badge's: its rows (a sub-agent counts on its parent) and what contacts ask. */
   const needsCount = $derived(needs.length + inbox.contacts);
 
   const kind = $derived(inbox.kind);
-  const shownNeeds = $derived(kind === 'all' ? needs : needs.filter(({ row, helpers }) => feedTarget(row, helpers).kind === kind));
+  const above = $derived(kind === 'all' ? drawn.above : [...drawn.above, ...drawn.below].filter(({ row, helpers }) => row.section === 'needs' && feedTarget(row, helpers).kind === kind));
+  /** Nothing needs the user: the head's room under it, which waits for the mouse too. */
+  let wasCalm = false;
+  const calm = $derived.by(() => hold.held ? wasCalm : (wasCalm = needsCount === 0));
   const now = $derived(minuteClock.now);
 
   let ContactInboxRows = $state<typeof import('./home/ContactInboxRows.svelte').default>();
@@ -56,6 +73,7 @@
   // Back from a thread an action opened: the scroll it had and the keyboard where the user was.
   let page = $state<HTMLElement>();
   $effect(() => { if (page) void restoreActivity(page); });
+  $effect(() => page ? hold.follow(page) : undefined);
   /** Out of Activity into a fresh draft, as the list's New thread. */
   function newThread() {
     inbox.open = false;
@@ -73,17 +91,17 @@
 <section class="activity-page" data-testid="activity-list" aria-label={strings.mobile.activity} tabindex="-1" bind:this={page}>
   <div class="column">
     <!-- The section names the mark its rows wear: the amber dot beside "Needs you", learned together. -->
-    {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
+    {#if needsCount > 0 || rows.length > 0}<div class="feed-head" class:calm>
       {#if needsCount > 0}<h2 class="section-label" data-testid="activity-needs" data-count={needsCount}><span class="dot" aria-hidden="true"></span>{strings.mobile.feed.needs}<span class="count">{count(needsCount)}</span></h2>
       {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
       {#if kind === 'all'}<ActivityFile {rows} />{/if}
     </div>{/if}
-    <ActivityFilters {needs} contacts={inbox.contacts} />
+    <ActivityFilters {needs} contacts={inbox.contacts} held={hold.held} />
     {#if ContactInboxRows && contactsShownAnywhere(store) && (kind === 'all' || kind === 'contacts')}<ContactInboxRows {store} />{/if}
-    {#each shownNeeds as { row, helpers } (`${row.machine.id}:${row.thread.id}`)}<ActivityRow {row} {helpers} {now} />{/each}
+    {#each above as entry (keyOf(entry))}<ActivityRow row={entry.row} helpers={entry.helpers} {now} />{/each}
     {#if kind === 'all'}
-      {#if updates.length > 0}<ActivityUpdates />{/if}
-      {#each updates as { row, helpers } (`${row.machine.id}:${row.thread.id}`)}<ActivityRow {row} {helpers} {now} />{/each}
+      {#if drawn.below.length > 0}<ActivityUpdates />{/if}
+      {#each drawn.below as entry (keyOf(entry))}<ActivityRow row={entry.row} helpers={entry.helpers} {now} />{/each}
     {/if}
     {#if kind === 'all' && rows.length === 0 && inbox.contacts === 0}
       <!-- Nothing waits: the app's one empty view, small, with the one thing left to do. -->
@@ -123,7 +141,7 @@
   h2 { margin: 0 0 var(--space-2) 10px; }
   .feed-head { display: flex; align-items: center; min-width: 0; min-height: var(--control-sm); margin-bottom: var(--space-2); }
   .feed-head > :is(h2, .all-done) { margin-bottom: 0; }
-  .feed-head:has(> .all-done) { margin-bottom: var(--space-4); }
+  .feed-head.calm { margin-bottom: var(--space-4); }
   /* The section's count, the rail badge's number: amber marks it, the word stays grey. */
   h2 .count { margin-left: 6px; color: var(--color-live); font-variant-numeric: tabular-nums; }
   h2 { display: flex; align-items: center; }

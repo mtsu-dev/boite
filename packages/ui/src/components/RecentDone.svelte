@@ -14,7 +14,7 @@
     entries: ProjectEntry[];
     /** Done threads (marked done, PR merged) or those archived by hand. */
     kind?: ArchiveKind;
-    scrollRoot?: HTMLElement;
+    scrollRoot: HTMLElement | undefined;
     now: number;
     open?: boolean;
     header?: boolean;
@@ -56,8 +56,6 @@
   const placeOf = (machineId: string, projectId: string) => JSON.stringify([machineId, projectId]);
   /** Rows keep the entry they were read under; a project renamed since shows under its current name. */
   const current = $derived(new Map(entries.map(entry => [placeOf(entry.machine.id, entry.project.id), entry])));
-  /** A prompt can finish after its archive was loaded. Follow each owning store's live summaries without rereading history. */
-  const live = $derived(new Map([...new Set(entries.map(entry => entry.machine.store))].map(store => [store, new Map(store.threads.map(thread => [thread.id, thread]))])));
   const cached = $derived([...new Map(entries.map(({ machine }) => [machine.store, machine])).values()].flatMap(machine =>
     machine.store.startupHistory.flatMap(thread => {
       if (thread.projectId === null) return [];
@@ -67,7 +65,8 @@
   const rows = $derived([...loaded.values()].flat().concat(cached).flatMap(entry => {
     const now = current.get(placeOf(entry.machine.id, entry.project.id));
     if (!now) return [];
-    const thread = live.get(now.machine.store)?.get(entry.thread.id) ?? entry.thread;
+    // A prompt can finish after its archive was loaded: the live summary speaks, without reading history again.
+    const thread = now.machine.store.rowOf(entry.thread.id) ?? entry.thread;
     return thread.archived && archiveKindOf(thread) === kind ? [{ ...now, thread }] : [];
   }).sort((a, b) => archivedTime(b.thread) - archivedTime(a.thread)));
   /** A machine icon on a row only once two machines are connected (lib/machine-host.ts): with one, it tells nothing apart. */

@@ -11,6 +11,7 @@ const thread = (patch: Partial<ThreadSummary> = {}) => ({ id: 't1', title: 'Port
 const stub = () => ({
   owner: true,
   connection: 'ready',
+  connectionShown: 'ready',
   retitling: [],
   composerStates: {},
   threads: [thread()],
@@ -133,7 +134,7 @@ test('a Mark done that cannot run says why on its row', () => {
   expect(done(thread())).toMatchObject({ disabled: false });
   expect(done(thread()).hint).toBeUndefined();
   expect(done(thread({ status: 'running' }))).toMatchObject({ disabled: true, hint: 'Still working', title: 'Still working' });
-  (store as { connection: string }).connection = 'connecting';
+  Object.assign(store, { connection: 'connecting', connectionShown: 'connecting' });
   expect(done(thread())).toMatchObject({ disabled: true, hint: 'Not connected' });
 });
 
@@ -236,6 +237,6 @@ test('a phone row uses the owning machine for activity, snooze and retention', (
   expect(menu.find(item => item.id === 'delete')?.hint).toContain('Purged after 1 day');
   pickThreadAction(store, row, 'resume-loop', { rename: vi.fn() });
   expect(store.client.call).toHaveBeenCalledWith('threads.activity.control', { threadId: 't1', kind: 'loop', action: 'resume' });
-  Object.assign(store, { connection: 'offline' });
+  Object.assign(store, { connection: 'offline', connectionShown: 'offline' });
   expect(threadMenuItems(store, row, { phone: true, shortcuts: true }).some(item => item.id === 'resume-loop')).toBe(false);
 });

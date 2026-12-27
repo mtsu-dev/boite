@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { Thread, ThreadId } from '@boite/contracts';
+import type { Message, Thread, ThreadId } from '@boite/contracts';
+import { AgentsView, openAgent } from '../agents.svelte';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
 import { READING_CACHE_BYTES, READING_CACHE_THREADS, ReadingCache } from '../reading-cache';
@@ -33,8 +34,8 @@ const isReadAhead = (method: string, params: Params) => method === 'threads.get'
  * page, or after it, holding an answer that may be stale by then, when
  * `answerFirst` is set. `release(true)` holds the next read again.
  */
-async function machine(hold = false, answerFirst = false): Promise<{ ahead: () => ThreadId[]; calls: () => [string, Params][]; inFlight: () => number; release: (again?: boolean) => void; created: { older: ThreadId; newer: ThreadId } }> {
-  client = new FakeClient({ delayMs: 0 });
+async function machine(hold = false, answerFirst = false, agentsDemo = false): Promise<{ ahead: () => ThreadId[]; calls: () => [string, Params][]; inFlight: () => number; release: (again?: boolean) => void; created: { older: ThreadId; newer: ThreadId } }> {
+  client = new FakeClient({ delayMs: 0, agentsDemo });
   await client.connect();
   await client.call('threads.pin', { threadId: 't-trace', pinned: true });
   const make = (title: string, extra: { incognito?: boolean; projectId?: string } = {}) => client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo', title, ...extra });
@@ -110,6 +111,25 @@ test('a ready machine reads its first four sidebar threads ahead, one at a time,
   // The other three paint at once too; the fifth thread, never read, waits for its page.
   for (const id of ['t-trace', 't-scheduler', created.newer]) expect(await paintsAtOnce(id)).toBe(true);
   expect(await paintsAtOnce(created.older)).toBe(false);
+});
+
+test('the conversations of two mochis are read ahead after the four others, and show at the press, before the core hands them', async () => {
+  const { ahead } = await machine(false, false, true);
+  const view = AgentsView.of(store);
+  await view.refresh();
+  const mochi = store.threads.find(thread => thread.agentSessionId && !thread.archived)!;
+  // First of the mochis' then: the pins, then the latest message.
+  await client.call('threads.pin', { threadId: mochi.id, pinned: true });
+  await vi.waitFor(() => expect(ahead()).toContain(mochi.id), { timeout: IDLE_PRELOAD_WAIT_MS * 4 });
+  await new Promise(resolve => setTimeout(resolve, IDLE_PRELOAD_WAIT_MS * 1.5));
+  const own = (id: ThreadId) => !!store.threads.find(thread => thread.id === id)?.agentSessionId;
+  expect(ahead().map(own)).toEqual([false, false, false, false, true, true]);
+  expect(ahead()[4]).toBe(mochi.id);
+  const opening = openAgent(store, view.snapshot!.sessions.find(session => session.threadId === mochi.id)!.agentId);
+  expect(store.openThread?.id).toBe(mochi.id);
+  expect(store.openThread!.messages.length).toBeGreaterThan(0);
+  expect(store.loadingThreadId).toBeNull();
+  await opening;
 });
 
 test('where the read-ahead is off (a driven browser, a unit test), an open does not start it', async () => {
@@ -213,8 +233,8 @@ test('a page read ahead goes into the reading cache only where it fits, never ov
 
 test('a departure delays its projection, a quick return reuses it, and a forgotten visit stays gone', () => {
   const cache = new ReadingCache();
-  const thread = { id: 'left', messages: [] } as unknown as Thread;
-  const prepare = vi.fn(() => thread);
+  const thread = { id: 'left', messages: [{ parts: [] }] } as unknown as Thread;
+  const prepare = vi.fn((message: Message) => message);
   const copy = (held: Thread) => held;
   cache.defer(thread, 0, prepare, copy, () => false);
   expect(cache.has(thread.id)).toBe(true);
@@ -226,6 +246,32 @@ test('a departure delays its projection, a quick return reuses it, and a forgott
   cache.forget(thread.id);
   expect(cache.get(thread.id)).toBeUndefined();
   expect(prepare).toHaveBeenCalledOnce();
+});
+
+test('a long page left is made light a message per idle period without room for more, or whole for a quick return', () => {
+  const waiting: IdleRequestCallback[] = [];
+  vi.stubGlobal('requestIdleCallback', (run: IdleRequestCallback) => waiting.push(run));
+  vi.stubGlobal('cancelIdleCallback', () => undefined);
+  const cache = new ReadingCache();
+  const messages = ['a', 'b', 'c', 'd'].map(id => ({ id, parts: [{ type: 'text', text: id.repeat(100) }] }) as unknown as Message);
+  const light = vi.fn((message: Message) => message.id === 'b' ? { ...message, parts: [] } : message);
+  try {
+    cache.defer({ id: 'left', messages } as unknown as Thread, 800, light, held => held, () => false);
+    for (const seen of [1, 2]) {
+      waiting.shift()!({ didTimeout: false, timeRemaining: () => 0 });
+      expect(light).toHaveBeenCalledTimes(seen);
+    }
+    expect(waiting).toHaveLength(1);
+    const held = cache.get('left')!;
+    expect(light).toHaveBeenCalledTimes(4);
+    expect(held.messages.map(message => message.parts.length)).toEqual([1, 0, 1, 1]);
+    // The turn that still waited finds nothing to do.
+    waiting.shift()!({ didTimeout: false, timeRemaining: () => 50 });
+    expect(light).toHaveBeenCalledTimes(4);
+    expect(cache.get('left')).toBe(held);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test('ready visits and visits waiting for idle share the same byte budget', () => {

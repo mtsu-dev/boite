@@ -35,7 +35,7 @@
 
 <style>
   /* A row of the Messages card, split by a rule like the Requests rows. */
-  .mail { display: grid; gap: 6px; padding: 14px 0; animation: rise var(--dur-3) var(--ease-out-quint); }
+  .mail { display: grid; gap: 6px; padding: 14px 0; animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   :global(.mail) + .mail { border-top: 1px solid var(--color-border); }
   :global(h2) + .mail { padding-top: 0; }
   .kicker { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 600; }

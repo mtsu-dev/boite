@@ -19,6 +19,7 @@
   import { fill, strings } from '../lib/strings';
   import { activeLocale } from '../lib/i18n.svelte';
   import type { Store } from '../lib/store.svelte';
+  import { recall } from '../lib/page-memory';
 
   /**
    * Settings > Diagnostics, in the order a person reads it to report a
@@ -38,9 +39,10 @@
   const ORIGINS: LogOrigin[] = ['core', 'shell', 'ui'];
   const s = $derived(strings.diagnostics);
 
-  let summary = $state<DiagnosticSummary | null>(null);
+  const kept = recall(() => store, 'diagnostics', () => summary && { summary: $state.snapshot(summary), at: summaryAt });
+  let summary: DiagnosticSummary | null = $state(kept?.summary ?? null);
   /** When `summary` arrived: the uptime it carries counts on from there. */
-  let summaryAt = $state(0);
+  let summaryAt: number = $state(kept?.at ?? 0);
   let now = $state(Date.now());
   let failure = $state('');
   let records = $state<CoreLogRecord[]>([]);
@@ -199,7 +201,7 @@
   }
 
   function threadTitle(id: string): string | null {
-    return store.threads.find(thread => thread.id === id)?.title ?? null;
+    return store.rowOf(id)?.title ?? null;
   }
 
   /** The thread opens on its own machine, the one this page shows, which may not be the window's. */
@@ -293,6 +295,8 @@
   }
 
   let environment = $derived(summary?.environment ?? null);
+  /** The machine's first answer is on its way: the cards under the status wait, or its problems would push them down as they are read. A link to one of them shows it at once. */
+  let coming = $derived(!summary && !failure && !outdated && !store.settingsSection && !!store.client && store.connection === 'ready');
   /** Errors and warnings of the last day: the status line's tone. */
   let tone = $derived(!summary?.counts ? null : summary.counts.error > 0 ? 'error' : summary.counts.warn > 0 ? 'warn' : 'ok');
   /** A problem in this app's language, by its kind when known, else by where it was logged; the machine's English line is in its detail. */
@@ -302,7 +306,18 @@
     if (named !== undefined) return fill(named, { provider: store.providerOf(problem.providerId!)?.name ?? problem.providerId! });
     return (s.events as Record<string, string | undefined>)[problem.event] ?? s.unknownEvents[problem.origin] ?? s.unknownEvents.core;
   };
-  let errorsFirst = $derived(summary ? summary.problems.slice().sort((a, b) => (b.level === 'error' ? 1 : 0) - (a.level === 'error' ? 1 : 0) || b.lastAt - a.lastAt) : []);
+  /** One row for each thing it says: kinds the app has one sentence for are lines of that row, the latest first. */
+  let problemRows = $derived.by(() => {
+    const rows = new Map<string, { title: string; level: CoreLogLevel; count: number; lastAt: number; kinds: DiagnosticProblem[] }>();
+    for (const problem of (summary?.problems ?? []).slice().sort((a, b) => b.lastAt - a.lastAt)) {
+      const title = problemTitle(problem);
+      const row = rows.get(`${problem.level}|${title}`) ?? { title, level: problem.level, count: 0, lastAt: problem.lastAt, kinds: [] };
+      row.count += problem.count;
+      row.kinds.push(problem);
+      rows.set(`${problem.level}|${title}`, row);
+    }
+    return [...rows].sort(([, a], [, b]) => (b.level === 'error' ? 1 : 0) - (a.level === 'error' ? 1 : 0) || b.lastAt - a.lastAt);
+  });
   /** A level's word by its count: "1 error", "2 errors", in the app's language. */
   function levelWord(level: CoreLogLevel, value: number): string {
     return new Intl.PluralRules(activeLocale()).select(value) === 'one' ? s.levelOne[level] : s.levels[level];
@@ -310,7 +325,7 @@
 </script>
 
 {#if store.owner}
-<div class="page diagnostics" data-testid="diagnostics-page">
+<div class="page diagnostics" class:coming data-testid="diagnostics-page">
 
   {#if failure}<p class="hint alert" role="alert">{failure}</p>{/if}
 
@@ -328,7 +343,7 @@
     {:else if outdated}
       <p class="hint alert" role="alert" data-testid="diagnostics-outdated">{store.core?.hostname ? fill(s.outdated, { machine: store.core.hostname }) : s.outdatedHere}</p>
     {:else if !failure && !summary}
-      <p class="hint">{s.loading}</p>
+      <p class="hint loading-notice">{s.loading}</p>
     {/if}
     <div class="actions buttons">
       <!-- An admin policy that forbids issue reports hides the button; the core refuses the call anyway. -->
@@ -363,39 +378,40 @@
   </SettingsSection>
 
   <!-- Only when there is one: the status line already says a quiet day. -->
-  {#if !outdated && errorsFirst.length > 0}
+  {#if !outdated && problemRows.length > 0}
   <SettingsSection id="settings-diagnostics-problems" testid="diagnostics-problems" title={s.problems} info={s.problemsHint}>
       <ul class="problems">
-        {#each errorsFirst as problem (`${problem.origin}|${problem.source}|${problem.event}|${problem.level}`)}
-          {@const key = `${problem.origin}|${problem.source}|${problem.event}|${problem.level}`}
+        {#each problemRows as [key, row] (key)}
           {@const expanded = openProblems.has(key)}
           <li>
             <button type="button" class="ghost problem" aria-expanded={expanded} data-testid="diagnostics-problem" onclick={() => { if (expanded) openProblems.delete(key); else openProblems.add(key); }}>
               <ChevronRight size={14} class={expanded ? 'turned' : ''} />
-              <span class="level" data-level={problem.level}>{levelWord(problem.level, 1)}</span>
-              <span class="name" title={problemTitle(problem)}>{problemTitle(problem)}</span>
-              <span class="meta"><span class="times">{fill(s.times, { count: count(problem.count) })}</span><span class="when" title={exactTime(problem.lastAt)}>{fill(s.lastSeen, { time: relativeTime(problem.lastAt) })}</span></span>
+              <span class="level" data-level={row.level}>{levelWord(row.level, 1)}</span>
+              <span class="name" title={row.title}>{row.title}</span>
+              <span class="meta"><span class="times">{fill(s.times, { count: count(row.count) })}</span><span class="when" title={exactTime(row.lastAt)}>{fill(s.lastSeen, { time: relativeTime(row.lastAt) })}</span></span>
             </button>
             {#if expanded}
               <div class="problem-detail">
-                <p class="label">{s.logLine}</p>
-                <p class="latest">{problem.message}</p>
-                <p class="latest muted" data-testid="diagnostics-problem-source">{fill(s.loggedBy, { origin: s.origins[problem.origin], event: problem.event })}</p>
-                {#if problem.threadIds.length > 0}
-                  <p class="label">{s.threads}</p>
-                  <ul class="thread-links">
-                    {#each problem.threadIds as id (id)}
-                      {@const title = threadTitle(id)}
-                      <li>
-                        {#if title !== null}
-                          <button type="button" class="quiet link" onclick={() => openThread(id)}><span class="ui-label">{title}</span> <code>{id}</code></button>
-                        {:else}
-                          <code>{id}</code> <span class="muted">{s.missingThread}</span>
-                        {/if}
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
+                {#each row.kinds as problem (`${problem.origin}|${problem.source}|${problem.event}`)}
+                  <p class="label">{s.logLine}{row.kinds.length > 1 ? ` · ${fill(s.times, { count: count(problem.count) })}` : ''}</p>
+                  <p class="latest">{problem.message}</p>
+                  <p class="latest muted" data-testid="diagnostics-problem-source">{fill(s.loggedBy, { origin: s.origins[problem.origin], event: problem.event })}</p>
+                  {#if problem.threadIds.length > 0}
+                    <p class="label">{s.threads}</p>
+                    <ul class="thread-links">
+                      {#each problem.threadIds as id (id)}
+                        {@const title = threadTitle(id)}
+                        <li>
+                          {#if title !== null}
+                            <button type="button" class="quiet link" onclick={() => openThread(id)}><span class="ui-label">{title}</span> <code>{id}</code></button>
+                          {:else}
+                            <code>{id}</code> <span class="muted">{s.missingThread}</span>
+                          {/if}
+                        </li>
+                      {/each}
+                    </ul>
+                  {/if}
+                {/each}
               </div>
             {/if}
           </li>
@@ -536,6 +552,7 @@
   .level[data-level='debug'] { color: var(--color-subtle); }
 
   /* Open, the rows run to the card's edge; folded, the card closes under its toggle like the others. */
+  .page.coming > :global(section ~ section) { display: none; }
   .page :global(.log-card:has(.rows)) { padding-bottom: 0; }
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 12px; }
   .thread-pick { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -575,7 +592,8 @@
     .problem { display: grid; grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: 'chevron level name' '. . meta'; column-gap: 8px; row-gap: 2px; }
     .problem > :global(svg) { grid-area: chevron; }
     .problem .level { grid-area: level; min-width: 0; }
-    .problem .name { grid-area: name; }
+    /* Whole on a phone: cut, the errors all read the same. */
+    .problem .name { grid-area: name; overflow: visible; overflow-wrap: anywhere; white-space: normal; }
     .problem .meta { grid-area: meta; }
     .problem-detail { padding-left: 22px; }
     .line { grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: 'time level origin' 'what what what' 'message message message'; }

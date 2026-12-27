@@ -9,7 +9,7 @@ use api::{
 };
 use egui::Color32;
 
-const HEADING: Text = Text("Scripts your agents run", "Scripts lancés par vos agents");
+pub const HEADING: Text = Text("Scripts your agents run", "Scripts lancés par vos agents");
 const ABOUT: Text = Text(
     "Hooks: the scripts your agents run on their own events. The counts and the recent list start when Boite starts on this machine.",
     "Hooks\u{a0}: les scripts que vos agents lancent sur leurs propres événements. Les compteurs et la liste récente partent du démarrage de Boite sur cette machine.",
@@ -88,7 +88,7 @@ fn provider(form: &mut Form, agent: &Provider) {
             form.note(&many(words, SHARED, agent.accounts.len()), theme.muted);
         }
     }
-    let mut wrong = |title: String, why: &str| form.note(&format!("{title}\n{why}"), theme.danger);
+    let mut wrong = |title: String, why: &str| form.note(&format!("{title}\n{}", words.kept(why)), theme.danger);
     for source in &agent.sources {
         source.error.iter().for_each(|why| wrong(words.fill(UNREADABLE, &source.path), why));
     }
@@ -149,7 +149,10 @@ fn ran(form: &mut Form, status: &Status, run: &Run) {
     let of = status.providers.iter().find(|agent| agent.provider_id == run.provider_id);
     let agent = of.map_or_else(|| form.view.store.agent(&run.provider_id), |agent| &agent.name);
     let said = (said.map_or("", |said| words.say(said)), ink);
-    let under: Vec<_> = [Some(words.clock(run.at)), run.ran.message.clone()].into_iter().flatten().collect();
+    let under: Vec<_> = [Some(words.clock(run.at)), run.ran.message.as_ref().map(|said| words.kept(said))]
+        .into_iter()
+        .flatten()
+        .collect();
     form.outcome(&format!("{agent} · {}", hook(&run.ran.event, &run.ran.name)), &under.join("\n"), said);
 }
 

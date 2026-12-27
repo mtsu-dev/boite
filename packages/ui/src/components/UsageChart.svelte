@@ -226,7 +226,7 @@
     box-shadow: var(--shadow-overlay);
     font-size: var(--text-sm);
     pointer-events: none;
-    animation: fade var(--dur-1) var(--ease-out-quint);
+    animation: fade var(--dur-1) var(--ease-out-quint) var(--motion-lead);
     /* Placed under the pointer: reduced motion's blanket transition would slide it there. */
     transition-property: none;
   }

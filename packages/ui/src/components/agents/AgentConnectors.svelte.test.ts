@@ -98,5 +98,5 @@ test('a core without mochi connectors says to update it', async () => {
   const editor = mount(AgentEditor, { target: document.body, props: { view, record: view.snapshot!.profiles.find(entry => entry.id === mochi.id)!, embedded: true, ondone: () => {}, oncancel: () => {} } });
   cleanup = async () => { await unmount(editor); view.close(); store.detach(); client.close(); };
   await idle();
-  expect(text(document.querySelector('[data-testid=agent-connectors] [role=alert]'))).toBe('Update this machine’s Boite core to choose a mochi’s connectors.');
+  expect(text(document.querySelector('[data-testid=agent-connectors] [role=alert]'))).toBe('Update this machine\'s Boite core to choose a mochi\'s connectors.');
 });
