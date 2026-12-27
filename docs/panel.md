@@ -157,7 +157,9 @@ trigger](mochis.md#triggers) can watch the project for you.
   file type hides and Save shows its icon only. Saving a file your account may
   not change, such as a system file, says so. A file cut short at its size
   limit opens read only, as does one that is not in UTF-8, whose accents a
-  save would lose; Download still gives the whole file as it is. An
+  save would lose; Download still gives the whole file as it is. When an agent
+  or another program changed the file since you opened it, Save writes nothing
+  and asks: Save mine, or Take the new one. An
   unsaved edit stays with its tab when you switch tabs or conversations, close
   the panel or restart the app, and closing the tab asks first.
 - Markdown files open as rendered pages. Choose the pencil to edit the

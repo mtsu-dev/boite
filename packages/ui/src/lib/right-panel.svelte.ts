@@ -714,6 +714,11 @@ export class BoundPanel {
     return this.#root.documents.get(this.#key, path)?.outgoing ?? null;
   }
 
+  /** What is known of the file and of the edit over it, once an editor asked for it. */
+  document(path: string): FileDocument | undefined {
+    return this.#root.documents.get(this.#key, path);
+  }
+
   /** A read of the file through `fetch`, whose answer the document orders against its other reads and writes. */
   read<T>(path: string, fetch: () => Promise<T>, textOf: (answer: T) => string | null): Promise<T> {
     return this.#root.documents.hold(this.#key, path).read(fetch, textOf);
@@ -724,9 +729,9 @@ export class BoundPanel {
     this.#root.documents.hold(this.#key, path).edit(text);
   }
 
-  /** A save of the file through `send`, which leaves once the file's write out answered. */
-  save(path: string, text: string, send: (text: string) => Promise<FileWrite>): Promise<FileSaved> {
-    return this.#root.documents.hold(this.#key, path).save(text, send);
+  /** A save of the file through `send`, which leaves once the file's write out answered and `look` found the text the edit began from. */
+  save(path: string, text: string, send: (text: string) => Promise<FileWrite>, look: () => Promise<{ text: string | null } | null>): Promise<FileSaved> {
+    return this.#root.documents.hold(this.#key, path).save(text, send, look);
   }
 
   /** The ids a close action takes away, so the question asked and the tabs closed agree. */
