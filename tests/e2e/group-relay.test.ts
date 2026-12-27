@@ -190,7 +190,10 @@ test('a phone left with a dead route to a member that went and came back, and th
     await page.waitFor(`globalThis.__boiteTest.workspace.machines.length === 2`, 15_000);
     expect(await page.evaluate<string[]>(`globalThis.__boiteTest.workspace.machines.map(machine => machine.id).sort()`)).toEqual([home.url, relay].sort());
     // A machine is saved once its first lists are in, a moment after its connection is ready.
-    await page.waitFor(`JSON.parse(localStorage.getItem('boite.envs')).some((entry) => entry.url === ${JSON.stringify(relay)})`);
+    await page.waitFor(`(() => {
+      const saved = JSON.parse(localStorage.getItem('boite.envs')).map((entry) => entry.url);
+      return globalThis.__boiteTest.workspace.machines.every((machine) => saved.includes(machine.id));
+    })()`);
     expect(await page.evaluate<string[]>(`JSON.parse(localStorage.getItem('boite.envs')).map((entry) => entry.url).sort()`)).toEqual([home.url, relay].sort());
   } finally {
     a.close();
