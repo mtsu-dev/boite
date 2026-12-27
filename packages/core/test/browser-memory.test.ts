@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { createBrowserFixture, picture } from './browser/fixture.ts';
+import { createBrowserFixture, seen } from './browser/fixture.ts';
 
 // The memory guard and the agent browser together, on a real browser: what it
 // stops when the machine runs short. A file of its own, as browser.test.ts is
@@ -27,7 +27,7 @@ real('under memory pressure the guard spares the tab in use and sheds a sleeping
   // A heavy page, as a mail or video site is: its renderer is the browser's largest process.
   await evaluate('window.heap = new Uint8Array(300 * 1024 * 1024).fill(1); heap.length', used);
   await owner.call('threads.subscribe', { threadId });
-  const watch = () => picture(owner.call('browser.remoteFrame', { threadId, tabId: used, maxWidth: 300, quality: 40 }));
+  const watch = () => seen(owner, { threadId, tabId: used, maxWidth: 300, quality: 40 });
   await watch();
   for (const end = Date.now() + 30_000; !browser.asleep(idle) && Date.now() < end;) await Bun.sleep(50);
   expect(browser.asleep(idle)).toBe(true);
@@ -95,7 +95,7 @@ for (const watched of ['opener', 'window', 'sibling window'] as const) {
     const [used, idle] = watched === 'opener' ? [opener, one] : watched === 'window' ? [one, opener] : [two, one];
     await evaluate(SIGN_IN, used);
     await owner.call('threads.subscribe', { threadId });
-    await picture(owner.call('browser.remoteFrame', { threadId, tabId: used, maxWidth: 300, quality: 40 }));
+    await seen(owner, { threadId, tabId: used, maxWidth: 300, quality: 40 });
     for (const end = Date.now() + 30_000; !browser.asleep(idle) && Date.now() < end;) await Bun.sleep(50);
     expect(browser.asleep(idle)).toBe(true);
     browser.sleepAfterMs = 600_000;

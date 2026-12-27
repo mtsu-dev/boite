@@ -259,7 +259,8 @@ test('a Settings page read for the first time pushes nothing down as its answer 
     await settled();
     expect([tab, await page.evaluate<string[]>(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => { watched.disconnect(); done(pushed); })))`)]).toEqual([tab, []]);
   }
-}, 30_000);
+  // Longer than any wait in it: past the test's own limit the browser is killed, and what it waited for is never told.
+}, 90_000);
 
 test('the Limits page turns the monitoring of each account on and off', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
