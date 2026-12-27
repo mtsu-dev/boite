@@ -1,6 +1,7 @@
 //! What a mochi does by itself, and when: a line for each, and the form of the one that is being written.
 
 mod plan;
+mod times;
 
 pub use plan::{Plan, zone};
 
@@ -10,14 +11,16 @@ use crate::{
     form::{Form, button, button_wide, sure_button, sure_wide},
     sheet::{Look, icon_button},
     texts::{DONE, EDIT, PAUSE, PAUSED, REMOVE, RESUME, ROUTINES, Text},
-    theme::icon,
+    theme::{CONTROL_HEAD, icon},
     times::local,
     words::Words,
 };
 use api::{
-    Time,
+    RoutineId, Time,
+    mochis::{Snapshot, Standing, State},
     routines::{Builtin, Outcome, Remove, Routine, RoutineParams, Run, RunParams, Save, SaveParams, Schedule},
 };
+use egui::{Id, Rect, Role, Sense, Vec2, WidgetInfo};
 use serde_json::json;
 
 const HINT: Text = Text(
@@ -27,9 +30,13 @@ const HINT: Text = Text(
 pub const NONE: Text = Text("No routine yet.", "Aucune routine pour l'instant.");
 pub const ADD: Text = Text("Add a routine", "Ajouter une routine");
 pub const RUN: Text = Text("Run now", "Lancer maintenant");
-const CHECKED: Text =
-    Text("Wakes only when its check finds something new", "Ne se réveille que si sa vérification trouve du nouveau");
-const WEEK: [(Text, Text); 7] = [
+const RUN_BUSY: Text =
+    Text("It is at work: run it again once its turn ends", "Il travaille\u{a0}: relance-la quand son tour est fini");
+const CHECKED: Text = Text(
+    "Wakes only when its check finds something new: {}",
+    "Ne se réveille que si sa vérification trouve du nouveau\u{a0}: {}",
+);
+pub const WEEK: [(Text, Text); 7] = [
     (Text("Sunday", "dimanche"), Text("Sun", "dim")),
     (Text("Monday", "lundi"), Text("Mon", "lun")),
     (Text("Tuesday", "mardi"), Text("Tue", "mar")),
@@ -38,7 +45,7 @@ const WEEK: [(Text, Text); 7] = [
     (Text("Friday", "vendredi"), Text("Fri", "ven")),
     (Text("Saturday", "samedi"), Text("Sat", "sam")),
 ];
-const MONTHS: [Text; 12] = [
+pub const MONTHS: [Text; 12] = [
     Text("January", "janvier"),
     Text("February", "février"),
     Text("March", "mars"),
@@ -108,7 +115,7 @@ fn on_days(words: &Words, time: &str, days: &[u8]) -> String {
 /// A time to come, with its date when the name of its day does not say which.
 fn when(words: &Words, at: Time) -> String {
     let is_near = at.0 - Time::now().0 < 6 * 24 * 3_600_000;
-    if is_near { words.moment(at) } else { format!("{}, {}", words.date(local(at)), local(at).format("%H:%M")) }
+    if is_near { words.moment(at) } else { format!("{}, {}", words.date(local(at)), words.time(&local(at))) }
 }
 
 /// What it did last time.
@@ -124,6 +131,14 @@ pub fn last(words: &Words, routine: &Routine) -> Option<String> {
     });
     let when = words.moment(at);
     Some(words.either(format!("Last run {when}: {state}"), format!("Dernière exécution {when}\u{a0}: {state}")))
+}
+
+/// Where the routine to go to is said.
+const GOAL: &str = "routine to see";
+
+/// Goes to one of them, further on the page.
+pub fn go_to(form: &Form, routine: RoutineId) {
+    form.ui.data_mut(|data| data.insert_temp(Id::unique(GOAL), routine));
 }
 
 /// It ran on the only date it had.
@@ -142,17 +157,21 @@ pub fn stands(words: &Words, routine: &Routine) -> String {
     }
 }
 
-/// What can be done with it from where it stands: run it now, and pause it or let it go on.
-pub fn acts(words: &Words, routine: &Routine) -> Vec<(char, &'static str, Order)> {
+/// What can be done with it from where it stands: run it now, unless its mochi is at work, and pause it or let it go
+/// on.
+pub fn acts(words: &Words, known: &Snapshot, routine: &Routine) -> Vec<(char, &'static str, Option<Order>)> {
+    let state = known.status.iter().find(|status| status.agent_id == routine.agent_id).map(|status| status.state);
+    let works = matches!(state, Some(State::Working | State::Queued | State::Waiting));
     let run = RunParams { routine_id: routine.id, request_id: api::MochiId::new().to_string() };
-    let mut acts = vec![(icon::PLAY, words.say(RUN), Order::tell::<Run>(run))];
+    let run = if works { (RUN_BUSY, None) } else { (RUN, Some(Order::tell::<Run>(run))) };
+    let mut acts = vec![(icon::PLAY, words.say(run.0), run.1)];
     if !is_over(routine) {
         let value = super::head::fields(json!({ "enabled": !routine.enabled }));
         let (id, expected_revision) = (Some(routine.id), Some(routine.revision));
         let flip = Order::tell::<Save>(SaveParams { id, expected_revision, thread_id: None, value });
         let (mark, name) =
             if routine.enabled { (icon::MOON, words.say(PAUSE)) } else { (icon::AGAIN, words.say(RESUME)) };
-        acts.push((mark, name, flip));
+        acts.push((mark, name, Some(flip)));
     }
     acts
 }
@@ -162,11 +181,13 @@ pub fn show(form: &mut Form, here: &Here, plan: &mut Option<Plan>) {
     form.card(words.say(ROUTINES), |form| {
         form.note(words.say(HINT), form.view.set.theme.muted);
         let own = |one: &&Routine| one.agent_id == here.profile.id && one.builtin.is_none();
-        for routine in here.known.routines.iter().filter(own) {
+        let mut all: Vec<_> = here.known.routines.iter().filter(own).collect();
+        all.sort_by_key(|routine| routine.next_at.map_or(i64::MAX, |at| at.0));
+        for routine in all {
             if plan.as_ref().is_some_and(|plan| plan.is_of(routine)) {
                 plan::show(form, plan);
             } else {
-                form.part(routine.id, true, |form| line(form, routine, plan));
+                form.part(routine.id, true, |form| line(form, here, routine, plan));
             }
         }
         if plan.as_ref().is_some_and(Plan::is_new) {
@@ -179,21 +200,38 @@ pub fn show(form: &mut Form, here: &Here, plan: &mut Option<Plan>) {
     });
 }
 
-fn line(form: &mut Form, routine: &Routine, plan: &mut Option<Plan>) {
+fn line(form: &mut Form, here: &Here, routine: &Routine, plan: &mut Option<Plan>) {
     let (set, words) = (form.view.set, form.view.set.words);
     let (edit, remove) = (words.say(EDIT), words.say(REMOVE));
     let wide = [button_wide(set, edit), sure_wide(form.ui, set, (title(words, routine), remove))];
-    let acts = acts(words, routine);
-    let about = [Some(describe(words, &routine.schedule)), Some(stands(words, routine)), last(words, routine)];
+    let acts = acts(words, here.known, routine);
+    // None of them runs while it is paused itself.
+    let stands =
+        if here.profile.own.status == Standing::Paused { words.say(PAUSED).into() } else { stands(words, routine) };
+    let about = [Some(describe(words, &routine.schedule)), Some(stands), last(words, routine)];
     let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let under = if routine.check.is_some() { words.say(CHECKED) } else { "" };
+    // Its name may be the first words of what it does.
+    let does = Some(routine.prompt.trim())
+        .filter(|prompt| routine.name != times::first_words(prompt) && routine.name != *prompt);
+    let check = routine.check.as_ref().map(|check| words.fill(CHECKED, check));
+    let under = [does.map(Into::into), check].into_iter().flatten().collect::<Vec<_>>().join("\n");
     let rect =
-        form.told(title(words, routine), &about, under, wide.iter().sum::<f32>() + 16.0 + 34.0 * acts.len() as f32);
+        form.told(title(words, routine), &about, &under, wide.iter().sum::<f32>() + 16.0 + 34.0 * acts.len() as f32);
     for (nth, (mark, name, order)) in acts.into_iter().enumerate() {
         let center = rect.left_center() + egui::vec2(16.0 + 34.0 * nth as f32, 0.0);
-        if icon_button(form.ui, set, center, mark, 15.0, name, true) {
-            form.orders.push(order);
+        if icon_button(form.ui, set, center, mark, 15.0, name, order.is_some()) {
+            form.orders.extend(order);
+        } else if order.is_none() {
+            let place = Rect::from_center_size(center, Vec2::splat(CONTROL_HEAD));
+            let waits = form.ui.interact(place, form.ui.scope_id().with(name), Sense::hover()).on_hover_text(name);
+            waits.widget_info(|| WidgetInfo::labeled(Role::Button, false, name));
         }
+    }
+    // A card of its page leads here.
+    let goal = form.ui.data(|data| data.get_temp::<RoutineId>(Id::unique(GOAL)));
+    if goal == Some(routine.id) {
+        form.ui.data_mut(|data| data.remove::<RoutineId>(Id::unique(GOAL)));
+        form.ui.scroll_to_rect(rect, Some(egui::Align::Center));
     }
     let places = beside(rect, &wide);
     if button(form.ui, set, places[0], (title(words, routine), edit), Look::Bare) {

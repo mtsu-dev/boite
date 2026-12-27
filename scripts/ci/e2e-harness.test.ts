@@ -101,8 +101,10 @@ test('the core main keeps is made again whenever a file its build reads changes'
   const key = /key: core-\$\{\{ inputs\.name \}\}-\$\{\{ hashFiles\((.+)\) \}\}/.exec(action)?.[1] ?? '';
   const globs = [...key.matchAll(/'([^']+)'/g)].map(([, glob]) => glob!);
   const wanted = (file: string) => globs.some((glob) => !glob.startsWith('!') && new Bun.Glob(glob).match(file));
+  const left = globs.filter((glob) => glob.startsWith('!')).map((glob) => new Bun.Glob(glob.slice(1)));
   const outside = new Set<string>();
   for (const file of new Bun.Glob('crates/*/src/**/*.rs').scanSync(repo)) {
+    if (left.some((glob) => glob.match(file.replaceAll('\\', '/')))) continue;
     const source = readFileSync(join(repo, file), 'utf8');
     for (const [path] of source.matchAll(/(?:\.\.\/){3,}[\w./-]*/g)) outside.add(posix.join(posix.dirname(file.replaceAll('\\', '/')), path));
   }

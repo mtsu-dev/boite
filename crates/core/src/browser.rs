@@ -149,7 +149,14 @@ async fn run(Ctx { app, caller, client }: Ctx, asked: CommandParams) -> Result<R
         Action::Passkey { decision, request_id, passkeys } => {
             return passkeys::run(app, thread_id, decision, request_id, passkeys.unwrap_or_default()).await;
         }
-        action => return queue::run(app, client, thread_id, (tab_id, script), action).await,
+        action => {
+            let films = matches!(action, Action::RecordingStart { .. }) && !caller.is_agent();
+            let reply = queue::run(app, client, thread_id, (tab_id, script), action).await?;
+            if let Some(tab) = reply.tab_id.as_ref().filter(|_| films) {
+                app.browsers.edit(thread_id, tab, |held| held.stays = true);
+            }
+            return Ok(reply);
+        }
     };
     Ok(Reply { value: Some(value), ..Reply::default() })
 }

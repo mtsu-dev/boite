@@ -6,6 +6,7 @@ use crate::{
     git::{GitChange, GitDiff},
     is_false, none,
     threads::ThreadParams,
+    wire::Problem,
 };
 use serde::{Deserialize, Serialize};
 
@@ -99,6 +100,17 @@ pub struct WriteParams {
     pub thread_id: ThreadId,
     pub path: String,
     pub text: String,
+    /// A file that is there stays as it is, and the call says that its name is taken.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub only_new: bool,
+}
+
+/// What says so in the data of the refusal.
+pub const TAKEN: &str = "taken";
+
+/// Whether a file was not written for its name is taken.
+pub fn is_taken(problem: &Problem) -> bool {
+    problem.data.as_ref().is_some_and(|data| data[TAKEN] == true)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

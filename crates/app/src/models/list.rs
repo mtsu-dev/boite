@@ -25,7 +25,7 @@ const NO_MODELS_AT_ALL: Text = Text(
     "The agent has not listed any models. Refresh to retry.",
     "L'agent n'a renvoyé aucun modèle. Actualisez pour réessayer.",
 );
-const OLD_MODELS: Text = Text("Older models", "Anciens modèles");
+const OLD_MODELS: Text = Text("Legacy models", "Anciens modèles");
 const NO_LEVELS: Text = Text("This model has no effort levels", "Ce modèle n'a pas de niveaux d'effort");
 const LINE: f32 = 34.0;
 

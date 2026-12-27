@@ -72,5 +72,5 @@ export interface FilesRpcMethods {
    */
   'files.changeDiff': { params: { threadId: ThreadId; path: string }; result: AgentDiff };
   /** The editor's save. Owner only: the agent has its own hands on the disk. */
-  'files.write': { params: { threadId: ThreadId; path: string; text: string }; result: { bytes: number; modifiedAt: Timestamp } };
+  'files.write': { params: { threadId: ThreadId; path: string; text: string; onlyNew?: boolean }; result: { bytes: number; modifiedAt: Timestamp } };
 }

@@ -1,165 +1,231 @@
-//! The councils a conversation asked: how each model stands, the scores it gave, what it wrote, and a line to write to
-//! all of them.
+//! The councils that a conversation asked for, one room at a time: who sits, what each wrote round by round with its
+//! score, and where a person writes to them.
+
+mod at;
+mod foot;
+mod head;
+mod room;
 
 use super::{
-    Asks, Pane,
-    page::{self, Mark, Page, Row, Rows},
+    Asks, Pane, Wish,
+    page::{Page, Rows},
 };
 use crate::{
-    app::{Order, Shown, View},
-    order::State,
-    sheet::{Act, Sign},
-    texts::{STOP, Text},
-    theme::icon,
+    app::{Order, View},
+    texts::Text,
 };
 use api::{
-    CouncilId,
+    CouncilId, MessageId,
     council::{
-        AUTHOR, Changed, CloseRound, Council, CouncilParams, Get, List, OWNER, OwnParams, Post, Status, Stop, Write,
-        WriteParams,
+        Changed, CloseRound, Council, CouncilParams, Get, List, OwnParams, Post, Status, Stop, Write, WriteParams,
     },
     threads::AboutParams,
 };
 use client::Told;
-use egui::{Rect, Ui, UiBuilder, vec2};
+use egui::{Id, Ui, UiBuilder};
+use foot::Foot;
+use room::Bodies;
 use std::collections::HashMap;
 
 const NO_COUNCIL: Text = Text("No council in this conversation", "Aucun conseil dans cette conversation");
-const CLOSE_ROUND: Text = Text("Close the round", "Clore le tour");
+const EMPTY: Text = Text(
+    "The members are reviewing. Their answers appear here.",
+    "Les membres relisent. Leurs réponses apparaîtront ici.",
+);
+/// What the buttons of a room are pressed by.
+const SEND: &str = "send";
+const CLOSE: &str = "close";
+const STOP: &str = "stop";
+const CHOOSE: &str = "council ";
+
+/// What a person wrote to one of them.
+#[derive(Clone, Default)]
+struct Said {
+    text: String,
+    /// The post it went as, and what that one says. Sent again after an answer that never came, it is the same post.
+    sent: Option<(String, String)>,
+}
 
 #[derive(Default)]
 pub struct Councils {
     page: Page,
     revision: u64,
     known: Option<Result<Vec<Council>, String>>,
+    /// The one a person chose, when it is not the newest.
+    chosen: Option<CouncilId>,
     /// What was said in each.
     posts: HashMap<CouncilId, Vec<Post>>,
-    written: String,
+    bodies: Bodies,
+    /// The room on screen, and what is written in it. The window keeps that when the panel closes.
+    written: Option<(CouncilId, Said)>,
+    /// Something was asked of the core that did not answer yet.
+    busy: bool,
+    problem: Option<String>,
+    foot: Foot,
 }
-
-impl Councils {
-    /// Reads what was said in one of them.
-    fn read(asks: &Asks, id: CouncilId) {
-        asks.ask::<Self, Get>(CouncilParams { council_id: id.to_string() }, move |pane, whole, _| {
-            if let Ok(whole) = whole {
-                pane.posts.insert(id, whole.posts);
-                pane.revision += 1;
-            }
-        });
-    }
-}
-
-impl Pane for Councils {
-    fn ask(&mut self, asks: &Asks) {
-        asks.ask::<Self, List>(AboutParams { thread_id: Some(asks.thread) }, |pane, known, asks| {
-            known.iter().flat_map(|known| &known.councils).for_each(|council| Self::read(asks, council.id));
-            pane.known = Some(known.map(|known| known.councils));
-            pane.revision += 1;
-        });
-    }
-
-    fn told(&mut self, told: &Told, asks: &Asks) {
-        if told.is::<Changed>() {
-            self.ask(asks);
-        }
-    }
-
-    fn flip(&mut self, key: &str, _: &Asks) {
-        self.page.flip(key);
-    }
-
-    fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
-        let known = self.known.as_ref().and_then(|known| known.as_ref().ok());
-        // Only one that still sits reads what is written to it.
-        let sits = known.and_then(|known| known.iter().find(|council| is_sitting(council))).map(|council| council.id);
-        let foot = if sits.is_some() { 50.0 } else { 0.0 };
-        let (list, foot) = ui.max_rect().split_top_bottom_at_y(ui.max_rect().bottom() - foot);
-        ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
-            self.page.show(ui, view, self.revision, orders, |rows| match &self.known {
-                Some(Ok(known)) if known.is_empty() => rows.none(view.set.words.say(NO_COUNCIL)),
-                Some(Ok(known)) => known.iter().for_each(|council| {
-                    one(rows, view, council);
-                    let posts = self.posts.get(&council.id).into_iter().flatten();
-                    posts.for_each(|post| said(rows, view, council, post));
-                }),
-                other => rows.missing(other.as_ref().and_then(|known| known.as_ref().err())),
-            });
-        });
-        let Some(id) = sits else { return };
-        let place = Rect::from_center_size(foot.center(), foot.size() - vec2(20.0, 16.0));
-        if page::field(ui, view.set, place, (icon::PENCIL, view.set.words.say(WRITE)), &mut self.written) {
-            let text = std::mem::take(&mut self.written);
-            orders.push(Order::tell::<Write>(WriteParams { council_id: id.to_string(), text, id: None }));
-        }
-    }
-}
-
-const WRITE: Text = Text("Write to the members", "Écrire aux membres");
-const YOU: Text = Text("You", "Vous");
-const ROUND: Text = Text("Round {}", "Tour {}");
 
 const fn is_sitting(council: &Council) -> bool {
     matches!(council.status, Status::Running | Status::Waiting)
 }
 
-/// What a member or the person wrote: who, in which round, and its first lines.
-fn said(rows: &mut Rows, view: &View, council: &Council, post: &Post) {
-    let words = view.set.words;
-    let member = council.members.iter().find(|member| member.id == post.author);
-    let name = match (member, &*post.author) {
-        (Some(member), _) => member.name.as_str(),
-        (None, OWNER) => words.say(YOU),
-        (None, AUTHOR) => view.store.thread(council.parent_thread_id).map_or("", |thread| &thread.title),
-        (None, _) => "Boite",
-    };
-    let sign = member.map(|member| Mark::Sign(Sign::Agent(member.provider_id.clone(), member.name.clone())));
-    rows.row(Row {
-        mark: Some(sign.unwrap_or(Mark::Icon(icon::LETTER, view.set.theme.muted))),
-        title: name.into(),
-        after: words.fill(ROUND, post.round),
-        end: words.ago(post.created_at),
-        ..Row::default()
-    });
-    rows.quote(&post.id, name, &post.text);
+fn flip(key: impl Into<String>) -> Order {
+    Order::Panel(Wish::Flip(key.into()))
 }
 
-fn one(rows: &mut Rows, view: &View, council: &Council) {
-    let (words, theme) = (view.set.words, view.set.theme);
-    let busy = is_sitting(council);
-    let (council_id, thread_id) = (council.id, council.parent_thread_id);
-    let stop = Order::tell::<Stop>(OwnParams { council_id: council_id.to_string(), thread_id: Some(thread_id) });
-    let close = Order::tell::<CloseRound>(CouncilParams { council_id: council_id.to_string() });
-    let tools = [
-        (icon::CHECK, words.say(CLOSE_ROUND).to_string(), Act::Does(close)),
-        (icon::SQUARE, words.say(STOP).to_string(), Act::Does(stop)),
-    ];
-    rows.row(Row {
-        mark: Some(Mark::Icon(icon::COUNCIL, theme.muted)),
-        title: council.request.lines().next().unwrap_or_default().into(),
-        under: council.note.clone().unwrap_or_default(),
-        end: words.ago(council.created_at),
-        state: Some(match council.status {
-            Status::Running | Status::Waiting => State::Works,
-            Status::Done => State::Rests,
-            Status::Stopped => State::Stopped,
-            Status::Failed => State::Failed,
-        }),
-        since: busy.then_some(council.created_at),
-        tools: tools.into_iter().filter(|_| busy).collect(),
-        tip: council.request.chars().take(600).collect(),
-        ..Row::default()
-    });
-    for member in &council.members {
-        let scores = member.scores.iter().flatten().map(|score| format!("{score}/10"));
-        rows.row(Row {
-            mark: Some(Mark::Sign(Sign::Agent(member.provider_id.clone(), member.name.clone()))),
-            title: member.name.clone(),
-            after: [member.effort.clone(), member.brief()].into_iter().flatten().collect::<Vec<_>>().join(", "),
-            end: scores.collect::<Vec<_>>().join(", "),
-            state: member.pending.then_some(State::Works),
-            order: member.thread_id.map(|thread| Order::Show(Shown::Thread(thread))),
-            depth: 1,
-            ..Row::default()
+fn kept(id: CouncilId) -> Id {
+    Id::unique(("said to a council", id))
+}
+
+fn place(id: CouncilId) -> String {
+    format!("council {id}")
+}
+
+/// The one on screen: the newest, unless a person chose.
+fn front(known: Option<&Result<Vec<Council>, String>>, chosen: Option<CouncilId>) -> Option<&Council> {
+    let known = known?.as_ref().ok()?;
+    known.iter().find(|council| Some(council.id) == chosen).or_else(|| known.first())
+}
+
+impl Councils {
+    fn front(&self) -> Option<&Council> {
+        front(self.known.as_ref(), self.chosen)
+    }
+
+    /// Reads again what was said in the one on screen.
+    fn read(&self, asks: &Asks) {
+        let Some(id) = self.front().map(|council| council.id) else { return };
+        asks.ask::<Self, Get>(CouncilParams { council_id: id.to_string() }, move |pane, whole, _| match whole {
+            Ok(whole) => pane.take(whole.council, whole.posts),
+            Err(problem) => pane.problem = Some(problem),
         });
+    }
+
+    /// Someone who reads the end goes on reading it as more comes. For anyone else nothing moves.
+    fn take(&mut self, council: Council, mut posts: Vec<Post>) {
+        posts.sort_by_key(|post| post.seq);
+        let before = self.posts.get(&council.id).map_or(0, Vec::len);
+        if posts.len() > before && self.page.is_at_end() {
+            posts.last().into_iter().for_each(|post| self.page.reach(&post.id));
+        }
+        self.posts.insert(council.id, posts);
+        if let Some(Ok(known)) = &mut self.known
+            && let Some(old) = known.iter_mut().find(|known| known.id == council.id)
+        {
+            *old = council;
+        }
+        self.revision += 1;
+    }
+
+    fn send(&mut self, asks: &Asks) {
+        let Some((id, said)) = self.written.as_mut().filter(|_| !self.busy) else { return };
+        let text = said.text.trim().to_string();
+        if said.sent.as_ref().is_none_or(|(_, sent)| *sent != text) {
+            said.sent = Some((MessageId::new().to_string(), text.clone()));
+        }
+        let post = said.sent.as_ref().map(|(id, _)| id.clone());
+        // Who writes sees it come, wherever they were reading.
+        post.iter().for_each(|post| self.page.reach(post));
+        let params = WriteParams { council_id: id.to_string(), text, id: post };
+        self.busy = true;
+        asks.ask::<Self, Write>(params, |pane, post, asks| pane.done(post, asks));
+    }
+
+    /// What was asked for is done, or the room says why not.
+    fn done<T>(&mut self, answer: Result<T, String>, asks: &Asks) {
+        (self.busy, self.problem) = (false, answer.err());
+        self.read(asks);
+    }
+
+    /// Brings what is written in this room. What is in it by now is written no more.
+    fn open(&mut self, ui: &Ui, view: &View, id: CouncilId) {
+        if self.written.as_ref().is_none_or(|(of, _)| *of != id) {
+            let left = || Said { text: view.store.aside.get(&place(id)), sent: None };
+            self.written = Some((id, ui.data(|data| data.get_temp(kept(id))).unwrap_or_else(left)));
+        }
+        let Some((_, said)) = &mut self.written else { return };
+        let posts = self.posts.get(&id).map_or(&[][..], |posts| posts);
+        if let Some((_, text)) = said.sent.take_if(|(sent, _)| posts.iter().any(|post| post.id == *sent))
+            && said.text.trim() == text
+        {
+            said.text.clear();
+        }
+    }
+}
+
+impl Pane for Councils {
+    fn ask(&mut self, asks: &Asks) {
+        // An answer that came while something else was in front was not heard.
+        self.busy = false;
+        asks.ask::<Self, List>(AboutParams { thread_id: Some(asks.thread) }, |pane, known, asks| {
+            pane.known = Some(known.map(|known| known.councils));
+            pane.revision += 1;
+            pane.read(asks);
+        });
+    }
+
+    fn told(&mut self, told: &Told, asks: &Asks) {
+        let Some(changed) = told.read::<Changed>().ok().filter(|changed| changed.thread_id == asks.thread) else {
+            return;
+        };
+        let is_known = |known: &Vec<Council>| known.iter().any(|council| council.id == changed.council_id);
+        if self.front().is_some_and(|council| council.id == changed.council_id) {
+            self.read(asks);
+        } else if !self.known.as_ref().is_some_and(|known| known.as_ref().is_ok_and(is_known)) {
+            self.ask(asks);
+        }
+    }
+
+    fn flip(&mut self, key: &str, asks: &Asks) {
+        let front = self.front().map(|council| council.id.to_string());
+        match (key, front) {
+            (SEND, _) => self.send(asks),
+            (CLOSE, Some(council_id)) if !self.busy => {
+                self.busy = true;
+                asks.ask::<Self, CloseRound>(CouncilParams { council_id }, |pane, done, asks| pane.done(done, asks));
+            }
+            (STOP, Some(council_id)) if !self.busy => {
+                self.busy = true;
+                let params = OwnParams { council_id, thread_id: Some(asks.thread) };
+                asks.ask::<Self, Stop>(params, |pane, done, asks| pane.done(done, asks));
+            }
+            _ => {
+                if let Some(id) = key.strip_prefix(CHOOSE).and_then(|id| id.parse().ok()) {
+                    (self.chosen, self.problem, self.page) = (Some(id), None, Page::default());
+                    self.revision += 1;
+                    self.read(asks);
+                }
+            }
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
+        let Some(id) = self.front().map(|council| council.id) else {
+            return self.page.show(ui, view, self.revision, orders, |rows| match &self.known {
+                Some(Ok(_)) => rows.none(view.set.words.say(NO_COUNCIL)),
+                other => rows.missing(other.as_ref().and_then(|known| known.as_ref().err())),
+            });
+        };
+        self.open(ui, view, id);
+        let Some(council) = front(self.known.as_ref(), self.chosen) else { return };
+        let all = self.known.as_ref().and_then(|known| known.as_ref().ok()).map_or(&[][..], |known| known);
+        let head = head::show(ui, view, (council, all), orders);
+        let below = ui.max_rect().with_min_y(head);
+        let Some((_, said)) = &mut self.written else { return };
+        let foot = self.foot.show(ui, view, below, (council, said, self.busy, self.problem.as_deref()), orders);
+        ui.data_mut(|data| data.insert_temp(kept(id), said.clone()));
+        view.store.aside.put(place(id), &said.text);
+        let (posts, bodies) = (self.posts.get(&council.id), &mut self.bodies);
+        ui.scope_builder(UiBuilder::new().max_rect(below.with_max_y(foot)), |ui| {
+            self.page.show(ui, view, self.revision, orders, |rows| lay(rows, view, (council, posts), bodies));
+        });
+        self.foot.offer(ui, view);
+    }
+}
+
+fn lay(rows: &mut Rows, view: &View, (council, posts): (&Council, Option<&Vec<Post>>), bodies: &mut Bodies) {
+    match posts {
+        None => rows.wait(),
+        Some(posts) if posts.is_empty() => rows.none(view.set.words.say(EMPTY)),
+        Some(posts) => room::lay(rows, view, (council, posts), bodies),
     }
 }

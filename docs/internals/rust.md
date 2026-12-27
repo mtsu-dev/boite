@@ -38,7 +38,8 @@ bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 | `browser` | A Chrome of its own: finds it, starts it, acts in its tabs and shows them. It knows nothing of Boite |
 | `core` | What Boite knows, does and tells its clients, one module a domain |
 | `client` | A connection to a core, for the commands, the app and the tests |
-| `app` | A native window: a client drawn by egui, one file a surface. No build packs it: the desktop app shows `packages/ui` |
+| `page` | The words between the window and what draws the pages of the web on Linux, and that program, `boite-page` |
+| `app` | A native window: a client drawn by egui, one file a surface. [A Nightly has it](releasing.md#which-window-is-packed), and a Release shows `packages/ui` |
 | `cli` | The program, `boite`, and the tests that run all of it |
 
 A crate depends on those above it, never on one below. Logic that needs no
@@ -1310,6 +1311,106 @@ minute, conversations as they change. No source is read before a person allowed 
 
 What the tests of plugins put in place of the world: `BOITE_WEB`, `BOITE_BUN=<file>`, and in a debug build
 `BOITE_RECOMMENDED=<file>` for the recommended list and `BOITE_GIT=<folder>` for the repositories.
+
+The window is a program of its computer (`app/src/desk/`):
+
+- It finds the core of its data folder by `core.json` and `core.lock`, or starts
+  the `boite` beside it (`finder.rs`, `BOITE_CORE` names another). A core of
+  another release is asked once to end if it is idle (`/shutdown-if-idle`), so
+  the two programs are built with the same `BOITE_VERSION`. One with an agent at
+  work stays, and the window joins it. Closing the window never ends the core.
+- One window for each folder: `instance.rs` keeps the files of the desktop app,
+  `shell.lock` and `shell-wake`, so the two never open on one folder.
+- A panic, or a frame of more than five seconds, is written to
+  `shell-error.log`, and the next window says so (`failure.rs`). A message
+  that was put together is cut where it could quote what a person wrote.
+- `bar.rs` draws the bar with its buttons. Closing hides the window only while
+  something shows its icon beside the clock (`tray.rs`): on Linux that is asked
+  of the desktop over D-Bus, without GTK.
+- Where the person chose no colours, it is dark or light as the desktop is. On
+  Linux that is asked of the desktop's portal too, which also tells a change
+  (`shade.rs`). A desktop without one gets the light colours.
+- Whether it starts at sign-in is what the system says, read at each start
+  (`login.rs`).
+- `update/` brings the next release of an installed window, from the same feed
+  and with the same key as the shell. The file is checked before anything is
+  replaced: its signature, whose key made it, and the version that the key signed
+  with it. One that is cut, altered, signed by another or older than ours is
+  refused by name (`seal.rs`, `why.rs`), and nothing of a refusal is kept on
+  disk. The core then hands its turns over (`stop.rs`), the package takes the
+  place of the program (`place.rs`), and `main.rs` starts the next one. A debug
+  build, or a program that no package brought, never looks for an update.
+  `BOITE_UPDATE_FEED` and `BOITE_UPDATE_KEY` at the build give a package that is
+  only tried a feed and a key of its own.
+- `parts.rs` tells a packaged core where its pages and the command of the agents
+  are (`Contents/Resources` on macOS, `lib/Boite` on Linux). An AppImage is only
+  there while the window is, so its core and parts are first copied to
+  `appimage-runtime` in the data folder.
+- `glance.rs`, beside `desk/`, is the small window of the accounts over the icon.
+  It exists only while the pointer is on one of the two. Linux says nothing of a
+  pointer on an icon, so it never opens there.
+
+The packages of the window are made by `app/package/bundle.ts`, which takes what
+`apps/shell/scripts/tauri.ts` takes. It hands all of it on as it is, unless
+`package.json` says `"boite": { "window": "native" }` or `BOITE_WINDOW=native` is
+set, and neither is today. Then the window goes where the bundler expects the
+shell, under its name (`boite-shell`), so the identity, the menu entry and the
+installer are the same and one package takes the place of the other.
+
+On Linux they build `boite-page` too, apart from the window so that nothing of it is linked there,
+and put it beside. That takes `libwebkit2gtk-4.1-dev`. The Debian package depends on
+`libwebkit2gtk-4.1-0`, and the AppImage uses the one of the computer, if it has it.
+
+Pages of the web are drawn by the system, WebView2 or WKWebView, through `wry`
+(`app/src/web.rs`, and `web/native.rs` for what the two do differently). Nothing of it is
+loaded before a page is in view, and the last one that closes takes it away.
+
+- A surface says where a page stands (`web::stand`), at each frame. `web/held.rs`
+  makes it, moves it, and hides one that nobody said this about. The system draws it over all
+  that is ours, so whatever comes over its place hides it too.
+- A page goes to `http`, `https` and `about` only, has no command of the window, and
+  another window of its own is a tab. A page of ours (`Source::Ours`) has one word to
+  say, `window.ipc`, and one to hear, `boite.be`. What an agent wrote is in
+  a frame of another origin inside of it (`shown/live.html`, `panel/app.html`).
+- On Linux the window loads no GTK and no WebKit. `boite-page` (`crates/page`) does, in a
+  process that starts with the first page and ends with the last one, or when its input closes:
+  however the window goes, it goes. It has none of our variables, and only its pipes to talk.
+- There a page comes as pictures: what changed is written in memory that both have, and
+  the window draws it under the rest (`web/linux.rs`), so nothing hides it. Keys, wheel and
+  pointer go back to it. A page at rest sends nothing.
+- `web::draws()` says whether pages can be drawn, once: on Linux, whether `boite-page` is beside
+  the window and `libwebkit2gtk-4.1.so.0` on the computer. Without them, what needs a page offers
+  what it had before, and the panel says what to install.
+- What a person points at in a page is in the text by its name, and beside it in
+  `web/points.rs`, which follows each change of the text.
+- The canvas of a design is a page of ours (`panel/design/`), made whole with its styles, words
+  and font. It asks the core through the window, which knows its orders by name
+  (`app/designing.rs`), and its frames are of another origin inside of it.
+- `tests/page.rs` opens real pages. On Linux it wants a screen (`xvfb-run`) and
+  `cargo build -p boite-page --features webkit` before it, and says so when it runs none.
+
+The panel shows the pages of the agent and the screens of phones as pictures
+(`app/src/panel/browser/`, `app/src/panel/devices/`):
+
+- None comes before a person asked for it (`cover.rs`), nor while its surface is
+  behind another, the panel is folded, it is paused or nobody sees the window:
+  `Pane::leave` lets go of them, and `Pane::ask` has them come again.
+- The core sends those of a page when it changes. No event says that the screen
+  of a phone did, so it is asked for again while it is in view: after 250 ms, and
+  up to 1.5 s once it stays the same. The link does that (`link/again.rs`), and
+  wakes the window only for a new picture.
+- The film of a phone is not drawn, since the window has no decoder of video.
+  It is only asked for when what is typed or copied needs scrcpy.
+- A video that a person makes of a tab (`browser/takes.rs`) goes on while they
+  look elsewhere. It is written among the downloads as it comes, and closing its
+  tab ends it first.
+
+The window records by itself (`app/src/voice/`): `microphone.rs` alone knows how
+a device is read, and opens none before a person asks. A test names a WAV file in
+`BOITE_MICROPHONE` to have it heard instead. `asks.rs` has the core listen: to a
+piece at a time when its model streams, else to the last seconds for a preview and to
+the whole at the end, which is also what is left when a stream fails. No event says
+how far the download of a model is: the page asks once a second, while one runs.
 
 ## What it cost and what went wrong
 

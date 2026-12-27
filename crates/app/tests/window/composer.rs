@@ -30,11 +30,15 @@ fn a_person_changes_what_waits_and_what_was_written_stays() {
     // Another window, on another device, has what this one wrote.
     window.wait();
     let mut other = core.window();
-    other.click("A slow one");
     other.until("the draft", |window| {
         let field = window.query_by_role(Role::MultilineTextInput);
         field.is_some_and(|field| field.value().as_deref() == Some("Then this"))
     });
+    // They go on from its end.
+    other.harness.get_by_role(Role::MultilineTextInput).type_text(" too");
+    other.harness.step();
+    let written = other.harness.get_by_role(Role::MultilineTextInput).value();
+    assert_eq!(written.as_deref(), Some("Then this too"));
 }
 
 #[test]
@@ -91,14 +95,14 @@ fn a_person_sends_files_and_a_command() {
 }
 
 /// Drops a file of the project on the window.
-fn give(window: &mut Window, core: &Core, name: &str) {
+pub fn give(window: &mut Window, core: &Core, name: &str) {
     window.harness.input_mut().dropped_files.push(Arc::new(Dropped(core.folder.join("site").join(name))));
     window.harness.step();
     window.see(&format!("Remove {name}"));
 }
 
 /// Sends what is written with this file, once the core has it.
-fn send_with(window: &mut Window, name: &str) {
+pub fn send_with(window: &mut Window, name: &str) {
     let clicked = Cell::new(false);
     window.until("the file with the core", |window| {
         let held = window.query_by_label(&format!("Remove {name}")).is_some();
@@ -138,7 +142,7 @@ fn a_message_that_cannot_be_sent_again_comes_back_with_its_file() {
 
 /// A file as the system of a person gives it.
 #[derive(Debug)]
-struct Dropped(PathBuf);
+pub struct Dropped(pub PathBuf);
 
 impl DroppedFile for Dropped {
     fn path(&self) -> &Path {
@@ -172,12 +176,126 @@ fn a_person_chooses_a_model_its_effort_and_what_is_allowed() {
     window.harness.step();
     window.click("Permission: Ask first");
     window.see("Edit freely");
-    window.harness.get_by_role_and_label(Role::RadioButton, "Edit freely").click();
+    window.take(Role::RadioButton, "Edit freely");
     window.see("Permission: Edit freely");
     // Another window has the same: the core knows it.
     window.wait();
     let mut other = core.window();
-    other.click("A choice");
     other.see("Effort: Low");
     other.see("Permission: Edit freely");
+}
+
+/// What one conversation may do is not what the next one may.
+#[test]
+fn a_new_conversation_asks_first_as_the_last_one_did_when_it_began() {
+    let Some(core) = Core::paced("permission-next", 0) else { return };
+    let mut window = core.window();
+    window.see("Permission: Ask first");
+    window.ask("First words");
+    window.see("Worked for");
+    window.click("Permission: Ask first");
+    window.see("Edit freely");
+    window.take(Role::RadioButton, "Edit freely");
+    window.see("Permission: Edit freely");
+    window.ask("More words");
+    window.click("New conversation");
+    window.see("Start a conversation");
+    window.see("Permission: Ask first");
+    // Another window too, on another day.
+    core.keeps(|kept| kept["mode"] == "default");
+    drop(window);
+    core.window().see("Permission: Ask first");
+}
+
+/// Two logins of one agent are not paid by the same person: the box says which one runs.
+#[test]
+fn a_person_with_two_accounts_reads_and_changes_the_one_in_use() {
+    let Some(core) = Core::paced("two-accounts", 0) else { return };
+    let account = serde_json::from_value(serde_json::json!({ "providerId": "echo", "label": "Evening" })).unwrap();
+    core.runtime.block_on(core.client.call::<api::accounts::Add>(&account)).unwrap();
+    core.conversation("A choice", "Hello");
+    let mut window = core.window();
+    window.click("A choice");
+    window.see("Hello");
+    // The agent's own login goes without its name.
+    let alone = window.harness.get_by_role_and_label(Role::Button, "Model: Echo").rect().width();
+    window.click("Model: Echo");
+    window.see("Echo, Switch account");
+    window.gone("Evening");
+    window.click("Echo, Switch account");
+    window.take(Role::CheckBox, "Evening");
+    window.see("Model: Echo, Evening");
+    window.see("Echo, Evening, Switch account");
+    window.gone("Default");
+    // A narrow box still says it: effort and permission give up their words first.
+    window.harness.set_size(egui::vec2(820.0, 733.0));
+    window.harness.run_steps(4);
+    let named = window.harness.get_by_role_and_label(Role::Button, "Model: Echo, Evening").rect().width();
+    assert!(named > alone + 30.0, "{named} against {alone}");
+}
+
+/// The box stands by its own height there, and must not have every frame drawn again.
+#[test]
+fn a_new_conversation_at_rest_is_drawn_once_a_frame() {
+    let Some(core) = Core::paced("once", 0) else { return };
+    core.conversation("One", "Hello");
+    let mut window = core.window();
+    window.click("One");
+    window.click("New conversation");
+    window.see("Start a conversation in");
+    for wide in [1280.0, 1111.0, 1024.0, 947.0, 820.0] {
+        window.harness.set_size(egui::vec2(wide, 733.0));
+        window.harness.run_steps(4);
+        let before = window.harness.ctx.cumulative_pass_nr();
+        window.harness.run_steps(3);
+        assert_eq!(window.harness.ctx.cumulative_pass_nr() - before, 3, "{wide} wide");
+    }
+}
+
+#[test]
+fn the_arrows_go_through_a_menu_and_leave_the_box_alone() {
+    let Some(core) = Core::paced("arrows", 0) else { return };
+    let thread = core.conversation("By hand", "Said before");
+    core.rests(thread);
+    let mut window = core.window();
+    window.click("By hand");
+    window.see("Worked for");
+    window.click("Permission: Ask first");
+    window.see("Edit freely");
+    window.key(Modifiers::NONE, Key::ArrowUp);
+    window.until("the last line", |window| window.get_by_role_and_label(Role::RadioButton, "Ask first").is_focused());
+    window.key(Modifiers::NONE, Key::ArrowUp);
+    window
+        .until("the one before", |window| window.get_by_role_and_label(Role::RadioButton, "Edit freely").is_focused());
+    window.key(Modifiers::NONE, Key::Enter);
+    window.see("Permission: Edit freely");
+    window.until("the box, which has the keyboard and nothing of before", |window| {
+        let field = window.get_by_role(Role::MultilineTextInput);
+        field.is_focused() && field.value().unwrap_or_default().is_empty()
+    });
+}
+
+#[test]
+fn what_is_under_the_box_stands_apart_however_narrow_the_window_is() {
+    let Some(core) = Core::start("narrow") else { return };
+    let thread = core.conversation("A choice", "/context 1700\nHello");
+    core.rests(thread);
+    let mut window = core.window();
+    window.click("A choice");
+    window.see("Hello");
+    window.until("how full it is", |window| window.query_by_label_contains("Context: 15% left").is_some());
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("More");
+    window.see("Send");
+    for wide in [1280.0, 900.0, 760.0, 680.0, 620.0] {
+        window.harness.set_size(egui::vec2(wide, 700.0));
+        window.harness.run_steps(3);
+        let button = |name| kittest::By::new().role(Role::Button).label_contains(name);
+        let place = |name| window.harness.get(button(name)).rect();
+        let choices = ["Model: Echo", "Effort: High", "Permission: Ask first"];
+        let all = [&["Add to the message"], &choices[..], &["Context: 15% left", "Send"]].concat();
+        for two in all.windows(2) {
+            let (left, right) = (place(two[0]).right(), place(two[1]).left());
+            assert!(left <= right, "{wide} wide: {} ends at {left}, {} begins at {right}", two[0], two[1]);
+        }
+    }
 }

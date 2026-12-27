@@ -50,8 +50,10 @@ type Span = (usize, usize);
 
 /// What a prompt says, on one line.
 fn said(set: &Setter, message: &Message) -> String {
-    let text =
-        message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(&*text.text) } else { None });
+    let text = message
+        .parts
+        .iter()
+        .filter_map(|part| if let Part::Text(text) = part { Some(crate::web::points::shown(text)) } else { None });
     let text = text.flat_map(str::split_whitespace).take(60).collect::<Vec<_>>().join(" ");
     if text.is_empty() { set.words.say(PICTURE_SAID).into() } else { text }
 }
@@ -238,7 +240,7 @@ fn preview(ui: &Ui, set: &Setter, at: Pos2, number: usize, text: &str) {
     let place = Rect::from_min_size(at - vec2(0.0, 21.0), size);
     let painter = ui.ctx().layer_painter(LayerId::new(Layer::Tooltip, Id::unique("said")));
     let corners = CornerRadius { sw: 6, ..CornerRadius::same(RADIUS_BUBBLE) };
-    painter.rect(place, corners, theme.said, Theme::hairline(theme.accent_edge), StrokeKind::Inside);
+    painter.rect(place, corners, theme.said, Theme::hairline(theme.said.blend(theme.accent_edge)), StrokeKind::Inside);
     painter.galley(place.min + vec2(14.0, 10.0), count.clone(), Color32::PLACEHOLDER);
     painter.galley(place.min + vec2(24.0 + count.size().x, 10.0), text, Color32::PLACEHOLDER);
 }

@@ -1,26 +1,39 @@
 //! What a person does with a mochi.
 
-use super::{Core, Window};
+mod joins;
+#[cfg(unix)]
+mod leaves;
+mod uses;
+mod wakes;
+mod whole;
+
+use super::{Core, STUCK, Window};
 use api::{
     Method, MochiId, ThreadId, accounts,
+    merges::Preview,
     mochis::{Create, Get, GetBrain, GetConfig, PutOnDesk, PutPicture, PutPictureParams, Save, SaveBrain},
     notebooks::ListItems,
     questions,
 };
+use app::App;
 use egui::{Key, Modifiers, accesskit::Role};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::{Value, from_value, json};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 /// Three pixels by three, all of a red.
 const RED: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAEElEQVR4nGM4YaMBQQxYWACj8gqNnuHqhwAAAABJRU5ErkJggg==";
 
 impl Core {
-    fn call<M: Method>(&self, params: Value) -> M::Answer {
+    pub(super) fn call<M: Method>(&self, params: Value) -> M::Answer {
         self.runtime.block_on(self.client.call::<M>(&from_value(params).unwrap())).unwrap()
     }
 
     /// A mochi of this name, that wears a picture or a robot of its own.
-    fn mochi(&self, name: &str, picture: Option<&str>) -> MochiId {
+    pub fn mochi(&self, name: &str, picture: Option<&str>) -> MochiId {
         let accounts = self.call::<accounts::List>(json!({}));
         let account = accounts.iter().find(|account| account.provider_id == "echo").unwrap().id;
         let avatar = picture.map(|picture| {
@@ -34,16 +47,47 @@ impl Core {
             json!({ "name": name, "selection": runs, "status": "active", "avatar": avatar.unwrap_or_default() });
         self.call::<Save>(json!({ "value": value })).id
     }
+
+    /// Waits until every mochi has answered and has kept what it takes from its answer. Until then the core refuses to
+    /// merge them, to write in their notebooks and to move their folders.
+    fn mochis_rest(&self) {
+        let works =
+            || self.call::<Preview>(json!({ "agentIds": [] })).candidates.iter().any(|one| one.blocked.is_some());
+        let start = Instant::now();
+        while works() {
+            assert!(start.elapsed() < STUCK, "a mochi never rests");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
 }
 
 impl Window<'_> {
     /// Presses a button of a page, which may be below what is in view.
+    #[track_caller]
     pub fn reach(&mut self, name: &str) {
         self.until(name, |window| window.query_by_role_and_label(Role::Button, name).is_some());
         self.harness.get_by_role_and_label(Role::Button, name).scroll_to_me();
         // The page glides there.
         self.harness.run_steps(30);
         self.click(name);
+    }
+
+    /// Opens a page of the settings.
+    #[track_caller]
+    pub fn page(&mut self, name: &str) {
+        // The window may have opened there.
+        let is_there = |window: &Harness<App>| window.query_by_label("Back to conversations").is_some();
+        self.until("the way in", |window| is_there(window) || window.query_by_label("Settings").is_some());
+        if !is_there(&self.harness) {
+            self.click("Settings");
+        }
+        self.reach(name);
+    }
+
+    /// Shows one of the parts of a page.
+    #[track_caller]
+    pub fn part(&mut self, name: &str) {
+        self.take(Role::Tab, name);
     }
 
     /// Presses the row of the panel with this name, which the list has too.
@@ -54,21 +98,28 @@ impl Window<'_> {
         });
     }
 
-    /// Writes in a field of a form, and leaves it.
+    /// Writes in a field of a form, the last of this name, and leaves it.
+    #[track_caller]
     pub fn fill(&mut self, name: &str, text: &str) {
+        self.fill_at(name, text, usize::MAX);
+    }
+
+    /// The same for the one at this place among those of this name, or the last.
+    pub fn fill_at(&mut self, name: &str, text: &str, nth: usize) {
         let role = [Role::TextInput, Role::MultilineTextInput, Role::PasswordInput];
-        let found = |window: &egui_kittest::Harness<app::App>| {
-            role.into_iter().find(|role| window.query_by_role_and_label(*role, name).is_some())
+        let found = |window: &Harness<App>| {
+            role.into_iter().find(|role| window.query_all_by_role_and_label(*role, name).next().is_some())
         };
         self.until(name, |window| found(window).is_some());
         let role = found(&self.harness).unwrap();
-        let field = self.harness.get_by_role_and_label(role, name);
+        let nth = nth.min(self.harness.get_all_by_role_and_label(role, name).count() - 1);
+        let field = self.harness.get_all_by_role_and_label(role, name).nth(nth).unwrap();
         field.scroll_to_me();
         field.focus();
         self.harness.step();
         self.harness.step();
         self.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
-        self.harness.get_by_role_and_label(role, name).type_text(text);
+        self.harness.get_all_by_role_and_label(role, name).nth(nth).unwrap().type_text(text);
         self.harness.step();
         self.harness.step();
         self.key(Modifiers::NONE, Key::Tab);
@@ -208,6 +259,7 @@ fn the_key_of_a_remote_access_is_shown_once() {
     window.press("Olive, Done");
     window.press("Olive's settings");
     window.fill("Add remote access", "Hosted");
+    window.reach("Add");
     window.reach("Hide token");
     window.gone("Hide token");
     let made = core.call::<Get>(json!({})).remote_accesses;
@@ -224,6 +276,8 @@ fn a_person_makes_a_mochi_and_approves_that_of_an_agent() {
     let thread: ThreadId = core.conversation("Help", "/say Hello.");
     let mut window = core.window();
     window.click("New mochi");
+    window.see("Engine settings");
+    window.press("New mochi");
     window.fill("Name", "Mira");
     window.reach("Create");
     window.see("Mira's settings");

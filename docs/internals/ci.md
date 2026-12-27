@@ -260,8 +260,9 @@ The [Rust core](rust.md) is what the builds pack, and two workflows look at it:
 - `rust.yml` tests the program itself. A pull request that changes `crates/`,
   `.cargo/`, `Cargo.*` or the workflow runs it, and so does a run by hand. The
   nightly and the release candidate call it on the commit they publish and
-  publish nothing when it fails. They leave out the tests of the native window
-  (`crates/app/`), which no package holds yet. No ruleset requires it and the
+  publish nothing when it fails. The release candidate leaves out the tests of the
+  native window (`crates/app/`), which only [a Nightly
+  packs](releasing.md#which-window-is-packed). No ruleset requires it and the
   merge queue does not run it, so read it on a pull request before queueing.
 - `ci.yml` tests what the builds make of it. A change of `crates/` that reaches
   the program selects the desktop jobs, which pack it and open the installed
@@ -273,9 +274,9 @@ of `packages/core`, the way back. Green there says nothing of the core that ship
 
 | Work of `rust.yml` | Where | What it holds back |
 | --- | --- | --- |
-| `Rust core (checks)`: `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets` with no warning allowed, on Linux and for `aarch64-linux-android`, the target of Boite Server on Android | Linux x64 | a release |
+| `Rust core (checks)`: `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets` with no warning allowed, on Linux, for the program that draws the window's pages there (`boite-page`), and for `aarch64-linux-android`, the target of Boite Server on Android | Linux x64 | a release |
 | `Rust core (Windows x64 checks)`: the same clippy there | Windows x64 | a release |
-| `cargo test --workspace`: the crates, and the whole program at work with a data folder of its own, in the parts that `scripts/ci/rust-part.sh` makes | Linux x64 (2), Windows x64 (3), macOS arm64 (2) | a release |
+| `cargo test --workspace`: the crates, on Linux with a screen and `boite-page`, and the whole program at work with a data folder of its own, in the parts that `scripts/ci/rust-part.sh` makes | Linux x64 (2), Windows x64 (3), macOS arm64 (2) | a release |
 | `scripts/port/wire.ts`: all that these tests heard, against `packages/contracts` | Linux x64 | a release |
 | `scripts/port/update.ts`: a server of the TypeScript core updates itself to this one, and goes back | Linux x64 | a release |
 | `bun test scripts/dev` with this core: `bun run dev:instance`, which `ci.yml` tests with the TypeScript one | Linux x64 | a release |
@@ -1231,9 +1232,10 @@ wait is bounded at two hours: 35 minutes behind the main run ahead, 35 for the
 followed run and 35 for its rerun.
 
 `desktop.yml` builds and signs each desktop package once and tests what ships:
-installer regressions and native shell E2E on Windows, the installed Debian
-package, the extracted AppImage and the macOS bundle. The Rust tests are
-skipped because the commit's CI already ran them.
+installer regressions and the installed app on Windows, the installed Debian
+package, the extracted AppImage and the macOS bundle. The Rust tests of the shell
+are skipped because the commit's CI already ran them. The native shell E2E drives
+the web page of `apps/shell`, so it runs in CI and not on the window of a Nightly.
 
 Each of those jobs then runs `bun scripts/ci/feature-cut.ts` on the UI it just
 packaged: it fails when the bundle holds the marker of a feature cut from it

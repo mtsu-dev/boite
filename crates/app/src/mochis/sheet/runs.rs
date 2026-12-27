@@ -8,14 +8,16 @@ use crate::{
     form::{Field, Form, button_wide},
     models::Picker,
     sheet::{Look, press},
-    texts::{MODEL, TAKE_OUT, Text},
+    texts::{MODEL, PAUSED, TAKE_OUT, Text},
     theme::{Face, TEXT_BODY, Theme},
 };
 use api::{
-    MochiId,
+    AccountId, MochiId,
     composer::Choice,
-    mochis::{Config, Configure, ConfigureParams, GetConfig, Grant, GrantsParams, Selection, SetGrants},
-    team::Profile as Route,
+    mochis::{
+        Config, Configure, ConfigureParams, GetConfig, Grant, GrantsParams, Selection, SetGrants, Snapshot, Standing,
+    },
+    team::{Config as Helpers, Profile as Route},
 };
 use egui::{Rect, pos2, vec2};
 
@@ -26,13 +28,19 @@ const ALLOWED_HINT: Text = Text(
 );
 const ADD: Text = Text("Add model", "Ajouter un modèle");
 const ITS_MODEL: Text = Text("Its model", "Son modèle");
+const HELPERS_MODELS: Text = Text("Subagent models", "Modèles des sous-agents");
 const HELPERS: Text = Text("Allow subagents", "Autoriser les sous-agents");
 const ACCOUNTS: Text = Text("Account access", "Accès aux comptes");
 const ACCOUNTS_HINT: Text = Text(
     "Which accounts it may use, subagents included. Removing access stops the executions that use it.",
     "Quels comptes il peut utiliser, sous-agents compris. Retirer un accès arrête les exécutions qui s'en servent.",
 );
-const ENGINE: Text = Text("Background work", "Travail en arrière-plan");
+const EVERY_ACCOUNT_HINT: Text = Text(
+    "Which mochis may use each account, subagents included. Removing access stops the executions that use it.",
+    "Quels mochis peuvent utiliser chaque compte, sous-agents compris. Retirer un accès arrête les exécutions qui s'en servent.",
+);
+const EVERY_MOCHI: Text = Text("All mochis, including future mochis", "Tous les mochis, actuels et futurs");
+pub const ENGINE: Text = Text("Background work", "Travail en arrière-plan");
 const PROJECTS: Text = Text("Add projects", "Ajouter des projets");
 const PROJECTS_HINT: Text = Text(
     "The mochi can register a folder of this machine as a project when you allow it.",
@@ -95,7 +103,7 @@ pub fn pick(form: &mut Form, picker: &mut Picker, about: &str, now: &Choice) -> 
     let room = WIDE.min(form.ui.available_width() - 160.0);
     let rect = form.line(view.set.words.say(MODEL), about, room);
     let mut asked = Vec::new();
-    choices::show(form.ui, &view, now, picker, (rect.left_center(), room, rect.top() + 14.0), &mut asked);
+    choices::show(form.ui, &view, now, picker, (rect.left_center(), (room, room), rect.top() + 14.0), &mut asked);
     chosen(form, asked)
 }
 
@@ -104,7 +112,7 @@ fn configure(here: &Here, config: Config) -> Order {
     Order::tell::<Configure>(ConfigureParams { agent_id, expected_revision, config })
 }
 
-pub fn show(form: &mut Form, here: &Here, [picker, more]: &mut [Picker; 2]) {
+pub fn show(form: &mut Form, here: &Here, [picker, more, helpers]: &mut [Picker; 3]) {
     let words = form.view.set.words;
     let danger = form.view.set.theme.danger;
     let config = match form.view.store.facts.of::<GetConfig>() {
@@ -118,53 +126,81 @@ pub fn show(form: &mut Form, here: &Here, [picker, more]: &mut [Picker; 2]) {
         if let Some(chosen) = pick(form, picker, "", &choice(&config.default_route)) {
             let mut config = config.clone();
             config.default_route = selection(&chosen);
-            allow(form, &mut config, &chosen);
+            allow(form, &mut config.allowed_routes, &chosen);
             form.orders.push(configure(here, config));
         }
     });
-    form.card(words.say(ALLOWED), |form| allowed(form, here, config, more));
+    // Both lists can have the same model.
+    form.card(words.say(ALLOWED), |form| form.part("allowed", true, |form| allowed(form, here, config, more)));
+    form.card(words.say(HELPERS_MODELS), |form| form.part("helped", true, |form| helped(form, here, config, helpers)));
     accounts(form, here);
     form.card(words.say(ENGINE), |form| limits(form, here, config));
 }
 
-/// The models it may take beside its own, and whether it may have others work for it.
+/// The models it may take beside its own.
 fn allowed(form: &mut Form, here: &Here, config: &Config, more: &mut Picker) {
     let words = form.view.set.words;
     form.note(words.say(ALLOWED_HINT), form.view.set.theme.muted);
     for (nth, route) in config.allowed_routes.iter().enumerate() {
         let own = &config.default_route;
         let is_own = route.account_id == own.account_id && Some(&route.model) == own.model.as_ref();
-        if is_own {
-            form.told(&route.name, "", words.say(ITS_MODEL), 0.0);
-        } else if form.button(&route.name, "", words.say(TAKE_OUT), Look::Bare) {
-            let mut config = config.clone();
-            config.allowed_routes.remove(nth);
-            form.orders.push(configure(here, config));
-        }
+        form.part((route.account_id, &route.model), true, |form| {
+            if is_own {
+                form.told(&route.name, "", words.say(ITS_MODEL), 0.0);
+            } else if form.button(&route.name, "", words.say(TAKE_OUT), Look::Bare) {
+                let mut config = config.clone();
+                config.allowed_routes.remove(nth);
+                form.orders.push(configure(here, config));
+            }
+        });
     }
     if let Some(added) = add(form, more, &choice(&config.default_route)) {
         let mut config = config.clone();
-        allow(form, &mut config, &added);
-        form.orders.push(configure(here, config));
-    }
-    if form.switch(words.say(HELPERS), "", config.subagents.enabled) {
-        let mut config = config.clone();
-        config.subagents.enabled = !config.subagents.enabled;
+        allow(form, &mut config.allowed_routes, &added);
         form.orders.push(configure(here, config));
     }
 }
 
+/// Whether it may have others work for it, and on what.
+fn helped(form: &mut Form, here: &Here, config: &Config, more: &mut Picker) {
+    let (words, own) = (form.view.set.words, &config.subagents);
+    let put = |subagents| configure(here, Config { subagents, ..config.clone() });
+    if form.switch(words.say(HELPERS), "", own.enabled) {
+        form.orders.push(put(Helpers { enabled: !own.enabled, ..own.clone() }));
+    }
+    if !own.enabled {
+        return;
+    }
+    if form.switch(words.say(PAUSED), "", own.paused) {
+        form.orders.push(put(Helpers { paused: !own.paused, ..own.clone() }));
+    }
+    for (nth, route) in own.profiles.iter().enumerate() {
+        form.part((route.account_id, &route.model), true, |form| {
+            if form.button(&route.name, "", words.say(TAKE_OUT), Look::Bare) {
+                let mut subagents = own.clone();
+                subagents.profiles.remove(nth);
+                form.orders.push(put(subagents));
+            }
+        });
+    }
+    if let Some(added) = add(form, more, &choice(&config.default_route)) {
+        let mut subagents = own.clone();
+        allow(form, &mut subagents.profiles, &added);
+        form.orders.push(put(subagents));
+    }
+}
+
 /// Has the settings list a model, which it may not run on otherwise.
-fn allow(form: &Form, config: &mut Config, choice: &Choice) {
+fn allow(form: &Form, routes: &mut Vec<Route>, choice: &Choice) {
     let known = choices::model(form.view.store, choice);
     let Some(model) = choice.model.clone().or_else(|| known.map(|model| model.id.clone())) else {
         return;
     };
     let is_same = |route: &Route| route.account_id == choice.account_id && route.model == model;
-    if config.allowed_routes.iter().any(is_same) {
+    if routes.iter().any(is_same) {
         return;
     }
-    config.allowed_routes.push(Route {
+    routes.push(Route {
         id: format!("{}-{}", choice.account_id, model),
         name: known.map_or(&model, |known| &known.name).clone(),
         provider_id: choice.provider_id.clone(),
@@ -206,13 +242,50 @@ fn accounts(form: &mut Form, here: &Here) {
                 if !has {
                     ids.push(here.profile.id);
                 }
-                let mut grants = grants.clone();
-                grants.retain(|grant| grant.account_id != account.id);
-                grants.push(Grant { account_id: account.id, agent_ids: Some(ids) });
-                form.orders.push(Order::tell::<SetGrants>(GrantsParams { grants }));
+                form.orders.push(grant(here.known, account.id, Some(ids)));
             }
         }
     });
+}
+
+/// Which mochis may use each account, those to come among them.
+pub fn every_account(form: &mut Form, known: &Snapshot) {
+    let (words, store) = (form.view.set.words, form.view.store);
+    let mochis = || known.profiles.iter().filter(|profile| profile.own.status != Standing::Archived);
+    form.card(words.say(ACCOUNTS), |form| {
+        form.note(words.say(EVERY_ACCOUNT_HINT), form.view.set.theme.muted);
+        for account in &store.accounts {
+            let granted = known.account_grants.iter().find(|grant| grant.account_id == account.id);
+            let granted = granted.and_then(|grant| grant.agent_ids.as_ref());
+            let name = format!("{}, {}", store.agent(&account.provider_id), words.account(&account.label));
+            if form.switch(&name, words.say(EVERY_MOCHI), granted.is_none()) {
+                let some = granted.is_none().then(|| mochis().map(|profile| profile.id).collect());
+                form.orders.push(grant(known, account.id, some));
+            }
+            let Some(ids) = granted else { continue };
+            form.part(("mochis of", account.id), true, |form| {
+                form.inset(|form| {
+                    for profile in mochis() {
+                        let has = ids.contains(&profile.id);
+                        if form.pill(&profile.own.name, has).clicked() {
+                            let mut ids = ids.clone();
+                            ids.retain(|id| *id != profile.id);
+                            ids.extend((!has).then_some(profile.id));
+                            form.orders.push(grant(known, account.id, Some(ids)));
+                        }
+                    }
+                });
+            });
+        }
+    });
+}
+
+/// The same grants with another one for this account.
+fn grant(known: &Snapshot, account_id: AccountId, agent_ids: Option<Vec<MochiId>>) -> Order {
+    let mut grants = known.account_grants.clone();
+    grants.retain(|grant| grant.account_id != account_id);
+    grants.push(Grant { account_id, agent_ids });
+    Order::tell::<SetGrants>(GrantsParams { grants })
 }
 
 /// What it may do by itself, and spend.
@@ -220,7 +293,8 @@ fn limits(form: &mut Form, here: &Here, config: &Config) {
     let words = form.view.set.words;
     let mut changed = None;
     let on = [config.add_projects == Some(true), config.auto_memory != Some(false), config.nightly_tidy != Some(false)];
-    if form.switch(words.say(PROJECTS), words.say(PROJECTS_HINT), on[0]) {
+    let may = here.profile.builtin.is_none();
+    if may && form.switch(words.say(PROJECTS), words.say(PROJECTS_HINT), on[0]) {
         changed = Some(Config { add_projects: Some(!on[0]), ..config.clone() });
     }
     if form.switch(words.say(MEMORY), words.say(MEMORY_HINT), on[1]) {

@@ -55,7 +55,7 @@ pub struct Glyphs {
     letters: HashMap<(char, bool), Option<Letter>>,
     /// Those of the last frame.
     rows: HashMap<u64, Arc<Row>>,
-    dark: bool,
+    theme: u64,
     /// How full the atlas was. egui empties it once it is full.
     fill: f32,
 }
@@ -64,7 +64,7 @@ impl Glyphs {
     /// Measures the font for this screen, and forgets what no longer stands. Says whether it did.
     pub fn ready(&mut self, ctx: &Context, theme: &Theme) -> bool {
         let (pixel, fill) = (1.0 / ctx.pixels_per_point(), ctx.fonts(|fonts| fonts.font_atlas_fill_ratio()));
-        let holds = self.base.is_some() && self.pixel == pixel && self.dark == theme.is_dark() && fill >= self.fill;
+        let holds = self.base.is_some() && self.pixel == pixel && self.theme == theme.number() && fill >= self.fill;
         self.fill = fill;
         if holds {
             return false;
@@ -74,7 +74,7 @@ impl Glyphs {
         let natural = base.size();
         let snap = |value: f32| (value / pixel).round() * pixel;
         let cell = vec2(snap(natural.x), snap(natural.y));
-        *self = Self { cell, pixel, base: Some(base), dark: theme.is_dark(), fill, ..Self::default() };
+        *self = Self { cell, pixel, base: Some(base), theme: theme.number(), fill, ..Self::default() };
         self.above = snap((cell.y - natural.y) / 2.0);
         true
     }

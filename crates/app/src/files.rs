@@ -3,11 +3,15 @@
 use crate::{
     app::{Order, View},
     cut, menu,
+    shown::{Player, Want, Which, sound},
     texts::TAKE_OUT,
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
+    voice,
+    words::Words,
 };
 use anyhow::{Context as _, Result};
 use api::{
+    MessageId,
     attachments::{IMAGES, LARGEST, MOST},
     composer::Named,
     messages::{Attachment, Kind},
@@ -27,6 +31,8 @@ const SIDE: f32 = 42.0;
 const POINTS: u32 = 126;
 const GAP: f32 = 6.0;
 const NAME: f32 = 180.0;
+/// The width of a sound.
+const HEARD: f32 = 240.0;
 
 /// A file in a box.
 pub struct File {
@@ -35,6 +41,27 @@ pub struct File {
     name: Option<String>,
     named: Option<Named>,
     picture: Option<TextureHandle>,
+    /// The sound of one that was just said.
+    note: Option<Note>,
+}
+
+/// A recording that can be heard before it is sent. It is over when this goes.
+struct Note {
+    of: Which,
+    data: String,
+    player: Option<Player>,
+}
+
+impl Note {
+    fn hear(&mut self, ctx: &egui::Context, want: Want) {
+        let goes = self.player.as_ref().is_some_and(|player| match want {
+            Want::From(second) => player.to(second),
+            _ => player.turn(),
+        });
+        if !goes && let Ok(bytes) = BASE64_STANDARD.decode(&self.data) {
+            self.player = Some(Player::new(ctx, self.of, bytes, want.second()));
+        }
+    }
 }
 
 /// What a person gave.
@@ -136,12 +163,17 @@ impl File {
     /// One that is being read.
     pub fn coming(name: String) -> Self {
         static LAST: AtomicU64 = AtomicU64::new(0);
-        Self { number: LAST.fetch_add(1, Relaxed), name: Some(name), named: None, picture: None }
+        Self { number: LAST.fetch_add(1, Relaxed), name: Some(name), named: None, picture: None, note: None }
     }
 
     /// One the core has already.
     pub fn known(named: Named) -> Self {
         Self { named: Some(named.clone()), ..Self::coming(named.name.unwrap_or_default()) }
+    }
+
+    /// What a person just said, with its sound.
+    pub fn note(named: Named, data: String) -> Self {
+        Self { note: Some(Note { of: (MessageId::new(), 0), data, player: None }), ..Self::known(named) }
     }
 
     pub fn show(&mut self, ctx: &egui::Context, read: &mut Read) {
@@ -160,14 +192,27 @@ impl File {
         self.named.clone()
     }
 
+    /// What it is called for a person.
+    fn said(&self, words: &Words) -> String {
+        let name = self.name.as_deref().unwrap_or_default();
+        let note = voice::length(name).map(|lasts| lasts.round().max(1.0) as u64);
+        note.map_or_else(|| name.into(), |lasts| format!("{} {}:{:02}", words.say(voice::NOTE), lasts / 60, lasts % 60))
+    }
+
     fn width(&self, view: &View) -> f32 {
-        if self.picture.is_some() { SIDE } else { self.line(view).size().x.min(NAME) + 58.0 }
+        if self.note.is_some() {
+            HEARD
+        } else if self.picture.is_some() {
+            SIDE
+        } else {
+            self.line(view).size().x.min(NAME) + 58.0
+        }
     }
 
     fn line(&self, view: &View) -> std::sync::Arc<egui::Galley> {
         let theme = view.set.theme;
         let ink = if self.named.is_some() { theme.foreground } else { theme.suggestion };
-        let name = self.name.as_deref().unwrap_or_default();
+        let name = self.said(view.set.words);
         view.set.line(name, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY)
     }
 }
@@ -193,12 +238,16 @@ fn places(view: &View, files: &[File], width: f32) -> Vec<Rect> {
 }
 
 /// The files of a box, each with the way to take it out.
-pub fn show(ui: &Ui, view: &View, files: &[File], area: Rect, orders: &mut Vec<Order>) {
+pub fn show(ui: &Ui, view: &View, files: &mut [File], area: Rect, orders: &mut Vec<Order>) {
     let (set, theme) = (view.set, view.set.theme);
-    for (file, place) in files.iter().zip(places(view, files, area.width())) {
+    let places = places(view, files, area.width());
+    for (file, place) in files.iter_mut().zip(places) {
         let place = place.translate(area.min.to_vec2());
-        let name = file.name.as_deref().unwrap_or_default();
+        let name = file.said(set.words);
         match &file.picture {
+            _ if file.note.is_some() => {
+                ui.painter().rect_filled(place, RADIUS_MD, theme.card);
+            }
             Some(picture) => {
                 let ink = if file.named.is_some() { 1.0 } else { 0.5 };
                 egui::Image::new(picture)
@@ -214,11 +263,20 @@ pub fn show(ui: &Ui, view: &View, files: &[File], area: Rect, orders: &mut Vec<O
                     pos2(place.left() + 36.0, place.top()),
                     pos2(place.right() - 20.0, place.bottom()),
                 );
-                cut::line(ui, file.line(view), line, theme.card);
+                cut::line(ui, file.line(view), line);
             }
         }
         ui.painter().rect_stroke(place, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
-        ui.interact(place, Id::unique(("file", file.number)), Sense::hover()).on_hover_text(name);
+        ui.interact(place, Id::unique(("file", file.number)), Sense::hover()).on_hover_text(&name);
+        if let (Some(note), Some(own)) = (&mut file.note, &file.name) {
+            let mut wants = Vec::new();
+            sound::show(ui, set, place.with_max_x(place.right() - 18.0), (note.of, own), &mut wants);
+            for want in wants {
+                if let Order::File(_, want) = want {
+                    note.hear(ui.ctx(), want);
+                }
+            }
+        }
         let corner = pos2(place.right() - 9.0, place.top() + 9.0);
         ui.painter().circle_filled(corner, 8.0, theme.surface_2);
         let out = format!("{} {name}", set.words.say(TAKE_OUT));

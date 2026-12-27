@@ -35,15 +35,23 @@ pub fn root_of(db: &Db, thread: ThreadId) -> Result<ThreadId> {
 pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Run>> {
     let filter = "WHERE thread = ?1 ORDER BY data ->> 'createdAt' DESC, rowid DESC LIMIT ?2";
     let runs = view.rows::<Run>(filter, (root_of(view, thread_id)?, SHOWN))?;
-    runs.into_iter().map(|run| with_usage(view, run)).collect()
+    runs.into_iter().map(|run| shown(view, run)).collect()
 }
 
 pub fn get(view: &View, GetParams { thread_id, run_id }: GetParams) -> Result<Run> {
     let root = root_of(view, thread_id)?;
     match find(view, &run_id)?.filter(|run| run.root_thread_id == root) {
-        Some(run) => with_usage(view, run),
+        Some(run) => shown(view, run),
         None => Err(Error::Invalid(format!("runId: no workflow run {run_id} on this thread"))),
     }
+}
+
+/// A run with what is not written with it: why its conversation did not hear of its end, and what it used.
+fn shown(db: &Db, mut run: Run) -> Result<Run> {
+    let waits = matches!(run.status, RunStatus::Done | RunStatus::Failed) && !run.delivered;
+    let is_held = waits && team::paused(db, run.root_thread_id)?.is_some();
+    run.delivery_error = is_held.then(|| "Subagents are paused for this thread. Resume them to hand it over.".into());
+    with_usage(db, run)
 }
 
 /// What the turns of its steps used, those of the conversations that a retry replaced included.
@@ -190,6 +198,7 @@ fn new_run(
         launched_by,
         template_id: None,
         delivered: false,
+        delivery_error: None,
         failures_noticed: vec![],
         checkpoints_noticed: vec![],
         usage: Usage::default(),

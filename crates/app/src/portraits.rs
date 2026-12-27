@@ -6,7 +6,7 @@ use crate::{
     link::Link,
     order::State,
     pictures,
-    robots::Robot,
+    robots::{Family, Robot},
     sheet::Setter,
     store::News,
     theme::{Face, Theme},
@@ -47,6 +47,14 @@ pub struct Stand {
     pub round: f32,
 }
 
+impl Stand {
+    /// One that sleeps is fainter.
+    fn tint(self) -> Color32 {
+        let sleeps = self.asleep && matches!(self.state, State::Rests);
+        if sleeps { Color32::WHITE.gamma_multiply(0.7) } else { Color32::WHITE }
+    }
+}
+
 /// What was drawn, or came.
 #[derive(Clone, Default)]
 struct Known {
@@ -79,30 +87,38 @@ impl Portrait {
         }
     }
 
+    /// Its robot, also when it wears something else: it is what its person begins from.
+    pub fn robot(&self, id: MochiId) -> Robot {
+        match self {
+            Self::Robot(robot) | Self::Given(_, robot) => *robot,
+            Self::Letters(_) => Robot::drawn(&id.to_string()),
+        }
+    }
+
     /// Draws a small one, in greys and without its ring. Returns the same.
     pub fn small(&self, ui: &Ui, middle: Pos2) -> Option<String> {
+        self.sized(ui, middle, SMALL, false)
+    }
+
+    /// The same of another size, and with its colours when it is lit.
+    pub fn sized(&self, ui: &Ui, middle: Pos2, round: f32, lit: bool) -> Option<String> {
         let robot = match self {
             Self::Robot(robot) => robot,
             Self::Given(name, robot) => match given(ui.ctx(), name) {
                 Some(Given::Here(both)) => {
-                    paint(ui, &both[0], middle, SMALL);
+                    paint(ui, &both[usize::from(lit)], middle, round);
                     return None;
                 }
                 Some(Given::Asked | Given::Missing) => robot,
                 None => return Some(name.clone()),
             },
             Self::Letters(letters) => {
-                let font = FontId::new(SMALL, Face::Title.into());
+                let font = FontId::new(round, Face::Title.into());
                 ui.painter().text(middle, Align2::CENTER_CENTER, letters, font, Theme::of(ui.ctx()).foreground);
                 return None;
             }
         };
-        paint(
-            ui,
-            &drawn(ui, *robot, Stand { state: State::Rests, asleep: false, lit: false, round: ROUND }),
-            middle,
-            SMALL,
-        );
+        paint(ui, &drawn(ui, *robot, Stand { state: State::Rests, asleep: false, lit, round: ROUND }), middle, round);
         None
     }
 
@@ -114,18 +130,18 @@ impl Portrait {
             Self::Robot(robot) => Some(robot),
             Self::Given(name, robot) => match given(ui.ctx(), name) {
                 Some(Given::Here(both)) => {
-                    paint(ui, &both[usize::from(stand.lit)], middle, stand.round);
+                    seen(ui, &both[usize::from(stand.lit)], middle, stand.round, stand.tint());
                     None
                 }
                 Some(Given::Missing) => Some(robot),
                 before @ (Some(Given::Asked) | None) => {
-                    ui.painter().circle_filled(middle, ROUND, theme.surface_3);
+                    ui.painter().circle_filled(middle, stand.round, theme.surface_3);
                     asks = before.is_none().then(|| name.clone());
                     None
                 }
             },
             Self::Letters(letters) => {
-                ui.painter().circle_filled(middle, ROUND, theme.surface_3);
+                ui.painter().circle_filled(middle, stand.round, theme.surface_3);
                 let letters =
                     set.line(letters, Theme::text(Face::Title, stand.round * 0.75, theme.foreground), f32::INFINITY);
                 ui.painter().galley(middle - letters.size() / 2.0, letters, theme.foreground);
@@ -133,7 +149,7 @@ impl Portrait {
             }
         };
         if let Some(robot) = own {
-            paint(ui, &drawn(ui, *robot, stand), middle, stand.round);
+            seen(ui, &drawn(ui, *robot, stand), middle, stand.round, stand.tint());
         }
         let rest = own.map_or(theme.edge, |robot| faces::color(*robot).gamma_multiply(0.5));
         ui.painter().extend(ring(theme, stand, rest, middle));
@@ -148,8 +164,8 @@ fn ring(theme: &Theme, stand: Stand, rest: Color32, middle: Pos2) -> Vec<Shape> 
         State::Failed | State::Stopped => (theme.danger, false),
         State::Works | State::Awaits(_) => (theme.accent, false),
         State::New => (theme.foreground, false),
-        State::Queued => (theme.suggestion, true),
-        State::Rests if stand.asleep => (theme.suggestion, true),
+        State::Queued => (theme.muted.gamma_multiply(0.7), true),
+        State::Rests if stand.asleep => (theme.edge, true),
         State::Rests => (rest, false),
     };
     let (stroke, reach) = (Stroke::new(1.5, color), stand.round + RING);
@@ -157,9 +173,10 @@ fn ring(theme: &Theme, stand: Stand, rest: Color32, middle: Pos2) -> Vec<Shape> 
         return vec![Shape::circle_stroke(middle, reach, stroke)];
     }
     let around = (0..=72).map(|step| middle + reach * Vec2::angled(TAU * step as f32 / 72.0)).collect::<Vec<_>>();
-    // Twenty of them, so that the last one ends where the first begins.
-    let dash = TAU * reach / 20.0;
-    Shape::dashed_line(&around, stroke, dash * 0.4, dash * 0.6)
+    // A whole number of them, so that the last one ends where the first begins.
+    let whole = TAU * reach;
+    let (count, dash) = if stand.state == State::Queued { (10.0, whole * 0.04) } else { (14.0, whole * 0.02 + 1.5) };
+    Shape::dashed_line(&around, stroke, dash, whole / count - dash)
 }
 
 /// The robot, drawn once for each way it looks.
@@ -169,12 +186,22 @@ fn drawn(ui: &Ui, robot: Robot, stand: Stand) -> TextureHandle {
         State::Rests if stand.asleep => Mood::Asleep,
         State::Waits | State::Works | State::Awaits(_) | State::Queued | State::New | State::Rests => Mood::Awake,
     };
-    let side = (2.0 * ROUND * ui.pixels_per_point()).round() as u16;
-    let key = (robot, mood, side, stand.lit);
+    face(ui, (robot, mood, stand.lit), ROUND)
+}
+
+/// The robot of the house, where there is nothing else to show.
+pub fn house(ui: &Ui, middle: Pos2, round: f32) {
+    let robot = Robot { family: Family::Jelly, shape: 0, color: 6, eyes: 0, mouth: 1, top: 0, cheeks: 1, gear: 0 };
+    paint(ui, &face(ui, (robot, Mood::Awake, true), round), middle, round);
+}
+
+fn face(ui: &Ui, (robot, mood, lit): (Robot, Mood, bool), round: f32) -> TextureHandle {
+    let side = (2.0 * round * ui.pixels_per_point()).round() as u16;
+    let key = (robot, mood, side, lit);
     if let Some(known) = known(ui.ctx(), |known| known.robots.get(&key).cloned()) {
         return known;
     }
-    let texture = load(ui.ctx(), faces::draw(robot, mood, side, stand.lit));
+    let texture = load(ui.ctx(), faces::draw(robot, mood, side, lit));
     known(ui.ctx(), |known| known.robots.insert(key, texture.clone()));
     texture
 }
@@ -200,11 +227,16 @@ fn load(ctx: &Context, image: ColorImage) -> TextureHandle {
 
 /// The middle of it, cut to the disc.
 fn paint(ui: &Ui, texture: &TextureHandle, middle: Pos2, round: f32) {
+    seen(ui, texture, middle, round, Color32::WHITE);
+}
+
+/// The same behind a tint, as that of one that sleeps.
+fn seen(ui: &Ui, texture: &TextureHandle, middle: Pos2, round: f32, tint: Color32) {
     let place = Rect::from_center_size(middle, Vec2::splat(2.0 * round));
     let place = place.translate(place.min.round_to_pixels(ui.pixels_per_point()) - place.min);
     let size = texture.resolution_vec2();
     let part = Rect::from_center_size(pos2(0.5, 0.5), Vec2::splat(size.min_elem()) / size);
-    let disc = RectShape::filled(place, round, Color32::WHITE).with_texture(texture.id(), part);
+    let disc = RectShape::filled(place, round, tint).with_texture(texture.id(), part);
     ui.painter().add(disc);
 }
 

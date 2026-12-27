@@ -10,53 +10,182 @@ use api::{
 };
 use app::{App, Words};
 use client::Client;
-use egui::{Event, Key, Modifiers, PointerButton, Rect, accesskit::Role};
-use egui_kittest::{
-    Harness,
-    kittest::{self, NodeT, Queryable},
-};
-use serde_json::Value;
+use egui_kittest::Harness;
+use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
     net::TcpStream,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc::{Receiver, channel},
-    time::{Duration, Instant},
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        mpsc::{Receiver, channel},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[path = "window/afar.rs"]
+mod afar;
+#[path = "window/apps.rs"]
+mod apps;
+#[cfg(unix)]
+#[path = "window/asked.rs"]
+mod asked;
+#[path = "window/browser.rs"]
+mod browser;
+#[path = "window/cards.rs"]
+mod cards;
+#[path = "window/carried.rs"]
+mod carried;
 #[path = "window/categories.rs"]
 mod categories;
+#[path = "window/category.rs"]
+mod category;
+#[path = "window/changes.rs"]
+mod changes;
+#[path = "window/cold.rs"]
+mod cold;
 #[path = "window/commands.rs"]
 mod commands;
 #[path = "window/composer.rs"]
 mod composer;
+#[path = "window/context.rs"]
+mod context;
 #[path = "window/conversations.rs"]
 mod conversations;
+#[path = "window/crew.rs"]
+mod crew;
+#[path = "window/designs.rs"]
+mod designs;
+#[path = "window/desk.rs"]
+mod desk;
+#[path = "window/devices.rs"]
+mod devices;
 #[cfg(unix)]
+#[path = "window/early.rs"]
+mod early;
+#[path = "window/everywhere.rs"]
+mod everywhere;
+#[path = "window/extensions.rs"]
+mod extensions;
+#[path = "window/folds.rs"]
+mod folds;
+#[path = "window/follow.rs"]
+mod follow;
+#[path = "window/givesup.rs"]
+mod givesup;
+#[path = "window/hands.rs"]
+mod hands;
+#[path = "window/held.rs"]
+mod held;
+#[path = "window/incidents.rs"]
+mod incidents;
+#[path = "window/kept.rs"]
+mod kept;
 #[path = "window/links.rs"]
 mod links;
+#[path = "window/list.rs"]
+mod list;
+#[path = "window/looks.rs"]
+mod looks;
+#[path = "window/machine.rs"]
+mod machine;
+#[path = "window/machines.rs"]
+mod machines;
+#[path = "window/mention.rs"]
+mod mention;
 #[path = "window/mochis.rs"]
 mod mochis;
+#[path = "window/nearest.rs"]
+mod nearest;
+#[path = "window/open.rs"]
+mod open;
+#[path = "window/pages.rs"]
+mod pages;
 #[path = "window/panel.rs"]
 mod panel;
+#[path = "window/people.rs"]
+mod people;
+#[path = "window/points.rs"]
+mod points;
 #[cfg(unix)]
+#[path = "window/programs.rs"]
+mod programs;
+#[path = "window/reach.rs"]
+mod reach;
+#[path = "window/read.rs"]
+mod read;
+#[path = "window/reads.rs"]
+mod reads;
+#[path = "window/recall.rs"]
+mod recall;
+#[path = "window/regions.rs"]
+mod regions;
+#[path = "window/rows.rs"]
+mod rows;
 #[path = "window/settings.rs"]
 mod settings;
 #[path = "window/speed.rs"]
 mod speed;
+#[cfg(target_os = "linux")]
+#[path = "window/spelling.rs"]
+mod spelling;
+#[cfg(unix)]
+#[path = "window/spoken.rs"]
+mod spoken;
+#[path = "window/start.rs"]
+mod start;
+#[path = "window/starts.rs"]
+mod starts;
+#[path = "window/still.rs"]
+mod still;
+#[path = "window/surfs.rs"]
+mod surfs;
+#[path = "window/switches.rs"]
+mod switches;
+#[path = "window/tabs.rs"]
+mod tabs;
 #[cfg(unix)]
 #[path = "window/terminal.rs"]
 mod terminal;
+#[path = "window/told.rs"]
+mod told;
+#[path = "window/unlost.rs"]
+mod unlost;
+#[path = "window/unsent.rs"]
+mod unsent;
+#[path = "window/update.rs"]
+mod update;
+#[path = "window/voice.rs"]
+mod voice;
+#[path = "window/web.rs"]
+mod web;
+#[path = "window/welcome.rs"]
+mod welcome;
+#[path = "window/whip.rs"]
+mod whip;
 #[cfg(target_os = "linux")]
 #[path = "window/windows.rs"]
 mod windows;
 #[path = "window/work.rs"]
 mod work;
+#[path = "window/written.rs"]
+mod written;
 
 /// Far more than any of this takes on a machine that does ten other things: it only ends a test that is stuck.
 const STUCK: Duration = Duration::from_secs(60);
+
+/// Somebody worked in this window before, unless a test says how it was left.
+fn known(folder: &Path) {
+    let kept = folder.join("data/window.json");
+    let mut left: Value = fs::read(&kept).map_or(json!({}), |left| serde_json::from_slice(&left).unwrap());
+    let parts = left.as_object_mut().unwrap();
+    parts.entry("habits").or_insert(json!({ "settled": true }));
+    parts.entry("toured").or_insert(json!(8));
+    fs::create_dir_all(folder.join("data")).unwrap();
+    fs::write(kept, left.to_string()).unwrap();
+}
 
 struct Core {
     child: Child,
@@ -65,6 +194,16 @@ struct Core {
     client: Client,
     token: String,
     address: String,
+}
+
+/// Where it is between one and two in the afternoon. What is due at eight or nine is hours away there.
+fn afternoon() -> String {
+    let hours = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 3600;
+    // West of Greenwich has a plus in these names.
+    match (hours % 24) as i64 - 13 {
+        0 => "UTC".into(),
+        behind => format!("Etc/GMT{behind:+}"),
+    }
 }
 
 /// The program of the same build. Where Cargo puts a test, below the folder of the programs, is its own affair.
@@ -78,6 +217,37 @@ fn program() -> Option<PathBuf> {
         eprintln!("skipped: {name} is not built");
     }
     built
+}
+
+/// Starts the program on this folder, and waits until it says where it listens.
+fn run(program: &Path, folder: &Path, port: &str, pace: u32, env: Vec<(&'static str, String)>) -> Child {
+    let mut child = Command::new(program)
+        .args(["core", "--port", port])
+        // The agents of this machine are real, and the core waits for the version of each before it names any.
+        .env("BOITE_HOST_AGENTS", "0")
+        .env("TZ", afternoon())
+        .env("HOME", folder)
+        .env("USERPROFILE", folder)
+        .env("BOITE_DATA_DIR", folder.join("data"))
+        // What the team has to say is asked for at once, and no test goes to the internet for it.
+        .env("BOITE_ANNOUNCEMENTS_URL", "http://127.0.0.1:9")
+        .env("BOITE_GIT", folder.join("git"))
+        .env("BOITE_ECHO", "1")
+        .env("BOITE_ECHO_PACE", pace.to_string())
+        .envs(env)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
+    child
+}
+
+/// Where the core of this folder listens, and what opens it.
+fn opens_at(folder: &Path) -> (String, String) {
+    let core: Value = serde_json::from_slice(&fs::read(folder.join("data/core.json")).unwrap()).unwrap();
+    let address = format!("{}:{}", core["host"].as_str().unwrap(), core["port"]);
+    (address, core["token"].as_str().unwrap().into())
 }
 
 /// The window, and the news that it wants a frame, with how long it can wait for it.
@@ -96,37 +266,25 @@ impl Core {
         Self::among(name, pace, |_| Vec::new())
     }
 
-    /// One on a machine where something was put first, with what is said to the core of it.
+    /// The same on a machine where something was put first, with what is said to the core of it.
     fn among(name: &str, pace: u32, put: impl FnOnce(&Path) -> Vec<(&'static str, String)>) -> Option<Self> {
-        let program = program()?;
-        let folder = env::temp_dir().join(format!("boite-app-{name}-{}", std::process::id()));
-        // Two tests with one name would stop each other's core.
+        Some(Self::of(&program()?, name, pace, put))
+    }
+
+    fn of(program: &Path, name: &str, pace: u32, put: impl FnOnce(&Path) -> Vec<(&'static str, String)>) -> Self {
+        // Two tests may give one name to their cores.
+        static CORES: AtomicU32 = AtomicU32::new(0);
+        let number = CORES.fetch_add(1, Ordering::Relaxed);
+        let folder = env::temp_dir().join(format!("boite-app-{name}-{}-{number}", std::process::id()));
         fs::create_dir(&folder).unwrap();
         fs::create_dir(folder.join("site")).unwrap();
         let env = put(&folder);
-        let mut child = Command::new(program)
-            .args(["core", "--port", "0"])
-            // The agents of this machine are real, and the core waits for the version of each before it names any.
-            .env("BOITE_HOST_AGENTS", "0")
-            .envs(env)
-            .env("HOME", &folder)
-            .env("USERPROFILE", &folder)
-            .env("BOITE_DATA_DIR", folder.join("data"))
-            .env("BOITE_ECHO", "1")
-            .env("BOITE_ECHO_PACE", pace.to_string())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        known(&folder);
+        let child = run(program, &folder, "0", pace, env);
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
-        // It says where it listens, once it does.
-        BufReader::new(child.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
-        let core: Value = serde_json::from_slice(&fs::read(folder.join("data/core.json")).unwrap()).unwrap();
-        let address = format!("{}:{}", core["host"].as_str().unwrap(), core["port"]);
-        let token = core["token"].as_str().unwrap().to_string();
-        let joined = runtime.block_on(Client::connect(&format!("http://{address}"), &token, "test")).unwrap();
-        let (client, ..) = joined;
-        Some(Self { child, folder, runtime, client, token, address })
+        let (address, token) = opens_at(&folder);
+        let (client, ..) = runtime.block_on(Client::connect(&format!("http://{address}"), &token, "test")).unwrap();
+        Self { child, folder, runtime, client, token, address }
     }
 
     /// A conversation with this title, in which this was said.
@@ -180,11 +338,16 @@ impl Core {
     }
 
     fn window(&self) -> Window<'_> {
+        self.window_of(|app| app)
+    }
+
+    /// One that this was done to before it opened.
+    fn window_of(&self, dress: impl FnOnce(App) -> App) -> Window<'_> {
         let folder = self.folder.join("data");
         let harness = Harness::builder()
             .with_size([1280.0, 800.0])
             .with_step_dt(0.1)
-            .build_eframe(|cc| App::new(&cc.egui_ctx, folder, Words::of("en")).unwrap());
+            .build_eframe(|cc| dress(App::new(&cc.egui_ctx, folder, Words::of("en")).unwrap()));
         let (wake, woken) = channel();
         // The news that came before this line woke nobody.
         wake.send(Duration::ZERO).unwrap();
@@ -193,15 +356,27 @@ impl Core {
     }
 }
 
-impl Drop for Core {
-    fn drop(&mut self) {
+impl Core {
+    /// Ends it, and leaves its folder.
+    fn stop(&mut self) {
+        if self.child.try_wait().unwrap().is_some() {
+            return;
+        }
         // The core takes its host and its agents with it.
         let Self { token, address, .. } = self;
         let request = format!(
             "POST /shutdown HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
         );
         // One that hangs up before the answer is not heard.
-        let mut stream = TcpStream::connect(&*address).unwrap();
+        let Ok(mut stream) = TcpStream::connect(&*address) else {
+            // An update of the window ends it on Windows: its door closes first.
+            let start = Instant::now();
+            while self.child.try_wait().unwrap().is_none() {
+                assert!(start.elapsed() < STUCK, "it hears nobody, and stays");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            return;
+        };
         stream.write_all(request.as_bytes()).unwrap();
         let mut answer = String::new();
         BufReader::new(stream).read_line(&mut answer).unwrap();
@@ -210,119 +385,13 @@ impl Drop for Core {
             eprintln!("the core did not take the order: {answer}");
         }
         self.child.wait().unwrap();
-        // Windows keeps the folder of a program that ended a moment ago.
-        let _ = fs::remove_dir_all(&self.folder);
     }
 }
 
-impl Window<'_> {
-    /// Lets the window live until `done`, a frame each time it asks for one.
-    fn until(&mut self, what: &str, done: impl Fn(&Harness<App>) -> bool) {
-        let start = Instant::now();
-        while !done(&self.harness) {
-            // Something may move without end, and keep asking for frames.
-            let left = STUCK.saturating_sub(start.elapsed());
-            if left.is_zero() || self.woken.recv_timeout(left).is_err() {
-                panic!("never seen: {what}, in {:#?}", self.harness.root());
-            }
-            self.harness.step();
-        }
-    }
-
-    /// Lets what was written reach the core, which takes a pause in the writing.
-    fn wait(&mut self) {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(1) {
-            let _ = self.woken.recv_timeout(Duration::from_millis(50));
-            self.harness.step();
-        }
-    }
-
-    fn see(&mut self, text: &str) {
-        self.until(text, |window| window.query_all_by_label_contains(text).next().is_some());
-    }
-
-    fn gone(&mut self, name: &str) {
-        self.until(&format!("the end of {name}"), |window| window.query_by_label(name).is_none());
-    }
-
-    fn click(&mut self, name: &str) {
-        self.hit(name, |window| window.query_by_role_and_label(Role::Button, name).map(|button| button.rect()));
-    }
-
-    /// Clicks the last button that says this among other things.
-    fn press(&mut self, text: &str) {
-        let says = || kittest::By::new().role(Role::Button).label_contains(text);
-        self.hit(text, |window| window.query_all(says()).last().map(|button| button.rect()));
-    }
-
-    /// Clicks what is at this place once it stays there: the news of the core can move it away from the pointer, and
-    /// something else would take the click.
-    fn hit(&mut self, what: &str, place: impl Fn(&Harness<App>) -> Option<Rect>) {
-        let start = Instant::now();
-        let pos = loop {
-            self.until(what, |window| place(window).is_some());
-            let at = place(&self.harness).unwrap();
-            self.harness.event(Event::PointerMoved(at.center()));
-            self.harness.step();
-            if place(&self.harness) == Some(at) {
-                break at.center();
-            }
-            assert!(start.elapsed() < STUCK, "{what} never stays at its place");
-        };
-        for pressed in [true, false] {
-            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
-            self.harness.event(Event::PointerButton { pos, button, pressed, modifiers });
-        }
-        self.harness.step();
-    }
-
-    /// A key asks for no frame by itself here.
-    fn key(&mut self, with: Modifiers, key: Key) {
-        self.harness.key_press_modifiers(with, key);
-        self.harness.step();
-    }
-
-    /// Switches an experiment on, or off.
-    fn switch(&mut self, name: &str) {
-        self.click("Settings");
-        self.click("Experiments");
-        self.flip(name);
-        self.click("Back to conversations");
-        self.gone("Back to conversations");
-    }
-
-    /// Presses the switch of a setting.
-    fn flip(&mut self, name: &str) {
-        self.until(name, |window| window.query_by_role_and_label(Role::Switch, name).is_some());
-        let on = |window: &Harness<App>| {
-            window.query_by_role_and_label(Role::Switch, name).map(|switch| switch.accesskit_node().toggled())
-        };
-        let was = on(&self.harness);
-        self.harness.get_by_role_and_label(Role::Switch, name).click();
-        self.harness.step();
-        self.until("the switch turns", |window| on(window).is_some_and(|now| Some(now) != was));
-    }
-
-    fn hover(&mut self, name: &str) {
-        self.see(name);
-        self.harness.get_by_role_and_label(Role::Button, name).hover();
-        self.harness.step();
-        self.harness.step();
-    }
-
-    /// Asks something, and lets the agent say it again.
-    fn ask(&mut self, text: &str) {
-        self.write(text);
-        // The rail of the prompts says it too, on a button.
-        let said = || kittest::By::new().role(Role::Label).label_contains(text);
-        self.until("the question and its answer", |window| window.query_all(said()).count() == 2);
-        self.gone("Stop");
-    }
-
-    fn write(&mut self, text: &str) {
-        self.harness.get_by_role(Role::MultilineTextInput).type_text(text);
-        self.harness.step();
-        self.key(Modifiers::NONE, Key::Enter);
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.stop();
+        // Windows keeps the folder of a program that ended a moment ago.
+        let _ = fs::remove_dir_all(&self.folder);
     }
 }

@@ -1,36 +1,25 @@
 //! What the pages show besides settings: what is spent, what runs, the servers, the machines and the log.
 
-use super::{Page, accounts, hooks, quotas};
+use super::{
+    Page, accounts, archived, browser, diagnostics, hooks, keyboard, limits, policy, reach, resources, secrets, system,
+    tasks, telemetry, transcripts, usage, versions,
+};
 use crate::{
     app::Order,
-    chords,
     form::{Field, Form},
-    popover::meter,
     sheet::Look,
     store::Store,
-    texts::{BACK, COPY, FORWARD, MEMORY, OPEN, Text},
+    texts::{OPEN, Text},
     updates,
-    words::Words,
 };
 use api::{
-    Method, Refresh, Time,
+    Method,
     brain::{self, Config},
-    installs, keybindings,
-    logs::{self, Level},
-    resources,
-    update::{self, Phase},
-    usage::{self, HistoryParams},
+    update,
 };
-use egui::{Rect, vec2};
-use std::collections::BTreeMap;
 
-const DAY: i64 = 86_400_000;
 const ONE_READY: Text = Text("{} ready", "{} prêt");
 const READY: Text = Text("{} ready", "{} prêts");
-const SPENT: Text = Text("Last 30 days", "30 derniers jours");
-const NO_TURN: Text = Text("No turn finished in the last 30 days.", "Aucun tour terminé sur les 30 derniers jours.");
-const TURNS: Text = Text("{} turns", "{} tours");
-const TOKENS: Text = Text("{}k tokens", "{} k jetons");
 const FOLDER: Text = Text("Brain folder", "Dossier du cerveau");
 const FOLDER_HINT: Text = Text("Folder path", "Chemin du dossier");
 const SHARE: Text = Text("Share instructions automatically", "Partager les instructions automatiquement");
@@ -38,49 +27,49 @@ const SHARE_ABOUT: Text = Text(
     "Adds instructions and the skill catalog to each turn. Manual /skill commands stay available while the folder is connected.",
     "Ajoute les instructions et le catalogue de compétences à chaque tour. Les commandes /compétence restent disponibles tant que le dossier est connecté.",
 );
-const VERSION: Text = Text("Version", "Version");
-const SYSTEM: Text = Text("OS", "Système");
-const NAME: Text = Text("Machine name", "Nom de la machine");
-const LOOK: Text = Text("Check for updates", "Rechercher des mises à jour");
-const INSTALL: Text = Text("Install {}", "Installer {}");
-const BLOCKED: Text = Text(
-    "This version cannot read the data of the newer one yet.",
-    "Cette version ne sait pas encore lire les données de la nouvelle.",
-);
-const LIVE: Text = Text("Running now", "En cours");
-const IDLE: Text = Text("Nothing is running right now.", "Rien ne tourne en ce moment.");
-const PROCESSES: Text = Text("processes", "processus");
-const KILL: Text = Text("Kill tree", "Tuer l'arborescence");
-const LOG: Text = Text("Log", "Journal");
-const NO_LINE: Text = Text("The log is empty.", "Le journal est vide.");
-const COPY_LOG: Text = Text("Anonymized log", "Journal anonymisé");
 
 /// What stands over the settings of a page.
 pub fn above(form: &mut Form, page: Page) {
     match page {
         Page::Home => home(form),
         Page::Accounts => accounts::show(form),
-        Page::Limits => quotas(form),
-        Page::Usage => learned::<usage::History>(form, SPENT, spent),
+        Page::Limits => limits::show(form),
+        Page::Usage => usage::show(form),
         Page::Brain => learned::<brain::Get>(form, page.name(), brain),
-        Page::Keyboard => learned::<keybindings::Get>(form, page.name(), keys),
-        Page::Resources => learned::<resources::Machine>(form, MEMORY, memory),
-        Page::Machines => learned::<update::Get>(form, updates::TITLE, boite),
-        Page::Diagnostics => learned::<logs::Logs>(form, LOG, |form, all| log(form, all)),
-        Page::General | Page::Mcp | Page::Appearance | Page::Advanced | Page::Experiments => {}
+        Page::Keyboard => keyboard::show(form),
+        Page::Browser => browser::show(form),
+        Page::Machines => boites(form),
+        Page::Tasks => tasks::show(form),
+        Page::Diagnostics => diagnostics::show(form),
+        Page::General
+        | Page::Archived
+        | Page::Mcp
+        | Page::Extensions
+        | Page::Voice
+        | Page::Appearance
+        | Page::Advanced
+        | Page::Resources
+        | Page::Experiments => {}
     }
 }
 
 /// And what stands under them.
 pub fn below(form: &mut Form, page: Page) {
     match page {
+        Page::General => {
+            transcripts::show(form);
+            telemetry::show(form);
+            policy::show(form);
+        }
+        Page::Archived => archived::show(form),
+        Page::Accounts => secrets::show(form),
         Page::Brain => hooks::show(form),
-        Page::Resources => learned::<resources::List>(form, LIVE, |form, all| running(form, all)),
-        Page::Advanced => learned::<resources::Machine>(form, SYSTEM, |form, machine| {
-            let os = machine.os_label.as_ref().unwrap_or(&machine.os);
-            form.fact(form.view.set.words.say(SYSTEM), os);
-            form.fact(form.view.set.words.say(NAME), &machine.hostname);
-        }),
+        Page::Limits => limits::gateway::configure(form),
+        Page::Resources => resources::show(form),
+        Page::Advanced => {
+            reach::show(form);
+            system::show(form);
+        }
         _ => {}
     }
 }
@@ -100,7 +89,11 @@ fn home(form: &mut Form) {
     let ready = store.providers.iter().filter(|agent| agent.enabled && agent.available).count();
     let left = crate::limits::shown(store).into_iter().filter_map(|quota| {
         let window = crate::limits::first(quota)?;
-        Some(format!("{} {}", quota.label, words.fill(crate::texts::LEFT, words.share(crate::limits::left(window)))))
+        Some(format!(
+            "{} {}",
+            words.account(&quota.label),
+            words.fill(crate::texts::LEFT, words.share(crate::limits::left(window)))
+        ))
     });
     let limits = left.collect::<Vec<_>>().join(" · ");
     form.card("", |form| {
@@ -123,32 +116,6 @@ fn version(store: &Store) -> Option<String> {
     Some(format!("Boite {}", store.facts.known::<update::Get>()?.current_version))
 }
 
-/// The last thirty days, as one.
-pub fn month() -> HistoryParams {
-    let now = Time::now();
-    HistoryParams { edges: vec![Time(now.0 - 30 * DAY), now], provider_id: None, project_id: None }
-}
-
-fn spent(form: &mut Form, past: &usage::Past) {
-    let words = form.view.set.words;
-    let mut agents: BTreeMap<&str, (u64, u64, f64)> = BTreeMap::new();
-    for row in &past.rows {
-        let (turns, tokens, cost) = agents.entry(&row.provider_id).or_default();
-        let used = &row.usage;
-        *turns += row.turns;
-        *tokens += used.input_tokens + used.output_tokens + used.cache_read_tokens + used.cache_write_tokens;
-        *cost += used.cost_usd_equivalent.unwrap_or_default();
-    }
-    if agents.is_empty() {
-        return form.note(words.say(NO_TURN), form.view.set.theme.muted);
-    }
-    for (agent, (turns, tokens, cost)) in agents {
-        let cost = words.either(format!("${cost:.2}"), format!("{cost:.2} $").replace('.', ","));
-        let said = [words.fill(TURNS, turns), words.fill(TOKENS, tokens.div_ceil(1000)), cost].join(" · ");
-        form.fact(form.view.store.agent(agent), &said);
-    }
-}
-
 fn brain(form: &mut Form, status: &brain::Status) {
     let (words, now) = (form.view.set.words, &status.config);
     let field = Field { wide: 420.0, hint: words.say(FOLDER_HINT), ..Field::default() };
@@ -165,86 +132,15 @@ fn brain(form: &mut Form, status: &brain::Status) {
     });
 }
 
-/// The commands of the window and their keys, then what the file of a person says that makes no sense.
-fn keys(form: &mut Form, chosen: &keybindings::Keybindings) {
-    let words = form.view.set.words;
-    for command in chords::ALL {
-        let keys = form.view.store.chords.label(command.id, words.french);
-        form.fact(words.say(command.name), keys.as_deref().unwrap_or("-"));
-    }
-    for (name, keys) in [(words.say(BACK), "Alt \u{2190}"), (words.say(FORWARD), "Alt \u{2192}")] {
-        form.fact(name, keys);
-    }
-    chosen.errors.iter().for_each(|error| form.note(error, form.view.set.theme.danger));
-}
-
-/// The version of Boite that runs, and the newer one when there is one.
-fn boite(form: &mut Form, status: &update::Status) {
-    let words = form.view.set.words;
-    form.fact(words.say(VERSION), &status.current_version);
-    let newer = status.version.clone().filter(|_| matches!(status.phase, Phase::Available | Phase::Error));
-    if let Some(version) = newer {
-        if form.button(&words.fill(INSTALL, &version), "", words.say(updates::ALL), Look::Primary) {
-            form.orders.push(Order::tell::<update::Install>(update::InstallParams { version }));
-        }
-    } else if form.button(words.say(LOOK), "", words.say(LOOK), Look::Outline) {
-        form.orders.push(Order::learn::<update::Get>(Refresh { refresh: true }));
-        form.orders.push(Order::learn::<installs::Updates>(Refresh { refresh: true }));
-    }
-    if status.blocked.is_some() {
-        form.note(words.say(BLOCKED), form.view.set.theme.muted);
-    }
-    status.error.iter().for_each(|problem| form.note(problem, form.view.set.theme.danger));
-}
-
-fn memory(form: &mut Form, machine: &resources::MachineSnapshot) {
-    let (set, words, all) = (form.view.set, form.view.set.words, &machine.memory);
-    let used = all.total_bytes.saturating_sub(all.available_bytes.unwrap_or(all.total_bytes));
-    let share = used as f32 / all.total_bytes.max(1) as f32;
-    let said = format!("{} / {}", words.weight(used), words.weight(all.total_bytes));
-    let rect = form.told(words.say(MEMORY), "", &said, 320.0);
-    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), 7.0));
-    meter(form.ui, set.theme, track, share, set.theme.foreground, &format!("{}: {said}", words.say(MEMORY)));
-}
-
-fn running(form: &mut Form, all: &[resources::ThreadResources]) {
-    let words = form.view.set.words;
-    let mut all: Vec<_> = all.iter().filter(|one| one.load.processes > 0).collect();
-    all.sort_by_key(|one| std::cmp::Reverse(one.load.memory_bytes));
-    if all.is_empty() {
-        return form.note(words.say(IDLE), form.view.set.theme.muted);
-    }
-    for one in all {
-        let load = &one.load;
-        let said = format!("{} · {} {}", words.weight(load.memory_bytes), load.processes, words.say(PROCESSES));
-        form.part(one.thread_id, true, |form| {
-            if form.sure(&format!("{} · {said}", one.title), words.say(KILL)) {
-                form.orders.push(Order::change::<resources::KillTree>(api::threads::ThreadParams {
-                    thread_id: one.thread_id,
-                }));
-            }
-        });
-    }
-}
-
-fn log(form: &mut Form, records: &[logs::Record]) {
-    let (set, words) = (form.view.set, form.view.set.words);
-    if records.is_empty() {
-        return form.note(words.say(NO_LINE), set.theme.muted);
-    }
-    let said = |record: &logs::Record, words: &Words| {
-        let line = &record.line;
-        format!("{} · {} · {} · {}", words.moment(line.at), line.source, line.event, line.message)
+/// This program, when a package brought it, and the core where it has an update of its own.
+fn boites(form: &mut Form) {
+    let Some(state) = form.view.store.update.as_ref() else {
+        return learned::<update::Get>(form, updates::TITLE, versions::card);
     };
-    if form.button(words.say(COPY_LOG), "", words.say(COPY), Look::Outline) {
-        let all: Vec<_> = records.iter().map(|record| said(record, words)).collect();
-        form.orders.push(Order::Copy(all.join("\n")));
-    }
-    for record in records.iter().take(LINES) {
-        let broken = matches!(record.line.level, Level::Error);
-        form.note(&said(record, words), if broken { set.theme.danger } else { set.theme.muted });
+    let is_free = updates::is_free(form.view.store);
+    form.card(form.view.set.words.say(updates::TITLE), |form| updates::card::show(form, state, is_free));
+    let has_own = |status: &&update::Status| status.mode == update::Mode::Systemd;
+    if form.view.store.facts.known::<update::Get>().filter(has_own).is_some() {
+        learned::<update::Get>(form, versions::SERVER, versions::card);
     }
 }
-
-/// How many of the last lines of the log are shown.
-const LINES: usize = 60;

@@ -8,7 +8,7 @@ use crate::{
 use api::{
     ById, Empty, Time,
     core::Hello,
-    devices::{Pair, PairParams},
+    devices::{List, Pair, PairParams},
     group::{Get, GetTicket, Invite, Join, JoinParams, RevokeDevice, TicketParams},
     push::{self, Kind},
 };
@@ -27,6 +27,8 @@ async fn a_device_was_last_here_when_it_left_and_never_comes_back_once_removed()
     let seen = async |core: &Core| core.call::<Get>(Empty {}).await.unwrap().devices.remove(0);
     let here = seen(&core).await;
     assert_eq!((here.online, here.added_at.is_some()), (Some(true), true));
+    let let_in = core.call::<List>(Empty {}).await;
+    assert_eq!(here.sessions, let_in.iter().map(|session| session.id).collect::<Vec<_>>());
     drop(client);
     soon("it left just now", async || {
         let gone = seen(&core).await;

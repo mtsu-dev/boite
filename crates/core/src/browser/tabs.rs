@@ -50,6 +50,8 @@ pub struct Held {
     pub stuck: Option<Stuck>,
     /// The recording of it, until it is discarded.
     pub take: Option<Arc<Take>>,
+    /// A person began it: it does not end with the turn of an agent.
+    pub stays: bool,
     /// Whether its last one was thrown away with the turn that left it running.
     pub discarded: bool,
     /// What it shows was opened by a script: once that one is over, another may open its own there.
@@ -89,6 +91,7 @@ impl Conversation {
             question: None,
             stuck: None,
             take: None,
+            stays: false,
             discarded: false,
             spare: false,
         };

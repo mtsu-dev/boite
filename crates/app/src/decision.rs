@@ -1,7 +1,18 @@
 //! What an agent asks to do, by its act and its object: `Pousser main`, `Lancer npm`. The command itself stays under it.
 
-use crate::{runs::file, texts::Text, tool, words::Words};
-use api::{messages::Tool, permissions::Permission, steps::Deed};
+use crate::{
+    runs::file,
+    texts::{DENIED, OPEN_IT, Text},
+    theme::{Theme, icon},
+    tool,
+    words::Words,
+};
+use api::{
+    messages::{Decision, Tool},
+    permissions::Permission,
+    steps::Deed,
+};
+use egui::Color32;
 
 const ROOT: Text = Text("Run a command as root on this machine", "Lancer une commande en root sur cette machine");
 const COMMAND: Text = Text("Run a command", "Lancer une commande");
@@ -19,6 +30,47 @@ const PREPARES: [&str; 6] = ["add", "status", "diff", "log", "fetch", "show"];
 const ROOTS: [&str; 12] =
     ["src", "lib", "app", "apps", "packages", "test", "tests", "docs", "scripts", "crates", "assets", "public"];
 
+/// How what was asked for a call ended, the gravest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Verdict {
+    Denied,
+    /// The turn ended before the person said anything.
+    Unanswered,
+    Allowed,
+}
+
+impl Verdict {
+    pub fn of(decision: Option<Decision>, unanswered: Option<bool>) -> Option<Self> {
+        Some(match decision? {
+            Decision::Allow => Self::Allowed,
+            Decision::Deny if unanswered == Some(true) => Self::Unanswered,
+            Decision::Deny => Self::Denied,
+        })
+    }
+
+    pub const fn look(self, theme: &Theme) -> (char, Text, Color32) {
+        match self {
+            Self::Allowed => (icon::ALLOWED, Text("Allowed", "Autorisé"), theme.success),
+            Self::Denied => (icon::DENIED, DENIED, theme.danger),
+            Self::Unanswered => (icon::SHIELD_ASKS, Text("Not answered", "Sans réponse"), theme.muted),
+        }
+    }
+
+    /// The same before what it was about.
+    pub const fn receipt(self) -> Text {
+        match self {
+            Self::Allowed => Text("Allowed: {}", "Autorisé\u{a0}: {}"),
+            Self::Denied => Text("Denied: {}", "Refusé\u{a0}: {}"),
+            Self::Unanswered => Text("Not answered: {}", "Sans réponse\u{a0}: {}"),
+        }
+    }
+}
+
+/// What the call of a tool does, when nothing is known of it but its name.
+pub fn unnamed(words: &Words, tool: &str) -> String {
+    act(words, &Tool { name: tool.into(), ..Tool::default() })
+}
+
 /// Whether the call is a command run as root, on BoiteOS.
 pub fn is_root(asked: &Permission) -> bool {
     asked.tool_name == "RootCommand"
@@ -26,14 +78,16 @@ pub fn is_root(asked: &Permission) -> bool {
 
 pub fn title(words: &Words, asked: &Permission) -> String {
     let call = Tool { name: asked.tool_name.clone(), input: asked.input.clone(), ..Tool::default() };
-    let subject = tool::subject(&call);
-    if is_root(asked) {
-        return words.say(ROOT).into();
-    }
-    if let Some(line) = tool::command(&call) {
+    if is_root(asked) { words.say(ROOT).into() } else { act(words, &call) }
+}
+
+fn act(words: &Words, call: &Tool) -> String {
+    let subject = tool::subject(call);
+    if let Some(line) = tool::command(call) {
         return command(words, line);
     }
     match (Deed::named(&call.name), subject) {
+        (Some(Deed::Command), _) => words.say(COMMAND).into(),
         (Some(Deed::Edit), Some(path)) => words.fill(Text("Edit {}", "Modifier {}"), short(path)),
         (Some(Deed::Edit), None) => words.say(Text("Change files", "Modifier des fichiers")).into(),
         (Some(Deed::Agent), _) => words.say(Text("Start a helper agent", "Lancer un agent auxiliaire")).into(),
@@ -41,7 +95,7 @@ pub fn title(words: &Words, asked: &Permission) -> String {
         (Some(Deed::Search), Some(what)) => {
             words.fill(Text("Search the files for {}", "Chercher {} dans les fichiers"), what)
         }
-        (Some(Deed::Web), Some(url)) if url.starts_with("http") => words.fill(Text("Open {}", "Ouvrir {}"), host(url)),
+        (Some(Deed::Web), Some(url)) if url.starts_with("http") => words.fill(OPEN_IT, host(url)),
         (Some(Deed::Web), Some(what)) => words.fill(Text("Search the web for {}", "Chercher {} sur le web"), what),
         _ => words.fill(Text("Use the {} tool", "Utiliser l'outil {}"), &call.name),
     }

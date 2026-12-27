@@ -21,6 +21,18 @@ const ALONE: Text = Text("Alone", "Seul");
 const ASKS: Text = Text("Shows you and waits", "Vous montre et attend");
 const NEVER: Text = Text("Never, even with your go", "Jamais, même avec votre feu vert");
 const A_LINE: Text = Text("One rule per line", "Une règle par ligne");
+/// How many rules a list has at most, and how many letters a rule.
+const MANY: usize = 8;
+const LONG: usize = 120;
+const TOO_MANY: Text =
+    Text("{} rules here: keep 8 at most, one per line.", "{} règles ici\u{a0}: gardez-en 8 au plus, une par ligne.");
+const TOO_LONG: Text = Text(
+    "A rule holds 120 characters at most: shorten the longest one.",
+    "Une règle tient en 120 caractères au plus\u{a0}: raccourcissez la plus longue.",
+);
+const TWICE: Text =
+    Text("\"{}\" is listed twice: keep it once.", "«\u{a0}{}\u{a0}» figure deux fois\u{a0}: gardez-la une seule fois.");
+/// The core has them in English whatever the window speaks: two mochis that begin with them have the same ones.
 const PROPOSED: Text = Text(
     "read|search|prepare a fix or a draft|commit locally;push|merge|send a message or a mail|write to an outside service|touch a server|spend money;force-push|delete a conversation|read a password",
     "lire|chercher|préparer un correctif ou un brouillon|commiter en local;pousser|fusionner|envoyer un message ou un mail|écrire sur un service extérieur|toucher un serveur|dépenser;force-push|supprimer une conversation|lire un mot de passe",
@@ -30,6 +42,10 @@ const NO_RULES: Text =
 const PROPOSE: Text = Text("Start from the proposed lists", "Partir des listes proposées");
 
 const WRITES: Text = Text("When it writes to you", "Quand il vous écrit");
+const WRITES_HINT: Text = Text(
+    "Between your messages it works quietly and writes only as set here.",
+    "Entre vos messages, il travaille en silence et n'écrit que comme indiqué ici.",
+);
 const NOTIFY: Text = Text("Notify me", "Me prévenir");
 const NOTIFY_HINT: Text = Text("What it tells you between your messages.", "Ce qu'il vous dit entre vos messages.");
 const MODES: [(Notify, Text); 3] = [
@@ -53,10 +69,37 @@ const MORNING_HINT: Text = Text(
 const BRIEF: &str = "Morning brief: at most three short lines, in the user's language. \"For you\": start with overdue items, deadlines today, decisions and blockers. \"Moved\": what changed since yesterday on your desk and in projects named in your instructions or by the user (pull requests, threads, CI), from `boite threads` and your desk. \"I suggest\": one action. Check what you name. If nothing waits and nothing moved, reply with only `[quiet] <what you checked>`.";
 const NINE: &str = "09:00";
 
-pub fn proposed(words: &Words) -> Rights {
-    let mut lists = words.say(PROPOSED).split(';').map(|list| list.split('|').map(Into::into).collect());
+pub fn proposed() -> Rights {
+    let mut lists = PROPOSED.0.split(';').map(|list| list.split('|').map(Into::into).collect());
     let mut next = || lists.next().unwrap_or_default();
     Rights { alone: next(), ask: next(), never: next() }
+}
+
+/// A rule in another language when it is one of those proposed: as the window says it, or as the core has it.
+fn turned(words: &Words, rule: &str, is_shown: bool) -> String {
+    let rule = rule.split_whitespace().collect::<Vec<_>>().join(" ");
+    let all = |text: &'static str| text.split([';', '|']);
+    let [from, to] = if is_shown { [PROPOSED.0, words.say(PROPOSED)] } else { [words.say(PROPOSED), PROPOSED.0] };
+    let known = all(from).zip(all(to)).find(|(from, _)| from.to_lowercase() == rule.to_lowercase());
+    known.map_or(rule, |(_, to)| to.into())
+}
+
+/// The rules of a list as they were written, a line for each.
+fn read(words: &Words, written: &str) -> Vec<String> {
+    written.lines().map(|line| turned(words, line, false)).filter(|line| !line.is_empty()).collect()
+}
+
+/// Why the core would refuse this list.
+fn wrong(words: &Words, list: &[String]) -> Option<String> {
+    if list.len() > MANY {
+        return Some(words.fill(TOO_MANY, list.len()));
+    }
+    if list.iter().any(|rule| rule.chars().count() > LONG) {
+        return Some(words.say(TOO_LONG).into());
+    }
+    let twice =
+        |(nth, rule): &(usize, &String)| list[..*nth].iter().any(|one| one.to_lowercase() == rule.to_lowercase());
+    list.iter().enumerate().find(twice).map(|(_, rule)| words.fill(TWICE, turned(words, rule, true)))
 }
 
 /// When it tells its person, as a card about it says it.
@@ -65,41 +108,62 @@ pub fn notifies(words: &Words, mode: &Value) -> String {
     known.map_or_else(|| mode.to_string(), |(_, name)| words.say(*name).into())
 }
 
-/// The three lists, a rule per line. Gives them once one is another.
-pub fn lists(form: &mut Form, rights: &Rights) -> Option<Rights> {
+/// What one of the three lists is called, by its key.
+pub fn called(list: &str) -> Option<Text> {
+    match list {
+        "alone" => Some(ALONE),
+        "ask" => Some(ASKS),
+        "never" => Some(NEVER),
+        _ => None,
+    }
+}
+
+/// The three lists, a rule per line. Gives them once one is another, and says whether one cannot be taken as it is.
+pub fn lists(form: &mut Form, rights: &Rights) -> (Option<Rights>, bool) {
     let words = form.view.set.words;
-    let mut changed = None;
+    let (mut changed, mut is_wrong) = (None, false);
     form.card(words.say(MAY), |form| {
         form.note(words.say(MAY_HINT), form.view.set.theme.muted);
         if *rights == Rights::default()
             && form.button(words.say(NO_RULES), "", words.say(PROPOSE), crate::sheet::Look::Outline)
         {
-            changed = Some(proposed(words));
+            changed = Some(proposed());
         }
         for (nth, (name, list)) in
             [(ALONE, &rights.alone), (ASKS, &rights.ask), (NEVER, &rights.never)].iter().enumerate()
         {
-            let Some(written) = form.prose(words.say(*name), "", &list.join("\n"), words.say(A_LINE)) else {
-                continue;
-            };
-            let lines = written.lines().map(str::trim).filter(|line| !line.is_empty()).map(Into::into).collect();
+            let (name, own) = (words.say(*name), list.iter().map(|rule| turned(words, rule, true)).collect::<Vec<_>>());
+            let written = form.prose(name, "", &own.join("\n"), words.say(A_LINE));
+            let lines = written.as_deref().map(|written| read(words, written));
+            let problem = lines.as_deref().and_then(|lines| wrong(words, lines));
+            // The person mends them where they wrote them.
+            if let (Some(written), Some(_)) = (written, &problem) {
+                form.put_back(name, written);
+            }
+            let held = form.held(name).and_then(|held| wrong(words, &read(words, held)));
+            if let Some(problem) = held {
+                is_wrong = true;
+                form.remark(&problem, form.view.set.theme.danger);
+            }
+            let Some(lines) = lines.filter(|_| problem.is_none()) else { continue };
             let mut all = rights.clone();
             *[&mut all.alone, &mut all.ask, &mut all.never][nth] = lines;
             changed = Some(all);
         }
     });
-    changed
+    (changed, is_wrong)
 }
 
 pub fn rights(form: &mut Form, here: &Here) {
     let rights = here.profile.own.rights.clone().unwrap_or_default();
-    if let Some(changed) = lists(form, &rights) {
+    if let Some(changed) = lists(form, &rights).0 {
         form.orders.push(head::put(here, json!({ "rights": changed })));
     }
 }
 
 pub fn writes(form: &mut Form, here: &Here) {
     let (words, own) = (form.view.set.words, &here.profile.own);
+    form.about(words.say(WRITES_HINT));
     form.card(words.say(WRITES), |form| {
         let modes = MODES.map(|(mode, name)| (mode, words.say(name).to_string()));
         if let Some(mode) = form.pick(words.say(NOTIFY), words.say(NOTIFY_HINT), &modes, own.notify.unwrap_or_default())
@@ -162,4 +226,17 @@ fn morning(form: &mut Form, here: &Here) {
         thread_id: None,
         value: head::fields(value),
     }));
+}
+
+#[test]
+fn a_list_is_kept_in_english_and_what_the_core_refuses_is_said() {
+    let french = Words::of("fr");
+    assert_eq!(read(french, "Lire\n\n  pousser \nrelire  les tests"), ["read", "push", "relire les tests"]);
+    assert_eq!(turned(french, "force-push", true), "force-push");
+    assert_eq!(turned(french, "spend money", true), "dépenser");
+    assert_eq!(wrong(french, &["read".into(), "Read".into()]).unwrap(), french.fill(TWICE, "lire"));
+    assert_eq!(wrong(french, &vec!["é".repeat(LONG); 1]), None);
+    assert!(wrong(french, &["é".repeat(LONG + 1)]).is_some());
+    let nine: Vec<_> = (0..9).map(|nth| nth.to_string()).collect();
+    assert_eq!((wrong(french, &nine).is_some(), wrong(french, &nine[..8])), (true, None));
 }

@@ -123,6 +123,8 @@ pub fn start(app: &'static App, wanted: Wanted, grants: Option<&Value>) -> Resul
         });
         let done = done.await;
         let is_done = done.as_ref().is_ok_and(|done| *done);
+        // Whoever reads that it is there may use it at once: what takes time comes before, and still has it alone.
+        let regranted = shown::regrant(app, &id);
         {
             let mut state = app.plugins.lock();
             state.jobs.remove(&id);
@@ -135,7 +137,6 @@ pub fn start(app: &'static App, wanted: Wanted, grants: Option<&Value>) -> Resul
                 state.failures.insert(id.clone(), error.problem().message);
             }
         }
-        let regranted = shown::regrant(app, &id);
         drop(held);
         shown::tell(app, &id);
         if let Err(error) = regranted.and_then(|()| programs::resume(app, &id, false)) {

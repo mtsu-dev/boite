@@ -42,6 +42,7 @@ bun bench/core-day.ts <boite> # what a day writes, and what is left of it
 bun bench/page-aside.ts <boite> <built interface> [<another>] # a window beside a game
 bun bench/shell-at-rest.ts <boite-shell.exe> # Windows: the app covered, minimised, locked
 bun bench/shown-windows.ts <boite-shell.exe> # Windows: what Boite shows by itself
+bun bench/apps-beside.ts one=<boite-shell> other=<boite-shell> # start, memory and rest of two windows
 ```
 
 The audit records samples, workload limits and remaining candidates, including

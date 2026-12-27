@@ -4,22 +4,24 @@ use super::{App, PAGE, PAGE_BYTES, Shown};
 use crate::{
     ask::Ask,
     experiments::Experiment,
+    incidents,
     mochis::{Here, Sheet},
-    pages::mcp::signs,
+    pages::{Page, mcp::signs, sights},
+    panel, secret,
     store::{Change, Conversation, News, Said, page, readable},
     work::Source,
 };
 use api::{
-    ById, Empty, MessageId, Method, ProjectId, ThreadId, accounts,
+    ById, Empty, MessageId, Method, ProjectId, ThreadId, accounts, announcements, code,
     composer::{Key, ListPage, PageParams},
     installs, keybindings,
-    mcp::{Listed, Standing},
+    mcp::{Server, Standing},
     messages::{self, Light, Part},
-    mochis, permissions, projects, providers, pulls, questions,
+    mochis, permissions, policy, projects, providers, pulls, questions,
     rules::SomeId,
     settings,
     steps::{Steps, StepsParams},
-    team,
+    talk, team,
     threads::{self, Open},
     update,
 };
@@ -37,9 +39,12 @@ impl App {
             Ask::learn::<accounts::Quotas>(accounts::QuotasParams { refresh: false, request_id: None }),
             Ask::learn::<update::Get>(api::Refresh { refresh: false }),
             Ask::learn::<installs::Updates>(api::Refresh { refresh: false }),
+            Ask::learn::<policy::Get>(Empty {}),
+            Ask::learn::<announcements::List>(Empty {}),
         ] {
             errand.run(&self.link);
         }
+        self.ask_group();
         self.unsent(None);
         self.ask_page();
         self.mochis();
@@ -56,6 +61,7 @@ impl App {
     pub(super) fn requests(&self) {
         self.link.keep::<permissions::List>(threads::AboutParams::default(), Change::Permissions);
         self.link.keep::<questions::List>(threads::AboutParams::default(), Change::Questions);
+        secret::ask(&self.link);
     }
 
     /// What is written and not sent in every conversation, a page at a time: the list marks them.
@@ -70,13 +76,28 @@ impl App {
     pub(super) fn ask_page(&self) {
         if let Shown::Settings(page) = self.shown {
             page.asks().iter().for_each(|ask| ask.run(&self.link));
+            if page == Page::Machines {
+                sights::asks(&self.store).iter().for_each(|ask| ask.run(&self.link));
+            }
+        }
+        if self.shown == Shown::Incidents {
+            for (link, store) in self.linked() {
+                incidents::ask(&store.projects.iter().map(|project| project.id).collect::<Vec<_>>(), link);
+            }
         }
         self.ask_sheet();
     }
 
+    /// The incidents of these projects, while the page shows them.
+    pub(super) fn ask_incidents(&self, projects: Vec<ProjectId>) {
+        if self.on_screen() == Shown::Incidents {
+            incidents::ask(&projects, &self.link);
+        }
+    }
+
     /// Where the sign-in of each server stands, which has a question of its own.
-    pub(super) fn signs(&self, all: &Listed) {
-        for server in all.servers.iter().filter(|server| signs::has(server)) {
+    pub(super) fn signs<'a>(&self, all: impl IntoIterator<Item = &'a Server>) {
+        for server in all.into_iter().filter(|server| signs::has(server)) {
             let params = ById { id: server.id.clone() };
             self.link.keep::<Standing>(params, Change::Sign);
         }
@@ -88,21 +109,24 @@ impl App {
     }
 
     pub(super) fn mochis(&self) {
-        // Of one desk at most, that of the mochi in view.
+        // All the desks while the list shows them, else that of the mochi in view.
         let here = self.shown.thread().and_then(|thread| Here::of(&self.store, thread)).map(|here| here.profile.id);
-        let params = mochis::GetParams { desk: Some(here), ..Default::default() };
+        let params = mochis::GetParams { desk: self.sidebar.kept.mochis_shut.then_some(here), ..Default::default() };
         self.link.keep::<mochis::Get>(params, |known| Change::Mochis(Box::new(known)));
     }
 
     /// Every conversation, with those that are put away when the list shows some of them.
     pub(super) fn list(&self) {
-        let params = threads::ListParams { include_archived: self.sidebar.kept.display.done, ..Default::default() };
-        self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::Threads));
-        self.sidebar.put_away().into_iter().for_each(|project| self.put_away(project));
+        Ask::list(self.sidebar.kept.display.done).run(&self.link);
+        let own = self.sidebar.put_away().into_iter().filter(|project| self.store.project(*project).is_some());
+        own.for_each(|project| self.put_away(Some(project)));
+        if self.sidebar.shows_archived() {
+            self.put_away(None);
+        }
     }
 
-    pub(super) fn put_away(&self, project: ProjectId) {
-        let params = threads::ListParams { project_id: Some(project), include_archived: true };
+    pub(super) fn put_away(&self, project_id: Option<ProjectId>) {
+        let params = threads::ListParams { project_id, include_archived: true };
         self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::PutAway));
     }
 
@@ -135,14 +159,18 @@ impl App {
         let params = threads::GetParams {
             limit: Some(PAGE),
             max_bytes: Some(PAGE_BYTES),
-            open: Some(Open { previous, mark_read: true, requests: None }),
+            open: Some(Open { previous, mark_read: !self.hidden, requests: None }),
             ..threads::GetParams::page(thread_id)
         };
-        self.link.try_ask::<threads::Get>(params, |answer| {
-            News::read(answer, |snapshot| News::Opened(Box::new(Conversation::from(snapshot))))
+        let returns = self.hub.opens.is_some();
+        self.link.try_ask::<threads::Get>(params, move |answer| match answer {
+            // The person did not ask for it: the window goes elsewhere.
+            Err(problem) if returns && problem.code == code::NOT_FOUND => News::ThreadGone(thread_id, false),
+            answer => News::read(answer, |snapshot| News::Opened(Box::new(Conversation::from(snapshot)))),
         });
         self.requests();
         self.team(thread_id);
+        self.cut(thread_id);
         self.link.try_ask::<pulls::Linked>(pulls::LookParams { thread_id, refresh: false }, move |answer| {
             // There may be no way to ask GitHub.
             answer.map_or(News::Done, |pulls| News::Said(thread_id, Said::Pulls(pulls)))
@@ -153,6 +181,13 @@ impl App {
     pub(super) fn team(&self, thread_id: ThreadId) {
         self.link
             .ask::<team::Get>(threads::ThreadParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
+    }
+
+    /// Asks whether what it writes to others is held back.
+    pub(super) fn cut(&self, thread_id: ThreadId) {
+        self.link.try_ask::<talk::Get>(threads::ThreadParams { thread_id }, move |talk| {
+            talk.map_or(News::Done, |talk| News::Said(thread_id, Said::Cut(panel::is_cut(&talk))))
+        });
     }
 
     /// Asks what each of them did since they were given work.
@@ -171,8 +206,21 @@ impl App {
         let (limit, max_bytes, light) = (Some(PAGE), Some(PAGE_BYTES), Light::PAGE);
         let params =
             messages::ListParams { thread_id, before: Some(before), after: None, from: None, limit, max_bytes, light };
-        self.link
-            .ask::<messages::List>(params, move |older| News::Older(thread_id, page(&older.messages), older.before));
+        self.link.try_ask::<messages::List>(params, move |older| {
+            let older = older.map(|older| (page(&older.messages), older.before));
+            News::Older(thread_id, before, older.map_err(|problem| problem.message))
+        });
+    }
+
+    /// Fetches the plans of a page, which are read without being opened.
+    pub(super) fn plans(&self) {
+        let messages = self.store.open.iter().flat_map(|open| &open.messages);
+        for message in messages {
+            let parts = message.parts.iter().enumerate().filter(|(_, part)| crate::plan::comes(part));
+            for (index, _) in parts {
+                self.complete((message.head.id, index));
+            }
+        }
     }
 
     /// Fetches all of a part that a person opened, when the page only had a light copy of it.

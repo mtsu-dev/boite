@@ -1,0 +1,31 @@
+import { expect, test } from 'bun:test';
+import manifest from '../../../package.json';
+import { asked, control, NATIVE } from './bundle.ts';
+import { own } from './licenses.ts';
+
+test('the packages are those of the web window until somebody says otherwise', () => {
+  expect(Object.keys(manifest.boite)).toEqual(['core']);
+  expect(NATIVE).toBe(false);
+});
+
+test('the kinds of package are read apart from what the bundler takes', () => {
+  const configs = ['--config', 'src-tauri/tauri.bundle.conf.json'];
+  expect(asked(['build', ...configs])).toEqual({ bundles: null, rest: configs, bundle: true });
+  expect(asked(['bundle', ...configs, '--bundles', 'app,dmg', '--verbose'])).toEqual({ bundles: ['app', 'dmg'], rest: [...configs, '--verbose'], bundle: true });
+  expect(asked(['build', '--no-bundle'])).toEqual({ bundles: null, rest: [], bundle: false });
+});
+
+test('a Debian package asks for the web view of its pages, and for no GTK of its window', () => {
+  const before = ['Package: boite', 'Version: 1', 'Depends: xdg-utils, libwebkit2gtk-4.1-0, libgtk-3-0', 'Description: Boite', ' More of it.', ''].join('\n');
+  const after = control(before);
+  expect(after).not.toMatch(/libgtk/);
+  expect(after).toMatch(/^Package: boite\nVersion: 1\nDepends: libasound2 \| libasound2t64, .*xdg-utils, libwebkit2gtk-4\.1-0\nRecommends: pkexec \| policykit-1\nDescription: Boite\n More of it\.\n$/);
+});
+
+test('the licences of the window are those that its core does not have', () => {
+  const crate = (id: string, source: string | null = 'crates.io') => ({ id, name: id, version: '1.0.0', source, license: 'MIT', authors: [], repository: null, manifest_path: '' });
+  const node = (id: string, ...deps: string[]) => ({ id, deps: deps.map((pkg) => ({ pkg, dep_kinds: [{ kind: null }] })) });
+  const packages = [crate('boite-cli', null), crate('boite-app', null), crate('serde'), crate('egui'), crate('axum')];
+  const nodes = [node('boite-cli', 'serde', 'axum'), node('boite-app', 'serde', 'egui'), node('serde'), node('egui'), node('axum')];
+  expect(own({ packages, resolve: { nodes } }).map(({ name }) => name)).toEqual(['egui']);
+});

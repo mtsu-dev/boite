@@ -54,13 +54,17 @@ jobs:
           components: clippy, rustfmt
           targets: aarch64-linux-android
       - name: Install what the window links
-        run: bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libfontconfig1-dev libwayland-dev
+        run: bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libasound2-dev libfontconfig1-dev libwayland-dev libwebkit2gtk-4.1-dev
       - name: Format
         run: cargo fmt --all --check
       # Each check says its own even when the one before failed.
       - name: Clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --locked --quiet --workspace --all-targets -- -D warnings
+      # Apart, or its feature would have the whole workspace link WebKitGTK.
+      - name: Clippy, on what draws the pages on Linux
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --quiet --package boite-page --all-targets --features webkit -- -D warnings
       # The release packs a core for Boite Server on Android (apps/shell/scripts/build-core.ts).
       - name: Clippy, on Android
         if: ${{ !cancelled() }}
@@ -114,7 +118,7 @@ jobs:
       - name: What the window links, what closes a room, and a screen
         run: |
           bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libfontconfig1-dev libwayland-dev libcap-dev \
-            xvfb dbus-daemon dbus-bin at-spi2-core openbox x11-utils x11-apps
+            libwebkit2gtk-4.1-dev libxkbcommon-x11-0 xvfb dbus-daemon dbus-bin at-spi2-core openbox x11-utils x11-apps
           bun packages/core/bin/install-linux-sandbox.ts "$RUNNER_TEMP/bin/bwrap"
           # Ubuntu keeps namespaces from whoever is not root.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

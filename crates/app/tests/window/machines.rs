@@ -1,0 +1,189 @@
+//! A window that speaks to two machines or more, each with a real core.
+
+use super::{Core, opens_at, program, run, told::Desk};
+use api::{Empty, devices, group};
+use app::notices::Heard;
+use client::Client;
+use egui::{Key, Modifiers, accesskit::Role};
+use egui_kittest::kittest::{NodeT, Queryable};
+use serde_json::{Value, json};
+use std::fs;
+
+impl Core {
+    /// Puts this machine in the group of another one, as the page of the machines does it.
+    pub(super) fn joins(&self, other: &Self) {
+        let link = other.runtime.block_on(other.client.call::<group::AddDevice>(&Empty {})).unwrap().url;
+        self.runtime.block_on(self.client.call::<group::Join>(&group::JoinParams { invite: link })).unwrap();
+    }
+
+    /// The person of this window calls another machine that, since before it opened.
+    pub(super) fn calls(&self, other: &Self, name: &str) {
+        let id = other.runtime.block_on(other.client.call::<group::Get>(&Empty {})).unwrap().unwrap().own;
+        let path = self.folder.join("data/window.json");
+        let mut kept: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        kept["machines"][id] = json!({ "name": name });
+        fs::write(path, kept.to_string()).unwrap();
+    }
+
+    /// Starts again where it was.
+    pub(super) fn returns(&mut self) {
+        let port = self.address.rsplit(':').next().unwrap();
+        self.child = run(&program().unwrap(), &self.folder, port, 0, Vec::new());
+        (self.address, self.token) = opens_at(&self.folder);
+        let at = format!("http://{}", self.address);
+        self.client = self.runtime.block_on(Client::connect(&at, &self.token, "test")).unwrap().0;
+    }
+
+    /// Nobody who has a key of this machine comes in any longer.
+    pub(super) fn sends_all_away(&self) {
+        let all = self.runtime.block_on(self.client.call::<devices::List>(&Empty {})).unwrap();
+        assert!(!all.is_empty());
+        for one in all {
+            let params = devices::RevokeParams { session_id: one.id };
+            self.runtime.block_on(self.client.call::<devices::Revoke>(&params)).unwrap();
+        }
+    }
+}
+
+impl Desk {
+    /// Presses on the notice that has this in it, as a person does.
+    fn takes(&self, text: &str) {
+        let to = self.shown().into_iter().find(|notice| format!("{}: {}", notice.title, notice.body).contains(text));
+        self.hears(Heard::Pressed(to.expect("a notice").to));
+    }
+}
+
+#[test]
+fn a_person_goes_to_a_conversation_of_another_machine_and_back() {
+    let Some(core) = Core::paced("two", 0) else { return };
+    let Some(other) = Core::paced("two-other", 0) else { return };
+    core.joins(&other);
+    core.rests(core.conversation("Here", "Hello from here"));
+    let desk = Desk::default();
+    let mut window = core.window_of(|app| desk.put(app));
+    window.click("Here");
+    window.see("Hello from here");
+    // Nothing waits here: the count is that of both.
+    let there = other.conversation("There", "/ask Which one there?");
+    window.until("the question of the other", |_| desk.counts() == Some(1));
+    window.until("its notice", |_| desk.told().iter().any(|told| told.contains("Which one there?")));
+    desk.takes("Which one there?");
+    window.see("Which one there?");
+    assert!(window.harness.query_by_label_contains("Hello from here").is_none(), "one conversation is on screen");
+    // It answers there, by the window of this computer.
+    window.click("Skip question");
+    window.until("the end of the question", |_| desk.counts() == Some(0));
+    other.rests(there);
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+    window.see("Hello from here");
+
+    // What opens the other machine is kept for the next time, and for nobody else.
+    let id = fs::read_dir(core.folder.join("data/machines")).unwrap().next().unwrap().unwrap().path();
+    let key = id.join("key");
+    assert!(key.is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert!(!desk.shown().is_empty() && !format!("{:?}", desk.shown()).contains(&fs::read_to_string(key).unwrap()));
+}
+
+#[test]
+fn a_machine_that_is_off_holds_nothing_up() {
+    let Some(core) = Core::paced("off", 0) else { return };
+    let Some(other) = Core::paced("off-other", 0) else { return };
+    core.joins(&other);
+    core.rests(core.conversation("Here", "Hello from here"));
+    drop(other);
+    let mut window = core.window();
+    window.click("Here");
+    window.see("Hello from here");
+    window.ask("Still quick");
+}
+
+#[test]
+fn the_list_has_what_every_machine_has() {
+    let Some(core) = Core::paced("all", 0) else { return };
+    let Some(other) = Core::paced("all-other", 0) else { return };
+    let Some(third) = Core::paced("all-third", 0) else { return };
+    core.joins(&other);
+    third.joins(&other);
+    for (core, name, count) in [(&core, "Garden", 0), (&other, "Cellar", 0), (&third, "Shed", 1)] {
+        core.quiet(name, count);
+    }
+    core.rests(core.conversation("Here", "Hello from here"));
+    other.rests(other.conversation("There", "Hello from there"));
+    core.calls(&other, "Attic");
+    core.calls(&third, "Boat");
+    let mut window = core.window();
+    for name in ["Garden", "Cellar", "Shed", "Here", "There"] {
+        window.see(name);
+    }
+    // Two projects have one name: each says where it is.
+    window.see("Attic");
+    window.click("Here");
+    window.see("Hello from here");
+    // The one that was spoken to last is above.
+    window.key(Modifiers::ALT, Key::ArrowUp);
+    window.see("Hello from there");
+    window.ask("And this goes there");
+    assert!(core.threads().iter().all(|thread| thread.title != "There"));
+
+    // One machine alone, then all of them again.
+    window.click("Machines");
+    window.take(Role::CheckBox, "Attic: Connected");
+    window.gone("Garden");
+    window.gone("Shed");
+    window.see("Cellar");
+    window.click("Machines");
+    window.take(Role::CheckBox, "All machines");
+    window.see("Garden");
+    window.see("Shed");
+}
+
+#[test]
+fn a_machine_that_goes_away_says_so_and_comes_back() {
+    let Some(core) = Core::paced("away", 0) else { return };
+    let Some(mut other) = Core::paced("away-other", 0) else { return };
+    core.joins(&other);
+    core.calls(&other, "Attic");
+    core.rests(core.conversation("Here", "Hello from here"));
+    other.rests(other.conversation("There", "Hello from there"));
+    let mut window = core.window();
+    window.click("There");
+    window.see("Hello from there");
+    other.stop();
+    window.see("Attic is offline");
+    window.see("Reconnect: Attic");
+    window.until("what becomes of a message", |window| {
+        window.get_by_role(Role::MultilineTextInput).accesskit_node().placeholder() == Some("Sends when Attic is back")
+    });
+    // What was said stays, and the first one goes on.
+    window.see("Hello from there");
+    window.click("Here");
+    window.ask("Still here");
+    other.returns();
+    window.until("the machine again", |window| window.query_all_by_label_contains("Attic is offline").next().is_none());
+    window.click("There");
+    window.ask("Back again");
+}
+
+#[test]
+fn a_machine_that_turned_this_one_away_is_added_again_where_it_says_so() {
+    let Some(core) = Core::paced("lost", 0) else { return };
+    let Some(other) = Core::paced("lost-other", 0) else { return };
+    core.joins(&other);
+    core.calls(&other, "Attic");
+    other.rests(other.conversation("There", "Hello from there"));
+    let mut window = core.window();
+    window.click("There");
+    window.see("Hello from there");
+    other.sends_all_away();
+    window.see("Attic no longer lets this computer in");
+    window.click("Add again: Attic");
+    window.until("the machine again", |window| {
+        window.query_all_by_label_contains("no longer lets this computer in").next().is_none()
+    });
+    window.ask("In again");
+}

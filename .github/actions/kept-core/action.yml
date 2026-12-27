@@ -15,9 +15,9 @@ outputs:
 runs:
   using: composite
   steps:
-    # All that is compiled in it, and how: the tests of the crates are not.
+    # All that is compiled in it, and how: the tests of the crates and the native window are not.
     - id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ${{ inputs.path }}
-        key: core-${{ inputs.name }}-${{ hashFiles('crates/**', '!crates/*/tests/**', 'Cargo.*', '.cargo/**', 'package.json', 'packages/contracts/src/**', 'packages/core/src/**', 'packages/core/vendor/**', 'apps/shell/src-tauri/tauri.conf.json', 'apps/shell/scripts/build-core.ts') }}
+        key: core-${{ inputs.name }}-${{ hashFiles('crates/**', '!crates/*/tests/**', '!crates/app/**', '!crates/page/**', 'Cargo.*', '.cargo/**', 'package.json', 'packages/contracts/src/**', 'packages/core/src/**', 'packages/core/vendor/**', 'apps/shell/src-tauri/tauri.conf.json', 'apps/shell/scripts/build-core.ts') }}
