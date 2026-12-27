@@ -489,6 +489,11 @@ every change sends `project.categories`, and a placed project carries
 without case. Removing a category leaves its projects in none. In a Release
 the core reads categories and refuses every write (field `experiment`).
 
+A machine out of reach at launch draws its categories from the startup copy
+(`StartupList.categories`). One that is not connected keeps its categories in the list
+but is sent no new order, so the order comes from the machines that answer
+(`categorize`, `orderCategories`).
+
 Agents go through `agent.projectCategories` (`boite projects categories`,
 `boite projects category add|rename|remove|order|set|clear`): a mochi moves only
 active projects outside drafts, including when a category is deleted, and

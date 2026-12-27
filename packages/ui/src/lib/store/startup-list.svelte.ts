@@ -123,6 +123,8 @@ export class StartupListState {
     rows: { projects: Set<string>; threads: Set<string> };
     /** The agents the copy put in the Store, as it holds them, until the machine lists its own (`agentsLoaded`). */
     agents: ShownAgents | null;
+    /** The project categories the copy put in the Store, until the machine's own replace that list (`#showsCategories`). */
+    categories: StartupList['categories'];
   } | null = null;
   /** The copy held the machine's whole list: its rows, or null when they are the ones on screen, until the live list or a purge. */
   #kept: Kept | null = null;
@@ -311,11 +313,12 @@ export class StartupListState {
           scope, machine, principal: list.principal, keys, folds: store.visible && list.layout?.folds !== undefined,
           projects: true, threads: true, history: new Set(this.history.map(row => row.id)),
           rows: { projects: new Set(list.projects.map(project => project.id)), threads: new Set(list.threads.map(row => row.id)) },
-          agents: this.#showAgents(list.agents)
+          agents: this.#showAgents(list.agents), categories: list.categories
         };
         this.#hold({ machine, principal: list.principal, at: list.at });
         store.projects = list.projects;
         store.collapsedProjects = list.collapsed;
+        if (list.categories) store.projectCategories = list.categories;
         store.threads = list.threads;
         this.painted = true;
       }
@@ -423,7 +426,13 @@ export class StartupListState {
   /** Every part the copy showed was answered live: a purge has nothing of it left to take off. */
   #settlePreview(): void {
     const preview = this.#preview;
-    if (preview && this.#verified && !preview.projects && !preview.threads && !preview.history.size && !this.#showsAgents(preview.agents)) this.#preview = null;
+    if (preview && this.#verified && !preview.projects && !preview.threads && !preview.history.size && !this.#showsAgents(preview.agents) && !this.#showsCategories()) this.#preview = null;
+  }
+
+  /** The categories on screen are still the copy's: the machine answers them after its projects. */
+  #showsCategories(): boolean {
+    const kept = this.#preview?.categories;
+    return !!kept?.length && this.ctx.store.projectCategories === kept;
   }
 
   #showsAgents(agents: ShownAgents | null): boolean {
@@ -647,7 +656,9 @@ export class StartupListState {
     const history = this.history.filter(({ id }) => !(this.#preview && this.#preview.scope !== scope && this.#preview.history.has(id)))
       .map(saved => live.get(saved.id) ?? saved)
       .filter(row => row.archived && !row.incognito && !row.incognitoParent && row.projectId && projectIds.has(row.projectId));
-    const { plain, open, agents } = yield* listPayload({ principal, at: this.#heardAt, projectIdentity: { hostname, dataDir, channel }, layout, projects, collapsed: [...store.collapsedProjects] },
+    // Categories still the copy's are written back only into the copy's own scope.
+    const categories = this.#showsCategories() && this.#preview?.scope !== scope ? undefined : store.projectCategories;
+    const { plain, open, agents } = yield* listPayload({ principal, at: this.#heardAt, projectIdentity: { hostname, dataDir, channel }, layout, projects, collapsed: [...store.collapsedProjects], categories },
       [...live.values()], id, history, openKept => this.#keptAgents(openKept ? shown : null, scope), since);
     if (!current()) return;
     void keep(plain).then(kept => {
@@ -672,6 +683,7 @@ export class StartupListState {
     if (preview.folds && store.visible) projectThreadView.resetFolds();
     store.projects = [];
     store.collapsedProjects = [];
+    store.projectCategories = [];
     store.threads = [];
     this.#dropAgents(preview.agents);
     threads.clearStartup();
@@ -709,6 +721,7 @@ export class StartupListState {
       }
       if (preview.threads) store.threads = store.threads.filter(row => !preview.rows.threads.has(row.id));
       this.#dropAgents(preview.agents);
+      if (this.#showsCategories()) store.projectCategories = [];
       this.#preview = null;
       this.#shownOpen = null;
     }
