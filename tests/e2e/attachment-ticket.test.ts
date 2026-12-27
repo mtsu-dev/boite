@@ -50,7 +50,7 @@ test('the attachment viewer reads an original URL on desktop and phone with eith
           await page.click('[data-testid=image-open]');
           const viewer = '[data-testid=image-viewer] img';
           await page.waitFor(`document.querySelector('${viewer}')?.naturalWidth === 192`);
-          expect(await page.evaluate(`getComputedStyle(document.querySelector('[data-testid=image-open] img')).filter`)).toContain('blur(');
+          expect(await page.evaluate(`getComputedStyle(document.querySelector('[data-testid=image-open] img').closest('#app > .app')).filter`)).toContain('blur(');
           expect(await page.evaluate(`getComputedStyle(document.querySelector('${viewer}')).filter`)).toBe('none');
           const original = await page.evaluate<string>(`document.querySelector('${viewer}').src`);
           expect(original).toStartWith(simulated ? 'blob:' : `${core.url}/file/`);
