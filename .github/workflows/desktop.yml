@@ -256,6 +256,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $done = Start-Process -Wait -PassThru "$env:LOCALAPPDATA/Boite/uninstall.exe" -ArgumentList '/S'
           if ($done.ExitCode -ne 0) { throw "The uninstaller ended with $($done.ExitCode)" }
+      - name: Signature of the installer
+        run: bun scripts/ci/updater-signature.ts apps/shell/src-tauri/target/release/bundle/nsis
       - uses: ./.github/actions/upload-artifact
         with:
           name: windows-installer
@@ -415,14 +417,15 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign-updates && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
         run: |
           export TAURI_SIGNING_PRIVATE_KEY="${TAURI_SIGNING_PRIVATE_KEY:-${THROWAWAY_UPDATER_KEY:-}}"
-          # The bundler downloads AppRun and linuxdeploy from GitHub releases on
-          # every run. A 5xx there is retried; any other failure stops the job.
+          # Tauri's bundler downloads AppRun and linuxdeploy from GitHub releases on
+          # every run, and the package of the native window its runtime. A 5xx
+          # there is retried; any other failure stops the job.
           set -o pipefail
           log="$RUNNER_TEMP/appimage-bundle.log"
           for attempt in 1 2 3; do
             # shellcheck disable=SC2086 # BUNDLE_CONFIGS holds several arguments.
             if bun crates/app/package/bundle.ts bundle $BUNDLE_CONFIGS --bundles appimage --verbose 2>&1 | tee "$log"; then break; fi
-            if [ "$attempt" = 3 ] || ! grep -qE 'failed to bundle project: .http status: 5[0-9]{2}' "$log"; then exit 1; fi
+            if [ "$attempt" = 3 ] || ! grep -qE '(failed to bundle project: .|: )http status: 5[0-9]{2}' "$log"; then exit 1; fi
             echo "::warning::AppImage tool download failed with a server error (attempt $attempt of 3); retrying in $((attempt * 30)) s"
             sleep $((attempt * 30))
           done
@@ -514,6 +517,8 @@ jobs:
             file=$(bun scripts/ci/android-server-bundle.ts "$RUNNER_TEMP/desktop-bundles")
             bun run --cwd apps/shell tauri signer sign --password '' --app-version "$version" "$file"
           fi
+          # Before anything leaves this runner: a refusal at publication would come after the tag and the server images.
+          bun scripts/ci/updater-signature.ts "$RUNNER_TEMP/desktop-bundles"
       # Last: a phone's core is built with the bundles.
       - name: Keep the Rust core
         if: env.BOITE_CORE_KEPT != '' && steps.kept.outputs.hit != 'true' && github.ref == 'refs/heads/main'
