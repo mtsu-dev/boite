@@ -262,7 +262,7 @@ test('a file the answer places is drawn under the paragraph it illustrates with 
     const project = await client.call('projects.add', { path: core.dataDir, name: 'Trail photos' });
     const account = (await client.call('accounts.list', {})).find(account => account.providerId === 'echo')!;
     mkdirSync(join(core.dataDir, 'captures'), { recursive: true });
-    writeFileSync(join(core.dataDir, 'captures', 'ridge.png'), landscape(960, 540));
+    writeFileSync(join(core.dataDir, 'captures', 'ridge.png'), landscape(480, 270));
     writeFileSync(join(core.dataDir, 'captures', 'export.log'), 'exported 1 picture\n');
     const answer = [
       'The export now keeps the colours of the evening shots.',
@@ -294,7 +294,7 @@ test('a file the answer places is drawn under the paragraph it illustrates with 
       })()`);
 
       // The picture sits between the paragraph it illustrates and the next one; the log it never names follows the answer.
-      const layout = await page.evaluate<{ order: string[]; caption: string; link: boolean; after: boolean }>(`(() => {
+      const layout = await page.evaluate<{ order: string[]; caption: string; link: boolean; after: boolean; column: boolean }>(`(() => {
         const placed = document.querySelector('[data-testid=placed-file]');
         const answer = placed.closest('[data-testid=message]');
         const flow = placed.closest('.flow');
@@ -304,8 +304,11 @@ test('a file the answer places is drawn under the paragraph it illustrates with 
           caption: placed.querySelector('[data-testid=placed-file-caption]')?.textContent ?? '',
           link: Array.from(answer.querySelectorAll('[data-testid=text-run]')).some(run => run.textContent.includes('ridge.png')),
           after: !!(answer.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING),
+          column: placed.getBoundingClientRect().width === flow.getBoundingClientRect().width,
         };
       })()`);
+      // Shrunk to its card, it left a sound's player as short as the file's name.
+      expect(layout.column).toBe(true);
       expect(layout.order).toEqual(['before', 'picture', 'after']);
       expect(layout.caption).toBe('The ridge at dusk, exported after the fix');
       expect(layout.link).toBe(false);
