@@ -18,11 +18,11 @@ use hyper::{Request, StatusCode, header::CONTENT_TYPE};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    net::{Ipv4Addr, SocketAddr, TcpListener},
+    net::{Ipv4Addr, TcpListener},
     path::Path,
     time::Duration,
 };
-use tokio::{net::TcpStream, process::Command, time::sleep};
+use tokio::{process::Command, time::sleep};
 
 /// How much of its half minute the model looks at for a preview, in fiftieths of a second: twice as fast for a little
 /// less care.
@@ -30,8 +30,8 @@ fn context(asked: &TranscribeParams, sound: &[u8]) -> Option<String> {
     asked.preview.then(|| (length(sound) + 64).min(1500).to_string())
 }
 
-/// How a server is started, the port it opens, and its address.
-pub fn spec(app: &App, path: &Path, model: &Path) -> Result<(Spec, u16, String)> {
+/// How a server is started, and its address.
+pub fn spec(app: &App, path: &Path, model: &Path) -> Result<(Spec, String)> {
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
     // It answers every page of a browser, and one of its words changes the model: no page knows this name.
     let page = format!("/{}", token::id::<24>(""));
@@ -43,11 +43,11 @@ pub fn spec(app: &App, path: &Path, model: &Path) -> Result<(Spec, u16, String)>
         cwd: app.dir.to_string_lossy().into(),
         ..Spec::default()
     };
-    Ok((spec, port, format!("http://127.0.0.1:{port}{page}")))
+    Ok((spec, format!("http://127.0.0.1:{port}{page}")))
 }
 
 /// Waits until a server has read its model, or says why it ended before.
-pub async fn load(child: &mut Child, port: u16) -> Result<(), String> {
+pub async fn load(child: &mut Child, address: &str) -> Result<(), String> {
     let mut complaint = String::new();
     loop {
         tokio::select! {
@@ -65,9 +65,12 @@ pub async fn load(child: &mut Child, port: u16) -> Result<(), String> {
                 Output::Exited(_) => return Err(complaint),
                 Output::Lost(error) => return Err(error),
             },
-            // It opens its port once it is ready. It says so too, but its words stay in a buffer of its own.
+            // It opens its port once it is ready. It says so too, but its words stay in a buffer of its own. Another
+            // program that took the port meanwhile does not know the page.
             () = sleep(Duration::from_millis(50)) => {
-                if TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await.is_ok() {
+                let asks = Request::get(format!("{address}/health")).body(Vec::new()).map_err(|error| error.to_string())?;
+                let answer = web::member(asks, Duration::from_secs(2), LARGEST).await;
+                if answer.is_ok_and(|answer| answer.status() == StatusCode::OK) {
                     return Ok(());
                 }
             }

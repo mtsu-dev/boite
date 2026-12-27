@@ -26,6 +26,9 @@ export function previewContext(audio: Uint8Array): number {
   return Math.min(1500, Math.ceil(seconds * 50) + 64);
 }
 
+/** How often one request may have a server started whose port another program took. */
+const STARTS = 3;
+
 /** A dictation starts, previews run, the final request comes: the model stays loaded through the longest one. */
 export const SPEECH_IDLE_MS = 150_000;
 
@@ -72,7 +75,7 @@ export class SpeechServer {
    * Starts the server for this model unless it runs already, and resolves once
    * it answers. A warm and the request after it share the one that is loading.
    */
-  async ensure(command: string[], model: string): Promise<string> {
+  async ensure(command: string[], model: string, starts = STARTS): Promise<string> {
     const key = JSON.stringify([command, model]);
     this.touch();
     const running = await this.slot.acquire(key, () => this.launch(command, model, key), engine => engine.alive);
@@ -80,6 +83,9 @@ export class SpeechServer {
       await running.ready;
     } catch (error) {
       await this.slot.stop(running);
+      // Its port was taken between the probe and its own listen: another start picks another, unless another model has the slot by now.
+      const free = (this.slot.current?.key ?? key) === key;
+      if (starts > 1 && free && running.failure.includes('bind to server socket')) return this.ensure(command, model, starts - 1);
       throw error;
     }
     // The idle wait counts from the loaded model, not from the start of a load.
@@ -144,7 +150,7 @@ export class SpeechServer {
   private launch(command: string[], model: string, key: string): Running {
     const [program, ...prefix] = command;
     if (!program) throw refused('speech: no whisper-server to start');
-    // Free when probed; another process taking it in the next milliseconds fails this start, and the next request picks another.
+    // Free when probed; another process can take it before the model is read and the server listens (`ensure`).
     const port = freePort();
     const path = `/${crypto.randomUUID().replaceAll('-', '')}`;
     const id = `speech:server-${crypto.randomUUID()}`;
