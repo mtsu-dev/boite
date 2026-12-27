@@ -246,17 +246,18 @@ test('a turn footer that wraps leaves no dot at either end of a line', async () 
     await size(width, 760, true);
     await page.waitFor(`document.querySelector('${id('turn-summary')}')`);
     await page.settleAnimations();
-    const dots = await page.evaluate<{ visible: boolean; withText: boolean; lead: boolean }[]>(`[...document.querySelectorAll('${id('turn-summary')} .dot')].map((dot) => {
+    const dots = await page.evaluate<{ drawn: boolean; visible: boolean; withText: boolean; lead: boolean }[]>(`[...document.querySelectorAll('${id('turn-summary')} .dot')].map((dot) => {
       const summary = dot.closest('${id('turn-summary')}');
       const clip = summary.getBoundingClientRect().left + (parseFloat(getComputedStyle(summary).getPropertyValue('--lead')) || 0);
       const box = dot.getBoundingClientRect();
       const line = (el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2);
       const text = dot.nextElementSibling;
       const before = [...summary.querySelectorAll('svg, .ui-label, button')].filter((el) => el !== dot && !dot.contains(el) && el.getBoundingClientRect().right <= box.left && Math.abs(line(el) - line(dot)) <= 4);
-      return { visible: box.left >= clip - 0.5, withText: !!text && Math.abs(line(text) - line(dot)) <= 4, lead: before.length === 0 };
+      return { drawn: dot.getClientRects().length > 0, visible: box.left >= clip - 0.5, withText: !!text && Math.abs(line(text) - line(dot)) <= 4, lead: before.length === 0 };
     })`);
     expect(dots.length).toBeGreaterThan(0);
-    for (const dot of dots) {
+    // The first of the facts hides its dot, and without a pointer all of them wait behind the "i".
+    for (const dot of dots.filter((dot) => dot.drawn)) {
       expect(dot.withText, `${width}px: a dot ended its line`).toBe(true);
       if (dot.visible) expect(dot.lead, `${width}px: a dot started its line`).toBe(false);
     }
