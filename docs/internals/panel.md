@@ -526,6 +526,12 @@ artifact, to the panel itself. The store opens that surface on that thread's pan
 the panel itself when the thread is the one on screen. A thread nobody is
 watching keeps the request on its panel for the next open.
 
+While the person types in a field of the panel, a surface the agent asks for
+takes nobody's place (`lib/panel-offer.ts`): its tab is added, or its new
+version held back, and a dot marks it until it is looked at. The same holds
+when a closed panel would open over a message being written, on a phone or
+maximized. A phone lists the marked tabs first in the panel's menu.
+
 ## Keys
 
 `panel` toggles the panel, `browser`, `changes`, `files`, `tasks` and `trace`

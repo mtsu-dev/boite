@@ -1,6 +1,7 @@
 import type { AgentBrowserTab } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { parseUrl } from './parse-url';
+import { offerSurface } from './panel-offer';
 import { rightPanel } from './right-panel.svelte';
 import { liveViews } from './live-view.svelte';
 
@@ -12,12 +13,21 @@ import { liveViews } from './live-view.svelte';
 export const browserPicks = $state<Record<string, string>>({});
 
 export function showAgentBrowser(store: Store, threadId: string): void {
+  bringBrowser(store, threadId);
+  uncover(store);
+}
+
+function bringBrowser(store: Store, threadId: string): void {
   const key = store.threadKey(threadId);
   liveViews.show('agent-browser', key);
   const panel = rightPanel.for(key);
   const tab = panel.surfaces.find(surface => surface.kind === 'agent-browser');
   if (tab) panel.activate(tab.id);
   else panel.open('agent-browser');
+}
+
+/** A phone's list leaves the panel under it. */
+function uncover(store: Store): void {
   if (matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) store.sidebarOpen = false;
 }
 
@@ -33,8 +43,9 @@ export function watchAgentBrowser(store: Store, threadId: string, onlive: (live:
     onlive(event.live);
     ontabs?.(event.tabs);
     if (event.show && event.live) {
+      if (offerSurface(rightPanel.for(store.threadKey(threadId)), () => bringBrowser(store, threadId))) return;
+      uncover(store);
       onshow?.();
-      showAgentBrowser(store, threadId);
     }
   });
   // The subscription to a conversation just opened may still be on its way.

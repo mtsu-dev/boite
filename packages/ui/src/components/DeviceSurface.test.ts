@@ -5,6 +5,7 @@ import { FAKE_BOOT_MS } from '../lib/fake-client/devices';
 import { Store } from '../lib/store.svelte';
 import { rightPanel } from '../lib/right-panel.svelte';
 import { watchDevices } from '../lib/device-watch';
+import { offerSurface } from '../lib/panel-offer';
 import { offeredCards } from '../lib/surface-labels';
 import { liveViews, machineName } from '../lib/live-view.svelte';
 import DeviceSurface from './DeviceSurface.svelte';
@@ -429,4 +430,26 @@ test('what is missing names the machine that runs the devices, so a paired phone
     .toContain(`Android: Android Studio is not installed on ${machine}. Install it there, then press Refresh.`));
   expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain(`On ${machine}`);
   expect(document.body.textContent).not.toContain('this machine');
+});
+
+test('a device being typed in keeps its place when the agent shows a file, until a click elsewhere', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.startsWith('not all'), addEventListener() {}, removeEventListener() {} }));
+  vi.useFakeTimers();
+  try {
+    document.body.innerHTML = '<div data-region="panel"></div>';
+    const panel = rightPanel.for(store.threadKey(thread));
+    panel.open('device');
+    app = mount(DeviceSurface, { target: document.body.firstElementChild!, props: { store, threadId: thread } }); await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=device-open]')!.click(); await settle();
+    await vi.advanceTimersByTimeAsync(FAKE_BOOT_MS + 300); await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=device-show]')!.click(); await settle();
+    await vi.advanceTimersByTimeAsync(300); await settle();
+    document.querySelector('[data-testid=device-frame]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await settle();
+    offerSurface(panel, () => panel.openFile('README.md'));
+    expect(panel.active?.kind).toBe('device');
+    expect(panel.asked.map(surface => surface.path)).toEqual(['README.md']);
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await settle();
+    offerSurface(panel, () => panel.openFile('README.md'));
+    expect(panel.active?.kind).toBe('file');
+  } finally { vi.unstubAllGlobals(); }
 });

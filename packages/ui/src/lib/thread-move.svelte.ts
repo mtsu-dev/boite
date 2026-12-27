@@ -321,9 +321,17 @@ function provisionalProjectName(thread: ThreadSummary): string | null {
 export async function makeFolderProject(store: Store, thread: ThreadSummary): Promise<boolean> {
   // The name goes with the add: a folder that is already a project keeps the name it has.
   const name = provisionalProjectName(thread);
+  const known = new Set(store.projects.map((one) => one.id));
+  const { client, clientGeneration } = store;
   const project = await store.addProject(thread.cwd, name === null ? { navigate: false } : { navigate: false, name });
   if (project === null) return false;
-  return (await store.move(thread.id, project.id)) !== null;
+  if ((await store.move(thread.id, project.id)) !== null) return true;
+  // Refused: the project made for it goes, once the core says it is empty. An answer that was lost may have moved the thread.
+  const same = () => store.client === client && store.clientGeneration === clientGeneration;
+  if (!client || !same() || known.has(project.id)) return false;
+  const inside = await client.call('threads.list', { projectId: project.id, includeArchived: true }).catch(() => null);
+  if (inside?.length === 0 && same()) await store.removeProject(project.id);
+  return false;
 }
 
 /** Answers a pick of `moveItems`' rows; false for any other row. */

@@ -145,6 +145,10 @@
   let surfaces = $derived(panel.surfaces);
   let active = $derived(panel.active);
   let empty = $derived(surfaces.length === 0);
+  /** The tabs an agent opened behind the one being written in (`lib/panel-offer.ts`). */
+  let waiting = $derived(panel.asked);
+  let shownId = $derived(panel.isOpen ? active?.id : undefined);
+  $effect(() => { if (shownId) panel.look(shownId); });
   let deskOnly = $derived(!phone && !rightPanel.floating && deskAlone(surfaces));
 
   /** The user's own browser needs the shell's webview, or the iframe a test page paints. */
@@ -239,12 +243,15 @@
   }
   /** A phone's tab has no glyph to close it by: its switcher's last row closes the showing panel. */
   const CLOSE_TAB = 'close-tab';
+  const ASKED_TAB = 'asked-tab:';
   /**
    * The launcher's list: every panel. A desktop's strip keeps its own
    * buttons for the window (dock, maximize) and the close beside the "+";
    * a phone's door ends on closing the showing panel.
    */
   let headChoices = $derived<MenuItem[]>([
+    // A phone has no strip of tabs: what the agent opened is listed first.
+    ...(phone && waiting.length ? [...waiting.map((surface) => ({ id: ASKED_TAB + surface.id, label: label(surface), hint: strings.rightPanel.asked, glyph: surfaceGlyph(surface.kind) })), separator('sep-asked')] : []),
     ...choices,
     ...(phone && active ? [separator('sep-close'), { id: CLOSE_TAB, label: fill(strings.rightPanel.closeTab, { title: label(active) }), glyph: X }] : [])
   ]);
@@ -274,6 +281,7 @@
     const thread = store.openThread;
     if (id === 'terminal-toggle' || id === 'coordination') note(id);
     if (id === CLOSE_TAB) { if (active) void closeTabs(panel, 'close', active.id); }
+    else if (id.startsWith(ASKED_TAB)) panel.activate(id.slice(ASKED_TAB.length));
     else if (id === CUSTOMIZE) customizePanels();
     else if (id.startsWith(APP_TAB)) apps?.open(id.slice(APP_TAB.length));
     else if (id.startsWith(PLUGIN_TAB)) { const tab = pluginUi.tab(id.slice(PLUGIN_TAB.length)); if (tab) panel.openPluginTab(tab.key, tab.title); }
@@ -365,16 +373,18 @@
     >
       {#each surfaces as surface (surface.id)}
         {@const showing = surface.id === panel.activeSurfaceId}
+        {@const asked = waiting.includes(surface)}
         <div
           class="tab"
           class:active={showing}
+          class:asked
           role="tab"
           tabindex="0"
           aria-selected={showing}
           data-surface-id={surface.id}
           data-kind={surface.kind} data-preload-view={surface.kind === 'council' ? 'council' : surface.kind === 'agents' ? 'panel-agents' : undefined}
           data-testid="panel-tab"
-          title={tooltip(surface)}
+          title={asked ? `${tooltip(surface)}\n${strings.rightPanel.asked}` : tooltip(surface)}
           onclick={() => panel.activate(surface.id)}
           onkeydown={(event) => onTabKey(event, surface)}
           onmousedown={(event) => onTabPointerDown(event, surface)}
@@ -387,6 +397,7 @@
                open panel is its glyph alone, named in its tooltip; a middle click or its menu closes it. -->
           <span class="glyph" aria-hidden="true"><SurfaceIcon kind={surface.kind} size={14} /></span>
           <span class="name ui-label" class:sr-only={!showing}>{label(surface)}</span>
+          {#if asked}<span class="sr-only">{strings.rightPanel.asked}</span>{/if}
           {#if showing}
             <button
               type="button"
@@ -676,6 +687,7 @@
   }
 
   .glyph { display: inline-flex; flex: none; }
+  .tab.asked::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--color-accent); }
   .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 500; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   /* The tab's close, inside the widened tab: always there, a pointer, a finger or the keyboard reach it. */

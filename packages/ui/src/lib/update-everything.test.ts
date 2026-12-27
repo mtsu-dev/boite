@@ -75,6 +75,13 @@ test("the app's own release is offered even when this computer's core is not amo
   ]);
 });
 
+test("a failure of the app put off stays put off when this computer's core comes and goes", () => {
+  const failed: AppReading = { ...app, phase: 'error', error: 'The release server did not answer.' };
+  const alone = offerKeys(planOf([], failed));
+  expect(alone).toHaveLength(1);
+  expect(offerKeys(planOf([machine('local', { local: true })], failed))).toEqual(alone);
+});
+
 test('the card empties one row at a time: a part that lands shows its check, then goes', () => {
   const reachable = () => true;
   const running = planOf([machine('m2', { agents: [agent('claude', { state: 'updating', pending: false }), agent('codex', { state: 'updating', pending: false })] })], null);

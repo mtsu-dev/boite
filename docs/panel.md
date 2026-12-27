@@ -269,6 +269,8 @@ screen.
 
 - The panel only reads files inside the conversation's working directory. A
   path that leads outside, through a link or `..`, is refused.
+- What an agent opens never takes the place where you are typing. Its tab is
+  added with a dot, and on a phone it comes first in the panel's menu.
 - Switching conversations keeps browser pages alive. Closing a tab, archiving
   the conversation or quitting the app releases them.
 - The Linux app has no built-in browser for your own pages: it offers to open

@@ -100,5 +100,6 @@ export const strings = {
     alertPeriods: { fiveHour: '5 hours', weekly: 'Weekly' },
     alertSet: '{period}: {percents} left',
     alertFailed: "Couldn't save the alert: {error}",
+    trackedFailed: "Couldn't change the limits read for {provider}: {error}",
   }
 } as const;

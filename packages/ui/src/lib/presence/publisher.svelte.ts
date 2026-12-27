@@ -97,6 +97,8 @@ class PresencePublisher {
   /** Which reading is the latest asked, so a slow answer does not replace a newer one. */
   #tokensAsk = 0;
   #whipsAsk = 0;
+  /** How often the core spoke of the chat apps: what it says since a question is newer than the answer, which can come after it. */
+  #told = 0;
   #settle: ReturnType<typeof setTimeout> | null = null;
   /** When the current stretch of work began, kept while any agent works so a finished one does not reset the timer. */
   #since: number | null = null;
@@ -169,7 +171,8 @@ class PresencePublisher {
         }
         shown = target;
         if (!target || !activity) { this.status = null; return; }
-        void target.store.client?.call('presence.set', { activity }).then(status => { if (shown === target) this.status = status; }, () => {});
+        const told = this.#told;
+        void target.store.client?.call('presence.set', { activity }).then(status => { if (shown === target && told === this.#told) this.status = status; }, () => {});
       });
       // The day's tokens: read again when a conversation starts or ends or a machine connects, since a turn's usage lands as it ends, and every minute.
       let worked = '';
@@ -207,7 +210,7 @@ class PresencePublisher {
       $effect(() => {
         const client = this.local?.client;
         if (!client || !this.on) return;
-        return client.on('presence.status', (status) => { this.status = status; });
+        return client.on('presence.status', (status) => { this.#told += 1; this.status = status; });
       });
     });
   }

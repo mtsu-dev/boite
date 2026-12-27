@@ -35,6 +35,8 @@ export const strings = {
     device: 'Device',
     window: 'Window',
     ownerOnly: "Only in the owner's app",
+    /** A tab an agent opened behind the one the person was writing in. */
+    asked: 'The agent opened this while you were writing',
     launcher: 'Open a panel',
     /** An empty panel's card on hover: the letter in its corner opens it too. */
     cardTitle: 'Open {name}, or press {key}',

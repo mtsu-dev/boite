@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { FILES_LIST_MAX } from '@boite/contracts';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import PlanCard from './PlanCard.svelte';
 import { phoneWidth } from '../test/phone-width';
@@ -52,6 +53,17 @@ test('saving writes the next free plan file at the root of the thread folder', a
   expect(save.getAttribute('aria-label')).toBe('Saved as plan-trace-tab-2.md');
   expect(card.querySelector('.head')?.textContent).toContain('Saved as plan-trace-tab-2.md');
   expect(save.disabled).toBe(true);
+});
+
+test('a folder listed in part keeps the plan it has under that name', async () => {
+  const call = vi.fn(async (method: string, params: { path?: string }) => method === 'files.list'
+    ? Array.from({ length: FILES_LIST_MAX }, (_, n) => ({ name: `a${n}`, path: `a${n}`, kind: 'file', bytes: 1, modifiedAt: 0 }))
+    : method === 'files.locate' ? (params.path === 'plan-trace-tab.md' ? ['plan-trace-tab.md'] : ['old/plan-trace-tab-2.md'])
+    : { bytes: PLAN.length, modifiedAt: 1 });
+  const { card } = draw(true, call);
+  card.querySelector<HTMLButtonElement>('[data-testid=plan-save]')!.click();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('files.write', { threadId: 't-1', path: 'plan-trace-tab-2.md', text: PLAN }));
+  expect(call.mock.calls.filter(([method]) => method === 'files.write')).toHaveLength(1);
 });
 
 test('ticked steps count in the head', () => {

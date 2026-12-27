@@ -45,6 +45,90 @@ test('a fork retains origin and response-loss retries return exactly one letter'
   expect(delivered.messages.find(letter => letter.from.threadId === fork.id)?.text).toBe('The parser needs an explicit end marker.');
 });
 
+test('conclusions half written are there again when the conversation comes back, and go once sent', async ({ ready }) => {
+  const { store } = await ready();
+  await store.open('t-trace');
+  const message = store.openThread!.messages.find(entry => entry.state === 'complete')!;
+  const fork = (await store.fork(message.id))!;
+  const show = () => {
+    if (view) unmount(view, { outro: false });
+    view = mount(ForkReturn, { target: document.body, props: { store, thread: store.rowOf(fork.id)! } });
+    flushSync();
+    return document.querySelector<HTMLTextAreaElement>('textarea')!;
+  };
+  const text = show();
+  text.value = 'Half a conclusion';
+  text.dispatchEvent(new Event('input', { bubbles: true })); flushSync();
+  expect(show().value).toBe('Half a conclusion');
+  expect(document.querySelector('details')!.open).toBe(true);
+  document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(document.querySelector('[role="status"]')).not.toBeNull());
+  expect(show().value).toBe('');
+});
+
+test('conclusions sent while the conversation was left make one letter when sent again from the form that came back', async ({ ready }) => {
+  const { store, client } = await ready();
+  await store.open('t-trace');
+  const original = store.openThread!;
+  const fork = (await store.fork(original.messages.find(entry => entry.state === 'complete')!.id))!;
+  const call = client.call.bind(client);
+  let answer: () => void = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'threads.mergeBack') await held;
+    return call(method, params);
+  });
+  const show = () => {
+    if (view) unmount(view, { outro: false });
+    view = mount(ForkReturn, { target: document.body, props: { store, thread: store.rowOf(fork.id)! } });
+    flushSync();
+    return document.querySelector<HTMLTextAreaElement>('textarea')!;
+  };
+  const submit = () => document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  const text = show();
+  text.value = 'The parser needs an end marker.';
+  text.dispatchEvent(new Event('input', { bubbles: true })); flushSync();
+  submit();
+  expect(show().value).toBe('The parser needs an end marker.');
+  const letters = async () => (await call('collaboration.get', { threadId: original.id })).messages.filter(letter => letter.from.threadId === fork.id);
+  answer();
+  await vi.waitFor(async () => expect(await letters()).toHaveLength(1));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  submit();
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[role="status"]')).not.toBeNull(); });
+  expect(await letters()).toHaveLength(1);
+});
+
+test('conclusions written on while the first ones were being sent stay on the device', async ({ ready }) => {
+  const { store, client } = await ready();
+  await store.open('t-trace');
+  const fork = (await store.fork(store.openThread!.messages.find(entry => entry.state === 'complete')!.id))!;
+  const call = client.call.bind(client);
+  let answer: () => void = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  let answered = false;
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'threads.mergeBack') await held;
+    const receipt = await call(method, params);
+    if (method === 'threads.mergeBack') answered = true;
+    return receipt;
+  });
+  const show = () => {
+    if (view) unmount(view, { outro: false });
+    view = mount(ForkReturn, { target: document.body, props: { store, thread: store.rowOf(fork.id)! } });
+    flushSync();
+    return document.querySelector<HTMLTextAreaElement>('textarea')!;
+  };
+  const write = (value: string) => { const text = show(); text.value = value; text.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
+  write('The parser needs an end marker.');
+  document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  write('The parser needs an end marker. So does the lexer.');
+  answer();
+  await vi.waitFor(() => expect(answered).toBe(true));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(show().value).toBe('The parser needs an end marker. So does the lexer.');
+});
+
 test('the fake rejects foreign origins, changed replay bodies and disabled coordination', async ({ ready }) => {
   const { client } = await ready();
   const original = await client.call('threads.get', { threadId: 't-trace' });

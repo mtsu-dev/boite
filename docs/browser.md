@@ -86,7 +86,8 @@ conversation and leaves the tabs open.
 ## Take over the page
 
 - On a computer, click the page, then type. Drag to select, double-click a
-  word, scroll with the wheel. Copy, cut and paste use your own clipboard.
+  word, scroll with the wheel. Copy, cut and paste use your own clipboard. A selection
+  too long to copy whole is not removed by a cut, and a note says so.
   A ring around the page shows it has your keyboard. Press Escape twice, or
   click elsewhere, to give the keyboard back to the app; Tab then moves on.
 - While you use a page, the agent keeps its hands off it: for 15 seconds

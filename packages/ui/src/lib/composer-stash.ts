@@ -1,6 +1,6 @@
 /*
  * The composer's stash chord: the text in the box is set aside for this
- * thread, and the same chord on an empty box takes it back. A toast says where
+ * thread, under the one already there, and the same chord on an empty box takes it back. A toast says where
  * the text went and gives it back.
  */
 
@@ -29,7 +29,8 @@ export function composerStash(host: StashHost): () => void {
     if (host.references()) { store.error = strings.previewComments.stashUnsupported; return; }
     const stashKey = store.threadKey(host.key());
     if (text.trim().length > 0) {
-      writeStash(stashKey, text);
+      const before = readStash(stashKey);
+      writeStash(stashKey, before === null ? text : `${before}\n\n${text}`);
       host.forget();
       host.empty();
       const keys = store.keyLabel('stash');
