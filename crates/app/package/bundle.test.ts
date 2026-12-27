@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import manifest from '../../../package.json';
-import { asked, control, NATIVE } from './bundle.ts';
+import { aside, asked, control, NATIVE } from './bundle.ts';
 import { own } from './licenses.ts';
 
 test('the packages are those of the web window until somebody says otherwise', () => {
@@ -22,6 +25,30 @@ test('a Debian package asks for the web view of its pages, and for no GTK of its
   // `dpkg` refuses an update that asks for what the computer lacks, and a light desktop lacks this one.
   expect(after).not.toMatch(/^Depends:.*libxkbcommon-x11/m);
   expect(after).toMatch(/^Package: boite\nVersion: 1\nDepends: libasound2 \| libasound2t64, .*xdg-utils, libwebkit2gtk-4\.1-0\nRecommends: pkexec \| policykit-1, libxkbcommon-x11-0\nDescription: Boite\n More of it\.\n$/);
+});
+
+test('an AppImage leaves the Debian package that was signed before it as it was', async () => {
+  const room = mkdtempSync(join(tmpdir(), 'boite-aside-'));
+  try {
+    const debs = join(room, 'deb');
+    const make = async (content: string) => {
+      mkdirSync(debs, { recursive: true });
+      expect(readdirSync(debs)).toEqual([]);
+      writeFileSync(join(debs, 'Boite.deb'), content);
+    };
+    // Nothing was made before it: nothing stays.
+    await aside(debs, () => make('alone'));
+    expect(readdirSync(room)).toEqual([]);
+    await make('signed');
+    await aside(debs, () => make('again'));
+    expect(readFileSync(join(debs, 'Boite.deb'), 'utf8')).toBe('signed');
+    // The workflow tries again after an error of the network.
+    await expect(aside(debs, async () => { await make('half'); throw new Error('http status: 502'); })).rejects.toThrow('502');
+    expect(readFileSync(join(debs, 'Boite.deb'), 'utf8')).toBe('signed');
+    expect(readdirSync(room)).toEqual(['deb']);
+  } finally {
+    rmSync(room, { recursive: true, force: true });
+  }
 });
 
 test('the licences of the window are those that its core does not have', () => {

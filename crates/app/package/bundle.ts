@@ -172,6 +172,22 @@ async function image(tree: string, folder: string, room: string): Promise<string
   return file;
 }
 
+/**
+ * Has `work` make its Debian package in an empty folder, then puts back what was in it. The package that an earlier run
+ * made is tested and signed by now: made again under its name, it would no longer be what its signature says.
+ */
+export async function aside<T>(folder: string, work: () => Promise<T>): Promise<T> {
+  const before = `${folder}.before`;
+  rmSync(before, { recursive: true, force: true });
+  if (existsSync(folder)) renameSync(folder, before);
+  try {
+    return await work();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+    if (existsSync(before)) renameSync(before, folder);
+  }
+}
+
 async function main(args: string[]): Promise<void> {
   const tauri = [process.execPath, join(shell, 'scripts', 'tauri.ts')];
   if (!NATIVE || !['build', 'bundle'].includes(args[0] ?? '')) return run([...tauri, ...args]);
@@ -199,13 +215,19 @@ async function main(args: string[]): Promise<void> {
     // The bundler stops when the system lacks a tray library to name in the package: this window has none, and `control`
     // drops the name.
     writeFileSync(join(room, 'ayatana-appindicator3-0.1.pc'), `Name: none\nDescription: none\nVersion: 1\nLibs: -L${room}\n`);
-    await run([...tauri, 'bundle', ...rest, ...(kinds ? ['--bundles', kinds.join(',')] : []), '--config', more],
+    const bundled = () => run([...tauri, 'bundle', ...rest, ...(kinds ? ['--bundles', kinds.join(',')] : []), '--config', more],
       { ...process.env, TAURI_LINUX_AYATANA_APPINDICATOR: '1', PKG_CONFIG_PATH: room });
-    if (!linux) return;
+    if (!linux) return await bundled();
     const debs = join(release, 'bundle', 'deb');
-    const deb = join(debs, readdirSync(debs).find((name) => name.endsWith('.deb') && name.includes(`_${manifest.version}_`))!);
-    const tree = await lighten(deb, release, room);
-    if (wanted!.includes('deb')) await sign(deb);
+    const debian = async () => {
+      await bundled();
+      const deb = join(debs, readdirSync(debs).find((name) => name.endsWith('.deb') && name.includes(`_${manifest.version}_`))!);
+      const tree = await lighten(deb, release, room);
+      await sign(deb);
+      return tree;
+    };
+    // An image is made of what that package holds, whether or not it was asked for.
+    const tree = await (wanted!.includes('deb') ? debian() : aside(debs, debian));
     if (wanted!.includes('appimage')) await sign(await image(tree, join(release, 'bundle', 'appimage'), room));
   } finally {
     rmSync(room, { recursive: true, force: true });

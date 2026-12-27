@@ -1,7 +1,7 @@
 /**
  * Collects what one Linux or macOS runner publishes into a flat directory and
  * refuses a set a release could not use: a missing payload, a missing
- * signature or a stray file. The macOS updater archive is always named
+ * signature, one of another file or a stray file. The macOS updater archive is always named
  * `Boite.app.tar.gz`, so it takes the architecture from the DMG beside it;
  * the Intel and Apple Silicon archives would otherwise overwrite each other.
  */
@@ -9,6 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { shellTarget } from '../../apps/shell/scripts/targets';
 import { targetOf } from './updater-manifest';
+import { requireSigned, updaterKey } from './updater-signature';
 
 type Source = { from: string; to: string };
 
@@ -68,4 +69,5 @@ if (import.meta.main) {
     copyFileSync(join(bundle, from), join(output, to));
     console.log(`${from} -> ${to}`);
   }
+  for (const file of readdirSync(output).filter((name) => targetOf(name))) requireSigned(join(output, file), updaterKey());
 }
