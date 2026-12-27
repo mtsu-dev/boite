@@ -165,6 +165,8 @@ impl Row for Run {
     const TABLE: &'static str = "runs";
     const NAME: &'static str = "agent at work";
     type Id = ThreadId;
+    // Some 16 KB, written with every step of its agent, and most of it is how the agent was started.
+    const ROOM: usize = 1024;
 
     fn id(&self) -> ThreadId {
         self.thread

@@ -428,6 +428,17 @@ the document (`schema.sql`).
 - What is erased leaves room in the file, which the next records take. Past 16 MB
   of it the file gives the rest back to the disk, a piece at a time, on the
   thread that empties the log.
+- What the journal costs the disk is what it writes twice: a change goes to the
+  log, and the log moves into the file. A page that changes with every step of an
+  agent would move there every other second, so the log moves after 30 s, or once
+  it has 3,500 pages (`checkpoint`, `store/mod.rs`). The disk is made sure of it 2
+  s after a change, so a power cut takes no more than that. SQLite writes a row
+  again in its place as long as its length stays the same, and then only the
+  pages that changed. A row that is large and written often says to what length
+  it is filled up (`Row::ROOM`): that of an agent at work, 16 KB, took 8 pages a
+  step and takes 2. A minute of a day of work with 7 to 8 changes a second,
+  recorded and moved by both rules: 128 KB/s went to the file, and 48 do (27
+  December 2026, a journal of 23 GB on btrfs).
 - What has to happen at a given moment is a row of `timers` (`timers.rs`), set
   in the change that makes it necessary. One task sleeps until the next one. A
   core that was away fires what is overdue before anybody connects.
