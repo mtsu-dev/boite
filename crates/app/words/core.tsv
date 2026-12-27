@@ -75,6 +75,7 @@ The agent added the project {name} ({path}) on {machine}.	The agent added the pr
 {count} older messages stayed on the machine this mochi came from.	{count} older messages stayed on the machine this mochi came from.	{count} messages plus anciens sont restés sur la machine d'où vient ce mochi.
 Put in Done by its agent.	Put in Done by its agent.	Mise dans Terminé par son agent.
 The agent asked to put this thread in Done; it stays open: {reason}	The agent asked to put this thread in Done; it stays open: {reason}	L'agent a demandé de mettre cette conversation dans Terminé ; elle reste ouverte : {reason}
+Your answer did not reach the agent: {why}	Your answer did not reach the agent: {why}	Votre réponse n'est pas arrivée à l'agent : {why}
 The move to project {project} the agent asked for did not happen: {why}	The move to project {project} the agent asked for did not happen: {why}	Le déplacement vers le projet {project}, demandé par l'agent, n'a pas eu lieu : {why}
 The move to project {project} the user asked for did not happen: {why}	The move to project {project} the user asked for did not happen: {why}	Le déplacement vers le projet {project}, que vous aviez demandé, n'a pas eu lieu : {why}
 Moved to {machine}	Moved to {machine}	Déplacé vers {machine}
