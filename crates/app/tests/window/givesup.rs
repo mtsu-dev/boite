@@ -101,11 +101,11 @@ fn a_profile_and_what_it_says_it_is_wait_for_a_person() {
 fn an_account_keeps_its_name_when_its_person_gives_up() {
     let Some(core) = Core::start("gives-up-account") else { return };
     let account = core.accounts().into_iter().find(|account| account.provider_id == "echo").unwrap();
-    let options = format!("Account options for {}", account.label);
+    let options = "Account options for Default";
     let mut window = core.window();
     window.page("Providers");
     window.reach("Details: Echo");
-    window.reach(&options);
+    window.reach(options);
     window.press("Rename");
     window.fill("Account name", "Wrong");
     window.click("Cancel");
@@ -113,7 +113,7 @@ fn an_account_keeps_its_name_when_its_person_gives_up() {
     window.wait();
     let label = || core.accounts().into_iter().find(|one| one.id == account.id).unwrap().label;
     assert_eq!(label(), account.label);
-    window.reach(&options);
+    window.reach(options);
     window.press("Rename");
     window.fill("Account name", "Mine");
     window.click("Save");
@@ -211,20 +211,20 @@ fn an_account_goes_once_its_person_knows_what_uses_it() {
     let Some(core) = Core::start("gives-up-removal") else { return };
     core.rests(core.conversation("Still here", "One turn"));
     let account = core.accounts().into_iter().find(|account| account.provider_id == "echo").unwrap();
-    let options = format!("Account options for {}", account.label);
+    let options = "Account options for Default";
     let mut window = core.window();
     window.page("Providers");
     window.reach("Details: Echo");
     let told = "1 conversation still uses this account";
     let asks = |window: &mut Window| {
-        window.reach(&options);
+        window.reach(options);
         window.press("Remove");
         window.see(told);
     };
     asks(&mut window);
     window.key(Modifiers::NONE, Key::Escape);
     window.gone("Keep");
-    window.see(&options);
+    window.see(options);
     asks(&mut window);
     window.click("Keep");
     window.gone("Keep");
@@ -234,7 +234,7 @@ fn an_account_goes_once_its_person_knows_what_uses_it() {
     window.see("Resume conversations after a usage limit");
     window.click("Providers");
     window.reach("Details: Echo");
-    window.see(&options);
+    window.see(options);
     assert!(window.harness.query_by_label("Keep").is_none());
     assert!(core.accounts().iter().any(|one| one.id == account.id));
     asks(&mut window);

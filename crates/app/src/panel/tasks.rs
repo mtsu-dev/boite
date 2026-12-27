@@ -103,7 +103,7 @@ impl Tasks {
 impl Pane for Tasks {
     fn ask(&mut self, asks: &Asks) {
         self.thread = Some(asks.thread);
-        asks.ask::<Self, todos::List>(ThreadParams { thread_id: asks.thread }, |pane, todos, _| {
+        asks.latest::<Self, todos::List>("", ThreadParams { thread_id: asks.thread }, |pane, todos, _| {
             match todos {
                 Ok(todos) => {
                     // The answer to one that was added is not heard when something else came in front.

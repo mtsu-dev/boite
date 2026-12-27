@@ -49,7 +49,7 @@ use crate::{
     theme::icon,
     words::Words,
 };
-use api::{Method, PanelAppId, ThreadId};
+use api::{Method, PanelAppId, Problem, ThreadId};
 use client::Told;
 use egui::{Context, Key, Rect, Ui};
 use serde::{Deserialize, Serialize};
@@ -249,6 +249,18 @@ impl Asks<'_> {
         then: impl FnOnce(&mut P, Result<M::Answer, String>, &Asks) + Send + 'static,
     ) {
         self.read::<P, M, _>(params, |answer| answer, then);
+    }
+
+    /// The same for what is asked again whenever it changes, about `what` here: see [`Link::latest`].
+    fn latest<P: Pane, M: Method>(
+        &self,
+        what: impl std::fmt::Display,
+        params: M::Params,
+        then: impl FnOnce(&mut P, Result<M::Answer, String>, &Asks) + Send + 'static,
+    ) {
+        let heard = self.heard(then);
+        let answered = move |answer: Result<_, Problem>| heard(answer.map_err(|problem| problem.message));
+        self.link.latest::<M>(format!("{} {what}", self.thread), params, answered);
     }
 
     /// The same for an answer that takes a while to read, which `read` does away from the window.

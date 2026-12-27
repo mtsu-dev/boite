@@ -2,8 +2,11 @@
 //! already decoded, in the order it was said.
 
 mod again;
+mod latest;
 
 pub use again::Again;
+
+use latest::Latest;
 
 use crate::{
     desk::{Desk, away::Away, far::Way, finder::Finder, record::Record},
@@ -37,7 +40,7 @@ use tokio::{
 /// How long to wait before looking for the core again: at first, and at most.
 const SOON: Duration = Duration::from_millis(250);
 const LATE: Duration = Duration::from_secs(5);
-/// The same after a core that did not start.
+/// The same after a core that did not start, or that lets this window in no more.
 const FAILS: Duration = Duration::from_secs(4);
 const FAILS_LATE: Duration = Duration::from_secs(60);
 /// The same of another machine, at most: that one is off for hours, and the group says when it comes back.
@@ -63,6 +66,7 @@ pub struct Link {
     french: Arc<AtomicBool>,
     /// Where the core of this computer passes on what is for another machine.
     leads: String,
+    latest: Latest,
 }
 
 enum Asked {
@@ -101,7 +105,7 @@ type Then = Box<dyn FnOnce(Result<Told, Problem>) -> News + Send>;
 impl Link {
     /// `wake` is called after each piece of news.
     pub fn new(desk: &Desk, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
-        Self::by(Way::Here(Finder::new(desk)), wake)
+        Self::by(Way::Here(Box::new(Finder::new(desk))), wake)
     }
 
     /// The same by another way than to the core of this computer.
@@ -115,7 +119,7 @@ impl Link {
         let (handle, leads) = (runtime.handle().clone(), way.leads());
         let job = move || runtime.block_on(run(way, asked, tells, prints));
         thread::Builder::new().name("link".into()).spawn(job)?;
-        Ok(Self { asks, news, shells, told, runtime: handle, french: Arc::default(), leads })
+        Ok(Self { asks, news, shells, told, runtime: handle, french: Arc::default(), leads, latest: Latest::default() })
     }
 
     pub fn speak(&self, words: &Words) {
@@ -131,13 +135,25 @@ impl Link {
         self.try_ask::<M>(params, |answer| News::or_refused(answer, news));
     }
 
-    /// The same for what only the store has to know.
+    /// The same for what only the store has to know, all of it.
     pub fn keep<M: Method<Params: Send + 'static>>(
         &self,
         params: M::Params,
         change: impl FnOnce(M::Answer) -> Change + Send + 'static,
     ) {
-        self.ask::<M>(params, |answer| change(answer).into());
+        let what = serde_json::to_string(&params).unwrap_or_default();
+        self.latest::<M>(what, params, |answer| News::or_refused(answer, |answer| change(answer).into()));
+    }
+
+    /// The same for what is asked again whenever it changes: an answer to an earlier question about `what` is not heard
+    /// after that of a later one.
+    pub fn latest<M: Method<Params: Send + 'static>>(
+        &self,
+        what: String,
+        params: M::Params,
+        then: impl FnOnce(Result<M::Answer, Problem>) -> News + Send + 'static,
+    ) {
+        self.try_ask::<M>(params, self.latest.only::<M>(what, then));
     }
 
     /// The same when there is something else to do about a refusal.
@@ -183,7 +199,7 @@ impl Link {
     }
 
     /// Ends the core that this window started, when it says nothing any more, and starts another. Tries another machine
-    /// again, as a new one when it turned this window away.
+    /// again at once.
     pub fn restart(&self) {
         let _ = self.asks.send(Asked::Restart);
     }
@@ -283,20 +299,18 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
             }
             Err(away) => {
                 early.into_iter().for_each(|ask| ask.refuse(&news));
-                if matches!(away, Away::Failed(_)) {
+                if matches!(away, Away::Failed(_) | Away::Refused) {
                     wait = wait.max(FAILS);
                 }
                 let late = match away {
-                    Away::Failed(_) => FAILS_LATE,
+                    Away::Failed(_) | Away::Refused => FAILS_LATE,
                     Away::Off => OFF_LATE,
                     _ => LATE,
                 };
-                // Until a person has it asked for another key.
-                let stays = away == Away::Refused;
                 say(away);
                 let restarts = tokio::select! {
                     restarts = until_restart(&mut asks, &news) => Some(restarts),
-                    () = sleep(wait), if !stays => None,
+                    () = sleep(wait) => None,
                 };
                 match restarts {
                     Some(true) => {

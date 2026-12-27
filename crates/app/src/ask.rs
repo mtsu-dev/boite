@@ -49,7 +49,10 @@ impl Ask {
 
     /// Every conversation, with those that are done or put away when `all` are wanted.
     pub fn list(all: bool) -> Self {
-        Self::of::<List>(ListParams { include_archived: all, ..ListParams::default() }, listed)
+        Self::by(List::NAME, move |link| {
+            let params = ListParams { include_archived: all, ..ListParams::default() };
+            link.latest::<List>(String::new(), params, listed);
+        })
     }
 
     /// Asks what a page shows.

@@ -99,7 +99,7 @@ impl App {
     pub(super) fn signs<'a>(&self, all: impl IntoIterator<Item = &'a Server>) {
         for server in all.into_iter().filter(|server| signs::has(server)) {
             let params = ById { id: server.id.clone() };
-            self.link.keep::<Standing>(params, Change::Sign);
+            self.link.ask::<Standing>(params, |sign| Change::Sign(sign).into());
         }
     }
 
@@ -149,7 +149,7 @@ impl App {
         }
         self.store.steps.entry(thread_id).or_insert_with(|| {
             let params = StepsParams { thread_ids: vec![thread_id], since: None };
-            self.link.keep::<Steps>(params, |answer| Change::Steps(answer.turns));
+            self.link.ask::<Steps>(params, |answer| Change::Steps(answer.turns).into());
             Vec::new()
         });
     }

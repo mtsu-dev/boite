@@ -117,7 +117,7 @@ jobs:
       # Without these, so do the tests of an agent held in (docs/internals/contacts.md) and of a program with a window.
       - name: What the window links, what closes a room, and a screen
         run: |
-          bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libfontconfig1-dev libwayland-dev libcap-dev \
+          bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libasound2-dev libfontconfig1-dev libwayland-dev libcap-dev \
             libwebkit2gtk-4.1-dev libxkbcommon-x11-0 xvfb dbus-daemon dbus-bin at-spi2-core openbox x11-utils x11-apps
           bun packages/core/bin/install-linux-sandbox.ts "$RUNNER_TEMP/bin/bwrap"
           # Ubuntu keeps namespaces from whoever is not root.

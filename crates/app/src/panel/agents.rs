@@ -75,7 +75,7 @@ struct Top {
 
 impl Agents {
     fn runs(asks: &Asks) {
-        asks.ask::<Self, List>(ThreadParams { thread_id: asks.thread }, |pane, runs, _| {
+        asks.latest::<Self, List>("", ThreadParams { thread_id: asks.thread }, |pane, runs, _| {
             // Those that are known stay when they cannot be read again.
             pane.runs = runs.unwrap_or_else(|_| std::mem::take(&mut pane.runs));
             pane.revision += 1;
@@ -83,7 +83,7 @@ impl Agents {
     }
 
     fn team(asks: &Asks) {
-        asks.ask::<Self, team::Get>(ThreadParams { thread_id: asks.thread }, |pane, team, asks| {
+        asks.latest::<Self, team::Get>("", ThreadParams { thread_id: asks.thread }, |pane, team, asks| {
             match team {
                 Ok(team) => pane.hear(team, asks.thread),
                 Err(problem) => pane.problem = Some(problem),

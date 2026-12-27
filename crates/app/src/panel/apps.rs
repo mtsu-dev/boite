@@ -106,7 +106,7 @@ impl App {
     fn read(&self, asks: &Asks) {
         let at = Target { thread_id: asks.thread, id: self.id };
         let known_version = self.app.as_ref().map(|app| app.summary.version);
-        asks.ask::<Self, Read>(ReadParams { at, known_version }, |pane, answer, _| match answer {
+        asks.latest::<Self, Read>(self.id, ReadParams { at, known_version }, |pane, answer, _| match answer {
             Ok(app) => pane.take(app),
             Err(problem) => {
                 (pane.app, pane.problem) = (None, Some(problem));

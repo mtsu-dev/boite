@@ -31,7 +31,7 @@ const NEW: &str = "key.new";
 
 /// A way to a core.
 pub enum Way {
-    Here(Finder),
+    Here(Box<Finder>),
     Far(Far),
 }
 
@@ -40,8 +40,6 @@ pub struct Far {
     home: PathBuf,
     /// What names the core of the other machine.
     core: String,
-    /// It turned this window away.
-    refused: bool,
 }
 
 /// What the other machine takes, and who the window is for the core that passes it on.
@@ -90,41 +88,55 @@ impl Way {
         if let Self::Here(finder) = self { finder.is_silent() } else { Away::Off }
     }
 
-    /// Ends the core of this computer that says nothing. Nothing here ends another one: the next try has a new key.
+    /// Ends the core of this computer that says nothing. Nothing here ends another one.
     pub async fn kill(&mut self) {
-        match self {
-            Self::Here(finder) => finder.kill().await,
-            Self::Far(far) if far.refused => forget(&far.home, &far.core),
-            Self::Far(_) => {}
+        if let Self::Here(finder) = self {
+            finder.kill().await;
         }
     }
 }
 
 impl Far {
     pub const fn new(home: PathBuf, core: String) -> Self {
-        Self { home, core, refused: false }
+        Self { home, core }
     }
 
-    async fn find(&mut self) -> Result<Found, Away> {
+    async fn find(&self) -> Result<Found, Away> {
         // Without the core of this computer nothing is known of the other one.
         let here = Record::read(&self.home).ok_or(Away::Looking)?;
-        let stream = TcpStream::connect(here.address()).await.map_err(|_| Away::Looking)?;
-        let found = match timeout(GREETS, self.join(&here, stream)).await {
-            Ok(joined) => joined.map_err(|error| away(&error)),
-            Err(_) => Err(Away::Off),
-        };
-        self.refused = matches!(found, Err(Away::Refused));
-        if self.refused {
-            folder(&self.home, &self.core).iter().for_each(|folder| copy::forget(folder));
+        let folder = folder(&self.home, &self.core).ok_or(Away::Off)?;
+        let key = fs::read_to_string(folder.join(KEY)).ok().filter(|key| !key.is_empty());
+        let had_one = key.is_some();
+        let mut found = self.reach(&here, &folder, key).await;
+        // The other machine ends the keys it gave when its address changes. Whoever the group still lets in has a new one.
+        if had_one && matches!(found, Err(Away::Refused)) {
+            found = self.reach(&here, &folder, None).await;
+        }
+        if matches!(found, Err(Away::Refused)) {
+            forget(&self.home, &self.core);
         }
         found
     }
 
-    async fn join(&self, here: &Record, stream: TcpStream) -> anyhow::Result<Found> {
-        let gone = || Problem { code: code::UNAVAILABLE, message: String::new(), data: None };
-        let folder = folder(&self.home, &self.core).ok_or_else(gone)?;
-        let key = fs::read_to_string(folder.join(KEY)).ok().filter(|key| !key.is_empty());
-        let ticket = if key.is_none() { Some(self.ticket(here).await?) } else { None };
+    async fn reach(&self, here: &Record, folder: &Path, key: Option<String>) -> Result<Found, Away> {
+        let stream = TcpStream::connect(here.address()).await.map_err(|_| Away::Looking)?;
+        let joined = timeout(GREETS, self.join(here, folder, (stream, key))).await.map_err(|_| Away::Off)?;
+        joined.map_err(|error| away(&error))
+    }
+
+    /// Says hello with the key it has, or else with what lets it in once.
+    async fn join(
+        &self,
+        here: &Record,
+        folder: &Path,
+        (stream, key): (TcpStream, Option<String>),
+    ) -> anyhow::Result<Found> {
+        let ticket = if key.is_none() {
+            // What this computer has against it is no refusal of the other machine.
+            Some(self.ticket(here).await.map_err(|error| anyhow::anyhow!("{error:#}"))?)
+        } else {
+            None
+        };
         let client = Named { name: "app".into(), version: env!("CARGO_PKG_VERSION").into(), device: None };
         let hello = Hello {
             token: key,
@@ -143,7 +155,7 @@ impl Far {
         let (client, mut welcome, events) = Client::over(stream, &url, &passed).await?;
         // The next one says hello with what this one was given.
         if let Some(session) = welcome.session.take() {
-            keep(&folder, &session.token)?;
+            keep(folder, &session.token)?;
         }
         // It is reached where the core of this computer is.
         let (host, port) = address.rsplit_once(':').unwrap_or((&address, ""));

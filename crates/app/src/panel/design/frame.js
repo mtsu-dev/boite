@@ -49,7 +49,9 @@ const bridge = ({ frameId, nonce, accent, editable }) => {
     for (const one of clone.querySelectorAll('meta[data-boite-tokens-href]')) {
       const link = document.createElement('link');
       link.setAttribute('rel', 'stylesheet');
-      link.setAttribute('href', one.getAttribute('data-boite-tokens-href'));
+      // One of the links `documentOf` sets aside, and no other word of the page.
+      const was = one.getAttribute('data-boite-tokens-href')?.toLowerCase();
+      link.setAttribute('href', ['../tokens.css', './tokens.css'].find((href) => href === was) ?? 'tokens.css');
       one.replaceWith(link);
     }
     clone.querySelectorAll('[data-boite-bridge],[data-boite-overlay],[data-boite-tokens]').forEach((one) => one.remove());

@@ -94,7 +94,7 @@ impl Councils {
     /// Reads again what was said in the one on screen.
     fn read(&self, asks: &Asks) {
         let Some(id) = self.front().map(|council| council.id) else { return };
-        asks.ask::<Self, Get>(CouncilParams { council_id: id.to_string() }, move |pane, whole, _| match whole {
+        asks.latest::<Self, Get>(id, CouncilParams { council_id: id.to_string() }, |pane, whole, _| match whole {
             Ok(whole) => pane.take(whole.council, whole.posts),
             Err(problem) => pane.problem = Some(problem),
         });
@@ -156,7 +156,7 @@ impl Pane for Councils {
     fn ask(&mut self, asks: &Asks) {
         // An answer that came while something else was in front was not heard.
         self.busy = false;
-        asks.ask::<Self, List>(AboutParams { thread_id: Some(asks.thread) }, |pane, known, asks| {
+        asks.latest::<Self, List>("", AboutParams { thread_id: Some(asks.thread) }, |pane, known, asks| {
             pane.known = Some(known.map(|known| known.councils));
             pane.revision += 1;
             pane.read(asks);

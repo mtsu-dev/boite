@@ -198,7 +198,7 @@ pub enum News {
     Refused(String),
     /// An answer that says nothing the events do not.
     Done,
-    /// One that is for the link itself: the window sleeps on.
+    /// One that is for the link itself, or that came too late: the window sleeps on.
     Inside,
 }
 

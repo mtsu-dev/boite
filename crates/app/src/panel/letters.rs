@@ -80,7 +80,7 @@ pub struct Letters {
 
 impl Letters {
     fn read(asks: &Asks) {
-        asks.ask::<Self, Get>(ThreadParams { thread_id: asks.thread }, |pane, talk, _| {
+        asks.latest::<Self, Get>("", ThreadParams { thread_id: asks.thread }, |pane, talk, _| {
             pane.hear(talk);
         });
     }

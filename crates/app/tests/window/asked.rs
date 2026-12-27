@@ -39,9 +39,13 @@ done"#,
         self.runtime.block_on(self.client.call::<mcp::Save>(&params)).unwrap();
     }
 
-    fn install(&self, agent: &str) -> Option<InstallState> {
+    pub fn agents(&self) -> Vec<providers::Provider> {
         let all = self.runtime.block_on(self.client.call::<providers::List>(&Empty {})).unwrap();
-        all.loaded.iter().map(|one| one.read().unwrap()).find(|one| one.id == agent).unwrap().install
+        all.loaded.iter().map(|one| one.read().unwrap()).collect()
+    }
+
+    fn install(&self, agent: &str) -> Option<InstallState> {
+        self.agents().into_iter().find(|one| one.id == agent).unwrap().install
     }
 }
 
@@ -121,7 +125,7 @@ fn an_account_goes_first_and_those_out_of_sight_keep_their_place() {
     window.see("Weekly: 40% left");
     window.click("Providers");
     window.reach("Details: Codex");
-    window.reach(&format!("Account options for {}", account.label));
+    window.reach("Account options for Default");
     window.press("Show its limits first");
     let wanted = json!([account.id, "one-that-hides", "another"]);
     window.until("the new order", |_| json!(core.settings().quota_order) == wanted);

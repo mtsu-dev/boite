@@ -406,7 +406,7 @@ impl App {
         *parts.fold(&mut whole, |at, part| &mut at[part]) = value;
         if top != "window" {
             let params = [(top.to_string(), whole)].into_iter().collect();
-            self.link.keep::<settings::Set>(params, |settings| Change::Settings(Box::new(settings)));
+            self.link.ask::<settings::Set>(params, |settings| Change::Settings(Box::new(settings)).into());
             return Some(());
         }
         let before = self.sidebar.kept.display.done;

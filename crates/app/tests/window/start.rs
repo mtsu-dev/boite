@@ -8,7 +8,7 @@ use api::{
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, sync::atomic::Ordering::Relaxed};
 
 impl Window<'_> {
     /// Goes to a conversation, and leaves the window once that is written down.
@@ -116,6 +116,7 @@ fn a_machine_that_does_not_answer_gives_way_to_one_that_does() {
 #[test]
 fn the_list_of_a_machine_that_is_off_is_there_as_it_was() {
     let Some((core, mut other)) = pair("start-copy") else { return };
+    let shut = core.guarded();
     let copy = copy(&core, &other);
     let mut window = core.window();
     window.see("There");
@@ -129,6 +130,7 @@ fn the_list_of_a_machine_that_is_off_is_there_as_it_was() {
     window.see("Hello from there");
     window.ask("And it goes on");
     // Once it lets this computer in no more, nothing it said stays here.
+    shut.store(true, Relaxed);
     other.sends_all_away();
     window.see("Attic no longer lets this computer in");
     window.until("the end of the copy", |_| !copy.exists());

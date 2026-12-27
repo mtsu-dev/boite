@@ -95,7 +95,7 @@ pub fn entry(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
 pub fn ask(projects: &[ProjectId], link: &crate::link::Link) {
     for &project in projects {
         let params = ListParams { scope: of(project), ..ListParams::default() };
-        link.try_ask::<List>(params, move |answer| {
+        link.latest::<List>(project.to_string(), params, move |answer| {
             News::Store(Change::Incidents(project, answer.ok().map(|listed| listed.incidents)))
         });
     }

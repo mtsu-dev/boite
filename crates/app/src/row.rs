@@ -20,7 +20,7 @@ use crate::{
     undo,
 };
 use api::{ThreadId, threads::Thread};
-use egui::{FontId, Id, PointerButton, Pos2, Rect, RectAlign, Response, Tooltip, Ui, pos2, vec2};
+use egui::{FontId, Id, PointerButton, PointerState, Pos2, Rect, RectAlign, Response, Tooltip, Ui, pos2, vec2};
 
 const ACTIONS: Text = Text("Conversation actions", "Actions de la conversation");
 const UNSENT: Text = Text("Unsent draft", "Brouillon non envoyé");
@@ -28,6 +28,8 @@ const LOW: f32 = 38.0;
 const TALL: f32 = 66.0;
 /// Where what a row says begins, after the mark of its provider.
 const INSET: f32 = 31.0;
+/// How far the pointer may go in a press for it to be one all the same, as egui has it.
+const STILL: f32 = 6.0;
 
 /// How high the row of a conversation is.
 pub fn height(row: &Row, view: &View) -> f32 {
@@ -138,10 +140,17 @@ pub fn show(
 /// Whether the pointer or the keyboard is on the row or on one of its buttons.
 fn is_pointed(ui: &Ui, id: Id, rect: Rect) -> bool {
     let own = [id, id.with("more"), id.with("done"), id.with("work")];
-    ui.rect_contains_pointer(rect) && !ui.input(|input| input.pointer.is_decidedly_dragging())
+    ui.rect_contains_pointer(rect) && !ui.input(|input| is_dragging(&input.pointer))
         || ui.memory(|memory| memory.focused()).is_some_and(|focused| own.contains(&focused))
         || has_menu(ui, id)
         || quick::is_used(ui, id)
+}
+
+/// Whether something is on its way with the pointer. A press that only lasts moves nothing, though egui takes one for a
+/// drag: what it holds has to stay under it.
+fn is_dragging(pointer: &PointerState) -> bool {
+    let moved = pointer.press_origin().zip(pointer.latest_pos()).is_none_or(|(from, to)| from.distance(to) > STILL);
+    pointer.is_decidedly_dragging() && moved
 }
 
 /// Whether its menu is open, under its button or under the pointer: it stays lit until it is closed.

@@ -5,7 +5,7 @@
 mod glance;
 
 use super::{Core, Window, givesup::signer, settings::write};
-use api::{Empty, Refresh, accounts, installs, mcp};
+use api::{Empty, Refresh, accounts, installs, mcp, providers};
 use egui::{MissingGlyphPolicy, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable};
 use serde_json::json;
@@ -72,7 +72,7 @@ pub fn codex(name: &str) -> Option<Core> {
 
 /// The same, with what stands at this address for the internet.
 pub fn codex_on(name: &str, web: String) -> Option<Core> {
-    Core::among(name, 15, |folder| {
+    let core = Core::among(name, 15, |folder| {
         let at = folder.join(".codex");
         script(&folder.join("bin/codex"), CODEX);
         write(&at.join("auth.json"), &json!({}));
@@ -88,7 +88,12 @@ pub fn codex_on(name: &str, web: String) -> Option<Core> {
         // The agent is the one put here.
         let home = at.display().to_string();
         vec![("BOITE_HOST_AGENTS", "1".into()), ("CODEX_HOME", home), ("PATH", path), ("BOITE_WEB", web)]
-    })
+    })?;
+    // The core also looks where agents are put on this system, and the computer that runs the tests may have some.
+    for agent in core.agents().into_iter().filter(|agent| !["codex", "echo"].contains(&&*agent.id)) {
+        core.call::<providers::SetEnabled>(json!({ "providerId": agent.id, "enabled": false }));
+    }
+    Some(core)
 }
 
 #[test]

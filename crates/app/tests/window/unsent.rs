@@ -6,7 +6,7 @@ use api::{
     projects::{List, ProjectKind},
 };
 use egui::{Key, Modifiers, accesskit::Role};
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use serde_json::json;
 
 fn written(window: &Window) -> String {
@@ -96,15 +96,16 @@ fn a_project_has_several_conversations_that_are_not_sent() {
     window.click("Then the manual");
     holds(&mut window, "Then the manual");
     window.key(Modifiers::NONE, Key::Enter);
-    window.gone("Then the manual");
-    window.until("the answer", |window| window.query_all_by_label_contains("Then the manual").count() >= 2);
+    let said = || By::new().role(Role::Label).label_contains("Then the manual");
+    window.until("the question and its answer", |window| window.query_all(said()).count() == 2);
     window.harness.get_by_role_and_label(Role::Button, "Write the tests").focus();
     window.harness.step();
     window.key(Modifiers::SHIFT, Key::F10);
     window.click("Delete draft");
     window.gone("Write the tests");
     window.wait();
-    assert!(!records(&core).contains("Write the tests"));
+    let kept = records(&core);
+    assert!(!kept.contains("Write the tests") && !kept.contains("Then the manual"), "{kept}");
 }
 
 #[test]

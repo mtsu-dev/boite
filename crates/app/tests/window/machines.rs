@@ -7,7 +7,16 @@ use client::Client;
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
-use std::fs;
+use std::{
+    fs,
+    io::{self, BufRead, BufReader, Write},
+    net::{Shutdown, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    thread,
+};
 
 impl Core {
     /// Puts this machine in the group of another one, as the page of the machines does it.
@@ -34,15 +43,58 @@ impl Core {
         self.client = self.runtime.block_on(Client::connect(&at, &self.token, "test")).unwrap().0;
     }
 
-    /// Nobody who has a key of this machine comes in any longer.
-    pub(super) fn sends_all_away(&self) {
+    /// Who has a key of this machine.
+    fn guests(&self) -> Vec<api::SessionId> {
         let all = self.runtime.block_on(self.client.call::<devices::List>(&Empty {})).unwrap();
+        all.into_iter().map(|one| one.id).collect()
+    }
+
+    /// The keys that this machine gave are worth nothing any longer.
+    pub(super) fn sends_all_away(&self) {
+        let all = self.guests();
         assert!(!all.is_empty());
-        for one in all {
-            let params = devices::RevokeParams { session_id: one.id };
+        for session_id in all {
+            let params = devices::RevokeParams { session_id };
             self.runtime.block_on(self.client.call::<devices::Revoke>(&params)).unwrap();
         }
     }
+
+    /// Puts a door before this core. While it is shut, this core has what is for the other machines, and refuses it as
+    /// each of them refuses what is for another.
+    pub(super) fn guarded(&self) -> Arc<AtomicBool> {
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let path = self.folder.join("data/core.json");
+        let mut said: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        (said["host"], said["port"]) = (json!("127.0.0.1"), json!(door.local_addr().unwrap().port()));
+        fs::write(path, said.to_string()).unwrap();
+        let (shut, core) = (Arc::new(AtomicBool::new(false)), self.address.clone());
+        let is_shut = shut.clone();
+        thread::spawn(move || {
+            for window in door.incoming().flatten() {
+                let (core, is_shut) = (core.clone(), is_shut.load(Relaxed));
+                thread::spawn(move || pass(window, &core, is_shut));
+            }
+        });
+        shut
+    }
+}
+
+/// Passes on what the window and the core say to each other.
+fn pass(mut window: TcpStream, core: &str, is_shut: bool) -> io::Result<()> {
+    let mut core = TcpStream::connect(core)?;
+    let (mut asks, mut line) = (BufReader::new(window.try_clone()?), String::new());
+    asks.read_line(&mut line)?;
+    if let Some((before, path)) = line.split_once("/group/relay/").filter(|_| is_shut) {
+        line = format!("{before}/{}", path.split_once('/').unwrap().1);
+    }
+    core.write_all(line.as_bytes())?;
+    let mut answers = core.try_clone()?;
+    thread::spawn(move || {
+        let _ = io::copy(&mut answers, &mut window);
+        window.shutdown(Shutdown::Both)
+    });
+    io::copy(&mut asks, &mut core)?;
+    core.shutdown(Shutdown::Both)
 }
 
 impl Desk {
@@ -170,7 +222,7 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
 }
 
 #[test]
-fn a_machine_that_turned_this_one_away_is_added_again_where_it_says_so() {
+fn a_machine_that_ended_its_keys_lets_this_one_in_again_by_itself() {
     let Some(core) = Core::paced("lost", 0) else { return };
     let Some(other) = Core::paced("lost-other", 0) else { return };
     core.joins(&other);
@@ -179,11 +231,9 @@ fn a_machine_that_turned_this_one_away_is_added_again_where_it_says_so() {
     let mut window = core.window();
     window.click("There");
     window.see("Hello from there");
+    let before = other.guests();
     other.sends_all_away();
-    window.see("Attic no longer lets this computer in");
-    window.click("Add again: Attic");
-    window.until("the machine again", |window| {
-        window.query_all_by_label_contains("no longer lets this computer in").next().is_none()
-    });
+    // As when its address changes. The two are still of one group, and nobody has anything to do.
+    window.until("a new key", |_| other.guests().iter().any(|guest| !before.contains(guest)));
     window.ask("In again");
 }

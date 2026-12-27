@@ -298,6 +298,9 @@ fn a_press_on_pause_never_resumes() {
         window.until(pause, has(pause));
         let at = window.harness.get_by_role_and_label(Role::Button, pause).rect().center();
         window.finger(at, true);
+        // It lasts: a second here.
+        window.harness.run_steps(10);
+        assert!(has(pause)(&window.harness), "{pause} went away under the press");
         // Another device does it first.
         control("pause");
         window.until(resume, has(resume));

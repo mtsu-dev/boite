@@ -24,7 +24,7 @@ impl App {
         // Those that are here stay under the pointer until the answer.
         self.store.apps.retain(|app| app.thread_id == thread_id || app.pinned && Some(app.project_id) == project);
         if is_on(&self.store) {
-            self.link.try_ask::<List>(Scope { thread_id }, move |answer| match answer {
+            self.link.latest::<List>(thread_id.to_string(), Scope { thread_id }, move |answer| match answer {
                 Ok(apps) => News::Apps(thread_id, apps),
                 Err(problem) => News::Refused(problem.message),
             });
