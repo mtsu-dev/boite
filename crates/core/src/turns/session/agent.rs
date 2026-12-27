@@ -260,7 +260,6 @@ impl Agent {
                         full = true;
                         goes = if codec.hears() { (!is_leaving).then_some(GOES) } else { Some(Duration::ZERO) };
                         run.goes(tx)?;
-                        ahead::goes(tx, run.thread);
                     }
                     continue;
                 }

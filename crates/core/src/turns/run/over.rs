@@ -9,7 +9,7 @@ use crate::{
     processes,
     store::Tx,
     turns::{
-        LEAVE,
+        LEAVE, ahead,
         ends::{End, end},
         resume::lose_session,
         session::wanted,
@@ -113,12 +113,13 @@ impl Run {
     }
 
     /// Whether the process was told to go, with what it left running and what it would have started. What a person stops
-    /// is no loss.
+    /// is no loss, and [another one](ahead::goes) comes after it, even when it was over before it heard that.
     pub fn goes(&mut self, tx: &mut Tx) -> Result<bool> {
         let is_told = tx.execute("DELETE FROM commands WHERE thread = ?1 AND data = ?2", (self.thread, LEAVE))? > 0;
         if is_told {
             background::cancel(tx, self.thread, &mut self.background)?;
             self.jobs.clear();
+            ahead::goes(tx, self.thread);
         }
         Ok(is_told)
     }
