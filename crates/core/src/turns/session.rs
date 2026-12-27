@@ -38,7 +38,16 @@ use api::{
 use due::Due;
 use futures_util::FutureExt;
 use host::{Status, task::Task};
-use std::{collections::HashMap, mem::take, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    mem::take,
+    panic::AssertUnwindSafe,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    time::Duration,
+};
 use tokio::{
     sync::Notify,
     time::{Instant, sleep_until},
@@ -55,12 +64,16 @@ pub type Sessions = HashMap<ThreadId, Followed>;
 /// The task of a conversation, and the bell that says something waits for its agent.
 pub struct Followed {
     bell: Arc<Notify>,
+    /// Another agent may have the conversation from here on.
+    is_left: Arc<AtomicBool>,
     task: Task<()>,
 }
 
 impl Followed {
     /// Nobody listens to the agent any more. The next core will.
     pub fn leave(self) {
+        self.is_left.store(true, Relaxed);
+        // It ends where it next waits for something, which is not at once.
         self.task.abort();
     }
 
@@ -131,8 +144,8 @@ pub fn expel(app: &'static App, thread: ThreadId, why: &str) -> Result<()> {
 /// Starts the task of a conversation, which stays to see it end. Whoever calls this holds the lock of the list of
 /// sessions, so there never are two of them.
 pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) -> Followed {
-    let bell = Arc::new(Notify::new());
-    let hears = bell.clone();
+    let (bell, is_left) = (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
+    let (hears, is_over) = (bell.clone(), is_left.clone());
     let task = host::task::spawn(async move {
         // A bug is an error in one conversation, not the end of its task.
         let ended = AssertUnwindSafe(serve(app, thread, &hears, left)).catch_unwind().await;
@@ -142,11 +155,18 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
             if let Error::Internal(error) = error {
                 log!("{thread}: {error:?}");
             }
-            app.write(|tx| lost(tx, thread, &why, Again::AfterError))
+            // The turn that runs by now may be the one of the agent after it.
+            app.write(|tx| if is_over.load(Relaxed) { Ok(()) } else { lost(tx, thread, &why, Again::AfterError) })
         });
-        app.mcp.leave(thread);
-        // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
-        app.sessions.lock().remove(&thread);
+        {
+            let mut sessions = app.sessions.lock();
+            if is_over.load(Relaxed) {
+                return;
+            }
+            app.mcp.leave(thread);
+            // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
+            sessions.remove(&thread);
+        }
         app.protected.close(thread);
         let waits = closed.and_then(|()| app.read(|view| is_waiting(view, thread)));
         match waits.map(|waits| waits || app.ahead.lock().asks(thread)) {
@@ -155,7 +175,7 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
             Err(error) => log!("{thread}: could not be closed: {error:?}"),
         }
     });
-    Followed { bell, task }
+    Followed { bell, is_left, task }
 }
 
 /// The agent of a conversation is gone, and did not say why: its turn ends with the reason.

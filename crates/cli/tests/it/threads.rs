@@ -20,6 +20,7 @@ use api::{
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
+use tokio::time::sleep;
 
 /// Nothing is left of what was in the trash for long, which nobody is told.
 pub async fn purged(folder: &Folder) {
@@ -184,6 +185,26 @@ async fn a_card_goes_with_the_prompt_it_came_after() {
     core.hear::<questions::Answered>(|told| told.question_id == asked).await;
     assert!(core.ask::<questions::List>(json!({})).await.is_empty());
     assert_eq!(core.row(id).await.open_questions, 0);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_leaves_a_deleted_conversation_ends_nothing_once_it_is_back() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    core.set(json!({ "warmProcessMinutes": 0 })).await;
+    let thread = core.thread(&folder).await.id;
+    for wait in 0..12 {
+        core.subscribe(thread).await;
+        core.turn(thread, "One").await;
+        // Its process ends about now.
+        sleep(Duration::from_millis(wait)).await;
+        core.call::<threads::Remove>(ThreadParams { thread_id: thread }).await;
+        core.call::<trash::Restore>(ThreadParams { thread_id: thread }).await;
+        core.subscribe(thread).await;
+        let turn = core.turn(thread, "Two").await;
+        assert_eq!((turn.status, turn.error), (TurnStatus::Done, None), "after {wait}");
+    }
     core.stop().await;
 }
 
