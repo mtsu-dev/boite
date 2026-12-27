@@ -1,7 +1,9 @@
+import type { Message } from '@boite/contracts';
 import { rowOnScreen } from './history-gaps';
 import type { ReadingPosition } from './store/reading-pages.svelte';
 import type { SlotTotals } from './message-window';
 import { isSlice } from './row-cost';
+import { lastIndexById } from './thread-rows';
 import type { TimelineRow } from './timeline-rows';
 
 /**
@@ -131,11 +133,22 @@ export class ReadingAnchor {
     return node.getBoundingClientRect().top - viewport.getBoundingClientRect().top - anchor.offset;
   }
 
-  /** What a reading position keeps: the message, which the store asks the core the page around, and the row of it that was on top. */
-  saved(): ReadingPosition['anchor'] {
+  /**
+   * What a reading position keeps: the message, which the store asks the core the page around, and the row that was on
+   * top. A letter or a card stands in the `timeline` and is none of the core's `messages`: the nearest one above it is
+   * named, or below it when it comes first.
+   */
+  saved(timeline: readonly Message[], messages: readonly Message[]): ReadingPosition['anchor'] {
     const anchor = this.current;
     if (!anchor) return undefined;
-    const message = anchor.message ?? anchor.id;
+    const known = (id: string) => lastIndexById(messages, id) >= 0;
+    let message: string | undefined = anchor.message ?? anchor.id;
+    if (!known(message)) {
+      const at = lastIndexById(timeline, message);
+      if (at < 0) return undefined;
+      message = (timeline.slice(0, at).findLast(row => known(row.id)) ?? timeline.slice(at + 1).find(row => known(row.id)))?.id;
+      if (message === undefined) return undefined;
+    }
     return { id: message, offset: anchor.offset, ...(message !== anchor.id ? { row: anchor.id } : {}) };
   }
 }
