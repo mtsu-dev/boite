@@ -615,6 +615,19 @@ test('Ctrl+S folds the sidebar without stashing, and Ctrl+Shift+S stashes and re
   expect(press('s', { ctrlKey: true, shiftKey: true })).toBe(false);
 });
 
+test('a second text set aside goes under the first, and both come back', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
+  for (const text of ['the first idea', 'the second idea']) {
+    await type(text);
+    press('s', { ctrlKey: true, shiftKey: true });
+    expect(input().value).toBe('');
+  }
+  press('s', { ctrlKey: true, shiftKey: true });
+  expect(input().value).toBe('the first idea\n\nthe second idea');
+  expect(window.localStorage.getItem(STASH_STORAGE_KEY)).toBeNull();
+});
+
 test('the palette\'s Stash row stashes and restores the composer like its chord', async ({ app: _app }) => {
   await store.open('t-trace');
   await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);

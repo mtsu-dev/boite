@@ -467,10 +467,10 @@ test('a computer drives the page itself: keys in order, the wheel, a paste and a
   vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
   client = new FakeClient({ delayMs: 0, missing: OLD_CORE }); store = new Store(); store.attach(client); await store.connect();
   const original = client.call.bind(client), inputs: unknown[] = [];
-  let release: (() => void) | undefined;
+  let release: (() => void) | undefined, tooLong = false;
   vi.spyOn(client, 'call').mockImplementation(((method: string, params: { input?: unknown }) => {
     if (method === 'browser.remoteFrame') return Promise.resolve({ id: 'frame', tabId: 'tab', title: 'Desktop', width: 760, height: 900, at: Date.now(), base64: 'AAAA' });
-    if (method === 'browser.remoteSelection') return Promise.resolve({ text: 'picked words', truncated: false });
+    if (method === 'browser.remoteSelection') return Promise.resolve({ text: 'picked words', truncated: tooLong });
     if (method !== 'browser.remoteInput') return original(method as never, params as never);
     inputs.push(structuredClone(params.input));
     // The first request stays in flight while the next keys are typed.
@@ -508,6 +508,14 @@ test('a computer drives the page itself: keys in order, the wheel, a paste and a
     expect(writeText).toHaveBeenCalledWith('picked words');
     expect(clip('cut')).toBe(true); await settle();
     expect(inputs.at(-1)).toEqual({ kind: 'press', keys: ['Backspace'] });
+
+    // Only the start of a long selection was copied: a cut of it erases nothing, and says so.
+    tooLong = true;
+    const kept = inputs.length;
+    expect(clip('cut')).toBe(true); await settle();
+    expect(writeText).toHaveBeenCalledTimes(3);
+    expect(inputs).toHaveLength(kept);
+    expect(document.querySelector('[data-testid=remote-browser-note]')?.textContent).toContain('nothing was removed');
 
     const wheel = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
     screen.dispatchEvent(wheel); await settle();

@@ -88,6 +88,38 @@ test('an open tab reports background activity until the agent shows it', async (
   stop();
 });
 
+test('a page the agent shows leaves the person typing over a phone\'s list where they are', async () => {
+  const client = await phone();
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ ...matchMedia(query), matches: query.includes('max-width: 720px') }));
+  document.body.innerHTML = '<input value="pars"><div></div>';
+  const field = document.querySelector('input')!, onshow = vi.fn();
+  store.sidebarOpen = true;
+  const stop = watchAgentBrowser(store, 't-trace', () => {}, onshow); await settle();
+  try {
+    field.focus();
+    await agent(client, 'https://example.com/docs', true); await settle();
+    expect(onshow).not.toHaveBeenCalled();
+    expect([store.sidebarOpen, store.panel.isOpen]).toEqual([true, false]);
+    expect(store.panel.asked.map(surface => surface.kind)).toEqual(['agent-browser']);
+    // The panel left open under the list is not what the person looks at either.
+    store.panel.openFiles();
+    document.querySelector('div')!.className = 'mobile-covered';
+    await agent(client, 'https://shop.example/cart', true); await settle();
+    expect(onshow).not.toHaveBeenCalled();
+    expect(store.panel.active?.kind).toBe('files');
+    // Nor is the page itself, when it is the tab open there.
+    store.panel.open('agent-browser');
+    await agent(client, 'https://example.com/second', true); await settle();
+    expect(onshow).not.toHaveBeenCalled();
+    expect(store.sidebarOpen).toBe(true);
+    field.blur();
+    await agent(client, 'https://example.com/third', true); await settle();
+    expect(onshow).toHaveBeenCalledOnce();
+    expect([store.sidebarOpen, store.panel.active?.kind]).toEqual([false, 'agent-browser']);
+  } finally { stop(); }
+});
+
 test('new agent pages leave a phone in chat or on its chosen surface, and hiding the viewer keeps every page alive', async () => {
   const client = await phone();
   const matchMedia = window.matchMedia.bind(window);

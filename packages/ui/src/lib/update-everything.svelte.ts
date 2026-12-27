@@ -157,9 +157,12 @@ export function planOf(machines: readonly MachineReading[], app: AppReading | nu
   return planned.filter((machine) => machine.parts.length > 0).sort((a, b) => Number(b.local) - Number(a.local));
 }
 
-/** The keys "Later" remembers: one per release offered, so a newer one asks again. */
+/**
+ * The keys "Later" remembers: one per release offered, so a newer one asks again. The app's own keeps one key
+ * whether or not this computer's core is there, so a start or a reconnect does not offer again what was put off.
+ */
 export function offerKeys(plan: readonly PlannedMachine[]): string[] {
-  return plan.flatMap((machine) => machine.parts.filter((part) => part.startable).map((part) => `${machine.id}/${part.id}@${part.version}`));
+  return plan.flatMap((machine) => machine.parts.filter((part) => part.startable).map((part) => `${part.id === 'app' ? APP_MACHINE : machine.id}/${part.id}@${part.version}`));
 }
 
 /** One row of the card: a part as last seen, and when it finished if it did. */

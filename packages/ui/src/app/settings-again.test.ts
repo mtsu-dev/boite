@@ -3,6 +3,7 @@ import { beforeAll, expect, vi } from 'vitest';
 import { store } from '../lib/store.svelte';
 import { openSnoozePicker, snoozePicker } from '../lib/snooze-request.svelte';
 import { openThreadExport, threadExport } from '../lib/thread-export-request.svelte';
+import { agentMerge, openAgentMerge } from '../lib/agent-merge.svelte';
 import { query, test, waitFor } from '../test/app';
 import { settingsShell } from '../lib/navigation-views';
 
@@ -97,4 +98,16 @@ test('Settings opening over the conversation closes the native dialogs left open
   store.showSettings('limits');
   await waitFor(() => document.querySelector('.settings-layer.over') !== null && document.querySelector('dialog') === null);
   expect([threadExport.request, snoozePicker.request]).toEqual([null, null]);
+});
+
+test('Settings opening over the conversation closes the merge of mochis left open there', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace');
+  openAgentMerge(store, 'agent-a');
+  await waitFor(() => document.querySelector('[data-testid=merge-dialog]') !== null);
+  store.showSettings('limits');
+  await waitFor(() => document.querySelector('.settings-layer.over') !== null);
+  await tick();
+  expect(document.querySelector('[data-testid=merge-dialog]')).toBeNull();
+  expect(agentMerge.request).toBeNull();
 });

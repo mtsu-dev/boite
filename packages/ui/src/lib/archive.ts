@@ -17,11 +17,18 @@ import { projectThread } from './thread-rows';
  * Archived, the keyboard lands in the composer.
  */
 export async function archiveThread(store: Store, threadId: ThreadId, options: { done?: boolean } = {}): Promise<boolean> {
-  const title = (store.rowOf(threadId) ?? store.openThread)?.title ?? '';
+  const row = store.rowOf(threadId) ?? store.openThread;
+  const title = row?.title ?? '';
   const wasOpen = store.openThread?.id === threadId;
   await store.archive(threadId, options.done === true);
   // Refused, the row is still there and the banner says why: nothing to take back.
   if (store.rowOf(threadId) !== undefined) return false;
+  // An incognito conversation is erased, not put away: nothing brings it back.
+  if (row?.incognito) {
+    await tick();
+    focusComposer();
+    return true;
+  }
   const entry = { store, threadId, undoId: 0 };
   closed.push(entry);
   // The way back for a few seconds; the archived list in Settings keeps it after.

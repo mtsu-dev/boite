@@ -3,6 +3,7 @@ import { flushSync } from 'svelte';
 import type { ThreadId } from '@boite/contracts';
 import { restoreThread } from '../lib/archive';
 import { store } from '../lib/store.svelte';
+import type { PanelSurface } from '@boite/contracts';
 import { openWorkbench as openBench, query, test, treePaths, type, waitFor } from '../test/app';
 import { appViews } from '../lib/app-views';
 import { pickMarkdownView } from '../lib/markdown-view.svelte';
@@ -699,6 +700,50 @@ test('a file the agent opens at a line lands on that line, and asking again move
   await waitFor(() => query('[data-testid=file-highlight]').getAttribute('data-line') === '7');
   expect(query('[data-testid=file-line][data-line="7"]').classList.contains('on')).toBe(true);
   expect(store.panel.surfaces.length).toBe(1);
+});
+
+test('what the agent opens while the person types in a file waits as a marked tab, and comes forward at a click', async () => {
+  await openWorkbench();
+  const ask = (surface: PanelSurface) => store.client!.call('panel.open', { threadId: 't-trace', surface });
+  await ask({ kind: 'file', path: 'src/lib/store.svelte.ts', line: 7 });
+  await waitFor(() => document.querySelector('[data-testid=file-text]') !== null);
+  const editor = query<HTMLTextAreaElement>('[data-testid=file-text]');
+  editor.focus();
+  await ask({ kind: 'file', path: 'README.md' });
+  await ask({ kind: 'file', path: 'src/lib/store.svelte.ts', line: 42 });
+  await waitFor(() => document.querySelectorAll('[data-testid=panel-tab].asked').length === 2);
+  expect(document.activeElement).toBe(editor);
+  expect(query('[data-testid=file-highlight]').getAttribute('data-line')).toBe('7');
+  // Its tab brings each one forward as it was asked for, and is no news any more.
+  const tab = (path: string) => query<HTMLElement>(`[data-testid=panel-tab][data-surface-id="file:${path}"]`);
+  tab('src/lib/store.svelte.ts').click();
+  await waitFor(() => query('[data-testid=file-highlight]').getAttribute('data-line') === '42');
+  tab('README.md').click();
+  await waitFor(() => tab('README.md').getAttribute('aria-selected') === 'true');
+  expect(document.querySelector('[data-testid=panel-tab].asked')).toBeNull();
+});
+
+test('a line asked for behind the open file is the one shown when the panel opens again, not when a neighbour closes', async () => {
+  await openWorkbench();
+  const ask = (surface: PanelSurface) => store.client!.call('panel.open', { threadId: 't-trace', surface });
+  const line = () => document.querySelector('[data-testid=file-highlight]')?.getAttribute('data-line');
+  await ask({ kind: 'file', path: 'src/lib/store.svelte.ts', line: 7 });
+  await waitFor(() => line() === '7');
+  store.panel.openFile('README.md');
+  store.panel.activate('file:src/lib/store.svelte.ts');
+  await waitFor(() => line() === '7');
+  query<HTMLTextAreaElement>('[data-testid=file-text]').focus();
+  await ask({ kind: 'file', path: 'src/lib/store.svelte.ts', line: 42 });
+  await waitFor(() => document.querySelector('[data-testid=panel-tab].asked') !== null);
+  store.panel.close('file:README.md');
+  await waitFor(() => document.querySelectorAll('[data-testid=panel-tab]').length === 1);
+  expect([line(), store.panel.asked.length]).toEqual(['7', 1]);
+  store.panel.hide();
+  await waitFor(() => document.querySelector('[data-testid=file-text]') === null);
+  store.panel.toggle();
+  await waitFor(() => line() !== undefined);
+  expect(line()).toBe('42');
+  expect(store.panel.asked).toEqual([]);
 });
 
 test('a tree opened on a path marks no row until that path is the marked one, so the mark lands once', async () => {

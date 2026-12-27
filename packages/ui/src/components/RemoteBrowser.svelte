@@ -324,18 +324,22 @@
     return true;
   }
   /** The page's selected text, once what was typed before the copy has reached it. */
-  async function selection(): Promise<string> {
+  async function selection(cut = false): Promise<{ text: string; truncated: boolean }> {
     await draining;
     const client = store.client, target = frame;
-    if (!client || frameClient !== client || !target) return '';
+    if (!client || frameClient !== client || !target) return { text: '', truncated: false };
     const { text, truncated } = await client.call('browser.remoteSelection', { threadId, frameId: target.id });
-    if (truncated) say(strings.remoteBrowser.copyCut);
-    return text;
+    if (truncated) say(cut ? strings.remoteBrowser.cutTooLong : strings.remoteBrowser.copyCut);
+    return { text, truncated };
   }
   function say(text: string) { note = text; clearTimeout(noteTimer); noteTimer = setTimeout(() => { note = ''; }, 3000); }
   /** The Copy button, for a screen with no Control+C. */
   async function copySelection() {
-    try { say(await writeClipboardLater(selection()) ? strings.remoteBrowser.copied : strings.remoteBrowser.nothingSelected); }
+    const picked = selection();
+    try {
+      const written = await writeClipboardLater(picked.then(({ text }) => text));
+      if (!written || !(await picked).truncated) say(written ? strings.remoteBrowser.copied : strings.remoteBrowser.nothingSelected);
+    }
     catch (cause) { say(errorText(cause)); }
   }
   onMount(() => {
@@ -733,7 +737,7 @@
   .picker button:disabled { color: var(--color-muted-foreground); opacity: .6; }
   .picker .group { padding: 6px 10px 2px; font-size: var(--text-xs); font-weight: 600; color: var(--color-muted-foreground); }
   .toast.paused { top: 12px; bottom: auto; }
-  .toast { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 12px; border-radius: var(--radius-full); background: var(--overlay-surface); color: var(--color-foreground); box-shadow: var(--shadow-overlay); font-size: var(--text-xs); pointer-events: none; }
+  .toast { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); padding: 6px 12px; border-radius: var(--radius-xl); background: var(--overlay-surface); color: var(--color-foreground); box-shadow: var(--shadow-overlay); font-size: var(--text-xs); pointer-events: none; }
   footer { padding: 6px 8px max(8px, env(safe-area-inset-bottom)); display: grid; gap: 6px; border-top: 1px solid var(--color-border); background: var(--color-surface); }
   .keys { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
   .keys::-webkit-scrollbar { display: none; }

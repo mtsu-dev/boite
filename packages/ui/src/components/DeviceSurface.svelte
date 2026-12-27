@@ -33,6 +33,8 @@
   // A computer types, pastes and scrolls on the screen itself; the text field below is the phone's.
   const desk = hasKeyboard();
   let viewer = $state<HTMLElement>(), screen = $state<HTMLButtonElement>();
+  /** Whether the device has the keyboard (`liveInput`): what an agent shows then waits (`lib/panel-offer.ts`). */
+  let deviceKeys = $state(false);
   // Keyboard, wheel and stream touch input, sent one at a time in order: without the stream, each is an adb process on the agent's machine.
   // Each input keeps the connection and device it was made on, so one still queued when the tab changes never reaches another device.
   type InputTarget = { client: NonNullable<Store['client']>; deviceId: string };
@@ -235,14 +237,14 @@
     link.click();
   }
   /** The device's selection, copied (or cut) there and read through the stream. */
-  async function deviceCopy(cut: boolean): Promise<string> {
+  async function deviceCopy(cut: boolean): Promise<{ text: string }> {
     const client = store.client, target = showing;
-    if (!client || !target || !live) return '';
+    if (!client || !target || !live) return { text: '' };
     const { text } = await client.call('devices.clipboard', { threadId, deviceId: target.deviceId, copy: cut ? 'cut' : 'copy' });
     notice = text ? strings.devicePanel.copied : strings.devicePanel.copyEmpty;
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => { notice = ''; }, 3000);
-    return text;
+    return { text };
   }
   const fallbackNote = (reason: StreamFallback) => reason.why === 'off' ? strings.devicePanel.streamOff
     : reason.why === 'decoder' ? strings.devicePanel.streamDecoder
@@ -261,6 +263,7 @@
       paste(value) { if (showing?.input) pasted(value); },
       copy: deviceCopy,
       failed(reason) { error = reason; },
+      armed(on) { deviceKeys = on; },
     });
     const visibility = () => { pageHidden = document.hidden; if (document.hidden) stop(); else resume(); };
     const back = () => { if (!document.hidden && !pending) resume(); };
@@ -427,7 +430,7 @@
       {/if}
     </div>
   {:else if session}
-    <div class="viewer" bind:this={viewer} bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}>
+    <div class="viewer" class:page-keys={deviceKeys && !!showing?.input && (live || !!frame)} bind:this={viewer} bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}>
       {#if session.state === 'booting'}
         <p class="muted center" data-testid="device-starting">{fill(strings.devicePanel.starting, { name: session.name })}</p>
       {:else if !revealed && session.state === 'ready'}
@@ -467,7 +470,7 @@
             <button type="button" class="ui-chip" disabled={!usable} aria-label={strings.devicePanel.enter} title={strings.devicePanel.enter} onclick={() => void input({ kind: 'key', key: 'enter' })}><CornerDownLeft size={15} /></button>
             <button type="button" class="ui-chip" disabled={!usable} aria-label={strings.devicePanel.backspace} title={strings.devicePanel.backspace} onclick={() => void input({ kind: 'key', key: 'backspace' })}><Delete size={15} /></button>
             {#if live}<button type="button" class="ui-chip" disabled={!usable} aria-label={strings.devicePanel.copy} title={strings.devicePanel.copy} data-testid="device-copy"
-              onclick={() => void writeClipboardLater(deviceCopy(false)).catch(cause => { error = errorText(cause); })}><Copy size={15} /></button>{/if}
+              onclick={() => void writeClipboardLater(deviceCopy(false).then(({ text }) => text)).catch(cause => { error = errorText(cause); })}><Copy size={15} /></button>{/if}
             {/if}
           </div>
           {#if desk}<small data-testid="device-desk-hint">{live ? strings.devicePanel.deskHintLive : strings.devicePanel.deskHint}</small>{:else}

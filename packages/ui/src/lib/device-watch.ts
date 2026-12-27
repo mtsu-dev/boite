@@ -1,4 +1,5 @@
 import type { Store } from './store.svelte';
+import { offerSurface } from './panel-offer';
 import { rightPanel } from './right-panel.svelte';
 
 /**
@@ -18,8 +19,7 @@ export function watchDevices(store: Store, threadId: string): () => void {
     known = new Set(event.sessions.map((session) => session.deviceId));
     if (!event.sessions.some((session) => !before.has(session.deviceId))) return;
     const tab = panel.surfaces.find((surface) => surface.kind === 'device');
-    if (tab) panel.activate(tab.id);
-    else panel.open('device');
+    offerSurface(panel, () => { if (tab) panel.activate(tab.id); else panel.open('device'); });
   });
   void client.call('devices.sessions', { threadId }).then(
     ({ sessions }) => { known ??= new Set(sessions.map((session) => session.deviceId)); },

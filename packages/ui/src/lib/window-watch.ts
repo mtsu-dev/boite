@@ -1,4 +1,5 @@
 import type { Store } from './store.svelte';
+import { offerSurface } from './panel-offer';
 import { rightPanel } from './right-panel.svelte';
 
 /**
@@ -22,8 +23,7 @@ export function watchWindows(store: Store, threadId: string): () => void {
     known = name(event.watch);
     if (known === null || known === before) return;
     const tab = panel.surfaces.find((surface) => surface.kind === 'window');
-    if (tab) panel.activate(tab.id);
-    else panel.open('window');
+    offerSurface(panel, () => { if (tab) panel.activate(tab.id); else panel.open('window'); });
   });
   return off;
 }

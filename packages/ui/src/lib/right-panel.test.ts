@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, type Settings } from '@boite/contracts';
+import { phoneWidth } from '../test/phone-width';
+import { offerSurface } from './panel-offer';
 import { browserBridge } from './browser-bridge';
 import { browserProfiles } from './browser-profiles.svelte';
 import { work } from './work-prefs.svelte';
@@ -270,6 +272,70 @@ describe('the right panel', () => {
     expect(bound.isOpen).toBe(true);
     expect(bound.active?.kind).toBe('changes');
     expect(bound.surfaces).toHaveLength(2);
+  });
+
+  test('on a phone what an agent shows stays under a message being written, and opens with the panel', () => {
+    const { root, bound } = panel();
+    const box = document.createElement('textarea');
+    document.body.append(box);
+    const restore = phoneWidth();
+    try {
+      box.focus();
+      box.value = 'half a message';
+      offerSurface(bound, () => bound.showSurface({ kind: 'trace' }));
+      expect(bound.isOpen).toBe(false);
+      expect(bound.asked.map((surface) => surface.kind)).toEqual(['trace']);
+      bound.toggle();
+      expect(bound.active?.kind).toBe('trace');
+      bound.hide();
+      // Nothing is being written in an empty box.
+      box.value = '';
+      offerSurface(bound, () => bound.showSurface({ kind: 'tasks' }));
+      expect(bound.isOpen).toBe(true);
+      expect(root.for('t-1').active?.kind).toBe('tasks');
+    } finally { restore(); box.remove(); }
+  });
+
+  test('a tab that waits shows the last thing asked of it, by the agent or by the person', () => {
+    const { root, bound } = panel();
+    const later = (show: () => void) => bound.offer(show, true);
+    const shown = () => { bound.look(bound.activeSurfaceId!); return [bound.active?.path, bound.active?.line, bound.asked.length]; };
+    bound.openFile('src/app.ts', 7);
+    later(() => bound.openFile('README.md', 10));
+    bound.openFile('README.md', 42);
+    expect(shown()).toEqual(['README.md', 42, 0]);
+    // The open file itself, asked for at another line, then at a third by the person.
+    later(() => bound.openFile('README.md', 10));
+    bound.openFile('README.md', 5);
+    expect(shown()).toEqual(['README.md', 5, 0]);
+    // A link that names no line shows the one that waited.
+    later(() => bound.openFile('README.md', 10));
+    bound.openFile('README.md');
+    expect(shown()).toEqual(['README.md', 10, 0]);
+    bound.openChanges('c.ts');
+    later(() => bound.openChanges('a.ts'));
+    bound.openChanges('b.ts');
+    expect(shown()).toEqual(['b.ts', undefined, 0]);
+    // A conversation that leaves takes what waited with it.
+    later(() => bound.openChanges('a.ts'));
+    root.forget('t-1');
+    root.for('t-1').openChanges('d.ts');
+    expect(root.for('t-1').asked).toEqual([]);
+  });
+
+  test('a window made wider than a phone, its list still marked over the chat, covers no message', () => {
+    const { bound } = panel();
+    const box = document.createElement('textarea'), body = document.createElement('div');
+    body.className = 'mobile-covered';
+    document.body.append(box, body);
+    try {
+      box.focus();
+      box.value = 'half a message';
+      offerSurface(bound, () => bound.showSurface({ kind: 'trace' }));
+      expect(bound.active?.kind).toBe('trace');
+      expect(bound.asked).toEqual([]);
+      expect(bound.isOpen).toBe(true);
+    } finally { box.remove(); body.remove(); }
   });
 
   test('what the core asks for lands on the surface that answers it', () => {

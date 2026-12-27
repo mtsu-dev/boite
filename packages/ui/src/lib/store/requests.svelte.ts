@@ -89,17 +89,12 @@ export class Requests {
    * The core sends a request, and its answer, only to the pages that watch its
    * conversation or the parent of it. Everywhere else the row alone tells that
    * something waits, or that nothing does any more, so what is asked is read
-   * when the row may tell of a new one (`anew`).
+   * when the row may tell of a new one (`anew`). One put away asks nothing,
+   * even when its row left before its turn had stopped.
    */
   readUnheard(client: Client, row: ThreadSummary, anew: boolean): void {
     const { id } = row;
-    if (!needsUser(row)) {
-      if (!this.#unheard.has(id) && !this.hasRequest('permission', id) && !this.hasRequest('question', id)) return;
-      // Through a read of its own, which keeps an older one still out from bringing the answered request back.
-      this.mergePermissions(this.#permissions.begin(id).apply([], this.pendingPermissions), 'all');
-      this.mergeQuestions(this.#questions.begin(id).apply([], this.pendingQuestions), 'all');
-      return;
-    }
+    if (row.archived || !needsUser(row)) { this.#dropPending(id); return; }
     if (!anew) return;
     const land = async <T extends PermissionRequest | QuestionRequest>(read: { promise: Promise<T[]>; apply: (rows: T[]) => void }, pending: () => readonly T[]): Promise<void> => {
       const rows = await read.promise.catch(() => null);
@@ -115,8 +110,16 @@ export class Requests {
     this.#unheard.set(id, reading);
   }
 
+  #dropPending(id: ThreadId): void {
+    if (!this.#unheard.has(id) && !this.hasRequest('permission', id) && !this.hasRequest('question', id)) return;
+    // Through a read of its own, which keeps an older one still out from bringing the answered request back.
+    this.mergePermissions(this.#permissions.begin(id).apply([], this.pendingPermissions), 'all');
+    this.mergeQuestions(this.#questions.begin(id).apply([], this.pendingQuestions), 'all');
+  }
+
   /** `keepRequestsOf`, for a thread that is gone while another one stays open. */
   dropRequestsOf(threadId: ThreadId): void {
+    this.#dropPending(threadId);
     const others = (id: ThreadId): boolean => id !== threadId;
     this.permissionRequests = requestsOf(this.permissionRequests, others);
     this.questionRequests = requestsOf(this.questionRequests, others);

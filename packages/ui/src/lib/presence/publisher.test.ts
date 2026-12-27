@@ -1,3 +1,5 @@
+import type { PresenceStatus } from '@boite/contracts';
+import { flushSync } from 'svelte';
 import { expect, test, vi } from 'vitest';
 import type { Store } from '../store.svelte';
 import { dayEdges } from '../usage';
@@ -5,7 +7,8 @@ import { FakeClient } from '../fake-client';
 import { Store as LiveStore } from '../store.svelte';
 import { subagentsAtWork, subagentsWorkingIn, threadsAtWork } from '../work-counts';
 import { agentDirectory } from '../agent-directory.svelte';
-import { storeWork, tokensAcross, tokensToday } from './publisher.svelte';
+import { workspace } from '../workspace.svelte';
+import { presence, storeWork, tokensAcross, tokensToday } from './publisher.svelte';
 
 const usage = (input: number, output: number, cacheRead: number, cacheWrite: number) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, costUsdEquivalent: null });
 
@@ -90,4 +93,41 @@ test('the machines are read for the same day, even when midnight passes between 
   }
   expect(asked).toEqual([0, 1, 2].map(() => ({ edges: dayEdges(1, before) })));
   expect(await tokensAcross([])).toBeNull();
+});
+
+test('what the core says of the chat apps while it is asked wins over its answer, and the next answer counts again', async () => {
+  vi.stubGlobal('__TAURI_INTERNALS__', {});
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new LiveStore();
+  const answers: ((status: PresenceStatus) => void)[] = [], says: ((status: PresenceStatus) => void)[] = [];
+  const call = client.call.bind(client), on = client.on.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: never) => method === 'presence.set'
+    ? new Promise(resolve => { answers.push(resolve as never); }) : call(method as never, params)) as typeof client.call);
+  vi.spyOn(client, 'on').mockImplementation(((event: string, hear: never) => { if (event === 'presence.status') says.push(hear); return on(event as never, hear); }) as typeof client.on);
+  const none: PresenceStatus = { active: true, targets: [] }, found: PresenceStatus = { active: true, targets: [{ socket: 'discord-ipc-0', user: 'Ada' }] };
+  const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); } };
+  try {
+    store.attach(client);
+    await store.connect();
+    store.localCore = true;
+    await store.saveSettings({ discordPresence: true });
+    workspace.machines = [{ id: 'local', label: 'Local', store }];
+    presence.start();
+    await vi.waitFor(async () => { await settle(); expect([answers.length, says.length]).toEqual([1, 1]); });
+    says[0]!(found);
+    answers[0]!(none);
+    await settle();
+    expect(presence.status).toEqual(found);
+    // Told something else, its answer is the newest word again.
+    presence.setShowWhips(true);
+    await vi.waitFor(async () => { await settle(); expect(answers.length).toBeGreaterThan(1); answers.at(-1)!(none); await settle(); expect(presence.status).toEqual(none); });
+  } finally {
+    presence.setShowWhips(false);
+    workspace.machines = [];
+    await settle();
+    client.close();
+    store.detach();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
 });

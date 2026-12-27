@@ -36,6 +36,8 @@ export const fr: Translation = {
     device: 'Appareil',
     window: 'Fenêtre',
     ownerOnly: "Seulement dans l'application du propriétaire",
+    /** A tab an agent opened behind the one the person was writing in. */
+    asked: 'L\'agent a ouvert ceci pendant que vous écriviez',
     launcher: 'Ouvrir un panneau',
     cardTitle: 'Ouvrir {name}, ou appuyer sur {key}',
     untitled: 'Navigateur',

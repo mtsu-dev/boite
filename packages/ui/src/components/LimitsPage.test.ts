@@ -4,7 +4,7 @@ import { RpcErrorCode, type AccountQuota, type SubscriptionProxyQuotas } from '@
 import { RpcFailure } from '../lib/client';
 import { SvelteMap } from 'svelte/reactivity';
 import { Store } from '../lib/store.svelte';
-import { strings } from '../lib/strings';
+import { fill, strings } from '../lib/strings';
 import LimitsPage from './LimitsPage.svelte';
 import { phoneWidth } from '../test/phone-width';
 import { FakeClient } from '../lib/fake-client';
@@ -527,4 +527,20 @@ test('two alerts pressed in a row are both saved though the page goes before the
   release();
   await settle();
   expect(lists).toEqual([[25], [25, 10]]);
+});
+
+test('a switch refused after the page was left names its provider, on the machine it was asked of', async () => {
+  let refuse: (error: Error) => void = () => {};
+  const call = vi.fn((method: string) => method === 'quotas.configure'
+    ? new Promise((_, reject) => { refuse = reject; }) : Promise.resolve([quota('Claude')]));
+  const store = { client: { call, on: () => () => {} }, connection: 'ready', owner: true, endpointUrl: 'monitor-leaving-core', settings: {}, error: null } as unknown as Store;
+  mounted = mount(LimitsPage, { target: document.body, props: { store } });
+  await settle();
+  document.querySelector<HTMLInputElement>('[data-testid="quota-monitor"]')!.click();
+  await settle();
+  unmount(mounted, { outro: false });
+  mounted = undefined;
+  refuse(new Error('The disk is full.'));
+  await settle();
+  expect(store.error).toBe(fill(strings.quotas.trackedFailed, { provider: 'Claude', error: 'The disk is full.' }));
 });
