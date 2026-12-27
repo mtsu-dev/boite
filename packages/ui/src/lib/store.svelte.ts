@@ -562,6 +562,7 @@ export class Store {
   removeProject(...args: Parameters<Projects['removeProject']>) { return this.#ctx.projects.removeProject(...args); }
   renameProject(...args: Parameters<Projects['renameProject']>) { return this.#ctx.projects.renameProject(...args); }
   get projectCategories() { return this.#ctx.projects.projectCategories; }
+  set projectCategories(value) { this.#ctx.projects.projectCategories = value; this.#ctx.connection.startup.changed(); }
   addProjectCategory(...args: Parameters<Projects['addProjectCategory']>) { return this.#ctx.projects.addProjectCategory(...args); }
   renameProjectCategory(...args: Parameters<Projects['renameProjectCategory']>) { return this.#ctx.projects.renameProjectCategory(...args); }
   removeProjectCategory(...args: Parameters<Projects['removeProjectCategory']>) { return this.#ctx.projects.removeProjectCategory(...args); }

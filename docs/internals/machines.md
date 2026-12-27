@@ -588,7 +588,7 @@ retried automatically. Taking an entry back into the box and sending it again
 creates a new request.
 
 The last thread list is encrypted on the device alongside the recent pages.
-It holds projects, thread summaries, expanded groups and the open thread, and
+It holds projects, their categories, thread summaries, expanded groups and the open thread, and
 holds up to 16 MiB of text per list, some 11,000 conversations. Each record is
 packed with gzip before it is encrypted, since the rows repeat the same fields:
 2,825 of them, 4,005,192 bytes of text, take 308,790 on the device. The device
