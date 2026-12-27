@@ -386,3 +386,41 @@ test('a viewer that arrives after Settings covered its conversation leaves at on
   flushSync();
   expect(onclose).not.toHaveBeenCalled();
 });
+
+test("a video opened from a link takes a player's keys at once, and Space never presses Close", () => {
+  const onclose = open([item('clip.mp4', 'video', 'blob:clip')]);
+  const video = query<HTMLVideoElement>('[data-testid=image-viewer] video');
+  expect(document.activeElement).toBe(query('[data-testid=image-viewer]'));
+  let paused = true;
+  Object.defineProperties(video, {
+    paused: { get: () => paused }, duration: { value: 60 }, currentTime: { value: 20, writable: true },
+    play: { value: async () => { paused = false; } }, pause: { value: () => { paused = true; } }
+  });
+  const press = (key: string, target: Element = document.activeElement!) => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    flushSync();
+    return event.defaultPrevented;
+  };
+  press(' '); expect(paused).toBe(false);
+  press('k'); expect(paused).toBe(true);
+  press('ArrowRight'); expect(video.currentTime).toBe(25);
+  press('j'); expect(video.currentTime).toBe(15);
+  press('l'); press('L'); expect(video.currentTime).toBe(35);
+  press('m'); expect(video.muted).toBe(true);
+  // On a button, Space stays that button's.
+  expect(press(' ', query('[data-testid=image-viewer-close]'))).toBe(false);
+  expect(paused).toBe(true);
+  expect(onclose).not.toHaveBeenCalled();
+});
+
+test('the arrows walk past a video of a gallery, and seek once the video has the focus', () => {
+  open([item('clip.mp4', 'video', 'blob:clip'), item('second.png')]);
+  const video = query<HTMLVideoElement>('[data-testid=image-viewer] video');
+  Object.defineProperties(video, { duration: { value: 60 }, currentTime: { value: 20, writable: true } });
+  const right = (target: Element) => { target.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); flushSync(); };
+  right(video);
+  expect([video.currentTime, position()]).toEqual([25, '1 of 2']);
+  right(document.activeElement!);
+  expect(position()).toBe('2 of 2');
+});

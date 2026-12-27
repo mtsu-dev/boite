@@ -60,6 +60,10 @@ most 512 MB.
 - Roll the wheel over a detail to zoom in or out, then drag to move around.
   Double-click or double-tap to zoom in and back out. On a phone you can also
   pinch. Click the percentage or press 0 to fit the picture again.
+- In the viewer, Space or K plays and pauses a video, the left and right
+  arrows move by 5 seconds, J and L by 10, M mutes and F fills the screen. When
+  the viewer holds several pictures and videos, the arrows go from one to the
+  next until you click the video.
 - Right-click a picture or video, press and hold a picture, or open **Media
   actions** to download the original or copy the file name. **Copy image** copies the
   whole picture, even when zoomed in, on devices that support it. Use Ctrl+C
