@@ -7,7 +7,7 @@ import { Cdp } from '../src/browser/cdp.ts';
 import { findChromium } from '../src/browser/chromium.ts';
 import { pageRuntime, readsConsole } from '../src/browser/page-runtime.ts';
 import { userHold } from '../src/browser/user-hold.ts';
-import { createBrowserFixture, picture } from './browser/fixture.ts';
+import { createBrowserFixture, seen } from './browser/fixture.ts';
 import { thrown } from './settle.ts';
 
 // Sites and captchas test whether DevTools reads the page: with the runtime
@@ -227,7 +227,7 @@ browserFixture.real('on the desktop app too, a public page cannot tell DevTools 
         const waitMs = lastFrameAt + 130 - Date.now();
         if (waitMs > 0) await Bun.sleep(waitMs);
         lastFrameAt = Date.now();
-        const frame = await picture(owner.call('browser.remoteFrame', { threadId }));
+        const frame = await seen(owner, { threadId });
         return owner.call('browser.remoteInput', { threadId, frameId: frame.id, input: { kind: 'navigate', url } });
       };
       await navigate(`http://shop.example:${site.port}/report.txt`);

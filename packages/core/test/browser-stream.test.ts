@@ -2,7 +2,7 @@ import { expect } from 'bun:test';
 import { BrowserStreamClose, groupRelayUrl, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteStreamMessage, type RemoteStreamPage } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
-import { createBrowserFixture, jpegSize, picture } from './browser/fixture.ts';
+import { createBrowserFixture, jpegSize, seen } from './browser/fixture.ts';
 import { renderScale } from '../src/browser/chromium.ts';
 import { thrown } from './settle.ts';
 
@@ -84,7 +84,7 @@ real('a viewer is pushed the page then its pictures on a socket of its own, at t
   const old = await harness.connect();
   try {
     await old.call('threads.subscribe', { threadId });
-    const frame = await picture(old.call('browser.remoteFrame', { threadId, tabId, maxWidth: 600, quality: 40 }));
+    const frame = await seen(old, { threadId, tabId, maxWidth: 600, quality: 40 });
     expect(jpegSize(frame.base64).width).toBe(600);
     expect(frame.width).toBe(css[0]);
     await old.call('browser.remoteInput', { threadId, frameId: frame.id, input: { kind: 'key', key: 'Tab' } });
@@ -111,12 +111,12 @@ real('the first picture pulled of a pinned page after a tab closes shows the who
   const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url() } });
   await owner.call('threads.subscribe', { threadId });
   await agent.call('browser.command', { threadId, tabId, action: { kind: 'resize', width: 780, height: 1400 } });
-  const first = await picture(owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390 }));
+  const first = await seen(owner, { threadId, tabId, maxWidth: 390 });
   await closeAnotherTab(tabId);
   // A slow Mac takes more than a second to draw it: the core says that no picture came, or none of the page's size, and a viewer asks again.
   let frame: RemoteBrowserFrame | undefined;
   for (const end = Date.now() + 20_000; !frame;) {
-    try { frame = await picture(owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390, after: first.id })); }
+    try { frame = await seen(owner, { threadId, tabId, maxWidth: 390, after: first.id }); }
     catch (error) {
       if (Date.now() > end || !/got unchanged|the page is loading/.test(String(error))) throw error;
       await Bun.sleep(130);
@@ -215,7 +215,7 @@ real('a viewer’s fit is followed, a size someone chose stays, and the stream s
     await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'reset-viewport' } });
     page = await shown({ width: window[0], height: window[1], sizing: 'pinned' });
     // A frame asked for, as a client from before the stream does, says it too.
-    expect((await picture(owner.call('browser.remoteFrame', { threadId, tabId }))).sizing).toBe('pinned');
+    expect((await seen(owner, { threadId, tabId })).sizing).toBe('pinned');
     await agent.call('browser.command', { threadId, tabId, action: { kind: 'reset-viewport' } });
     await shown({ width: 640, height: 480, sizing: 'free' });
     expect(await evaluate('[innerWidth, innerHeight]', tabId)).toEqual([640, 480]);
