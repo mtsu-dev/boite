@@ -404,6 +404,13 @@ pub fn runs(pid: u32) -> bool {
     if cfg!(windows) { said.contains(&format!(" {pid} ")) } else { said.starts_with(|state: char| state != 'Z') }
 }
 
+/// Ends a process without a word to it.
+pub fn end(pid: u32) {
+    let (program, how) = if cfg!(windows) { ("taskkill", ["/f", "/pid"]) } else { ("kill", ["-s", "KILL"]) };
+    let said = std::process::Command::new(program).args(how).arg(pid.to_string()).output().unwrap();
+    assert!(said.status.success(), "{said:?}");
+}
+
 /// How many bytes of memory a process has, as the system says.
 pub fn memory(pid: u32) -> usize {
     let said = told(pid, "-orss=");

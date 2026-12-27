@@ -15,13 +15,15 @@ const { real, url, evaluate, fakeHost } = browserFixture;
 
 // A screencast can draw before the new profile's document can report its layout.
 async function profilePicture(client: CoreClient, threadId: string, tabId: string | undefined) {
-  try {
-    return await picture(client.call('browser.remoteFrame', { threadId, tabId }));
-  } catch (error) {
-    const rpc = rpcErrorOf(error);
-    if (rpc?.code !== RpcErrorCode.Refused || rpc.message !== 'the page is loading; ask for the next frame') throw error;
-    await Bun.sleep(125); // Requests on one connection must be at least 120 ms apart.
-    return picture(client.call('browser.remoteFrame', { threadId, tabId }));
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    try {
+      return await picture(client.call('browser.remoteFrame', { threadId, tabId }));
+    } catch (error) {
+      const rpc = rpcErrorOf(error), isLoading = rpc?.code === RpcErrorCode.Refused && rpc.message === 'the page is loading; ask for the next frame';
+      if (!isLoading || Date.now() > deadline) throw error;
+      await Bun.sleep(125); // Requests on one connection must be at least 120 ms apart.
+    }
   }
 }
 
