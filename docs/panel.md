@@ -122,8 +122,9 @@ An agent that fixes an incident can name its pull request. The incident then
 closes by itself when that pull request is merged into the default branch, also
 when it was reported in another project of the machine. An agent can also send
 a report to the project that can fix the problem. Agents never read the
-incidents of another project. To keep each agent to its own project, change
-how far agents can reach in Settings.
+incidents of another project. To keep each agent to its own project, open
+Settings, General, What agents may do alone, and set Other conversations an
+agent reaches to This project.
 
 In a conversation, the Incidents panel shows only what its agent created
 or resolved. Taking an incident or adding a note does not count. A resolution

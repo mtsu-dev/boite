@@ -26,6 +26,8 @@ use std::time::Duration;
 const PACE: Duration = Duration::from_secs(5 * 60);
 const SLOWEST: Duration = Duration::from_secs(24 * 60 * 60);
 const SLOWS: u32 = 96;
+/// At most this long after GitHub did not answer, as when the network comes up after the core.
+const AGAIN: Duration = Duration::from_secs(60 * 60);
 
 pub async fn fix(ctx: Ctx, FixParams { scope, incident_id, url }: FixParams) -> Result<Fixing> {
     let (caller, address) = (ctx.caller, Address::given(&url)?);
@@ -54,6 +56,10 @@ pub async fn fix(ctx: Ctx, FixParams { scope, incident_id, url }: FixParams) -> 
             PullState::Merged if last_opened(&incident).is_some_and(|at| at >= found.at) => {
                 refuse!("incidents: !{incident_id} was opened again after {url} was merged")
             }
+            // The project reads why it was closed, and not that somebody elsewhere took one number for another.
+            PullState::Merged if is_far && incident.created_at >= found.at => {
+                refuse!("incidents: !{incident_id} was reported after {url} was merged")
+            }
             PullState::Open | PullState::Merged => {}
         }
         let by = actor(tx, is_far)?;
@@ -67,6 +73,9 @@ pub async fn fix(ctx: Ctx, FixParams { scope, incident_id, url }: FixParams) -> 
             Change::new(tx.now, by, &mut incident).add(Action::Note, None, None, Some(note));
             incident.updated_at = tx.now;
             save(tx, &incident, Action::Note, false)?;
+        }
+        if !closed {
+            // Also for one that is known: a Boite that does not know this timer forgets it.
             let next = tx.now + PACE;
             timers::hasten(tx, &Timer::Fix(url.clone()), next)?;
         }
@@ -121,6 +130,13 @@ pub fn due(tx: &mut Tx, url: String) -> Result<()> {
             host::task::spawn(async move {
                 if let Err(error) = read(app, &url).await {
                     log!(Info, "whether {url} is merged: {}", error.problem().message);
+                    let soon = app.write(|tx| {
+                        let next = tx.now + AGAIN;
+                        timers::hasten(tx, &Timer::Fix(url.clone()), next)
+                    });
+                    if let Err(error) = soon {
+                        log!("reading {url} again: {error:?}");
+                    }
                 }
             });
         });

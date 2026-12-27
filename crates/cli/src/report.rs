@@ -118,15 +118,26 @@ pub async fn fix(boite: Boite) -> Result<Said> {
     boite.word(0, "an incident number such as 12 or !12")?;
     let numbers = boite.args.words.iter().map(|word| numbered(word)).collect::<Result<Vec<_>>>()?;
     let scope = scope(&boite).await?;
-    let mut fixing = vec![];
+    let (mut fixing, mut refused) = (vec![], vec![]);
     for incident_id in numbers {
-        fixing.push(boite.call::<Fix>(FixParams { scope, incident_id, url: url.into() }).await?);
+        match boite.call::<Fix>(FixParams { scope, incident_id, url: url.into() }).await {
+            Ok(done) => fixing.push(done),
+            Err(why) => refused.push(why),
+        }
+    }
+    // What was done for the others is said all the same.
+    if fixing.is_empty()
+        && let Some(why) = refused.pop()
+    {
+        return Err(why);
     }
     let lines = fixing.iter().map(|it| match it.closed {
         true => format!("!{} is closed: {} is merged into {}", it.incident_id, it.url, it.base),
         false => format!("!{} closes once {} is merged into {}", it.incident_id, it.url, it.base),
     });
-    Said::new(lines, &fixing)
+    let said = Said::new(lines, &fixing)?;
+    let errors: String = refused.iter().map(|why| format!("error: {why}\n")).collect();
+    Ok(Said { code: i32::from(!errors.is_empty()), errors, ..said })
 }
 
 /// What whoever just linked a pull request may not know: that it can close some of what is open.

@@ -80,7 +80,8 @@ thread's own Communication between conversations not kept to its project, the
 two switches that also hold its letters to other projects. There the actor is
 "Agent of another project" with the thread id: a conversation's title may say
 what is private to its project. A refusal tells at most that a number does not
-exist or is resolved.
+exist, is resolved, was reported or reopened after the merge, or that the
+project holds as many open incidents as agents may report.
 
 ## Closed by a merge
 
@@ -95,7 +96,7 @@ resolution and the declaring agent as its author.
 | Open, or closed without merging | Keeps waiting: a closed one can be reopened |
 | Merged into the default branch | Resolved |
 | Merged into another branch | Stays open with a note, and waits no more |
-| Merged before the incident was last reopened | `incidents.fix` is refused |
+| Merged before the incident was last reopened, or before it was reported when it is in another project | `incidents.fix` is refused |
 
 A resolution, by hand or by a merge, removes `fix`, so a reopened incident
 stays open until somebody declares another pull request.
@@ -105,12 +106,14 @@ state, the branches and the merge date of the pull request, never its title,
 body, comments or commits: a stranger can write there, and an incident's title
 or a private project's name must not. For an incident of another project, the
 pull request must be in the GitHub repository of the agent's own project;
-otherwise anybody's merged pull request would do. A project without a GitHub
-remote closes its own incidents by hand.
+otherwise anybody's merged pull request would do. That repository is the one of
+the project's `origin`, else of its first remote on GitHub: a checkout of a
+fork closes nothing elsewhere by a pull request of the repository it comes
+from, nor does a project that is not on GitHub.
 
 `crates/core/src/incidents/fixes.rs` reads each awaited pull request on a timer
 (`Timer::Fix`), every 5 minutes at first, then at a 96th of the time it has
-waited, once a day at most. A conversation that has it linked and sees the
+waited, once a day at most, and within an hour when GitHub did not answer. A conversation that has it linked and sees the
 merge brings that reading forward. Timers are rows of the journal, so a core
 that was off during the merge reads it when it starts. Nothing is read while
 the `incidents` setting is off or the policy `pullRequests` is false.

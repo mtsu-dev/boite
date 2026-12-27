@@ -9,7 +9,7 @@ use crate::{
 use api::{
     ProjectId,
     incidents::{Create, Incident, IncidentStatus, List, Update},
-    projects,
+    projects, pulls,
     threads::Thread,
     turns::Turn,
 };
@@ -180,6 +180,22 @@ async fn an_incident_that_is_opened_again_stays_open() {
     scene.core.stop().await;
 }
 
+/// The conversation that has it linked sees the merge first, long before the next reading.
+#[tokio::test]
+async fn a_merge_that_its_conversation_sees_closes_it_then() {
+    let mut scene = Scene::new().await;
+    let author = scene.author.clone();
+    let id = scene.report(&author, "It breaks here").await;
+    link(&scene.core, author.id, 1).await;
+    // What can be said of one is, whatever is wrong with another.
+    let told = scene.run(&author, &format!("incidents fix {id} 99 --pr {}", url(1))).await;
+    assert!(told.contains(&format!("!{id} closes once")) && told.contains("no incident !99"), "{told}");
+    scene.github.show(&pull(1, merged("main")));
+    scene.core.ask::<pulls::Linked>(json!({ "threadId": author.id, "refresh": true })).await;
+    scene.is_closed(author.project_id, id).await;
+    scene.core.stop().await;
+}
+
 /// What a stranger writes in a pull request, and a pull request that is not of the project of who says it.
 #[tokio::test]
 async fn nobody_closes_an_incident_from_outside() {
@@ -203,6 +219,11 @@ async fn nobody_closes_an_incident_from_outside() {
     let foreign = "https://github.com/stranger/r/pull/1";
     let told = scene.run(&author, &format!("incidents fix {far} --project {to} --pr {foreign}")).await;
     assert!(told.contains("only by a pull request of o/r"), "{told}");
+    // One that was merged before anybody reported it there did not fix it.
+    let old = json!({ "state": "MERGED", "mergedAt": "2020-01-01T10:00:00Z" });
+    scene.github.show(&pull(3, old));
+    let told = scene.run(&author, &format!("incidents fix {far} --project {to} --pr {}", url(3))).await;
+    assert!(told.contains("was reported after"), "{told}");
     // The other project is on GitHub nowhere, and it can still say what fixes its own.
     let of = author.project_id.unwrap();
     let told = scene.run(&witness, &format!("incidents fix {own} --project {of} --pr {}", url(1))).await;

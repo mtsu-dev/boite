@@ -269,6 +269,9 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Created> {
         let incident = if is_far { reported(same.id) } else { same };
         return Ok(Created { incident, duplicate: true });
     }
+    if is_far && count >= LEFT_OPEN {
+        refuse!("that project holds as many open incidents as agents may report");
+    }
     if caller.is_agent() && count >= LEFT_OPEN {
         refuse!(
             "an agent reports an incident only while the project holds fewer than {LEFT_OPEN} open ones, this one has \
