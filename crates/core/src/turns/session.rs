@@ -122,23 +122,30 @@ pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     }
     // Its task first, or it would take the end of its process for an accident.
     tx.then(move |app| {
-        if let Some(followed) = app.sessions.lock().remove(&thread) {
-            followed.leave();
-            app.mcp.leave(thread);
-        }
+        part(app, thread);
         host::task::spawn(prepared::discard(app, thread));
     });
     lost(tx, thread, "This conversation was deleted.", Again::IfAsked)?;
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread]).map(drop)
 }
 
+/// Takes the agent of a conversation from its task, with the servers and the room that it had.
+fn part(app: &App, thread: ThreadId) {
+    let mut sessions = app.sessions.lock();
+    if let Some(followed) = sessions.remove(&thread) {
+        followed.leave();
+        app.mcp.leave(thread);
+    }
+    app.protected.close(thread);
+}
+
 /// Ends the agent of a conversation at once, whatever it does, and its turn with the reason.
 pub fn expel(app: &'static App, thread: ThreadId, why: &str) -> Result<()> {
-    // Its task first, as above.
-    if let Some(followed) = app.sessions.lock().remove(&thread) {
-        followed.leave();
-    }
-    app.write(|tx| lost(tx, thread, why, Again::IfAsked))
+    app.write(|tx| {
+        // Its task first, as above. Nothing starts another one before its end is written.
+        part(app, thread);
+        lost(tx, thread, why, Again::IfAsked)
+    })
 }
 
 /// Starts the task of a conversation, which stays to see it end. Whoever calls this holds the lock of the list of
@@ -148,7 +155,7 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
     let (hears, is_over) = (bell.clone(), is_left.clone());
     let task = host::task::spawn(async move {
         // A bug is an error in one conversation, not the end of its task.
-        let ended = AssertUnwindSafe(serve(app, thread, &hears, left)).catch_unwind().await;
+        let ended = AssertUnwindSafe(serve(app, thread, &hears, &is_over, left)).catch_unwind().await;
         let ended = ended.unwrap_or_else(|_| Err(Error::Internal(anyhow!("a bug stopped it"))));
         let closed = ended.or_else(|error| {
             let why = error.problem().message;
@@ -164,10 +171,10 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
                 return;
             }
             app.mcp.leave(thread);
+            app.protected.close(thread);
             // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
             sessions.remove(&thread);
         }
-        app.protected.close(thread);
         let waits = closed.and_then(|()| app.read(|view| is_waiting(view, thread)));
         match waits.map(|waits| waits || app.ahead.lock().asks(thread)) {
             Ok(true) => wake(app, thread),
@@ -341,12 +348,18 @@ fn remind(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
     Ok(())
 }
 
-async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<(Run, Status)>) -> Result<()> {
+async fn serve(
+    app: &'static App,
+    thread: ThreadId,
+    bell: &Notify,
+    is_over: &AtomicBool,
+    left: Option<(Run, Status)>,
+) -> Result<()> {
     let agent = match left {
         Some((run, status)) => Some(Agent::adopt(app, run, status)?),
         None => {
             providers::known(app, thread).await?;
-            Agent::start(app, thread)?
+            Agent::start(app, thread, is_over)?
         }
     };
     let Some(mut agent) = agent else { return Ok(()) };

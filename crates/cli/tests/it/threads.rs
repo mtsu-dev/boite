@@ -209,6 +209,26 @@ async fn an_agent_that_leaves_a_deleted_conversation_ends_nothing_once_it_is_bac
 }
 
 #[tokio::test]
+async fn agents_that_work_in_deleted_conversations_are_gone_from_the_journal() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let work = "/tool x\n".repeat(300);
+    let mut all = vec![];
+    // So many that each waits for the journal, where the deletion of its conversation is ahead of it.
+    for _ in 0..16 {
+        let thread = core.thread(&folder).await.id;
+        core.prompt(thread, &work).await;
+        all.push(thread);
+    }
+    for thread in all {
+        core.call::<threads::Remove>(ThreadParams { thread_id: thread }).await;
+    }
+    core.stop().await;
+    let runs = folder.journal().query_row("SELECT count(*) FROM runs", [], |row| row.get::<_, i64>(0));
+    assert_eq!(runs.unwrap(), 0, "what they wrote last brought them back");
+}
+
+#[tokio::test]
 async fn a_deleted_conversation_can_come_back_for_a_while() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;
