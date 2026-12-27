@@ -1,5 +1,5 @@
 /** Permission requests and questions: asked by a turn, answered by the user. */
-import { RpcErrorCode, ROOT_COMMAND_TOOL, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type Thread, type ThreadId, type Turn, callPath, pathInside, rememberedCall } from '@boite/contracts';
+import { RpcErrorCode, ROOT_COMMAND_TOOL, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type QuestionWaited, type RpcParams, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type Thread, type ThreadId, type Turn, callPath, pathInside, rememberedCall } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
 import { checkAnswer, checkAsk } from './checks';
@@ -161,8 +161,8 @@ export function settleQuestion(
  * assistant message of the last turn, and nothing waits on it. The answer
  * comes back as a prompt quoting the question, once the thread is free.
  */
-export function askAsync(ctx: FakeContext, thread: Thread, turn: Turn, running: Message | null, text: string, labels: string[], multiple: boolean, open?: string): string {
-  return drawAsync(ctx, thread, turn, running, { text, options: labels.map((label, index) => ({ id: String(index + 1), label })), allowText: true, multiple, ...(open === undefined ? {} : { open: { url: open } }) });
+export function askAsync(ctx: FakeContext, thread: Thread, turn: Turn, running: Message | null, text: string, labels: string[], multiple: boolean, open?: string, pressing?: true): string {
+  return drawAsync(ctx, thread, turn, running, { text, options: labels.map((label, index) => ({ id: String(index + 1), label })), allowText: true, multiple, ...(open === undefined ? {} : { open: { url: open } }), ...(pressing ? { pressing } : {}) });
 }
 
 /** The core's `requestSetting`: a settings card, drawn and answered like any card asked without stopping. */
@@ -246,13 +246,18 @@ export function requestSetting(ctx: FakeContext, thread: Thread, turn: Turn, par
   return { questionId: askSetting(ctx, thread, turn, checked.reason, checked.options, checked.setting), setting: checked.setting };
 }
 
+/** As the core: the longest a command waits for an answer. */
+const QUESTION_WAIT_MS = 300_000;
+/** The questions a command waits for (`questions.askAndWait`), each with what takes its answer, or null when there is none. */
+const awaited = new WeakMap<QuestionRequest, (words: string | null) => void>();
+
 /** A card asked without stopping, as the core's `ThreadCards.drawAsync`; `agent-mail.ts` draws its plan and access cards with it. */
 export function drawAsync(
   ctx: FakeContext,
   thread: Thread,
   turn: Pick<Turn, 'id'>,
   running: Message | null,
-  asked: { modelSwitch?: true; text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk },
+  asked: { modelSwitch?: true; pressing?: true; text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk },
   ownerDecision?: (answer: QuestionAnswer | null) => void,
 ): string {
   const questionId = `qst-${++ctx.seq}`;
@@ -265,7 +270,8 @@ export function drawAsync(
   }
   const host = message;
   const partIndex = host.parts.length;
-  const part: MessagePart = { type: 'question', questionId, ...asked, async: true, answer: null };
+  const { pressing, ...drawn } = asked;
+  const part: MessagePart = { type: 'question', questionId, ...drawn, async: true, answer: null };
   host.parts.push(part);
   ctx.emitToThread(thread.id, 'message.part', { threadId: thread.id, messageId: host.id, partIndex, part: structuredClone(part) });
   const request: QuestionRequest = { id: questionId, threadId: thread.id, turnId: turn.id, ...asked, async: true, createdAt: ctx.now() };
@@ -278,32 +284,39 @@ export function drawAsync(
       countOpenQuestions(ctx, thread);
       if (ownerDecision) { ownerDecision(answer); return; }
       if (asked.modelSwitch) { ctx.agentModels.answer(questionId, answer?.optionIds[0]); return; }
-      if (answer === null) return;
+      if (answer === null) { awaited.get(request)?.(null); return; }
+      // A command can outlive its turn, and nobody reads what it prints then.
+      const waits = thread.turns.some((entry) => entry.id === request.turnId && entry.status === 'running') ? awaited.get(request) : undefined;
       settledDecision(ctx, request, answer);
-      if (asked.decision) {
-        holdAnswer(ctx, thread, `> ${text}\n\n${decisionAnswerText(questionId, answer)}`);
-        return;
-      }
-      if (asked.mailAccess) {
-        holdAnswer(ctx, thread, `> ${text}\n\n${mailAccessAnswerText(answer)}`);
-        return;
-      }
-      if (asked.setting) {
-        holdAnswer(ctx, thread, `> ${text}\n\n${settingAnswerText(asked.setting, answer)}`);
-        return;
-      }
-      if (asked.agentSetting) {
-        holdAnswer(ctx, thread, `> ${text}\n\n${agentSettingText(ctx, asked.agentSetting, answer)}`);
-        return;
-      }
+      // The command that waits for it has it, and no message as well.
+      const tell = waits ?? ((words: string) => holdAnswer(ctx, thread, `> ${text}\n\n${words}`));
+      if (asked.decision) { tell(decisionAnswerText(questionId, answer)); return; }
+      if (asked.mailAccess) { tell(mailAccessAnswerText(answer)); return; }
+      if (asked.setting) { tell(settingAnswerText(asked.setting, answer)); return; }
+      if (asked.agentSetting) { tell(agentSettingText(ctx, asked.agentSetting, answer)); return; }
       const picked = answer.optionIds.map((id) => asked.options.find((option) => option.id === id)?.label ?? id).join(', ');
       const files = (answer.attachments ?? []).map((file) => `[file ${file.mimeType}, ${file.bytes} bytes, ${file.name ?? 'attachment'}]`).join('\n');
-      const reply = [picked, answer.text ?? '', files].filter((line) => line.length > 0).join('\n');
-      holdAnswer(ctx, thread, `> ${text}\n\n${reply}`);
+      tell([picked, answer.text ?? '', files].filter((line) => line.length > 0).join('\n'));
     }
   });
   countOpenQuestions(ctx, thread);
   return questionId;
+}
+
+/** A question of the agent of a thread, as `questions.ask` takes it without a decision. */
+function askPlain(ctx: FakeContext, params: Omit<RpcParams<'questions.ask'>, 'decision'>, pressing?: true): string {
+  const thread = ctx.thread(params.threadId);
+  if (thread.archived) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'cannot ask on an archived thread', data: { threadId: thread.id } });
+  const asked = checkAsk(params);
+  const turn = thread.turns.find((entry) => entry.status === 'running') ?? thread.turns.at(-1);
+  if (!turn) {
+    throw new RpcFailure({
+      code: RpcErrorCode.Refused,
+      message: 'the thread has no turn to ask in yet',
+      data: { threadId: params.threadId }
+    });
+  }
+  return askAsync(ctx, thread, turn, null, asked.text, asked.labels, asked.multiple, params.open, pressing);
 }
 
 /** As the core's `openQuestions`: the cards asked without stopping still open, sent with the row. */
@@ -437,16 +450,17 @@ export function requestMethods(ctx: FakeContext, checkSurface: SurfaceCheck) {
         recordDecision(ctx, agentId, questionId, decision);
         return { questionId };
       }
-      const asked = checkAsk(params);
-      const turn = thread.turns.find((entry) => entry.status === 'running') ?? thread.turns.at(-1);
-      if (!turn) {
-        throw new RpcFailure({
-          code: RpcErrorCode.Refused,
-          message: 'the thread has no turn to ask in yet',
-          data: { threadId: params.threadId }
-        });
-      }
-      return { questionId: askAsync(ctx, thread, turn, null, asked.text, asked.labels, asked.multiple, params.open) };
+      return { questionId: askPlain(ctx, params) };
+    },
+    'questions.askAndWait': async ({ timeoutMs, ...params }) => {
+      if (!(timeoutMs >= 0 && timeoutMs <= QUESTION_WAIT_MS)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `timeoutMs: expected 0 to ${QUESTION_WAIT_MS}` });
+      const questionId = askPlain(ctx, params, true);
+      const { request } = ctx.pendingQuestions.get(questionId)!;
+      return new Promise((resolve) => {
+        const over = (waited: Omit<QuestionWaited, 'questionId'>) => { clearTimeout(timer); awaited.delete(request); resolve({ questionId, ...waited }); };
+        const timer = setTimeout(() => over({ state: 'waiting' }), timeoutMs);
+        awaited.set(request, (text) => over(text === null ? { state: 'skipped' } : { state: 'answered', text }));
+      });
     },
     'settings.request': async (params) => {
       const thread = ctx.thread(params.threadId);

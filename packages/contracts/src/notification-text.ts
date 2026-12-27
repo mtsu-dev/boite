@@ -87,10 +87,11 @@ export function requestExcerpt(request: Pick<QuestionRequest, 'text'> | Pick<Per
 /**
  * What a request for input is, for the device that chose which notifications
  * it gets: a permission, or a card asking to apply a change (a setting, an
- * agent's setting), is an approval; anything else the agent asks is a question.
+ * agent's setting), is an approval; anything else the agent asks is a question,
+ * an optional one when it left it with `boite ask` and works on.
  */
-export function requestKind(request: Pick<QuestionRequest, 'setting' | 'agentSetting' | 'async' | 'decision' | 'mailAccess' | 'modelSwitch'> | Pick<PermissionRequest, 'toolName'>): NotificationKind {
+export function requestKind(request: Pick<QuestionRequest, 'setting' | 'agentSetting' | 'async' | 'pressing' | 'decision' | 'mailAccess' | 'modelSwitch'> | Pick<PermissionRequest, 'toolName'>): NotificationKind {
   if ('toolName' in request) return 'approvals';
   if (request.agentSetting || request.setting?.kind === 'change' || request.mailAccess || request.modelSwitch) return 'approvals';
-  return request.async && !request.decision && !request.setting ? 'optional' : 'questions';
+  return request.async && !request.pressing && !request.decision && !request.setting ? 'optional' : 'questions';
 }

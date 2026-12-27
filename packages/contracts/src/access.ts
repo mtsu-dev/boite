@@ -539,6 +539,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   // devices.stream and devices.clipboard stay with the owner and paired devices: the video is for the person
   // watching, a screenshot already gives the agent the screen, and the device's clipboard can hold what that person copied.
   ['questions.ask','a question card on its own thread that it does not wait on; the answer comes back as a message. A mochi\'s decision card (decision) only the owner answers, and its Go is good once'],
+  ['questions.askAndWait', 'the same card, blocking until it is answered; the agent has the answer there instead of the message'],
   ['questions.list', 'read pending question cards on its own thread without creating another card; answers remain the user\'s'],
   // Ask returns a ref that lives as long as the user chose on the card (once, the turn, an hour or
   // the conversation); use spends a once ref only when the value reaches its recipient (secrets/store.ts).
@@ -653,7 +654,7 @@ export const APART_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>(
 
 /** What a pass run apart is told to do instead of the action it was refused. */
 function apartHint(method: RpcMethodName): string {
-  if (method === 'questions.ask' || method === 'secrets.ask') return 'nobody answers a pass: put the question in your report and your mochi asks the user';
+  if (method === 'questions.ask' || method === 'questions.askAndWait' || method === 'secrets.ask') return 'nobody answers a pass: put the question in your report and your mochi asks the user';
   if (method === 'agents.memory.note' || method.startsWith('agents.routine.')) return 'put it in your report: your mochi keeps its memory and routines';
   if (method === 'settings.request' || method === 'agents.settings.request') return 'suggest the change in your report: your mochi asks the user';
   return 'suggest it as the next step in your report: your mochi reads it and acts';

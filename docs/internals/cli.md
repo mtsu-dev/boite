@@ -624,7 +624,7 @@ boite transcripts [list|failures|read] ...
                                  compacted conversations kept for audits (see Transcripts)
 boite journal-check [table rowid] [--limit <n>]
                                  read-only journal diagnostics, owner only (see Diagnostics)
-boite ask <question> [option ...] [--multiple] [--open <url>]
+boite ask <question> [option ...] [--multiple] [--open <url>] [--wait [--timeout <seconds>]]
 boite ask <title> <line> ... --decide --not-done <text> [--review <what>]
 boite ask list|show <question-id>
 boite secret list
@@ -1074,7 +1074,19 @@ user queued meanwhile goes out after that turn, not in its place. Agents
 without asynchronous questions of their own are told about the command once per session,
 unless the "Asynchronous
 questions" setting is off. Codex asks natively (`delivery: "async"`), and
-Boite draws those cards the same way.
+Boite draws those cards the same way. The question tool of a harness draws them
+too ([providers](providers.md#a-question-that-does-not-hold-the-turn)).
+
+An agent asks and goes on working in the same turn. It does not end a turn only
+because a question is open while other work is left. `ask --wait` is for when
+nothing at all can go on: it blocks until the answer and prints it, for 90
+seconds by default and 300 at most (`--timeout <seconds>`, the bounds of
+`send --wait`). An answer printed there is not sent as a message. Without one in
+time it says so, and the answer arrives as a message when it comes; the same
+holds when the command was killed. A card that is skipped ends the wait. The
+command calls `questions.askAndWait`, which asks and takes its place in one
+change, so no answer can come in between. `--wait` does not go with `--decide`,
+whose answer is a message.
 
 `ask <title> <line> ... --decide --not-done <text> [--review <what>]` is a
 mochi's decision card, asked from its own conversation only: one argument

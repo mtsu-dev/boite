@@ -760,10 +760,12 @@ from another device updates the receipt in the conversation.
 
 ### Choosing which notifications
 
-A phone starts with Approvals, blocking Questions, direct messages from
-mochis and silent alerts for installable app updates. Android's updater
-announces each version on the selected channel once. Optional questions,
-finished turns, errors and [limit alerts](usage.md#alerts) are opt-in.
+A phone starts with Approvals, Questions, direct messages from mochis and
+silent alerts for installable app updates. Android's updater announces each
+version on the selected channel once. Questions are those that hold a turn,
+and two that do not (`pressing` on the question): what an agent asks with
+the tool of its harness, and a `boite ask --wait`. Optional questions, left
+with a plain `boite ask`, finished turns, errors and [limit alerts](usage.md#alerts) are opt-in.
 The phone keeps an explicit list in `boite.notifications.phone` and honors
 previously muted categories when it first reads the settings. Existing
 phones without an explicit list also switch to these quieter defaults.
@@ -782,8 +784,8 @@ kinds gets every kind. Every push carries its `kind` beside the `label`; a push
 forwarded through the group carries it too, and the device's home machine
 filters it by that subscription's kinds. A phone adds its exact filter as
 `phoneKinds`. The original `kinds` stays readable by older cores. Until the
-home machine upgrades, it cannot separate optional questions from blocking
-ones or deliver private messages independently of finished turns. A group
+home machine upgrades, it cannot separate optional questions from the
+others or deliver private messages independently of finished turns. A group
 member sends the original kind plus `specificKind` for these two cases.
 The test notification has no kind and
 always goes.

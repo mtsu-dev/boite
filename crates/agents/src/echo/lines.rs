@@ -57,6 +57,7 @@ pub enum Output {
         closed: bool,
         #[serde(default)]
         multiple: bool,
+        waits: bool,
     },
     Allow {
         id: String,

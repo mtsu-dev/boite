@@ -157,8 +157,15 @@ an agent that never asks for permission can still ask a question.
   answer, with any photos or files.
 - Skip leaves the question unanswered.
 - A card headed Question does not stop the agent: it keeps working, and goes
-  on with a default if you do not answer. Turn off Let agents ask without
-  stopping, in Settings, General, Agent replies, to make the agent wait.
+  on with a default if you do not answer. Your answer reaches it as a message,
+  even after it finished. Several questions asked together all show at once.
+  Turn off Let agents ask without stopping, in Settings, General, Agent
+  replies, to make the agent wait.
+- Some questions still make the agent wait: a plan to approve, a secret, a
+  form of an extension or an MCP server, and any question from Antigravity.
+  An agent also waits when another agent needs its result: a subagent, the
+  first turn of a conversation that an agent started, and a mochi that
+  answers a request through Remote access.
 - A question never takes over a message box you are typing in. It waits until
   the box is empty.
 

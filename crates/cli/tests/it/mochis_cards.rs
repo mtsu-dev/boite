@@ -204,7 +204,10 @@ async fn it_hears_of_a_turn_that_says_nothing_and_not_of_everything() {
     let script = folder.path().join("wait.sh");
     let wait = format!("cd '{}'\nwhile [ ! -e go ]; do sleep 0.02; done\n", sh(folder.path()));
     fs::write(&script, wait).unwrap();
-    let turn = core.prompt(other, &format!("Wait.\n/run sh {}", script.display())).await;
+    // A card that does not hold the turn does not excuse its silence.
+    let turn = core.prompt(other, &format!("Wait.\n/wonder Which?\n/run sh {}", script.display())).await;
+    core.hear::<Asked>(|_| true).await;
+    // What it says once it is told to go on is the last that is heard of it.
     core.hear::<PartChanged>(|part| matches!(part.part.read(), Ok(Part::Text(_)))).await;
     let watch = json!({ "agentId": id, "watchThreadId": other, "watched": true });
     assert!(core.ask::<PutOnDesk>(watch).await.unwrap().stalled_since.is_none());

@@ -76,6 +76,7 @@ export const strings = {
     olderStayedMochi: '{count} older messages stayed on the machine this mochi came from.',
     putInDone: 'Put in Done by its agent.',
     staysOpen: 'The agent asked to put this thread in Done; it stays open: {reason}',
+    answerLost: 'Your answer did not reach the agent: {why}',
     moveFailedAgent: 'The move to project {project} the agent asked for did not happen: {why}',
     moveFailedUser: 'The move to project {project} the user asked for did not happen: {why}',
     movedTo: 'Moved to {machine}',

@@ -265,7 +265,8 @@ async fn answers(boite: &Boite, from: Option<Address>, own: &Address) -> Result<
     Ok((letters.iter().map(|seen| letter(seen, own)).collect(), letters))
 }
 
-fn patience(boite: &Boite) -> Result<f64> {
+/// How long `--wait` waits, in seconds.
+pub fn patience(boite: &Boite) -> Result<f64> {
     let seconds = boite.args.value("--timeout")?.unwrap_or(PATIENCE.0);
     if seconds > PATIENCE.1 {
         usage!("--timeout: expected 0 to {} seconds", PATIENCE.1);

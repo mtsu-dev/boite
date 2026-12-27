@@ -152,13 +152,16 @@ async fn muse_asks_and_changes_its_ways() {
     let script = [
         vec![protected("one\n")],
         vec![protected("two\n")],
-        vec![Say::Call("request_user_input", question)],
+        vec![Say::Call("request_user_input", question.clone())],
         vec![Say::Text("As you like.")],
         vec![protected("three\n")],
         vec![Say::Text("Again.")],
+        vec![Say::Call("request_user_input", question)],
+        vec![Say::Text("On I go.")],
     ];
     let Some(set) = Set::open(script).await else { return };
     let mut core = set.core().await;
+    core.set(json!({ "asyncQuestions": false })).await;
     let thread = set.thread(&core, PermissionMode::Default).await;
     let config = set.folder.path().join("project/.git/config");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
@@ -188,6 +191,15 @@ async fn muse_asks_and_changes_its_ways() {
     let asked = set.stage.asked().pop().unwrap();
     assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!("muse-two"), &json!("low")));
     assert_eq!(set.folder.agent(), process, "the process that was there goes on");
+
+    // It takes that nobody answered yet for an answer, and ends its turn with the card open.
+    core.set(json!({ "asyncQuestions": true })).await;
+    let turn = core.prompt(thread.id, "ask without waiting").await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    core.done(turn.id).await;
+    assert_eq!((asked.r#async, &*core.last_words(thread.id).await), (Some(true), "On I go."));
+    let heard = set.stage.heard();
+    assert!(heard.contains("has not answered yet"), "{heard}");
     core.stop().await;
 }
 

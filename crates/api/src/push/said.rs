@@ -20,7 +20,7 @@ pub fn question(asked: &Question) -> Kind {
     let changes = matches!(asked.setting, Some(SettingAsk::Change { .. })) || asked.model_switch == Some(true);
     if changes || asked.agent_setting.is_some() || asked.mail_access.is_some() {
         Kind::Approvals
-    } else if asked.r#async == Some(true) && asked.decision.is_none() && asked.setting.is_none() {
+    } else if !asked.is_pressing() && asked.decision.is_none() && asked.setting.is_none() {
         Kind::Optional
     } else {
         Kind::Questions

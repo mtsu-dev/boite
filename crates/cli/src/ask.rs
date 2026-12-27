@@ -1,15 +1,16 @@
-//! `boite ask`: a question the agent does not wait for.
+//! `boite ask`: a question the agent does not wait for, unless it says so.
 
 use crate::{
     args::Args,
     boite::{Boite, Said},
     show::{at_line, from_here},
+    talk::patience,
     usage,
 };
 use anyhow::{Context, Result};
 use api::{
     panel::Surface,
-    questions::{Ask, AskParams, DecisionAsk, List, Question},
+    questions::{Ask, AskAndWait, AskAndWaitParams, AskParams, DecisionAsk, List, Question, WaitState},
     threads::AboutParams,
 };
 
@@ -23,13 +24,34 @@ pub async fn ask(boite: Boite) -> Result<Said> {
         Some(decision) => (vec![], Some(decision)),
         None => (options, None),
     };
+    // Before the card is there, or a wrong number would leave one.
+    let seconds = if boite.args.has("--wait") { Some(patience(&boite)?) } else { None };
     let next = if decision.is_some() {
         "Wait for the answer, a message: Go is good once, for exactly these lines; Not yet means nothing goes."
     } else {
-        "Keep working. The answer arrives as a message quoting the question; without one, go on with a sensible default."
+        "Keep working. Do not end this turn for the question while other work is left: the answer arrives as a message \
+         quoting it. Without one, go on with a sensible default."
     };
-    let asked = boite.call::<Ask>(AskParams { thread_id, text, options, multiple, open, decision }).await?;
+    let asked = AskParams { thread_id, text, options, multiple, open, decision };
+    if let Some(seconds) = seconds {
+        return wait(&boite, asked, seconds).await;
+    }
+    let asked = boite.call::<Ask>(asked).await?;
     Said::new([format!("asked: {}", asked.question_id), next.into()], &asked)
+}
+
+/// Asks, and prints what the person answers in that time.
+async fn wait(boite: &Boite, asked: AskParams, seconds: f64) -> Result<Said> {
+    let timeout_ms = (seconds * 1000.0).round() as u64;
+    let waited = boite.call::<AskAndWait>(AskAndWaitParams { asked, timeout_ms }).await?;
+    let told = match waited.state {
+        WaitState::Answered => format!("answer: {}", waited.text.as_deref().unwrap_or_default()),
+        WaitState::Skipped => {
+            "closed without an answer: go on with a sensible default, and take no approval from it".into()
+        }
+        WaitState::Waiting => format!("no answer within {seconds:.0}s; it will arrive later as a message"),
+    };
+    Said::new([format!("asked: {}", waited.question_id), told], &waited)
 }
 
 /// What a mochi waits for a Go for: each word after the title is a line of it.
@@ -45,6 +67,9 @@ fn decision(args: &Args, lines: &[String]) -> Result<Option<DecisionAsk>> {
         usage!("ask --decide needs the title, then one argument per line of exactly what goes");
     }
     let Some(not_done) = not_done else { usage!("ask --decide needs --not-done \"<what you leave undone>\"") };
+    if args.has("--wait") {
+        usage!("ask --decide takes no --wait: the answer to a decision is a message");
+    }
     if args.has("--multiple") || args.has("--open") {
         usage!(
             "ask --decide takes no --multiple or --open: the card offers Go and Not yet, and --review opens what to check"

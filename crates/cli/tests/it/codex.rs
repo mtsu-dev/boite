@@ -154,6 +154,8 @@ async fn codex_edits_asks_and_changes_its_ways() {
     own["models"].as_array_mut().unwrap().push(more);
     describe(&set.folder, "own", own["profiles"][env::consts::OS]["executable"].clone(), own);
     let mut core = set.core().await;
+    // Its questions hold the turn, as the person chose. That is in its rules, which a process has from its start.
+    core.set(json!({ "asyncQuestions": false })).await;
     let thread = core.thread_with(&set.folder, "own").await;
     core.change(thread.id, json!({ "permissionMode": "bypassPermissions" })).await;
     let turn = core.prompt(thread.id, "write").await;
@@ -187,6 +189,27 @@ async fn codex_edits_asks_and_changes_its_ways() {
     let asked = set.stage.asked().pop().unwrap();
     assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!("other"), &json!("high")));
     assert_eq!(set.folder.agent(), process, "the process that was there goes on");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_question_of_codex_does_not_hold_the_turn() {
+    let question = json!({ "questions": [{ "id": "pick", "header": "Pick", "question": "Which one?",
+        "options": [{ "label": "A", "description": "a" }, { "label": "B", "description": "b" }] }] });
+    let script =
+        [vec![Say::Call("request_user_input", question)], vec![Say::Text("I go on.")], vec![Say::Text("B it is.")]];
+    let Some(set) = Set::open(script).await else { return };
+    let mut core = set.core().await;
+    let thread = free_thread(&core, &set.folder).await;
+    let turn = core.prompt(thread.id, "ask").await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    assert_eq!((&*asked.text, asked.r#async), ("Pick: Which one?", Some(true)));
+    core.done(turn.id).await;
+    assert!(set.stage.heard().contains("has not answered yet"), "{}", set.stage.heard());
+    let answer = json!({ "threadId": thread.id, "questionId": asked.id, "optionIds": [asked.options[1].id] });
+    core.ask::<questions::Answer>(answer).await;
+    core.hear::<turns::Finished>(|next| next.0.id != turn.id).await;
+    assert!(set.stage.heard().contains("> Pick: Which one?"), "{}", set.stage.heard());
     core.stop().await;
 }
 

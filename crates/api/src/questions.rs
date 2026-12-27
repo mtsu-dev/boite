@@ -28,6 +28,9 @@ pub struct Question {
     /// The agent works on without the answer.
     #[serde(default, skip_serializing_if = "none")]
     pub r#async: Option<bool>,
+    /// Beside `async`: the agent asked with the tool of its harness, or waits in a command. It is no card left aside.
+    #[serde(default, skip_serializing_if = "none")]
+    pub pressing: Option<bool>,
     /// It is a card about a setting, which closes by itself once the person changes it.
     #[serde(default, skip_serializing_if = "none")]
     pub setting: Option<SettingAsk>,
@@ -55,6 +58,11 @@ pub struct Page {
 }
 
 impl Question {
+    /// Whether it is more than a card that an agent left on its way.
+    pub fn is_pressing(&self) -> bool {
+        self.r#async != Some(true) || self.pressing == Some(true)
+    }
+
     /// Nobody else says what becomes of it: no parent, and no mochi.
     pub fn is_for_owner(&self) -> bool {
         self.setting.is_some()
@@ -118,6 +126,8 @@ pub struct AnsweredFile {
 methods! {
     /// An agent asks and works on. The answer comes to it as a message.
     Ask = "questions.ask" (AskParams) -> AskAnswer, AGENT;
+    /// The same, and the answer if it comes in time, which is no message then.
+    AskAndWait = "questions.askAndWait" (AskAndWaitParams) -> Waited, AGENT;
     List = "questions.list" (AboutParams) -> Vec<Question>, DEVICE | AGENT;
     Answer = "questions.answer" (AnswerParams) -> Done, DEVICE;
     Skip = "questions.skip" (SkipParams) -> Done, DEVICE;
@@ -165,6 +175,35 @@ pub struct AskParams {
     /// Makes the card of a decision, which only a mochi has.
     #[serde(default, skip_serializing_if = "none")]
     pub decision: Option<DecisionAsk>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskAndWaitParams {
+    #[serde(flatten)]
+    pub asked: AskParams,
+    /// At most [`WAIT`](crate::talk::WAIT).
+    pub timeout_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Waited {
+    pub question_id: QuestionId,
+    pub state: WaitState,
+    /// What was chosen, then on a line of its own what was written.
+    #[serde(default, skip_serializing_if = "none")]
+    pub text: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitState {
+    Answered,
+    /// Closed without an answer.
+    Skipped,
+    /// None came in time. It will come as a message.
+    Waiting,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -3,12 +3,10 @@
 use super::Claude;
 use crate::{
     About, Ask, Event, Out, Reply,
+    command::LATER,
     read::{list, string, words},
 };
-use api::{
-    questions::{QuestionAnswer, QuestionOption},
-    threads::PermissionMode,
-};
+use api::{questions::QuestionOption, threads::PermissionMode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -22,6 +20,9 @@ pub struct Asked {
     input: Value,
     /// The answers to its questions so far. They are asked one at a time.
     answers: Vec<String>,
+    /// A subagent asks, which no message reaches.
+    #[serde(default)]
+    is_helper: bool,
 }
 
 impl Claude {
@@ -35,9 +36,10 @@ impl Claude {
             let error = json!({ "subtype": "error", "request_id": id, "error": "Boite does not do this" });
             return out.send(&json!({ "type": "control_response", "response": error }));
         }
+        let is_helper = request["agent_id"].is_string();
         let (tool, input) = (request["tool_name"].as_str().unwrap_or_default().to_string(), request["input"].clone());
         if tool == QUESTIONS {
-            let asked = Asked { tool, input, answers: vec![] };
+            let asked = Asked { tool, input, answers: vec![], is_helper };
             asked.next(id, out);
             self.asks.insert(id.into(), asked);
             return;
@@ -65,7 +67,7 @@ impl Claude {
         let path = file(&tool, &input).filter(|_| !is_checked);
         let about = About::Permission { tool: tool.clone(), input: input.clone(), description, path };
         out.event(Event::Ask(Box::new(Ask { id: id.into(), about })));
-        self.asks.insert(id.into(), Asked { tool, input, answers: vec![] });
+        self.asks.insert(id.into(), Asked { tool, input, answers: vec![], is_helper });
     }
 
     pub(super) fn answer(&mut self, ask: &str, reply: Reply, out: &mut Out) {
@@ -75,8 +77,8 @@ impl Claude {
             // The core remembers what is always allowed, and asks no more.
             Reply::Allow { .. } => allow(id, asked.input, out),
             Reply::Deny | Reply::Skipped => deny(id, DENIED, out),
-            Reply::Answered(answer) => {
-                asked.take(answer);
+            reply @ (Reply::Answered(_) | Reply::Later) => {
+                asked.take(reply);
                 if asked.next(id, out) {
                     self.asks.insert(id.into(), asked);
                 } else {
@@ -138,13 +140,15 @@ impl Asked {
             options: options.collect(),
             allow_text: true,
             multiple: question["multiSelect"] == true,
+            waits: self.is_helper,
         };
         out.event(Event::Ask(Box::new(Ask { id: self.name(id), about })));
         true
     }
 
-    fn take(&mut self, answer: QuestionAnswer) {
+    fn take(&mut self, reply: Reply) {
         let Some(question) = self.question() else { return };
+        let Reply::Answered(answer) = reply else { return self.answers.push(LATER.into()) };
         let label = |id: &String| {
             let option = question["options"].get(id.parse::<usize>().ok()?.checked_sub(1)?)?;
             string(&option["label"])

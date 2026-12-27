@@ -5,9 +5,11 @@ mod cards;
 mod given;
 pub mod own;
 pub mod root;
+mod wait;
 
 pub use cards::{Draw, answer_alone, asked, draw, take_back, take_over};
 pub use own::allowed;
+pub use wait::Awaited;
 
 use crate::{
     agent, contacts,
@@ -16,7 +18,8 @@ use crate::{
     messages::{self, Place},
     mochis, push,
     router::Routes,
-    settings::asked,
+    secrets::pastes,
+    settings::{self, asked},
     snooze,
     store::{Db, Row, Tx},
     team, threads, turns,
@@ -37,6 +40,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
+use wait::Came;
 
 /// A request as the clients see it, and all it takes to answer the agent.
 #[derive(Serialize, Deserialize)]
@@ -95,6 +99,7 @@ pub fn routes(routes: &mut Routes) {
         Ok(DONE)
     });
     routes.write::<questions::Ask>(cards::ask);
+    routes.call::<questions::AskAndWait, _>(wait::ask);
     routes.write_after::<questions::Answer>(given::keep_files, given::answer);
     routes.write::<questions::Skip>(|tx, given| {
         given::named(tx, given.thread_id, given.question_id)?;
@@ -170,14 +175,21 @@ pub fn open(
             }
             (part, decision.map(reply))
         }
-        About::Question { text, options, allow_text, multiple } => {
+        About::Question { text, options, allow_text, multiple, waits } => {
             let card = Draw { text, options, allow_text, multiple, ..Draw::default() };
             let asked = card.question(thread_id, turn_id, now);
-            let part = cards::part(&asked, Some(now), finished_at)?;
-            if !is_refused {
+            if is_refused {
+                (cards::part(&asked, Some(now), finished_at)?, Some(Reply::Skipped))
+            } else if waits || is_for_another(tx, thread_id)? || !settings::settings(tx)?.async_questions {
+                let part = cards::part(&asked, Some(now), None)?;
                 raise(tx, Held { asked, ask: ask.clone(), place, path: None, is_root: false })?;
+                (part, None)
+            } else {
+                let asked = Question { r#async: Some(true), pressing: Some(true), ..asked };
+                let part = cards::part(&asked, None, None)?;
+                raise(tx, Held { asked, ask: String::new(), place, path: None, is_root: false })?;
+                (part, Some(Reply::Later))
             }
-            (part, is_refused.then_some(Reply::Skipped))
         }
     };
     if let Some(reply) = reply {
@@ -333,6 +345,15 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
     Ok(())
 }
 
+/// Whether another agent waits for what comes of this turn: that of a subagent, whose cards close with it, the first
+/// one of a conversation that an agent started, or one that an outside agent asked of a mochi. An answer that came later
+/// would be too late for it.
+fn is_for_another(db: &Db, thread: ThreadId) -> Result<bool> {
+    Ok(team::is_child(db, &db.get(thread)?)?
+        || agent::is_awaited(db, thread)?
+        || mochis::remote::is_awaited(db, thread)?)
+}
+
 pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) -> Result<Done> {
     told(tx, question, given.clone(), given)
 }
@@ -364,16 +385,41 @@ fn told(
         if words.eq_ignore_ascii_case("go") {
             mochis::said_go(tx, thread_id)?;
         }
-        let prompt = format!("> {}\n\n{words}", held.asked.text);
-        if let Some(turn) = turns::running(tx, thread_id)? {
-            turns::say_in_as(tx, &turn, prompt, &typed, vec![], &[], None)?;
+        let said = Said { thread_id, question: held.asked.text, words, typed };
+        let turn = if wait::is_awaited(tx.app, question) { turns::running(tx, thread_id)? } else { None };
+        // A command can outlive its turn, and nobody reads what it prints then.
+        if let Some(turn) = turn.filter(|turn| turn.id == held.asked.turn_id) {
+            let thread = tx.get::<Thread>(thread_id)?;
+            pastes::send(tx, &thread, turn.id, &said.typed)?;
+            pastes::lend(tx, thread_id, turn.id)?;
+            tx.then(move |app| wait::give(app, question, Came::Answer(said)));
         } else {
-            let asked = api::from_value(&json!({ "threadId": thread_id, "prompt": prompt }))?;
-            turns::start_with(tx, asked, &typed, None)?;
+            say(tx, said)?;
         }
     }
     threads::count_asks(tx, held.asked.thread_id)?;
     Ok(DONE)
+}
+
+/// An answer on its way to an agent that did not wait for it.
+pub struct Said {
+    thread_id: ThreadId,
+    question: String,
+    words: String,
+    /// What the person wrote of it themselves.
+    typed: String,
+}
+
+/// The agent hears it in its turn, or as the next prompt.
+fn say(tx: &mut Tx, Said { thread_id, question, words, typed }: Said) -> Result<()> {
+    let prompt = format!("> {question}\n\n{words}");
+    if let Some(turn) = turns::running(tx, thread_id)? {
+        turns::say_in_as(tx, &turn, prompt, &typed, vec![], &[], None)?;
+    } else {
+        let asked = api::from_value(&json!({ "threadId": thread_id, "prompt": prompt }))?;
+        turns::start_with(tx, asked, &typed, None)?;
+    }
+    Ok(())
 }
 
 /// What a person chose, then on a line of its own what they wrote, for the agent.
@@ -397,6 +443,9 @@ fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> 
     team::closed(tx, thread_id, question_id)?;
     mochis::answered(tx, &question_id.to_string())?;
     contacts::card_closed(tx, question_id, given.as_ref())?;
+    if given.is_none() && wait::is_awaited(tx.app, question_id) {
+        tx.then(move |app| wait::give(app, question_id, Came::Closed));
+    }
     // Or that change would wait for a card that is not there, and keep any other one out.
     if held.asked.model_switch.is_some() && given.is_none() {
         agent::answered(tx, &held.asked, None)?;

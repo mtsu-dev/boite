@@ -227,5 +227,19 @@ async fn an_outside_agent_is_heard_whatever_else_its_mochi_hears_and_however_it_
     }
     let (_, read) = bot.call("read_mochi_replies", json!({ "after": "1" })).await;
     assert!(read["items"][0]["text"].as_str().unwrap().ends_with("Is there ink?"), "{read}");
+
+    // The reply is all it hears, so what the mochi asks its person holds the turn.
+    let asked = json!({ "message": "[wonder:Which ink?]", "request_id": "two" });
+    bot.call("send_to_mochi", asked).await;
+    let question = core.hear::<api::questions::Asked>(|_| true).await.0;
+    assert_eq!((&*question.text, question.r#async), ("Which ink?", None));
+    core.reply(&question, "Blue").await;
+    while bot.call("mochi_status", json!({})).await.1["requests"][1]["state"] != "done" {
+        core.hear::<Finished>(is_it).await;
+    }
+    let (_, read) = bot.call("read_mochi_replies", json!({ "after": "3" })).await;
+    let reply = &read["items"][0];
+    assert_eq!((&reply["requestId"], &reply["state"]), (&json!("two"), &json!("done")), "{read}");
+    assert!(reply["text"].as_str().unwrap().contains("Blue"), "{read}");
     core.stop().await;
 }

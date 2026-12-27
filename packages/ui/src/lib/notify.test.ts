@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { ThreadSummary, Turn } from '@boite/contracts';
+import { requestKind, type ThreadSummary, type Turn } from '@boite/contracts';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
@@ -388,4 +388,10 @@ test('a narrow desktop window keeps its desktop notification switches', () => {
   const match = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query.includes('width') } as MediaQueryList));
   try { expect(readNotificationKinds()).toContain('finished'); }
   finally { match.mockRestore(); }
+});
+
+test('a question of an agent\'s own tool or of a command that waits notifies like one that holds the turn, a card left with `boite ask` does not', () => {
+  expect(requestKind({})).toBe('questions');
+  expect(requestKind({ async: true, pressing: true })).toBe('questions');
+  expect(requestKind({ async: true })).toBe('optional');
 });

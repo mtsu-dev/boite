@@ -74,6 +74,7 @@ export const fr: Translation = {
     olderStayedMochi: "{count} messages plus anciens sont restés sur la machine d'où vient ce mochi.",
     putInDone: 'Mise dans Terminé par son agent.',
     staysOpen: "L'agent a demandé de mettre cette conversation dans Terminé ; elle reste ouverte : {reason}",
+    answerLost: "Votre réponse n'est pas arrivée à l'agent : {why}",
     moveFailedAgent: "Le déplacement vers le projet {project}, demandé par l'agent, n'a pas eu lieu : {why}",
     moveFailedUser: "Le déplacement vers le projet {project}, que vous aviez demandé, n'a pas eu lieu : {why}",
     movedTo: 'Déplacé vers {machine}',
