@@ -1,6 +1,6 @@
 import { beforeAll, expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import type { ThreadId } from '@boite/contracts';
+import { FILE_MAX_BYTES, type ThreadId } from '@boite/contracts';
 import { restoreThread } from '../lib/archive';
 import { store } from '../lib/store.svelte';
 import type { PanelSurface } from '@boite/contracts';
@@ -265,7 +265,8 @@ test('a key typed while a save is out stays unsaved and survives a tab switch', 
 /**
  * Holds each file write on its own gate. `release(index)` lets the write sent
  * in that order through, `releaseAll()` every one, and both resolve once the
- * editors have handled the answers.
+ * editors have handled the answers. A save looks at the file before it writes,
+ * so each waits for the write to be out.
  */
 function gateWrites(): { release(index: number): Promise<void>; releaseAll(): Promise<void>; releaseReversed(): Promise<void> } {
   const client = store.client!, real = client.call.bind(client);
@@ -289,13 +290,20 @@ function gateWrites(): { release(index: number): Promise<void>; releaseAll(): Pr
   // next starts, until no write is left: the order a core may run them in.
   const releaseReversed = async () => {
     let opened = 0;
-    while (opened < gates.length) {
+    for (;;) {
+      await waitFor(() => gates.length > opened || store.panel.outgoing('docs/guide/tree.md') === null);
+      if (gates.length === opened) return;
       const fresh = gates.slice(opened).reverse();
       opened = gates.length;
       for (const gate of fresh) await through([gate]);
     }
   };
-  return { release: index => through([gates[index]!]), releaseAll: () => through(gates), releaseReversed };
+  const out = (count: number) => waitFor(() => gates.length >= count);
+  return {
+    release: async index => { await out(index + 1); await through([gates[index]!]); },
+    releaseAll: async () => { await out(1); await through(gates); },
+    releaseReversed
+  };
 }
 
 /** Holds every file write until `release`, which resolves once the held writes have answered their editors. */
@@ -372,6 +380,87 @@ async function diskOf(path: string): Promise<string | false> {
   const read = await store.client!.call('files.read', { threadId: 't-trace', path });
   return read.kind === 'text' && read.text;
 }
+
+test('a save over what an agent wrote meanwhile asks which of the two stays', async () => {
+  const { id, original } = await openTree();
+  const path = 'docs/guide/tree.md';
+  const agent = async (line: string) => {
+    const text = `${original}${line}\n`;
+    await store.client!.call('files.write', { threadId: 't-trace', path, text });
+    return text;
+  };
+  const box = () => document.querySelector<HTMLTextAreaElement>('[data-testid=file-text]');
+  const mine = `${original}Mine.\n`;
+  await edit(mine);
+  const theirs = await agent('Written by the agent.');
+  await clickSave();
+  await waitFor(() => document.querySelector('[data-testid=file-changed]') !== null);
+  expect(await diskOf(path)).toBe(theirs);
+  // The question stays with the tab, and so does the edit.
+  await remount(id, mine);
+  query<HTMLButtonElement>('[data-testid=file-take-theirs]').click();
+  await waitFor(() => box()?.value === theirs);
+  expect(document.querySelector('[data-testid=file-changed]')).toBeNull();
+  expect(document.querySelector('[data-testid=file-dirty]')).toBeNull();
+
+  await edit(mine);
+  await agent('Written by the agent again.');
+  await clickSave();
+  await waitFor(() => document.querySelector('[data-testid=file-keep-mine]') !== null);
+  query<HTMLButtonElement>('[data-testid=file-keep-mine]').click();
+  await waitFor(() => document.querySelector('[data-testid=file-dirty]') === null);
+  expect(await diskOf(path)).toBe(mine);
+  expect(document.querySelector('[data-testid=file-changed]')).toBeNull();
+  await store.client!.call('files.write', { threadId: 't-trace', path, text: original });
+  store.panel.closeAll();
+});
+
+test('the question is asked over a save that failed before, and a file that can no longer be changed has one answer', async () => {
+  const { id, original } = await openTree();
+  const path = 'docs/guide/tree.md';
+  const mine = `${original}Mine.\n`;
+  await edit(mine);
+  vi.spyOn(store, 'writeFile').mockResolvedValueOnce({ ok: false, error: 'the connection dropped' });
+  await clickSave();
+  await waitFor(() => document.querySelector('[data-testid=file-error]') !== null);
+  const theirs = `${original}Written by the agent.\n`;
+  await store.client!.call('files.write', { threadId: 't-trace', path, text: theirs });
+  await clickSave();
+  await waitFor(() => document.querySelector('[data-testid=file-keep-mine]') !== null);
+  expect(document.querySelector('[data-testid=file-error]')).toBeNull();
+
+  const real = store.readFile.bind(store);
+  vi.spyOn(store, 'readFile').mockImplementation(async (...args) => {
+    const read = await real(...args);
+    return read.ok && read.value.kind === 'text' ? { ok: true, value: { ...read.value, truncated: true } } : read;
+  });
+  await remount(id, mine);
+  await waitFor(() => document.querySelector('[data-testid=file-truncated]') !== null);
+  expect(document.querySelector('[data-testid=file-keep-mine]')).toBeNull();
+  query<HTMLButtonElement>('[data-testid=file-take-theirs]').click();
+  await waitFor(() => document.querySelector<HTMLTextAreaElement>('[data-testid=file-text]')?.value === theirs);
+  vi.restoreAllMocks();
+  await store.client!.call('files.write', { threadId: 't-trace', path, text: original });
+  store.panel.closeAll();
+});
+
+test('a file saved past the size limit is from then on read only', async () => {
+  const { original } = await openTree();
+  const real = store.readFile.bind(store);
+  let written = false;
+  vi.spyOn(store, 'writeFile').mockImplementation(async () => { written = true; return { ok: true, value: { bytes: FILE_MAX_BYTES + 1, modifiedAt: 1 } }; });
+  vi.spyOn(store, 'readFile').mockImplementation(async (...args) => {
+    const read = await real(...args);
+    return written && read.ok && read.value.kind === 'text' ? { ok: true, value: { ...read.value, truncated: true } } : read;
+  });
+  await edit(`${original}Long.\n`);
+  await clickSave();
+  await waitFor(() => document.querySelector('[data-testid=file-truncated]') !== null);
+  expect(document.querySelector('[data-testid=file-changed]')).toBeNull();
+  expect(document.querySelector('[data-testid=file-save]')).toBeNull();
+  vi.restoreAllMocks();
+  store.panel.closeAll();
+});
 
 test('the answer to one save leaves the newest draft while a later save of the file is still out', async () => {
   const { id, original } = await openTree();

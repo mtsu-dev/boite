@@ -350,7 +350,13 @@ order, so at most one write of a file is out: a save asked meanwhile waits and
 leaves with the last text saved. A read's answer replaces the confirmed disk
 text only when no newer read or write already set it and no write was out
 during the read. An edit stays until no write is out and the disk confirmed
-its text. A tab closed while a read or write is out drops its edit, and the
+its text. A write reads the file first and leaves only over the text the edit
+began from: what somebody else wrote there meanwhile is held beside the edit,
+which `FileSurface` asks about, and so is what a read finds under an edit. The
+look and the write are two calls, so a change in the moment between them is not
+seen; neither is one made while the app was closed, for an edit is stored without
+the text it began from. The text box holds LF only: a file whose lines all end
+with CRLF gets them back when it is written. A tab closed while a read or write is out drops its edit, and the
 document stays until that answer lands, so the reopened tab knows the new disk.
 Archiving the thread drops its edits the same way and keeps such a document, which
 the restored thread takes back.

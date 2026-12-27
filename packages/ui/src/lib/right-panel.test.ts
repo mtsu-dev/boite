@@ -729,7 +729,7 @@ describe('the right panel', () => {
     expect(restarted.draft(main.id)).toBe('edited main');
     expect(restarted.unsaved([readme.id, main.id])).toHaveLength(2);
     // Saved, the disk holds it: nothing waits for the next start.
-    await restarted.save('README.md', 'edited readme', async () => ({ ok: true, value: { bytes: 13, modifiedAt: 1 } }));
+    await restarted.save('README.md', 'edited readme', async () => ({ ok: true, value: { bytes: 13, modifiedAt: 1 } }), async () => null);
     expect(restarted.draft(readme.id)).toBeUndefined();
     restarted.close(main.id);
     const again = new RightPanelStore().for('t-1');

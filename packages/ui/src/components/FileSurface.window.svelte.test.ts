@@ -49,7 +49,7 @@ function open(count: number, line?: number) {
   const props = {
     store: { openThread: { id: 't', cwd: '/work' }, owner: false, readFile: vi.fn(), writeFile: vi.fn() },
     surface,
-    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
+    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, document: () => undefined, edited: () => {}, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
   app = mount(FileSurface, { target: document.body, props });
   return surface;
