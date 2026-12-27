@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, onTestFinished, vi } from 'vitest';
 import { test } from '../test/fake-client';
 import { flushSync, mount, unmount } from 'svelte';
 import { DEFAULT_DELEGATION_CONFIG, type AgentLetter, type Message, type MessagePart, type Turn } from '@boite/contracts';
+import { toggleTurn } from '../lib/agent-turns';
 import { strings } from '../lib/strings';
 import { setLocaleSetting } from '../lib/i18n.svelte';
 import MessageList from './MessageList.svelte';
@@ -449,7 +450,7 @@ test('the turn that brings a council round back to its thread names it in the re
   expect(openCouncil).toHaveBeenCalledWith('cnl_1', 'Review the plan');
 });
 
-test('an agent thread folds a finished turn\'s steps behind the count on its summary line and a quiet wake to one line, each opening on a click', async ({ ready }) => {
+test('an agent thread folds a finished turn\'s steps behind the time on its summary line and a quiet wake to one line, each opening on a click', async ({ ready }) => {
   const { store: owner } = await ready({ delayMs: 0, agentsDemo: true });
   const view = AgentsView.of(owner);
   await view.refresh();
@@ -460,27 +461,30 @@ test('an agent thread folds a finished turn\'s steps behind the count on its sum
   flushSync();
   const timeline = () => document.querySelector('[data-testid="timeline"]')!.textContent ?? '';
   const folds = () => [...document.querySelectorAll<HTMLElement>('[data-testid="turn-fold"]')];
-  // Its evening routines had nothing to report: one line each, its opening and its calls folded inside.
+  // What it checked last had nothing to report, evening and CI alike: one line, with the count and what the last one said.
+  const checks = folds().find(fold => fold.dataset.series === '5')!;
+  expect(checks.textContent).toContain('Checked 5 times, last: Release builds green');
+  expect(checks.querySelector('[data-testid="turn-fold-compaction"]')?.textContent).toBe('summarized 48.9K → 11.2K');
+  expect(folds()).toHaveLength(2);
+  checks.querySelector('button')!.click();
+  flushSync();
+  // Opened, each has its line again, its opening and its calls folded inside.
   const quiet = folds().find(fold => fold.dataset.kind === 'quiet' && fold.textContent?.includes('4 issues'))!;
-  expect(quiet.textContent).toContain('Checked: 4 issues, 2 pull requests, nothing new · Ran 2 commands');
+  expect(quiet.textContent).toContain('Checked: 4 issues, 2 pull requests, nothing new');
+  expect(quiet.textContent).not.toContain('Ran 2 commands');
   // The automatic compaction after each is a mark on its line, not a row of its own.
-  expect(folds().filter(fold => fold.dataset.kind === 'quiet' && !fold.dataset.series).map(fold => fold.querySelector('[data-testid="turn-fold-compaction"]')?.textContent)).toEqual(['summarized 51.1K → 10.8K', 'summarized 48.9K → 11.2K']);
+  expect(folds().filter(fold => fold.dataset.kind === 'quiet' && !fold.dataset.series).flatMap(fold => fold.querySelector('[data-testid="turn-fold-compaction"]')?.textContent ?? [])).toEqual(['summarized 51.1K → 10.8K', 'summarized 48.9K → 11.2K']);
   expect(document.querySelector('[data-testid="compaction-part"]')).toBeNull();
   expect(timeline()).not.toContain('Automatic compaction');
   expect(document.querySelector('[data-testid="wake-marker"]')).toBeNull();
   expect(timeline()).not.toContain('[quiet] 4 issues');
   expect(document.querySelectorAll('[data-testid="tool-group"], [data-testid="tool-card"]')).toHaveLength(0);
-  const checks = folds().find(fold => fold.dataset.series === '4')!;
-  expect(checks.textContent).toContain('Checked 4 times: Release builds green');
-  checks.querySelector('button')!.click();
-  flushSync();
   const members = folds().filter(fold => !fold.dataset.series && fold.textContent?.includes('Release builds green'));
   expect(members).toHaveLength(4);
   members[1]!.querySelector('button')!.click();
   flushSync();
   expect(timeline()).toContain('Routine · Check CI');
   members[1]!.querySelector('button')!.click();
-  checks.querySelector('button')!.click();
   flushSync();
   expect(timeline()).not.toContain('Routine · Check CI');
   // Its last memory pass is a mark on the summary line of the answer it followed, its summary in the tooltip.
@@ -490,10 +494,14 @@ test('an agent thread folds a finished turn\'s steps behind the count on its sum
   quiet.querySelector('button')!.click();
   flushSync();
   expect(document.querySelector('[data-testid="wake-marker"]')?.textContent).toContain('Routine · Evening review');
-  expect(timeline()).toContain('[quiet] 4 issues');
+  // The mark is for the core: its words read without it.
+  expect(timeline()).toContain('4 issues, 2 pull requests, nothing new');
+  expect(timeline()).not.toContain('[quiet]');
   expect(document.querySelectorAll('[data-testid="tool-group"], [data-testid="tool-card"]').length).toBeGreaterThan(0);
   quiet.querySelector('button')!.click();
+  checks.querySelector('button')!.click();
   flushSync();
+  expect(folds()).toHaveLength(2);
   await unmount(running);
 
   // Nova's event turn: its four calls and the narration between them behind "Worked", its answer as its message.
@@ -501,7 +509,7 @@ test('an agent thread folds a finished turn\'s steps behind the count on its sum
   await openAgent(owner, nova.id);
   running = mount(MessageList, { target: document.body, props: { store: owner, threadId: owner.openThread!.id, messages: owner.openThread!.messages } });
   flushSync();
-  // No row above the answer: the summary line under it says the steps in words, with the time it worked and when it finished.
+  // No row above the answer: the time on the line under it opens the steps, and says in its tooltip what they were.
   expect(folds().filter(fold => fold.dataset.kind === 'worked')).toHaveLength(0);
   const worked = [...document.querySelectorAll<HTMLElement>('[data-testid="turn-steps"]')];
   // Its answers are signed with its name, not the provider's.
@@ -510,13 +518,15 @@ test('an agent thread folds a finished turn\'s steps behind the count on its sum
   const signed = [...document.querySelectorAll('[data-testid="message-model"]')].find(node => node.textContent?.trim() === 'Nova')!;
   expect(signed.querySelector('[data-testid="message-bot"] .agent-avatar')?.hasAttribute('data-lit')).toBe(false);
   expect(timeline()).not.toMatch(/^Echo|\bEcho\b/);
-  expect(worked.map(button => button.textContent?.trim())).toEqual(['Ran 2 commands', 'Ran 3 commands and read 1 file']);
+  expect(worked).toHaveLength(3);
+  expect(worked.map(button => button.title.split(' · ').at(-1))).toEqual(['Ran 2 commands', 'Ran 3 commands and read 1 file', 'Show the steps']);
+  expect(worked[1]!.textContent).toMatch(/^Worked for 2m 0\ds/);
   expect(worked[1]!.closest('[data-testid="turn-summary"]')?.textContent).toMatch(/Worked for 2m 0\ds.*done/);
   expect(timeline()).toContain('The login fix opened PR #482');
   expect(timeline()).not.toContain('The e2e job fails; its log names the redirect test.');
-  // The running turn keeps its steps open and live.
+  // The running turn shows the sentence it is on, and its line opens the calls.
   expect(timeline()).toContain('Checking the release branch first');
-  expect(document.querySelectorAll('[data-testid="tool-group"], [data-testid="tool-card"]').length).toBeGreaterThan(0);
+  expect(document.querySelectorAll('[data-testid="tool-group"], [data-testid="tool-card"]')).toHaveLength(0);
   worked[1]!.click();
   flushSync();
   expect(timeline()).toContain('The e2e job fails; its log names the redirect test.');
@@ -735,7 +745,7 @@ test('a call finished in the running turn rereads only that turn files, never a 
   expect(read.mock.calls.map(call => call[0])).toEqual([live.id]);
 });
 
-test("a turn's change count sits on the tool line of its last change, not on a card of its own under the answer", async ({ createStore }) => {
+test("a turn's change count sits on the line that says how long it worked, and on the tool line of its last change once the steps show", async ({ createStore }) => {
   window.localStorage.clear();
   const { store: owner, client } = createStore({ delayMs: 0 });
   owner.attach(client); await owner.connect(); await owner.open('t-trace');
@@ -749,6 +759,14 @@ test("a turn's change count sits on the tool line of its last change, not on a c
   running = mount(MessageList, { target: document.body, props: { store: owner, threadId: thread.id, messages: thread.messages } });
   flushSync();
   await vi.waitFor(() => expect(document.querySelector('[data-testid=turn-files]')).not.toBeNull(), { timeout: 5_000 });
+  // At rest, one line under the answer: the time and what the turn changed.
+  const summary = document.querySelector<HTMLElement>('[data-testid=turn-summary]')!;
+  expect(document.querySelector('[data-testid=tool-group]')).toBeNull();
+  expect(document.querySelectorAll('[data-testid=turn-files]')).toHaveLength(1);
+  expect(summary.querySelector('[data-testid=turn-files-toggle]')?.textContent?.trim()).toBe('1 file, +2');
+  summary.querySelector<HTMLButtonElement>('[data-testid=turn-steps]')!.click();
+  onTestFinished(() => toggleTurn(done.id));
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=tool-group] [data-testid=turn-files]')).not.toBeNull(), { timeout: 5_000 });
   // One row: the run's line says what was done and carries the lines it added; no "Changed files" title repeats it.
   const line = document.querySelector('[data-testid=tool-group] [data-testid=turn-files]')!;
   expect(line).not.toBeNull();
@@ -1941,6 +1959,13 @@ function rowsDrawn(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-testid=message], [data-testid=message-rest]'));
 }
 
+const giantOf = (messages: readonly Message[]) => messages.reduce((a, b) => (b.parts.length > a.parts.length ? b : a));
+/** Its steps show above its answer for this test. */
+function openSteps(turnId: string): void {
+  toggleTurn(turnId);
+  onTestFinished(() => toggleTurn(turnId));
+}
+
 /** The heavy thread whole: its first page holds about one screen, and the tests below walk rows, not pages. */
 async function openWhole(live: Store, threadId: string): Promise<void> {
   await live.open(threadId);
@@ -1953,9 +1978,10 @@ test('a turn of a thousand calls is drawn as a window of rows, and only its firs
   await openWhole(live, 't-heavy');
   const messages = live.openThread?.messages ?? [];
   // Paged in whole: nothing is left to load above it.
+  openSteps(giantOf(messages).turnId);
   expect(messages).toHaveLength(40);
   expect(live.messagesBefore).toBeNull();
-  const giant = messages.reduce((a, b) => (b.parts.length > a.parts.length ? b : a));
+  const giant = giantOf(messages);
   expect(giant.parts.length).toBeGreaterThan(1000);
 
   stubLayout(60_000);
@@ -2071,6 +2097,8 @@ test('Ctrl+F opens the row of a long message that holds the match, not its first
   const paragraph = giant.parts[at];
   if (paragraph?.type !== 'text') throw new Error('the giant message holds paragraphs');
   paragraph.text = `${paragraph.text} xylophone`;
+  // The match is in its steps: the search opens them.
+  onTestFinished(() => toggleTurn(giant.turnId));
   expect(findHits(messages, 'xylophone')).toEqual([{ messageId: giant.id, nth: 0, part: at, at: expect.any(Number) }]);
 
   stubLayout(60_000);
@@ -2100,7 +2128,8 @@ test('a place read inside a long message is saved by message with its row, and o
   const { store: live } = await ready({ delayMs: 0, heavy: true });
   await openWhole(live, 't-heavy');
   const messages = live.openThread?.messages ?? [];
-  const giant = messages.reduce((a, b) => (b.parts.length > a.parts.length ? b : a));
+  const giant = giantOf(messages);
+  openSteps(giant.turnId);
   stubLayout(60_000);
   // jsdom lays nothing out: every row reports a box that reaches the viewport, so the first one drawn is the anchor.
   const measured = Element.prototype.getBoundingClientRect;
@@ -2593,14 +2622,14 @@ test('a thread over several days reads by day, its wakes on a line each, its com
   expect(wakes[1]!.nextElementSibling?.classList.contains('open')).toBe(true);
   expect(wakes[1]!.nextElementSibling?.querySelector('[data-testid="wake-prompt"]')?.textContent).toContain('Boite is watching this pull request');
   expect(document.querySelector('[data-testid="message-system"]')).toBeNull();
-  // Neither compaction takes a row: the mid-turn one rides on its run, the automatic one on the line of the turn before.
+  // Neither compaction takes a row: the mid-turn one and the automatic one after it are on the line of their turn.
   expect(document.querySelector('[data-testid="compaction-part"]')).toBeNull();
-  expect(all('tool-group-compaction')).toEqual(['summarized 201.2K → 13.4K']);
-  expect(all('turn-compaction')).toEqual(['summarized 76K → 9.7K']);
-  // The narration between calls is not an answer.
-  expect(all('narration')).toContain('Tests pass. Sol reviews it before I open the pull request.');
-  // The wakes fold their steps. The request's time adds each turn's own and the hour the delegated review ran, never the night the watch waited.
-  expect(all('turn-steps').length).toBe(3);
+  expect(all('tool-group')).toEqual([]);
+  expect(all('turn-compaction')).toEqual(['summarized 201.2K → 13.4K', 'summarized 76K → 9.7K']);
+  // The narration between calls is not an answer: it waits with them.
+  expect(document.querySelector('[data-testid="timeline"]')!.textContent).not.toContain('Sol reviews it before I open');
+  // Every turn that worked folds its steps, the last one only spoke. The request's time adds each turn's own and the hour the delegated review ran, never the night the watch waited.
+  expect(all('turn-steps').length).toBe(4);
   // A wake's line names that sum as the total; the reply's own share stands beside it.
   expect(all('turn-elapsed')).toEqual(['Worked for 22m 00s', 'Worked for 29m 00s in total', 'Worked for 30m 00s in total', 'Worked for 1h 38m in total', 'Worked for 1m 00s']);
   expect(all('turn-own-time')).toHaveLength(3);

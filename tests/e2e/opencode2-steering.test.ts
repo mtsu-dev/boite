@@ -5,6 +5,7 @@ import { startTestCore } from '../../packages/core/test/harness.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { pairingUrlOf, mintPairing } from './lib/core.ts';
 import { ensureProductionUi, UI_DIST } from './lib/prod-ui.ts';
+import { openSteps } from './lib/steps.ts';
 
 test('OpenCode 2 tools stay folded across automatic delivery and Send now interruption on desktop and phone', async () => {
   ensureProductionUi();
@@ -52,6 +53,7 @@ test('OpenCode 2 tools stay folded across automatic delivery and Send now interr
       expect(current.messages.filter(message => message.role === 'user').slice(0, 2).every(message => message.turnId === turn.id)).toBe(true);
       expect(current.messages.filter(message => message.role === 'user').at(-1)?.turnId).toBe(current.turns[1]?.id);
       const tool = '[data-testid=tool-card]';
+      await openSteps(page);
       await page.waitFor(`document.querySelector('${tool}[data-family=command][data-status=done]')`);
       expect(await page.evaluate(`document.querySelector('${tool} [data-testid=tool-toggle]')?.getAttribute('aria-expanded')`)).toBe('false');
       expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);

@@ -63,6 +63,6 @@ export function partCut(part: { text: string }, shown: string): { text: string; 
 
 /** One text part of an answer as a copy takes it: as the page shows it, so a settled part's fences, drawn as the note, stay out. */
 export const copiedText: AnswerReader = (message, part) => {
-  const shown = visibleAnswer(part.text);
+  const shown = visibleAnswer(part.text, message.turnId);
   return settledText(message, part) ? partCut(part, shown).text : shown;
 };

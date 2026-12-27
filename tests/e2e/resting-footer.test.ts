@@ -15,13 +15,14 @@ afterAll(async () => { await server?.close(); }, 30_000);
 /** Where each mark of the footer is drawn, and how visible its time, finish, tokens and first button are. */
 const READ = `(() => {
   const footer = document.querySelector('${FOOTER}');
-  const shown = (el) => el ? Number(getComputedStyle(el).opacity) : -1;
+  // What the eye gets: a mark can fade with what holds it.
+  const shown = (el) => { if (!el) return -1; let seen = 1; for (; el !== footer; el = el.parentElement) seen *= Number(getComputedStyle(el).opacity); return seen; };
   return {
     turn: footer.closest('article').dataset.turn,
     marks: [...footer.querySelectorAll('[data-testid]')].map(el => { const r = el.getBoundingClientRect(); return [el.dataset.testid, Math.round(r.left), Math.round(r.top)]; }),
     elapsed: shown(footer.querySelector('[data-testid=turn-elapsed]')),
-    finished: shown(footer.querySelector('[data-testid=turn-finished-at]')?.closest('.metric')),
-    tokens: shown(footer.querySelector('[data-testid=turn-tokens]')?.closest('.metric')),
+    finished: shown(footer.querySelector('[data-testid=turn-finished-at]')),
+    tokens: shown(footer.querySelector('[data-testid=turn-tokens]')),
     button: shown(footer.querySelector('.act')),
   };
 })()`;
@@ -43,9 +44,11 @@ test('a finished thread ends on one footer that keeps its time at rest and revea
     // The click waits a moment for keys still landing (lib/send-after-keys.ts): the turn read is the one it starts.
     await page.waitFor(`${STORE}.openThread?.messages.some(m => m.role === 'user' && m.turnId === ${STORE}.openThread.turns.at(-1)?.id && m.parts.some(p => p.text === 'one more look')) && ${STORE}.openThread.turns.at(-1).status === 'done' && document.querySelector('${FOOTER}')`, 30_000);
     const answered = await page.evaluate<string>(`${STORE}.openThread.turns.at(-1).id`);
+    // The answer holds a link, a control of its own for the keyboard.
     // An automatic compaction after it folds onto its line as a mark: the line stays the footer, a marked one.
     await page.evaluate(`(() => {
       const thread = ${STORE}.openThread, last = thread.turns.at(-1);
+      thread.messages.findLast(m => m.role === 'assistant').parts.push({ type: 'text', text: 'See [the run](https://ci.example/run).' });
       thread.turns.push({ ...last, id: 'turn-auto-compact', queuedAt: last.queuedAt + 1, startedAt: last.finishedAt + 1, finishedAt: last.finishedAt + 2, usage: null,
         execution: { ...(last.execution ?? {}), operation: 'compact', automatic: true } });
       thread.messages.push({ id: 'm-auto-compact', threadId: thread.id, turnId: 'turn-auto-compact', role: 'assistant', state: 'complete', createdAt: Date.now(),
@@ -131,7 +134,7 @@ test('a finished thread ends on one footer that keeps its time at rest and revea
       const treeEl = f.querySelector('.tree');
       return {
         sameRow: Math.abs(finished.top - tokens.top) <= 6 && Math.abs(tokens.top - tail.top) <= 6 && Math.abs(tail.top - diff.top) <= 6,
-        leftToRight: finished.left < tokens.left && tokens.left < tail.left && tail.left < diff.left,
+        leftToRight: tail.left < finished.left && finished.left < tokens.left && tokens.left < diff.left,
         treeBelow: tree.top >= Math.max(finished.bottom, tokens.bottom, tail.bottom, diff.bottom) - 1,
         domTabOrder: Boolean(copyEl.compareDocumentPosition(diffEl) & Node.DOCUMENT_POSITION_FOLLOWING)
           && Boolean(diffEl.compareDocumentPosition(detailsEl) & Node.DOCUMENT_POSITION_FOLLOWING)

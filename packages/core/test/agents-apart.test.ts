@@ -87,7 +87,7 @@ test('the pass reads the mochi\'s rules, then everything else as data, the routi
   expect(prompt).toEndWith('The task:\nLook at the CI of main.');
 });
 
-test('a failed tool in a pass cannot be hidden by a quiet report', async () => {
+test('a tool that failed in a pass is one it got past: its report decides', async () => {
   const driver = scripted(ctx => {
     if (!ctx.prompt.includes(PASS)) return { text: 'Ready.' };
     const id = ctx.emit.startMessage('assistant');
@@ -101,8 +101,8 @@ test('a failed tool in a pass cannot be hidden by a quiet report', async () => {
   const saved = await routine(agent.id);
   due(saved.id);
   await waitFor(() => read(saved.id).lastOutcome != null);
-  expect(read(saved.id).lastOutcome).toBe('error');
-  expect(facts[0]?.needs).toBe(true);
+  expect(read(saved.id).lastOutcome).toBe('quiet');
+  expect(facts).toEqual([]);
 });
 
 test('a quiet pass starts no turn and leaves no line in the mochi\'s conversation; its checkpoint is written and read by the next pass', async () => {

@@ -1,4 +1,4 @@
-import { wakeAnswer, savedRights, agentMorningRoutine, sameAgentSelection, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, isAgentPicture } from '@boite/contracts';
+import { beganByItself, wakeAnswer, savedRights, agentMorningRoutine, sameAgentSelection, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, isAgentPicture } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED, builtinName } from './fake-client/builtin-bots';
 import { FakeNotebooks, notedMemory } from './fake-client/notebooks';
 import { FakeDomains } from './fake-client/domains';
@@ -178,7 +178,7 @@ export class FakeAgents {
   open(): void {}
 
   started(turn: Turn): void {
-    if (turn.execution?.operation !== 'routine' && turn.execution?.operation !== 'event') return;
+    if (!beganByItself(turn)) return;
     const id = this.ownerOf(turn.threadId);
     if (id) this.waitingAtStart.set(turn.id, new Set(this.openItems.list(id, true).items.map(item => item.id)));
   }
@@ -188,10 +188,11 @@ export class FakeAgents {
     const before = this.waitingAtStart.get(turn.id);
     const id = this.ownerOf(thread.id);
     if (!before || !id || turn.status !== 'done' || !turn.execution || turn.execution.checkFailed) return;
-    if (this.openItems.list(id, true).items.some(item => !before.has(item.id))) return;
+    const waits = this.openItems.list(id, true).items.some(item => !before.has(item.id));
     const answer = wakeAnswer(thread.messages.filter(message => message.turnId === turn.id)).kind;
-    if (answer === 'quiet') turn.quiet = true;
-    if (answer !== 'news' || this.profiles.get(id)?.notify !== 'morning-only') return;
+    if (answer === 'quiet') turn.quiet = !waits;
+    const woken = turn.execution.operation === 'routine' || turn.execution.operation === 'event';
+    if (waits || !woken || answer !== 'news' || this.profiles.get(id)?.notify !== 'morning-only') return;
     const brief = agentMorningRoutine(this.routines.values(), id);
     if (brief?.enabled && brief.lastTurnId !== turn.id) turn.execution.deferNotification = true;
   }

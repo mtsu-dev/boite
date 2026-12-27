@@ -182,10 +182,10 @@ fn a_person_is_told_of_what_happens_elsewhere() {
     // But not once the window lost the keyboard.
     window.harness.input_mut().focused = false;
     window.harness.step();
-    window.ask("Good evening");
+    // This agent repeats all it is told, and how to answer comes first.
+    window.write("/say Good evening");
     window.until("the end of the turn in front", |_| desk.told().len() > 2);
-    let last = desk.told()[2].clone();
-    assert!(last.starts_with("In front: ") && last.ends_with("Good evening"), "{last}");
+    assert_eq!(desk.told()[2..], ["In front: Good evening"]);
     window.harness.input_mut().focused = true;
 
     // An open conversation is no proof that its person saw what it asks.

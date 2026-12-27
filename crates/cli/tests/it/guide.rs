@@ -9,7 +9,8 @@ use crate::{
 use api::{settings::Instruct, team, threads};
 use serde_json::json;
 
-const STYLE: &str = "Answer style: brief updates. Lead with the result. Keep the final reply plain, concise and \
+const STYLE: &str = "Work silently: write nothing before or between tool calls, the chat folds it away. At most one \
+                     line when a long job passes a milestone. Final reply: the result first, plain, concise and \
                      self-contained.";
 
 #[tokio::test]

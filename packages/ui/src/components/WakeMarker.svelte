@@ -128,20 +128,9 @@
   .label:disabled { opacity: 1; cursor: default; }
   .label:hover:not(:disabled), .label:focus-visible { background: var(--color-hover); }
   .label:hover:not(:disabled) .text, .label:focus-visible .text { color: var(--color-foreground); }
-  /* Where it came from, on a small chip: the kind's icon and name, a pull request's number. */
-  .origin {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 1px 7px;
-    border: 1px solid var(--color-border);
-    border-radius: 999px;
-    background: var(--color-surface-2);
-    color: var(--color-foreground);
-    font-weight: 600;
-    white-space: nowrap;
-  }
+  /* Where it came from: the kind's icon and name, a pull request's number. No box, no weight: what the agent answers
+     under it is what is read. */
+  .origin { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .origin :global(svg) { flex: none; color: var(--color-subtle); }
   .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-foreground); transition: color var(--dur-2) var(--ease-out-quint); }
   .text.attributed { white-space: normal; overflow-wrap: anywhere; }
@@ -162,18 +151,16 @@
   }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .label { min-height: var(--touch-target); justify-content: flex-start; text-align: left; }
-    .text { white-space: normal; overflow-wrap: anywhere; }
   }
-  /* A side panel can leave a desktop conversation as narrow as a phone. */
+  /* A side panel can leave a desktop conversation as narrow as a phone. The line then runs as text: one line while it
+     fits, and a long one wraps with its time after its last word. */
   @container wake-row (max-width: 560px) {
     .wake { flex-wrap: wrap; }
-    .label { flex-wrap: wrap; gap: 4px 8px; justify-content: flex-start; text-align: left; }
-    .text {
-      order: 1;
-      flex: 1 1 100%;
-      max-width: 100%;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
+    .label { display: block; text-align: left; line-height: 1.6; }
+    .origin, .text, .when { display: inline; }
+    .origin :global(svg) { margin-right: 6px; vertical-align: -2px; }
+    .text { margin-left: 8px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+    .when { margin-left: 8px; }
+    .fold-caret { display: inline-block; margin-left: 4px; vertical-align: -2px; }
   }
 </style>

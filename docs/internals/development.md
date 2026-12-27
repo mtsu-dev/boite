@@ -1627,7 +1627,20 @@ The letter's creation time shows its age in the app's language, updates every
 minute while visible and exposes the exact date and time on hover.
 `tests/e2e/collaboration-ui.test.ts` checks desktop and phone in both themes.
 
-Calls and reasoning with no answer text between them fold into one line,
+A turn reads as its answer. The calls, the reasoning, the compactions and the
+short sentences between them wait behind "Worked for 51s" on the line under it
+(`TurnFolds` in `lib/agent-turns.ts`), which opens them in place. A text of 400
+characters or more, or one that lays something out, stays, and so do cards.
+Outside a mochi's own thread, so do a call that made a page or a picture and,
+with `groupChanges` off, each edit. A running turn shows the sentence it is on
+and the calls made since; in a mochi's own thread the sentence alone, and
+nothing of a turn it began by itself until it ends. While the agent waits for
+an answer, compacts or runs on a machine that is away, the line has no time to
+say and reads "Show the steps". A drawn message then holds fewer parts than the core's: `wholePart`
+and `drawnPart` map the indexes, and `revealPart` opens the fold for a search
+or a link.
+
+Once open, calls and reasoning with no text between them fold into one line,
 "Ran 6 commands" with the run's duration, that opens on its steps in order.
 When every call of the run carries the agent's own `summary` (Claude's
 `tool_use_summary`), the line reads those instead: "Read rules.md and data.txt

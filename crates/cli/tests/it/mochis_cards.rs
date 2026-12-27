@@ -312,7 +312,7 @@ async fn its_desk_tells_it_what_fails_and_what_waits_for_a_person() {
     let mut core = github.core(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
-    let ink = routine(&core, id, hourly, "/say Why?").await;
+    let ink = routine(&core, id, hourly, "/say [quiet] The ink.").await;
     let check =
         json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo 'no ink'; exit 3" } });
     core.ask::<routines::Save>(check).await;
@@ -323,6 +323,9 @@ async fn its_desk_tells_it_what_fails_and_what_waits_for_a_person() {
     until(&mut core, |shown| shown.routines.iter().any(|one| one.last_outcome.is_some())).await;
     let read = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect::<String>();
     assert!(read.contains("check failed") && read.contains("The check exited with code 3.\\nno ink"), "{read}");
+    let quiet =
+        "SELECT count(*) FROM turns WHERE data ->> '$.execution.operation' = 'routine' AND data ->> '$.quiet' = 0";
+    assert_eq!(count(&folder, quiet), 1, "the same failure does not wake it again, so its person hears of it now");
 
     let other = core.thread(&folder).await.id;
     core.ask::<PutOnDesk>(json!({ "agentId": id, "watchThreadId": other, "watched": true })).await;

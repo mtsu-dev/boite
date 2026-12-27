@@ -25,8 +25,20 @@ export function promptText(part: Extract<MessagePart, { type: 'text' }>): string
   return part.displayText ?? visibleUserText(part.text);
 }
 
-/** Hide protocol-only lines, including a marker that is still streaming. */
-export function visibleAnswer(text: string): string {
+/** The turns of the persistent agents' own threads drawn so far (`TurnFolds.build`): elsewhere `[quiet]` is a word like any other. */
+const marking = new Set<string>();
+export const marksQuiet = (turnId: string): unknown => marking.add(turnId);
+
+/** The mark a persistent agent opens an answer with when it has nothing for the user: for the core, never to read. */
+const QUIET_MARK = /^\s*(\*\*|__|`|)\[quiet\]\1[ \t:]*/i;
+/** The same on the last line of a report. The words after it stay. */
+const QUIET_SIGN_OFF = /(\n[ \t]*)(\*\*|__|`|)\[quiet\]\2[ \t:]*(?=[^\n]*\s*$)/i;
+
+/** Hide protocol-only lines, including a marker that is still streaming. `turnId`: the turn that wrote it. */
+export function visibleAnswer(whole: string, turnId?: string | null): string {
+  const unmarked = turnId && marking.has(turnId) ? whole.replace(QUIET_MARK, '').replace(QUIET_SIGN_OFF, '$1') : whole;
+  // An answer that is the mark alone would leave nothing to read under its author.
+  const text = unmarked.trim() ? unmarked : whole;
   // Only the last line that is not blank can hold the marker, so the regex reads
   // from the break before it rather than trying every offset of the answer.
   const from = Math.max(0, text.trimEnd().lastIndexOf('\n'));
@@ -46,7 +58,7 @@ export function visibleAnswer(text: string): string {
 export type AnswerReader = (message: Message, part: Extract<MessagePart, { type: 'text' }>) => string;
 
 /** A text part without its protocol marker, nothing else cut. */
-export const markerless: AnswerReader = (_message, part) => visibleAnswer(part.text);
+export const markerless: AnswerReader = (message, part) => visibleAnswer(part.text, message.turnId);
 
 /** Whether the agent wrote any copyable answer text in `turnId`. */
 export function hasTurnAnswer(messages: readonly Message[], turnId: string, read: AnswerReader): boolean {

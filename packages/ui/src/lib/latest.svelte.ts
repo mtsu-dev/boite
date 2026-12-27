@@ -15,16 +15,36 @@ export class UnreadMessages {
   // A cached page can reach its end before the first unread row arrives.
   positioned = false;
 
-  constructor(private timeline: () => readonly Message[], private behind: () => boolean, saved?: ReadingPosition) {
+  /** `whole`: every message the thread holds, those a fold leaves out of `timeline` included. */
+  constructor(private timeline: () => readonly Message[], private behind: () => boolean, saved?: ReadingPosition, private whole: () => readonly Message[] = timeline) {
     this.seenLast = saved?.pinned ? null : saved?.seenLast ?? null;
     this.replyId = saved?.firstUnreadMessageId;
+  }
+
+  /**
+   * Where a message stands in the timeline. When it was only steps and their fold left it out, a reply (`reads`) is
+   * at the next row of its turn, and what was seen last is at the row before it.
+   */
+  private place(id: string, reads: 'reply' | 'seen'): number {
+    const list = this.timeline(), at = list.findIndex(message => message.id === id);
+    if (at >= 0) return at;
+    const whole = this.whole(), from = whole.findIndex(message => message.id === id);
+    if (from < 0) return -1;
+    const drawn = new Map(list.map((message, index) => [message.id as string, index]));
+    const step = reads === 'reply' ? 1 : -1;
+    for (let next = from + step; whole[next]; next += step) {
+      if (reads === 'reply' && whole[next]!.turnId !== whole[from]!.turnId) return -1;
+      const index = drawn.get(whole[next]!.id);
+      if (index !== undefined && (reads === 'seen' || whole[next]!.role !== 'user')) return index;
+    }
+    return -1;
   }
 
   /** Count the visible start of a new batch as read. Once a reply is unread, later arrivals keep its divider. */
   seeArrivals(before: string | undefined, inView: (id: string) => boolean) {
     if (!before || before !== this.seenLast) return;
     const list = this.timeline();
-    const at = list.findIndex(message => message.id === before);
+    const at = this.place(before, 'seen');
     if (at < 0) return;
     let seen = at;
     while (seen + 1 < list.length && inView(list[seen + 1]!.id)) seen++;
@@ -45,9 +65,9 @@ export class UnreadMessages {
   // Grouped calls and split paragraphs get one divider in the displayed order.
   private index = $derived.by(() => {
     const list = this.timeline();
-    const reply = this.replyId ? list.findIndex(message => message.id === this.replyId) : -1;
+    const reply = this.replyId ? this.place(this.replyId, 'reply') : -1;
     if (!this.behind() || !this.seenLast) return reply;
-    const at = list.findIndex(message => message.id === this.seenLast);
+    const at = this.place(this.seenLast, 'seen');
     return at < 0 || at + 1 >= list.length || (reply >= 0 && reply <= at) ? reply : at + 1;
   });
   first = $derived.by(() => this.timeline()[this.index]?.id);

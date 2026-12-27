@@ -32,7 +32,8 @@ pub struct Turn {
     pub execution: Execution,
     #[serde(default, skip_serializing_if = "none")]
     pub checkpoint: Option<Checkpoint>,
-    /// A [mochi](crate::mochis) woke and had nothing for its person to read.
+    /// Whether a turn that a [mochi](crate::mochis) began by itself has nothing for its person to read. `false` where it
+    /// said so and something new waits for them. Absent when it did not say so.
     #[serde(default, skip_serializing_if = "none")]
     pub quiet: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]

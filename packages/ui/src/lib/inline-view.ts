@@ -97,7 +97,7 @@ function placedPaths(message: Message): string[] {
     const live = index === writing && part.complete !== true;
     let known = placedBy.get(part);
     if (known?.text !== part.text || known.live !== live) {
-      const shown = visibleAnswer(part.text);
+      const shown = visibleAnswer(part.text, message.turnId);
       // A finished plan is drawn whole by its card, which places nothing: what it names stays after the answer.
       const found = !live && writtenPlan(shown) ? [] : (answerPieces(paragraphBlocks(shown, live)) ?? []).flatMap((piece) => (piece.kind === 'view' ? [piece.path] : []));
       known = { text: part.text, live, paths: found };

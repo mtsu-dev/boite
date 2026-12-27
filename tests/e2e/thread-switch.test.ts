@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { echoThread, startTestCore, waitFor } from '../../packages/core/test/harness';
 import { BrowserPage } from './lib/cdp';
 import { ensureProductionUi } from './lib/prod-ui';
+import { openSteps } from './lib/steps';
 import { mobileAction } from './lib/mobile';
 
 const frames = `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0))))`;
@@ -47,6 +48,7 @@ test('production desktop and phone restore cached reading before a slow core rep
     await page.waitFor('document.querySelector(\'[data-mid="reading-219"]\')');
     expect(await page.evaluate('document.querySelectorAll("[data-mid]").length')).toBeLessThan(30);
     expect(await page.evaluate('!!document.querySelector("[data-testid=tool-output]")')).toBe(false);
+    await openSteps(page);
     await page.click('[data-testid="tool-toggle"]');
     await page.waitFor(`document.querySelector('[data-testid="tool-output"]')?.textContent.length === ${output.length}`);
     // A provider may revise only the unseen suffix after marking its tool done.

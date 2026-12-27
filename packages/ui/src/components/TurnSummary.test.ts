@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import type { BackgroundTask, Message, Turn } from '@boite/contracts';
+import type { BackgroundTask, Message, ThreadProgress, Turn } from '@boite/contracts';
 import TurnSummary from './TurnSummary.svelte';
 // Drawn on demand: compiled here, not inside the wait of the test that opens it.
 import './DayUsage.svelte';
@@ -133,6 +133,22 @@ test('while an approval or a question waits on the user, the turn says no "Worki
   // Answered, the turn works again and says so with its time.
   show('running');
   expect(text('turn-elapsed')).toMatch(/^Working for /);
+});
+
+test('the steps open while the turn waits on the user, compacts its context or runs on a machine out of reach', () => {
+  const live = turn({ status: 'running', finishedAt: null, usage: null });
+  const progress = { turnId: 'turn-1', phase: 'compacting', detail: null, at: STARTED, since: STARTED } as unknown as ThreadProgress;
+  for (const [open, name] of [[false, 'Show the steps'], [true, 'Hide the steps']] as const) for (const state of [{ waiting: true }, { progress }, { heard: STARTED }]) {
+    const toggle = vi.fn();
+    running = mount(TurnSummary, { target: document.body, props: { turn: live, ...state, steps: { words: '', open, toggle } } });
+    flushSync();
+    expect(text('turn-steps')).toBe(name);
+    expect(document.querySelector('[data-testid=turn-elapsed]')).toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-testid=turn-steps]')!.click();
+    expect(toggle).toHaveBeenCalledOnce();
+    unmount(running, { outro: false });
+    running = null;
+  }
 });
 
 test('a running turn on a machine out of reach says how old its last update is, with no spinner, no running clock and no Stop', () => {
@@ -493,26 +509,23 @@ test.each([
   if (status !== 'done') expect(text('compaction-result')).toBe(label);
 });
 
-test('at rest, a line that opens on its step count keeps the count whole: the hidden dot still holds the room the clip takes', async () => {
-  running = mount(TurnSummary, { target: document.body, props: { turn: turn(), steps: { count: 2, words: 'Ran 2 commands', open: false, toggle: () => {} } } });
+test('the time a turn worked opens its steps, and what they were waits in the tooltip: nothing stands between it and the buttons', async () => {
+  const { createRawSnippet } = await import('svelte');
+  const actions = createRawSnippet(() => ({ render: () => '<span data-testid="message-actions"></span>' }));
+  const toggle = vi.fn();
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn(), actions, steps: { words: 'Ran 2 commands', open: false, toggle } } });
   flushSync();
-  // The steps read in words, never a bare count.
-  expect(text('turn-steps')).toBe('Ran 2 commands');
-  // jsdom gets no component CSS from Vite: compile this file's own, under the scope class the render carries.
-  const { compile } = await import('svelte/compiler');
-  const { readFileSync } = await import('node:fs');
-  const dot = document.querySelector<HTMLElement>('.marks .dot')!;
-  const scope = [...dot.classList].find((name) => !['dot', 'ui-label'].includes(name))!;
-  const source = readFileSync(`${import.meta.dirname}/TurnSummary.svelte`, 'utf8').replace(/<script lang="ts">[\s\S]*?<\/script>/, '<script></script>');
-  const style = document.createElement('style');
-  style.textContent = compile(source, { filename: 'TurnSummary.svelte', cssHash: () => scope }).css?.code ?? '';
-  document.head.append(style);
-  try {
-    // The line is clipped --lead in from its left edge, where a dot sits. With its
-    // dot taken out, the count started under the clip and read "commands".
-    expect(getComputedStyle(dot).display).not.toBe('none');
-    expect(getComputedStyle(dot).visibility).toBe('hidden');
-  } finally { style.remove(); }
+  const steps = document.querySelector<HTMLButtonElement>('[data-testid=turn-steps]')!;
+  expect(steps.textContent).toBe('Worked for 4m 41s');
+  expect(steps.title).toContain('Ran 2 commands');
+  expect(steps.getAttribute('aria-expanded')).toBe('false');
+  steps.click();
+  expect(toggle).toHaveBeenCalledOnce();
+  // What a pointer brings up comes after the buttons: no dot at rest separates two things of which one is not drawn.
+  const metas = document.querySelector('[data-testid=turn-metas]')!;
+  expect(steps.compareDocumentPosition(document.querySelector('[data-testid=message-actions]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(document.querySelector('[data-testid=message-actions]')!.compareDocumentPosition(metas) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect([...document.querySelectorAll('[data-testid=turn-summary] .dot')].every(dot => metas.contains(dot))).toBe(true);
 });
 
 test('on a phone, a settled answer whose buttons wait for a tap draws no empty row under it, and one with steps keeps them', async () => {
@@ -529,7 +542,7 @@ test('on a phone, a settled answer whose buttons wait for a tap draws no empty r
   expect(text('turn-elapsed')).toBe('Worked for 4m 41s');
   expect(document.querySelector('[data-testid=turn-summary] [data-testid=message-copy]')).not.toBeNull();
   unmount(running, { outro: false });
-  running = mount(TurnSummary, { target: document.body, props: { turn: turn(), tucked: true, steps: { count: 2, words: 'Ran 2 commands', open: false, toggle: () => {} } } });
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn(), tucked: true, steps: { words: 'Ran 2 commands', open: false, toggle: () => {} } } });
   flushSync();
-  expect(text('turn-steps')).toBe('Ran 2 commands');
+  expect(text('turn-steps')).toBe('Worked for 4m 41s');
 });
