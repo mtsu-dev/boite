@@ -67,6 +67,8 @@ async fn a_subagent_that_was_stopped_goes_on_once_its_owner_says_on_what() {
         core.ask::<team::StopTeam>(member.clone()).await;
         let card = card(&mut core, id).await;
         holds(&card.text, &[&format!(" to lister/{model} (default effort) now?")]);
+        // Its parent hears of the stop, in a turn that is not the one of its result.
+        core.hear::<Finished>(|event| event.0.thread_id == id).await;
         assert_eq!(core.ask::<team::ResumeTeam>(member.clone()).await.agents, [child]);
         assert_eq!(last(&folder, child).status, TurnStatus::Stopped, "it waits for the answer");
         if !goes_on {
