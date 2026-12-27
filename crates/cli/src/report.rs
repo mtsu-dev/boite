@@ -3,26 +3,30 @@
 use crate::{
     args::{Args, listed},
     boite::{Boite, Said, word},
-    usage,
+    rows, usage,
 };
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use api::{
-    ThreadId,
+    Empty, ProjectId, ThreadId, agent,
     incidents::{
-        Create, CreateParams, Incident, IncidentStatus, List, ListParams, Oneself, Scope, Update, UpdateParams,
+        Create, CreateParams, Fix, FixParams, Incident, IncidentStatus, List, ListParams, Oneself, Scope, Update,
+        UpdateParams,
     },
+    projects,
+    threads::ThreadParams,
 };
 use serde::de::DeserializeOwned;
 
-const TITLE: &str =
-    "report needs a title: boite report \"<what broke>\" [--body <text>] [--priority P0..P3] [--tag <t>]";
+const TITLE: &str = "report needs a title: boite report \"<what broke>\" [--body <text>] [--priority P0..P3] [--tag <t>] \
+     [--project <the one that can fix it>]";
+const ACTIONS: &str = "list, show, take, release, resolve, reopen, note or fix";
 
 pub async fn report(boite: Boite) -> Result<Said> {
     let args = &boite.args;
     let title = boite.text(0, TITLE)?.trim().to_string();
     let priority = args.text("--priority").map(str::to_uppercase);
     let asked = CreateParams {
-        scope: scope(&boite)?,
+        scope: scope(&boite).await?,
         title,
         body: args.text("--body").map(Into::into),
         priority: priority.map(|named| one_of("--priority", &named, "P0, P1, P2, P3")).transpose()?,
@@ -31,18 +35,19 @@ pub async fn report(boite: Boite) -> Result<Said> {
     };
     let created = boite.call::<Create>(asked).await?;
     let what = if created.duplicate { "reported again" } else { "reported" };
-    Said::new([format!("{what}: {}", row(&created.incident))], &created)
+    let to = args.text("--project").map(|named| format!(" to {named}")).unwrap_or_default();
+    Said::new([format!("{what}{to}: {}", row(&created.incident))], &created)
 }
 
 pub async fn list(boite: Boite) -> Result<Said> {
     if let Some(action) = boite.args.words.first().filter(|word| *word != "list") {
-        usage!("incidents: unknown action {action}; list, show, take, release, resolve, reopen or note");
+        usage!("incidents: unknown action {action}; {ACTIONS}");
     }
     boite.no_more_than(1)?;
     let status = |name: &str| one_of("--status", &name.replace('-', "_"), "a list of open, in_progress, resolved");
     let args = &boite.args;
     let asked = ListParams {
-        scope: scope(&boite)?,
+        scope: scope(&boite).await?,
         status: args.text("--status").map(|all| listed(all).map(status).collect::<Result<_>>()).transpose()?,
         query: args.text("--query").map(Into::into),
         tags: tags(args),
@@ -57,7 +62,7 @@ pub async fn list(boite: Boite) -> Result<Said> {
 
 pub async fn show(boite: Boite) -> Result<Said> {
     let id = number(&boite)?;
-    let asked = ListParams { scope: scope(&boite)?, ids: Some(vec![id]), ..ListParams::default() };
+    let asked = ListParams { scope: scope(&boite).await?, ids: Some(vec![id]), ..ListParams::default() };
     let found = boite.call::<List>(asked).await?.incidents.pop();
     let Some(incident) = found else { usage!("no incident !{id} in this project") };
     let mut lines = vec![row(&incident), format!("reported by {} on {}", incident.reporter.label, incident.machine)];
@@ -105,8 +110,42 @@ pub async fn note(boite: Boite) -> Result<Said> {
     change(boite, |boite| Ok(UpdateParams { note: Some(why(boite, "text")?), ..UpdateParams::default() })).await
 }
 
+/// One pull request may fix several.
+pub async fn fix(boite: Boite) -> Result<Said> {
+    let Some(url) = boite.args.text("--pr") else {
+        usage!("incidents fix needs --pr <url>, the pull request whose merge closes it");
+    };
+    boite.word(0, "an incident number such as 12 or !12")?;
+    let numbers = boite.args.words.iter().map(|word| numbered(word)).collect::<Result<Vec<_>>>()?;
+    let scope = scope(&boite).await?;
+    let mut fixing = vec![];
+    for incident_id in numbers {
+        fixing.push(boite.call::<Fix>(FixParams { scope, incident_id, url: url.into() }).await?);
+    }
+    let lines = fixing.iter().map(|it| match it.closed {
+        true => format!("!{} is closed: {} is merged into {}", it.incident_id, it.url, it.base),
+        false => format!("!{} closes once {} is merged into {}", it.incident_id, it.url, it.base),
+    });
+    Said::new(lines, &fixing)
+}
+
+/// What whoever just linked a pull request may not know: that it can close some of what is open.
+pub async fn waiting(boite: &Boite, thread: ThreadId) -> Option<String> {
+    let status = Some(vec![IncidentStatus::Open, IncidentStatus::InProgress]);
+    let scope = Scope { thread_id: Some(thread), project_id: None };
+    // Where there is no register, there is nothing to say.
+    let open = boite.ask::<List>(&ListParams { scope, status, ..ListParams::default() }).await.ok()?.counts;
+    let count = open.open + open.in_progress;
+    (count > 0).then(|| {
+        format!(
+            "{count} open incidents in this project (boite incidents --query <words>). For each one it fixes: boite \
+             incidents fix <n> --pr <url>, and the merge closes it. Name none of them on GitHub."
+        )
+    })
+}
+
 async fn change(boite: Boite, what: impl Fn(&Boite) -> Result<UpdateParams>) -> Result<Said> {
-    let (incident_id, scope) = (number(&boite)?, scope(&boite)?);
+    let (incident_id, scope) = (number(&boite)?, scope(&boite).await?);
     let incident = boite.call::<Update>(UpdateParams { incident_id, scope, ..what(&boite)? }).await?;
     Said::new([row(&incident)], &incident)
 }
@@ -120,10 +159,11 @@ fn row(incident: &Incident) -> String {
 }
 
 /// The thread of the agent, or what the owner names.
-fn scope(boite: &Boite) -> Result<Scope> {
-    // An agent knows its project by name, and reads here what to give instead.
-    let read = |id: &str| id.parse().map_err(|why: String| anyhow!("--project: {why}; boite projects lists them"));
-    let project_id = boite.args.text("--project").map(read).transpose()?;
+async fn scope(boite: &Boite) -> Result<Scope> {
+    let project_id = match boite.args.text("--project") {
+        Some(named) => Some(project(boite, named).await?),
+        None => None,
+    };
     let thread_id: Option<ThreadId> = match project_id {
         Some(_) if boite.agent.is_none() && !boite.args.has("--thread") => None,
         _ => Some(boite.thread()?),
@@ -131,10 +171,29 @@ fn scope(boite: &Boite) -> Result<Scope> {
     Ok(Scope { thread_id, project_id })
 }
 
+/// A project by its id, or as an agent knows it: by its name or its folder.
+async fn project(boite: &Boite, named: &str) -> Result<ProjectId> {
+    if let Ok(id) = named.parse() {
+        return Ok(id);
+    }
+    let known = match boite.agent {
+        Some(thread_id) => boite.call::<agent::Projects>(ThreadParams { thread_id }).await?,
+        None => {
+            let all = boite.call::<projects::List>(Empty {}).await?;
+            return Ok(rows::of_owner(&all, named)?.id);
+        }
+    };
+    Ok(rows::project(&known, named, |one| [one.id.as_str(), &one.path, &one.name])?.id)
+}
+
 fn number(boite: &Boite) -> Result<u32> {
-    let word = boite.args.words.first().map_or("nothing", String::as_str);
+    let id = numbered(boite.args.words.first().map_or("nothing", String::as_str))?;
+    boite.no_more_than(1).map(|()| id)
+}
+
+fn numbered(word: &str) -> Result<u32> {
     match word.strip_prefix('!').unwrap_or(word).parse() {
-        Ok(id) if id > 0 => boite.no_more_than(1).map(|()| id),
+        Ok(id) if id > 0 => Ok(id),
         _ => usage!("incidents needs an incident number such as 12 or !12, not {word}"),
     }
 }

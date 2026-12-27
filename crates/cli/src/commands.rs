@@ -226,6 +226,7 @@ const COMMANDS: &[Command] = commands! {
     "incidents resolve" report::resolve;
     "incidents reopen" report::reopen;
     "incidents note" report::note;
+    "incidents fix" report::fix;
     "transcripts" transcripts::list;
     "transcripts list" transcripts::list;
     "transcripts failures" transcripts::failures;
@@ -277,7 +278,7 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("delegate", delegate::NEEDS, delegate::EXPECTS),
     ("design", "", "design: unknown action {}. Run 'boite design help'."),
     ("device", "", "boite device <command> [args] [--json]"),
-    ("incidents", "", "incidents: unknown action {}; list, show, take, release, resolve, reopen or note"),
+    ("incidents", "", "incidents: unknown action {}; list, show, take, release, resolve, reopen, note or fix"),
     ("issue", ISSUE, ISSUE),
     ("logs", "", "logs expects list, problems, export or help, got {}"),
     ("mochi", "", MOCHI),

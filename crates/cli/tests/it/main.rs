@@ -51,6 +51,7 @@ mod group;
 mod guide;
 mod import;
 mod incidents;
+mod incidents_fixes;
 mod installs;
 mod internet;
 mod journal;

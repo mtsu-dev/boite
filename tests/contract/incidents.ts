@@ -24,4 +24,20 @@ export const INCIDENT_SCENARIOS: Record<string, Scenario> = {
       await env.call('settings.set', { incidents: before.incidents ?? false });
     }
   },
+  'an incident waits for the pull request that fixes it, and an answer of incidents.fix says nothing else': async env => {
+    const { id: projectId } = await env.call('projects.add', { path: await env.newFolder(), name: 'fixes' });
+    const before = await env.call('settings.get', {});
+    try {
+      await env.call('settings.set', { incidents: true });
+      const { incident } = await env.call('incidents.create', { projectId, title: 'Build timed out' });
+      const url = 'https://github.com/o/r/pull/1';
+      const fixing = await env.call('incidents.fix', { projectId, incidentId: incident.id, url });
+      const [row] = (await env.call('incidents.list', { projectId, ids: [incident.id] })).incidents;
+      if (fixing.closed || fixing.url !== url || row?.fix?.url !== url || row.status !== 'open') {
+        throw new Error('an open incident should name the pull request it waits for');
+      }
+    } finally {
+      await env.call('settings.set', { incidents: before.incidents ?? false });
+    }
+  },
 };

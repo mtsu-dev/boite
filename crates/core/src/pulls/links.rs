@@ -4,7 +4,7 @@ use super::{FRESH, Pulls, address::Address, github, github::Answer, page, settle
 use crate::{
     App,
     error::{Result, refuse},
-    mochis, policy,
+    incidents, mochis, policy,
     router::Ctx,
     store::{Db, Document, Tx},
 };
@@ -80,6 +80,9 @@ pub fn learn(tx: &mut Tx, thread: ThreadId, url: &str, at: Time, found: Answer<L
         tx.emit(&LinksChanged { thread_id: thread, pull_requests: ordered(pulls.links) });
         settled::consider(tx, thread)?;
         mochis::pull_moved(tx, thread)?;
+        if is_merge {
+            incidents::merged(tx, url)?;
+        }
     }
     Ok(())
 }

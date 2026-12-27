@@ -1,5 +1,6 @@
 //! What went wrong in a project: a crash, a broken tool, a guard an agent had to work around. Only for this machine,
-//! its devices and the agents of that project, and only once the owner turned it on.
+//! its devices and the agents of that project, and only once the owner turned it on. The agent of another project can
+//! leave a report there, or say what fixes one, and reads nothing.
 
 use crate::{
     AGENT,
@@ -19,6 +20,8 @@ methods! {
     /// Reports one, or adds to the one that already says so.
     Create = "incidents.create" (CreateParams) -> Created, DEVICE | AGENT;
     Update = "incidents.update" (UpdateParams) -> Incident, DEVICE | AGENT;
+    /// Says which pull request fixes one, and its merge into the default branch closes it.
+    Fix = "incidents.fix" (FixParams) -> Fixing, AGENT;
 }
 
 events! {
@@ -122,6 +125,14 @@ pub struct Resolution {
     pub at: Time,
 }
 
+/// The pull request that fixes it, and who said so.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Fixer {
+    pub url: String,
+    pub by: Actor,
+    pub at: Time,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Incident {
@@ -142,6 +153,9 @@ pub struct Incident {
     pub resolver_thread_ids: Vec<ThreadId>,
     pub assignee: Option<Actor>,
     pub resolution: Option<Resolution>,
+    /// What it waits for to be closed.
+    #[serde(default, skip_serializing_if = "none")]
+    pub fix: Option<Fixer>,
     /// How many times it was reported.
     pub reports: u32,
     /// What makes two reports the same one, when it is not the title.
@@ -154,7 +168,8 @@ pub struct Incident {
     pub history: Vec<Entry>,
 }
 
-/// The project a call is about: that of a conversation, or the one it names.
+/// The project a call is about: that of a conversation, or the one it names. An agent names another than its own only
+/// to report there and to say what fixes an incident of it.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scope {
@@ -223,6 +238,7 @@ pub struct CreateParams {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Created {
+    /// For the agent of another project: its number, and beside it only what that agent said.
     pub incident: Incident,
     /// An open one said the same, and took the report.
     pub duplicate: bool,
@@ -253,6 +269,28 @@ pub struct UpdateParams {
     /// Why it is open again, or anything worth writing down.
     #[serde(default, skip_serializing_if = "none")]
     pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FixParams {
+    #[serde(flatten)]
+    pub scope: Scope,
+    pub incident_id: u32,
+    /// The address of the pull request.
+    pub url: String,
+}
+
+/// What an incident waits for, without a word of it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fixing {
+    pub incident_id: u32,
+    pub url: String,
+    /// The default branch, where it has to be merged.
+    pub base: String,
+    /// It was merged there already, which closed the incident.
+    pub closed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

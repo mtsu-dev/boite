@@ -1,6 +1,9 @@
 //! `boite pr`: the pull requests of a conversation. Nothing here writes to GitHub.
 
-use crate::boite::{Boite, Said};
+use crate::{
+    boite::{Boite, Said},
+    report,
+};
 use anyhow::Result;
 use api::pulls::{
     Link, LinkParams, Linked, LinkedPullRequest, LookParams, PauseReason, PullRequestWatch, ReadReview, Unlink,
@@ -21,7 +24,9 @@ async fn look(boite: &Boite, refresh: bool) -> Result<Said> {
 }
 
 pub async fn link(boite: Boite) -> Result<Said> {
-    shown(&boite.call::<Link>(named(&boite)?).await?)
+    let mut said = shown(&boite.call::<Link>(named(&boite)?).await?)?;
+    said.output.extend(report::waiting(&boite, boite.thread()?).await.map(|line| line + "\n"));
+    Ok(said)
 }
 
 pub async fn unlink(boite: Boite) -> Result<Said> {

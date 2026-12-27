@@ -14,7 +14,11 @@ pub struct Change<'a> {
     pub last: Option<Action>,
 }
 
-impl Change<'_> {
+impl<'a> Change<'a> {
+    pub fn new(now: Time, actor: Actor, incident: &'a mut Incident) -> Self {
+        Self { now, actor, incident, last: None }
+    }
+
     pub fn add(&mut self, action: Action, from: Option<String>, to: Option<String>, note: Option<String>) {
         let history = &mut self.incident.history;
         history.push(Entry { at: self.now, actor: self.actor.clone(), action, from, to, note });
@@ -52,6 +56,8 @@ impl Change<'_> {
         resolvers.extend(self.actor.thread_id.filter(|thread| !resolvers.contains(thread)));
         self.incident.resolution = Some(Resolution { text: text.clone(), by: self.actor.clone(), at: self.now });
         self.incident.resolved_at = Some(self.now);
+        // One that is opened again waits for whoever says what fixes it then.
+        self.incident.fix = None;
         self.turn(Action::Resolved, IncidentStatus::Resolved, Some(text));
     }
 

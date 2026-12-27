@@ -23,8 +23,11 @@ use serde::{Deserialize, Serialize};
 /// What an agent reads once the owner turned the incidents on.
 pub const INCIDENTS: &str = "\
 Incidents: this project keeps a private incident list. `boite report \"<title>\"` files one; report a broken tool, \
-a crash or a guard, even one you worked around, and keep working. `!123` in a message names incident 123: `boite \
-incidents show 123`. Never put a secret in one. More: `boite report help`.
+a crash or a guard, even one you worked around, and keep working. When another project has to fix it (Boite itself, a \
+shared tool), add `--project <its name>`: its agents read it, so leave out what is private here. When your pull \
+request fixes one, run `boite incidents fix <n> --pr <url>`: the merge closes it. Never name an incident on GitHub. \
+`!123` in a message names incident 123: `boite incidents show 123`. Never put a secret in one. More: `boite report \
+help`.
 ";
 
 /// What an agent reads of its questions where it reads nothing else of Boite.

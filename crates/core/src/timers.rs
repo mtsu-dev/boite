@@ -6,7 +6,7 @@
 use crate::{
     App, announcements, attachments, brain, contacts, council,
     error::{Error, Result, log},
-    goals, group, letters, limits, mochis, moves,
+    goals, group, incidents, letters, limits, mochis, moves,
     providers::updates,
     pulls, secrets, snooze,
     store::{Db, Tx},
@@ -65,6 +65,8 @@ pub enum Timer {
     Files,
     /// A pull request that somebody watches is read again.
     Pull(String),
+    /// A pull request that fixes incidents may be merged.
+    Fix(String),
     /// All that a conversation linked is merged or closed: its agent says whether it is done.
     Settled(ThreadId),
     /// An agent may have a new release.
@@ -130,6 +132,7 @@ impl Timer {
             Self::Scratch => worktrees::scratch_due(tx),
             Self::Files => attachments::review(tx),
             Self::Pull(url) => pulls::due(tx, url),
+            Self::Fix(url) => incidents::due(tx, url),
             Self::Settled(thread) => pulls::settled(tx, thread),
             Self::Updates => updates::due(tx),
             Self::Limits => limits::due(tx),
