@@ -4,7 +4,7 @@
  * (`delegation/remote.ts`) starts it there. Its parent keeps the last state it
  * saw, and its result crosses back as a `result` letter from that machine.
  */
-import { RpcErrorCode, delegationReply, remoteMochiModelAllowed, type AgentLetter, type DelegatedAgent, type DelegationConfig, type DelegationProfile, type RpcParams, type SettingMachine, type Thread, type ThreadId, type Turn, type WorkflowStepPlan } from '@boite/contracts';
+import { RpcErrorCode, delegationReply, mochiModelRefusal, remoteMochiModelAllowed, type AgentLetter, type DelegatedAgent, type DelegationConfig, type DelegationProfile, type RpcParams, type SettingMachine, type Thread, type ThreadId, type Turn, type WorkflowStepPlan } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { mochiWorksIn } from './checks';
 import { fakeCore } from './coordination';
@@ -75,7 +75,7 @@ function placeThere(ctx: FakeContext, parent: Thread, config: DelegationConfig, 
     throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${machine.name}: ${providerId} is not signed in on ${machine.name}; name a model of ${machine.name} with --model: ${labels.join(', ') || 'none'}`, data: { field: 'model', expected: labels } });
   }
   if (agentId !== null && !remoteMochiModelAllowed(ctx.agents.configOf(agentId).subagents, { providerId, model: pick?.model ?? base.model })) {
-    throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'account/model access was withdrawn from this mochi' });
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: mochiModelRefusal(ctx.agents.profileOf(agentId)?.name ?? 'this mochi', { providerId, model: pick?.model ?? base.model }) });
   }
   if (agentId !== null) requireMochiAccount(there, agentId, account.id);
   // Without --project, the project of that machine named like the parent's.

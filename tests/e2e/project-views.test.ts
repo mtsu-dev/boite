@@ -239,8 +239,8 @@ test("a phone's project head shows both names whole, on one line when there is r
   }
   await openDisplayOptions(page, 'mobile-');
   await page.waitFor(screensSettled);
-  // The fold is measured with the sheet's first frame, which may still have to be drawn here.
-  await page.waitFor(`document.querySelector('${id('mobile-grouping-options-menu')}').hasAttribute('data-more-below')`);
+  // The mark comes with the sheet's first measured frame, which may be after it is found.
+  await page.waitFor(`document.querySelector('${id('mobile-grouping-options-menu')}')?.hasAttribute('data-more-below')`);
   expect(await page.evaluate(`(() => { const sheet = document.querySelector('${id('mobile-grouping-options-menu')}'); return [sheet.dataset.mobileSheet, sheet.hasAttribute('data-more-below'), getComputedStyle(sheet).maskImage]; })()`)).toEqual(['true', true, 'none']);
   await closeDisplayOptions(page, 'mobile-');
 }, 20_000);

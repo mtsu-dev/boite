@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { AGENT_BRAIN_RULES, AGENT_DAILY_BUDGET } from '@boite/contracts';
+import { AGENT_BRAIN_RULES, AGENT_DAILY_BUDGET, mochiModelRefusal } from '@boite/contracts';
 import type { AgentAccountGrant, AgentBrain, AgentBrainRoot, AgentProfile, AgentRuntimeConfig, AgentSelection, RpcParams } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
@@ -112,7 +112,7 @@ export class ResidentAgents {
    */
   assertThreadRoute(threadId:string, selection:AgentSelection):void {
     const owner=this.ownerOf(threadId);if(!owner)return;
-    if(this.#records.get('profile',owner).status==='archived'||!this.allowed(owner,selection,!!this.#core.threads.require(threadId).parentThreadId))throw refused('account/model access was withdrawn from this mochi');
+    if(this.#records.get('profile',owner).status==='archived'||!this.allowed(owner,selection,!!this.#core.threads.require(threadId).parentThreadId))throw refused(mochiModelRefusal(this.#records.get('profile',owner).name,selection));
   }
   /**
    * A pick on a mochi's own thread that its settings do not allow: refused at

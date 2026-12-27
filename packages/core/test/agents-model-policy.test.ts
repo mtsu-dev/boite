@@ -120,7 +120,7 @@ test("a pick outside a mochi's routes is refused by name, and a turn on one says
   const turn = await client.call('turns.start', { threadId, prompt: 'Hello' });
   await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'error');
   const parts = [...h.core.journal.walkTurnMessages(threadId, turn.id, { blobs: false })].flatMap(message => message.parts);
-  expect(parts).toContainEqual({ type: 'error', message: 'account/model access was withdrawn from this mochi' });
+  expect(parts).toContainEqual({ type: 'error', message: 'Ada is not allowed to use echo/old-helper; its owner chooses its models and accounts in its settings' });
 
   // The same for a failure inside the attempt, before its driver streamed anything.
   h.core.threads.update({ threadId, model: 'echo' });
