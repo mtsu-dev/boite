@@ -23,9 +23,9 @@ use std::fmt;
 #[serde(rename_all = "camelCase")]
 pub struct GetParams {
     pub thread_id: ThreadId,
-    /// The message that a person was reading. Without it, the page is the last one.
+    /// The message that a person was reading. Without it, or when it is none of this conversation, the page is the last one.
     #[serde(default, skip_serializing_if = "none")]
-    pub around: Option<MessageId>,
+    pub around: Option<SomeId>,
     /// How many messages at most.
     #[serde(default, skip_serializing_if = "none")]
     pub limit: Option<usize>,

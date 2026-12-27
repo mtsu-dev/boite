@@ -227,7 +227,9 @@ async fn a_long_conversation_is_read_page_by_page() {
     let around = open(json!({ "around": all[1] })).await;
     assert_eq!((ids(&around["messages"]), &around["messageOffset"]), (all[..2].to_vec(), &json!(0)));
     assert_eq!((&around["messagesBefore"], &around["messagesAfter"]), (&Value::Null, &all[1]));
-    let gone = open(json!({ "around": "msg_00000000000000000000" })).await;
-    assert_eq!(ids(&gone["messages"]), all[4..]);
+    // Or to a row that only their client draws, such as a letter: the conversation still opens, at its end.
+    for gone in ["msg_00000000000000000000", "coordination:ltr_00000000000000000000"] {
+        assert_eq!(ids(&open(json!({ "around": gone })).await["messages"]), all[4..], "{gone}");
+    }
     core.stop().await;
 }

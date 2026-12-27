@@ -92,7 +92,7 @@ fn snapshot((app, db): (&'static App, &Db), live: &Live, asked: GetParams) -> Re
     let row = db.one::<String>("SELECT data FROM threads WHERE id = ?1", [thread])?;
     let row = row.ok_or_else(|| Error::missing(Thread::NAME, thread))?;
     let is_there = "SELECT id FROM messages WHERE id = ?1 AND thread = ?2";
-    let around = asked.around.map_or(Ok(None), |id| db.one(is_there, (id, thread)))?;
+    let around = asked.around.map_or(Ok(None), |id| db.one(is_there, (id.0, thread)))?;
     let size = Size { messages: asked.limit, bytes: asked.max_bytes };
     let reader = Reader { app, db, running: live.get(thread), thread, light: asked.light };
     let at = around.map_or(At::End, At::Around);
