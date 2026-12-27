@@ -21,7 +21,7 @@ use api::{
     ThreadId, Time,
     files::{
         ChangeDiff, Content, Fetched, FileContent, FileEntry, FileKind, FileParams, List, ListChanged, ListParams,
-        Locate, Read, Write, WriteParams, Written,
+        Locate, Read, TAKEN, Write, WriteParams, Written,
     },
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -52,9 +52,9 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Read, _>(|ctx, FileParams { thread_id, path }| {
         looking(ctx, thread_id, move |cwd, reader| read(ctx, reader, cwd, &path))
     });
-    routes.call::<Write, _>(|ctx, WriteParams { thread_id, path, text }| {
+    routes.call::<Write, _>(|ctx, WriteParams { thread_id, path, text, only_new }| {
         looking(ctx, thread_id, move |cwd, _| {
-            let written = write(cwd, &path, &text)?;
+            let written = write(cwd, &path, &text, only_new)?;
             designs::look(ctx.app, thread_id);
             Ok(written)
         })
@@ -173,10 +173,18 @@ fn read(ctx: Ctx, reader: &Reader, cwd: &Path, path: &str) -> Result<FileContent
 }
 
 /// Saves what a person edited. The file may be new, its folder may not.
-fn write(cwd: &Path, path: &str, text: &str) -> Result<Written> {
+fn write(cwd: &Path, path: &str, text: &str, only_new: bool) -> Result<Written> {
     let asked = Asked { what: "files.write path", path };
     let found = inside(cwd, asked)?;
-    let mut file = if found.absolute.symlink_metadata().is_ok() {
+    let is_there = || found.absolute.symlink_metadata().is_ok();
+    let free = || {
+        if only_new && is_there() {
+            refuse!({ "what": asked.what, "path": path, TAKEN: true }, "files.write path already exists: {path}");
+        }
+        Ok(())
+    };
+    free()?;
+    let mut file = if is_there() {
         // The write would follow it and make a file wherever it leads.
         if !found.absolute.exists() {
             return Err(asked.refused("is a link to nothing"));
@@ -195,7 +203,10 @@ fn write(cwd: &Path, path: &str, text: &str) -> Result<Written> {
         file
     } else {
         let (parent, name) = found.relative.rsplit_once('/').unwrap_or((".", &found.relative));
-        a_folder(cwd, ("files.write path directory", parent))?.0.make(asked, name)?
+        a_folder(cwd, ("files.write path directory", parent))?
+            .0
+            .make(asked, name)
+            .or_else(|error| free().and(Err(error)))?
     };
     if let Err(error) = file.write_all(text.as_bytes()) {
         refuse!({ "what": asked.what, "path": path }, "files.write path could not be saved: {path}: {error}");

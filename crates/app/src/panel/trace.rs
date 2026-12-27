@@ -1,24 +1,21 @@
-//! The programs a conversation started: those that run, then those that ended.
+//! The programs a conversation started, and what the machines of its group build for it: those that run come first.
 
-use super::{
-    Asks, Pane,
-    page::{Page, Row, Rows},
-};
-use crate::{
-    app::{Order, View},
-    order::State,
-    texts::{AT_WORK, NO_LONGER, Text},
-};
+mod lines;
+
+use super::{Asks, Pane, page::Page, strip};
+use crate::app::{Order, Shown, View};
 use api::{
+    Time,
+    builds::{Ran, Run, Runs, RunsParams},
     resources::ProcessRecord,
-    trace::{Exited, Get, GetParams, Started},
+    trace::{Exited, Get, GetParams, MOST, Started},
 };
 use client::Told;
-use egui::Ui;
+use egui::{Rect, Ui};
+use std::{collections::HashMap, time::Duration};
 
-const NO_PROCESSES: Text =
-    Text("This conversation started no process.", "Cette conversation n'a lancé aucun processus.");
-const MOST: usize = 400;
+/// What the surface is told to read all again, by a name no program has.
+const AGAIN: &str = "//again";
 
 #[derive(Default)]
 pub struct Trace {
@@ -27,6 +24,10 @@ pub struct Trace {
     known: Option<Result<Vec<ProcessRecord>, String>>,
     /// What was told since the list was asked for: that one may have been read before.
     since: Option<Vec<ProcessRecord>>,
+    /// What the machines of the group run for it, the last asked first.
+    builds: Vec<Run>,
+    /// They were told since they were asked for: that is newer than the answer.
+    told: bool,
 }
 
 impl Trace {
@@ -56,9 +57,26 @@ impl Pane for Trace {
         self.since = Some(vec![]);
         let which = GetParams { thread_id: asks.thread, limit: Some(MOST) };
         asks.ask::<Self, Get>(which, |pane, known, _| pane.answered(known));
+        // Without a fleet there is none, and the programs are there without them.
+        if asks.store.features.get("fleet").and_then(serde_json::Value::as_bool) == Some(true) {
+            self.told = false;
+            asks.ask::<Self, Runs>(RunsParams { thread_id: asks.thread }, |pane, runs, _| {
+                if let Some(runs) = runs.ok().filter(|_| !pane.told) {
+                    pane.builds = runs;
+                    pane.revision += 1;
+                }
+            });
+        }
     }
 
     fn told(&mut self, told: &Told, asks: &Asks) {
+        if let Ok(ran) = told.read::<Ran>() {
+            if ran.thread_id == asks.thread {
+                (self.builds, self.told) = (ran.runs, true);
+                self.revision += 1;
+            }
+            return;
+        }
         let record = told.read().map(|Started(record)| record);
         if let Ok(record) = record.or_else(|_| told.read().map(|Exited(record)| record))
             && record.thread_id == asks.thread
@@ -67,60 +85,79 @@ impl Pane for Trace {
         }
     }
 
-    fn flip(&mut self, key: &str, _: &Asks) {
+    fn flip(&mut self, key: &str, asks: &Asks) {
+        if key == AGAIN {
+            return self.ask(asks);
+        }
         self.page.flip(key);
     }
 
+    fn has_head(&self, _: &View) -> bool {
+        true
+    }
+
+    fn head(&mut self, ui: &mut Ui, view: &View, room: Rect, orders: &mut Vec<Order>) {
+        strip::again(ui, view.set, room, AGAIN, orders);
+    }
+
     fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
-        let words = view.set.words;
-        self.page.show(ui, view, self.revision, orders, |rows| {
+        let now = Time::now();
+        let known = self.known.iter().flatten().flatten();
+        let goes_on =
+            known.filter(|one| one.exited_at.is_none()).count() + self.builds.iter().filter(|one| goes(one)).count();
+        // What runs says for how long, by the second.
+        let second = if goes_on > 0 { now.0 as u64 / 1000 } else { 0 };
+        if goes_on > 0 {
+            ui.ctx().request_repaint_after(Duration::from_millis(1000 - now.0 as u64 % 1000));
+        }
+        self.page.show(ui, view, self.revision ^ (second << 16), orders, |rows| {
             let known = match &self.known {
                 Some(Ok(known)) => known,
                 other => {
                     return rows.missing(other.as_ref().and_then(|known| known.as_ref().err()));
                 }
             };
-            if known.is_empty() {
-                return rows.none(words.say(NO_PROCESSES));
+            let load = match view.shown {
+                Shown::Thread(thread) => view.store.thread(thread).and_then(|thread| thread.load),
+                _ => None,
+            };
+            lines::load(rows, view, (known.len() + self.builds.len(), goes_on), load);
+            lines::tracking(rows, view);
+            if known.is_empty() && self.builds.is_empty() {
+                return lines::nothing(rows);
             }
+            self.builds.iter().for_each(|run| lines::build(rows, run, now));
             let (mut running, mut over): (Vec<_>, Vec<_>) = known.iter().partition(|one| one.exited_at.is_none());
-            for (name, all) in [(words.say(AT_WORK), &mut running), (words.say(NO_LONGER), &mut over)] {
-                all.sort_by_key(|one| std::cmp::Reverse(one.started_at.0));
-                if !all.is_empty() && rows.section(name, all.len()) {
-                    all.iter().for_each(|one| process(rows, view, one));
-                }
-            }
+            running.sort_by_key(|one| std::cmp::Reverse(one.started_at.0));
+            over.sort_by_key(|one| std::cmp::Reverse(one.started_at.0));
+            let all = running.into_iter().map(|one| (one, 1)).chain(folded(&over));
+            all.for_each(|(one, runs)| lines::process(rows, one, runs, now));
         });
     }
 }
 
-fn process(rows: &mut Rows, view: &View, one: &ProcessRecord) {
-    let words = view.set.words;
-    let failed = one.exit_code.filter(|code| *code != 0);
-    let took = one.exited_at.map(|at| words.lasted((at.0 - one.started_at.0) as f32 / 1000.0));
-    let line = one.command_line.clone().unwrap_or_else(|| one.exe.clone());
-    let code = failed.map(|code| code.to_string());
-    let memory = one.peak_memory_bytes.map(|bytes| format!("{} MB", bytes / 1_000_000));
-    let cpu = one.cpu_ms.map(|spent| format!("CPU {}", words.lasted(spent as f32 / 1000.0)));
-    // How long it lasted and what it took are why a person opens this.
-    let used = [memory.clone(), cpu.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
-    let details = [Some(format!("PID {}", one.pid)), cpu, memory, code.clone()].into_iter().flatten();
-    rows.row(Row {
-        title: super::files::split(&one.exe).0.into(),
-        after: used,
-        under: line.clone(),
-        state: failed.map(|_| State::Failed),
-        end: [code, took].into_iter().flatten().collect::<Vec<_>>().join(", "),
-        since: one.exited_at.is_none().then_some(one.started_at),
-        tip: format!("{}\n{line}", details.collect::<Vec<_>>().join(", ")),
-        ..Row::default()
-    });
+/// Whether the group is not done with it.
+fn goes(run: &Run) -> bool {
+    matches!(&*run.state, "waits" | "runs")
+}
+
+/// Those that ended the same way after the same command are one line, that of the last one, with how many they were.
+fn folded<'a>(over: &[&'a ProcessRecord]) -> Vec<(&'a ProcessRecord, usize)> {
+    let (mut runs, mut known): (Vec<(&ProcessRecord, usize)>, HashMap<_, usize>) = (vec![], HashMap::new());
+    for one in over {
+        let at = *known.entry((&one.exe, &one.command_line, one.exit_code)).or_insert(runs.len());
+        match runs.get_mut(at) {
+            Some((_, count)) => *count += 1,
+            None => runs.push((one, 1)),
+        }
+    }
+    runs
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::{ThreadId, Time};
+    use api::ThreadId;
 
     #[test]
     fn what_ends_while_the_list_is_on_its_way_is_over() {
@@ -148,5 +185,26 @@ mod tests {
         assert_eq!(ends(&trace), [Some(5), Some(4)]);
         trace.learn(one(3, None));
         assert_eq!(ends(&trace), [Some(5), Some(4), None], "it goes on after that");
+    }
+
+    #[test]
+    fn the_same_command_that_ended_the_same_way_is_one_line() {
+        let thread_id = ThreadId::new();
+        let one = |pid, line: &str, exit_code| ProcessRecord {
+            pid,
+            parent_pid: None,
+            thread_id,
+            exe: "bike".into(),
+            command_line: Some(line.into()),
+            started_at: Time(1),
+            exited_at: Some(Time(2)),
+            exit_code: Some(exit_code),
+            cpu_ms: None,
+            peak_memory_bytes: None,
+            io_bytes: None,
+        };
+        let all = [one(5, "bike a", 0), one(4, "bike b", 0), one(3, "bike a", 1), one(2, "bike a", 0)];
+        let runs = folded(&all.iter().collect::<Vec<_>>());
+        assert_eq!(runs.iter().map(|(one, count)| (one.pid, *count)).collect::<Vec<_>>(), [(5, 2), (4, 1), (3, 1)]);
     }
 }

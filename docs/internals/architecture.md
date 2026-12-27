@@ -18,8 +18,8 @@ core](rust.md) is the map of the program itself, part by part, and
 The UI connects to a local or remote core. The [phone client](phone.md),
 including the [native Android app](android-native.md), connects to an existing
 core. The separate [Android server](android-server.md) runs a core and agents on
-the phone in Termux. `crates/app` is a client drawn without a web page, and no
-build packs it.
+the phone in Termux. `crates/app` is a client drawn without a web page: the window
+of a Nightly, in the place of the shell's ([which window](releasing.md#which-window-is-packed)).
 
 The core and its host are two processes so that the core can end without ending
 work: an update, a restart or a crash of the core leaves every agent writing to

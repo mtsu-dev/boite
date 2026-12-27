@@ -122,7 +122,7 @@ mod tests {
         {
             let mut live = Live::new(20, 1);
             live.parser.advance(&mut live.screen, printed.as_bytes());
-            let signs = lines(&live, theme, &nothing)[0].iter().map(|cell| cell.sign).collect::<String>();
+            let signs = lines(&live, &theme, &nothing)[0].iter().map(|cell| cell.sign).collect::<String>();
             assert_eq!(signs, drawn);
         }
     }

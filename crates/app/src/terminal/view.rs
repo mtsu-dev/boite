@@ -11,6 +11,7 @@ use super::{
 use crate::{
     app::{Order, View},
     ask::Ask,
+    pages::table,
     theme::{Face, Theme},
 };
 use alacritty_terminal::{
@@ -97,7 +98,12 @@ pub fn show(ui: &mut Ui, view: &View, id: TerminalId, name: &str, place: Rect, o
     });
     shell.drawn.store(true, Relaxed);
     let (look, live) = (&mut *shell.look.lock(), &mut *shell.live.lock());
-    live.theme = Some(view.set.theme);
+    live.theme = Some(*view.set.theme);
+    live.point(match table::value(view, "window.look.cursor").as_str() {
+        Some("block") => CursorShape::Block,
+        Some("underline") => CursorShape::Underline,
+        _ => CursorShape::Beam,
+    });
     let held = ui.interact(place, widget(id), Sense::click_and_drag());
     held.widget_info(|| {
         let end = Point::new(live.screen.bottommost_line(), live.screen.last_column());
@@ -332,7 +338,8 @@ impl Screen<'_, '_> {
     /// Where the view is in all that was printed.
     fn bar(&self, offset: i32) {
         let (all, shown) = (self.live.screen.total_lines() as f32, self.live.size().1 as f32);
-        if all <= shown || !self.held.contains_pointer() && offset == 0 {
+        let hides = self.ui.spacing().scroll.dormant_handle_opacity == 0.0;
+        if all <= shown || hides && !self.held.contains_pointer() && offset == 0 {
             return;
         }
         let track = self.place.with_min_x(self.place.right() - 8.0).shrink(1.0);

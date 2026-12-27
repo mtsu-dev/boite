@@ -100,7 +100,7 @@ pub enum Part {
         allow_text: bool,
         multiple: bool,
         /// Absent while it waits, `null` once skipped.
-        #[serde(default, skip_serializing_if = "none")]
+        #[serde(default, skip_serializing_if = "none", deserialize_with = "crate::rules::some")]
         answer: Option<Option<QuestionAnswer>>,
         #[serde(default, skip_serializing_if = "none")]
         r#async: Option<bool>,

@@ -7,22 +7,32 @@ use crate::{
     theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_META, Theme, icon},
 };
 use egui::{
-    Color32, Frame, Galley, Id, Popup, PopupCloseBehavior, Pos2, Rect, RectAlign, Response, Ui, pos2, text::LayoutJob,
-    vec2,
+    Color32, Frame, Galley, Id, Popup, PopupCloseBehavior, Pos2, Rect, RectAlign, Response, SetOpenCommand, Ui, pos2,
+    text::LayoutJob, vec2,
 };
 use std::sync::Arc;
 
 const TALL: f32 = 32.0;
 const PAD: f32 = 10.0;
-const SIGN: f32 = 15.0;
+const SIGN: f32 = 14.0;
 const CHEVRON: f32 = 12.0;
-/// Between the parts of one, and between two of them.
+/// Between the parts of one, and between two of them, where the words have room and where they lack it.
 const GAP: f32 = 7.0;
-const APART: f32 = 6.0;
+const APART: [f32; 2] = [6.0, 2.0];
+/// The least of a value that still says something.
+const LEAST: f32 = 24.0;
+/// A box this narrow has no room for what says that a chip opens.
+const NARROW: f32 = 380.0;
+/// And this one has room for the signs alone, one against the other.
+const BARE: f32 = 280.0;
 
 pub enum Sign<'a> {
-    Icon(char, Color32),
-    Logo { provider: &'a str, name: &'a str },
+    /// In an ink of its own, or in that of the words.
+    Icon(char, Option<Color32>),
+    Logo {
+        provider: &'a str,
+        name: &'a str,
+    },
 }
 
 pub struct Chip<'a> {
@@ -30,65 +40,96 @@ pub struct Chip<'a> {
     /// What it sets, quieter than what it is set to.
     pub of: Option<&'a str>,
     pub value: &'a str,
-    /// Its value where what it sets is not written, or nothing when its sign is enough there.
-    pub alone: Option<&'a str>,
+    /// Its value where what it sets is not written.
+    pub alone: &'a str,
+    /// What goes with its value, the quietest of it: the others give up their words before it is cut.
+    pub with: Option<&'a str>,
+    /// Its sign is not enough: its value is written however narrow the row is.
+    pub holds: bool,
     pub ink: Color32,
     /// Its name and its value, for who cannot see it.
     pub name: String,
     pub hint: String,
+    /// Whether it opens a card. One that does not acts by itself.
+    pub card: bool,
 }
 
 /// How much of the row is written, from all of it to what a narrow window keeps.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Room {
     All,
-    /// Neither what a chip sets nor that it opens.
+    /// Not what a chip sets, and that it opens only for the one whose value is always read.
     Snug,
-    /// Only the values that are always read.
+    /// Only that value: the others are their sign.
     Tight,
+}
+
+impl Room {
+    fn opens(self, chip: &Chip, narrow: bool) -> bool {
+        chip.card && !narrow && (self != Self::Snug || chip.holds)
+    }
+
+    fn apart(self, narrow: bool, pad: f32) -> f32 {
+        if pad < PAD {
+            0.0
+        } else if narrow || matches!(self, Self::Snug) {
+            APART[1]
+        } else {
+            APART[0]
+        }
+    }
 }
 
 impl Chip<'_> {
     fn said(&self, set: &Setter, room: Room, most: f32) -> Option<Arc<Galley>> {
         let mut job = LayoutJob::default();
         let medium = |ink| Theme::text(Face::Medium, TEXT_META, ink);
-        match (self.of.filter(|_| room == Room::All), self.alone) {
-            (Some(of), _) => {
+        match (room, self.of) {
+            (Room::All, Some(of)) => {
                 job.append(of, 0.0, medium(set.theme.subtle));
                 job.append(self.value, 4.0, medium(set.theme.foreground));
             }
-            (None, None) if room == Room::Tight => return None,
-            (None, Some(alone)) if room != Room::All => job.append(alone, 0.0, medium(self.ink)),
-            (None, _) => job.append(self.value, 0.0, medium(self.ink)),
+            (Room::All, None) => job.append(self.value, 0.0, medium(Color32::PLACEHOLDER)),
+            (Room::Tight, _) if !self.holds => return None,
+            // The value of what is not named any more stays the strongest.
+            (_, Some(_)) => job.append(self.alone, 0.0, medium(set.theme.foreground)),
+            _ => job.append(self.alone, 0.0, medium(Color32::PLACEHOLDER)),
+        }
+        if let Some(with) = self.with {
+            let quiet = Theme::text(Face::Text, TEXT_META, set.theme.subtle);
+            job.append(&format!("\u{b7} {with}"), 5.0, quiet);
         }
         job.wrap.max_width = most;
         job.wrap.max_rows = 1;
         Some(set.job(job))
     }
 
-    fn draw(&self, ui: &Ui, set: &Setter, at: Pos2, (said, opens): (Option<Arc<Galley>>, bool)) -> Response {
-        let place = Rect::from_min_size(at - vec2(0.0, TALL / 2.0), vec2(width(said.as_ref(), opens), TALL));
+    fn draw(&self, ui: &Ui, set: &Setter, at: Pos2, (said, opens, pad): (Option<Arc<Galley>>, bool, f32)) -> Response {
+        let place = Rect::from_min_size(at - vec2(0.0, TALL / 2.0), vec2(width(said.as_ref(), opens, pad), TALL));
         let id = known(&self.name[..self.name.find(':').unwrap_or(0)]);
         let pressed = press(ui, id, place, &self.name, Look::Drawn, set.theme);
-        if pressed.hovered() || Popup::is_id_open(ui.ctx(), Popup::default_response_id(&pressed)) {
+        let lit = pressed.hovered() || Popup::is_id_open(ui.ctx(), Popup::default_response_id(&pressed));
+        if lit {
             ui.painter().rect_filled(place, RADIUS_MD, set.theme.hover);
         }
-        let center = pos2(place.left() + PAD + SIGN / 2.0, at.y);
+        let ink = if lit { set.theme.foreground } else { self.ink };
+        let center = pos2(place.left() + pad + SIGN / 2.0, at.y);
         match self.sign {
-            Sign::Icon(sign, ink) => {
+            Sign::Icon(sign, own) => {
+                let ink = own.unwrap_or(ink);
                 let sign = set.icon(sign, SIGN, ink);
                 ui.painter().galley(center - sign.size() / 2.0, sign, ink);
             }
             Sign::Logo { provider, name } => logo::show(ui, set, provider, name, center, SIGN),
         }
         if let Some(said) = said {
-            let corner = pos2(place.left() + PAD + SIGN + GAP, at.y - said.size().y / 2.0);
-            ui.painter().galley(corner, said, self.ink);
+            let corner = pos2(place.left() + pad + SIGN + GAP, at.y - said.size().y / 2.0);
+            ui.painter().galley(corner, said, ink);
         }
         if opens {
-            let chevron = set.icon(icon::CHEVRON_DOWN, CHEVRON, set.theme.suggestion);
+            let chevron = set.icon(icon::CHEVRON_DOWN, CHEVRON, ink.gamma_multiply(0.6));
             ui.painter().galley(
-                pos2(place.right() - PAD - CHEVRON, at.y - chevron.size().y / 2.0),
+                pos2(place.right() - pad - CHEVRON, at.y - chevron.size().y / 2.0),
                 chevron,
                 Color32::PLACEHOLDER,
             );
@@ -97,32 +138,52 @@ impl Chip<'_> {
     }
 }
 
-fn width(said: Option<&Arc<Galley>>, opens: bool) -> f32 {
-    PAD * 2.0 + SIGN + said.map_or(0.0, |said| GAP + said.size().x) + if opens { GAP + CHEVRON } else { 0.0 }
+fn width(said: Option<&Arc<Galley>>, opens: bool, pad: f32) -> f32 {
+    pad * 2.0 + SIGN + said.map_or(0.0, |said| GAP + said.size().x) + if opens { GAP + CHEVRON } else { 0.0 }
 }
 
-/// Draws them from a point on, with the most words the room allows. The first gives up the end of its value last.
-pub fn row(ui: &Ui, set: &Setter, chips: &[Chip], mut at: Pos2, room: f32) -> Vec<Response> {
-    let lay = |room| -> Vec<_> { chips.iter().map(|chip| chip.said(set, room, f32::INFINITY)).collect() };
-    let wide = |said: &[Option<Arc<Galley>>], opens| {
-        said.iter().map(|said| width(said.as_ref(), opens) + APART).sum::<f32>() - APART
+/// How far a sign stands from the side of what is pressed, in a box this wide.
+pub fn pad(whole: f32) -> f32 {
+    if whole <= BARE { 5.0 } else { PAD }
+}
+
+/// The least room of a model, an effort and a permission in a box this wide: the last two are only their sign, and the
+/// first keeps some letters.
+pub fn least(whole: f32) -> f32 {
+    let narrow = whole <= NARROW;
+    let sign = pad(whole) * 2.0 + SIGN + if narrow { 0.0 } else { GAP + CHEVRON };
+    3.0 * sign + 2.0 * Room::Tight.apart(narrow, pad(whole)) + GAP + 1.5 * LEAST
+}
+
+/// Draws them from a point on, in a box this wide, with the most words the room allows. The first gives up the end of
+/// its value last.
+pub fn row(ui: &Ui, set: &Setter, chips: &[Chip], mut at: Pos2, (room, whole): (f32, f32)) -> Vec<Response> {
+    let (mut narrow, pad) = (whole <= NARROW, pad(whole));
+    let lay = |written| -> Vec<_> { chips.iter().map(|chip| chip.said(set, written, f32::INFINITY)).collect() };
+    let wide = |said: &[Option<Arc<Galley>>], written: Room, narrow| {
+        let apart = written.apart(narrow, pad);
+        let each = chips.iter().zip(said);
+        each.map(|(chip, said)| width(said.as_ref(), written.opens(chip, narrow), pad) + apart).sum::<f32>() - apart
     };
-    let mut opens = true;
-    let mut said = lay(Room::All);
-    for (written, chevrons) in [(Room::Snug, false), (Room::Tight, false)] {
-        if wide(&said, opens) > room {
-            (said, opens) = (lay(written), chevrons);
+    let mut written = Room::All;
+    let mut said = lay(written);
+    for less in [Room::Snug, Room::Tight] {
+        if wide(&said, written, narrow) > room {
+            (written, said) = (less, lay(less));
         }
     }
-    let over = wide(&said, opens) - room;
+    // The signs come closer before the first one gives up its value.
+    narrow |= wide(&said, written, narrow) > room;
+    let over = wide(&said, written, narrow) - room;
     if let (Some(first), Some(Some(whole))) = (chips.first(), said.first().cloned())
         && over > 0.0
     {
-        said[0] = first.said(set, Room::Tight, (whole.size().x - over).max(24.0));
+        let left = whole.size().x - over;
+        said[0] = first.said(set, Room::Tight, left.max(LEAST)).filter(|_| left >= LEAST);
     }
     let draw = |(chip, said): (&Chip, _)| {
-        let pressed = chip.draw(ui, set, at, (said, opens));
-        at.x = pressed.rect.right() + APART;
+        let pressed = chip.draw(ui, set, at, (said, written.opens(chip, narrow), pad));
+        at.x = pressed.rect.right() + written.apart(narrow, pad);
         pressed
     };
     chips.iter().zip(said).map(draw).collect()
@@ -146,9 +207,32 @@ pub fn card(
     margin: impl Into<egui::Margin>,
     inside: impl FnOnce(&mut Ui),
 ) -> bool {
-    Popup::menu(button)
-        .at_position(pos2(button.rect.left(), top - 7.0))
-        .align(RectAlign::TOP_START)
+    let from = (pos2(button.rect.left(), top), RectAlign::TOP_START);
+    over(ui, Popup::menu(button), from, margin, inside)
+}
+
+/// The same for one that may be open before the press: that one leaves it open. It ends where its button ends.
+pub fn stays(
+    ui: &Ui,
+    button: &Response,
+    top: f32,
+    margin: impl Into<egui::Margin>,
+    inside: impl FnOnce(&mut Ui),
+) -> bool {
+    let popup = Popup::menu(button).open_memory(button.clicked().then_some(SetOpenCommand::Bool(true)));
+    over(ui, popup, (pos2(button.rect.right(), top), RectAlign::TOP_END), margin, inside)
+}
+
+fn over(
+    ui: &Ui,
+    popup: Popup<'_>,
+    (from, align): (Pos2, RectAlign),
+    margin: impl Into<egui::Margin>,
+    inside: impl FnOnce(&mut Ui),
+) -> bool {
+    popup
+        .at_position(from - vec2(0.0, 7.0))
+        .align(align)
         .gap(0.0)
         .frame(Frame::popup(ui.style()).corner_radius(RADIUS_LG).inner_margin(margin))
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)

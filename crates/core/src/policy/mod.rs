@@ -122,13 +122,27 @@ pub fn start(app: &'static App) {
 /// one that tells.
 fn listen(file: &Path, told: &Notify) -> io::Result<Infallible> {
     loop {
-        let folder = file.ancestors().skip(1).find(|folder| folder.is_dir()).ok_or(io::ErrorKind::NotFound)?;
-        let changes = Changes::of(folder)?;
+        let changes = nearest(file, Changes::of)?;
         // Whatever was done before it listened was not told.
         told.notify_one();
         // It cannot go on where the folder itself went, and then another one is the nearest.
         let _ = changes.wait();
         thread::sleep(SETTLE);
+    }
+}
+
+/// Listens to the nearest folder of a file that is there.
+fn nearest(file: &Path, listen: impl Fn(&Path) -> io::Result<Changes>) -> io::Result<Changes> {
+    let find = || file.ancestors().skip(1).find(|folder| folder.is_dir());
+    let mut folder = find();
+    loop {
+        let changes = listen(folder.ok_or(io::ErrorKind::NotFound)?);
+        // A nearer one that came before this one was listened to is told by nobody, and this one may have gone.
+        let now = find();
+        if now == folder {
+            return changes;
+        }
+        folder = now;
     }
 }
 
@@ -207,6 +221,30 @@ pub fn closing(method: &str) -> Option<Rule> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{env, fs, process, sync::mpsc::channel};
+
+    #[test]
+    fn a_folder_that_comes_just_before_it_listens_is_heard() {
+        let root = env::temp_dir().join(format!("boite-policy-{}", process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let (folder, file) = (root.join("etc"), root.join("etc/policy.json"));
+        let (place, (tell, told)) = (file.clone(), channel());
+        thread::spawn(move || {
+            let comes = |found: &Path| {
+                fs::create_dir_all(&folder)?;
+                Changes::of(found)
+            };
+            let changes = nearest(&place, comes).unwrap();
+            tell.send("listens").unwrap();
+            changes.wait().unwrap();
+            tell.send("heard").unwrap();
+        });
+        let next = || told.recv_timeout(Duration::from_secs(10));
+        assert_eq!(next(), Ok("listens"));
+        fs::write(&file, "{}").unwrap();
+        assert_eq!(next(), Ok("heard"), "nobody told of the file");
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn every_closed_method_is_one_of_ours() {

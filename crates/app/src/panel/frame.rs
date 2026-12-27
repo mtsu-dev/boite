@@ -1,35 +1,38 @@
 //! Where the panel stands beside the page, how it comes and goes, its tabs and what a new one can show.
 
-use super::{Asks, BESIDE, LEAST, Layout, Panel, Surface, Tabs, WIDE, Wish};
+use super::{
+    Asks, BESIDE, LEAST, Layout, Pane, Panel, Surface, Switcher, Tabs, WIDE, Wish,
+    apps::{HEADING, PINNED, opens},
+    strip::{STRIP, Strip, tab_id},
+};
 use crate::{
     app::{Order, View},
     edge::{Pull, pull},
+    habits::Control,
     link::Link,
+    menu,
     motion::glide,
-    sheet::{Look, icon_button, press},
+    sheet::{Look, press},
+    store::Store,
     terminal,
     texts::Text,
-    theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
+    theme::{FRAME_GAP, Face, Ground, RADIUS_LG, TEXT_META, Theme, icon},
+    words::Words,
 };
 use api::ThreadId;
 use egui::{
-    Area, Context, Id, Key, Modifiers, PointerButton, Rect, ScrollArea, Sense, StrokeKind, Ui, UiBuilder, Vec2, lerp,
-    pos2, scroll_area::ScrollBarVisibility::AlwaysHidden, vec2,
+    Align, Area, Context, Id, Key, Modifiers, Rect, Response, ScrollArea, Sense, StrokeKind, Ui, UiBuilder, Vec2, lerp,
+    pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 
-const CLOSE_TAB: Text = Text("Close {}", "Fermer {}");
-const HIDE_PANEL: Text = Text("Hide the panel", "Masquer le panneau");
-const GROW_PANEL: Text = Text("Expand the panel", "Agrandir le panneau");
-const RESTORE_PANEL: Text = Text("Restore the panel", "Restaurer le panneau");
 const RESIZE_PANEL: Text = Text(
     "Resize the panel. Double-click for the default width",
     "Redimensionner le panneau. Double-clic pour la largeur par défaut",
 );
-const LAUNCHER: Text = Text("Open a panel", "Ouvrir un panneau");
-const STRIP: f32 = 44.0;
-const TAB: f32 = 32.0;
-const NAMED: f32 = 168.0;
-const TILE: Vec2 = vec2(122.0, 84.0);
+pub const LAUNCHER: Text = Text("Open a panel", "Ouvrir un panneau");
+const TILE: Vec2 = vec2(116.0, 84.0);
 
 /// Where the page and the panel stand in this frame.
 pub struct Place {
@@ -39,16 +42,23 @@ pub struct Place {
     /// The ground of the panel, and how wide it is once it is still.
     panel: Option<(Rect, f32)>,
     over: bool,
+    /// It floats, and how much of it shows while it goes away.
+    floats: Option<f32>,
 }
 
 impl Place {
     /// A panel over the page leaves the box under this, for the person to go on writing.
     pub fn leave(&mut self, box_top: f32) {
-        if let Some((ground, _)) =
-            self.panel.as_mut().filter(|(ground, _)| self.over && ground.width() < self.page.width())
+        let lies = self.over && self.floats.is_none();
+        if let Some((ground, _)) = self.panel.as_mut().filter(|(ground, _)| lies && ground.width() < self.page.width())
         {
             ground.max.y = ground.max.y.min(box_top - FRAME_GAP);
         }
+    }
+
+    /// Where the panel is, once it is there.
+    pub fn ground(&self) -> Option<Rect> {
+        self.panel.map(|(ground, _)| ground)
     }
 
     /// Whether nothing of the conversation can be seen.
@@ -57,11 +67,20 @@ impl Place {
     }
 }
 
+impl Layout {
+    /// What takes the keyboard in the panel: the tab in front, else the first of what it can open.
+    pub fn landing(&self, thread: ThreadId, words: &Words, store: &Store) -> Id {
+        let tabs = self.tabs(thread).filter(|tabs| tabs.front().is_some());
+        let first = || Surface::shown(store).next().map(|one| Id::unique("tile").with(one.card(words).1));
+        tabs.map(|tabs| tab_id(tabs.at)).or_else(first).unwrap_or(Id::unique("launcher"))
+    }
+}
+
 impl Panel {
     /// Gives the panel its side of the page. A conversation without one has all of it.
     pub fn place(&mut self, ctx: &Context, layout: &Layout, thread: Option<ThreadId>, page: Rect) -> Place {
         if thread != self.thread {
-            *self = Self { thread, ..Self::default() };
+            *self = Self { thread, float: std::mem::take(&mut self.float), ..Self::default() };
         }
         let id = Id::unique("panel").with(thread);
         let open = thread.is_some_and(|thread| layout.is_open(thread));
@@ -69,13 +88,22 @@ impl Panel {
         if share == 0.0 {
             (self.asked, self.grown, self.over) = (None, false, false);
             self.panes.clear();
-            return Place { page, laid: page, panel: None, over: false };
+            return Place { page, laid: page, panel: None, over: false, floats: None };
+        }
+        let grown = glide(ctx, id.with("grown"), f32::from(u8::from(self.grown)));
+        if self.float.on {
+            self.over = false;
+            let (left, all) = self.float.place(page);
+            let wide = if self.grown { all.width() } else { left.width() };
+            let panel = Some((left.lerp_towards(&all, grown), wide));
+            return Place { page, laid: page, panel, over: true, floats: Some(if open { 1.0 } else { share }) };
         }
         let over = page.width() < LEAST + FRAME_GAP + BESIDE;
         self.over = over;
         let most = if over { page.width() } else { page.width() - FRAME_GAP - BESIDE };
-        let wide = layout.wide.max(LEAST).min(most);
-        let grown = glide(ctx, id.with("grown"), f32::from(u8::from(self.grown)));
+        // Over the page it takes nothing from it: more of the window is its own.
+        let least = if over { (ctx.content_rect().width() * 0.42).clamp(LEAST, 448.0) } else { LEAST };
+        let wide = layout.wide.max(least).min(most);
         let left = |wide: f32| lerp(page.right() + FRAME_GAP..=page.right() - wide, share);
         let width = lerp(wide..=page.width(), grown);
         let ground = Rect::from_min_size(pos2(left(width), page.top()), vec2(width, page.height()));
@@ -84,7 +112,7 @@ impl Panel {
         let still = share == 1.0 || over;
         let laid = if still { card } else { Rect::from_center_size(card.center(), vec2(last, page.height())) };
         let wide = if self.grown { page.width() } else { wide };
-        Place { page: card, laid, panel: Some((ground, wide)), over }
+        Place { page: card, laid, panel: Some((ground, wide)), over, floats: None }
     }
 
     /// Draws it, once the page is.
@@ -100,60 +128,98 @@ impl Panel {
         let (Some((ground, wide)), Some(thread)) = (place.panel, self.thread) else {
             return;
         };
+        if place.over && scrim(ui, view, place, ground) {
+            orders.push(Order::Panel(Wish::Toggle));
+        }
         let mut inside = |ui: &mut Ui| {
             let theme = view.set.theme;
+            ui.set_opacity(place.floats.unwrap_or(1.0));
             if place.over {
                 ui.painter().add(theme.shadow().as_shape(ground, RADIUS_LG));
             }
-            ui.painter().rect_filled(ground, RADIUS_LG, theme.background);
+            ui.painter().add(theme.ground(ui.ctx(), Ground::Page, ground, RADIUS_LG));
             ui.painter().rect_stroke(ground, RADIUS_LG, Theme::hairline(theme.frame_edge), StrokeKind::Inside);
             let called = std::mem::take(&mut self.called);
-            if !self.grown {
+            let title = ground.with_max_y(ground.top() + STRIP);
+            let moves = place.floats.is_some() && !self.grown;
+            if moves {
+                self.float.title(ui, view, ground, title);
+            } else if !self.grown {
                 handle(ui, view, ground, layout, place);
             }
+            let aim = layout.aim(thread);
             let none = Tabs::default();
             let tabs = layout.tabs(thread).unwrap_or(&none);
             let still = Rect::from_min_size(ground.min, vec2(wide, ground.height()));
-            strip(ui, view, still.with_max_y(ground.top() + STRIP), (tabs, self.grown), orders);
-            let body = Rect::from_min_max(ground.min + vec2(1.0, STRIP), still.max - vec2(1.0, 1.0));
-            let salt = tabs.front().map(|front| front.card(view.set.words).1);
+            let front = tabs.front();
+            match front {
+                Some(front) => self.enter(view, link, (thread, front, aim, layout)),
+                None => self.leave(),
+            }
+            let has_head = front.and_then(|front| self.pane(front)).is_some_and(|pane| pane.has_head(view));
+            let strip = Strip::new(view, ui.ctx(), still, tabs, has_head);
+            let more = self.strip(ui, view, &strip, tabs, orders);
+            let body = Rect::from_min_max(pos2(ground.left() + 1.0, strip.all.bottom()), still.max - vec2(1.0, 1.0));
+            let salt = front.map(|front| front.card(view.set.words).1);
+            if let Some((head, pane)) = strip.head.zip(front.and_then(|front| self.pane(front))) {
+                ui.scope_builder(UiBuilder::new().max_rect(head).id_salt(("head", &salt)), |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(head.expand(2.0)).intersect(ground));
+                    pane.head(ui, view, head, orders);
+                });
+            }
             ui.scope_builder(UiBuilder::new().max_rect(body).id_salt(salt), |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(body).intersect(ground));
-                match tabs.front() {
-                    Some(front) => self.surface(ui, view, link, (thread, front), orders),
-                    None => launcher(ui, view, called, orders),
+                match front.and_then(|front| self.pane(front)) {
+                    Some(pane) => pane.show(ui, view, orders),
+                    None => launcher(ui, view, (called, more, &mut self.switcher), orders),
                 }
             });
+            if moves {
+                self.float.edges(ui, view, ground, view.set.words.say(RESIZE_PANEL));
+            }
         };
         if !place.over {
             return inside(ui);
         }
-        let area = Area::new(Id::unique("panel over")).order(egui::Order::Middle).constrain(false).fade_in(false);
+        let area = over("panel over");
+        // A press beside it does not put what is behind over it.
+        ui.ctx().move_to_top(area.layer());
         area.fixed_pos(ground.min).show(ui.ctx(), |ui| {
             ui.set_min_size(ground.size());
             inside(ui);
         });
     }
 
-    fn surface(
+    fn pane(&mut self, of: &Surface) -> Option<&mut dyn Pane> {
+        self.panes.iter_mut().find(|(surface, _)| surface == of).map(|(_, pane)| &mut **pane)
+    }
+
+    /// Has the surface in front there, which asks for what it shows once it comes in view.
+    fn enter(
         &mut self,
-        ui: &mut Ui,
         view: &View,
         link: &Link,
-        (thread, of): (ThreadId, &Surface),
-        orders: &mut Vec<Order>,
+        (thread, of, aim, layout): (ThreadId, &Surface, Option<String>, &Layout),
     ) {
+        let comes = self.asked.as_ref() != Some(of) && !self.rests;
+        if comes {
+            self.leave();
+        }
         if !self.panes.iter().any(|(surface, _)| surface == of) {
             self.panes.push((of.clone(), of.pane()));
         }
         let Some((_, pane)) = self.panes.iter_mut().find(|(surface, _)| surface == of) else {
             return;
         };
-        if self.asked.as_ref() != Some(of) {
+        let asks = Asks { link, store: view.store, thread, of };
+        if comes {
             self.asked = Some(of.clone());
-            pane.ask(&Asks { link, store: view.store, thread, of });
+            pane.ask(&asks);
         }
-        pane.show(ui, view, orders);
+        if let Some(aim) = aim {
+            pane.aim(&aim, &asks);
+        }
+        pane.heed(layout);
     }
 }
 
@@ -172,119 +238,138 @@ fn handle(ui: &Ui, view: &View, ground: Rect, layout: &mut Layout, place: &Place
     }
 }
 
-/// The tabs, then what opens one more, gives the panel all of the page and puts it away.
-fn strip(ui: &mut Ui, view: &View, place: Rect, (tabs, grown): (&Tabs, bool), orders: &mut Vec<Order>) {
-    let (set, words) = (view.set, view.set.words);
-    let middle = place.center().y;
-    let grow = if grown { (icon::SHRINK, words.say(RESTORE_PANEL)) } else { (icon::LARGER, words.say(GROW_PANEL)) };
-    let ends = [(icon::SIDE_CLOSE, words.say(HIDE_PANEL), Wish::Toggle), (grow.0, grow.1, Wish::Grow)];
-    for (nth, (mark, name, wish)) in ends.into_iter().enumerate() {
-        if icon_button(ui, set, pos2(place.right() - 24.0 - nth as f32 * 34.0, middle), mark, 16.0, name, true) {
-            orders.push(Order::Panel(wish));
-        }
-    }
-    ui.painter().hline(place.shrink(1.0).x_range(), place.bottom() - 0.5, Theme::hairline(set.theme.border));
-    let room = Rect::from_min_max(place.min + vec2(8.0, 6.0), pos2(place.right() - 78.0, place.bottom() - 6.0));
-    ui.scope_builder(UiBuilder::new().max_rect(room).id_salt("tabs"), |ui| {
-        ui.set_clip_rect(ui.clip_rect().intersect(room.expand2(vec2(2.0, 4.0))));
-        ScrollArea::horizontal().scroll_bar_visibility(AlwaysHidden).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for (nth, surface) in tabs.surfaces.iter().enumerate() {
-                    tab(ui, view, surface, nth, nth == tabs.at, orders);
-                }
-                let (_, more) = ui.allocate_space(vec2(TAB, TAB));
-                if icon_button(ui, set, more.center(), icon::PLUS, 16.0, words.say(LAUNCHER), true) {
-                    orders.push(Order::Panel(Wish::Launch));
-                }
-            });
-        });
-    });
-}
-
-/// One in front says its name and can be closed there.
-fn tab(ui: &mut Ui, view: &View, surface: &Surface, nth: usize, front: bool, orders: &mut Vec<Order>) {
-    let (set, theme) = (view.set, view.set.theme);
-    let (mark, name, _) = surface.card(set.words);
-    let label = set.line(&name, Theme::text(Face::Medium, TEXT_META, theme.foreground), NAMED - 62.0);
-    let width = if front { label.size().x + 62.0 } else { TAB };
-    let (_, place) = ui.allocate_space(vec2(width, TAB));
-    let id = Id::unique("tab").with(nth);
-    let ground = if front { place.with_max_x(place.right() - 28.0) } else { place };
-    if front {
-        ui.painter().rect(place, 8, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
-    }
-    let pressed = press(ui, id, ground, &name, if front { Look::Drawn } else { Look::Bare }, theme);
-    let ink = if front { theme.foreground } else { theme.muted };
-    let icon = set.icon(mark, 16.0, ink);
-    ui.painter().galley(pos2(place.left() + 8.0, place.center().y - icon.size().y / 2.0), icon, ink);
-    if pressed.clicked() && !front {
-        orders.push(Order::Panel(Wish::Show(surface.clone())));
-    }
-    if pressed.clicked_by(PointerButton::Middle) {
-        orders.push(Order::Panel(Wish::Close(nth)));
-    }
-    if front {
-        ui.painter().galley(pos2(place.left() + 30.0, place.center().y - label.size().y / 2.0), label, ink);
-        let close = pos2(place.right() - 15.0, place.center().y);
-        let name = set.words.fill(CLOSE_TAB, &name);
-        let closes =
-            press(ui, id.with("close"), Rect::from_center_size(close, vec2(22.0, 22.0)), &name, Look::Bare, theme);
-        let icon = set.icon(icon::CLOSE, 12.0, theme.muted);
-        ui.painter().galley(close - icon.size() / 2.0, icon, theme.muted);
-        if closes.on_hover_text(name).clicked() {
-            orders.push(Order::Panel(Wish::Close(nth)));
-        }
-    } else {
-        pressed.on_hover_text(name);
-    }
-}
-
 /// The surfaces there are, each a tile with the letter that opens it.
-fn launcher(ui: &mut Ui, view: &View, called: bool, orders: &mut Vec<Order>) {
+fn launcher(ui: &mut Ui, view: &View, (called, more, switcher): (bool, Id, &mut Switcher), orders: &mut Vec<Order>) {
     let (set, theme) = (view.set, view.set.theme);
     let id = Id::unique("launcher");
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        let from = ui.max_rect().min + vec2(16.0, 14.0);
-        let title =
-            set.line(set.words.say(LAUNCHER), Theme::text(Face::Title, TEXT_TITLE, theme.foreground), f32::INFINITY);
+        let from = ui.max_rect().min + vec2(16.0, 16.0);
+        let title = set.line(set.words.say(LAUNCHER), Theme::text(Face::Title, TEXT_META, theme.muted), f32::INFINITY);
         let held = ui.interact(Rect::from_min_size(from, title.size()), id, Sense::focusable_noninteractive());
         held.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, set.words.say(LAUNCHER)));
         if called {
             held.request_focus();
         }
-        ui.painter().galley(from, title, theme.foreground);
+        ui.painter().galley(from, title, theme.muted);
         let across = ((ui.available_width() - 24.0) / (TILE.x + 8.0)).floor().max(1.0) as usize;
-        let top = from.y + 38.0;
-        let surfaces = Surface::OFFERED.iter().map(|one| (one.card(set.words), Order::Panel(Wish::Show(one.clone()))));
-        let shells = (icon::TERMINAL, "Terminal".to_string(), None);
-        let tiles = surfaces.chain([(shells, Order::Terminal(terminal::Wish::Toggle))]);
-        for (nth, (card, order)) in tiles.enumerate() {
+        let top = from.y + 32.3;
+        let place = |nth: usize| {
             let at = vec2((nth % across) as f32 * (TILE.x + 8.0), (nth / across) as f32 * (TILE.y + 8.0));
-            if tile(ui, view, Rect::from_min_size(pos2(from.x, top) + at, TILE), card) {
-                orders.push(order);
+            Rect::from_min_size(pos2(from.x, top) + at, TILE)
+        };
+        let mut count = 0;
+        for (nth, surface) in Surface::shown(view.store).enumerate() {
+            let (pressed, taken) = tile(ui, view, place(nth), surface.card(set.words), None);
+            if taken {
+                orders.push(Order::Panel(Wish::Show(surface.clone())));
+            }
+            switcher.beside(ui, &pressed, (view, more), surface, orders);
+            count = nth + 1;
+        }
+        if count == 0 {
+            let place = Rect::from_min_size(pos2(from.x - 12.0, top), vec2(ui.available_width() - 8.0, TILE.y));
+            ui.scope_builder(UiBuilder::new().max_rect(place), |ui| switcher.none(ui, view, more));
+            count = across;
+        }
+        if view.store.shows(Control::Terminal) {
+            let shell = (icon::TERMINAL, "Terminal".to_string(), None);
+            let (pressed, taken) = tile(ui, view, place(count), shell, None);
+            if taken {
+                orders.push(Order::Terminal(terminal::Wish::Toggle));
+            }
+            menu::put_away(ui, view, &pressed, Control::Terminal, orders);
+            count += 1;
+        }
+        let mut end = top + count.div_ceil(across) as f32 * (TILE.y + 8.0);
+        if !view.store.apps.is_empty() {
+            let name = set.words.say(HEADING);
+            let head = set.line(name, Theme::text(Face::Title, TEXT_META, theme.muted), f32::INFINITY);
+            let read = Rect::from_min_size(pos2(from.x, end + 8.0), head.size());
+            let read = ui.interact(read, id.with("apps"), Sense::hover());
+            read.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, name));
+            ui.painter().galley(pos2(from.x, end + 8.0), head, theme.muted);
+            end += 34.0;
+        }
+        for (nth, app) in view.store.apps.iter().enumerate() {
+            let place = place(nth).translate(vec2(0.0, end - top));
+            let card = (icon::BLOCKS, app.name.clone(), None);
+            if tile(ui, view, place, card, Some(&app.mission)).1 {
+                orders.extend(view.shown.thread().map(|thread| opens(thread, app.id)));
+            }
+            if app.pinned {
+                let pin = set.icon(icon::PIN, 13.0, theme.muted);
+                let at = Rect::from_min_size(pos2(place.right() - 24.0, place.top() + 6.0), vec2(18.0, 18.0));
+                ui.painter().galley(at.center() - pin.size() / 2.0, pin, theme.muted);
+                let held = ui.interact(at, Id::unique("tile pinned").with(app.id), Sense::hover());
+                held.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, set.words.say(PINNED)));
+                held.on_hover_text(set.words.say(PINNED));
             }
         }
-        let tall = (Surface::OFFERED.len() + 1).div_ceil(across) as f32 * (TILE.y + 8.0);
-        ui.set_height(top + tall - ui.max_rect().top());
+        end += view.store.apps.len().div_ceil(across) as f32 * (TILE.y + 8.0);
+        ui.set_height(end - ui.max_rect().top());
     });
 }
 
-fn tile(ui: &Ui, view: &View, place: Rect, (mark, name, key): (char, String, Option<Key>)) -> bool {
+/// `about` says more of it than its name does.
+fn tile(
+    ui: &Ui,
+    view: &View,
+    place: Rect,
+    (mark, name, key): (char, String, Option<Key>),
+    about: Option<&str>,
+) -> (Response, bool) {
     let (set, theme) = (view.set, view.set.theme);
     let letter = key.map(Key::name);
-    let pressed = press(ui, Id::unique("tile").with(&name), place, &name, Look::Outline, theme);
+    let pressed = press(
+        ui,
+        about.map_or(Id::unique("tile"), |about| Id::unique(("app", about))).with(&name),
+        place,
+        &name,
+        Look::Outline,
+        theme,
+    );
     let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
     let icon = set.icon(mark, 22.0, ink);
-    ui.painter().galley(pos2(place.center().x, place.top() + 32.0) - icon.size() / 2.0, icon, ink);
-    let label = set.line(&name, Theme::text(Face::Medium, TEXT_META, theme.foreground), place.width() - 8.0);
-    ui.painter().galley(pos2(place.center().x - label.size().x / 2.0, place.top() + 54.0), label, ink);
+    // A long name takes two lines, and the sign goes up for them.
+    let mut job = LayoutJob::single_section(name.clone(), Theme::text(Face::Title, TEXT_META, theme.foreground));
+    job.wrap = TextWrapping { max_width: place.width() - 16.0, max_rows: 2, ..TextWrapping::default() };
+    job.halign = Align::Center;
+    let label = set.job(job);
+    let (middle, tall) = (place.center().x, 34.0 + label.size().y);
+    let top = place.center().y + 2.0 - tall / 2.0;
+    ui.painter().galley(pos2(middle, top + 11.0) - icon.size() / 2.0, icon, ink);
+    ui.painter().galley(pos2(middle, top + 34.0), label, ink);
     if let Some(letter) = letter {
-        let sign = set.line(letter, Theme::text(Face::Medium, TEXT_BODY - 2.0, theme.faint), 20.0);
-        ui.painter().galley(pos2(place.right() - 8.0 - sign.size().x, place.top() + 5.0), sign, theme.faint);
+        let ink = theme.foreground.gamma_multiply(if pressed.hovered() || pressed.has_focus() { 1.0 } else { 0.6 });
+        let sign = set.line(letter, Theme::text(Face::Text, TEXT_META, ink), 20.0);
+        let size = vec2(sign.size().x + 12.0, 21.0);
+        let key = Rect::from_min_size(pos2(place.right() - 7.0 - size.x, place.top() + 7.0), size);
+        ui.painter().rect_stroke(key, 6, Theme::hairline(theme.edge), StrokeKind::Inside);
+        ui.painter().galley(key.center() - sign.size() / 2.0, sign, ink);
     }
     // A letter that is written somewhere is not for the tiles.
     let typed = !ui.ctx().text_edit_focused()
         && key.is_some_and(|key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)));
-    pressed.on_hover_text(set.words.open_card(&name, letter)).clicked() || typed
+    let pressed = pressed.on_hover_text(about.map_or_else(|| set.words.open_card(&name, letter), Into::into));
+    let taken = pressed.clicked() || typed;
+    (pressed, taken)
+}
+
+fn over(name: &str) -> Area {
+    Area::new(Id::unique(name)).order(egui::Order::Middle).constrain(false).fade_in(false)
+}
+
+/// Darkens what a panel leaves of the page it is over. Says whether it was pressed there, which puts the panel away.
+fn scrim(ui: &Ui, view: &View, place: &Place, ground: Rect) -> bool {
+    if place.floats.is_some() || ground.width() >= place.page.width() {
+        return false;
+    }
+    let screen = ui.ctx().content_rect();
+    let under = Rect::from_x_y_ranges(screen.x_range(), place.page.top()..=ground.bottom() + FRAME_GAP);
+    let share = (place.page.right() + FRAME_GAP - ground.left()) / (ground.width() + FRAME_GAP);
+    let shown = over("panel scrim").fixed_pos(under.min).show(ui.ctx(), |ui| {
+        ui.painter().rect_filled(under, 0, view.set.theme.scrim().gamma_multiply(share.min(1.0)));
+        ui.allocate_rect(under, Sense::click() - Sense::FOCUSABLE).clicked()
+    });
+    shown.inner
 }

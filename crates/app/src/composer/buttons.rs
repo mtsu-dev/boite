@@ -1,23 +1,32 @@
 //! The buttons of the box.
 
 use crate::{
-    app::{Order, Shown, View},
+    app::{Order, View},
     chip,
     drafts::Written,
     files::Given,
+    habits::Control,
     menu,
     sheet::{Look, Setter, meta, press},
-    texts::{COMMANDS, MENTION, Text},
+    store::Request,
+    texts::{ANSWER, COMMANDS, MENTION, Text},
     theme::{Theme, icon},
 };
-use egui::{Event, Id, Pos2, Rect, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Event, Galley, Id, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use std::path::PathBuf;
 
+pub(super) const DECLINE_SEND: Text = Text("Decline and send", "Refuser et envoyer");
 const ATTACH: Text = Text("Attach files", "Joindre des fichiers");
 const ATTACH_FOLDER: Text = Text("Attach a folder", "Joindre un dossier");
-const ADD_TO_MESSAGE: Text = Text("Add to the message", "Ajouter au message");
+pub(super) const ADD_TO_MESSAGE: Text = Text("Add to the message", "Ajouter au message");
 const WORKTREE: Text = Text("Worktree", "Worktree");
 const WORKTREE_ABOUT: Text =
     Text("Start in a git worktree on its own branch", "Démarrer dans un worktree git sur sa propre branche");
+const WORKTREE_ON: Text =
+    Text("Starts in a git worktree on its own branch", "Démarre dans un worktree git sur sa propre branche");
+
+/// How wide the button at the end of the box is while it is a disc.
+pub(super) const DISC: f32 = 32.0;
 
 /// What can be added to the message. Gives the sign a mention or a command begins with.
 pub(super) fn more(
@@ -34,12 +43,12 @@ pub(super) fn more(
     ui.painter().galley(center - mark.size() / 2.0, mark, set.theme.muted);
     let mut sign = None;
     chip::card(ui, &button, top, 6, |ui| {
-        for (mark, name, folder) in
-            [(icon::PAPERCLIP, words.say(ATTACH), false), (icon::FOLDER_UP, words.say(ATTACH_FOLDER), true)]
-        {
-            if menu::item(ui, set, mark, name) {
-                orders.push(Order::Files { folder });
-            }
+        let key = view.store.chords.label("composer-attach", words.french).unwrap_or_default();
+        if menu::keyed(ui, set, icon::PAPERCLIP, words.say(ATTACH), &key) {
+            orders.push(Order::Files { folder: false });
+        }
+        if menu::item(ui, set, icon::FOLDER_UP, words.say(ATTACH_FOLDER)) {
+            orders.push(Order::Files { folder: true });
         }
         for (mark, name, key) in [(icon::AT, words.say(MENTION), "@"), (icon::SLASH, words.say(COMMANDS), "/")] {
             if menu::keyed(ui, set, mark, name, key) {
@@ -47,12 +56,12 @@ pub(super) fn more(
             }
         }
         // Only a conversation that does not exist yet chooses where it works.
-        let project = if let Shown::Draft(project) = view.shown { view.store.project(project) } else { None };
-        if project.is_some_and(|project| project.repository) {
+        let project = view.shown.draft().flatten().and_then(|project| view.store.project(project));
+        if project.is_some_and(|project| project.repository) && view.store.shows(Control::Worktree) {
             menu::rule(ui, set);
-            let about = Some(words.say(WORKTREE_ABOUT));
             let on = written.worktree == Some(true);
-            if menu::choice(ui, set, on, words.say(WORKTREE), about) {
+            let about = words.say(if on { WORKTREE_ON } else { WORKTREE_ABOUT });
+            if menu::turned(ui, set, on, (icon::BRANCH, words.say(WORKTREE)), about) {
                 written.isolate(!on);
             }
         }
@@ -64,7 +73,9 @@ pub(super) fn more(
 /// What is dropped on the window or pasted, when it is not text.
 pub(super) fn given(ui: &Ui, orders: &mut Vec<Order>) {
     let given: Vec<_> = ui.input(|input| {
-        let dropped = input.raw.dropped_files.iter().map(|file| Given::Path(file.path().into()));
+        // A folder becomes a project, wherever it is dropped.
+        let files = input.raw.dropped_files.iter().map(|file| PathBuf::from(file.path())).filter(|path| !path.is_dir());
+        let dropped = files.map(Given::Path);
         let pasted = input.events.iter().filter_map(|event| match event {
             Event::PasteImage(picture) => Some(Given::Picture(picture.clone())),
             _ => None,
@@ -76,10 +87,24 @@ pub(super) fn given(ui: &Ui, orders: &mut Vec<Order>) {
     }
 }
 
+/// How wide the button at the end of the box is for what is asked and written.
+pub(super) fn send_wide(view: &View, asked: Option<&Request>, written: Option<&Written>) -> f32 {
+    let name = match asked {
+        Some(Request::Question(_)) => ANSWER,
+        Some(Request::Permission(_)) if written.is_some_and(Written::is_ready) => DECLINE_SEND,
+        _ => return DISC,
+    };
+    worded_wide(&meta(view.set, view.set.words.say(name), view.set.theme.foreground))
+}
+
+fn worded_wide(said: &Galley) -> f32 {
+    said.size().x + 30.0
+}
+
 /// The button at the end of the box, a disc. `strong` when it sends.
 pub(super) fn round(ui: &Ui, set: &Setter, right: Pos2, icon: char, name: &str, strong: bool) -> bool {
     let theme = set.theme;
-    let rect = Rect::from_min_size(pos2(right.x - 32.0, right.y - 16.0), Vec2::splat(32.0));
+    let rect = Rect::from_min_size(pos2(right.x - DISC, right.y - 16.0), Vec2::splat(DISC));
     let pressed = press(ui, ui.scope_id().with(name), rect, name, Look::Drawn, theme).on_hover_text(name);
     let (ground, ink) = match (strong, icon) {
         (true, _) => (theme.accent, theme.accent_ink),
@@ -87,8 +112,23 @@ pub(super) fn round(ui: &Ui, set: &Setter, right: Pos2, icon: char, name: &str, 
         (false, _) => (theme.active, theme.faint),
     };
     ui.painter().circle_filled(rect.center(), 16.0, ground);
-    let icon = set.icon(icon, 16.0, ink);
-    ui.painter().galley(rect.center() - icon.size() / 2.0, icon, ink);
+    // These two are drawn with a wider line than the others.
+    let at = |x: f32, y: f32| rect.center() + vec2(x, y) * (16.0 / 24.0);
+    let line = |wide: f32| Stroke::new(wide * 16.0 / 24.0, ink);
+    match icon {
+        icon::SQUARE => {
+            let square = Rect::from_two_pos(at(-9.0, -9.0), at(9.0, 9.0));
+            ui.painter().rect_stroke(square, 1, line(2.5), StrokeKind::Middle);
+        }
+        icon::ARROW_UP => {
+            ui.painter().line(vec![at(-7.0, 0.0), at(0.0, -7.0), at(7.0, 0.0)], line(2.25));
+            ui.painter().line_segment([at(0.0, 7.0), at(0.0, -7.0)], line(2.25));
+        }
+        _ => {
+            let icon = set.icon(icon, 16.0, ink);
+            ui.painter().galley(rect.center() - icon.size() / 2.0, icon, ink);
+        }
+    }
     pressed.clicked()
 }
 
@@ -101,10 +141,10 @@ pub(super) fn worded(ui: &Ui, set: &Setter, right: Pos2, name: &str, look: Optio
         None => (theme.surface_2, theme.suggestion),
     };
     let said = meta(set, name, ink);
-    let size = vec2(said.size().x + 30.0, 32.0);
+    let size = vec2(worded_wide(&said), DISC);
     let rect = Rect::from_min_size(pos2(right.x - size.x, right.y - 16.0), size);
     let pressed = press(ui, ui.scope_id().with("answer"), rect, name, Look::Drawn, theme);
-    ui.painter().rect(rect, 16, ground, Theme::hairline(theme.border), StrokeKind::Inside);
+    ui.painter().rect(rect, 16, ground, Theme::hairline(ground.blend(theme.border)), StrokeKind::Inside);
     ui.painter().galley(rect.center() - said.size() / 2.0, said, ink);
     pressed.clicked()
 }

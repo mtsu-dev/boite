@@ -35,7 +35,9 @@ pub async fn run(app: &'static App, thread: ThreadId, held: &Held, action: &Acti
         let Some(chrome) = chrome else { refuse!({ "says": "tab-closed" }, "that browser tab is closed") };
         let (codec, rate, machine) = (codec.unwrap_or_default(), frame_rate.unwrap_or(30), machine_name());
         let take = Take::start(&chrome, &held.tab, codec, rate, &machine, guard::is_console).await.map_err(failed)?;
-        app.browsers.edit(thread, &held.name, |held| (held.take, held.discarded) = (Some(Arc::new(take)), false));
+        app.browsers.edit(thread, &held.name, |held| {
+            (held.take, held.stays, held.discarded) = (Some(Arc::new(take)), false, false);
+        });
         return Ok(Reply { value: Some(json!({ "ok": true })), ..Reply::default() });
     }
     if held.discarded && !matches!(action, Action::RecordingDiscard { .. }) {
@@ -87,7 +89,7 @@ fn withheld() -> Result<Reply> {
 pub fn turn_ends(app: &'static App, thread: ThreadId) {
     for held in app.browsers.all_of(thread) {
         held.tab.is_left();
-        if held.take.is_some_and(|take| take.is_running()) {
+        if !held.stays && held.take.is_some_and(|take| take.is_running()) {
             app.browsers.edit(thread, &held.name, |held| (held.take, held.discarded) = (None, true));
         }
     }

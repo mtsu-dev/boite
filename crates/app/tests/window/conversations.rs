@@ -58,7 +58,7 @@ fn a_person_allows_a_command_where_it_is_asked() {
     window.click("Something else");
     window.see("The one in view");
     // The list and the project say that something waits, and the answer is given in the conversation.
-    window.see("site: 1 waiting on you");
+    window.see("site: 1 need you");
     window.until("the state of the row", |window| {
         let row = window.get_by_role_and_label(Role::Button, "Clean the cache");
         row.accesskit_node().description().is_some_and(|said| said.contains("Needs you"))
@@ -70,7 +70,7 @@ fn a_person_allows_a_command_where_it_is_asked() {
     });
     window.click("Allow once");
     window.gone("Allow once");
-    window.gone("site: 1 waiting on you");
+    window.gone("site: 1 need you");
 }
 
 #[test]
@@ -160,8 +160,10 @@ fn a_person_adds_a_first_folder_and_begins_there() {
     let Some(core) = Core::start("first") else { return };
     fs::create_dir_all(core.folder.join("house/garden")).unwrap();
     let mut window = core.window();
-    window.see("a folder to choose");
-    window.write("What is in there?");
+    window.see("Project: Drafts");
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("What is in there?");
+    window.harness.step();
+    window.click("Work in a folder of mine");
     window.see("Choose this folder");
     window.click("house");
     window.click("garden");
@@ -205,6 +207,7 @@ fn a_person_copies_a_conversation_in_markdown() {
     window.click("Rewrite the parser");
     window.see("The first words");
     window.click("Conversation actions");
+    window.click("Folder and branch");
     window.click("Export");
     window.click("Copy Markdown");
     window.until("the text in the clipboard", |window| {

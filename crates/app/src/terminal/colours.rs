@@ -1,14 +1,15 @@
 //! The colours of a terminal: those of `--ansi-*` in `packages/ui/src/styles`, and what keeps a text readable.
 
-use crate::theme::Theme;
+use crate::theme::{
+    Theme,
+    mix::{self, READABLE},
+};
 use alacritty_terminal::{
     term::{cell::Flags, color::Colors},
     vte::ansi::{Color, NamedColor, Rgb},
 };
 use egui::Color32;
 
-/// The least contrast of a text with its ground.
-const READABLE: f32 = 4.5;
 const DARK: [u32; 16] = [
     0x000000, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x666666, 0xf14c4c, 0x23d18b,
     0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xffffff,
@@ -68,11 +69,7 @@ pub fn resolve(theme: &Theme, changed: &Colors, color: Color, flags: Flags) -> C
 }
 
 fn light(color: Color32) -> f32 {
-    let part = |value: u8| {
-        let value = f32::from(value) / 255.0;
-        if value <= 0.03928 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
-    };
-    0.2126 * part(color.r()) + 0.7152 * part(color.g()) + 0.0722 * part(color.b())
+    mix::light(mix::number(color))
 }
 
 /// The same ink, darker or lighter until it can be read on this ground.

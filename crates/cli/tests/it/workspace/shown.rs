@@ -71,6 +71,21 @@ async fn the_mark_of_a_text_of_windows_is_kept_and_not_shown() {
 }
 
 #[tokio::test]
+async fn a_file_that_is_to_be_new_takes_the_place_of_none() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let save = |text: &str| json!({ "threadId": id, "path": "plan.md", "text": text, "onlyNew": true });
+    core.ask::<files::Write>(save("# One")).await;
+    let refused = core.refused::<files::Write>(save("# Two")).await;
+    assert_eq!(refused.message, "files.write path already exists: plan.md");
+    assert!(files::is_taken(&refused));
+    assert_eq!(fs::read_to_string(path.join("plan.md")).unwrap(), "# One");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_text_that_is_not_all_utf_8_says_so_and_is_fetched_as_it_is() {
     let folder = Folder::new();
     let path = repository(&folder);

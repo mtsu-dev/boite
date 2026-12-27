@@ -7,7 +7,7 @@ use crate::{
     App,
     error::{Error, Result, log, refuse},
     hub::ClientId,
-    router::{Ctx, Routes},
+    router::{Ctx, Routes, in_turn},
     settings::experiments::{Build, build},
     token,
     update::VERSION,
@@ -57,7 +57,7 @@ pub struct Presence {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.call::<Set, _>(set);
+    routes.call::<Set, _>(|ctx, asked| in_turn(set(ctx, asked)));
 }
 
 async fn set(Ctx { app, client, .. }: Ctx, SetParams { activity }: SetParams) -> Result<Status> {

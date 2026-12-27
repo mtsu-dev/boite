@@ -13,6 +13,18 @@ pub enum Experiment {
     Score,
     /// The projects in categories that the person names, in their own order.
     Categories,
+    /// What a person said to an agent outside Boite, brought in as a conversation.
+    SessionImport,
+    /// The canvas of the designs of a project.
+    Design,
+    /// A whip to crack over the window.
+    Whip,
+    /// A drawn scene behind a new conversation.
+    DraftBackdrop,
+    /// What a person says, given as it is to a model that hears.
+    RawAudio,
+    /// How the work of a conversation goes, from its row and from the title bar.
+    WorkDetails,
 }
 
 /// Those that are on.

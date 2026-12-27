@@ -4,16 +4,17 @@
 use super::Here;
 use crate::{
     app::Order,
-    facts::Facts,
+    facts::{Fact, Facts, Mark},
     form::{Field, Form},
     sheet::Look,
-    texts::{COPY, REMOVE, Text},
+    store::News,
+    texts::{self, CLEAR, COPY, NAME, REMOTE_ACCESS, REMOVE, SAVE, TOGGLE, Text},
+    theme::icon,
     words::Words,
 };
 use api::remote::{Access, AccessParams, Draft, Outcome, Remove, Rotate, Save, SaveParams, Try, Went};
 
 const MOST: usize = 8;
-const TITLE: Text = Text("Remote access", "Accès à distance");
 const HINT: Text = Text(
     "An outside agent, such as a hosted bot, talks to this mochi over MCP with its own token. Boite can call the agent back by webhook when a reply is ready.",
     "Un agent extérieur, comme un bot hébergé, parle à ce mochi par MCP avec son propre jeton. Boite peut rappeler cet agent par webhook quand une réponse est prête.",
@@ -21,7 +22,12 @@ const HINT: Text = Text(
 const ADD: Text = Text("Add remote access", "Ajouter un accès à distance");
 const ADD_HINT: Text =
     Text("What the mochi calls this outside agent.", "Le nom que le mochi donne à cet agent extérieur.");
-const ON: Text = Text("Enable or disable {}", "Activer ou désactiver {}");
+const FULL: Text = Text("A mochi has {} remote accesses at most.", "Un mochi a {} accès à distance au plus.");
+const ADDRESS: Text = Text("MCP server address", "Adresse du serveur MCP");
+const PATH_HINT: Text = Text(
+    "Boite has no public address yet: set Public HTTPS address in Settings, Phone app, or add this path to the HTTPS address of your reverse proxy.",
+    "Boite n'a pas encore d'adresse publique\u{a0}: renseignez Adresse HTTPS publique dans Réglages, Application mobile, ou ajoutez ce chemin à l'adresse HTTPS de votre proxy inverse.",
+);
 const PATH: Text = Text("MCP path on this mochi's machine", "Chemin MCP sur la machine de ce mochi");
 const TOKEN: Text = Text("Token", "Jeton");
 const TOKEN_HINT: Text = Text(
@@ -40,9 +46,17 @@ const HEADER_HINT: Text = Text(
     "Une ligne d'en-tête telle que le service extérieur l'affiche, par exemple Authorization: Bearer abc.",
 );
 const KNOWN: Text = Text("Set", "Défini");
-const CLEAR: Text = Text("Clear", "Effacer");
 const ON_REPLY: Text = Text("Notify when a reply is ready", "Prévenir quand une réponse est prête");
 const TEST: Text = Text("Test notice", "Tester la notification");
+const NEEDS_URL: Text = Text("Save a notify URL first.", "Enregistrez d'abord une URL de notification.");
+const ROTATES: Text = Text(
+    "The old token stops working at once. Paste the new one in the outside agent's connector.",
+    "L'ancien jeton cesse aussitôt de fonctionner. Collez le nouveau dans le connecteur de l'agent extérieur.",
+);
+const REMOVES: Text = Text(
+    "The outside agent can no longer reach this mochi. Its requests and replies are deleted.",
+    "L'agent extérieur ne peut plus joindre ce mochi. Ses demandes et réponses sont effacées.",
+);
 const ROTATE: Text = Text("Rotate token", "Renouveler le jeton");
 const NO_CALL: Text = Text("No call yet", "Aucun appel pour l'instant");
 
@@ -55,23 +69,25 @@ pub fn show(form: &mut Form, here: &Here) {
     }
     let own = |access: &&Access| access.agent_id == here.profile.id;
     let all: Vec<_> = here.known.remote_accesses.iter().filter(own).collect();
-    form.card(words.say(TITLE), |form| {
+    form.card(words.say(REMOTE_ACCESS), |form| {
         form.note(words.say(HINT), theme.muted);
         for access in &all {
             form.part(access.id, true, |form| one(form, access));
         }
-        let problems = [facts.of::<Save>().and_then(Result::err), facts.of::<Rotate>().and_then(Result::err)];
-        for problem in problems.into_iter().flatten() {
+        if let Some(Err(problem)) = facts.of::<Rotate>() {
             form.note(problem, theme.danger);
         }
         if all.len() >= MOST {
-            return;
+            return form.note(&words.fill(FULL, MOST), theme.muted);
         }
         let look = Field { hint: words.say(ADD_HINT), wide: 380.0, ..Field::default() };
-        if let Some(name) = form.field(words.say(ADD), "", "", look).filter(|name| !name.trim().is_empty()) {
+        if let Some(name) = form.sends(words.say(ADD), "", "", look, words.say(texts::ADD)) {
             let agent_id = here.profile.id;
             let value = Draft { agent_id, name, enabled: true, notify_url: None, notify_header: None, on_reply: true };
-            form.orders.push(Order::learn::<Save>(SaveParams { id: None, expected_revision: None, value }));
+            let (mark, params) =
+                (form.entrust(words.say(ADD)), SaveParams { id: None, expected_revision: None, value });
+            // The answer has its key, which shows until it is hidden.
+            form.orders.push(Order::hands::<Save>(mark, params, |made| News::Learned(Fact::of::<Save>(Ok(made)))));
         }
     });
 }
@@ -94,33 +110,66 @@ fn one(form: &mut Form, access: &Access) {
         notify_header: None,
         on_reply: access.notify.on_reply,
     };
-    let save = |value: Draft| {
-        Order::tell::<Save>(SaveParams { id: Some(access.id), expected_revision: Some(access.revision), value })
+    let save = |mark: Mark, value: Draft| {
+        let params = SaveParams { id: Some(access.id), expected_revision: Some(access.revision), value };
+        Order::hands::<Save>(mark, params, |_| News::Done)
     };
     let rect = form.told(&access.name, "", &went(words, access), 48.0);
     let flips =
-        crate::form::switch(form.ui, form.view.set, rect.center(), &words.fill(ON, &access.name), access.enabled);
-    form.orders.extend(flips.then(|| save(Draft { enabled: !access.enabled, ..same.clone() })));
-    if form.button(&access.endpoint_path, words.say(PATH), words.say(COPY), Look::Bare) {
-        form.orders.push(Order::Copy(access.endpoint_path.clone()));
+        crate::form::switch(form.ui, form.view.set, rect.center(), &words.fill(TOGGLE, &access.name), access.enabled);
+    form.orders.extend(flips.then(|| save(Mark::next(), Draft { enabled: !access.enabled, ..same.clone() })));
+    let public = form.view.store.settings.get("publicUrl").and_then(|url| url.as_str()).filter(|url| !url.is_empty());
+    let address = public.map(|url| format!("{}{}", url.trim_end_matches('/'), access.endpoint_path));
+    if address.is_none() {
+        form.about(words.say(PATH_HINT));
+    }
+    let (name, address) =
+        (if address.is_some() { ADDRESS } else { PATH }, address.unwrap_or(access.endpoint_path.clone()));
+    if form.does(words.say(name), &address, words.say(COPY)) {
+        form.orders.push(Order::Copy(address));
     }
     if let Some(token) = token(&form.view.store.facts, access) {
         once(form, token);
     }
+    let look = Field { wide: 380.0, ..Field::default() };
+    let name = form.sends(words.say(NAME), words.say(ADD_HINT), &access.name, look, words.say(SAVE));
+    if let Some(name) = name.filter(|name| !name.is_empty()) {
+        let mark = form.entrust(words.say(NAME));
+        form.orders.push(save(mark, Draft { name, ..same.clone() }));
+    }
     let url = access.notify.url.as_deref().unwrap_or_default();
     let look = Field { wide: 380.0, hint: "https://", ..Field::default() };
-    if let Some(url) = form.field(words.say(URL), words.say(URL_HINT), url, look) {
-        let notify_url = Some(url.trim().to_string()).filter(|url| !url.is_empty());
-        form.orders.push(save(Draft { notify_url, ..same.clone() }));
+    if let Some(url) = form.sends(words.say(URL), words.say(URL_HINT), url, look, words.say(SAVE)) {
+        let (mark, notify_url) = (form.entrust(words.say(URL)), Some(url).filter(|url| !url.is_empty()));
+        form.orders.push(save(mark, Draft { notify_url, ..same.clone() }));
     }
     if access.notify.url.is_some() {
         notice(form, access, &same, save);
     }
+    acts(form, access);
+}
+
+/// What can be done with it, under what is said of it.
+fn acts(form: &mut Form, access: &Access) {
+    let words = form.view.set.words;
+    for (does, what) in [(ROTATE, ROTATES), (REMOVE, REMOVES)] {
+        if form.is_asked(("", words.say(does))) {
+            form.remark(words.say(what), form.view.set.theme.foreground);
+        }
+    }
     let params = AccessParams { access_id: access.id };
-    if form.sure("", words.say(ROTATE)) {
+    let rect = form.more(44.0);
+    let (mut left, middle) = (rect.left() - 10.0, rect.center().y);
+    form.part("test", access.notify.url.is_some(), |form| {
+        let tests = form.start(&mut left, middle, (Some(icon::PLAY), words.say(TEST)), Look::Bare);
+        if tests.on_disabled_hover_text(words.say(NEEDS_URL)).clicked() {
+            form.orders.push(Order::tell::<Try>(params));
+        }
+    });
+    if form.start_sure(&mut left, middle, icon::AGAIN, ("", words.say(ROTATE))) {
         form.orders.push(Order::learn::<Rotate>(params));
     }
-    if form.sure("", words.say(REMOVE)) {
+    if form.start_sure(&mut left, middle, icon::TRASH, ("", words.say(REMOVE))) {
         form.orders.push(Order::tell::<Remove>(params));
     }
 }
@@ -141,21 +190,19 @@ fn once(form: &mut Form, token: &str) {
 }
 
 /// How Boite calls the outside agent back.
-fn notice(form: &mut Form, access: &Access, same: &Draft, save: impl Fn(Draft) -> Order) {
+fn notice(form: &mut Form, access: &Access, same: &Draft, save: impl Fn(Mark, Draft) -> Order) {
     let words = form.view.set.words;
     let hint = if access.notify.has_header { words.say(KNOWN) } else { "" };
     let look = Field { wide: 380.0, hint, secret: true, ..Field::default() };
-    if let Some(header) = form.field(words.say(HEADER), words.say(HEADER_HINT), "", look) {
-        form.orders.push(save(Draft { notify_header: Some(Some(header)), ..same.clone() }));
+    if let Some(header) = form.sends(words.say(HEADER), words.say(HEADER_HINT), "", look, words.say(SAVE)) {
+        let mark = form.entrust(words.say(HEADER));
+        form.orders.push(save(mark, Draft { notify_header: Some(Some(header)), ..same.clone() }));
     }
-    if access.notify.has_header && form.button("", "", words.say(CLEAR), Look::Bare) {
-        form.orders.push(save(Draft { notify_header: Some(None), ..same.clone() }));
+    if access.notify.has_header && form.sure("", words.say(CLEAR)) {
+        form.orders.push(save(Mark::next(), Draft { notify_header: Some(None), ..same.clone() }));
     }
     if form.switch(words.say(ON_REPLY), "", access.notify.on_reply) {
-        form.orders.push(save(Draft { on_reply: !access.notify.on_reply, ..same.clone() }));
-    }
-    if form.button("", "", words.say(TEST), Look::Outline) {
-        form.orders.push(Order::tell::<Try>(AccessParams { access_id: access.id }));
+        form.orders.push(save(Mark::next(), Draft { on_reply: !access.notify.on_reply, ..same.clone() }));
     }
 }
 

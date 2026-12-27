@@ -7,6 +7,7 @@
 //! ```
 
 pub mod folder;
+pub mod pictures;
 
 use anyhow::{Context, Result};
 use api::{
@@ -15,7 +16,10 @@ use api::{
 };
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
-use serde::de::{DeserializeOwned, Error as _};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, Error as _},
+};
 use serde_json::{
     Value,
     value::{RawValue, to_raw_value},
@@ -102,9 +106,10 @@ impl Client {
         Self::over(stream, url, hello).await
     }
 
-    /// The same on a way that is already open, such as an encrypted one.
+    /// The same on a way that is already open, such as an encrypted one. A core that passes on what a client says takes
+    /// more than a [`Hello`].
     #[expect(clippy::disallowed_methods, reason = "it knows nothing of the host, and starts two")]
-    pub async fn over<S>(stream: S, url: &str, hello: &Hello) -> Result<(Self, Welcome, Events)>
+    pub async fn over<S>(stream: S, url: &str, hello: &impl Serialize) -> Result<(Self, Welcome, Events)>
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
@@ -137,7 +142,7 @@ impl Client {
         });
 
         let client = Self { frames, waiting };
-        let welcome = client.call::<Greet>(hello).await?;
+        let welcome = read::<Greet>(client.answer(Greet::NAME, to_raw_value(hello)).await)?;
         Ok((client, welcome, Events(told)))
     }
 

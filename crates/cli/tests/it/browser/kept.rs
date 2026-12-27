@@ -112,6 +112,22 @@ async fn a_video_of_a_tab_is_saved_where_the_agent_works() {
 }
 
 #[tokio::test]
+async fn a_video_that_a_person_began_outlives_the_turn_of_an_agent() {
+    let folder = Folder::new();
+    let Some(mut core) = start(&folder).await else { return };
+    let (site, typed) = (serve(), Typed { folder: &folder, thread: core.thread(&folder).await.id });
+    typed.say(&["open", "-q", &format!("{site}/form")]).await;
+    typed.say(&["recording-start"]).await;
+    core.turn(typed.thread, "/run boite browser get title").await;
+    typed.say(&["recording-stop"]).await;
+    // That of the agent goes with it.
+    core.turn(typed.thread, "/run boite browser recording-start").await;
+    let gone = typed.run(&["recording-stop"], "").await.unwrap_err();
+    assert!(gone.contains("the recording was discarded because the agent's turn ended"), "{gone}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_tab_behind_another_one_is_pictured_as_soon() {
     let folder = Folder::new();
     let Some(core) = start(&folder).await else { return };

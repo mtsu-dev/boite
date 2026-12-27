@@ -7,24 +7,65 @@ const NODE: Text = Text("Needs Node.js (npx) on this machine.", "Nécessite Node
 const UV: Text = Text("Needs uv (uvx) on this machine.", "Nécessite uv (uvx) sur cette machine.");
 const FAILED: Text = Text("The test failed.", "Le test a échoué.");
 
-/// The core says it in English. A server that it added since is said so.
-pub fn about(words: &Words, preset: &Preset) -> String {
-    let french = match &*preset.id {
-        "filesystem" => "Lire et modifier les fichiers d'un dossier de votre choix.",
-        "github" => "Travailler avec les tickets, les pull requests et les dépôts.",
-        "context7" => "Consulter la documentation et les exemples à jour des bibliothèques.",
-        "postgresql" => "Inspecter les schémas et interroger une base PostgreSQL.",
-        "playwright" => "Naviguer sur des sites avec un navigateur sans fenêtre.",
-        "fetch" => "Récupérer le texte des pages web.",
-        "linear" => "Consulter et gérer les tickets et projets Linear.",
-        "notion" => "Rechercher et modifier des pages dans un espace Notion.",
-        "sentry" => "Examiner les erreurs et retrouver les événements Sentry associés.",
-        "stripe" => "Consulter les paiements, les clients et les abonnements Stripe.",
-        "supabase" => "Gérer les projets, les bases de données et les fonctions Supabase.",
-        "gmail" => "Rechercher et lire les mails dans Gmail, en lecture seule.",
-        _ => &preset.description,
+/// What one that many have is for. One that was added keeps its name in the catalog, with a number when it is not the first.
+pub fn preset(id: &str) -> Option<Text> {
+    let of = |id: &str| {
+        Some(match id {
+            "filesystem" => Text(
+                "Read and edit files inside a directory you choose.",
+                "Lire et modifier les fichiers d'un dossier de votre choix.",
+            ),
+            "github" => Text(
+                "Work with issues, pull requests, and repositories.",
+                "Travailler avec les tickets, les pull requests et les dépôts.",
+            ),
+            "context7" => Text(
+                "Look up current library documentation and examples.",
+                "Consulter la documentation et les exemples à jour des bibliothèques.",
+            ),
+            "postgresql" => Text(
+                "Inspect schemas and query a PostgreSQL database.",
+                "Inspecter les schémas et interroger une base PostgreSQL.",
+            ),
+            "playwright" => Text(
+                "Navigate websites in a headless browser.",
+                "Naviguer sur des sites avec un navigateur sans fenêtre.",
+            ),
+            "fetch" => Text("Fetch web pages and read their content as text.", "Récupérer le texte des pages web."),
+            "linear" => Text(
+                "Read and manage issues and projects in Linear.",
+                "Consulter et gérer les tickets et projets Linear.",
+            ),
+            "notion" => Text(
+                "Search and update pages in a Notion workspace.",
+                "Rechercher et modifier des pages dans un espace Notion.",
+            ),
+            "sentry" => Text(
+                "Investigate errors and find related Sentry events.",
+                "Examiner les erreurs et retrouver les événements Sentry associés.",
+            ),
+            "stripe" => Text(
+                "Look up payments, customers, and subscriptions in Stripe.",
+                "Consulter les paiements, les clients et les abonnements Stripe.",
+            ),
+            "supabase" => Text(
+                "Manage Supabase projects, databases, and edge functions.",
+                "Gérer les projets, les bases de données et les fonctions Supabase.",
+            ),
+            "gmail" => Text(
+                "Search and read mail in Gmail, read-only.",
+                "Rechercher et lire les mails dans Gmail, en lecture seule.",
+            ),
+            _ => return None,
+        })
     };
-    words.either(preset.description.clone(), french.into())
+    let first = id.rsplit_once('-').filter(|(_, count)| count.bytes().all(|sign| sign.is_ascii_digit()));
+    of(id).or_else(|| of(first?.0))
+}
+
+/// The core says it in English. A server that it added since is said so.
+pub fn about<'a>(words: &Words, one: &'a Preset) -> &'a str {
+    preset(&one.id).map_or(&one.description, |known| words.say(known))
 }
 
 /// What a field of it asks for.
@@ -110,7 +151,7 @@ pub fn failure(words: &Words, server: &Server, probe: &Probe) -> String {
             );
         }
         None => {
-            return probe.error.clone().unwrap_or_else(|| words.say(FAILED).into());
+            return probe.error.as_ref().map_or_else(|| words.say(FAILED).into(), |why| words.kept(why));
         }
     };
     words.fill(said, &server.name)

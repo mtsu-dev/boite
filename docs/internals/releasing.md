@@ -65,6 +65,25 @@ What a build with the Rust core holds:
 [The build of the TypeScript core](#the-build-of-the-typescript-core) says what
 `ts` changes.
 
+## Which window is packed
+
+The `window` input of `desktop.yml` names it. `web` is the shell of
+`apps/shell`, which shows `packages/ui` in the web view of the system: a pull
+request and a Release have it. `native` is `crates/app`, drawn without a page: the
+nightly asks for it. Going back is `web` in `nightly.yml`.
+
+`crates/app/package/bundle.ts` takes the arguments of `apps/shell/scripts/tauri.ts`
+and hands them on as they are unless `BOITE_WINDOW` is `native`. Then it builds the
+window with the release profile of the workspace and puts it where the bundler looks
+for the shell, under the name `boite-shell`. The installer, the menu entry, the
+icons, the identity and the data directory are therefore the same, and an update goes
+from one window to the other and back.
+
+- Windows: the installer brings no WebView2.
+- Linux: the AppImage is made by the script itself, and the Debian package names the
+  libraries of the window in the place of those of a web view.
+- The core still serves `packages/ui`, to phones, to browsers and to other machines.
+
 ## What each step produces
 
 Linux CI also writes a signed `boite-server_<version>_<arch>.zip` for x64 and
@@ -628,8 +647,12 @@ that close the shell before replacing its running core.
 
 The app icon source is `packages/ui/public/icons/icon.svg`. The light shell
 icon set and the two PWA pngs are rendered from it, the first through the Tauri CLI's
-own icon command from `apps/shell`. Nothing else draws the mark, and the UI's own
-copy of it is a Svelte component using `currentColor`.
+own icon command from `apps/shell`. The UI's own
+copy of the mark is a Svelte component using `currentColor`.
+
+The native window takes its icon and its name from the same folders, by the version
+it was built with: `crates/app/build.rs` for the file Windows shows,
+`crates/app/src/desk/brand.rs` for the window and the icon beside the clock.
 
 The release uses the inverted `packages/ui/public/icons/icon-dev.svg`, rendered
 into its own directory. Remove the Android/iOS outputs of the icon command,

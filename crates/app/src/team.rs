@@ -1,14 +1,55 @@
 //! The subagents of the conversation on screen: who they are, how each of them is, and what they did since the turn that
 //! gave them work.
 
-use crate::store::Conversation;
+use crate::{
+    app::Order,
+    ask::Ask,
+    desk::sure::Sure,
+    store::{Conversation, News},
+    texts::Text,
+    words::Words,
+};
 use api::{
     ThreadId, Time, TurnId,
     steps::{self, Stepped},
-    team::{self, Child, Need},
+    team::{self, Child, MemberParams, Need, StopTeam},
     threads::{Thread, ThreadStatus},
     turns::TurnStatus,
 };
+
+pub const STOP_ONE: Text = Text("Stop \"{}\"?", "Arrêter «\u{a0}{}\u{a0}»\u{a0}?");
+const STOP_MANY: Text = Text("Stop {} subagents?", "Arrêter {} sous-agents\u{a0}?");
+const LOSES_ONE: Text = Text(
+    "What it is doing now is lost. Its conversation, what it already answered and the files it changed stay: you can write to it again.",
+    "Ce qu'il est en train de faire est perdu. Sa conversation, ce qu'il a déjà répondu et les fichiers qu'il a modifiés restent\u{a0}: vous pourrez lui réécrire.",
+);
+const LOSES_MANY: Text = Text(
+    "What they are doing now is lost. Their conversations, what they already answered and the files they changed stay.",
+    "Ce qu'ils sont en train de faire est perdu. Leurs conversations, ce qu'ils ont déjà répondu et les fichiers qu'ils ont modifiés restent.",
+);
+const THEN_PAUSED: Text = Text(
+    "This conversation starts no other subagent until you resume them.",
+    "Cette conversation ne lance plus de sous-agents tant que vous ne les reprenez pas.",
+);
+
+/// Asks before it stops those of a team at work, by their ids and names. The `whole` of it is paused too.
+pub fn stop(words: &Words, thread_id: ThreadId, busy: &[(ThreadId, &str)], whole: bool) -> Order {
+    let title = match busy {
+        [(_, name)] => words.fill(STOP_ONE, name),
+        _ => words.fill(STOP_MANY, busy.len()),
+    };
+    let mut body = words.say(if busy.len() == 1 { LOSES_ONE } else { LOSES_MANY }).to_string();
+    if whole {
+        body = format!("{body}\n\n{}", words.say(THEN_PAUSED));
+    }
+    let agents: Vec<_> = if whole { vec![None] } else { busy.iter().map(|(id, _)| Some(*id)).collect() };
+    let order = Order::Ask(Ask::by("stop subagents", move |link| {
+        for &agent_id in &agents {
+            link.ask::<StopTeam>(MemberParams { thread_id, agent_id }, |_| News::Done);
+        }
+    }));
+    Order::Sure(Box::new(Sure::stop(title, body, order)))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {

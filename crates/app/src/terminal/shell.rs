@@ -167,7 +167,7 @@ impl Shell {
 mod tests {
     use super::*;
     use crate::{
-        app::{Shown, View},
+        app::{HOME, Machines, Shown, View},
         sheet::Setter,
         store::Store,
         terminal::{held, sign_in},
@@ -186,8 +186,9 @@ mod tests {
         let draw = || {
             let (mut runs, mut orders) = (false, Vec::new());
             let mut frame = ctx.run_ui(RawInput { focused: true, ..RawInput::default() }, |ui| {
-                let set = &Setter { ctx: &ctx, theme: Theme::of(&ctx), words: Words::of("en") };
-                let view = View { set, store: &store, shown: Shown::Nothing };
+                let set = &Setter { ctx: &ctx, theme: &Theme::of(&ctx), words: Words::of("en") };
+                let machines = Machines::alone(&store);
+                let view = View { set, store: &store, shown: Shown::Nothing, seat: HOME, machines };
                 let place = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 200.0));
                 runs = sign_in(ui, &view, account, place, &mut orders);
             });

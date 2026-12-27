@@ -7,8 +7,9 @@ use crate::{
     menu,
     sheet::Setter,
     store::{Message, News, page},
-    texts::{MODEL, PROJECT, QUESTION, Text},
+    texts::{ERROR, EXPORT, MODEL, PROJECT, QUESTION, SYSTEM, Text},
     theme::icon,
+    web::points,
     words::Words,
 };
 use api::{
@@ -23,16 +24,13 @@ use rfd::AsyncFileDialog;
 use std::fs;
 use tokio::runtime::Runtime;
 
-const EXPORT: Text = Text("Export", "Exporter");
 const COPY: Text = Text("Copy Markdown", "Copier le Markdown");
 const SAVE: Text = Text("Markdown (.md)", "Markdown (.md)");
-const BRANCH: Text = Text("Branch", "Branche");
+pub const BRANCH: Text = Text("Branch", "Branche");
 const EXPORTED: Text = Text("Exported", "Exporté");
 const USER: Text = Text("User", "Utilisateur");
 const ASSISTANT: Text = Text("Assistant", "Assistant");
-const SYSTEM: Text = Text("System", "Système");
 const ANSWER: Text = Text("Answer", "Réponse");
-const ERROR: Text = Text("Error", "Erreur");
 const ATTACHMENT: Text = Text("Attachment", "Pièce jointe");
 /// How many messages are asked for at once.
 const PAGE: usize = 200;
@@ -142,7 +140,7 @@ fn said(words: &Words, part: &Part) -> Option<String> {
     };
     match part {
         Part::Text(text) => {
-            let text = text.more.get("displayText").and_then(|shown| shown.as_str()).unwrap_or(&text.text);
+            let text = points::shown(text);
             (!text.is_empty()).then(|| closed(text))
         }
         Part::Image(image) => file(image.alt.as_deref(), &image.mime_type),

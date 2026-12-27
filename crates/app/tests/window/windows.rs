@@ -71,16 +71,16 @@ fn a_person_lets_an_agent_look_at_a_window() {
     window.click("Something else");
     window.see("The one in view");
     // It counts as something that waits, though the conversation was never opened here.
-    window.see("site: 1 waiting on you");
+    window.see("site: 1 need you");
     window.click("Look at it");
     window.see("wants to capture xmessage");
-    window.click("Activity, Needs you: 1");
+    window.click("Activity, 1 needs you");
     let asked =
         || By::new().predicate(|node| node.description().is_some_and(|said| said == "Wants to capture: xmessage"));
     window.until("what it asks", |window| window.query_all(asked()).next().is_some());
     window.click("Allow once");
     window.gone("Allow once");
-    window.gone("site: 1 waiting on you");
+    window.gone("site: 1 need you");
     // The page says that it ended, beside the list.
     window.press("Look at it");
     window.see("Allowed once: xmessage");
@@ -106,4 +106,11 @@ fn a_person_sees_the_window_that_an_agent_shows() {
     });
     window.click("Close");
     window.see("No window is open in this conversation.");
+    // What the person allowed is in the settings, where it is taken back.
+    window.click("Settings");
+    window.click("Machines and updates");
+    window.see("xmessage");
+    window.reach("Remove");
+    window.reach("Confirm: Remove");
+    window.see("No app is allowed yet.");
 }

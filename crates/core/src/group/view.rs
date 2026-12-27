@@ -92,6 +92,7 @@ fn devices(db: &Db, app: &App, roster: &Roster) -> Result<Vec<Device>> {
             last_seen_at: known.iter().map(|session| session.last_seen_at).max(),
             online: is_known.then(|| known.iter().any(|session| hub.is_here(session.id))),
             legacy: id.contains(':').then_some(true),
+            sessions: known.iter().map(|session| session.id).collect(),
         }
     };
     Ok(shown.into_iter().map(device).collect())
