@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import manifest from '../../../package.json';
-import { aside, asked, control, NATIVE } from './bundle.ts';
+import { aside, asked, control, NATIVE, refused } from './bundle.ts';
 import { own } from './licenses.ts';
 
 test('the packages are those of the web window until somebody says otherwise', () => {
@@ -42,13 +42,21 @@ test('an AppImage leaves the Debian package that was signed before it as it was'
     await make('signed');
     await aside(debs, () => make('again'));
     expect(readFileSync(join(debs, 'Boite.deb'), 'utf8')).toBe('signed');
-    // The workflow tries again after an error of the network.
-    await expect(aside(debs, async () => { await make('half'); throw new Error('http status: 502'); })).rejects.toThrow('502');
+    // The workflow tries again after an error of the server.
+    await expect(aside(debs, async () => { await make('half'); throw refused('https://example.com/runtime', 502); })).rejects.toThrow('502');
     expect(readFileSync(join(debs, 'Boite.deb'), 'utf8')).toBe('signed');
     expect(readdirSync(room)).toEqual(['deb']);
   } finally {
     rmSync(room, { recursive: true, force: true });
   }
+});
+
+test('the workflow tries again after an error of the server, of either bundler, and after no other', () => {
+  const workflow = readFileSync(join(import.meta.dir, '../../../.github/workflows/desktop.yml'), 'utf8');
+  const again = new RegExp(/! grep -qE '([^']+)' "\$log"/.exec(workflow)![1]!);
+  expect('failed to bundle project: `http status: 500`').toMatch(again);
+  expect(refused('https://example.com/runtime', 502).message).toMatch(again);
+  expect(refused('https://example.com/runtime', 404).message).not.toMatch(again);
 });
 
 test('the licences of the window are those that its core does not have', () => {

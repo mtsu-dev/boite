@@ -1,7 +1,6 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { RUST_CORE, rustJournal } from './core-kind.ts';
-import { requireSigned, updaterKey } from './updater-signature.ts';
 
 /**
  * The updater target each signed payload serves, keyed by the file name
@@ -89,7 +88,6 @@ export function releaseFiles(files: string[]) {
 if (import.meta.main) {
   const directory = process.argv[2] ?? 'artifacts';
   const { payloads } = releaseFiles(readdirSync(directory));
-  for (const file of payloads) requireSigned(join(directory, file), updaterKey());
   const result = updaterManifest((process.env.RELEASE_TAG ?? '').replace(/^v/, ''), process.env.GITHUB_REPOSITORY ?? '',
     payloads.map((file) => ({ file, signature: readFileSync(join(directory, `${file}.sig`), 'utf8') })),
     readFileSync(join(directory, 'release-notes.md'), 'utf8'), new Date().toISOString());

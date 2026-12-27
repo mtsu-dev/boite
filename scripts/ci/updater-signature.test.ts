@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { requireSigned, updaterKey } from './updater-signature';
+import { requireAllSigned, requireSigned, updaterKey } from './updater-signature';
 
 const room = mkdtempSync(join(tmpdir(), 'boite-signed-'));
 afterAll(() => rmSync(room, { recursive: true, force: true }));
@@ -34,8 +34,11 @@ test('a package is refused when its signature is of another file, of another key
   expect(() => requireSigned(file, ours.key, 'c2lnbmF0dXJl')).toThrow('expected a prehashed minisign signature');
   const said = Buffer.from(ours.sign('the package'), 'base64').toString().replace('timestamp:1', 'timestamp:2');
   expect(() => requireSigned(file, ours.key, Buffer.from(said).toString('base64'))).toThrow('comment');
+  expect(requireAllSigned(room, ours.key)).toEqual(['Boite_2.0.0_amd64.deb']);
   writeFileSync(file, 'the package, made again');
-  expect(() => requireSigned(file, ours.key)).toThrow('it changed after it was signed');
+  expect(() => requireAllSigned(room, ours.key)).toThrow('it changed after it was signed');
+  rmSync(`${file}.sig`);
+  expect(() => requireAllSigned(room, ours.key)).toThrow('expected a signed package');
 });
 
 test('a published package is checked with the key that the apps trust', () => {

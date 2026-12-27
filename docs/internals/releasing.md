@@ -464,10 +464,12 @@ runner collects its packages with `scripts/ci/desktop-bundles.ts` into a
 .deb and AppImage with their `.sig` on Linux, the DMG and the updater archive
 `Boite.app.tar.gz` with its `.sig` on macOS. That archive has the same name on both Mac architectures, so the script
 renames it after the DMG beside it (`Boite_<version>_aarch64.app.tar.gz`). It
-fails the runner when a payload or a signature is missing, when a signature is
-of another file (`scripts/ci/updater-signature.ts`), or when a file of another
-architecture is present. Publication gathers every artifact, checks every
-signature again with the key that the apps trust, and
+fails the runner when a payload or a signature is missing or when a file of
+another architecture is present. The last step of each runner that signs, Windows
+and the servers included, refuses a signature that is not of the file beside it
+or not of the key that the apps trust (`scripts/ci/updater-signature.ts`), before
+anything is uploaded; an unpublished build checks with its throwaway key.
+Publication gathers every artifact, and
 `scripts/ci/updater-manifest.ts` creates `latest.json` with the exact version,
 publication date, release notes, and one signature and immutable release
 download URL per updater target. It requires all nine targets: Windows x64,

@@ -140,6 +140,9 @@ async function lighten(file: string, release: string, room: string): Promise<str
   return tree;
 }
 
+/** In the words of Tauri's bundler, which desktop.yml looks for to try again after an error of the server. */
+export const refused = (url: string, status: number) => new Error(`${url}: http status: ${status}`);
+
 /** One file that runs, of what the Debian package installs. */
 async function image(tree: string, folder: string, room: string): Promise<string> {
   const { arch } = shellTarget();
@@ -156,7 +159,7 @@ async function image(tree: string, folder: string, room: string): Promise<string
 
   const { name, sha256 } = RUNTIMES[arch]!;
   const got = await fetch(`${RUNTIME}/${name}`);
-  if (!got.ok) throw new Error(`${got.url}: http status: ${got.status}`);
+  if (!got.ok) throw refused(got.url, got.status);
   const runtime = new Uint8Array(await got.arrayBuffer());
   const hash = new Bun.CryptoHasher('sha256').update(runtime).digest('hex');
   if (hash !== sha256) throw new Error(`${name}: expected ${sha256}, got ${hash}`);

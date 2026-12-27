@@ -2,10 +2,11 @@
  * Whether the signature beside an updater package is that of this very file.
  * An app refuses its update otherwise, and nothing else shows a package that
  * changed after it was signed: its name, its size and its checksum are right.
+ * Each runner that signs asks it of its folder before anything leaves it.
  */
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import conf from '../../apps/shell/src-tauri/tauri.conf.json';
 
 /** The key of this run: the throwaway one of a build that is not published (desktop.yml), or the one that the apps trust. */
@@ -30,4 +31,18 @@ export function requireSigned(file: string, key: string, signature = readFileSyn
   if (!verify(null, hash, own, signed.subarray(10))) throw wrong('its signature is of another file, so it changed after it was signed');
   const said = Buffer.from(comment.replace(/^trusted comment: /, ''));
   if (!verify(null, Buffer.concat([signed.subarray(10), said]), own, Buffer.from(last, 'base64'))) throw wrong('the comment of its signature changed');
+}
+
+/** Checks every signature of a folder, and gives the packages that they are of. */
+export function requireAllSigned(folder: string, key: string): string[] {
+  const files = readdirSync(folder).filter((name) => name.endsWith('.sig')).map((name) => name.slice(0, -4)).sort();
+  if (!files.length) throw new Error(`${folder}: expected a signed package`);
+  for (const file of files) requireSigned(join(folder, file), key);
+  return files;
+}
+
+if (import.meta.main) {
+  const folder = process.argv[2];
+  if (!folder) throw new Error('usage: updater-signature.ts <folder of signed packages>');
+  for (const file of requireAllSigned(folder, updaterKey())) console.log(`${file}: signed as it is`);
 }
