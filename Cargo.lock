@@ -627,6 +627,7 @@ dependencies = [
  "fontique",
  "iana-time-zone",
  "image",
+ "libloading",
  "objc2-app-kit 0.3.2",
  "percent-encoding",
  "pulldown-cmark",

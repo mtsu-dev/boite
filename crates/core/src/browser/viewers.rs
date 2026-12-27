@@ -1,11 +1,11 @@
 //! Whoever watches a tab, and acts in it: its pictures one by one, and what a person does in them.
 
-use super::{boiteos, failed, in_turn, limits, living, presses, streams, tabs::Held};
+use super::{boiteos, failed, limits, living, presses, streams, tabs::Held};
 use crate::{
     App,
     error::{Result, refuse},
     hub::ClientId,
-    router::{Ctx, Routes},
+    router::{Ctx, Routes, in_turn},
     words,
 };
 use ::browser::Picture;

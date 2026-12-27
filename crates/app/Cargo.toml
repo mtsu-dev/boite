@@ -66,6 +66,8 @@ zeroize = { workspace = true, features = ["serde"] }
 
 # The notifications of each system, in `src/notices/system` alone. On Linux, also whether the desktop shows the icon.
 [target.'cfg(target_os = "linux")'.dependencies]
+# What names the keys, from the package when the system has none, in `src/desk/keyboard.rs` alone.
+libloading = "0.8"
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [target.'cfg(windows)'.dependencies]

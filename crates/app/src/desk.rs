@@ -13,6 +13,8 @@ pub mod finder;
 pub mod hold;
 mod http;
 pub mod instance;
+#[cfg(target_os = "linux")]
+pub mod keyboard;
 pub mod login;
 pub mod opening;
 mod parts;

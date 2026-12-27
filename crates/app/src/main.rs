@@ -16,6 +16,8 @@ fn main() -> anyhow::Result<()> {
     let alone = env::args_os().any(|given| given == ALONE);
     // Another window has this folder, and shows itself.
     let Some(desk) = Desk::open(folder()?, alone) else { return Ok(()) };
+    #[cfg(target_os = "linux")]
+    app::desk::keyboard::bring();
     let last = opening::Place::last(&desk.folder);
     let opens = |renderer| {
         let viewport = opening::window(last).with_active(!alone);

@@ -14,7 +14,7 @@ mod sdk;
 use crate::{
     App,
     error::{Result, log, refuse},
-    router::{Ctx, Routes},
+    router::{Ctx, Routes, in_turn},
     server::machine_name,
     settings::{experiments, settings},
     shared::Shared,
@@ -73,7 +73,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Sessions, _>(sessions);
     routes.call::<Frame, _>(screen::frame);
     routes.call::<Screenshot, _>(screen::screenshot);
-    routes.call::<Input, _>(screen::input);
+    routes.call::<Input, _>(|ctx, asked| in_turn(screen::input(ctx, asked)));
     routes.call::<Stream, _>(film::play);
     routes.call::<Clipboard, _>(film::clipboard);
     routes.call::<Close, _>(close);

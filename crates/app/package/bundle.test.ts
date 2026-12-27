@@ -19,7 +19,9 @@ test('a Debian package asks for the web view of its pages, and for no GTK of its
   const before = ['Package: boite', 'Version: 1', 'Depends: xdg-utils, libwebkit2gtk-4.1-0, libgtk-3-0', 'Description: Boite', ' More of it.', ''].join('\n');
   const after = control(before);
   expect(after).not.toMatch(/libgtk/);
-  expect(after).toMatch(/^Package: boite\nVersion: 1\nDepends: libasound2 \| libasound2t64, .*xdg-utils, libwebkit2gtk-4\.1-0\nRecommends: pkexec \| policykit-1\nDescription: Boite\n More of it\.\n$/);
+  // `dpkg` refuses an update that asks for what the computer lacks, and a light desktop lacks this one.
+  expect(after).not.toMatch(/^Depends:.*libxkbcommon-x11/m);
+  expect(after).toMatch(/^Package: boite\nVersion: 1\nDepends: libasound2 \| libasound2t64, .*xdg-utils, libwebkit2gtk-4\.1-0\nRecommends: pkexec \| policykit-1, libxkbcommon-x11-0\nDescription: Boite\n More of it\.\n$/);
 });
 
 test('the licences of the window are those that its core does not have', () => {

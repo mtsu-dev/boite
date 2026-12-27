@@ -62,3 +62,27 @@ async fn another_machine_asks_the_desktop_app_for_its_release() {
     assert_eq!(core.call::<GetApp>(Empty {}).await, None);
     core.stop().await;
 }
+
+/// The window waits for no answer between two of these. One that overtook the next would stay true for good.
+#[tokio::test]
+async fn what_the_desktop_app_says_last_is_what_stays() {
+    const TOLD: u64 = 300;
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (desktop, _, mut heard) = Client::connect(&core.url, &core.token, "shell").await.unwrap();
+    for received in 1..=TOLD {
+        let ReportParams { mut status } = says("downloading", json!("3.0.0"));
+        status["received"] = json!(received);
+        desktop.post::<Report>(&ReportParams { status }).unwrap();
+    }
+    let mut order = Vec::new();
+    while order.len() < TOLD as usize {
+        let told = heard.next().await.expect("the core still runs");
+        if let Ok(AppChanged { status: Some(status) }) = told.read() {
+            order.push(status.received);
+        }
+    }
+    assert_eq!(order, Vec::from_iter(1..=TOLD));
+    assert_eq!(core.call::<GetApp>(Empty {}).await.unwrap().received, TOLD);
+    core.stop().await;
+}

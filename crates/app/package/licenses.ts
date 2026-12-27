@@ -20,7 +20,8 @@ export function own(metadata: Metadata): Crate[] {
   return cratesOf({ ...metadata, packages }).filter(({ id }) => !core.has(id));
 }
 
-export function windowLicenses(target: string): string {
+/** `beside`: the packages of the system whose files come with the window. */
+export function windowLicenses(target: string, beside: string[] = []): string {
   // On Linux the window comes with the program that draws its pages.
   const page = target.includes('linux') ? ['--features', 'boite-page/webkit'] : [];
   const command = ['cargo', 'metadata', '--format-version', '1', '--locked', '--filter-platform', target, ...page];
@@ -42,6 +43,10 @@ export function windowLicenses(target: string): string {
   const fonts = join(import.meta.dir, '..', 'fonts');
   for (const file of readdirSync(fonts).filter((file) => file.endsWith('-OFL.txt')).sort()) {
     texts.set(readFileSync(join(fonts, file), 'utf8').trim(), [`${file.replace('-OFL.txt', '')} (OFL-1.1)`]);
+  }
+  for (const name of beside) {
+    const text = readFileSync(join('/usr/share/doc', name, 'copyright'), 'utf8').trim();
+    texts.set(text, [...(texts.get(text) ?? []), `${name} (MIT)`]);
   }
   const line = `\n\n${'-'.repeat(80)}\n\n`;
   return `${line.trimStart()}${[...texts].map(([text, names]) => `${names.join('\n')}\n\n${text}`.trim()).join(line)}\n`;

@@ -20,7 +20,7 @@
  */
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import manifest from '../../../package.json';
 import { INSIDE, visualCpp } from '../../../apps/shell/scripts/build-core.ts';
 import { shellTarget } from '../../../apps/shell/scripts/targets.ts';
@@ -31,11 +31,16 @@ export const NATIVE = (process.env.BOITE_WINDOW ?? (manifest.boite as { core: st
 const root = resolve(import.meta.dir, '..', '..', '..');
 const shell = join(root, 'apps', 'shell');
 
-/** What the program opens or loads, for a Debian and those after it. The second names are those of Ubuntu 24.04. */
-const NEEDS = ['libasound2 | libasound2t64', 'libegl1', 'libgl1', 'libxkbcommon0', 'libxkbcommon-x11-0', 'xdg-utils',
-  'libwebkit2gtk-4.1-0'];
-/** What an update asks for the password with. A system without it installs a package by hand. */
-const WANTS = ['pkexec | policykit-1'];
+/**
+ * What the program opens or loads, for a Debian and those after it. The second names are those of Ubuntu 24.04.
+ * An update is put in by `dpkg`, which brings nothing with it and refuses a package that lacks something: here is only
+ * what the package of the web window brought too, and the sound that every desktop has.
+ */
+const NEEDS = ['libasound2 | libasound2t64', 'libegl1', 'libgl1', 'libxkbcommon0', 'xdg-utils', 'libwebkit2gtk-4.1-0'];
+/** What an update asks for the password with: a system without it installs a package by hand. And what KEYS stands in for. */
+const WANTS = ['pkexec | policykit-1', 'libxkbcommon-x11-0'];
+/** What names the keys under X11, for a light desktop that has none (`src/desk/keyboard.rs`): each file, and its package. */
+const KEYS = { 'libxkbcommon.so.0': 'libxkbcommon0', 'libxcb-xkb.so.1': 'libxcb-xkb1', 'libxkbcommon-x11.so.0': 'libxkbcommon-x11-0' };
 
 const PLUGINS = 'usr/lib/Boite/gstreamer-1.0';
 /** What draws the pages of the web on Linux, beside the window. */
@@ -98,6 +103,8 @@ async function stage(folder: string): Promise<void> {
   // Apart from the window, which would be linked to WebKitGTK with it.
   await run(['cargo', 'build', '--release', '--locked', '--package', PAGE, '--features', 'webkit', ...built]);
   copyFileSync(join(target, cross ? triple : '', 'release', PAGE), join(folder, PAGE));
+  mkdirSync(join(folder, 'keys'), { recursive: true });
+  for (const file of Object.keys(KEYS)) copyFileSync(join('/usr/lib', triple.replace('-unknown', ''), file), join(folder, 'keys', file));
 }
 
 /** Signs a file as Tauri signs the packages it makes, when it was asked to. */
@@ -110,20 +117,25 @@ async function sign(file: string): Promise<void> {
   await run([process.execPath, 'run', '--cwd', shell, 'tauri', 'signer', 'sign', '--password', '', '--app-version', manifest.version, file], own);
 }
 
-/** Takes out of a Debian package what only a web view needs, and puts in what draws the pages. */
-async function lighten(file: string, page: string, room: string): Promise<string> {
+/** Takes out of a Debian package what only a web view needs, and puts in what `stage` left beside the window. */
+async function lighten(file: string, release: string, room: string): Promise<string> {
   const tree = join(room, 'deb');
   await run(['dpkg-deb', '--raw-extract', file, tree]);
   const about = join(tree, 'DEBIAN', 'control');
   writeFileSync(about, control(readFileSync(about, 'utf8')));
   // Hands the sounds of the interface to WebKitGTK.
   rmSync(join(tree, PLUGINS), { recursive: true, force: true });
-  copyFileSync(page, join(tree, 'usr', 'bin', PAGE));
-  chmodSync(join(tree, 'usr', 'bin', PAGE), 0o755);
   const sums = join(tree, 'DEBIAN', 'md5sums');
-  const kept = readFileSync(sums, 'utf8').split('\n').filter((line) => line && !line.includes(PLUGINS));
-  const sum = new Bun.CryptoHasher('md5').update(readFileSync(page)).digest('hex');
-  writeFileSync(sums, `${[...kept, `${sum}  usr/bin/${PAGE}`].join('\n')}\n`);
+  const lines = readFileSync(sums, 'utf8').split('\n').filter((line) => line && !line.includes(PLUGINS));
+  const put = (from: string, to: string, mode: number) => {
+    mkdirSync(dirname(join(tree, to)), { recursive: true });
+    copyFileSync(join(release, from), join(tree, to));
+    chmodSync(join(tree, to), mode);
+    lines.push(`${new Bun.CryptoHasher('md5').update(readFileSync(join(tree, to))).digest('hex')}  ${to}`);
+  };
+  put(PAGE, `usr/bin/${PAGE}`, 0o755);
+  for (const file of Object.keys(KEYS)) put(`keys/${file}`, `usr/lib/Boite/keys/${file}`, 0o644);
+  writeFileSync(sums, `${lines.join('\n')}\n`);
   await run(['dpkg-deb', '--root-owner-group', '-Zxz', '--build', tree, file]);
   return tree;
 }
@@ -171,7 +183,7 @@ async function main(args: string[]): Promise<void> {
     // `stage:core` wrote those of the core, which the interface shows.
     const licenses = join(root, 'packages', 'ui', 'public', 'crate-licenses.txt');
     const core = existsSync(licenses) ? readFileSync(licenses, 'utf8') : '';
-    writeFileSync(licenses, core + windowLicenses(shellTarget().triple));
+    writeFileSync(licenses, core + windowLicenses(shellTarget().triple, process.platform === 'linux' ? Object.values(KEYS) : []));
     // The core serves the interface to phones and to other machines.
     await run([process.execPath, 'run', '--cwd', join(root, 'packages', 'ui'), 'build']);
     if (!bundle) return;
@@ -192,7 +204,7 @@ async function main(args: string[]): Promise<void> {
     if (!linux) return;
     const debs = join(release, 'bundle', 'deb');
     const deb = join(debs, readdirSync(debs).find((name) => name.endsWith('.deb') && name.includes(`_${manifest.version}_`))!);
-    const tree = await lighten(deb, join(release, PAGE), room);
+    const tree = await lighten(deb, release, room);
     if (wanted!.includes('deb')) await sign(deb);
     if (wanted!.includes('appimage')) await sign(await image(tree, join(release, 'bundle', 'appimage'), room));
   } finally {

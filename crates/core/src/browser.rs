@@ -31,7 +31,7 @@ pub use streams::upgrade;
 use crate::{
     App, Caller,
     error::{Error, Result, log, refuse},
-    router::{Ctx, Routes},
+    router::{Ctx, Routes, in_turn},
     server::machine_name,
     store::Tx,
 };
@@ -50,7 +50,6 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
-    task::{Context, Poll, Waker},
 };
 use tabs::Conversation;
 
@@ -64,19 +63,6 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<HostDetach, _>(host::detach);
     routes.call::<HostReply, _>(|ctx, said| in_turn(host::reply(ctx, said)));
     viewers::routes(routes);
-}
-
-/// Does the work of a call until its first wait in the call's own turn, so that what a client says first counts first.
-/// The rest runs beside the calls after it.
-fn in_turn<T>(work: impl Future<Output = T>) -> impl Future<Output = T> {
-    let mut work = Box::pin(work);
-    let begun = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-    async move {
-        match begun {
-            Poll::Ready(done) => done,
-            Poll::Pending => work.await,
-        }
-    }
 }
 
 #[derive(Default)]

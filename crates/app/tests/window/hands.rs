@@ -10,17 +10,18 @@ use egui_kittest::{
 use std::time::{Duration, Instant};
 
 impl Window<'_> {
-    /// Lets the window live until `done`, a frame each time it asks for one.
+    /// Lets the window live until `done`, a frame each time it asks for one. What `done` asks the core is looked at in
+    /// between too, with no frame: the window says some things to the core that no answer comes back for.
     #[track_caller]
     pub(super) fn until(&mut self, what: &str, done: impl Fn(&Harness<App>) -> bool) {
         let start = Instant::now();
         while !done(&self.harness) {
             // Something may move without end, and keep asking for frames.
             let left = STUCK.saturating_sub(start.elapsed());
-            if left.is_zero() || self.woken.recv_timeout(left).is_err() {
-                panic!("never seen: {what}, in {:#?}", self.harness.root());
+            assert!(!left.is_zero(), "never seen: {what}, in {:#?}", self.harness.root());
+            if self.woken.recv_timeout(left.min(Duration::from_millis(50))).is_ok() {
+                self.harness.step();
             }
-            self.harness.step();
         }
     }
 

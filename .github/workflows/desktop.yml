@@ -312,7 +312,7 @@ jobs:
         run: |
           fuse=libfuse2
           if apt-cache show libfuse2t64 >/dev/null 2>&1; then fuse=libfuse2t64; fi
-          bash scripts/ci/ubuntu-apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf xvfb dbus-x11 xdg-utils binutils squashfs-tools "$fuse"
+          bash scripts/ci/ubuntu-apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxkbcommon-x11-0 patchelf xvfb dbus-x11 xdg-utils binutils squashfs-tools "$fuse"
       - name: Run Intel binaries under Rosetta
         if: runner.os == 'macOS' && env.BOITE_TARGET == 'x86_64-apple-darwin'
         run: arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
@@ -393,6 +393,8 @@ jobs:
           bash apps/shell/scripts/linux-symbols.sh split "${BUNDLE_DIR%/bundle}/boite-shell" "$RUNNER_TEMP/boite-shell.debug"
           # shellcheck disable=SC2086
           bun crates/app/package/bundle.ts bundle $BUNDLE_CONFIGS --bundles deb
+          # A light desktop has none, and an update brings none: the native window then takes the one of its package.
+          sudo dpkg --remove --force-depends libxkbcommon-x11-0
           sudo dpkg -i "$BUNDLE_DIR"/deb/*.deb
           bash apps/shell/scripts/linux-symbols.sh verify /usr/bin/boite-shell "$RUNNER_TEMP/boite-shell.debug"
           # The group launcher as the package and its installation hold it: the one built here, a static executable, 0755.

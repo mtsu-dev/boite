@@ -1360,6 +1360,9 @@ installer are the same and one package takes the place of the other.
 On Linux they build `boite-page` too, apart from the window so that nothing of it is linked there,
 and put it beside. That takes `libwebkit2gtk-4.1-dev`. The Debian package depends on
 `libwebkit2gtk-4.1-0`, and the AppImage uses the one of the computer, if it has it.
+An update is put in by `dpkg -i`, which refuses a package that asks for what the computer lacks, so
+the Debian one asks for nothing that the web window did not bring, but ALSA. `libxkbcommon-x11`, which
+light desktops lack and no window opens on X11 without, is in both packages (`desk/keyboard.rs`).
 
 Pages of the web are drawn by the system, WebView2 or WKWebView, through `wry`
 (`app/src/web.rs`, and `web/native.rs` for what the two do differently). Nothing of it is

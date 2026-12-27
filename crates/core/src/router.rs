@@ -6,6 +6,7 @@
 //!   everything that happened after it and nothing it already tells.
 //! - [`Routes::write`] changes the journal. The answer leaves when the change is true, after its events.
 //! - [`Routes::call`] does anything slow: a process, the network, a large file. The answer leaves when it is ready.
+//!   Two of them run at once and may end either way round: what a client says again and again takes [`in_turn`].
 //!
 //! The first two are quick by contract, for the other requests of the client wait behind them.
 
@@ -40,6 +41,7 @@ use std::{
     collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Arc,
+    task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
 
@@ -237,6 +239,19 @@ impl Routes {
     fn insert(&mut self, route: Route) {
         let name = route.name;
         assert!(self.0.insert(name, route).is_none(), "{name} is registered twice");
+    }
+}
+
+/// Does the work of a call until its first wait in the call's own turn, so that what a client says first counts first.
+/// The rest runs beside the calls after it.
+pub fn in_turn<T>(work: impl Future<Output = T>) -> impl Future<Output = T> {
+    let mut work = Box::pin(work);
+    let begun = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    async move {
+        match begun {
+            Poll::Ready(done) => done,
+            Poll::Pending => work.await,
+        }
     }
 }
 
