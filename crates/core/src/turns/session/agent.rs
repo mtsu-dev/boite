@@ -35,6 +35,7 @@ use bytes::BytesMut;
 use host::{Child, Exit, Output, Status};
 use std::{
     mem::{replace, take},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -82,10 +83,13 @@ pub struct Agent {
 
 impl Agent {
     /// Starts a process for the prompt that waits, or [ahead](ahead) of one that is held or that a person may write,
-    /// unless one is there.
-    pub fn start(app: &'static App, thread: ThreadId) -> Result<Option<Self>> {
+    /// unless one is there, or its conversation was taken from the task that asks.
+    pub fn start(app: &'static App, thread: ThreadId, is_over: &AtomicBool) -> Result<Option<Self>> {
         let mut prepared = prepared::take_one(app, thread);
         let started = app.write(|tx| {
+            if is_over.load(Relaxed) {
+                return Ok(None);
+            }
             // One that is held still finds its agent on the way.
             let opening =
                 format!("SELECT seq, held IS NULL FROM commands WHERE thread = ?1 AND {OPENING} ORDER BY seq");
@@ -343,7 +347,7 @@ impl Agent {
             Output::Started { pid } => {
                 pace::mark(self.run.thread, pace::Step::Process);
                 if let Err((program, line)) = replace(&mut self.process, Ok(pid)) {
-                    self.app.write(|tx| processes::begin(tx, self.run.thread, pid, program, line))?;
+                    self.run.change(self.app, |run, tx| processes::begin(tx, run.thread, pid, program, line))?;
                 }
             }
             Output::Wrote { bytes, received, .. } => {

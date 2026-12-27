@@ -96,41 +96,38 @@ impl Agent {
         let last = if is_told { self.app.host.measure(vec![self.run.child]).await } else { vec![] };
         // What a person stops is no loss, nor is what Boite closes.
         let lost = if self.closed || self.run.interrupted { vec![] } else { self.codec.lost() };
-        self.app.write(|tx| {
-            self.run.lose_work(tx, lost, BackgroundEnd::SessionEnded)?;
+        self.run.change(self.app, |run, tx| {
+            run.lose_work(tx, lost, BackgroundEnd::SessionEnded)?;
             let how = match (exit.code, exit.signal) {
                 (Some(code), _) => format!("exited with code {code}"),
                 (None, Some(signal)) => format!("was ended by signal {signal}"),
                 (None, None) => "could not run".into(),
             };
-            let agent = tx.get::<Thread>(self.run.thread)?.provider_id;
+            let agent = tx.get::<Thread>(run.thread)?.provider_id;
             if exit.code.is_none() && exit.signal.is_none() && !vanished {
                 let event = (&*agent, "driver.process.spawn-failed");
                 let message = format!("the {agent} agent could not be started");
-                story::about(self.run.thread, Level::Warn, event, message, Value::Null);
+                story::about(run.thread, Level::Warn, event, message, Value::Null);
             }
-            if let Some(turn) = self.run.turn {
+            if let Some(turn) = run.turn {
                 let said = if complaint.is_empty() { String::new() } else { format!(": {complaint}") };
                 let why = format!("the {agent} agent {how}{said}");
-                let is_unborn = (self.run.read == 0 || self.codec.unanswered().is_some()) && !self.run.interrupted;
-                if !is_unborn
-                    || !self.run.protocol.starts_again(exit.code, complaint)
-                    || !resume::start_again(tx, turn)?
-                {
-                    self.run.end(tx, turn, End::Cut { why, again })?;
+                let is_unborn = (run.read == 0 || self.codec.unanswered().is_some()) && !run.interrupted;
+                if !is_unborn || !run.protocol.starts_again(exit.code, complaint) || !resume::start_again(tx, turn)? {
+                    run.end(tx, turn, End::Cut { why, again })?;
                 }
             } else if was_idle && !self.closed && !vanished && exit.code != Some(0) {
-                story::crashed(self.run.thread, &agent, &how, &said);
+                story::crashed(run.thread, &agent, &how, &said);
             }
             if let Ok(pid) = self.process {
-                processes::end(tx, self.run.thread, pid, exit.code)?;
+                processes::end(tx, run.thread, pid, exit.code)?;
             }
-            if let Some(last) = last.iter().find(|measure| measure.child == self.run.child) {
-                processes::note(tx, self.run.thread, &last.inside)?;
+            if let Some(last) = last.iter().find(|measure| measure.child == run.child) {
+                processes::note(tx, run.thread, &last.inside)?;
             }
-            let is_idle = self.run.turn.is_none();
-            Run::forget(tx, self.run.thread)?;
-            if is_idle && !self.closed { review_loss(tx, self.run.thread) } else { Ok(()) }
+            let is_idle = run.turn.is_none();
+            Run::forget(tx, run.thread)?;
+            if is_idle && !self.closed { review_loss(tx, run.thread) } else { Ok(()) }
         })?;
         self.child.forget();
         dsh::clear(&self.run);
