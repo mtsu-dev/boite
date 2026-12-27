@@ -9,8 +9,7 @@ import { closeTour } from './lib/onboarding.svelte';
 import { work } from './lib/work-prefs.svelte';
 import { projectView } from './lib/project-view.svelte';
 import { projectThreadView } from './lib/project-threads.svelte';
-import { categorize, categoryFolds, moveCategory } from './lib/project-categories.svelte';
-import type { Store } from './lib/store.svelte';
+import { categoryFolds } from './lib/project-categories.svelte';
 
 /*
  * The project-categories experiment over the in-memory fake: in the custom
@@ -194,19 +193,4 @@ test('the project menu puts a project in a category, makes a new one, and takes 
   await waitFor(() => categories().join() === 'Focus,Later');
   expect(looseCards().sort()).toEqual(['p-boite', 'p-notes']);
   expect(store.projects.find((p) => p.id === 'p-boite')?.category).toBeUndefined();
-});
-
-// A machine switched off stays `connecting`, its client trying again; `closed` is one the client gave up on.
-test.each(['connecting', 'closed'])('an offline machine (%s) keeps its categories in the list, but the ones that answer say their order', async (away) => {
-  const machine = (connectionShown: string, ...names: string[]) => {
-    const each = { connectionShown, projectCategories: names.map(name => ({ id: name, name })), orderProjectCategories: vi.fn(async (ids: string[]) => { each.projectCategories = ids.map(id => ({ id, name: id })); }) };
-    return each;
-  };
-  const off = machine(away, 'Focus', 'Attic', 'Later'), on = machine('ready', 'Focus', 'Later');
-  const stores = [off, on] as unknown as Store[];
-  const order = () => categorize([], stores).categories.map(group => group.name);
-  expect(order()).toEqual(['Focus', 'Later', 'Attic']);
-  await moveCategory(categorize([], stores).categories, 'later', 'focus', false, stores);
-  expect(order()).toEqual(['Later', 'Focus', 'Attic']);
-  expect(off.orderProjectCategories).not.toHaveBeenCalled();
 });

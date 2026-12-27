@@ -47,16 +47,10 @@ export function categoryOf(entry: ProjectEntry): ProjectCategory | undefined {
   return id === undefined ? undefined : entry.machine.store.projectCategories.find(category => category.id === id);
 }
 
-/** Not answering now: a machine switched off stays `connecting` for as long as its client tries again. */
-const offline = (store: Store): boolean => store.connectionShown !== 'ready';
-
-/**
- * Splits the sorted projects by category, keeping their order; `stores` are the machines listed, in their order. One
- * offline still has its categories, as last seen, but takes no new order: those that answer give theirs first.
- */
+/** Splits the sorted projects by category, keeping their order; `stores` are the machines listed, in their order. */
 export function categorize(entries: readonly ProjectEntry[], stores: readonly Store[]): Categorized {
   const groups = new Map<string, CategoryGroup>();
-  for (const store of [...stores.filter(each => !offline(each)), ...stores.filter(offline)]) {
+  for (const store of stores) {
     for (const category of store.projectCategories) {
       const key = categoryKey(category.name);
       if (!groups.has(key)) groups.set(key, { key, name: category.name, entries: [] });
@@ -192,9 +186,9 @@ export async function deleteCategory(group: CategoryGroup, stores: readonly Stor
   await Promise.all(targets.map(({ store, id }) => store.removeProjectCategory(id)));
 }
 
-/** Gives every listed machine that answers its categories in the order `keys` says; one it lacks keeps its place after them. */
+/** Gives every listed machine its categories in the order `keys` says; one it lacks keeps its place after them. */
 export async function orderCategories(keys: readonly string[], stores: readonly Store[]): Promise<void> {
-  await Promise.all(stores.filter(store => !offline(store)).map(store => {
+  await Promise.all(stores.map(store => {
     const rank = (category: ProjectCategory): number => {
       const at = keys.indexOf(categoryKey(category.name));
       return at < 0 ? keys.length : at;
