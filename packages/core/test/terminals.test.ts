@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { delimiter, join } from 'node:path';
@@ -126,12 +126,13 @@ describe('terminals', () => {
       await waitFor(() => seen.text().includes('login ready:literal & | < >'), 1500);
       expect(existsSync(stolen)).toBe(false);
       harness.core.terminals.write(id, 'login-answer\r');
-      await waitFor(() => existsSync(result));
+      // A shell creates the file before it writes the answer.
+      await waitFor(() => existsSync(result) && statSync(result).size > 0);
       expect(readFileSync(result, 'utf8')).toBe('login-answer');
       // The ordinary shell remains available once the login finishes, with its own profile.
       await waitFor(() => seen.text().includes('profile asks:'));
       harness.core.terminals.write(id, 'profile-answer\r');
-      await waitFor(() => existsSync(stolen));
+      await waitFor(() => existsSync(stolen) && statSync(stolen).size > 0);
       expect(readFileSync(stolen, 'utf8')).toBe('profile-answer');
     } finally {
       off();
