@@ -24,6 +24,42 @@ pub struct Robot {
 /// The colours from this one on are the soft ones, the only ones that some families had.
 const SOFT: u8 = 9;
 
+/// The eyes of one that failed.
+const DIZZY: u8 = 14;
+
+/// What a person chooses of a robot beside its family, in the order it is dressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Shape,
+    Color,
+    Eyes,
+    Mouth,
+    Top,
+    Cheeks,
+    Gear,
+}
+
+impl Part {
+    pub const ALL: [Self; 7] = [Self::Shape, Self::Color, Self::Eyes, Self::Mouth, Self::Top, Self::Cheeks, Self::Gear];
+
+    /// How many there are, the same for every family.
+    pub const fn many(self) -> u8 {
+        match self {
+            Self::Shape => 6,
+            Self::Color | Self::Top => 18,
+            Self::Eyes => 16,
+            Self::Mouth => 12,
+            Self::Cheeks => 4,
+            Self::Gear => 5,
+        }
+    }
+
+    /// Its first is to wear none.
+    pub const fn is_optional(self) -> bool {
+        matches!(self, Self::Mouth | Self::Top | Self::Cheeks | Self::Gear)
+    }
+}
+
 /// What the numbers of an older code meant: that of its shape, its colour, its face and its top.
 struct Old {
     shapes: u8,
@@ -65,6 +101,17 @@ const RETRO: Old = Old {
 };
 
 impl Family {
+    pub const ALL: [Self; 4] = [Self::Jelly, Self::Bubble, Self::Capsule, Self::Retro];
+
+    const fn letter(self) -> &'static str {
+        match self {
+            Self::Bubble => "a",
+            Self::Capsule => "b",
+            Self::Retro => "c",
+            Self::Jelly => "d",
+        }
+    }
+
     fn of(letter: &str) -> Option<Self> {
         Some(match letter {
             "a" => Self::Bubble,
@@ -93,21 +140,18 @@ impl Robot {
         let digits = |part: &str| (1..=2).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit());
         let number = |part: &str| digits(part).then(|| part.parse().ok()).flatten();
         let numbers = numbers.split('.').map(number).collect::<Option<Vec<u8>>>()?;
-        Some(match *numbers {
-            [shape, color, face, top] => Self::old(family, [shape, color, face, top].map(usize::from)),
-            // One from a build that has more parts wears those this one has.
-            [shape, color, eyes, top, mouth, cheeks, gear] => Self {
-                family,
-                shape: shape % 6,
-                color: color % 18,
-                eyes: eyes % 16,
-                mouth: mouth % 12,
-                top: top % 18,
-                cheeks: cheeks % 4,
-                gear: gear % 5,
-            },
-            _ => return None,
-        })
+        match *numbers {
+            [shape, color, face, top] => Some(Self::old(family, [shape, color, face, top].map(usize::from))),
+            [shape, color, eyes, top, mouth, cheeks, gear] => {
+                let mut robot = Self { family, shape, color, eyes, mouth, top, cheeks, gear };
+                // One from a build that has more parts wears those this one has.
+                for part in Part::ALL {
+                    *robot.part(part) %= part.many();
+                }
+                Some(robot)
+            }
+            _ => None,
+        }
     }
 
     /// The one that an id draws.
@@ -124,17 +168,44 @@ impl Robot {
         Self::old(Family::Jelly, picks)
     }
 
-    /// The code of another one, of any family.
-    pub fn any() -> String {
+    /// Another one of the same family. Eyes that turn are a failure to who sees them, and most wear nothing more.
+    pub fn another(self) -> Self {
         let id = api::MochiId::new().to_string();
         let mut numbers = id.bytes().rev().map(usize::from).scan(7, |sum, byte| {
             *sum = (*sum * 31 + byte) % 9_973;
             Some(*sum)
         });
-        let mut pick = |many: usize| numbers.next().unwrap_or_default() % many;
-        let family = ["a", "b", "c", "d"][pick(4)];
-        let rest = [6, 18, 16, 18, 12, 4, 5].map(|many| pick(many).to_string());
-        format!("bot:{family}.{}", rest.join("."))
+        let mut other = self;
+        for part in Part::ALL {
+            let many = part.many();
+            let pool: Vec<u8> = match part {
+                Part::Eyes => (0..many).filter(|eyes| *eyes != DIZZY).collect(),
+                Part::Cheeks => vec![0, 1, 1, 1, 2, 3],
+                Part::Gear => vec![0, 0, 0, 0, 0, 1, 2, 3, 4],
+                Part::Shape | Part::Color | Part::Mouth | Part::Top => (0..many).collect(),
+            };
+            *other.part(part) = pool[numbers.next().unwrap_or_default() % pool.len()];
+        }
+        other
+    }
+
+    /// What a profile names it by.
+    pub fn code(self) -> String {
+        let Self { family, shape, color, eyes, mouth, top, cheeks, gear } = self;
+        format!("bot:{}.{shape}.{color}.{eyes}.{top}.{mouth}.{cheeks}.{gear}", family.letter())
+    }
+
+    /// The number of one of its parts.
+    pub const fn part(&mut self, part: Part) -> &mut u8 {
+        match part {
+            Part::Shape => &mut self.shape,
+            Part::Color => &mut self.color,
+            Part::Eyes => &mut self.eyes,
+            Part::Mouth => &mut self.mouth,
+            Part::Top => &mut self.top,
+            Part::Cheeks => &mut self.cheeks,
+            Part::Gear => &mut self.gear,
+        }
     }
 
     fn old(family: Family, [shape, color, face, top]: [usize; 4]) -> Self {
@@ -156,10 +227,15 @@ mod tests {
 
     #[test]
     fn another_robot_may_wear_any_part() {
-        let any = || Robot::any().split('.').skip(1).map(|part| part.parse::<usize>().unwrap()).collect::<Vec<_>>();
-        let most =
-            (0..2000).map(|_| any()).reduce(|most, one| most.into_iter().zip(one).map(|(a, b)| a.max(b)).collect());
-        assert_eq!(most.unwrap(), [5, 17, 15, 17, 11, 3, 4]);
+        let mut last = Robot::drawn("Ada");
+        let mut most = [0; 7];
+        for _ in 0..2000 {
+            last = last.another();
+            assert_eq!(Robot::parse(&last.code()), Some(last));
+            assert!(last.family == Family::Jelly && last.eyes != DIZZY);
+            most = std::array::from_fn(|nth| most[nth].max(numbers(last)[nth]));
+        }
+        assert_eq!(most, [5, 17, 15, 17, 11, 3, 4]);
     }
 
     /// The answers are those of `robots.ts`.

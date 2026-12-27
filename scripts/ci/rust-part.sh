@@ -20,8 +20,13 @@ echo "Part $part of $parts:" $mine
 
 code=0
 if grep -qx units <<< "$mine"; then
-  # APART names what a release does not wait for.
-  cargo test --locked --quiet --workspace $(printf -- '--exclude %s ' boite-cli ${APART:-}) --no-fail-fast || code=1
+  # APART names what a release does not wait for. A program apart draws the pages of the window on Linux, on a screen.
+  screen=
+  if [ "$(uname)" = Linux ] && [[ " ${APART:-} " != *' boite-app '* ]]; then
+    cargo build --locked --quiet --package boite-page --features webkit || code=1
+    screen='xvfb-run -a dbus-run-session'
+  fi
+  $screen cargo test --locked --quiet --workspace $(printf -- '--exclude %s ' boite-cli ${APART:-}) --no-fail-fast || code=1
   cargo test --locked --quiet --package boite-cli --bins --no-fail-fast || code=1
 fi
 modules=$(grep -vx units <<< "$mine" || true)

@@ -64,7 +64,7 @@ impl Aside {
         let asked = set.text(&*self.question, Theme::text(Face::Text, TEXT_META, theme.muted), width);
         let said = match &self.answer {
             Some(Ok(answer)) => markdown::prose(set, answer, width, theme.foreground, &mut self.laid),
-            Some(Err(why)) => markdown::prose(set, why, width, theme.danger, &mut self.laid),
+            Some(Err(why)) => markdown::prose(set, &words.kept(why), width, theme.danger, &mut self.laid),
             None => crate::sheet::Sheet::default(),
         };
         let shown = if self.answer.is_none() { 22.0 } else { said.size.y.min(set.ctx.content_rect().height() * MOST) };
@@ -74,7 +74,13 @@ impl Aside {
         let card = ui.interact(place, Id::unique("aside"), Sense::click_and_drag());
         let state = if self.answer.is_none() { words.say(WAIT) } else { words.say(TITLE) };
         card.widget_info(|| WidgetInfo::labeled(Role::Group, true, format!("{state}: {}", self.question)));
-        ui.painter().rect(place, RADIUS_LG, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
+        ui.painter().rect(
+            place,
+            RADIUS_LG,
+            theme.surface_2,
+            Theme::hairline(theme.surface_2.blend(theme.edge)),
+            StrokeKind::Inside,
+        );
         let title = set.line(words.say(TITLE), Theme::text(Face::Title, TEXT_BODY, theme.foreground), width);
         ui.painter().galley(pos2(place.left() + 14.0, place.top() + 10.0), title, theme.foreground);
         let mut right = pos2(place.right() - 20.0, place.top() + 20.0);

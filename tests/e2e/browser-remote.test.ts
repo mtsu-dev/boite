@@ -138,6 +138,14 @@ test('a device the agent opens shows the same cover naming the machine, and Show
   for (const [width, height, name] of [[1280, 900, 'desktop'], [390, 844, 'phone']] as const) {
     await size(width, height);
     await page.evaluate(`${store}.client.call('devices.list', { threadId: 't-trace' }).then(list => ${store}.client.call('devices.open', { threadId: 't-trace', deviceId: list.devices.find(device => device.platform === 'android').id }))`);
+    if (name === 'desktop') {
+      // The page tapped above still has the keyboard: the device waits as a marked tab, and the page stays.
+      await page.waitFor(`document.querySelector('.page-keys') && document.querySelector('.tab.asked')`);
+      expect(await page.evaluate<boolean>(`document.querySelector('${id('remote-browser-frame')}')?.getBoundingClientRect().width > 0 && !document.querySelector('${id('device-cover-text')}')`)).toBe(true);
+      await capture('device-waits-desktop.png');
+      await page.click('.tab.asked');
+      await page.waitFor(`!document.querySelector('.tab.asked')`);
+    }
     await page.waitFor(`document.querySelector('${id('device-cover-text')}')?.getBoundingClientRect().width > 0`, 15_000);
     expect(await page.text(id('device-cover-text'))).toMatch(/^This agent controls a device on .+/);
     expect(await page.evaluate<number>(`document.querySelectorAll('${id('device-frame')}').length`)).toBe(0);

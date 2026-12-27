@@ -1,10 +1,13 @@
 //! Where a model is chosen: the agents on the left, the models of one on the right, and those a person marked with a star.
 
 mod list;
+mod seats;
+
+pub use seats::named;
 
 use crate::{
     app::{Order, Shown, View},
-    chip, logo, menu,
+    chip, logo,
     pages::Page,
     sheet::{Look, press},
     texts::{CANCEL, CONNECT_PROVIDER, Text},
@@ -20,8 +23,8 @@ use egui::{
     Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
-const SWITCH_TO: Text = Text("Switch this conversation to {}?", "Passer cette conversation à {} ?");
-const SWITCH_KEEPS: Text = Text(
+pub const SWITCH_TO: Text = Text("Switch this conversation to {}?", "Passer cette conversation à {} ?");
+pub const SWITCH_KEEPS: Text = Text(
     "{} starts a new session that receives about 20K tokens of this conversation: its last compaction summary, or \
      excerpts of the opening, then the latest exchanges. The rest stays in the history, but {} does not read it. \
      Nothing is compacted.",
@@ -32,12 +35,12 @@ const SWITCH_KEEPS: Text = Text(
 const FAVORITES: Text = Text("Favorites", "Favoris");
 const SEARCH_MODELS: Text = Text("Search models", "Rechercher un modèle");
 const REFRESH_MODELS: Text = Text("Refresh models", "Actualiser les modèles");
-const SWITCH: Text = Text("Switch", "Changer d'agent");
+pub const SWITCH: Text = Text("Switch", "Changer d'agent");
 const SIZE: Vec2 = vec2(438.0, 358.0);
 const RAIL: f32 = 56.0;
 const TILE: f32 = 36.0;
 const HEAD: f32 = 47.0;
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Picker {
     /// The agent whose models are shown, when it is not the one in use.
     agent: Option<String>,
@@ -50,6 +53,8 @@ pub struct Picker {
     asks: Option<Choice>,
     /// The account that a model is taken on, when it is not the one in use.
     account: Option<AccountId>,
+    /// The accounts of the agent are unfolded.
+    seats: bool,
 }
 
 impl Picker {
@@ -83,7 +88,7 @@ impl Picker {
         }
         let head = column.with_max_y(column.top() + HEAD);
         ui.painter().hline(column.x_range(), head.bottom(), Theme::hairline(view.set.theme.border));
-        let chosen = self.head(ui, view, head, agent);
+        let chosen = self.head(ui, view, head, (agent, choice));
         let list = column.with_min_y(head.bottom() + 1.0);
         ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("models"), |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -131,36 +136,44 @@ impl Picker {
                 },
             );
         });
-        for (nth, mark, name, order) in [
-            (0.0, icon::REFRESH, words.say(REFRESH_MODELS), Order::Models(agent.id.clone(), true)),
-            (1.0, icon::PLUS, words.say(CONNECT_PROVIDER), Order::Setting(Page::Accounts, None)),
+        let accounts = Order::Setting(Page::Accounts, None);
+        // To take the list again is framed as a button, to add an agent is one more tile.
+        for (nth, (mark, size, ink), name, order) in [
+            (0.0, (icon::REFRESH, 14.0, theme.muted), words.say(REFRESH_MODELS), Order::Models(agent.id.clone(), true)),
+            (1.0, (icon::PLUS, 20.0, theme.subtle), words.say(CONNECT_PROVIDER), accounts),
         ] {
             let middle = rail.bottom() - 4.0 - TILE / 2.0 - nth * (TILE + 4.0);
             let foot = Rect::from_center_size(pos2(rail.center().x, middle), Vec2::splat(TILE));
-            ui.painter().rect_stroke(foot, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
+            if nth == 0.0 {
+                ui.painter().rect_stroke(foot, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
+            }
             if press(ui, Id::unique(("rail", mark)), foot, name, Look::Bare, theme).on_hover_text(name).clicked() {
                 orders.push(order);
             }
-            let mark = set.icon(mark, 14.0, theme.muted);
-            ui.painter().galley(foot.center() - mark.size() / 2.0, mark, theme.muted);
+            let mark = set.icon(mark, size, ink);
+            ui.painter().galley(foot.center() - mark.size() / 2.0, mark, ink);
         }
     }
 
     /// The name of the agent, and the field that looks for a model. Says whether the first one found is chosen.
-    fn head(&mut self, ui: &mut Ui, view: &View, head: Rect, agent: &Provider) -> bool {
+    fn head(&mut self, ui: &mut Ui, view: &View, head: Rect, (agent, choice): (&Provider, &Choice)) -> bool {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let name = if self.starred { words.say(FAVORITES) } else { &agent.name };
-        let name = set.line(name, Theme::text(Face::Medium, TEXT_BODY, theme.foreground), 180.0);
-        let left = head.left() + 12.0;
-        ui.painter().galley(pos2(left, head.center().y - name.size().y / 2.0), name.clone(), theme.foreground);
+        let from = pos2(head.left() + 12.0, head.center().y);
         if self.starred {
+            let name = set.line(words.say(FAVORITES), Theme::text(Face::Medium, TEXT_BODY, theme.foreground), 180.0);
+            ui.painter().galley(from - vec2(0.0, name.size().y / 2.0), name, theme.foreground);
             return false;
         }
-        let field = Rect::from_min_max(
-            pos2(left + name.size().x + 8.0, head.top() + 10.0),
-            pos2(head.right() - 12.0, head.bottom() - 11.0),
+        let end = self.named(ui, view, from, (agent, choice));
+        let field =
+            Rect::from_min_max(pos2(end + 8.0, head.top() + 10.0), pos2(head.right() - 12.0, head.bottom() - 11.0));
+        ui.painter().rect(
+            field,
+            RADIUS_MD,
+            theme.surface_2,
+            Theme::hairline(theme.surface_2.blend(theme.edge)),
+            StrokeKind::Inside,
         );
-        ui.painter().rect(field, RADIUS_MD, theme.background, Theme::hairline(theme.border), StrokeKind::Inside);
         let mark = set.icon(icon::SEARCH, 13.0, theme.muted);
         ui.painter().galley(pos2(field.left() + 9.0, field.center().y - mark.size().y / 2.0), mark, theme.muted);
         let id = Id::unique("model search");
@@ -179,26 +192,6 @@ impl Picker {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
         entered
-    }
-
-    /// The accounts of an agent that has several. That of the agent in use is taken at once.
-    fn accounts(&mut self, ui: &mut Ui, view: &View, (agent, choice): (&Provider, &Choice), orders: &mut Vec<Order>) {
-        let own: Vec<_> = view.store.accounts.iter().filter(|account| account.provider_id == agent.id).collect();
-        if own.len() < 2 {
-            return;
-        }
-        let same = agent.id == choice.provider_id;
-        let now = self.account.or(same.then_some(choice.account_id)).unwrap_or(own[0].id);
-        for account in own {
-            let name = view.set.words.account(&account.label);
-            if menu::choice(ui, view.set, account.id == now, name, None) && account.id != now {
-                self.account = Some(account.id);
-                if same {
-                    orders.push(Order::Choose(Choice { account_id: account.id, ..choice.clone() }));
-                }
-            }
-        }
-        menu::rule(ui, view.set);
     }
 
     /// Takes a model. Another agent begins a new session, which a conversation that has begun is asked about first.

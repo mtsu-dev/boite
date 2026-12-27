@@ -1,0 +1,104 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src {from}">
+<style>
+html{scrollbar-width:none;background:var(--color-background)}
+html::-webkit-scrollbar{display:none}
+body{margin:0;height:200000px}
+body.large{height:100vh;overflow:hidden}
+iframe{position:fixed;left:0;top:0;width:100%;height:100%;border:0;background:transparent;visibility:hidden;opacity:0;transition:opacity var(--dur-2)}
+iframe.up{visibility:visible;opacity:1}
+nav{position:fixed;top:4px;right:4px;display:flex;gap:2px;padding:2px;border:1px solid var(--color-border);border-radius:8px;background:var(--color-surface-2);opacity:0;transition:opacity var(--dur-1)}
+body:hover nav,nav:focus-within{opacity:1}
+nav[hidden],.large nav{display:none}
+button{display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:6px;background:none;color:var(--color-muted-foreground);cursor:pointer}
+button:hover{background:var(--color-hover);color:var(--color-foreground)}
+button:focus-visible{outline:2px solid var(--color-accent);outline-offset:-2px}
+button:disabled{cursor:default}
+svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<body>
+<nav hidden>
+<button id="replay"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
+<button id="enlarge"><svg viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg></button>
+<button id="save"><svg viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg></button>
+</nav>
+<script>
+// What stands around a page that an agent wrote. That page is in a frame of its own origin, without a way to ours: it
+// says how tall it is, and which of its links was pressed. Nothing of it says that it failed: its card takes its place.
+(() => {
+  const given = {given};
+  const port = window.ipc, body = document.body, tools = document.querySelector('nav');
+  const tell = (what) => port.postMessage(JSON.stringify(what));
+  // How long it has to load, then to say that it is the page.
+  const LOADS = 20000, SAYS = 2000, HOME = 100000;
+  let page, waits, up = false, loads = 0, state, last = HOME, rests;
+  const post = (what, passes) => page.contentWindow.postMessage({ boiteView: 1, ...what }, '*', passes);
+  const fails = () => tell('failed');
+  const wear = () => {
+    for (const [name, value] of Object.entries(state.theme.vars)) document.documentElement.style.setProperty(name, value);
+    // A frame of another scheme than what is around it is opaque.
+    document.documentElement.style.colorScheme = state.theme.scheme;
+  };
+  const open = () => {
+    page = document.createElement('iframe');
+    page.sandbox = 'allow-scripts';
+    page.referrerPolicy = 'no-referrer';
+    page.title = given.title;
+    // The theme rides in the address, for the first paint to have it.
+    page.src = given.url + '#boite-view=' + encodeURIComponent(JSON.stringify(state.theme));
+    page.addEventListener('load', () => {
+      clearTimeout(waits);
+      // A second load is the page leaving its own address.
+      if (++loads > 1) return fails();
+      waits = setTimeout(() => up || fails(), SAYS);
+    });
+    waits = setTimeout(() => up || fails(), LOADS);
+    body.prepend(page);
+  };
+  window.addEventListener('message', ({ source, data }) => {
+    if (!page || source !== page.contentWindow || !data || data.boiteView !== 1) return;
+    const has = document.activeElement === page;
+    if (data.type === 'ready') {
+      up = true;
+      page.className = 'up';
+      tools.hidden = false;
+      tell('ready');
+    } else if (data.type === 'size') {
+      if (data.height > 0 && Number.isFinite(data.height) && !state.large) tell({ tall: data.height });
+    } else if (data.type === 'link') {
+      const acts = !navigator.userActivation || navigator.userActivation.isActive;
+      if (has && acts && /^https?:\/\//i.test(data.url)) tell({ link: String(data.url) });
+    } else if (data.type === 'escape' && has) port.postMessage('escape');
+  });
+  // The wheel over the page is that of the conversation, unless the page takes it.
+  window.addEventListener('scroll', () => {
+    const by = window.scrollY - last;
+    last = window.scrollY;
+    clearTimeout(rests);
+    if (by && !state?.large) tell({ scroll: by });
+    rests = setTimeout(() => window.scrollTo(0, last = HOME), 200);
+  });
+  window.scrollTo(0, HOME);
+  for (const button of tools.children) button.addEventListener('click', () => tell(button.id));
+  window.boite = {
+    // Where the page begins and how tall it is, in what shows of it.
+    at(top, tall) {
+      if (page) [page.style.top, page.style.height] = [top + 'px', tall + 'px'];
+      tools.style.top = top + 4 + 'px';
+    },
+    be(now) {
+      state = now;
+      body.className = now.large ? 'large' : '';
+      for (const button of tools.children) button.title = button.ariaLabel = now.names[button.id];
+      tools.children.save.disabled = now.saved;
+      wear();
+      if (!page) open();
+      else if (up) post({ type: 'theme', theme: now.theme });
+    },
+    face(family, bytes, descriptors) {
+      const data = Uint8Array.from(atob(bytes), (one) => one.charCodeAt(0)).buffer;
+      post({ type: 'font', family, data, descriptors }, [data]);
+    },
+  };
+})();
+</script>

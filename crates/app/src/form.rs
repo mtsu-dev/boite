@@ -2,21 +2,28 @@
 //! at their end, and what a person writes in them.
 
 mod button;
+mod cells;
 mod field;
+mod hand;
+mod next;
 mod pick;
+mod says;
+mod sends;
+mod stay;
 
-pub use button::{button, button_wide, sure_button, sure_wide, switch};
+pub use button::{button, button_wide, sure_button, sure_sign, sure_sign_wide, sure_wide, switch, track};
 pub use field::{Field, Written, named};
+pub use hand::{hand, keep};
+pub use sends::Sent;
 
 use crate::{
-    app::{Order, View},
+    app::{Order, Seat, View},
     logo,
-    sheet::{Look, icon_button, press, spinner},
-    theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
-    tip,
+    sheet::{Look, press, spinner},
+    theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use egui::{
-    AsIdSalt, Color32, Pos2, Rect, Role, ScrollArea, Sense, Shape, StrokeKind, Ui, UiBuilder, WidgetInfo,
+    AsIdSalt, Color32, Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, StrokeKind, Ui, UiBuilder, WidgetInfo,
     epaint::RectShape, pos2, vec2,
 };
 use std::mem;
@@ -24,11 +31,14 @@ use std::mem;
 /// The column of a page, and the room beside it that a narrow window leaves.
 pub const WIDE: f32 = 920.0;
 const GUTTER: f32 = 32.0;
-const PAD: f32 = 20.0;
-const LINE: f32 = 64.0;
+pub const PAD: f32 = 20.0;
+pub const LINE: f32 = 64.0;
 pub const CONTROL: f32 = 36.0;
 /// The size of what names a line.
 pub const TEXT_HEAD: f32 = 15.0;
+
+/// A small drawing around a place, of the nth of a few, in this ink.
+pub type Signs = fn(&Painter, Pos2, usize, Color32);
 
 pub struct Form<'a> {
     pub ui: &'a mut Ui,
@@ -37,11 +47,28 @@ pub struct Form<'a> {
     pub orders: &'a mut Vec<Order>,
     /// The next line begins its card: nothing parts it from what is above.
     first: bool,
+    /// Draws what stands before the name of each choice of the next line, by its place among them.
+    signs: Option<Signs>,
+    /// The choice that the pointer or the keyboard is on, in the line that was drawn last.
+    pub pointed: Option<usize>,
     /// What the `i` of the next title or line says.
     tip: Vec<(&'static str, &'static str)>,
     /// What the button at the end of the next title is called, and what it asks once more.
     again: Option<(&'static str, Order)>,
+    /// The sign before the name of the next line.
+    sign: Option<char>,
+    /// The title of the card that a person came for, until it is in view.
+    pub goal: Option<&'static str>,
+    /// Why the next line is not the person's to change.
+    lock: Option<String>,
+    /// The next line can only be read: what it sets does nothing on this machine.
+    pub idle: bool,
+    /// In a small card, whose lines take less room than those of a page.
+    small: bool,
 }
+
+/// How far out of sight a line is drawn.
+const NEAR: f32 = 300.0;
 
 /// A page that scrolls in its place, in a column of this width at most.
 pub fn page(
@@ -54,8 +81,9 @@ pub fn page(
     let place = place.shrink(1.0);
     ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("page"), |ui| {
         ui.set_clip_rect(place);
-        ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, |ui| {
-            let width = wide.min(place.width() - 2.0 * GUTTER);
+        stay::scroll(ui, id, |ui| {
+            // What fills its place stands as near its edge as the title over it.
+            let width = wide.min(place.width() - 2.0 * if wide.is_finite() { GUTTER } else { PAD });
             let mut column = ui.available_rect_before_wrap();
             column.min.x = place.center().x - width / 2.0;
             column.max.x = column.min.x + width;
@@ -63,9 +91,30 @@ pub fn page(
                 ui.add_space(GUTTER);
                 inside(&mut Form::new(ui, view, (written, orders), true));
                 ui.add_space(GUTTER);
+                follow(ui);
             });
         });
     });
+}
+
+/// Tab can lead to what is out of sight: the page goes there, once.
+fn follow(ui: &Ui) {
+    let (held, last) = (stay::held(ui), Id::unique(("followed", ui.layer_id())));
+    let before =
+        ui.data_mut(|data| mem::replace(data.get_temp_mut_or_default::<Option<Id>>(last), held.map(|held| held.0)));
+    if let Some((focused, rect)) = held
+        && before != Some(focused)
+        && !ui.clip_rect().contains_rect(rect)
+    {
+        ui.scroll_to_rect(rect.expand(24.0), None);
+    }
+}
+
+/// The ground of a card.
+fn card(theme: &Theme, place: Rect) -> RectShape {
+    // White is what stands out on a light page.
+    let fill = if theme.is_dark() { theme.card } else { theme.surface_2 };
+    RectShape::new(place, RADIUS_LG, fill, Theme::hairline(theme.border), StrokeKind::Inside)
 }
 
 impl<'a> Form<'a> {
@@ -75,52 +124,61 @@ impl<'a> Form<'a> {
         (written, orders): (&'a mut Written, &'a mut Vec<Order>),
         first: bool,
     ) -> Self {
-        Self { ui, view, written, orders, first, tip: Vec::new(), again: None }
-    }
-
-    /// Puts an explanation behind the `i` of the title or of the line that comes next.
-    pub fn about(&mut self, text: &'static str) {
-        self.explain([("", text)]);
-    }
-
-    /// The same with several things to say, each of what it names.
-    pub fn explain(&mut self, said: impl IntoIterator<Item = (&'static str, &'static str)>) {
-        self.tip.extend(said);
-    }
-
-    /// Puts a button at the end of the title that comes next, which asks once more for what is under it.
-    pub fn again(&mut self, name: &'static str, order: Order) {
-        self.again = Some((name, order));
-    }
-
-    /// The `i` of what stands before it, when there is something to say. Says how much room it took.
-    fn tip(&mut self, left: Pos2, topic: &str) -> f32 {
-        let said = mem::take(&mut self.tip);
-        if said.is_empty() {
-            return 0.0;
+        Self {
+            ui,
+            view,
+            written,
+            orders,
+            first,
+            signs: None,
+            pointed: None,
+            tip: Vec::new(),
+            again: None,
+            sign: None,
+            goal: None,
+            lock: None,
+            idle: false,
+            small: false,
         }
-        tip::show(self.ui, self.view.set, left, topic, &said);
-        tip::ROOM
     }
 
-    /// The title of the page, and beside it where what it sets applies.
-    pub fn title(&mut self, title: &str, scope: &str) {
+    /// Whether a line is in sight, or so close that Tab may come to it next: one that is not drawn has no focus.
+    pub fn is_near(&self, line: Rect) -> bool {
+        self.ui.is_rect_visible(line.expand(NEAR))
+    }
+
+    /// The title of the page, and beside it where what it sets applies: a button when that `picks` another place.
+    pub fn title(&mut self, title: &str, (sign, scope): (char, &str), picks: bool) -> Option<Response> {
         let (set, theme) = (self.view.set, self.view.set.theme);
         let said = set.text(title, Theme::text(Face::Title, 28.0, theme.foreground), self.ui.available_width());
         let after = said.size().x;
         let rect = self.words(said, 0.0);
         let after = after + self.tip(pos2(rect.left() + after, rect.center().y), title) + 12.0;
+        let mut pressed = None;
         if !scope.is_empty() {
-            let scope = set.line(scope, Theme::text(Face::Text, TEXT_META, theme.muted), rect.width() - after - 24.0);
-            let size = scope.size() + vec2(20.0, 6.0);
+            let scope = set.line(scope, Theme::text(Face::Text, TEXT_META, theme.muted), rect.width() - after - 42.0);
+            let sign = set.icon(sign, 13.0, theme.muted);
+            let size = scope.size() + if picks { vec2(58.0, 10.0) } else { vec2(38.0, 6.0) };
             let chip = Rect::from_min_size(pos2(rect.left() + after, rect.center().y - size.y / 2.0), size);
-            let edge = Theme::hairline(theme.border);
-            self.ui.painter().rect_stroke(chip, size.y / 2.0, edge, StrokeKind::Inside);
-            let said = self.ui.interact(chip, self.ui.scope_id().with("scope"), Sense::hover());
-            said.widget_info(|| WidgetInfo::labeled(Role::Label, true, scope.text()));
-            self.ui.painter().galley(chip.min + vec2(10.0, 3.0), scope, theme.muted);
+            let id = self.ui.scope_id().with("scope");
+            if picks {
+                pressed = Some(press(self.ui, id, chip, scope.text(), Look::Outline, theme));
+                let mark = set.icon(icon::CHEVRON_DOWN, 13.0, theme.muted);
+                let at = pos2(chip.right() - 22.0, chip.center().y - mark.size().y / 2.0);
+                self.ui.painter().galley(at, mark, theme.muted);
+            } else {
+                let edge = Theme::hairline(theme.border);
+                self.ui.painter().rect_stroke(chip, size.y / 2.0, edge, StrokeKind::Inside);
+                let said = self.ui.interact(chip, id, Sense::hover());
+                said.widget_info(|| WidgetInfo::labeled(Role::Label, true, scope.text()));
+            }
+            let at = pos2(chip.left() + 10.0, chip.center().y - sign.size().y / 2.0);
+            self.ui.painter().galley(at, sign, theme.muted);
+            let at = pos2(chip.left() + 28.0, chip.center().y - scope.size().y / 2.0);
+            self.ui.painter().galley(at, scope, theme.muted);
         }
         self.ui.add_space(12.0);
+        pressed
     }
 
     /// Puts a text on the page, that far from its edge. A person can select it.
@@ -138,28 +196,14 @@ impl<'a> Form<'a> {
     pub fn card(&mut self, title: &str, inside: impl FnOnce(&mut Form)) {
         let set = self.view.set;
         if !title.is_empty() {
-            self.ui.add_space(8.0);
-            let said = set.line(title, Theme::text(Face::Title, TEXT_TITLE, set.theme.foreground), WIDE);
-            let after = PAD + said.size().x;
-            let head = self.words(said, PAD);
-            self.tip(pos2(head.left() + after, head.center().y), title);
-            if let Some((name, order)) = self.again.take() {
-                let end = head.right_center() - vec2(PAD, 0.0);
-                if icon_button(self.ui, set, end, icon::REFRESH, 14.0, name, true) {
-                    self.orders.push(order);
-                }
-            }
-            self.ui.add_space(8.0);
+            self.head(title);
         }
         let ground = self.ui.painter().add(Shape::Noop);
         let (top, width) = (self.ui.cursor().min, self.ui.available_width());
         let Self { ui, view, written, orders, .. } = self;
         inside(&mut Form::new(ui, *view, (written, orders), true));
         let rect = Rect::from_min_max(top, pos2(top.x + width, self.ui.cursor().top()));
-        let edge = Theme::hairline(set.theme.border);
-        // White is what stands out on a light page.
-        let fill = if set.theme.is_dark() { set.theme.card } else { set.theme.surface_2 };
-        self.ui.painter().set(ground, RectShape::new(rect, RADIUS_LG, fill, edge, StrokeKind::Inside));
+        self.ui.painter().set(ground, card(set.theme, rect));
         self.ui.add_space(24.0);
     }
 
@@ -173,6 +217,24 @@ impl<'a> Form<'a> {
         rect.shrink2(vec2(PAD, 0.0))
     }
 
+    /// The room of what goes on under the line above: nothing parts the two.
+    pub fn more(&mut self, tall: f32) -> Rect {
+        self.first = true;
+        let rect = self.room(tall);
+        self.first = false;
+        rect
+    }
+
+    /// How wide what is in a card is.
+    pub fn wide(&self) -> f32 {
+        self.ui.available_width() - 2.0 * PAD
+    }
+
+    /// Draws a sign before the name of each choice of the line that comes next.
+    pub fn signs(&mut self, signs: Signs) {
+        self.signs = Some(signs);
+    }
+
     /// A line: its name, what it is for under it, and the room of a control this wide at its end.
     pub fn line(&mut self, name: &str, about: &str, wide: f32) -> Rect {
         self.told(name, about, "", wide)
@@ -181,15 +243,24 @@ impl<'a> Form<'a> {
     /// The same, with a few words under its name.
     pub fn told(&mut self, name: &str, about: &str, under: &str, wide: f32) -> Rect {
         let (set, theme) = (self.view.set, self.view.set.theme);
-        let mark = if self.tip.is_empty() { 0.0 } else { tip::ROOM };
-        let room = self.ui.available_width() - 2.0 * PAD - wide - 60.0 - mark;
-        let title = set.text(name, Theme::text(Face::Medium, TEXT_HEAD, theme.foreground), room);
+        let locked = self.lock.is_some() | mem::take(&mut self.idle);
+        let sign = self.sign.take().map(|sign| set.icon(sign, 18.0, theme.muted));
+        let inset = if sign.is_some() { 30.0 } else { 0.0 };
+        let gap = if self.ui.available_width() < 480.0 { 12.0 } else { 60.0 };
+        let (face, size, least) =
+            if self.small { (Face::Text, TEXT_BODY, 38.0) } else { (Face::Medium, TEXT_HEAD, LINE) };
+        let room = self.ui.available_width() - 2.0 * PAD - wide - gap - self.tips() - inset;
+        let title = set.text(name, Theme::text(face, size, theme.foreground), room);
         let about = [about, under].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n");
         let under =
             (!about.is_empty()).then(|| set.text(&about, Theme::text(Face::Text, TEXT_META, theme.subtle), room));
         let tall = title.size().y + under.as_ref().map_or(0.0, |under| under.size().y + 2.0);
-        let rect = self.room((tall + 24.0).max(LINE));
-        let mut at = pos2(rect.left(), rect.center().y - tall / 2.0);
+        let rect = self.room((tall + if self.small { 16.0 } else { 24.0 }).max(least));
+        stay::mark(self.ui, ("line", name), rect.top());
+        if let Some(sign) = sign {
+            self.ui.painter().galley(rect.left_center() - vec2(0.0, sign.size().y / 2.0), sign, theme.muted);
+        }
+        let mut at = pos2(rect.left() + inset, rect.center().y - tall / 2.0);
         self.tip(at + vec2(title.size().x, title.size().y / 2.0), name);
         let words = under.map(|galley| (&*about, galley, theme.subtle));
         let title = (!name.is_empty()).then_some((name, title, theme.foreground));
@@ -201,22 +272,50 @@ impl<'a> Form<'a> {
             self.ui.painter().galley(at, galley, ink);
             at.y += below;
         }
+        // The lock says why under the pointer, and what it holds can only be read. Its words are as clear as any.
+        if locked {
+            self.ui.disable();
+        }
         Rect::from_min_max(pos2(rect.right() - wide, rect.top()), rect.max)
+    }
+
+    /// Controls side by side, on as many rows as they need.
+    pub fn row(&mut self, inside: impl FnOnce(&mut Form)) {
+        let Self { ui, view, written, orders, .. } = self;
+        ui.horizontal_wrapped(|ui| inside(&mut Form::new(ui, *view, (written, orders), true)));
+    }
+
+    /// The same in a card, as far from its sides as its lines.
+    pub fn inset(&mut self, inside: impl FnOnce(&mut Form)) {
+        let Self { ui, view, written, orders, .. } = self;
+        let place = ui.available_rect_before_wrap().shrink2(vec2(PAD, 0.0));
+        ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                inside(&mut Form::new(ui, *view, (written, orders), true));
+            });
+        });
     }
 
     /// Lines of their own, that a person may change or only read. The id tells them from the same ones of another.
     pub fn part(&mut self, id: impl AsIdSalt, may: bool, inside: impl FnOnce(&mut Form)) {
-        let Self { ui, view, written, orders, first, .. } = self;
+        let Self { ui, view, written, orders, first, small, .. } = self;
         let first = mem::replace(first, false);
+        let small = *small;
         ui.push_id(id, |ui| {
-            ui.add_enabled_ui(may, |ui| inside(&mut Form::new(ui, *view, (written, orders), first)));
+            ui.add_enabled_ui(may, |ui| {
+                inside(&mut Form { small, ..Form::new(ui, *view, (written, orders), first) });
+            });
         });
     }
 
-    /// A line that is on or off. Says whether the person wants the other.
-    pub fn switch(&mut self, name: &str, about: &str, on: bool) -> bool {
-        let rect = self.line(name, about, 48.0);
-        switch(self.ui, self.view.set, rect.center(), name, on)
+    /// Lines of another machine: what they say is its own, and what is asked there goes to it.
+    pub fn on(&mut self, seat: Seat, inside: impl FnOnce(&mut Form)) {
+        let Self { ui, view, written, orders, first, .. } = self;
+        let first = mem::replace(first, false);
+        view.on(seat, orders, |view, orders| {
+            ui.push_id(seat, |ui| inside(&mut Form::new(ui, *view, (written, orders), first)));
+        });
     }
 
     /// A line whose end is a button.
@@ -255,12 +354,23 @@ impl<'a> Form<'a> {
 
     /// A line that opens the rest of a list. Says whether it is open.
     pub fn unfold(&mut self, name: &str) -> bool {
+        self.unfold_as(name, name)
+    }
+
+    /// The same for a name that has a count, which does not say what it is.
+    pub fn unfold_as(&mut self, what: &str, name: &str) -> bool {
         let set = self.view.set;
         let rect = self.room(CONTROL);
-        let open = self.opens(("rest", name), rect, name);
+        let open = self.opens(("rest", what), rect, name);
         let name = set.line(name, Theme::text(Face::Text, TEXT_META, set.theme.muted), rect.width() - 40.0);
         self.ui.painter().galley(rect.left_center() - vec2(0.0, name.size().y / 2.0), name, set.theme.muted);
         open
+    }
+
+    /// Has the rest of a list open until the person shuts it.
+    pub fn begin_open(&self, name: &str) {
+        let id = self.ui.scope_id().with(("rest", name));
+        self.ui.data_mut(|data| *data.get_temp_mut_or(id, true));
     }
 
     /// A press on the whole line opens it or shuts it, and its chevron says which it is.
@@ -276,28 +386,6 @@ impl<'a> Form<'a> {
         let chevron = set.icon(if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }, 14.0, theme.muted);
         self.ui.painter().galley(rect.right_center() - vec2(20.0, chevron.size().y / 2.0), chevron, theme.muted);
         open
-    }
-
-    /// A line that only says something.
-    pub fn fact(&mut self, name: &str, value: &str) {
-        self.outcome(name, "", (value, self.view.set.theme.muted));
-    }
-
-    /// The same of something that ended in some way, with a few words under it.
-    pub fn outcome(&mut self, name: &str, under: &str, (value, ink): (&str, Color32)) {
-        let value = self.view.set.line(value, Theme::text(Face::Text, TEXT_BODY, ink), 480.0);
-        let rect = self.told(name, "", under, value.size().x);
-        self.ui.painter().galley(pos2(rect.left(), rect.center().y - value.size().y / 2.0), value, ink);
-    }
-
-    /// A paragraph in the place of the lines: there is none, or something went wrong.
-    pub fn note(&mut self, text: &str, ink: Color32) {
-        let set = self.view.set;
-        let text = set.text(text, Theme::text(Face::Text, TEXT_META, ink), self.ui.available_width() - 2.0 * PAD);
-        let rect = self.room(text.size().y + 32.0);
-        let said = self.ui.interact(rect, self.ui.scope_id().with(("note", text.text())), Sense::hover());
-        said.widget_info(|| WidgetInfo::labeled(Role::Label, true, text.text()));
-        self.ui.painter().galley(rect.left_center() - vec2(0.0, text.size().y / 2.0), text, ink);
     }
 
     /// What was asked is not there yet.

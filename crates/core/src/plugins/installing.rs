@@ -123,6 +123,8 @@ pub fn start(app: &'static App, wanted: Wanted, grants: Option<&Value>) -> Resul
         });
         let done = done.await;
         let is_done = done.as_ref().is_ok_and(|done| *done);
+        // Whoever reads that it is there may use it at once: what takes time comes before, and still has it alone.
+        let regranted = shown::regrant(app, &id);
         {
             let mut state = app.plugins.lock();
             state.jobs.remove(&id);
@@ -135,7 +137,6 @@ pub fn start(app: &'static App, wanted: Wanted, grants: Option<&Value>) -> Resul
                 state.failures.insert(id.clone(), error.problem().message);
             }
         }
-        let regranted = shown::regrant(app, &id);
         drop(held);
         shown::tell(app, &id);
         if let Err(error) = regranted.and_then(|()| programs::resume(app, &id, false)) {
@@ -164,7 +165,7 @@ async fn work(
     wanted: Wanted,
     last: Option<Installed>,
     mut stopped: watch::Receiver<bool>,
-    grant: impl FnOnce(&Wanted, Option<&Manifest>) -> Result<()>,
+    grant: impl Fn(&Wanted, Option<&Manifest>) -> Result<()>,
 ) -> Result<bool> {
     let (wanted, coming) = tokio::select! {
         brought = bring(app, wanted, last.as_ref()) => brought?,
@@ -174,13 +175,19 @@ async fn work(
     // A running program cannot be replaced everywhere, and one that answers agents finishes what it was asked.
     programs::stop(app, id, Part::App).await;
     let ran = super::gateway::drain(app, id, &wanted.manifest.version).await;
+    // A first one never has more than was ticked, however soon somebody looks. A later one that fails changes nothing.
+    if last.is_none() {
+        grant(&wanted, None)?;
+    }
     let swap = coming.activate(last.as_ref())?;
     if ran && brings::has_gateway(&wanted.manifest) {
         super::gateway::replace(app, &wanted.manifest, last.as_ref(), swap).await?;
     } else {
         swap.settle();
     }
-    grant(&wanted, last.as_ref().map(|last| &last.manifest))?;
+    if let Some(last) = &last {
+        grant(&wanted, Some(&last.manifest))?;
+    }
     Ok(true)
 }
 

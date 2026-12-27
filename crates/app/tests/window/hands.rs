@@ -1,0 +1,118 @@
+//! What a person does with the window: looks, waits, points and types.
+
+use super::{STUCK, Window};
+use app::App;
+use egui::{Event, Key, Modifiers, PointerButton, Rect, accesskit::Role};
+use egui_kittest::{
+    Harness,
+    kittest::{self, Queryable},
+};
+use std::time::{Duration, Instant};
+
+impl Window<'_> {
+    /// Lets the window live until `done`, a frame each time it asks for one. What `done` asks the core is looked at in
+    /// between too, with no frame: the window says some things to the core that no answer comes back for.
+    #[track_caller]
+    pub(super) fn until(&mut self, what: &str, done: impl Fn(&Harness<App>) -> bool) {
+        let start = Instant::now();
+        while !done(&self.harness) {
+            // Something may move without end, and keep asking for frames.
+            let left = STUCK.saturating_sub(start.elapsed());
+            assert!(!left.is_zero(), "never seen: {what}, in {:#?}", self.harness.root());
+            if self.woken.recv_timeout(left.min(Duration::from_millis(50))).is_ok() {
+                self.harness.step();
+            }
+        }
+    }
+
+    /// Lets what was written reach the core, which takes a pause in the writing.
+    pub(super) fn wait(&mut self) {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) {
+            let _ = self.woken.recv_timeout(Duration::from_millis(50));
+            self.harness.step();
+        }
+    }
+
+    #[track_caller]
+    pub(super) fn see(&mut self, text: &str) {
+        self.until(text, |window| window.query_all_by_label_contains(text).next().is_some());
+    }
+
+    #[track_caller]
+    pub(super) fn gone(&mut self, name: &str) {
+        self.until(&format!("the end of {name}"), |window| window.query_by_label(name).is_none());
+    }
+
+    /// Clicks the one thing of this kind with this name.
+    #[track_caller]
+    pub(super) fn take(&mut self, kind: Role, name: &str) {
+        self.hit(name, |window| window.query_by_role_and_label(kind, name).map(|it| it.rect()));
+    }
+
+    #[track_caller]
+    pub(super) fn click(&mut self, name: &str) {
+        self.take(Role::Button, name);
+    }
+
+    /// Clicks the last button that says this among other things.
+    #[track_caller]
+    pub(super) fn press(&mut self, text: &str) {
+        let says = || kittest::By::new().role(Role::Button).label_contains(text);
+        self.hit(text, |window| window.query_all(says()).last().map(|button| button.rect()));
+    }
+
+    /// Clicks what is at this place once it stays there: the news of the core can move it away from the pointer, and
+    /// something else would take the click.
+    #[track_caller]
+    pub(super) fn hit(&mut self, what: &str, place: impl Fn(&Harness<App>) -> Option<Rect>) {
+        let start = Instant::now();
+        let pos = loop {
+            self.until(what, |window| place(window).is_some());
+            let at = place(&self.harness).unwrap();
+            self.harness.event(Event::PointerMoved(at.center()));
+            self.harness.step();
+            if place(&self.harness) == Some(at) {
+                break at.center();
+            }
+            assert!(start.elapsed() < STUCK, "{what} never stays at its place");
+        };
+        for pressed in [true, false] {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            self.harness.event(Event::PointerButton { pos, button, pressed, modifiers });
+        }
+        self.harness.step();
+    }
+
+    /// A key asks for no frame by itself here.
+    #[track_caller]
+    pub(super) fn key(&mut self, with: Modifiers, key: Key) {
+        self.harness.key_press_modifiers(with, key);
+        self.harness.step();
+    }
+
+    #[track_caller]
+    pub(super) fn hover(&mut self, name: &str) {
+        self.see(name);
+        self.harness.get_by_role_and_label(Role::Button, name).hover();
+        self.harness.step();
+        self.harness.step();
+    }
+
+    /// Asks something, and lets the agent say it again.
+    #[track_caller]
+    pub(super) fn ask(&mut self, text: &str) {
+        self.write(text);
+        // The rail of the prompts says it too, on a button.
+        let said = || kittest::By::new().role(Role::Label).label_contains(text);
+        self.until("the question and its answer", |window| window.query_all(said()).count() == 2);
+        self.gone("Stop");
+    }
+
+    #[track_caller]
+    pub(super) fn write(&mut self, text: &str) {
+        self.harness.get_by_role(Role::MultilineTextInput).type_text(text);
+        self.harness.step();
+        self.key(Modifiers::NONE, Key::Enter);
+    }
+}

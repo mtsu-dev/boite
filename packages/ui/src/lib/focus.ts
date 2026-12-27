@@ -6,13 +6,17 @@
 
 import { untrack } from 'svelte';
 import { touchScreen } from './device';
+import { closeAgentMerge } from './agent-merge.svelte';
 import { closeSnoozePicker } from './snooze-request.svelte';
 import { closeThreadExport } from './thread-export-request.svelte';
+
+/** A field text is written in. */
+export const TEXT_FIELD = 'textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file]):not([type=color]):not([type=hidden]):not([type=image]), [contenteditable]:not([contenteditable=false])';
 
 /** Automatic focus must not summon a touch keyboard. Keep existing typing uninterrupted. */
 export function focusInitial(preferred: HTMLElement | null | undefined, fallback?: HTMLElement | null): boolean {
   if (preferred && document.activeElement === preferred) return true;
-  const editsText = preferred?.matches('textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file]):not([type=color]):not([type=hidden]):not([type=image]), [contenteditable]:not([contenteditable=false])');
+  const editsText = preferred?.matches(TEXT_FIELD);
   const target = touchScreen() && editsText ? fallback : preferred;
   target?.focus({ preventScroll: true });
   return !!target && document.activeElement === target;
@@ -37,6 +41,8 @@ function leaveChat(): void {
   // Asked for, and its code still on its way: it would open over Settings.
   closeThreadExport();
   closeSnoozePicker();
+  // No native modal, so no cancel reached it above.
+  closeAgentMerge();
   const held = document.activeElement;
   if (held instanceof HTMLElement && !held.closest('.settings-layer')) held.blur();
 }

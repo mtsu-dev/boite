@@ -43,9 +43,10 @@ export class ProjectHold {
   /**
    * A card's rows in the order last drawn, while held: a click that reads or opens a conversation changes its rank,
    * and the row stays put until the pointer leaves. A row that left the list goes; a new one takes its live index.
-   * A change of `shape` (the pins) is the user's own and applies at once.
+   * A change of `shape` (the pins) is the user's own and applies at once. `last` sends new rows to the end, in the
+   * order they came, where they push none of the others, and one that comes back is new (Activity).
    */
-  order<T>(list: string, live: T[], keyOf: (row: T) => string, shape = ''): T[] {
+  order<T>(list: string, live: T[], keyOf: (row: T) => string, shape = '', last = false): T[] {
     const drawn = this.#rows.get(list);
     if (!this.held || drawn?.shape !== shape) {
       this.#rows.set(list, { shape, keys: live.map(keyOf) });
@@ -53,6 +54,8 @@ export class ProjectHold {
     }
     const rows = new Map(live.map(row => [keyOf(row), row] as const));
     const known = new Set(drawn.keys);
+    if (last) drawn.keys = [...drawn.keys.filter(key => rows.has(key)), ...[...rows.keys()].filter(key => !known.has(key))];
+    if (last) return drawn.keys.map(key => rows.get(key) as T);
     const held: T[] = drawn.keys.flatMap(key => rows.has(key) ? [rows.get(key) as T] : []);
     live.forEach((row, index) => { if (!known.has(keyOf(row))) held.splice(Math.min(index, held.length), 0, row); });
     return held;

@@ -2163,6 +2163,38 @@ test('a place read inside a long message is saved by message with its row, and o
   expect(live.readingPositions.get('t-heavy')?.anchor).toEqual({ id: giant.id, offset: -30, row: first });
 });
 
+test('a place read on a letter from another agent is saved by the message above it, which the core knows', async ({ ready }) => {
+  const { store: live } = await ready({ delayMs: 0 });
+  await live.open('t-trace');
+  const thread = live.openThread!;
+  thread.memoryEvents = [];
+  const said = (id: string, createdAt: number): Message => ({ id, threadId: thread.id, turnId: id, role: 'assistant', state: 'complete', createdAt, parts: [{ type: 'text', text: id }] });
+  thread.messages = [said('m-first', 10), said('m-above', 20), said('m-below', 40)];
+  const self = { coreId: 'core-local', threadId: thread.id };
+  live.coordination = {
+    self, config: { mode: 'brief', resources: '', remote: true, paused: false }, sent: 0, sendLimit: null, wakes: 0, wakeLimit: null,
+    messages: [{
+      id: 'ltr_1', from: { coreId: 'core-remote', threadId: 'remote-agent', title: 'Agent', machine: 'PC', resources: '', status: 'idle', mode: 'brief' },
+      to: self, toTitle: 'Agent', text: 'Wait before restart.', replyTo: null, createdAt: 30, expiresAt: 1000, status: 'delivered', error: null
+    }]
+  };
+  stubLayout(6_000);
+  // The letter is the first row that reaches the viewport.
+  const letter = 'coordination:ltr_1', measured = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    const mid = this instanceof HTMLElement ? this.dataset['mid'] : undefined;
+    return mid ? new DOMRect(0, mid === letter ? -30 : mid === 'm-below' ? 370 : -900, 800, 400) : new DOMRect(0, 0, 800, VIEW_HEIGHT);
+  };
+  onTestFinished(() => { Element.prototype.getBoundingClientRect = measured; });
+  live.readingPositions.set(thread.id, { top: 900, pinned: false, heights: new Map() });
+  running = mount(MessageList, { target: document.body, props: { store: live, threadId: thread.id, messages: thread.messages } });
+  await settle();
+  expect(rowsDrawn().map(node => node.dataset['mid'])).toContain(letter);
+  document.querySelector<HTMLElement>('[data-testid=timeline]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  await unmount(running!); running = null;
+  expect(live.readingPositions.get(thread.id)?.anchor).toEqual({ id: 'm-above', offset: -30, row: letter });
+});
+
 test('a phone keeps the buttons under the last prompt and answer, shows another prompt\'s on a tap and offers no fork', async ({ ready }) => {
   window.localStorage.clear();
   vi.stubGlobal('matchMedia', (media: string) => Object.assign(new EventTarget(), { media, matches: media.includes('max-width: 720px'), onchange: null, addListener() {}, removeListener() {} }));

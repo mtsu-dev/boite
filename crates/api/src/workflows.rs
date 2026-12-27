@@ -174,6 +174,9 @@ pub struct Run {
     pub template_id: Option<String>,
     /// Whether the conversation was told how it ended.
     pub delivered: bool,
+    /// Why it was not told yet of one that is over, when it has to wait for a person.
+    #[serde(default, skip_serializing_if = "none")]
+    pub delivery_error: Option<String>,
     /// The failures it was told of while other steps ran, as `key@finishedAt`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures_noticed: Vec<String>,

@@ -125,7 +125,7 @@ impl Agent {
     fn record(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
         let (app, acked) = (self.app, self.acked);
         let Self { run, codec, .. } = self;
-        let (saved, stdin) = app.write(|tx| {
+        let (saved, stdin) = run.change(app, |run, tx| {
             let Out { events, mut stdin } = ask(run, &mut **codec, tx)?;
             events.into_iter().try_for_each(|event| run.apply(tx, event))?;
             if take(&mut run.unwanted) {

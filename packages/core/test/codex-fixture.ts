@@ -25,6 +25,13 @@ const USAGE_DRAIN_MS = USAGE_DRAIN.ms;
  */
 export function holdUsageDrain(): void { USAGE_DRAIN.ms = 30_000; }
 
+/** Keeps the usage a fake turn sends after its completion until the returned call. Set it before the turn starts. */
+export function holdLateUsage(): () => void {
+  const gate = join(harness!.dataDir, 'usage-ready');
+  process.env['CODEX_FAKE_USAGE_GATE'] = gate;
+  return () => writeFileSync(gate, 'ready');
+}
+
 /** After each test of a file that shares this fixture. */
 export async function closeCodexCore(): Promise<void> {
   const open = harness;

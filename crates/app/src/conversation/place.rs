@@ -24,7 +24,9 @@ pub(super) fn arrange(
         Place::End => (last, view - height(last) + moved),
         Place::At(item, top) => (item.min(last), top + moved),
     };
-    // Twice at most: a place past the end starts again from the end.
+    // A place past the end starts again from the end. Once, as sums of heights that are no whole pixels never quite
+    // come back to where they began.
+    let mut is_from_end = *place == Place::End && moved <= 0.0;
     loop {
         while top > 0.0 && item > 0 {
             item -= 1;
@@ -44,8 +46,8 @@ pub(super) fn arrange(
         }
         let short = view - bottom;
         if next == count && short >= 0.0 && !(item == 0 && top >= 0.0) {
-            if short > 0.0 {
-                (item, top) = (last, view - height(last));
+            if short > 0.0 && !is_from_end {
+                (item, top, is_from_end) = (last, view - height(last), true);
                 continue;
             }
             *place = Place::End;
@@ -94,6 +96,25 @@ mod tests {
         assert_eq!(place, Place::End);
         assert_eq!(seen(&mut place, 5.0, &[20.0, 30.0]), [(0, 0.0), (1, 20.0)], "what fits starts at the top");
         assert_eq!(place, Place::End);
+    }
+
+    #[test]
+    fn it_comes_to_an_end_whatever_the_heights() {
+        let mut place = Place::End;
+        for step in 1..2000_u16 {
+            let heights = [80.3, 33.3, 9.1, 11.3].map(|height| height + f32::from(step) / 700.0);
+            let mut measured = 0;
+            for moved in [0.0, 3.3, -500.0] {
+                let all = arrange(&mut place, moved, 4, 100.0, |item| {
+                    measured += 1;
+                    assert!(measured < 60, "it turns in circles at {heights:?}");
+                    heights[item]
+                });
+                let (last, top) = *all.last().unwrap();
+                let short = 100.0 - top - heights[last];
+                assert!(moved > 0.0 || last == 3 && short.abs() < 0.001, "it is {short} from the end");
+            }
+        }
     }
 
     #[test]

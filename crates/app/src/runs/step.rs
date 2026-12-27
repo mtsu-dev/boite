@@ -2,6 +2,7 @@
 
 use super::{CARD, Fold, Line, THINKING, card, file, label};
 use crate::{
+    decision::Verdict,
     diff,
     said::Scene,
     sheet::{Sheet, meta},
@@ -14,7 +15,7 @@ use crate::{
 };
 use api::{
     Time,
-    messages::{Decision, Part, Tool, ToolStatus},
+    messages::{Part, Tool, ToolStatus},
     steps::Deed,
 };
 use std::{
@@ -22,14 +23,18 @@ use std::{
     slice,
 };
 
+/// What a tool gave to look at.
+const DOCUMENTS: [Text; 2] = [Text("{} doc", "{} doc"), Text("{} docs", "{} docs")];
 const EXIT_CODE: Text = Text("Exit code {}", "Code de sortie {}");
 
 pub(super) struct Step<'a> {
     pub(super) from: Source,
     part: &'a Part,
     pub(super) about: About,
-    pub(super) verdict: Option<Decision>,
+    pub(super) verdict: Option<Verdict>,
     pub(super) live: bool,
+    /// It is open until they fold it.
+    unfolded: bool,
 }
 
 /// The steps of a run, in a turn that goes on or not. What was asked for a call is said on its line, and one that waits
@@ -38,14 +43,14 @@ pub(super) fn steps<'a>(words: &Words, message: &'a Message, run: &[usize], goes
     let parts = &message.parts;
     let mut asked = HashMap::new();
     for at in run {
-        let Part::Permission { tool_name, decision, .. } = &parts[*at] else {
+        let Part::Permission { tool_name, decision, unanswered, .. } = &parts[*at] else {
             continue;
         };
         let fits = |call: &&usize| {
             matches!(&parts[**call], Part::Tool(tool) if tool.name == *tool_name) && !asked.contains_key(*call)
         };
         let call = run.iter().filter(|call| *call < at).rfind(fits).or_else(|| run.iter().find(fits));
-        asked.insert(*call.unwrap_or(at), *decision);
+        asked.insert(*call.unwrap_or(at), Verdict::of(*decision, *unanswered));
     }
     let step = |index: &usize| {
         let verdict = asked.get(index).copied();
@@ -65,6 +70,8 @@ pub(super) fn steps<'a>(words: &Words, message: &'a Message, run: &[usize], goes
             verdict: verdict.flatten(),
             // What a stop cut may never have said that it ended.
             live: live && goes && !matches!(part, Part::Permission { .. }),
+            // What the person ran themselves is there to be read.
+            unfolded: matches!(part, Part::Tool(call) if call.user_run.is_some()),
         })
     };
     run.iter().filter_map(step).collect()
@@ -79,10 +86,19 @@ impl Step<'_> {
         self.call().is_some_and(|call| matches!(call.status, ToolStatus::Error | ToolStatus::Denied))
     }
 
-    /// What the person ran themselves is there to be read: it is open until they fold it.
+    /// What was decided of a call that is not there, with the name of its tool.
+    pub(super) fn answered(&self) -> Option<(Verdict, &str)> {
+        let Part::Permission { tool_name, .. } = self.part else { return None };
+        Some((self.verdict?, tool_name))
+    }
+
     fn is_open(&self, folds: &HashSet<Fold>) -> bool {
-        let own = self.call().is_some_and(|call| call.user_run.is_some());
-        folds.contains(&Fold::Step(self.from)) != own
+        folds.contains(&Fold::Step(self.from)) != self.unfolded
+    }
+
+    /// Has what changed a file open.
+    pub(super) fn unfold(&mut self) {
+        self.unfolded |= self.call().is_some_and(tool::edits);
     }
 
     pub(super) const fn times(&self) -> (Option<Time>, Option<Time>) {
@@ -139,13 +155,21 @@ impl Step<'_> {
         match (self.about.changed, self.call()) {
             ((0, 0), Some(call)) if tool::deed(call) != Deed::Command => {
                 let count = call.lines.filter(|lines| *lines > 0).map(|lines| set.words.lines(lines));
-                line.add(8.0, meta(set, count.unwrap_or_default(), theme.suggestion));
+                let made = call.documents.len();
+                let made = (made > 0).then(|| set.words.fill(DOCUMENTS[usize::from(made > 1)], made));
+                match (count, made) {
+                    (Some(count), _) => line.add(8.0, meta(set, count, theme.suggestion)),
+                    (None, Some(made)) => line.badge(8.0, &made),
+                    _ => {}
+                }
             }
             (changed, _) if tally => line.add(8.0, diff::tally(set, changed)),
             _ => {}
         }
         line.verdict(self.verdict);
-        if let Some(call) = self.call().filter(|_| self.failed() && self.verdict != Some(Decision::Deny)) {
+        if let Some(call) =
+            self.call().filter(|_| self.failed() && self.verdict.is_none_or(|verdict| verdict == Verdict::Allowed))
+        {
             let why = match (call.status, call.exit_code) {
                 (ToolStatus::Denied, _) => set.words.say(DENIED).into(),
                 (_, Some(code)) if code != 0 => set.words.fill(EXIT_CODE, code),

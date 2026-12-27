@@ -6,21 +6,25 @@ use crate::{
     card::tile,
     cut,
     order::State,
+    search::Sought,
     sheet::{Look, Setter, press},
-    state,
-    texts::{CLOSE, OPEN, Text},
+    spelling, state,
+    texts::{CLOSE, OPEN, RETRY, Text},
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
 };
 use api::projects::Project;
 use egui::{
-    Align2, Color32, FontId, Frame, Galley, Id, Key, Margin, Modal, Modifiers, Rect, RichText, ScrollArea, Sense,
-    StrokeKind, TextEdit, TextFormat, Ui, pos2, text::LayoutJob, vec2,
+    Align2, Color32, FontId, Frame, Galley, Id, Key, Margin, Modal, Modifiers, Rect, RichText, Role, ScrollArea, Sense,
+    StrokeKind, TextEdit, TextFormat, Ui, WidgetInfo, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 use std::sync::Arc;
 
 const MOVE_ON: Text = Text("Move", "Naviguer");
 const ENTER: Text = Text("Enter", "Entrée");
 const ESCAPE: Text = Text("Esc", "Échap");
+const RESULTS: Text = Text("Back to results", "Retour aux résultats");
 const NOTHING: Text = Text("Nothing matches.", "Rien ne correspond.");
 const WIDE: f32 = 558.0;
 const HEAD: f32 = 52.0;
@@ -31,7 +35,15 @@ const GROUP: f32 = 32.0;
 #[derive(Default)]
 pub struct Palette {
     pub written: String,
+    /// The one place that is looked in, when it is not everywhere.
+    pub within: Option<String>,
+    /// What could not be looked through, and whether a person can have it tried again.
+    pub missed: Option<(String, bool)>,
+    /// They did.
+    pub again: bool,
+    /// The line that is taken with Enter, and which it is once the person moved: others may come before it meanwhile.
     at: usize,
+    chosen: Option<Id>,
 }
 
 /// One thing to take, and what it gives.
@@ -41,12 +53,16 @@ pub struct Line<'a> {
     /// The project whose tile it has, or none for what has a mark.
     pub project: Option<&'a Project>,
     pub mark: char,
+    /// The ground and the accent of a palette, in the place of a mark.
+    pub sample: Option<[Color32; 2]>,
     pub title: &'a str,
     /// After the title, as long as there is room.
     pub beside: &'a str,
     /// Under the title.
     pub about: String,
     pub end: &'a str,
+    /// The machine it is on, by its sign and its name, when that is to be said.
+    pub machine: Option<(char, &'a str)>,
     /// When it was last spoken in, or the keys that do the same.
     pub last: String,
     pub state: State,
@@ -61,10 +77,12 @@ impl Default for Line<'_> {
             group: "",
             project: None,
             mark: icon::FOLDER_PLUS,
+            sample: None,
             title: "",
             beside: "",
             about: String::new(),
             end: "",
+            machine: None,
             last: String::new(),
             state: State::Rests,
             on: false,
@@ -74,15 +92,20 @@ impl Default for Line<'_> {
 }
 
 impl Line<'_> {
+    /// Which it is, wherever it stands and whatever it is among.
+    fn id(&self) -> Id {
+        Id::unique(("line", self.title, format!("{:?}", self.order)))
+    }
+
     fn height(&self) -> f32 {
         if self.about.is_empty() { 32.0 } else { 48.0 }
     }
 }
 
 impl Palette {
-    /// Goes back to the first line: what is found is something else.
-    pub fn begin(&mut self) {
-        self.at = 0;
+    /// Looks for something else, from the first line.
+    pub fn begin(&mut self, written: String) {
+        (self.written, self.at, self.chosen) = (written, 0, None);
     }
 
     /// Draws it with what `find` has for what is written. Says whether it stays.
@@ -100,15 +123,21 @@ impl Palette {
         let shown = Modal::new(id).area(area).frame(frame).show(ui.ctx(), |ui| {
             let key = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
             let (up, down, enter) = (key(Key::ArrowUp), key(Key::ArrowDown), key(Key::Enter));
-            self.field(ui, set, hint);
+            self.field(ui, set, hint, orders);
             let mut lines = find(self.written.trim());
-            self.at = match (up, down, lines.len()) {
-                (_, _, 0) => 0,
-                (true, _, count) => (self.at + count - 1) % count,
-                (_, true, count) => (self.at + 1) % count,
-                (_, _, count) => self.at.min(count - 1),
-            };
-            let pressed = self.list(ui, set, &lines, up || down);
+            // What the person has now is where they begin.
+            let now = lines.iter().find(|line| line.on).filter(|_| self.chosen.is_none() && self.written.is_empty());
+            let begins = now.map(|line| self.chosen = Some(line.id())).is_some();
+            self.at = self.place(&lines);
+            if up || down {
+                let count = lines.len().max(1);
+                self.at = (self.at + if up { count - 1 } else { 1 }) % count;
+                self.chosen = lines.get(self.at).map(Line::id);
+            }
+            let pressed = self.list(ui, set, &lines, up || down || begins);
+            if let Some((said, again)) = &self.missed {
+                self.again = missed(ui, set, said, *again);
+            }
             foot(ui, set);
             let taken = pressed.or(enter.then_some(self.at)).filter(|at| *at < lines.len());
             taken.map(|at| orders.push(lines.swap_remove(at).order)).is_some()
@@ -116,19 +145,41 @@ impl Palette {
         !(shown.inner || shown.should_close())
     }
 
-    fn field(&mut self, ui: &mut Ui, set: &Setter, hint: &str) {
+    /// Where the line that was chosen is now. The first is taken while none is, or when it is gone.
+    fn place(&self, lines: &[Line]) -> usize {
+        let Some(chosen) = self.chosen else { return 0 };
+        let is_there = |line: &Line| line.id() == chosen;
+        if lines.get(self.at).is_some_and(is_there) {
+            return self.at;
+        }
+        lines.iter().position(is_there).unwrap_or(0)
+    }
+
+    fn field(&mut self, ui: &mut Ui, set: &Setter, hint: &str, orders: &mut Vec<Order>) {
         let theme = set.theme;
         let place = ui.allocate_response(vec2(WIDE, HEAD), Sense::hover()).rect;
-        let mark = set.icon(icon::SEARCH, 16.0, theme.muted);
+        let mark = if self.within.is_some() { icon::ARROW_LEFT } else { icon::SEARCH };
+        let mark = set.icon(mark, 16.0, theme.muted);
+        let mut left = place.left() + 44.0;
+        if let Some(name) = &self.within {
+            let name = set.line(name, Theme::text(Face::Text, TEXT_BODY, theme.foreground), 180.0);
+            let back = Rect::from_min_size(place.min + vec2(12.0, 10.0), vec2(name.size().x + 42.0, HEAD - 20.0));
+            let (said, id) = (set.words.say(RESULTS), Id::unique("palette back"));
+            if press(ui, id, back, said, Look::Outline, theme).on_hover_text(said).clicked() {
+                orders.push(Order::Seek(Sought::Conversation));
+            }
+            ui.painter().galley(pos2(left, back.center().y - name.size().y / 2.0), name, theme.foreground);
+            left = back.right() + 12.0;
+        }
         ui.painter().galley(pos2(place.left() + 27.0, place.center().y) - mark.size() / 2.0, mark, theme.muted);
         ui.painter().hline(place.x_range(), place.bottom(), Theme::hairline(theme.border));
-        let inside = Rect::from_min_max(pos2(place.left() + 44.0, place.top() + 16.0), place.max - vec2(18.0, 12.0));
+        let inside = Rect::from_min_max(pos2(left, place.top() + 16.0), place.max - vec2(18.0, 12.0));
         let edit = TextEdit::singleline(&mut self.written).id(Id::unique("palette field")).frame(Frame::NONE);
         let edit = edit.margin(Margin::ZERO).font(FontId::proportional(TEXT_TITLE)).text_color(theme.foreground);
         let hint = RichText::new(hint).color(theme.suggestion).size(TEXT_TITLE);
         let field = ui.place(inside, edit.hint_text(hint).desired_width(inside.width()));
         if field.changed() {
-            self.at = 0;
+            self.chosen = None;
         }
         if !field.has_focus() {
             field.request_focus();
@@ -149,7 +200,12 @@ impl Palette {
                 for (number, line) in lines.iter().enumerate() {
                     if line.group != group {
                         group = line.group;
-                        let place = ui.allocate_response(vec2(WIDE - 12.0, GROUP), Sense::hover()).rect;
+                        let tall = if group.is_empty() { 9.0 } else { GROUP };
+                        let place = ui.allocate_response(vec2(WIDE - 12.0, tall), Sense::hover()).rect;
+                        if group.is_empty() {
+                            let line = Theme::hairline(set.theme.border);
+                            ui.painter().hline(place.x_range(), place.center().y, line);
+                        }
                         let said = Theme::text(Face::Title, TEXT_META, set.theme.muted);
                         let said = set.line(group, said, place.width());
                         let corner = pos2(place.left() + 12.0, place.center().y - said.size().y / 2.0);
@@ -170,21 +226,28 @@ impl Palette {
 
     fn line(&mut self, ui: &Ui, set: &Setter, place: Rect, (number, line): (usize, &Line)) -> bool {
         let theme = set.theme;
-        let pressed = press(ui, Id::unique(("line", number)), place, line.title, Look::Drawn, theme);
-        if !line.about.is_empty() {
-            ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(&*line.about));
+        let pressed = press(ui, line.id(), place, line.title, Look::Drawn, theme);
+        let machine = line.machine.map_or("", |(_, name)| name);
+        let about = [&*line.about, machine].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+        if !about.is_empty() {
+            ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(&*about));
         }
         if pressed.hovered() && ui.input(|input| input.pointer.is_moving()) {
-            self.at = number;
+            (self.at, self.chosen) = (number, Some(pressed.id));
         }
         let ground = if number == self.at { theme.surface_2.blend(theme.accent_soft) } else { theme.surface_2 };
         ui.painter().rect_filled(place, RADIUS_SM, ground);
         let (left, middle) = (place.left(), place.center().y);
-        match line.project {
-            Some(project) => tile(ui, set, project, pos2(left + 20.0, middle)),
-            None => {
+        let sign = pos2(left + 20.0, middle);
+        match (line.project, line.sample) {
+            (Some(project), _) => tile(ui, set, project, sign),
+            (None, Some([ground, accent])) => {
+                ui.painter().circle(sign, 8.0, ground, Theme::hairline(theme.edge));
+                ui.painter().circle_filled(sign, 3.5, accent);
+            }
+            (None, None) => {
                 let mark = set.icon(line.mark, 14.0, theme.muted);
-                ui.painter().galley(pos2(left + 20.0, middle) - mark.size() / 2.0, mark, theme.muted);
+                ui.painter().galley(sign - mark.size() / 2.0, mark, theme.muted);
             }
         }
         let end = pos2(place.right() - 18.0, middle);
@@ -195,10 +258,23 @@ impl Palette {
         state::mark(ui, set, line.state, end);
         let marked = line.on || !matches!(line.state, State::Rests | State::New);
         let mut right = if marked { end.x - 14.0 } else { end.x + 6.0 };
-        for said in [&*line.last, line.end].into_iter().filter(|said| !said.is_empty()) {
-            let said = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), 160.0);
+        let format = Theme::text(Face::Text, TEXT_META, theme.muted);
+        let last = Some(&line.last).filter(|last| !last.is_empty());
+        let last = last.map(|last| set.line(last, format.clone(), 160.0));
+        let looked = (&*self.written, theme.accent_soft);
+        let end = Some(line.end).filter(|end| !end.is_empty()).map(|end| found(set, end, looked, format, 160.0));
+        for said in last.into_iter().chain(end) {
             right -= said.size().x;
             ui.painter().galley(pos2(right, middle - said.size().y / 2.0), said, theme.muted);
+            right -= 8.0;
+        }
+        if let Some((sign, name)) = line.machine {
+            let said = found(set, name, looked, Theme::text(Face::Text, TEXT_META, theme.muted), 120.0);
+            let sign = set.icon(sign, 13.0, theme.muted);
+            right -= said.size().x;
+            ui.painter().galley(pos2(right, middle - said.size().y / 2.0), said, theme.muted);
+            right -= 17.0;
+            ui.painter().galley(pos2(right, middle - sign.size().y / 2.0), sign, theme.muted);
             right -= 8.0;
         }
         right += 8.0;
@@ -209,13 +285,13 @@ impl Palette {
             (line.beside, Face::Text, TEXT_META, theme.muted, above),
             (&line.about, Face::Text, TEXT_META, theme.muted, middle + 9.5),
         ] {
-            let said = found(set, said, &self.written, (Theme::text(face, size, ink), theme.accent_soft));
+            let said = found(set, said, looked, Theme::text(face, size, ink), f32::INFINITY);
             let from_here = if middle == above { from } else { left + 38.0 };
             let half = said.size().y / 2.0;
             from = from_here + said.size().x + 10.0;
             let row = Rect::from_min_max(pos2(from_here, middle - half), pos2(right - 12.0, middle + half));
             if row.width() > 20.0 {
-                cut::line(ui, said, row, ground);
+                cut::line(ui, said, row);
             }
         }
         pressed.clicked()
@@ -223,25 +299,41 @@ impl Palette {
 }
 
 /// A line whose parts that were looked for have a ground of their own.
-fn found(set: &Setter, text: &str, written: &str, (format, ground): (TextFormat, Color32)) -> Arc<Galley> {
-    let mut job = LayoutJob::default();
-    let words: Vec<_> = written.split_whitespace().map(str::to_lowercase).collect();
-    let (low, mut at) = (text.to_lowercase(), 0);
-    // A letter whose small one has another length would move the places.
-    while at < text.len() && low.len() == text.len() {
-        let next = words.iter().filter_map(|word| Some((at + low.get(at..)?.find(&**word)?, word.len())));
-        let Some((from, long)) = next.min_by_key(|(from, long)| (*from, std::cmp::Reverse(*long))) else {
-            break;
-        };
-        let (Some(before), Some(word)) = (text.get(at..from), text.get(from..from + long)) else {
-            break;
-        };
-        job.append(before, 0.0, format.clone());
-        job.append(word, 0.0, TextFormat { background: ground, ..format.clone() });
-        at = from + long;
+fn found(set: &Setter, text: &str, looked: (&str, Color32), format: TextFormat, wide: f32) -> Arc<Galley> {
+    let (written, background) = looked;
+    let (mut job, mut at) = (LayoutJob::default(), 0);
+    for place in spelling::places(text, written) {
+        job.append(&text[at..place.start], 0.0, format.clone());
+        job.append(&text[place.clone()], 0.0, TextFormat { background, ..format.clone() });
+        at = place.end;
     }
-    job.append(text.get(at..).unwrap_or_default(), 0.0, format);
+    job.append(&text[at..], 0.0, format);
+    job.wrap = TextWrapping::truncate_at_width(wide);
     set.job(job)
+}
+
+/// What could not be looked through. Says whether a person wants it tried again.
+fn missed(ui: &mut Ui, set: &Setter, said: &str, again: bool) -> bool {
+    let theme = set.theme;
+    let place = ui.allocate_response(vec2(WIDE, FOOT), Sense::hover()).rect;
+    ui.painter().hline(place.x_range(), place.top(), Theme::hairline(theme.border));
+    let (mut right, middle) = (place.right() - 18.0, place.center().y);
+    let mut pressed = false;
+    if again {
+        let does = set.line(set.words.say(RETRY), Theme::text(Face::Text, TEXT_META, theme.foreground), 160.0);
+        let button = vec2(does.size().x + 20.0, 26.0);
+        let button = Rect::from_min_size(pos2(right - button.x, middle - 13.0), button);
+        pressed = press(ui, Id::unique("palette again"), button, set.words.say(RETRY), Look::Outline, theme).clicked();
+        ui.painter().galley(button.center() - does.size() / 2.0, does, theme.foreground);
+        right = button.left() - 12.0;
+    }
+    let line = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), right - place.left() - 18.0);
+    let at = pos2(place.left() + 18.0, middle - line.size().y / 2.0);
+    let heard = ui.interact(Rect::from_min_size(at, line.size()), Id::unique("palette missed"), Sense::hover());
+    heard.widget_info(|| WidgetInfo::labeled(Role::Status, true, said));
+    heard.on_hover_text(said);
+    ui.painter().galley(at, line, theme.muted);
+    pressed
 }
 
 /// The keys that work here.
@@ -271,10 +363,4 @@ fn foot(ui: &mut Ui, set: &Setter) {
         ui.painter().galley(pos2(left, place.center().y - said.size().y / 2.0), said, theme.muted);
         left += width + 16.0;
     }
-}
-
-/// Whether a text has every word that is written.
-pub fn answers(text: &str, written: &str) -> bool {
-    let text = text.to_lowercase();
-    written.split_whitespace().all(|word| text.contains(&word.to_lowercase()))
 }

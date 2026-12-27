@@ -125,10 +125,12 @@
     catch (error) { store.error = fill(strings.quotas.alertFailed, { error: errorText(error) }); return false; }
   }
 
-  async function monitor(accountId: string, enabled: boolean) {
-    if (!store.client) return;
-    try { await reader.configure(store.client, accountId, enabled); }
-    catch (error) { store.error = errorText(error); }
+  /** A refusal can land once the page was left, or shows another machine: it names its provider (the page blurs account names), on the machine asked. */
+  async function monitor({ accountId, providerName }: AccountQuota, enabled: boolean) {
+    const asked = store;
+    if (!asked.client) return;
+    try { await reader.configure(asked.client, accountId, enabled); }
+    catch (error) { asked.error = fill(strings.quotas.trackedFailed, { provider: providerName, error: errorText(error) }); }
   }
 </script>
 
@@ -200,7 +202,7 @@
             <label class="track-row">
               <ProviderLogo providerId={row.providerId} size={16} />
               <span class="who"><span class="provider">{row.providerName}</span><span class="account">{account}</span></span>
-              <SettingSwitch data-testid="quota-monitor" data-account-id={row.accountId} aria-label="{row.providerName} · {account}" checked={row.enabled} onchange={(event) => void monitor(row.accountId, event.currentTarget.checked)} />
+              <SettingSwitch data-testid="quota-monitor" data-account-id={row.accountId} aria-label="{row.providerName} · {account}" checked={row.enabled} onchange={(event) => void monitor(row, event.currentTarget.checked)} />
             </label>
             {#if entry}<AccountRename {store} account={entry} />{/if}
           </div>

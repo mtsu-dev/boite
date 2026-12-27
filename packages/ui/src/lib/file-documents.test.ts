@@ -113,6 +113,82 @@ describe('a file document', () => {
   });
 });
 
+describe('a file that somebody else writes', () => {
+  /** A file on a disk that anybody may write. */
+  async function opened(text: string) {
+    const disk = { text }, sent: string[] = [];
+    const document = new FileDocument(() => {});
+    const read = async () => disk.text;
+    const look = async () => ({ text: disk.text });
+    await document.read(read, same);
+    const send = async (next: string) => { sent.push(next); disk.text = next; return ok(next); };
+    return { disk, sent, document, read, look, save: (next: string) => document.save(next, send, look) };
+  }
+
+  test('a save leaves nothing over what somebody else wrote until the person chose', async () => {
+    const { disk, sent, document, save } = await opened('one');
+    document.edit('mine');
+    disk.text = 'theirs';
+    expect((await save('mine')).answer).toMatchObject({ ok: false, changed: true });
+    expect([disk.text, document.draft, document.changed]).toEqual(['theirs', 'mine', true]);
+    // Asked again without a choice, and written once more after it: each is a new question.
+    expect((await save('mine')).answer.ok).toBe(false);
+    document.keepMine();
+    disk.text = 'theirs again';
+    expect((await save('mine')).answer.ok).toBe(false);
+    document.keepMine();
+    expect((await save('mine')).answer.ok).toBe(true);
+    expect([sent, document.draft, document.changed]).toEqual([['mine'], null, false]);
+  });
+
+  test('a read under an edit tells of it, and the edit given up leaves what they wrote', async () => {
+    const { disk, document, read } = await opened('one');
+    document.edit('mine');
+    disk.text = 'theirs';
+    await document.read(read, same);
+    expect([document.disk, document.changed]).toEqual(['one', true]);
+    document.edit(null);
+    expect([document.disk, document.changed]).toEqual(['theirs', false]);
+    // They wrote what the person typed: there is nothing to choose.
+    document.edit('both');
+    disk.text = 'both';
+    await document.read(read, same);
+    expect([document.draft, document.changed]).toEqual([null, false]);
+  });
+
+  test('a write whose answer was lost is this person\'s own, and what is no text is somebody else\'s', async () => {
+    const { disk, sent, document, look, save } = await opened('one');
+    document.edit('two');
+    const lost = await document.save('two', async (text) => { disk.text = text; return { ok: false, error: 'the connection dropped' }; }, look);
+    expect(lost.answer.ok).toBe(false);
+    document.edit('two and three');
+    expect((await save('two and three')).answer.ok).toBe(true);
+    document.edit('mine');
+    const over = () => document.save('mine', async () => ok('mine'), async () => ({ text: null }));
+    expect((await over()).answer).toMatchObject({ changed: true });
+    expect([sent, document.changed]).toEqual([['two and three'], true]);
+    document.keepMine();
+    expect((await over()).answer.ok).toBe(true);
+    document.edit('mine again');
+    // Gone, or not to be read by anybody: written as it always was.
+    expect((await document.save('mine again', async () => ok('mine again'), async () => null)).answer.ok).toBe(true);
+  });
+
+  test('a file whose lines end with CRLF keeps them, though a text box has none', async () => {
+    const { sent, document, save } = await opened('one\r\ntwo\r\n');
+    expect(document.disk).toBe('one\ntwo\n');
+    document.edit('one\ntwo\nthree\n');
+    await save('one\ntwo\nthree\n');
+    expect(sent).toEqual(['one\r\ntwo\r\nthree\r\n']);
+    expect(document.draft).toBeNull();
+    // A draft may come with the ends of the file: the Tab key and an older version leave one so.
+    document.edit('one\r\n');
+    expect([document.draft, document.written(document.draft!)]).toEqual(['one\n', 'one\r\n']);
+    const mixed = await opened('one\r\ntwo\n');
+    expect(mixed.document.disk).toBe('one\r\ntwo\n');
+  });
+});
+
 describe('the documents of every thread', () => {
   test('a document stays while a tab shows it or anything of it is out, and its tab closing takes its edit', async () => {
     let shown = true;

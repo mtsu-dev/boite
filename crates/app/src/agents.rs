@@ -7,6 +7,7 @@ use crate::{
     sheet::{Look, Setter, Sheet, meta},
     team::{Member, State, Team},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
+    words::Words,
 };
 use api::Time;
 use egui::{
@@ -37,7 +38,7 @@ pub fn card(scene: &Scene, team: &Team) -> Sheet {
     let theme = set.theme;
     let members: Vec<_> = given(team).collect();
     let open = folds.contains(&Fold::Team(team.turn));
-    let tall = |member: &&Member| if reason(member).is_some() { TALL } else { ROW };
+    let tall = |member: &&Member| if reason(set.words, member).is_some() { TALL } else { ROW };
     let rows = if open { members.iter().map(tall).sum::<f32>() + 3.0 } else { 0.0 };
     let mut sheet = Sheet::default();
     sheet.fill(Rect::from_min_size(Pos2::ZERO, vec2(width, HEAD + rows)), RADIUS_MD, theme.card, theme.border);
@@ -112,9 +113,9 @@ fn time(set: &Setter, sheet: &mut Sheet, right: Pos2, from: Option<Time>, to: Op
 }
 
 /// Why it stopped, or what it waits for.
-fn reason(member: &Member) -> Option<&str> {
+fn reason(words: &Words, member: &Member) -> Option<String> {
     let tells = matches!(member.state, State::Failed | State::Waits) && !member.said.is_empty();
-    tells.then_some(&*member.said)
+    tells.then(|| words.kept(&member.said))
 }
 
 fn row(set: &Setter, sheet: &mut Sheet, member: &Member, place: Rect) {
@@ -125,7 +126,7 @@ fn row(set: &Setter, sheet: &mut Sheet, member: &Member, place: Rect) {
     let text = |size| Theme::text(Face::Text, size, theme.muted);
     let room = place.width() - 200.0;
     sheet.mark(Align2::LEFT_CENTER, pos2(44.0, middle), set.line(&member.name, text(TEXT_BODY), room));
-    if let Some(reason) = reason(member) {
+    if let Some(reason) = reason(set.words, member) {
         sheet.mark(Align2::LEFT_CENTER, pos2(44.0, middle + 17.0), set.line(reason, text(TEXT_META), room));
     }
     let works = matches!(member.state, State::Works | State::Waits);

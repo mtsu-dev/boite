@@ -458,19 +458,20 @@ export class Projects {
   /** The categories as an event tells them: every later read is older. */
   takeProjectCategories(categories: ProjectCategory[]): void {
     this.#categoriesHeard++;
-    this.projectCategories = categories;
+    this.ctx.store.projectCategories = categories;
   }
 
   /** Reads the categories; a core from before them has none. */
   async readProjectCategories(client: Client): Promise<void> {
     const { clientGeneration } = this.ctx;
     const heard = this.#categoriesHeard;
+    let categories: ProjectCategory[] = [];
     try {
-      const categories = await client.call('projects.categories', {});
-      if (this.ctx.currentClient(client, clientGeneration) && heard === this.#categoriesHeard) this.projectCategories = categories;
+      categories = await client.call('projects.categories', {});
     } catch (error) {
       if (!(error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound)) throw error;
     }
+    if (this.ctx.currentClient(client, clientGeneration) && heard === this.#categoriesHeard) this.ctx.store.projectCategories = categories;
   }
 
   #applyCategories = (categories: ProjectCategory[]): void => this.takeProjectCategories(categories);

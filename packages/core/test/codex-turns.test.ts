@@ -16,7 +16,7 @@ import { startTurn, waitFor } from './harness.ts';
 import { TITLE_RETRY } from '../src/threads/retitle.ts';
 import { countLogLines, countProcesses, delayStderrAfterExit, expectBackgroundRecovery, expectLossAfterFinalResult, expectLossInNextPrompt } from './scripted-provider.ts';
 import { thrown } from './settle.ts';
-import { FAKE_SERVER, harness, holdUsageDrain, startCore, startThread, stopCore, fakeLog, threadConfigs, codexAccount, codexThread, keepTitle, countLines, runTurn, closeCodexCore } from './codex-fixture.ts';
+import { FAKE_SERVER, harness, holdLateUsage, holdUsageDrain, startCore, startThread, stopCore, fakeLog, threadConfigs, codexAccount, codexThread, keepTitle, countLines, runTurn, closeCodexCore } from './codex-fixture.ts';
 
 afterEach(closeCodexCore);
 
@@ -545,8 +545,10 @@ describe('codex driver', () => {
   test('context reported after completion is retained, including a missing total', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
     holdUsageDrain();
+    const sendUsage = holdLateUsage();
     const { finished } = await startTurn(client, threadId, '[late-context]', 20000);
     await finished;
+    sendUsage();
     await waitFor(() => harness?.core.journal.getThread(threadId)?.context?.tokens === 90);
     const thread = await client.call('threads.get', {threadId});
     expect(thread.context?.window).toBe(200000);
@@ -557,28 +559,32 @@ describe('codex driver', () => {
   test('a cold Codex turn keeps a second usage snapshot after completion', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
     holdUsageDrain();
+    const sendUsage = holdLateUsage();
     const { finished } = await startTurn(client, threadId, '[partial-usage]', 20000);
     const ended = await finished;
     expect(ended.usage).toMatchObject({ inputTokens: 10, outputTokens: 2 });
+    sendUsage();
     await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 12);
     expect(harness!.core.journal.getTurn(ended.id)?.usage).toMatchObject({ inputTokens: 70, cacheReadTokens: 20, outputTokens: 12 });
   });
 
   test('a stopped Codex turn keeps usage sent after the interrupt completes', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 1 });
+    const sendUsage = holdLateUsage();
     const { finished } = await startTurn(client, threadId, '[slow-usage]', 20000);
     await waitFor(() => fakeLog().includes('waiting for interrupt'));
     await client.call('turns.stop', { threadId });
     const ended = await finished;
     expect(ended.status).toBe('stopped');
+    expect(ended.usage).toBeNull();
+    sendUsage();
     await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 10);
     expect(harness!.core.journal.getTurn(ended.id)?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10 });
   });
 
   test('late usage from an older turn uses the journal without changing the current turn', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 1 });
-    const gate = join(harness!.dataDir, 'usage-ready');
-    process.env['CODEX_FAKE_USAGE_GATE'] = gate;
+    const sendUsage = holdLateUsage();
     const { finished: firstFinished } = await startTurn(client, threadId, '[late-context]', 20000);
     const first = await firstFinished;
     for (let i = 0; i < 16; i += 1) {
@@ -589,7 +595,7 @@ describe('codex driver', () => {
     expect(rows().total).toBe(17);
     const { finished } = await startTurn(client, threadId, '[slow]', 20000);
     await waitFor(() => fakeLog().includes('waiting for interrupt'));
-    writeFileSync(gate, 'ready');
+    sendUsage();
     await waitFor(() => harness!.core.threads.get(threadId).context?.tokens === 90);
     await client.call('turns.stop', { threadId });
     expect((await finished).usage).toBeNull();
@@ -599,8 +605,7 @@ describe('codex driver', () => {
 
   test('late usage invalidates an already finished workflow', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 1 });
-    const gate = join(harness!.dataDir, 'usage-ready');
-    process.env['CODEX_FAKE_USAGE_GATE'] = gate;
+    const sendUsage = holdLateUsage();
     holdUsageDrain();
     const run = await client.call('workflows.start', { threadId, requestId: 'late-usage', plan: {
       name: 'Late usage', steps: [{ id: 'measure', model: 'codex-fake/fake-codex', task: '[late-context]' }],
@@ -619,9 +624,7 @@ describe('codex driver', () => {
       const childId = view.nodes[0]!.instances[0]!.threadId!;
       if (!core.journal.getThread(childId)?.archived) return;
       measurements.push(view.usage?.outputTokens ?? 0);
-      if (measurements.length === 1) {
-        writeFileSync(gate, 'ready');
-      }
+      if (measurements.length === 1) sendUsage();
     });
     let clientUsage: number | undefined;
     const off = client.on('workflows.changed', change => {

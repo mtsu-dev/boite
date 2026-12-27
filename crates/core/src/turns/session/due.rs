@@ -129,7 +129,7 @@ impl Agent {
             }
             Due::Show => {
                 self.show_at = None;
-                self.app.write(|tx| self.run.show(tx))?;
+                self.run.change(self.app, |run, tx| run.show(tx))?;
             }
             Due::Close => {
                 // A prompt of this very moment still finds it ready.
@@ -166,7 +166,7 @@ impl Agent {
                         } else {
                             End::Cut { why, again: Again::AfterError }
                         };
-                        self.app.write(|tx| self.run.end(tx, turn, how))?;
+                        self.run.change(self.app, |run, tx| run.end(tx, turn, how))?;
                     }
                     self.close();
                     self.opening = None;

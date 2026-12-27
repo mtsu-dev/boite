@@ -42,6 +42,7 @@ bun bench/core-day.ts <boite> # what a day writes, and what is left of it
 bun bench/page-aside.ts <boite> <built interface> [<another>] # a window beside a game
 bun bench/shell-at-rest.ts <boite-shell.exe> # Windows: the app covered, minimised, locked
 bun bench/shown-windows.ts <boite-shell.exe> # Windows: what Boite shows by itself
+bun bench/apps-beside.ts one=<boite-shell> other=<boite-shell> # start, memory and rest of two windows
 ```
 
 The audit records samples, workload limits and remaining candidates, including
@@ -1298,6 +1299,8 @@ the turn's other events, which no channel holds back.
   bottom, and "Jump to latest" replaces the window with the last page. Live
   messages wait for the pages below, except a prompt, which brings the last
   page with it. Positions are kept in memory for 32 threads.
+  A letter or a card on top of the screen is saved by the nearest message above
+  it, and a core that does not know the message named answers the last page.
 - `threads.get` takes `after`, a message the client already holds. The answer
   then starts at that message and says so in `messagesFrom`; the UI keeps what
   it had before it. With snapshot support, a SHA-256 proof covers the complete

@@ -3,47 +3,75 @@
 use crate::{
     link::Link,
     store::{Conversation, News},
+    toasts::files::Moved,
 };
 use api::{
     MessageId, ThreadId,
-    branches::{PointParams, Rewind, RewindParams, Unrewind},
-    messages::Attachment,
+    branches::{PointParams, Rewind, RewindParams, Rewound, Unrewind},
+    composer::Queued,
+    messages::{Attachment, Kind},
     turns::{Start, StartParams},
 };
+use serde_json::Value;
+
+/// A prompt, and what it names of pages of the web.
+pub type Prompt = (String, Vec<Value>);
+
+/// The conversation without what was taken out of it, and what became of its files.
+fn left(taken: &mut Rewound) -> Result<Box<Conversation>, String> {
+    let thread = taken.thread.read().map_err(|error| error.to_string())?;
+    let mut open = Box::new(Conversation::from(thread));
+    open.moved = taken.files.take().map(Moved::Taken);
+    Ok(open)
+}
 
 /// Takes a prompt and what followed it out of the conversation. It goes back in the box, or is sent again.
 pub fn take(link: &Link, thread_id: ThreadId, message_id: MessageId, edit: bool) {
     let params = RewindParams { point: PointParams { thread_id, message_id }, keep: true, images: false };
     link.try_ask::<Rewind>(params, move |answer| {
         let taken = answer.map_err(|problem| problem.message);
-        let read = taken.and_then(|taken| Ok((taken.thread.read().map_err(|error| error.to_string())?, taken)));
+        let read = taken.and_then(|mut taken| Ok((left(&mut taken)?, taken)));
         match read {
-            Ok((thread, taken)) => {
-                let mut open = Box::new(Conversation::from(thread));
+            Ok((mut open, taken)) => {
                 open.taken = Some(message_id);
                 let news = if edit { News::TakenBack } else { News::Again };
-                news(open, taken.prompt, taken.attachments)
+                news(open, (taken.prompt, taken.preview_references), taken.attachments)
             }
             Err(reason) => News::Refused(reason),
         }
     });
 }
 
+/// Takes a prompt out for this one, which goes in its place once that is done.
+pub fn replace(link: &Link, thread_id: ThreadId, message_id: MessageId, prompt: Queued) {
+    let images = prompt.attachments.iter().any(|file| file.kind == Kind::Image);
+    let params = RewindParams { point: PointParams { thread_id, message_id }, keep: true, images };
+    link.try_ask::<Rewind>(params, move |answer| {
+        let taken = answer.map_err(|problem| problem.message);
+        News::Replaced(thread_id, message_id, prompt.into(), taken.and_then(|mut taken| left(&mut taken)))
+    });
+}
+
 /// Gives back what was taken.
 pub fn give(link: &Link, thread_id: ThreadId, message_id: MessageId) {
     link.try_ask::<Unrewind>(PointParams { thread_id, message_id }, |answer| {
-        News::read(answer.map(|back| back.thread), |back| News::Opened(Box::new(Conversation::from(back))))
+        let (thread, files) = answer.map_or_else(|why| (Err(why), None), |back| (Ok(back.thread), Some(back.files)));
+        News::read(thread, |back| {
+            let mut open = Box::new(Conversation::from(back));
+            open.moved = files.map(Moved::Back);
+            News::Opened(open)
+        })
     });
 }
 
 /// Sends a prompt that was taken back, with the files that went with it.
-pub fn again(link: &Link, thread_id: ThreadId, prompt: String, attachments: Vec<Attachment>) {
+pub fn again(link: &Link, thread_id: ThreadId, prompt: Prompt, attachments: Vec<Attachment>) {
     let params = StartParams {
         thread_id,
-        prompt: prompt.clone(),
+        prompt: prompt.0.clone(),
         attachments: attachments.clone(),
         attachment_ids: Vec::new(),
-        preview_references: Vec::new(),
+        preview_references: prompt.1.clone(),
         expected_selection_version: None,
         client_request_id: None,
     };

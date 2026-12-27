@@ -8,6 +8,7 @@ import { upkeepOf } from '../agent-upkeep';
 import { resetPullRequestSupport } from '../pull-request';
 import { revealRequested } from '../reveal';
 import { appUpdateRequested } from '../desktop-update.svelte';
+import { offerSurface } from '../panel-offer';
 import { rightPanel } from '../right-panel.svelte';
 import { undo } from '../undo.svelte';
 import { lastIndexById, patchFields, patchLoad, patchProgress, placePart } from '../thread-rows';
@@ -138,7 +139,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     if (s.delegationThread?.id === summary.id) patchFields(s.delegationThread, summary);
     // A sub-agent of the open thread now asks: its parent's dock reads what it asks.
     if (turnedToUser && open && summary.parentThreadId === open.id) requests.readChildren(client, open.id, summary.id);
-    if (!hears(summary)) requests.readUnheard(client, summary, asks);
+    if (summary.archived || !hears(summary)) requests.readUnheard(client, summary, asks);
   });
   // A load sample alone: every copy of the row this client holds takes the new load and nothing else.
   on('thread.load', ({ threadId, load }) => {
@@ -214,7 +215,9 @@ export function listen(ctx: StoreContext, client: Client): void {
       url.port = String(surface.artifact.port);
       surface = { ...surface, url: url.href };
     }
-    rightPanel.for(s.threadKey(threadId)).showSurface(surface);
+    const panel = rightPanel.for(s.threadKey(threadId));
+    if (s.openThread?.id === threadId) offerSurface(panel, () => panel.showSurface(surface));
+    else panel.showSurface(surface);
   });
   // The project's whole list after any change, whoever moved a card.
   on('todos.updated', ({ projectId, todos }) => {

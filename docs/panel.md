@@ -157,7 +157,9 @@ trigger](mochis.md#triggers) can watch the project for you.
   file type hides and Save shows its icon only. Saving a file your account may
   not change, such as a system file, says so. A file cut short at its size
   limit opens read only, as does one that is not in UTF-8, whose accents a
-  save would lose; Download still gives the whole file as it is. An
+  save would lose; Download still gives the whole file as it is. When an agent
+  or another program changed the file since you opened it, Save writes nothing
+  and asks: Save mine, or Take the new one. An
   unsaved edit stays with its tab when you switch tabs or conversations, close
   the panel or restart the app, and closing the tab asks first.
 - Markdown files open as rendered pages. Choose the pencil to edit the
@@ -269,6 +271,8 @@ screen.
 
 - The panel only reads files inside the conversation's working directory. A
   path that leads outside, through a link or `..`, is refused.
+- What an agent opens never takes the place where you are typing. Its tab is
+  added with a dot, and on a phone it comes first in the panel's menu.
 - Switching conversations keeps browser pages alive. Closing a tab, archiving
   the conversation or quitting the app releases them.
 - The Linux app has no built-in browser for your own pages: it offers to open

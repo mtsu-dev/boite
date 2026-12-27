@@ -35,7 +35,7 @@
  * A browser without IndexedDB or `crypto.subtle` skips all of it.
  */
 
-import type { Account, CoreInfo, ListCursor, MessageId, ModelInfo, Principal, Project, ProviderSummary, Thread, ThreadSummary } from '@boite/contracts';
+import type { Account, CoreInfo, ListCursor, MessageId, ModelInfo, Principal, Project, ProjectCategory, ProviderSummary, Thread, ThreadSummary } from '@boite/contracts';
 import type { ProjectGroupLayout } from './project-thread-view.svelte';
 import { macShell } from './shell-platform';
 
@@ -131,6 +131,8 @@ export interface StartupList {
   threads: ThreadSummary[];
   history?: ThreadSummary[];
   collapsed: string[];
+  /** The machine's project categories: `projects` name theirs by id only. Missing from a copy written before they were kept. */
+  categories?: ProjectCategory[];
   open: string | null;
   /** Where the machine's log of changes stood when `threads` was its whole list; missing when it was not. */
   since?: KeptSince;
@@ -772,6 +774,7 @@ export class ThreadSnapshots {
         (parsed.open === null || typeof parsed.open === 'string'));
       // Agents a copy cannot draw cost it only its chips: the conversations still open from it.
       if (list && !keptAgents(list.agents)) delete list.agents;
+      if (list && !rowsWith(list.categories, 'id', 'name')) delete list.categories;
       return list && { machine, list };
     } catch {
       return undefined;

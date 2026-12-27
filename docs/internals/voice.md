@@ -189,6 +189,8 @@ loaded model instead of starting a process per request:
 
 - It listens on 127.0.0.1 only, on a random port, under a random request path,
   so another local process cannot reach it by guessing.
+- It opens its port once its model is read. When another program took that port
+  meanwhile, it is started again on another one, three starts in all.
 - It starts when recording starts (`speech.warm`, available to paired devices),
   so the model loads while the user speaks, and stops after 150 s without a
   request, when the model or runtime changes, and when the core stops.

@@ -1,0 +1,119 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:var(--color-background)}iframe{display:block;width:100%;height:100%;border:0}i{position:fixed}</style>
+<body><i tabindex="0"></i>
+<script>
+// What stands around an app that an agent wrote. That one is in a frame without an origin, which can load nothing and go
+// nowhere: all it has is a port, for its state and what its sources say to come in, and for a state to save to go out.
+(() => {
+  const ipc = window.ipc, end = document.querySelector('i');
+  const tell = (what) => ipc.postMessage(JSON.stringify(what));
+  const LOADS = 20000, LARGEST = 512 * 1024;
+  let app, now, child, port, waits;
+  // Runs in the frame, before the app does: what `panel-app-document.ts` gives an app.
+  const boot = (initial) => {
+    for (const key of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection']) {
+      Object.defineProperty(window, key, { value: undefined, configurable: false, writable: false });
+    }
+    const channel = new MessageChannel(), port = channel.port1, subscribers = new Set();
+    let current = initial, pending;
+    const paint = () => {
+      const style = document.documentElement.style;
+      style.colorScheme = current.theme.scheme;
+      for (const [key, value] of Object.entries(current.theme.vars)) style.setProperty(key, value);
+    };
+    paint();
+    Object.defineProperty(window, 'boiteApp', { value: Object.freeze({
+      get state() { return current.state; },
+      get sources() { return current.sources; },
+      save(state) {
+        if (pending) return Promise.reject(new Error('Await the previous save first'));
+        return new Promise((resolve, reject) => {
+          const json = JSON.stringify(state);
+          if (json === undefined) throw new TypeError('Expected JSON state');
+          port.postMessage({ type: 'save', stateVersion: current.stateVersion, json });
+          pending = { resolve, reject };
+        });
+      },
+      subscribe(callback) {
+        subscribers.add(callback);
+        return () => subscribers.delete(callback);
+      },
+    }) });
+    port.onmessage = ({ data }) => {
+      if (data.type === 'error') {
+        pending?.reject(new Error('Save refused. Read the latest state before retrying.'));
+        pending = undefined;
+        return;
+      }
+      if (data.type === 'saved') {
+        pending?.resolve();
+        pending = undefined;
+      }
+      if (data.snapshot.stateVersion < current.stateVersion) return;
+      current = data.snapshot;
+      paint();
+      for (const callback of subscribers) callback();
+    };
+    const top = parent;
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) top.postMessage('panel-escape', '*');
+    });
+    top.postMessage('panel-port', '*', [channel.port2]);
+  };
+  const begin = () => {
+    if (child || !app || !now) return;
+    child = document.createElement('iframe');
+    child.title = app.name;
+    child.sandbox = 'allow-scripts';
+    child.referrerPolicy = 'no-referrer';
+    child.allow = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'";
+    const policy = document.querySelector('[http-equiv]').content + "; frame-src 'none'; worker-src 'none'; connect-src 'none'";
+    // Read as data, for a key such as `__proto__` to be one.
+    const json = JSON.stringify(JSON.stringify(now)).replaceAll('<', '\\u003c');
+    child.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><style>body{color:var(--color-foreground);font:var(--text-base) var(--font-sans)}</style><script>(${boot})(JSON.parse(${json}))</` + `script>${app.html}`;
+    waits = setTimeout(() => tell('failed'), LOADS);
+    end.before(child);
+  };
+  window.addEventListener('message', ({ source, data, ports }) => {
+    if (!child || source !== child.contentWindow) return;
+    if (data === 'panel-escape' && document.activeElement === child) return ipc.postMessage('escape');
+    if (port || data !== 'panel-port' || ports.length !== 1) return;
+    clearTimeout(waits);
+    port = ports[0];
+    port.onmessage = ({ data }) => {
+      if (data?.type !== 'save' || !Number.isSafeInteger(data.stateVersion) || typeof data.json !== 'string') return;
+      if (data.json.length > LARGEST) return port.postMessage({ type: 'error' });
+      tell({ save: { stateVersion: data.stateVersion, json: data.json } });
+    };
+    port.postMessage({ type: 'update', snapshot: now });
+    tell('ready');
+  });
+  // The keyboard goes to the app, and leaves past its last field.
+  window.addEventListener('focus', () => document.activeElement === document.body && child?.focus());
+  end.addEventListener('focus', () => ipc.postMessage('after'));
+  window.boite = {
+    at() {},
+    open(what) {
+      app = what;
+      begin();
+    },
+    be(what) {
+      now = what;
+      for (const [name, value] of Object.entries(now.theme.vars)) document.documentElement.style.setProperty(name, value);
+      // A frame of another scheme than what is around it is opaque.
+      document.documentElement.style.colorScheme = now.theme.scheme;
+      port?.postMessage({ type: 'update', snapshot: now });
+      begin();
+    },
+    saved(what) {
+      now = what;
+      port?.postMessage({ type: 'saved', snapshot: now });
+    },
+    refused() {
+      port?.postMessage({ type: 'error' });
+    },
+  };
+  tell('open');
+})();
+</script>

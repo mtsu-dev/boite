@@ -3,7 +3,7 @@
 use super::apps::{self, App};
 use crate::{
     error::{Result, refuse},
-    router::{Ctx, Routes},
+    router::{Ctx, Routes, in_turn},
     update::VERSION,
 };
 use api::settings::{DesktopExperiments, Prefer, Preferences, Preferred};
@@ -49,7 +49,7 @@ pub struct Desktop {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.call::<Prefer, _>(prefer);
+    routes.call::<Prefer, _>(|ctx, said| in_turn(prefer(ctx, said)));
 }
 
 /// Whether this build has a setting. Only those of an experiment may be missing.

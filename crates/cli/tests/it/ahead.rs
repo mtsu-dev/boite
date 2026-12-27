@@ -142,6 +142,26 @@ async fn another_agent_is_ready_after_a_stop_for_whoever_writes() {
     scene.core.stop().await;
 }
 
+/// It never hears that it has to go.
+#[tokio::test]
+async fn another_agent_is_ready_after_one_that_dies_of_the_stop() {
+    let folder = Folder::new();
+    pipes::install(&folder, "acp");
+    let mut core = Core::start(&folder).await;
+    core.keep_agents().await;
+    let thread = core.thread_with(&folder, "piper").await.id;
+    look(&core, Some(thread), true).await;
+    let first = ready(&folder, thread).await;
+    let turn = core.prompt(thread, "This one says nothing.").await;
+    let works = "SELECT count(*) FROM runs WHERE data ->> 'turn' = ?1";
+    let has_it = || folder.journal().query_row(works, [turn.id.to_string()], |row| row.get::<_, i64>(0)).unwrap();
+    soon("it has its prompt", async || has_it() == 1).await;
+    core.stop_turn(&turn).await;
+    let is_another = async || at_work(&folder, thread).is_some_and(|now| now != first);
+    soon("another one is ready", is_another).await;
+    core.stop().await;
+}
+
 /// It would sit in there like a git that puts the rest of the files, which a prompt waits for.
 #[tokio::test]
 async fn an_agent_is_not_made_ready_in_half_a_worktree() {

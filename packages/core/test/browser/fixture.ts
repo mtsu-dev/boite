@@ -2,8 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:te
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { RemoteBrowserFrame, RemoteBrowserUnchanged } from '@boite/contracts';
-import { connect, type CoreClient } from '../../src/client.ts';
+import type { RemoteBrowserFrame, RpcParams } from '@boite/contracts';
+import { connect, rpcErrorOf, type CoreClient } from '../../src/client.ts';
 import { chromiumArgs, findChromium, waitForEndpoint } from '../../src/browser/chromium.ts';
 import { echoThread, startTestCore, type TestCore } from '../harness.ts';
 import { TextSocket } from '../../src/ws-client.ts';
@@ -419,11 +419,18 @@ export function createBrowserFixture() {
   };
 }
 
-/** A frame answer that carries a picture: a request without `after` never gets `unchanged`. */
-export async function picture(answer: Promise<RemoteBrowserFrame | RemoteBrowserUnchanged>): Promise<RemoteBrowserFrame> {
-  const frame = await answer;
-  if ('unchanged' in frame) throw new Error(`expected a frame, got unchanged ${frame.id}`);
-  return frame;
+/** A frame of a tab. While the core says that its page is loading, this asks again, as a viewer does. */
+export async function seen(client: CoreClient, asked: RpcParams<'browser.remoteFrame'>): Promise<RemoteBrowserFrame> {
+  for (const deadline = Date.now() + 15_000; ; ) {
+    try {
+      const frame = await client.call('browser.remoteFrame', asked);
+      if ('unchanged' in frame) throw new Error(`expected a frame, got unchanged ${frame.id}`);
+      return frame;
+    } catch (error) {
+      if (rpcErrorOf(error)?.message !== 'the page is loading; ask for the next frame' || Date.now() > deadline) throw error;
+      await Bun.sleep(125); // Requests on one connection must be at least 120 ms apart.
+    }
+  }
 }
 
 /** The pixel size a JPEG declares in its start-of-frame segment. */

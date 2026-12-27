@@ -10,9 +10,9 @@ export interface LiveInputHandlers {
   /** Returns true when the key went to the view: the app then never sees it. */
   key(event: KeyboardEvent): boolean;
   paste(text: string): void;
-  /** The view's selected text, after a cut when `cut`; absent or an empty answer leaves the clipboard as it was. */
-  copy?(cut: boolean): Promise<string>;
-  /** After a cut reached the clipboard: erase the selection in the view. */
+  /** The view's selected text, after a cut when `cut`, and whether it is only its start; absent or an empty answer leaves the clipboard as it was. */
+  copy?(cut: boolean): Promise<{ text: string; truncated?: boolean }>;
+  /** After a whole cut reached the clipboard: erase the selection in the view. */
   cut?(): void;
   /** A copy that could not be written, with the reason. */
   failed?(reason: string): void;
@@ -90,8 +90,9 @@ export function liveInput(screen: () => Element | null | undefined, handlers: Li
   const copy = (event: ClipboardEvent) => {
     if (!mine(event) || !handlers.copy) return;
     event.preventDefault();
-    writeClipboardLater(handlers.copy(event.type === 'cut')).then(
-      written => { if (written && event.type === 'cut') handlers.cut?.(); },
+    const copied = handlers.copy(event.type === 'cut');
+    writeClipboardLater(copied.then(({ text }) => text)).then(
+      async written => { if (written && event.type === 'cut' && !(await copied).truncated) handlers.cut?.(); },
       cause => handlers.failed?.(errorText(cause)));
   };
   document.addEventListener('pointerdown', pointer, true);

@@ -15,7 +15,7 @@ test.each([
   const props = {
     store: { openThread: { id: 't', cwd: '/work' }, ...threadList([]), owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'run/agent.sock' },
-    panel: { read: async () => ({ ok: false, error }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
+    panel: { read: async () => ({ ok: false, error }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, document: () => undefined, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
   const app = mount(FileSurface, { target: document.body, props });
   try {
@@ -36,7 +36,7 @@ test.each([
   const props = {
     store: { openThread: { id: 't', cwd: '/work' }, ...threadList([]), owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'docs/report.pdf' },
-    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
+    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, document: () => undefined, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
   const app = mount(FileSurface, { target: document.body, props });
   try {
@@ -58,7 +58,7 @@ test.each([[300, true], [0, false], [480, false]])('a head of %i px gives the fi
   const props = {
     store: { openThread: { id: 't', cwd: '/work' }, ...threadList([]), owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'docs/README.md' },
-    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
+    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, document: () => undefined, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
   const app = mount(FileSurface, { target: document.body, props });
   try {
@@ -81,7 +81,7 @@ test.each([['image/png', 100], ['image/svg+xml', 871]])('a 48 px %s in a 418 px 
   const props = {
     store: { openThread: { id: 't', cwd: '/work' }, ...threadList([]), owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'pixmaps/logo' },
-    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
+    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, document: () => undefined, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
   const app = mount(FileSurface, { target: document.body, props });
   try {
@@ -105,7 +105,7 @@ test('a Markdown file opens as its page and switches to its source or both', asy
   const props = {
     store: { openThread: { id: 't', cwd: '/work' }, ...threadList([]), owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-md', kind: 'file', path: 'docs/NOTES.md' },
-    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
+    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, document: () => undefined, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
   const app = mount(FileSurface, { target: document.body, props });
   const $ = (id: string) => document.querySelector<HTMLElement>(`[data-testid=${id}]`);

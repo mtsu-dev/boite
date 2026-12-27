@@ -23,6 +23,7 @@ export const fr: Translation = {
     alertPeriods: { fiveHour: '5 heures', weekly: 'Semaine' },
     alertSet: '{period} : {percents} restants',
     alertFailed: "Impossible d'enregistrer l'alerte : {error}",
+    trackedFailed: "Impossible de changer le suivi des limites de {provider} : {error}",
     machineAccounts: 'Limites des comptes de {machine}',
     outdated: 'Mettez à jour Boite sur cette machine pour voir ses limites sur cet appareil.',
     usingCredits: 'Crédits utilisés',

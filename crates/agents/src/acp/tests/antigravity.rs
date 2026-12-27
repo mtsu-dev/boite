@@ -213,7 +213,7 @@ fn the_agents_that_end_with_its_process_are_told() {
     };
     let mut talk = running();
     assert_eq!(talk.codec.lost(), [] as [&str; 0]);
-    talk.bare(|codec, out| codec.dies(out));
+    talk.bare(|codec, out| codec.dies("", out));
     assert_eq!(talk.codec.looks(), Some(Look::Children { conversation: "s".into(), calls: vec!["a".into()] }));
     talk.sees(children(&["Reader (2)"]));
     assert_eq!((talk.codec.lost(), talk.codec.looks()), (vec!["Reader (2)".to_string()], None));
@@ -223,7 +223,7 @@ fn the_agents_that_end_with_its_process_are_told() {
     talk.bare(|codec, out| codec.line(&end, out));
     talk.sees(children(&["Writer (1)", "Reader (2)"]));
     assert_eq!(talk.codec.lost(), ["Reader (2)", "Writer (1)"]);
-    talk.bare(|codec, out| codec.dies(out));
+    talk.bare(|codec, out| codec.dies("", out));
     talk.sees(Seen::Nothing);
     assert_eq!(talk.codec.lost(), ["Reader (2)", "Writer (1)"]);
 }

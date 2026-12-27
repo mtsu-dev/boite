@@ -1,6 +1,6 @@
 //! A conversation whose folder is there before its first message is sent, and is gone when it never is.
 
-use crate::core::{Core, Folder, git, repository, soon};
+use crate::core::{Core, Folder, end, git, repository, soon};
 #[cfg(target_os = "linux")]
 use crate::mcp::{Agent, notes};
 use api::{
@@ -73,11 +73,10 @@ async fn what_is_prepared_is_seen_once_it_is_sent() {
     core.stop().await;
 }
 
-/// How many processes a conversation has now, for who asks.
-#[cfg(target_os = "linux")]
-async fn running(core: &Core, thread: api::ThreadId) -> usize {
+/// The processes a conversation has now, for who asks.
+async fn running(core: &Core, thread: api::ThreadId) -> Vec<u32> {
     let known = core.ask::<api::trace::Get>(json!({ "threadId": thread })).await;
-    known.iter().filter(|process| process.exited_at.is_none()).count()
+    known.iter().filter(|process| process.exited_at.is_none()).map(|process| process.pid).collect()
 }
 
 /// The agents that work in a folder, where Git comes and goes too.
@@ -106,13 +105,13 @@ async fn an_agent_starts_while_its_first_message_is_written() {
     let agent = at_work(&there);
     // Who asks what runs is told, though no list has the conversation.
     let hidden = core.ask::<Prepare>(choice.clone()).await.thread_id;
-    soon("its process is known", async || running(&core, hidden).await == 1).await;
+    soon("its process is known", async || running(&core, hidden).await.len() == 1).await;
     let sent = create(&core, choice.clone()).await;
     let said = core.answer(sent.id, "/shell echo $PPID").await;
     assert!(said.contains(&agent[0]), "{said} is not {agent:?}");
     // A program of the core has its name until it is started. Another agent would stay.
     soon("no other agent is there", async || at_work(&there) == agent).await;
-    assert_eq!(running(&core, sent.id).await, 1, "it is told once");
+    assert_eq!(running(&core, sent.id).await.len(), 1, "it is told once");
     // Its turn was over before any screen showed the conversation, and it stayed for the one that will.
     let said = core.answer(sent.id, "/shell echo $PPID").await;
     assert!(said.contains(&agent[0]), "{said} is no longer {agent:?}");
@@ -133,10 +132,10 @@ async fn an_agent_starts_while_its_first_message_is_written() {
     let third = inside(&place).into_iter().map(|name| place.join(name)).find(|one| *one != there && *one != other);
     let third = third.unwrap();
     soon("the third runs", async || at_work(&third).len() == 1).await;
-    soon("its process is known", async || running(&core, hidden).await == 1).await;
+    soon("its process is known", async || running(&core, hidden).await.len() == 1).await;
     core.ask::<Release>(json!({ "preparationId": "with-a-third" })).await;
     assert!(at_work(&third).is_empty() && !third.exists(), "gone by the time it is said");
-    assert_eq!(running(&core, hidden).await, 0);
+    assert!(running(&core, hidden).await.is_empty());
     let doors = folder.journal().query_row("SELECT count(*) FROM doors", [], |row| row.get(0));
     assert_eq!(doors, Ok(2), "nobody speaks for a conversation that never came to be");
     core.stop().await;
@@ -243,8 +242,12 @@ async fn what_somebody_uses_or_takes_away_is_theirs() {
     let drafts = core.call::<Drafts>(Empty {}).await;
     let place = Path::new(&drafts.path);
     let choice = chosen(&core, drafts.id, "taken-away").await;
-    core.ask::<Prepare>(choice.clone()).await;
-    fs::remove_dir(place.join(&inside(place)[0])).unwrap();
+    let hidden = core.ask::<Prepare>(choice.clone()).await.thread_id;
+    // Its agent works there, and Windows takes no folder away from under somebody.
+    soon("its agent runs", async || running(&core, hidden).await.len() == 1).await;
+    end(running(&core, hidden).await[0]);
+    let there = place.join(&inside(place)[0]);
+    soon("its folder goes", async || fs::remove_dir(&there).is_ok()).await;
     let refused = core.refused::<Create>(choice.clone()).await;
     assert_eq!(reason(&refused), "draft-preparation-expired", "{refused:?}");
     // What was written is sent all the same, the second time.

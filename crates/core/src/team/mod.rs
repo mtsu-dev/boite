@@ -60,10 +60,11 @@ const PROFILES: usize = 16;
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Get>(|view, asked| view::team(view, asked.thread_id));
-    routes.call::<Configure, _>(|ctx, asked| async move {
-        ctx.app.write(|tx| configure(tx, asked.thread_id, asked.config))?;
-        ctx.app.read(|view| view::team(view, asked.thread_id))
-    });
+    // Done in its turn, as what follows it is: a pause that a person takes back at once would come after its end.
+    routes.open::<Configure>(
+        |app, _, asked| app.write(|tx| configure(tx, asked.thread_id, asked.config.clone())),
+        |view, asked| view::team(view, asked.thread_id),
+    );
     routes.call::<Spawn, _>(spawn::spawn);
     routes.call::<ListModels, _>(models::list);
     routes.call::<Send, _>(|ctx, asked| async move {

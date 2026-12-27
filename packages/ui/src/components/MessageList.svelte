@@ -175,7 +175,7 @@
     if (!viewport || !store.readingPositions) return;
     store.readingPositions.delete(threadId);
     const index = slots.save(READING_CACHE_MESSAGES);
-    store.readingPositions.set(threadId, { top: scrollTop, pinned, seenLast: unread.seenLast, firstUnreadMessageId: pinned && !cutBelow ? undefined : unread.replyId, heights: new Map(heights), anchor: anchors.saved(), height: viewHeight, revision: indexedRevision, slots: index, rows: index && indexedRows ? new WeakRef(indexedRows) : undefined, order: indexedOrder });
+    store.readingPositions.set(threadId, { top: scrollTop, pinned, seenLast: unread.seenLast, firstUnreadMessageId: pinned && !cutBelow ? undefined : unread.replyId, heights: new Map(heights), anchor: anchors.saved(timeline, messages), height: viewHeight, revision: indexedRevision, slots: index, rows: index && indexedRows ? new WeakRef(indexedRows) : undefined, order: indexedOrder });
     while (store.readingPositions.size > 32) store.readingPositions.delete(store.readingPositions.keys().next().value!);
   });
   let viewHeight = $state(savedReading?.height ?? 0);

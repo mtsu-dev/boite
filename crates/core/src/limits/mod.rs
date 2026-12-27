@@ -14,7 +14,7 @@ mod page;
 pub mod reset;
 pub mod room;
 
-pub use alerts::{due, title};
+pub use alerts::due;
 
 use crate::{
     App,

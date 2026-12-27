@@ -72,16 +72,30 @@ pub struct Live {
     input: usize,
     /// Another one each time something changes.
     pub version: u64,
-    pub theme: Option<&'static Theme>,
+    pub theme: Option<Theme>,
+    /// The shape it has until a program asks for another.
+    cursor: CursorShape,
+}
+
+fn config(shape: CursorShape) -> Config {
+    let default_cursor_style = CursorStyle { shape, blinking: true };
+    Config { default_cursor_style, osc52: Osc52::Disabled, ..Config::default() }
 }
 
 impl Live {
+    /// Gives the cursor the shape that the person chose.
+    pub fn point(&mut self, shape: CursorShape) {
+        if std::mem::replace(&mut self.cursor, shape) != shape {
+            self.screen.set_options(config(shape));
+        }
+    }
+
     pub fn new(columns: usize, lines: usize) -> Self {
         let (asks, asked) = channel();
-        let bar = CursorStyle { shape: CursorShape::Beam, blinking: true };
-        let config = Config { default_cursor_style: bar, osc52: Osc52::Disabled, ..Config::default() };
+        let cursor = CursorShape::Beam;
         Self {
-            screen: Term::new(config, &TermSize::new(columns, lines), Asks(asks)),
+            screen: Term::new(config(cursor), &TermSize::new(columns, lines), Asks(asks)),
+            cursor,
             parser: Processor::new(),
             marks: Marks::default(),
             asked,
@@ -203,7 +217,7 @@ impl Live {
     pub fn answers(&self) -> String {
         let answer = |event| match event {
             Event::PtyWrite(text) => Some(text),
-            Event::ColorRequest(index, write) => Some(write(colours::rgb(colours::of(self.theme?, index)))),
+            Event::ColorRequest(index, write) => Some(write(colours::rgb(colours::of(&self.theme?, index)))),
             _ => None,
         };
         self.asked.try_iter().filter_map(answer).collect()

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILES_LIST_MAX } from '@boite/contracts';
   import { copyText } from '../lib/clipboard';
   import { errorText } from '../lib/errors';
   import { Check, Copy, Download, Ellipsis, FolderDown } from '@lucide/svelte';
@@ -68,7 +69,13 @@
     saving = true;
     try {
       const names = (await client.call('files.list', { threadId })).map((entry) => entry.name);
-      const name = planFileName(plan, names);
+      const partial = names.length >= FILES_LIST_MAX;
+      let name = planFileName(plan, names);
+      // The list stops there: a name it does not have is looked for before it is written over.
+      while (partial && (await client.call('files.locate', { threadId, path: name })).includes(name)) {
+        names.push(name);
+        name = planFileName(plan, names);
+      }
       await client.call('files.write', { threadId, path: name, text: plan });
       saved = name;
     } catch (error) {

@@ -240,6 +240,10 @@ Contacts. The choice holds when Activity comes back after you answered from a
 conversation, and goes back to All once its last request is answered or when
 you open Activity again yourself.
 
+While the mouse is over Activity, the conversations keep their place and a new
+one joins the end of the list, after those Done by their agent. The usual order
+returns once the mouse leaves.
+
 A contact request that Activity shows has no bubble in the corner: its row
 there lights up instead. On any other screen the bubble still alerts you.
 
@@ -294,7 +298,8 @@ they do, in the app's language: in French, `parametres` finds Open settings.
 With a conversation or a draft open, it also holds Send the message and Stash
 the composer text, which act on the message box as their shortcuts do, and
 the model, effort, permissions and Attach files of the box the chat shows.
-Stashing empties the box and a note says so, with Take it back.
+Stashing empties the box and a note says so, with Take it back. A second text
+stashed goes under the first, and both come back together.
 
 - With a conversation open, Files lists the files of its project whose name
   matches what you typed, such as `readme`. Choose one to open it in the side

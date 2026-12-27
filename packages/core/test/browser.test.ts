@@ -1,7 +1,7 @@
 import { expect, spyOn } from 'bun:test';
 import type { BrowserAction } from '@boite/contracts';
 import { echoThread, startTestCore } from './harness.ts';
-import { createBrowserFixture, picture } from './browser/fixture.ts';
+import { createBrowserFixture, seen } from './browser/fixture.ts';
 import { traceBrowserCommands } from './browser/dialog-trace.ts';
 import { thrown } from './settle.ts';
 import { Cdp } from '../src/browser/cdp.ts';
@@ -186,7 +186,7 @@ real('a tab whose renderer was killed loads its page again for the next viewer o
   await crash();
   await owner.call('threads.subscribe', { threadId });
   const started = performance.now();
-  const frame = await picture(owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 300, quality: 40 }));
+  const frame = await seen(owner, { threadId, tabId, maxWidth: 300, quality: 40 });
   expect(frame.title).toBe('Fixture');
   expect(performance.now() - started).toBeLessThan(10_000);
   // Killed while awake, the agent's next command finds the page loaded again.

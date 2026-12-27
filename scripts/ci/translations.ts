@@ -3,7 +3,7 @@
 // missing one's place; a release may not. `--release` turns every missing
 // sentence into a failure. A key English does not have, a sentence whose
 // `{slots}` differ, or a value of another kind fails in both modes.
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export const CATALOGUE_DIR = 'packages/ui/src/lib';
@@ -60,6 +60,27 @@ export function compare(reference: unknown, translation: unknown): Report {
   return report;
 }
 
+/**
+ * Every place of `source` that writes a sentence made by a function (`paths`) without calling it: the UI would show
+ * its code. Only a sentence drawn (`{strings.x}`), in a template or joined with `+` is seen: one handed over as a
+ * function (`format={strings.x}`) is fine, and one behind an alias or a condition is not found.
+ */
+export function uncalled(source: string, paths: ReadonlySet<string>): string[] {
+  return [...source.matchAll(/\bstrings((?:\.\w+)+)(?!\w|\(|\?\.\(|\.\w)/g)].filter((hit) => {
+    const end = hit.index + hit[0].length;
+    return paths.has(hit[1]!.slice(1)) && (/(?:(?:^|[^=])\{|\+)\s*$/.test(source.slice(Math.max(0, hit.index - 40), hit.index)) || /^\s*\+/.test(source.slice(end, end + 40)));
+  }).map((hit) => hit[1]!.slice(1));
+}
+
+export async function uncalledIn(root = resolve(CATALOGUE_DIR, '..')): Promise<string[]> {
+  const { reference } = await loadCatalogues();
+  const made = (node: unknown, path: string[]): string[] => typeof node === 'function' ? [path.join('.')]
+    : isNode(node) ? Object.entries(node).flatMap(([key, child]) => made(child, [...path, key])) : [];
+  const paths = new Set(made(reference, []));
+  return (readdirSync(root, { recursive: true }) as string[]).filter((file) => /\.(svelte|ts)$/.test(file) && !file.endsWith('.test.ts')).sort()
+    .flatMap((file) => uncalled(readFileSync(join(root, file), 'utf8'), paths).map((path) => `${file}: strings.${path} takes a value, expected a call where it is drawn or joined (one handed over as a function may stay)`));
+}
+
 /** `strings.<code>.ts` beside `strings.en.ts`, each exporting a const named after its code. */
 export async function loadCatalogues(dir = CATALOGUE_DIR): Promise<{ reference: unknown; translations: Map<string, unknown> }> {
   const reference = (await import(resolve(dir, 'strings.en.ts'))).strings;
@@ -105,6 +126,10 @@ if (import.meta.main) {
   let failed = false;
   for (const line of await partErrors()) {
     console.log(`::error title=Catalogue parts::${line}`);
+    failed = true;
+  }
+  for (const line of await uncalledIn()) {
+    console.log(`::error title=Sentence not called::${line}`);
     failed = true;
   }
   for (const [code, catalogue] of translations) {

@@ -4,7 +4,7 @@ use crate::{
     app::{Order, View},
     chip,
     sheet::{Look, press},
-    texts::{EFFORT, Text},
+    texts::{DEFAULT, EFFORT, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -17,7 +17,6 @@ use egui::{
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-const DEFAULT: Text = Text("Default", "Par défaut");
 const SPEED: Text = Text("Response speed", "Vitesse de réponse");
 const WIDE: f32 = 248.0;
 const TRACK: f32 = 34.0;
@@ -92,7 +91,7 @@ fn faster(ui: &Ui, view: &View, head: Rect, speed: &Choice, on: bool, pick: impl
     }
     let ground = if on || pressed.hovered() { theme.accent_soft } else { Color32::TRANSPARENT };
     let edge = if on { theme.accent_edge } else { theme.border };
-    ui.painter().rect(place, 13, ground, Theme::hairline(edge), StrokeKind::Inside);
+    ui.painter().rect(place, 13, ground, Theme::hairline(ground.blend(edge)), StrokeKind::Inside);
     let zap = set.icon(if on { icon::ZAP_FILLED } else { icon::ZAP }, 14.0, ink);
     ui.painter().galley(pos2(place.left() + 7.0, place.center().y - 7.0), zap, ink);
     ui.painter().galley(pos2(place.left() + 26.0, place.center().y - said.size().y / 2.0), said, ink);
@@ -133,7 +132,7 @@ fn slide(ui: &Ui, view: &View, (head, track): (Rect, Rect), levels: &Levels) -> 
     let ink = if hovered.is_some() { theme.suggestion } else { theme.foreground };
     let title = set.line(levels.name(view, hovered.or(at)), Theme::text(Face::Medium, TEXT_BODY, ink), WIDE);
     ui.painter().galley(head.center() - title.size() / 2.0, title, ink);
-    ui.painter().rect(track, 17, theme.active, Theme::hairline(theme.border), StrokeKind::Inside);
+    ui.painter().rect(track, 17, theme.active, Theme::hairline(theme.active.blend(theme.border)), StrokeKind::Inside);
     if let Some(at) = at {
         fill(ui, theme, track, stop(at).x, if last == 0 { 1.0 } else { at as f32 / last as f32 });
     }

@@ -1,13 +1,18 @@
 //! A routine as a person says it: what to do, and when, from plain choices. The sentence under them says what will
 //! happen. The time is that of this machine; a routine of another place keeps its own.
 
-use super::{MONTHS, WEEK, describe};
+use super::{
+    MONTHS, WEEK, describe,
+    times::{CLOCK, first_words, next, quick},
+};
 use crate::{
     app::Order,
+    facts::Mark,
     form::{Field, Form, button, button_wide},
     mochis::sheet::{beside, head},
     sheet::{Look, press},
-    texts::{CANCEL, SAVE, Text},
+    store::News,
+    texts::{CANCEL, DATE, MORE, SAVE, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme},
     times::local,
 };
@@ -15,7 +20,7 @@ use api::{
     MochiId, Time,
     routines::{Routine, Save, SaveParams, Schedule},
 };
-use chrono::{Datelike, Local, NaiveDateTime, Timelike};
+use chrono::{Datelike, Local, NaiveDateTime, NaiveTime, Timelike};
 use egui::{Rect, Role, StrokeKind, WidgetInfo, vec2};
 use serde_json::json;
 
@@ -33,7 +38,16 @@ const WAYS: [(Way, Text); 6] = [
     (Way::Yearly, Text("Yearly", "Chaque année")),
     (Way::Interval, Text("Repeatedly", "Régulièrement")),
 ];
-const DATE: Text = Text("Date and time", "Date et heure");
+const QUICK: [Text; 3] = [
+    Text("In an hour", "Dans une heure"),
+    Text("This evening, 18:00", "Ce soir, 18:00"),
+    Text("Tomorrow, 09:00", "Demain, 09:00"),
+];
+/// What a person chooses most between two times, in minutes.
+const PACES: [u32; 7] = [15, 30, 60, 120, 360, 720, 1440];
+const BAD_DATE: Text = Text("Write a date as 2027-01-31 09:00.", "Écrivez une date comme 2027-01-31 09:00.");
+const BAD_TIME: Text = Text("Write a time as 09:00.", "Écrivez une heure comme 09:00.");
+const NEXT: Text = Text("Next: {}", "Prochaine fois\u{a0}: {}");
 const PAST: Text =
     Text("This date has passed. Pick a time to come.", "Cette date est passée. Choisissez un moment à venir.");
 const SOME_DAY: Text = Text("Pick at least one day.", "Choisissez au moins un jour.");
@@ -46,12 +60,15 @@ const AT: Text = Text("At", "À");
 const CALLED: Text = Text("Name of the routine", "Nom de la routine");
 const CHECK: Text = Text("Only when there is news", "Seulement s'il y a du nouveau");
 const CHECK_HINT: Text = Text(
-    "Boite runs this command in the mochi's folder when the routine is due. The mochi wakes only when the command prints something it did not print the time before, or fails.",
-    "Boite lance cette commande dans le dossier du mochi à l'heure de la routine. Le mochi ne se réveille que si elle écrit autre chose que la fois d'avant, ou si elle échoue.",
+    "Boite runs this command in the mochi's folder when the routine is due. The mochi wakes only when the command prints something it did not print the time before, or fails. A check that finds nothing new spends no turn. Run now skips it.",
+    "Boite lance cette commande dans le dossier du mochi à l'heure de la routine. Le mochi ne se réveille que si la commande affiche autre chose que la fois précédente, ou si elle échoue. Une vérification sans nouveauté ne consomme aucun tour. «\u{a0}Lancer maintenant\u{a0}» la saute.",
+);
+const CHECK_EXAMPLE: Text = Text(
+    "A command, for example: gh pr list --json number,title",
+    "Une commande, par exemple\u{a0}: gh pr list --json number,title",
 );
 const PLAN: Text = Text("Plan it", "Planifier");
 const WRITTEN: &str = "%Y-%m-%d %H:%M";
-const PROMPT: usize = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Way {
@@ -78,6 +95,10 @@ pub struct Plan {
     days: Vec<u8>,
     every: u32,
     zone: String,
+    /// Its times are those of another place.
+    is_away: bool,
+    /// It is on its way to the core, which may refuse it.
+    sent: Option<Mark>,
 }
 
 /// The time zone of this machine.
@@ -103,6 +124,8 @@ impl Plan {
             days: vec![1, 2, 3, 4, 5],
             every: 60,
             zone: zone(),
+            is_away: false,
+            sent: None,
         }
     }
 
@@ -136,6 +159,7 @@ impl Plan {
         };
         plan.way = way;
         if let Some(clock) = clock {
+            plan.is_away = clock.1 != plan.zone;
             (plan.time, plan.zone) = clock;
         }
         plan
@@ -151,11 +175,14 @@ impl Plan {
 
     /// When it is to run, or why that is no time.
     fn schedule(&self) -> Result<Schedule, Text> {
-        let (time, timezone) = (self.time.clone(), self.zone.clone());
+        let (time, timezone) = (self.time.trim().to_string(), self.zone.clone());
+        if !matches!(self.way, Way::Once | Way::Interval) && NaiveTime::parse_from_str(&time, CLOCK).is_err() {
+            return Err(BAD_TIME);
+        }
         Ok(match self.way {
             Way::Once => {
-                let at = NaiveDateTime::parse_from_str(&self.at, WRITTEN).map_err(|_| DATE)?;
-                let at = at.and_local_timezone(Local).earliest().ok_or(DATE)?;
+                let at = NaiveDateTime::parse_from_str(self.at.trim(), WRITTEN).map_err(|_| BAD_DATE)?;
+                let at = at.and_local_timezone(Local).earliest().ok_or(BAD_DATE)?;
                 if at <= Local::now() {
                     return Err(PAST);
                 }
@@ -171,8 +198,8 @@ impl Plan {
         })
     }
 
-    fn save(&self, schedule: Schedule, prompt: &str) -> Order {
-        let first = prompt.lines().next().unwrap_or_default().chars().take(PROMPT).collect::<String>();
+    fn save(&mut self, schedule: Schedule, prompt: &str) -> Order {
+        let first = first_words(prompt);
         let name = if self.name.trim().is_empty() { &first } else { &self.name };
         // One that ran on its only date is armed again by another; one that was paused stays so.
         let enabled = self.before.as_ref().is_none_or(|before| before.enabled || super::is_over(before));
@@ -181,12 +208,9 @@ impl Plan {
             "agentId": self.mochi, "name": name, "prompt": prompt, "schedule": schedule, "enabled": enabled, "check": check,
         });
         let before = self.before.as_ref();
-        Order::tell::<Save>(SaveParams {
-            id: before.map(|before| before.id),
-            expected_revision: before.map(|before| before.revision),
-            thread_id: None,
-            value: head::fields(value),
-        })
+        let (id, expected_revision) = (before.map(|before| before.id), before.map(|before| before.revision));
+        let params = SaveParams { id, expected_revision, thread_id: None, value: head::fields(value) };
+        Order::hands::<Save>(*self.sent.insert(Mark::next()), params, |_| News::Done)
     }
 
     fn when(&mut self, form: &mut Form) {
@@ -194,10 +218,36 @@ impl Plan {
         let small = Field { wide: 120.0, ..Field::default() };
         match self.way {
             Way::Once => {
+                let mut picked = None;
+                form.inset(|form| {
+                    for (nth, name) in QUICK.iter().enumerate() {
+                        if form.pill(words.say(*name), false).clicked() {
+                            picked = quick(nth, Local::now());
+                        }
+                    }
+                });
+                if let Some(at) = picked {
+                    self.at = at.format(WRITTEN).to_string();
+                    form.forget(words.say(DATE));
+                }
                 let look = Field { wide: 180.0, hint: "2027-01-31 09:00", ..small };
                 self.at = form.field(words.say(DATE), "", &self.at, look).unwrap_or(self.at.clone());
             }
             Way::Interval => {
+                let mut picked = None;
+                form.inset(|form| {
+                    for minutes in PACES {
+                        let name =
+                            if minutes % 60 == 0 { format!("{} h", minutes / 60) } else { format!("{minutes} min") };
+                        if form.pill(&name, self.every == minutes).clicked() {
+                            picked = Some(minutes);
+                        }
+                    }
+                });
+                if let Some(minutes) = picked {
+                    self.every = minutes;
+                    form.forget(words.say(EVERY));
+                }
                 let look = Field { unit: "minutes", ..small };
                 let every = form.field(words.say(EVERY), "", &self.every.to_string(), look);
                 self.every = every.and_then(|every| every.trim().parse().ok()).unwrap_or(self.every).max(1);
@@ -247,29 +297,52 @@ impl Plan {
 pub fn show(form: &mut Form, held: &mut Option<Plan>) {
     let Some(plan) = held else { return };
     let words = form.view.set.words;
+    if let Some(taken) = plan.sent.and_then(|sent| form.view.store.facts.taken(sent)) {
+        // What the core refuses can be corrected.
+        plan.sent = None;
+        if taken {
+            *held = None;
+            return;
+        }
+    }
     let what = words.say(WHAT);
     plan.prompt = form.prose(what, "", &plan.prompt, words.say(EXAMPLE)).unwrap_or(plan.prompt.clone());
     let ways = WAYS.map(|(way, name)| (way, words.say(name).to_string()));
     plan.way = form.ways(words.say(WHEN), &ways, plan.way).unwrap_or(plan.way);
     plan.when(form);
-    plan.name = form.field(words.say(CALLED), "", &plan.name, Field::default()).unwrap_or(plan.name.clone());
-    let look = Field { hint: "gh pr list --json number,title", wide: 340.0, ..Field::default() };
-    plan.check = form.field(words.say(CHECK), words.say(CHECK_HINT), &plan.check, look).unwrap_or(plan.check.clone());
     let prompt = form.held(what).unwrap_or(&plan.prompt).trim().to_string();
+    // What decides whether it wakes is never folded away.
+    if !plan.check.is_empty() {
+        form.begin_open(words.say(MORE));
+    }
+    if form.unfold(words.say(MORE)) {
+        let first = first_words(&prompt);
+        let name = Field { hint: &first, ..Field::default() };
+        plan.name = form.field(words.say(CALLED), "", &plan.name, name).unwrap_or(plan.name.clone());
+        let look = Field { hint: words.say(CHECK_EXAMPLE), wide: 380.0, ..Field::default() };
+        form.about(words.say(CHECK_HINT));
+        plan.check = form.field(words.say(CHECK), "", &plan.check, look).unwrap_or(plan.check.clone());
+    }
     let schedule = plan.schedule();
-    let said = schedule.as_ref().map_or_else(|why| words.say(*why).to_string(), |when| describe(words, when));
+    let said = match &schedule {
+        Err(why) => words.say(*why).to_string(),
+        Ok(when) => {
+            let next = next(when, Local::now()).filter(|_| !plan.is_away);
+            let next = next.map(|at| words.fill(NEXT, super::when(words, at)));
+            [Some(describe(words, when)), next].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        }
+    };
     let (does, cancel) = (words.say(if plan.is_new() { PLAN } else { SAVE }), words.say(CANCEL));
     let set = form.view.set;
     let wide = [button_wide(set, cancel), button_wide(set, does)];
     let places = beside(form.line(&said, "", wide.iter().sum::<f32>() + 8.0), &wide);
     let leaves = button(form.ui, set, places[0], ("routine", cancel), Look::Bare);
-    let mut saved = None;
-    if let (Ok(schedule), false) = (schedule, prompt.is_empty()) {
-        let pressed = button(form.ui, set, places[1], ("routine", does), Look::Primary);
-        saved = pressed.then(|| plan.save(schedule, &prompt));
+    let ready = schedule.is_ok() && !prompt.is_empty() && plan.sent.is_none();
+    let pressed = form.ui.add_enabled_ui(ready, |ui| button(ui, set, places[1], ("routine", does), Look::Primary));
+    if let (Ok(schedule), true) = (schedule, pressed.inner) {
+        form.orders.push(plan.save(schedule, &prompt));
     }
-    if leaves || saved.is_some() {
+    if leaves {
         *held = None;
     }
-    form.orders.extend(saved);
 }

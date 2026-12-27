@@ -3,15 +3,13 @@
 use super::{Fold, GAP, LINE, MIDDLE, SOON};
 use crate::{
     app::Order,
+    decision::Verdict,
     sheet::{Look, Setter, Sheet, meta},
-    texts::{DENIED, Text},
-    theme::icon,
+    theme::{RADIUS_SM, icon},
 };
-use api::{Time, messages::Decision};
+use api::Time;
 use egui::{Align2, Color32, Galley, Pos2, Rect, TextFormat, pos2, vec2};
 use std::sync::Arc;
-
-const GRANTED: Text = Text("Allowed", "Autorisé");
 
 /// Where the words of a line start, after its icon.
 const WORDS: f32 = 33.0;
@@ -39,21 +37,29 @@ impl<'a> Line<'a> {
         }
     }
 
+    /// What it left, on a ground of its own.
+    pub(super) fn badge(&mut self, gap: f32, said: &str) {
+        let (left, theme) = (self.right + gap, self.set.theme);
+        let said = meta(self.set, said, theme.muted);
+        let ground =
+            Rect::from_center_size(pos2(left + said.size().x / 2.0 + 7.0, MIDDLE), vec2(said.size().x + 14.0, 18.0));
+        self.sheet.fill(ground, RADIUS_SM, theme.surface_2, theme.border);
+        self.right = left;
+        self.add(7.0, said);
+        self.right = ground.right();
+    }
+
     pub(super) fn dot(&mut self, ink: Color32) {
         let place = Rect::from_center_size(pos2(self.right + 11.0, MIDDLE), vec2(6.0, 6.0));
         self.sheet.fill(place, 3, ink, Color32::TRANSPARENT);
         self.right += 14.0;
     }
 
-    pub(super) fn verdict(&mut self, verdict: Option<Decision>) {
+    pub(super) fn verdict(&mut self, verdict: Option<Verdict>) {
         let (theme, words) = (self.set.theme, self.set.words);
-        let (mark, name, ink) = match verdict {
-            Some(Decision::Allow) => (icon::ALLOWED, words.say(GRANTED), theme.success),
-            Some(Decision::Deny) => (icon::DENIED, words.say(DENIED), theme.danger),
-            None => return,
-        };
+        let Some((mark, name, ink)) = verdict.map(|verdict| verdict.look(theme)) else { return };
         self.add(8.0, self.set.icon(mark, 13.0, ink));
-        self.add(4.0, meta(self.set, name, ink));
+        self.add(4.0, meta(self.set, words.say(name), ink));
     }
 
     /// How long it took, or a clock and an arc while it goes on.

@@ -107,11 +107,25 @@ fn it_may_die_right_after_it_said_why() {
     let mut talk = Talk::new(&Session::default());
     let prompt = talk.prompt("one");
     talk.reads([state(&prompt, "started"), init()]);
-    assert!(talk.does(|codec, out| codec.dies(out)).0.is_empty(), "it said nothing yet");
+    assert!(talk.does(|codec, out| codec.dies("", out)).0.is_empty(), "it said nothing yet");
     talk.reads([refused("billing_error", "Pay first.")]);
     let message = "Claude reported a billing problem on this account. Pay first.".into();
     let failed = Outcome::Failed { why: Failure::Other, message };
-    assert_eq!(talk.does(|codec, out| codec.dies(out)).0.pop(), Some(Event::Done(failed)));
+    assert_eq!(talk.does(|codec, out| codec.dies("", out)).0.pop(), Some(Event::Done(failed)));
+}
+
+#[test]
+fn only_one_that_never_began_complains_of_a_lost_conversation() {
+    let gone = "No conversation found with session ID: s1";
+    let complaint = format!("(node:1) a warning\r\n{gone}\r\n");
+    let mut talk = Talk::new(&Session::default());
+    talk.prompt("one");
+    let lost = Outcome::Failed { why: Failure::Lost, message: gone.into() };
+    assert_eq!(talk.does(|codec, out| codec.dies(&complaint, out)).0.pop(), Some(Event::Done(lost)));
+    let mut talk = Talk::new(&Session::default());
+    let prompt = talk.prompt("one");
+    talk.reads([state(&prompt, "started"), init()]);
+    assert!(talk.does(|codec, out| codec.dies(&complaint, out)).0.is_empty(), "it is in that conversation");
 }
 
 #[test]

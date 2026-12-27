@@ -54,8 +54,10 @@ fn the_subagents_are_stopped_above_the_box() {
     core.conversation("Count the bikes", slow);
     let mut window = core.window();
     window.click("Count the bikes");
-    window.see("Waiting on a subagent");
+    window.see("Waiting on 1 subagent");
     window.click("Stop subagents");
+    window.see("What it is doing now is lost.");
+    super::crew::confirms(&mut window);
     window.gone("Stop subagents");
 }
 
@@ -81,9 +83,9 @@ fn keys_put_a_message_aside_and_run_what_the_search_lists() {
     window.harness.get_by_role(Role::TextInput).type_text("sidebar");
     window.harness.step();
     window.click("Show or hide the sidebar");
-    window.gone("Settings");
+    window.gone("Display options");
     window.key(Modifiers::COMMAND, Key::S);
-    window.see("Settings");
+    window.see("Display options");
 }
 
 #[test]
@@ -105,7 +107,7 @@ fn escape_shuts_the_search_and_leaves_the_turn_at_work() {
 }
 
 /// A folder with a commit, where a worktree can begin.
-fn repository(folder: &Path) -> Vec<(&'static str, String)> {
+pub fn repository(folder: &Path) -> Vec<(&'static str, String)> {
     let git = |args: &[&str]| {
         let own = ["-c", "user.name=Ada", "-c", "user.email=ada@example.org"];
         let done = Command::new("git").arg("-C").arg(folder.join("site")).args(own).args(args).output().unwrap();
@@ -125,9 +127,7 @@ fn a_new_conversation_begins_in_a_worktree() {
     window.see("Hello");
     window.key(Modifiers::COMMAND, Key::N);
     window.click("Add to the message");
-    window.until("the switch", |window| window.query_by_role_and_label(Role::CheckBox, "Worktree").is_some());
-    window.harness.get_by_role_and_label(Role::CheckBox, "Worktree").click();
-    window.harness.step();
+    window.take(Role::CheckBox, "Worktree");
     window.key(Modifiers::NONE, Key::Escape);
     window.write("Work apart");
     let apart = |thread: &api::threads::Thread| thread.branch.is_some() && thread.cwd.contains("worktree");

@@ -10,6 +10,7 @@ import { readEnvironments, removeEnvironment, upsertEnvironment } from '../endpo
 import { storeEndpoint } from '../endpoint-storage';
 import type { StoreContext } from './context';
 import { DeviceSnapshots } from './device-snapshots';
+import { categorize } from '../project-categories.svelte';
 import { projectThreadView } from '../project-thread-view.svelte';
 import { WORK_STORAGE_KEY, work } from '../work-prefs.svelte';
 import { StartupListState } from './startup-list.svelte';
@@ -836,6 +837,55 @@ async function returning(options: ConstructorParameters<typeof FakeClient>[0] = 
   stores.push(store);
   return { db, snapshots, backend, endpoint, scope, projects, threads, write, store };
 }
+
+/** Page-side of the sidebar: the project ids each category of these machines draws, those in none under ''. */
+function drawn(...listed: Store[]): Record<string, string[]> {
+  const { categories, loose } = categorize(listed.flatMap(store => store.projects.map(project => ({ machine: { id: store.endpointUrl ?? '', label: '', store }, project }))), listed);
+  return Object.fromEntries([...categories.map(group => [group.name, group.entries] as const), ['', loose] as const].map(([name, entries]) => [name, entries.map(entry => entry.project.id)]));
+}
+
+test('a machine off at launch keeps its projects in their categories, until a purge takes both', async () => {
+  const { store, backend, endpoint, scope, snapshots } = await returning();
+  const { id: focus } = await backend.call('projects.addCategory', { name: 'Focus' });
+  await backend.call('projects.addCategory', { name: 'Later' });
+  await backend.call('projects.setCategory', { projectId: 'p-boite', categoryId: focus });
+  const pushed: Parameters<typeof stubSocket>[3] = {};
+  // The categories answer after the lists the copy waits for: the copy is written again with them.
+  let hold = true;
+  stubSocket(backend, method => method === 'projects.categories' && hold, [], pushed);
+  await store.boot();
+  const kept = async () => (await snapshots.readList(scope, backend.core!.coreId!))?.list;
+  await vi.waitFor(async () => expect(await kept()).toBeDefined(), { timeout: 3000 });
+  hold = false;
+  const placed = { Focus: ['p-boite'], Later: [], '': ['p-notes'] };
+  await vi.waitFor(() => expect(drawn(store)).toEqual(placed));
+  await vi.waitFor(async () => expect((await kept())?.categories?.map(each => each.name)).toEqual(['Focus', 'Later']), { timeout: 3000 });
+  store.client!.close();
+  store.detach();
+
+  // The next launch finds the machine off.
+  const off = new Store();
+  stores.push(off);
+  expect(await off.previewEndpoint(endpoint)).toBe(true);
+  expect(off.client).toBeNull();
+  expect(drawn(off)).toEqual(placed);
+
+  await snapshots.purgeScope(scope);
+  expect([off.projects, off.projectCategories]).toEqual([[], []]);
+});
+
+test('a category renamed or deleted while the app was closed leaves with the machine\'s own answer, not before', async () => {
+  const { store, backend, write, projects } = await returning();
+  const { id: focus } = await backend.call('projects.addCategory', { name: 'Focus' });
+  await write({ projects: projects.map(project => project.id === 'p-boite' ? { ...project, category: focus } : project), categories: [{ id: focus, name: 'Old focus' }, { id: 'cat_gone', name: 'Gone' }] });
+  await backend.call('projects.setCategory', { projectId: 'p-boite', categoryId: focus });
+  let hold = true;
+  stubSocket(backend, method => method === 'hello' ? !store.startupListPainted : method === 'projects.categories' && hold);
+  await store.boot();
+  expect(drawn(store)).toEqual({ 'Old focus': ['p-boite'], Gone: [], '': ['p-notes'] });
+  hold = false;
+  await vi.waitFor(() => expect(drawn(store)).toEqual({ Focus: ['p-boite'], '': ['p-notes'] }));
+});
 
 test('rows agents keep changing are written seldom, at once when what the copy opens on changes or the page is hidden', async () => {
   const { snapshots, store, scope, backend, threads } = await returning();

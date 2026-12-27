@@ -22,7 +22,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     policy,
     providers::updates,
-    router::{Ctx, Routes},
+    router::{Ctx, Routes, in_turn},
     store::Tx,
     timers::{self, Timer},
 };
@@ -81,7 +81,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Cancel>(|tx, _| step(tx, Event::Cancel));
     routes.call::<Follow, _>(follow);
     routes.call::<Everything, _>(everything);
-    routes.call::<Report, _>(window::report);
+    routes.call::<Report, _>(|ctx, asked| in_turn(window::report(ctx, asked)));
     routes.call::<GetApp, _>(window::get);
 }
 

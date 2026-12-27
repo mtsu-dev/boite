@@ -6,18 +6,19 @@
   import { feedTarget, type FeedKind, type FeedVerb } from '../lib/activity-feed';
 
   type Entry = { kind?: FeedKind | null; verb?: FeedVerb | null };
-  let { needs, contacts }: { needs: readonly { row: Entry; helpers: readonly Entry[] }[]; contacts: number } = $props();
+  let { needs, contacts, held = false }: { needs: readonly { row: Entry; helpers: readonly Entry[] }[]; contacts: number; held?: boolean } = $props();
   const needsCount = $derived(needs.length + contacts);
   /**
    * The requests by type, each with its number, while two types or more wait: a filter for this visit only. A trip
    * to a thread an action made keeps it (lib/activity-return.svelte.ts); a type left empty, its last request
-   * answered, gives the whole list back.
+   * answered, gives the whole list back. `held`: the mouse is over the rows, which the line would push as it comes or goes.
    */
   const KINDS = ['question', 'permission', 'failed', 'contacts'] as const;
   const kindCounts = $derived(Object.fromEntries(KINDS.map(kind => [kind,
     kind === 'contacts' ? contacts : needs.filter(({ row, helpers }) => feedTarget(row, helpers).kind === kind).length])) as Record<(typeof KINDS)[number], number>);
   const filters = $derived(KINDS.filter(kind => kindCounts[kind] > 0));
-  const filtering = $derived(filters.length > 1);
+  let drawn = false;
+  const filtering = $derived.by(() => held ? drawn : (drawn = filters.length > 1));
   if (activityReturn.back === null) inbox.kind = 'all';
   $effect(() => {
     if (inbox.kind !== 'all' && (!filtering || kindCounts[inbox.kind] === 0)) inbox.kind = 'all';
