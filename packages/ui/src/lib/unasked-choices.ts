@@ -59,5 +59,5 @@ export function partChoices(part: { text: string }, shown: string): { text: stri
 /** The first `MAX_CHOICES` choices of a message's settled text parts, in the order it wrote them: what its note lists. */
 export function messageChoices(message: Message): UnaskedChoice[] {
   if (message.role !== 'assistant') return [];
-  return message.parts.flatMap(part => part.type === 'text' && settledText(message, part) ? partChoices(part, visibleAnswer(part.text)).choices : []).slice(0, MAX_CHOICES);
+  return message.parts.flatMap(part => part.type === 'text' && settledText(message, part) ? partChoices(part, visibleAnswer(part.text, message.turnId)).choices : []).slice(0, MAX_CHOICES);
 }

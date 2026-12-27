@@ -132,8 +132,8 @@
     <button type="button" class="ghost small fold" class:inline use:slotBefore={beforeAnchor} data-testid="turn-files-toggle" aria-expanded={open} aria-controls={open ? `${uid}-tree` : undefined} title={`${strings.chat.turnFiles}: ${changeText(total)}`} onclick={() => (open = !open)}>
       <!-- On the tool line the count is the opener: the run's own caret is just before it. -->
       {#if !inline}<ChevronRight size={14} class={open ? 'fold-caret open' : 'fold-caret'} /><span class="ui-label">{strings.chat.turnFiles}</span>{/if}
-      <!-- "1 file, +7 −2": the one count of changes (lib/change-count.ts). On the tool line, whose words already count the files, the lines alone when known. -->
-      <span class="count"><ChangeCount files={inline && diffs.length > 0 ? null : files.length} added={diffs.length > 0 ? lines.total.added : null} removed={diffs.length > 0 ? lines.total.removed : null} testid="turn-lines" /></span>
+      <!-- "1 file, +7 −2": the one count of changes (lib/change-count.ts). On the tool line, whose words already count the files, the lines alone when known; the turn's own line counts nothing else. -->
+      <span class="count"><ChangeCount files={inline && !between && !beforeAnchor && diffs.length > 0 ? null : files.length} added={diffs.length > 0 ? lines.total.added : null} removed={diffs.length > 0 ? lines.total.removed : null} testid="turn-lines" /></span>
     </button>
     {@render between?.()}
     <span class="controls" use:slotBefore={afterAnchor}>
@@ -173,7 +173,7 @@
 
 {#snippet allChanges()}
   <!-- The working tree against its last commit, in the side panel, on this answer's first file. -->
-  <button type="button" class="ghost small" data-testid="turn-all-changes" title={strings.chat.allChanges}
+  <button type="button" class="ghost small whole" data-testid="turn-all-changes" title={strings.chat.allChanges}
     onclick={() => store.panel.openChanges(files.find(openable)?.relative ?? undefined)}>
     <PanelRightOpen size={14} /><span class="ui-label">{strings.chat.allChanges}</span>
   </button>
@@ -307,7 +307,9 @@
   .turn-files.inline header { font-weight: inherit; }
   .turn-files.inline .fold, .fold.inline { margin-left: 0; }
   /* Its own line on a phone, under the run's words rather than its glyph. */
-  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .turn-files.inline .fold, .fold.inline { margin-left: calc(var(--activity-glyph) + var(--activity-gap)); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .turn-files.inline .fold, .fold.inline { margin-left: calc(var(--activity-glyph) + var(--activity-gap)); }
+    /* Its words alone would take a second line there. */
+    .tools.inline .whole .ui-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
   .turn-files.inline .tree, .turn-files.inline .diffs { flex: 1 0 100%; min-width: 0; }
   .turn-files.inline .tree { padding: 0 0 6px; }
   .turn-files.inline .diffs { padding: 4px 0 8px; }

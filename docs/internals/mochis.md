@@ -420,19 +420,34 @@ the user in one or two lines what changes for them.
 
 ### Quiet turns
 
-Only a completed `routine` or `event` can be quiet. The core and the fake
-client use `wakeAnswer` to inspect all messages. The only answer must be
-one line, `[quiet] <what it checked>`. An extra answer, a finding, an error,
-an unsuccessful tool call or a card keeps the wake visible. The core also
-checks the facts carried by this wake and compares the ids waiting for the
-user at its start and end. A new decision or a failed check needs attention.
-The queued turn keeps `execution.checkFailed` through any scheduler hold.
+A turn the mochi began by itself can be quiet: `routine`, `event`,
+`coordination`, `delegation`, `pull-request` or `background`
+(`beganByItself`, `quiet::is_its_own`). One the user asked for, or one that
+resumes a cut turn, never is. Its last text decides: it is quiet when it is
+one line of less than 400 characters that begins with `[quiet]`, behind
+Markdown or not. Anything over that line or under it, a list included, is a
+report, which shows without the mark. The short sentences written earlier in
+the turn were how the mochi worked, and a tool call that failed is one it got
+past: neither counts. A text of 400 characters or more on the way, or one that
+lays something out, is a message it sent, and the turn shows
+(`isMessageOnTheWay`, `quiet::is_message`). `[spotted]`, an
+error, a card, a question, an artifact, background work lost or a message the
+user wrote during the turn keep it visible (`wakeAlert`, `quiet::alerts`). The
+core also compares the ids waiting for the user at the start and the end, and a
+turn told that the check of a routine failed is never quiet: the same failure
+wakes nobody a second time (`routines::is_blind`).
 
-`Turn.quiet` leaves existing unread messages alone, sends no notification,
-skips the memory pass and sets the routine outcome to `quiet`. Clients
-require both the flag and a valid answer before folding. Consecutive quiet
-wakes with the same operation, label and reason share a row. Expanding it
-restores the individual checks and their details.
+`Turn.quiet` says what the core found. `true` leaves existing unread messages
+alone, sends no notification, skips the memory pass and sets the routine
+outcome to `quiet`. `false`: its last words said so, but the turn is not quiet
+for one of the reasons above, so it shows, even in a client that holds only its
+end. Absent: they did not say so, or the turn ended before the core recorded
+this for its kind; clients then read its words (`wakeAnswer`), so older history
+folds by the same rule. Quiet turns in a row share one row, whatever woke each,
+with their count and the last reason. Expanding it restores the individual
+checks and their details. A line the core files under the turn once it is over
+(`wakes::remark`: a wake skipped, an event dropped, a move) stays in sight and
+parts the row, except the mark of a new conversation that the mochi began.
 
 ### Findings
 
@@ -1592,8 +1607,8 @@ Its answer has four sections: `## Summary`, `## Checked`, `## Not checked`
 `Priority: today`, `Priority: this week` or `Priority: keep` (this week when
 missing), then what is new, its source, what it did not check and the next
 step. An answer without the sections is read whole as its report
-(`parsePassAnswer`). A pass with a failed tool call or another alert
-and no finding counts as a failure even if its report says `[quiet]`.
+(`parsePassAnswer`). A pass with an alert and no finding counts as a failure
+even if its report says `[quiet]`; a tool call that failed is not one.
 
 - Quiet: nothing reaches the conversation, no line, no turn; the routine reads
   `lastOutcome: 'quiet'`.

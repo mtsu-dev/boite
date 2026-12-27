@@ -359,11 +359,11 @@ test('short answers ride every turn until switched off, and the first lists the 
       expect(readFileSync(join(h.dataDir, 'skills', name, 'SKILL.md'), 'utf8')).toContain(`name: ${name}`);
     }
     h.core.settings.set({ shortAnswers: false });
-    expect(await run('Third')).not.toContain('Answer style');
+    expect(await run('Third')).not.toContain(SHORT_ANSWERS);
     // Back on, the Boite guide switch still silences it with the rest of Boite's own text.
     h.core.settings.set({ shortAnswers: true });
     await owner.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
-    expect(await run('Fourth')).not.toContain('Answer style');
+    expect(await run('Fourth')).not.toContain(SHORT_ANSWERS);
   } finally { restore(); }
 });
 

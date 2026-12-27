@@ -3,6 +3,7 @@
   import type { Snippet } from 'svelte';
   import type { Store } from '../lib/store.svelte';
   import TurnSummary, { type SummaryMemory, type SummarySteps } from './TurnSummary.svelte';
+  import { endsWhole } from '../lib/drawn-parts';
   import { lastHeard, machineAway } from '../lib/machine-away';
   import { runningCall } from '../lib/part-fold.svelte';
   import type { CompactionPart } from '../lib/tool-groups';
@@ -16,6 +17,7 @@
     /** The shown thread's turns, to count what the request this turn carries on worked before it (`requestWork`). */
     turns?: Turn[];
     message: Message;
+    /** The thread's messages as drawn: a call or a reasoning a fold leaves out shows no work of its own. */
     messages: Message[];
     /** The pointer is on one of the turn's answers, maybe not the one this summary closes. */
     pointed?: boolean;
@@ -23,7 +25,7 @@
     tucked?: boolean;
     /** The turn the finished thread ends on: its line is the thread's footer (`TurnSummary`). */
     resting?: boolean;
-    /** A persistent agent's folded steps, counted on the line and opened from it. */
+    /** The turn's steps, out of sight, opened from the line. */
     steps?: SummarySteps;
     /** The memory pass that followed this turn, as a mark on the line. */
     memory?: SummaryMemory;
@@ -39,7 +41,7 @@
   // Only the last assistant message can be writing visible answer text.
   const activeContent = $derived(active.some(current => {
     const tail = current.parts.at(-1);
-    return current.state === 'streaming' && (tail?.type === 'thinking' && tail.finishedAt == null ||
+    return current.state === 'streaming' && endsWhole(current) && (tail?.type === 'thinking' && tail.finishedAt == null ||
       current.id === message.id && tail?.type === 'text' && tail.complete !== true && tail.text.trim().length > 0);
   }));
   const workedBefore = $derived(requestWork(turns).get(turn.id) ?? 0);

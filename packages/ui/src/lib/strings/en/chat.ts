@@ -218,10 +218,9 @@ export const strings = {
     day: { today: 'Today', yesterday: 'Yesterday', withYear: '{day} {year}' },
     /** A mochi's finished turn: its steps folded above its answer, or a wake that had nothing for the user. */
     fold: {
-      worked: 'Worked {time}', workedBare: 'Worked',
       quiet: 'Checked, nothing to report', quietWith: 'Checked: {reason}',
-      /** Identical quiet wakes in a row, folded to one line. */
-      quietSeries: 'Checked {count} times, nothing to report', quietSeriesWith: 'Checked {count} times: {reason}',
+      /** Quiet wakes in a row, folded to one line: the same words each time, or those of the last one. */
+      quietSeries: 'Checked {count} times, nothing to report', quietSeriesWith: 'Checked {count} times: {reason}', quietSeriesLast: 'Checked {count} times, last: {reason}',
       showSeries: 'Show each check', hideSeries: 'Fold these checks',
       showSteps: 'Show the steps', hideSteps: 'Hide the steps',
       showTurn: 'Show the whole turn', hideTurn: 'Fold this turn',

@@ -49,15 +49,16 @@ for (const [name, width, mobile] of [['phone', 390, true], ['narrow-desktop', 76
     const markers = await page.evaluate<{ column: number; topic: number; missing: string[]; overlaps: string[]; outside: string[] }[]>(`
       [...document.querySelectorAll('[data-testid="wake-marker"]')].map(marker => {
         const column = marker.getBoundingClientRect();
+        // The topic runs as text after the kind, so it is measured line by line.
         const parts = ['[data-testid="wake-origin"]', '[data-testid="wake-result"]', 'time', '[data-testid="wake-council-open"]']
-          .map(selector => ({ selector, box: marker.querySelector(selector)?.getBoundingClientRect() }));
+          .map(selector => ({ selector, box: marker.querySelector(selector)?.getBoundingClientRect(), lines: [...marker.querySelector(selector)?.getClientRects() ?? []] }));
         const drawn = parts.filter(part => part.box && part.box.width > 0);
         const apart = (a, b) => a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5;
         return {
           column: column.width,
           topic: parts[1].box?.width ?? 0,
           missing: parts.filter(part => !drawn.includes(part)).map(part => part.selector),
-          overlaps: drawn.flatMap((a, i) => drawn.slice(i + 1).filter(b => !apart(a.box, b.box)).map(b => a.selector + ' / ' + b.selector)),
+          overlaps: drawn.flatMap((a, i) => drawn.slice(i + 1).filter(b => a.lines.some(x => b.lines.some(y => !apart(x, y)))).map(b => a.selector + ' / ' + b.selector)),
           outside: drawn.filter(part => part.box.left < column.left - 1 || part.box.right > column.right + 1).map(part => part.selector),
         };
       })`);

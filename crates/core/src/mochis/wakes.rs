@@ -320,19 +320,25 @@ pub fn ended(tx: &mut Tx, mochi: &Mochi, turn: &Turn) -> Result<bool> {
     let (id, done) = (mochi.profile.id, turn.status == TurnStatus::Done);
     told::ended(tx, turn)?;
     remote::ended(tx, turn)?;
-    if !matches!(turn.execution.operation, Some(Operation::Routine | Operation::Event)) {
-        // One that took up the work of a wake.
-        return spent(tx, turn).map(|()| true);
-    }
     let said = quiet::of(tx, turn.id)?;
+    let waits_for_more = quiet::waits_for_more(tx, turn.thread_id, &mochi.brain)?;
+    quiet::over(tx, turn.thread_id, &mochi.brain)?;
+    // It was told what needed it, and answers that nothing needs its person: a thread that asks them does so by itself.
+    // A check that failed is told once: kept quiet, nobody would ever hear that its routine looks at nothing.
+    let quiet =
+        done && said == Said::Quiet && quiet::is_its_own(turn) && !waits_for_more && !routines::is_blind(tx, turn.id)?;
+    // Clients that hold a part of the turn cannot tell why it is not quiet: the mark in it would have them fold it.
+    if quiet || quiet::says_so(tx, turn)? {
+        tx.edit(turn.id, |turn: &mut Turn| turn.quiet = Some(quiet))?;
+    }
+    if !matches!(turn.execution.operation, Some(Operation::Routine | Operation::Event)) {
+        // One that took up the work of a wake, or that another agent began.
+        return spent(tx, turn).map(|()| !quiet);
+    }
     let needs = !done
         || matches!(said, Said::Alert | Said::Nothing)
         || !facts::of(tx, "turn = ?1 AND needs", turn.id)?.is_empty()
-        || quiet::waits_for_more(tx, turn.thread_id, &mochi.brain)?;
-    let quiet = said == Said::Quiet && !needs;
-    if quiet {
-        tx.edit(turn.id, |turn: &mut Turn| turn.quiet = Some(true))?;
-    }
+        || waits_for_more;
     if done && !quiet {
         quiet::sent(tx, turn)?;
     }

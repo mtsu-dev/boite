@@ -142,10 +142,14 @@ General, and Restore there brings the mochi back to the sidebar.
   answered, keeps its news for the next wake.
 - A routine brings what waited for it: the latest news of each conversation, and
   how many more conversations moved when they do not all fit.
+- The conversation shows what the mochi has to say. What it did to get there
+  waits behind Worked for and the time, under its message. While it works on
+  something nobody asked for, only that line shows: its message comes when it
+  ends.
 - A wake with nothing to report folds to one "Checked" line and sends no
-  notification. Consecutive checks with the same result share a line with
-  the count and the last check time. Open the line to see each check, then
-  open a check to see its steps. A different result starts a new line.
+  notification, whatever woke the mochi: a routine, an event, another agent.
+  Checks in a row share a line with the count, what the last one found and its
+  time. Open the line to see each check, then open a check to read it whole.
 
   ![Four release checks expanded to show the time of each run](images/mochi-checks.png)
 

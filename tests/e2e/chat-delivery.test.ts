@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
+import { openSteps } from './lib/steps.ts';
 import { startUi } from './lib/ui.ts';
 
 let server: { close(): Promise<void> };
@@ -53,7 +54,10 @@ test('commands stay folded while live text remains visible during parallel activ
   await update(`const message = thread.messages.at(-1); message.parts[0].text += '.\\n\\n'; message.parts[1].inputText = null; message.parts[1].input = {command:'git status --short'}; message.parts[1].status = 'done'; message.state = 'complete'; thread.status = 'idle'; thread.turns[0].status = 'done';`);
   await page.waitFor(`document.querySelectorAll('${id('paragraph')}').length === 2`);
   expect(await page.evaluate(`document.querySelector('${id('paragraph-pending')}') === null`)).toBe(true);
-  expect(await page.text(id('tool-group-label'))).toBe('Ran 1 command');
+  // Once done, the call waits behind the line under the answer.
+  expect(await page.evaluate(`document.querySelector('${id('tool-group')}') === null`)).toBe(true);
+  await openSteps(page);
+  await page.waitFor(`document.querySelector('${id('tool-group-label')}')?.textContent === 'Ran 1 command'`);
 });
 
 test('a reasoning without text shows no empty fold and leaves once the agent moves on', async () => {

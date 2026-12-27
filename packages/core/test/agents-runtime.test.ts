@@ -375,7 +375,7 @@ test('a quiet event leaves the thread read, notifies nobody and skips the memory
   expect((await client.call('agents.snapshot', {})).status[0]).toMatchObject({ unread: 1, last: { text: expect.stringContaining('PR 12 failed its checks.') } });
 });
 
-test('a quiet marker cannot bury news, a failed command, a question or a new decision on the open list', async () => {
+test('a quiet marker cannot bury news, a question or a new decision on the open list; a command that failed on the way is not news', async () => {
   let mode = '';
   const driver = scripted(ctx => {
     if (mode === 'decision') h.core.workforce.memory.open.add(agent.id, { agentId: agent.id, text: 'Confirm the release', waits: 'user' });
@@ -395,7 +395,7 @@ test('a quiet marker cannot bury news, a failed command, a question or a new dec
     await waitFor(() => settled(h, threadId));
     const done = h.core.journal.getTurn(wake.id)!;
     expect(done.status).toBe('done');
-    expect([mode, !!done.quiet]).toEqual([mode, mode === 'unchanged']);
+    expect([mode, !!done.quiet]).toEqual([mode, ['[quiet]CI', '[quiet]', 'failed', 'unchanged'].includes(mode)]);
   }
 });
 

@@ -45,7 +45,7 @@ pub struct Fact {
     /// The conversation it is about.
     pub thread: Option<ThreadId>,
     pub waits: bool,
-    /// A person has to do something about it: the turn that tells it is never quiet.
+    /// Something has to be done about it, by its mochi or by its person.
     pub needs: bool,
     /// How long it leaves others to come with it.
     pub after: Duration,
