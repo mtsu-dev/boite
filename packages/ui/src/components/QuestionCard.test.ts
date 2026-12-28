@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import type { QuestionAnswer } from '@boite/contracts';
+import Prose from './Prose.svelte';
 import QuestionCard from './QuestionCard.svelte';
 import { appCss } from '../test/app-css';
 
@@ -481,6 +482,43 @@ test('an answer given with files lists them, and a files-only answer says how ma
   query<HTMLButtonElement>('[data-testid=question-toggle]').click();
   flushSync();
   expect(query('.answer-detail').textContent).toContain('Files given: IMG_0042.jpg, trace.txt');
+});
+
+test('a question of several sentences is its first one, with the steps under it as a list; the choices still answer', () => {
+  const sent = vi.fn();
+  const text = 'The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time. 1) Open `orders`. 2) Wait 1 minute. 3) Press **Send**.';
+  // As its owners do.
+  const explains = createRawSnippet((body: () => string) => ({
+    render: () => '<div></div>',
+    setup: target => {
+      const prose = mount(Prose, { target, props: { text: body() } });
+      return () => void unmount(prose);
+    }
+  }));
+  const props = { text, explains, options: [{ id: 'yes', label: 'Done' }, { id: 'no', label: 'Another error' }], allowText: true, multiple: false, answer: null, pending: true, docked: true, submit: sent };
+  running = mount(QuestionCard, { target: document.body, props });
+  flushSync();
+  expect(query('[data-testid=question-text]').textContent).toBe('The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time.');
+  const body = query('[data-testid=question-body]');
+  expect(Array.from(body.querySelectorAll('ol > li')).map(step => step.textContent)).toEqual(['Open orders.', 'Wait 1 minute.', 'Press Send.']);
+  expect(body.querySelector('code')?.textContent).toBe('orders');
+  expect(body.querySelector('strong')?.textContent).toBe('Send');
+  options()[1]!.click();
+  flushSync();
+  query<HTMLButtonElement>('[data-testid=question-submit]').click();
+  expect(sent).toHaveBeenCalledWith(['no']);
+
+  // Folded, the question alone is left. Answered, its receipt opens on both.
+  void unmount(running);
+  running = mount(QuestionCard, { target: document.body, props: { ...props, folded: true } });
+  flushSync();
+  expect(document.querySelector('[data-testid=question-body]')).toBeNull();
+  void unmount(running);
+  running = mount(QuestionCard, { target: document.body, props: { ...props, docked: false, pending: false, answer: { optionIds: ['yes'] } } });
+  flushSync();
+  query<HTMLButtonElement>('[data-testid=question-toggle]').click();
+  flushSync();
+  expect(query('.answer-detail').querySelectorAll('ol > li')).toHaveLength(3);
 });
 
 test('code an agent quotes in backticks reads as code in the question and its options, nothing else changes', () => {

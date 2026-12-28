@@ -11,6 +11,7 @@ pub use permission::{Verdict, command, permission};
 
 use crate::{
     app::{Order, Shown},
+    markdown,
     sheet::{Act, Look, Setter, Sheet, meta},
     store::Request,
     texts::{ANSWER, OPEN, SKIP, Text},
@@ -22,7 +23,7 @@ use api::{
     ThreadId,
     messages::Tool,
     permissions::Permission,
-    questions::{OpenPage, Question, Skip, SkipParams},
+    questions::{OpenPage, Question, Skip, SkipParams, told},
     threads::Thread,
     windows::{Answer, Ask, CaptureKind, Consent, ConsentParams},
 };
@@ -47,7 +48,7 @@ pub fn call(asked: &Permission) -> String {
 /// What a person is asked, in a line.
 pub fn about(words: &Words, asked: &Request) -> String {
     match asked {
-        Request::Question(asked) => words.fill(ANSWER_WHAT, &asked.text),
+        Request::Question(asked) => words.fill(ANSWER_WHAT, told::head(&asked.text)),
         Request::Permission(asked) => words.fill(ALLOW_WHAT, call(asked)),
         Request::Window(_, asked) => words.fill(ALLOW_WHAT, &asked.process),
     }
@@ -153,18 +154,25 @@ fn card(
 /// How high the line is that says which subagent asks, over its question.
 pub const BY: f32 = 30.0;
 
+/// What explains a question, under it, and the room it has on its card: past that it scrolls.
+pub struct Body {
+    pub sheet: Sheet,
+    pub room: Rect,
+}
+
 /// The question at the top of the box, with what can be picked. `picked` are the options chosen so far. One of a subagent
 /// is `of` it. When the box does not answer it, the card sends what is picked by itself, and can have the box answer it
-/// unless a message is replaced there.
+/// unless a message is replaced there. What explains it is given beside the card, which only keeps its room.
 pub fn question(
     set: &Setter,
     asked: &Question,
     of: Option<&Thread>,
     (picked, in_box, replaces): (&[String], bool, bool),
     width: f32,
-) -> Sheet {
+) -> (Sheet, Option<Body>) {
     let theme = set.theme;
-    let title = set.text(&asked.text, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), width - 80.0);
+    let told = told::cut(&asked.text);
+    let title = set.text(told.head, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), width - 80.0);
     let mut sheet = Sheet::default();
     let mut top = 0.0;
     if let Some(of) = of {
@@ -184,10 +192,54 @@ pub fn question(
     let dot = Rect::from_center_size(pos2(22.0, top + 26.0), Vec2::splat(6.0));
     sheet.fill(dot, 3, theme.live, Color32::TRANSPARENT);
     top += 12.0;
-    let below = top + title.size().y;
-    sheet.text(pos2(38.0, top), title);
+    let choices = choices(set, asked, of, (picked, in_box, replaces), width);
+    let window = set.ctx.content_rect().height();
+    // A title that is a text of its own scrolls with the rest, beside the button that folds the card.
+    let is_long = title.size().y > body_room(window, top + choices.size.y);
+    let wide = width - if is_long { 80.0 } else { 52.0 };
+    let explains =
+        (!told.body.is_empty()).then(|| markdown::prose(set, &told.body, wide, theme.foreground, &mut Vec::new()));
+    let mut below = top;
+    let under = if is_long {
+        let mut all = Sheet::default();
+        let after = vec2(0.0, title.size().y + 6.0);
+        all.text(pos2(0.0, 0.0), title);
+        explains.iter().for_each(|under| all.place(under, after));
+        Some(all)
+    } else {
+        below += title.size().y;
+        sheet.text(pos2(38.0, top), title);
+        explains
+    };
+    let body = under.map(|sheet| {
+        let from = if is_long { below } else { below + 6.0 };
+        let tall = body_room(window, from + choices.size.y).min(sheet.size.y);
+        Body { sheet, room: Rect::from_min_max(pos2(38.0, from), pos2(width - 4.0, from + tall)) }
+    });
+    let below = body.as_ref().map_or(below, |body| body.room.bottom());
     // The buttons alone stand closer to it than choices do.
-    top = below + if asked.options.is_empty() { 6.0 } else { 10.0 };
+    let gap = if asked.options.is_empty() { 6.0 } else { 10.0 };
+    sheet.place(&choices, vec2(0.0, below + gap));
+    sheet.about(Id::unique(asked.id));
+    (sheet, body)
+}
+
+/// How much of a window what explains a question takes at most, where the rest of its card takes `rest`: the question, the
+/// choices and the box stay in view.
+fn body_room(window: f32, rest: f32) -> f32 {
+    const THREE_LINES: f32 = 80.0;
+    (window * 0.7 - rest).min(window * 0.3).max(THREE_LINES)
+}
+
+/// What can be picked, and the buttons under it.
+fn choices(
+    set: &Setter,
+    asked: &Question,
+    of: Option<&Thread>,
+    (picked, in_box, replaces): (&[String], bool, bool),
+    width: f32,
+) -> Sheet {
+    let (theme, mut sheet, mut top) = (set.theme, Sheet::default(), 0.0);
     for (number, option) in asked.options.iter().enumerate() {
         let on = picked.contains(&option.id);
         let label = set.line(&option.label, Theme::text(Face::Title, TEXT_BODY, theme.foreground), width - 80.0);
@@ -235,6 +287,5 @@ pub fn question(
     rows.put(&mut sheet, width - 14.0, top + 24.0);
     let line = Rect::from_min_size(pos2(14.0, foot), vec2(width - 28.0, 1.0));
     sheet.fill(line, 0, theme.border, Color32::TRANSPARENT);
-    sheet.about(Id::unique(asked.id));
     sheet
 }

@@ -1,6 +1,6 @@
 //! The releases that can be had now: the card opens by itself once for each, until the person puts it off.
 
-use super::{FAILED, known, of_agent, of_app, of_boite};
+use super::{At, parts};
 use crate::{app::Order, store::Store, words::Words};
 use egui::{Id, Popup, Response, Ui};
 use serde_json::Value;
@@ -9,17 +9,11 @@ use std::collections::HashSet;
 /// How many are kept of those put off.
 const MOST: usize = 200;
 
-/// One name for each release that a button of the card can bring to this machine.
+/// One name for each release that a button of the card can bring to this machine, or finish.
 pub fn all(store: &Store) -> Vec<String> {
-    let (boite, agents) = known(store);
-    let app = store.update.as_ref().and_then(|state| of_app(state, true, Words::of("en"))).map(|line| ("app", line));
-    let boite = boite.and_then(of_boite).map(|line| ("server", line));
-    let agents = agents.iter().filter_map(of_agent).map(|line| (line.provider, line));
-    let lines = app.into_iter().chain(boite).chain(agents);
-    lines
-        .filter(|(_, line)| line.state.is_none_or(|state| state == FAILED))
-        .map(|(part, line)| format!("{}/{part}@{}", store.core, line.to))
-        .collect()
+    let all =
+        parts(store, Words::of("en")).into_iter().filter(|part| part.at.begins() || matches!(part.at, At::Ready(_)));
+    all.map(|part| format!("{}/{}@{}", store.core, part.id, part.to)).collect()
 }
 
 fn kept<'a>(store: &'a Store, name: &str) -> Option<&'a Value> {

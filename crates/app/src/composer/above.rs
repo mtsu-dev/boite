@@ -10,14 +10,17 @@ use crate::{
 };
 use egui::{Rect, ScrollArea, Sense, Ui, UiBuilder};
 
-/// The rows that are unfolded at the head of the box, or over it. Those that `room` is too short for are scrolled to.
-pub(super) fn unfolded(ui: &mut Ui, what: &str, list: &Sheet, room: Rect, orders: &mut Vec<Order>) {
+/// The rows that are unfolded at the head of the box, or over it. Those that `room` is too short for are scrolled to:
+/// says whether some are still below.
+pub(super) fn unfolded(ui: &mut Ui, what: &str, list: &Sheet, room: Rect, orders: &mut Vec<Order>) -> bool {
     ui.scope_builder(UiBuilder::new().max_rect(room).id_salt(what), |ui| {
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let seen = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let at = ui.allocate_exact_size(list.size, Sense::hover()).0.min;
             list.draw(ui, field().with(what), at, orders);
         });
-    });
+        seen.content_size.y - seen.state.clamped_offset().y > room.height() + 1.0
+    })
+    .inner
 }
 
 impl Composer {

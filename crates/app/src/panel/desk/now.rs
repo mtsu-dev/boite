@@ -21,6 +21,7 @@ use api::{
     Time,
     messages::{Part, Role, Tool, ToolStatus},
     mochis::{Standing, State as Stands, Today},
+    questions::told,
     steps::Deed,
 };
 use egui::{Align2, Color32, Rect, pos2, vec2};
@@ -65,7 +66,7 @@ fn hand(view: &View, here: &Here) -> Option<Hand> {
         State::Awaits(_) => Hand::Works { step: words.state(row.state).unwrap_or_default().into(), since: row.since },
         State::Waits => {
             let asked = view.store.request(here.thread).map(|asked| match asked.question() {
-                Some(asked) => asked.text.clone(),
+                Some(asked) => told::head(&asked.text),
                 None => asks::about(words, asked),
             });
             Hand::Waits(asked.unwrap_or_else(|| words.say(WAITS).into()))

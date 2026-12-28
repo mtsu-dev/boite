@@ -1,25 +1,27 @@
 //! The updates of each machine: where they stand, what holds one back, and which releases its Boite follows.
 
 use super::{
-    ALL, BUSY,
+    ALL, At, BUSY, brings,
     card::{CHANNEL, NIGHTLY, RELEASE},
-    everything, known, of_agent, of_boite,
+    everything, known, of_agent, of_boite, of_desktop, parts,
 };
 use crate::{
     app::{HOME, Machines, Order, Reached, Seat, Shown, View},
     desk::Wish,
+    facts::Mark,
     form::Form,
     pages::{OURS, policy, roster::sign_of, versions::CURRENT},
     sheet::{Look, Setter, press},
     store::Store,
     texts::{CANCEL, FAILED, RETRY, Text},
     theme::{Face, TEXT_META, Theme, icon},
+    words::Words,
 };
 use api::{
     Empty, Refresh, ThreadId,
     installs::{AgentUpdate, UpdateState, Updates},
     policy::Rule,
-    update::{self, Channel, FollowParams, MoveInstall, Phase, Status},
+    update::{self, AppPhase, Channel, FollowParams, MoveInstall, Phase, Status},
 };
 use egui::{Rect, Sense, Ui, pos2, vec2};
 
@@ -67,7 +69,7 @@ impl Stand {
     }
 }
 
-/// Where Boite and the agents of a machine stand. Nothing before it said so.
+/// Where Boite, its app and the agents of a machine stand. Nothing before it said so.
 pub fn stand(store: &Store) -> Option<Stand> {
     let boite = store.facts.known::<update::Get>().map(|status| status.phase);
     let agents = store.facts.known::<Updates>().map_or(&[][..], |all| all);
@@ -77,13 +79,17 @@ pub fn stand(store: &Store) -> Option<Stand> {
     let is = |phase| boite == Some(phase);
     let one = |state| agents.iter().any(|agent| agent.state == state);
     let is_busy = is(Phase::Downloading) || is(Phase::Waiting) || is(Phase::Installing);
-    Some(if is(Phase::Error) || one(UpdateState::Failed) {
+    let parts = parts(store, Words::of("en"));
+    let has = |at: fn(At) -> bool| parts.iter().any(|part| at(part.at));
+    let looks = store.facts.known::<update::GetApp>().and_then(Option::as_ref);
+    let looks = looks.is_some_and(|app| app.phase == AppPhase::Checking);
+    Some(if is(Phase::Error) || one(UpdateState::Failed) || has(|at| at == At::Failed) {
         Stand::Failed
-    } else if is_busy || one(UpdateState::Updating) {
+    } else if is_busy || has(At::goes_on) {
         Stand::Updating
-    } else if is(Phase::Available) || agents.iter().any(|agent| agent.pending) {
+    } else if is(Phase::Available) || !parts.is_empty() {
         Stand::Available
-    } else if is(Phase::Checking) || one(UpdateState::Checking) {
+    } else if is(Phase::Checking) || one(UpdateState::Checking) || looks {
         Stand::Checking
     } else {
         Stand::Current
@@ -104,11 +110,11 @@ pub fn waits(ui: &mut Ui, view: &View, agent: &AgentUpdate, orders: &mut Vec<Ord
         return;
     }
     let wide = ui.available_width();
-    let said = set.text(set.words.say(WHEN_FREE), Theme::text(Face::Text, TEXT_META, theme.subtle), wide - 36.0);
+    let said = set.text(set.words.say(WHEN_FREE), Theme::text(Face::Text, TEXT_META, theme.subtle), wide - 42.0);
     let room = ui.allocate_exact_size(vec2(wide, said.size().y + 4.0), Sense::hover()).0;
-    ui.painter().galley(room.min + vec2(30.0, 0.0), said, theme.subtle);
+    ui.painter().galley(room.min + vec2(34.0, 0.0), said, theme.subtle);
     for (id, title) in held {
-        let room = ui.allocate_exact_size(vec2(wide, 30.0), Sense::hover()).0.with_min_x(room.left() + 22.0);
+        let room = ui.allocate_exact_size(vec2(wide, 30.0), Sense::hover()).0.with_min_x(room.left() + 26.0);
         if press(ui, ui.scope_id().with(("waited", id)), room, title, Look::Bare, theme).clicked() {
             orders.push(Order::Show(Shown::Thread(id)));
             ui.close();
@@ -156,8 +162,8 @@ fn machine(form: &mut Form, all: Machines, seat: Seat) {
         return;
     }
     let status = store.facts.known::<update::Get>().filter(|_| seat != HOME);
-    let version = status.map(|status| match status.version.as_ref().filter(|_| of_boite(status).is_some()) {
-        Some(newer) => format!("Boite {} → {newer}", status.current_version),
+    let version = status.map(|status| match of_boite(status).or_else(|| of_desktop(store)) {
+        Some(newer) => format!("Boite {} → {}", newer.from.as_ref().unwrap_or(&status.current_version), newer.to),
         None => format!("Boite {}", status.current_version),
     });
     let stand = stand(store).map(|stand| words.say(stand.word()).to_string());
@@ -171,7 +177,7 @@ fn machine(form: &mut Form, all: Machines, seat: Seat) {
     } else if let Some(all) = everything(store)
         && form.end(&mut right, middle, (Some(icon::DOWNLOAD), words.say(ALL)), Look::Outline).clicked()
     {
-        form.orders.push(Order::tell::<update::Everything>(all));
+        form.orders.push(brings(Mark::next(), all));
     }
     status.into_iter().for_each(|status| boite(form, status));
     known(store).1.iter().for_each(|one| agent(form, one));
@@ -236,7 +242,7 @@ fn agent(form: &mut Form, agent: &AgentUpdate) {
     if held.is_empty() {
         return;
     }
-    let to = of_agent(agent).map_or("", |line| line.to);
+    let to = of_agent(agent).map_or_else(String::new, |part| part.to);
     form.told(format!("{} {to}", agent.name).trim(), "", words.say(WHEN_FREE), 0.0);
     for (id, title) in held {
         let place = form.more(36.0);
@@ -252,7 +258,7 @@ fn agent(form: &mut Form, agent: &AgentUpdate) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Stand, held, stand};
+    use super::{Stand, held, stand, update};
     use crate::{facts::Fact, store::Store};
     use api::installs::{AgentUpdate, Updates};
     use serde_json::json;
@@ -281,6 +287,15 @@ mod tests {
         assert_eq!(at(&[("idle", true), ("checking", false)]), Some(Stand::Available));
         assert_eq!(at(&[("idle", true), ("updating", false)]), Some(Stand::Updating));
         assert_eq!(at(&[("updating", false), ("failed", true)]), Some(Stand::Failed));
+        // Its app is a part of a machine as well.
+        let mut there = of(&[agent("idle", false)]);
+        there.os = "windows".into();
+        let app = json!({
+            "phase": "available", "currentVersion": "2.0.0", "version": "2.1.0", "channel": "stable", "received": 0,
+            "total": null, "error": null,
+        });
+        there.facts.keep(Fact::of::<update::GetApp>(Ok(serde_json::from_value(app).unwrap())));
+        assert_eq!(stand(&there), Some(Stand::Available));
     }
 
     #[test]

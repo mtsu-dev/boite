@@ -9,7 +9,11 @@ use crate::{
     texts::{FOLD_QUESTION, Text, UNFOLD_QUESTION},
     theme::{Face, TEXT_TITLE, Theme, icon},
 };
-use api::{ThreadId, questions::Question, settings::SettingAsk};
+use api::{
+    ThreadId,
+    questions::{Question, told},
+    settings::SettingAsk,
+};
 use egui::{Align2, Color32, Context, Id, Pos2, Rect, Ui, Vec2, pos2, vec2};
 
 const SET_ASIDE: Text = Text("Fold the question and write a message", "Replier la question et écrire un message");
@@ -27,17 +31,17 @@ pub(super) struct State<'a> {
     pub replaces: bool,
 }
 
-/// The card, whole or folded.
-pub(super) fn card(view: &View, asked: &Question, state: &State, width: f32) -> Sheet {
+/// The card, whole or folded, and what explains the question on it.
+pub(super) fn card(view: &View, asked: &Question, state: &State, width: f32) -> (Sheet, Option<asks::Body>) {
     if state.folded {
-        return line(view.set, &asked.text, width);
+        return (line(view.set, &told::head(&asked.text), width), None);
     }
     let card = approval::show(view, asked, width).or_else(|| asks::decision::show(view, asked, width));
-    let whole =
-        || asks::question(view.set, asked, by(view, asked), (state.picked, state.answers, state.replaces), width);
-    let mut card = card.unwrap_or_else(whole);
+    let chosen = (state.picked, state.answers, state.replaces);
+    let whole = || asks::question(view.set, asked, by(view, asked), chosen, width);
+    let (mut card, body) = card.map_or_else(whole, |card| (card, None));
     card.about(Id::unique(asked.id));
-    card
+    (card, body)
 }
 
 /// Whether it is no card of another kind.

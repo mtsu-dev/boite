@@ -79,8 +79,9 @@ ${CONTROL_HELP}
                                  report a Boite bug on GitHub with that export;
                                  show the user the draft before submit
   ask <question> [option ...]    ask while you work (--multiple). The answer
-                                 arrives as a message. --open <url> adds a
-                                 button for sign-in in your browser.
+                                 is a message. --open <url>: sign-in button.
+                                 First line: the question. Under it:
+                                 Markdown, steps as "1." lines
   ask list                      read this thread's pending questions
   ask <title> <line> ... --decide --not-done <text> [--review <what>]
                                  mochi only: a decision card with exactly what

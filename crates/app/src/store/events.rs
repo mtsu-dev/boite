@@ -93,6 +93,7 @@ fn events() -> Events {
     events.store(|keys: keybindings::Keybindings| Change::Keys(keys));
     events.window(|wanted: update::AppWanted| News::Update(desk::update::Heard::Wanted(wanted.version)));
     events.window(|update::Changed(status)| News::Learned(Fact::of::<update::Get>(Ok(status))));
+    events.window(|app: update::AppChanged| News::Learned(Fact::of::<update::GetApp>(Ok(app.status))));
     events.window(|status: api::presence::Status| News::Presence(presence::Heard::Shown(status)));
     events.window(|policy::Changed(policy)| News::Learned(Fact::of::<policy::Get>(Ok(policy))));
     events.window(|state: announcements::State| News::Learned(Fact::of::<announcements::List>(Ok(state))));

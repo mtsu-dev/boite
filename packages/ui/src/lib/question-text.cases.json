@@ -1,0 +1,194 @@
+[
+  {
+    "what": "a short question is all title",
+    "text": "Ship it?",
+    "head": "Ship it?",
+    "body": ""
+  },
+  {
+    "what": "two short sentences are one title",
+    "text": "The sharp version is ready. Do I install it now?",
+    "head": "The sharp version is ready. Do I install it now?",
+    "body": ""
+  },
+  {
+    "what": "a question soon after a long text begins is in the title",
+    "text": "The sharp version is ready. Do I install it now? The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time. Nothing else changes.",
+    "head": "The sharp version is ready. Do I install it now?",
+    "body": "The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time. Nothing else changes."
+  },
+  {
+    "what": "a question too far after stays under the title",
+    "text": "The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time. The numbers are in the usual place, next to those of last week. Do I go on?",
+    "head": "The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time.",
+    "body": "The numbers are in the usual place, next to those of last week. Do I go on?"
+  },
+  {
+    "what": "steps in a sentence, with brackets",
+    "text": "The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time. 1) Open `orders`. 2) Wait 1 minute. 3) Press **Send**.",
+    "head": "The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time.",
+    "body": "1. Open `orders`.\n2. Wait 1 minute.\n3. Press **Send**."
+  },
+  {
+    "what": "steps in a sentence, with points",
+    "text": "The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time. Then do this: 1. Open `orders`. 2. Wait 1 minute.",
+    "head": "The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time.",
+    "body": "Then do this:\n\n1. Open `orders`.\n2. Wait 1 minute."
+  },
+  {
+    "what": "a title ends before the first step",
+    "text": "Which one do I take: 1) the red one 2) the blue one",
+    "head": "Which one do I take:",
+    "body": "1. the red one\n2. the blue one"
+  },
+  {
+    "what": "one mark is no step",
+    "text": "Take 1) the red one or the blue one?",
+    "head": "Take 1) the red one or the blue one?",
+    "body": ""
+  },
+  {
+    "what": "steps that do not follow each other are none",
+    "text": "Take 1) the red one or 3) the blue one?",
+    "head": "Take 1) the red one or 3) the blue one?",
+    "body": ""
+  },
+  {
+    "what": "a line break ends the title",
+    "text": "Which discount?\n\nThere are **14** left.\n\n1. 20 % now\n2. 30 % later",
+    "head": "Which discount?",
+    "body": "There are **14** left.\n\n1. 20 % now\n2. 30 % later"
+  },
+  {
+    "what": "the title loses its marks",
+    "text": "\n## **Which discount?**\r\nThere are 14 left.",
+    "head": "Which discount?",
+    "body": "There are 14 left."
+  },
+  {
+    "what": "the title loses its list mark",
+    "text": "- Which discount?\n- And when?",
+    "head": "Which discount?",
+    "body": "- And when?"
+  },
+  {
+    "what": "steps under a line break become a list",
+    "text": "Ready for the test?\nDo this: 1) Open it. 2) Close it.\nThen tell me.",
+    "head": "Ready for the test?",
+    "body": "Do this:\n\n1. Open it.\n2. Close it.\n\nThen tell me."
+  },
+  {
+    "what": "an item keeps what it counts",
+    "text": "Ready?\n1. Choose 1) red 2) blue\n2. Press it",
+    "head": "Ready?",
+    "body": "1. Choose 1) red 2) blue\n2. Press it"
+  },
+  {
+    "what": "code is left as it is",
+    "text": "Do I run `a 1. B 2. C` now?",
+    "head": "Do I run `a 1. B 2. C` now?",
+    "body": ""
+  },
+  {
+    "what": "a sentence does not end in code",
+    "text": "Do I run `print. Then 1) go 2) stop` on every machine of the workshop, or only on the one that has the orders of the week and the list of the parts? The others can wait.",
+    "head": "Do I run `print. Then 1) go 2) stop` on every machine of the workshop, or only on the one that has the orders of the week and the list of the parts?",
+    "body": "The others can wait."
+  },
+  {
+    "what": "a code fence is left as it is",
+    "text": "Do I run this?\n```\n1) a 2) b\n```",
+    "head": "Do I run this?",
+    "body": "```\n1) a 2) b\n```"
+  },
+  {
+    "what": "French puts a space before its marks",
+    "text": "La version nette est prête. Je l'installe maintenant ? La première moitié de l'essai est passée en entier, à 60 commandes par minute, et il reste la seconde, sans redémarrage cette fois.",
+    "head": "La version nette est prête. Je l'installe maintenant ?",
+    "body": "La première moitié de l'essai est passée en entier, à 60 commandes par minute, et il reste la seconde, sans redémarrage cette fois."
+  },
+  {
+    "what": "French quotes open a sentence",
+    "text": "Tout est prêt ! « Essai terminé » s'affiche. La première moitié de l'essai est passée en entier, à 60 commandes par minute, et il reste la seconde, sans redémarrage cette fois. Le reste suit.",
+    "head": "Tout est prêt !",
+    "body": "« Essai terminé » s'affiche. La première moitié de l'essai est passée en entier, à 60 commandes par minute, et il reste la seconde, sans redémarrage cette fois. Le reste suit."
+  },
+  {
+    "what": "a version, a time and a shortened word cut nothing",
+    "text": "Version 2.2.0 came out at 10:30 and e.g. Ada, M. Lee and 3 others have it since 9.45 this morning, on the machines of the workshop. The shop still has the one before.",
+    "head": "Version 2.2.0 came out at 10:30 and e.g. Ada, M. Lee and 3 others have it since 9.45 this morning, on the machines of the workshop.",
+    "body": "The shop still has the one before."
+  },
+  {
+    "what": "a colon before a capital ends a sentence",
+    "text": "Here is what is left: The second half of the test, which I could not run without the scanner, and the list of the orders of last week, which nobody has read so far.",
+    "head": "Here is what is left:",
+    "body": "The second half of the test, which I could not run without the scanner, and the list of the orders of last week, which nobody has read so far."
+  },
+  {
+    "what": "a first sentence too long for a title is not cut",
+    "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word end. Do I go on?",
+    "head": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word end. Do I go on?",
+    "body": ""
+  },
+  {
+    "what": "a text that is all steps",
+    "text": "1) Open the shop. 2) Wait 1 minute. 3) Press Send.",
+    "head": "1. Open the shop.",
+    "body": "2. Wait 1 minute.\n3. Press Send."
+  },
+  {
+    "what": "steps on lines of their own, and nothing before",
+    "text": "1. Open the shop.\n2. Press Send.",
+    "head": "1. Open the shop.",
+    "body": "2. Press Send."
+  },
+  {
+    "what": "a sentence that ends with a number is no step",
+    "text": "I finished step 1. I am on step 2. Do I go on?",
+    "head": "I finished step 1. I am on step 2. Do I go on?",
+    "body": ""
+  },
+  {
+    "what": "nor is one under a title",
+    "text": "Do I go on?\nI finished step 1. I am on step 2. Nothing is left.",
+    "head": "Do I go on?",
+    "body": "I finished step 1. I am on step 2. Nothing is left."
+  },
+  {
+    "what": "steps that something else stands between keep their numbers",
+    "text": "1. Open the shop.\nIt takes a while.\n2. Press Send.",
+    "head": "1. Open the shop.",
+    "body": "It takes a while.\n2. Press Send."
+  },
+  {
+    "what": "a question that has a number keeps it",
+    "text": "3. Which one?\nThe red one is cheaper.",
+    "head": "3. Which one?",
+    "body": "The red one is cheaper."
+  },
+  {
+    "what": "a lone first item loses its number",
+    "text": "1. Which one?\nThe red one is cheaper.",
+    "head": "Which one?",
+    "body": "The red one is cheaper."
+  },
+  {
+    "what": "a mark is no title",
+    "text": "- 1) the red one 2) the blue one",
+    "head": "1. the red one",
+    "body": "2. the blue one"
+  },
+  {
+    "what": "steps in bold are left as they are",
+    "text": "**Do 1) the red one 2) the blue one**",
+    "head": "Do 1) the red one 2) the blue one",
+    "body": ""
+  },
+  {
+    "what": "a table is left as it is",
+    "text": "| Colour | Price |\n| --- | --- |\n| Red | 3 |",
+    "head": "| Colour | Price |\n| --- | --- |\n| Red | 3 |",
+    "body": ""
+  }
+]

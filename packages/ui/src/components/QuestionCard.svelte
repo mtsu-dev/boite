@@ -9,9 +9,11 @@
   import CodeText from './CodeText.svelte';
   import DecisionHead from './DecisionHead.svelte';
   import DecisionActions from './DecisionActions.svelte';
+  import { questionText } from '../lib/question-text';
 
   let {
     text,
+    explains,
     options,
     allowText,
     multiple,
@@ -36,6 +38,8 @@
     onopen
   }: {
     text: string;
+    /** Draws the Markdown under the question. Its owner gives it: an answer's text loads lazy parts, and this card is one. */
+    explains?: Snippet<[string]>;
     options: QuestionOption[];
     allowText: boolean;
     multiple: boolean;
@@ -43,7 +47,8 @@
     async?: boolean;
     /**
      * Drawn at the top of the composer: the question once, in bold on a line
-     * of its own, the fold a compact group at its end, the options as rows
+     * of its own, the fold a compact group at its end, what explains it under
+     * it as Markdown (`lib/question-text.ts`), the options as rows
      * numbered for the keyboard (the composer's 1 to 9), then Skip question.
      * While the composer answers it (`replying`), the composer's Send reads
      * Answer and is the one commit: it takes the picks with its text and
@@ -80,6 +85,7 @@
     onopen?: () => unknown;
   } = $props();
 
+  const told = $derived(questionText(text));
   let sending = $state<'answer' | 'skip' | null>(null);
   const sent = $derived(sending !== null);
   let open = $state(false);
@@ -118,13 +124,18 @@
   }
   /** The count line and its gap, kept free in case the rows do not all fit. */
   const MORE_LINE = 36;
+  /** What the text under the question keeps in sight, three of its lines, before the choices give way too. */
+  const BODY_KEEPS = 80;
+  let body = $state<HTMLDivElement>();
   function roomOf(node: HTMLElement): number {
     const cap = parseFloat(getComputedStyle(node).maxHeight);
     const card = node.closest<HTMLElement>('[data-testid=thread-decision]');
     const total = card ? parseFloat(getComputedStyle(card).maxHeight) : NaN;
     if (!card || !Number.isFinite(total)) return cap;
     // scrollHeight counts the card whole while its arrival still squeezes it.
-    const around = card.scrollHeight - node.clientHeight + MORE_LINE;
+    // The text under the question scrolls first, so only what it keeps counts.
+    const gives = body ? Math.max(0, body.clientHeight - BODY_KEEPS) : 0;
+    const around = card.scrollHeight - node.clientHeight - gives + MORE_LINE;
     const room = Math.max(96, total - around);
     return Number.isFinite(cap) ? Math.min(cap, room) : room;
   }
@@ -151,6 +162,7 @@
   }
   $effect(() => {
     void options.length;
+    void told.body;
     if (!list || !docked || typeof ResizeObserver !== 'function') return;
     // A new width rewraps the rows; a new window height changes the cap (`svelte:window` below).
     let width = list.clientWidth;
@@ -238,8 +250,9 @@
       <div>
         {#if built}
           <div class="answer-detail">
-            <p class="prompt" data-testid="question-text"><CodeText {text} /></p>
-            <p>{summary(answer)}</p>
+            <p class="prompt" data-testid="question-text"><CodeText text={told.head} /></p>
+            {#if told.body}<div class="body" data-testid="question-body">{@render explains?.(told.body)}</div>{/if}
+            <p class="answered">{summary(answer)}</p>
             {#if answer.attachments?.length}
               <p class="muted">{fill(strings.media.answerFiles, { names: fileNames(answer) })}</p>
             {/if}
@@ -251,7 +264,7 @@
     <!-- Skipped, or dropped with its turn: the receipt, one quiet line, never the card again. -->
     <div class="answered-row cancelled-row">
       <span class="glyph"><MessageCircleQuestionMark size={15} strokeWidth={1.75} /></span>
-      <span class="given ui-label" data-testid="question-cancelled" title={text}>{fill(strings.chat.questionCancelled, { question: text })}</span>
+      <span class="given ui-label" data-testid="question-cancelled" title={text}>{fill(strings.chat.questionCancelled, { question: told.head })}</span>
     </div>
   {:else if !docked && !async && pending}
     <!-- The agent stopped for it: the question is written once, at the top of the composer; here a plain line and a quiet mark. -->
@@ -264,7 +277,7 @@
   {#if docked}
     {#if compact && folded}
       <DecisionHead as="button" class="ghost" aria-expanded="false" onclick={ontoggle} data-testid="activity-question-toggle">
-        <span class="prompt folded" data-testid="question-text"><CodeText {text} /></span>
+        <span class="prompt folded" data-testid="question-text"><CodeText text={told.head} /></span>
         {#snippet end()}
           {#if count > 1}<span class="total">{count}</span>{/if}
           {#if picked.length || written}<Check size={16} aria-hidden="true" />{/if}
@@ -273,7 +286,7 @@
       </DecisionHead>
     {:else}
     <DecisionHead end={head}>
-      <span class="prompt" class:folded data-testid="question-text"><CodeText {text} /></span>
+      <span class="prompt" class:folded data-testid="question-text"><CodeText text={told.head} /></span>
     </DecisionHead>
     {/if}
   {:else}
@@ -281,9 +294,10 @@
       <span class="glyph"><MessageCircleQuestionMark size={15} strokeWidth={1.75} /></span>
       <span class="muted ui-label">{async ? strings.chat.questionAsyncHeading : strings.chat.questionHeading}</span>
     </div>
-    <p class="prompt" data-testid="question-text"><CodeText {text} /></p>
+    <p class="prompt" data-testid="question-text"><CodeText text={told.head} /></p>
   {/if}
   {#if !folded}
+  {#if told.body}<div class="body" class:scroll-edges={docked} data-testid="question-body" bind:this={body}>{@render explains?.(told.body)}</div>{/if}
   {#if async && answer === null && pending && !docked}
     <p class="muted description" data-testid="question-async-hint">{strings.chat.questionAsyncHint}</p>
   {/if}
@@ -386,7 +400,8 @@
     box-shadow: none;
     /* The card's inset on the sides, so the question starts where the field's text does. */
     padding: 10px var(--dock-inset, 10px);
-    gap: 8px;
+    --card-gap: 8px;
+    gap: var(--card-gap);
   }
   /* The choices take the room the composer's cap leaves them (`fit`), in
      whole rows, and the rest scroll in place. The edge fades and a line counts the rest. */
@@ -397,8 +412,11 @@
   .question.docked > .options { flex: 0 1 auto; min-height: calc(var(--touch-target) + 4px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   /* A question of many lines gives way after the choices: it scrolls under its first line. */
   .question.docked > :global(.decision-head) { flex: 0 1 auto; min-height: var(--dock-row, var(--control)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  /* What explains the question reads as an answer does, in the question's own column, 6 px under it and 12 px over the
+     choices. Of a long one, it is what scrolls: the question, the choices and the pair under them stay in view. */
+  .question.docked > .body { flex: 0 1000 auto; min-height: 0; margin: calc(2px - var(--card-gap)) 0 calc(12px - var(--card-gap)) calc(var(--dock-icon, 6px) + 8px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   /* A list that runs past its edge fades it, whether the budget or a tighter cap cut it (app.css `.scroll-edges`). */
-  .docked .options { --scroll-edge-ground: var(--decision-fill, var(--color-composer-surface)); }
+  .docked :is(.options, .body) { --scroll-edge-ground: var(--decision-fill, var(--color-composer-surface)); }
   .docked .options.scroll-edges::before { margin-bottom: calc(-1 * var(--scroll-edge) - 2px); }
   .docked .options.scroll-edges::after { margin-top: calc(-1 * var(--scroll-edge) - 2px); }
 
@@ -406,7 +424,7 @@
   .docked .prompt { display: block; min-width: 0; padding-block: calc((var(--dock-row, var(--control)) - 20px) / 2); font-weight: inherit; }
   .docked .prompt.folded { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
-    .question.docked { padding: 8px var(--dock-inset, 8px); gap: 4px; }
+    .question.docked { padding: 8px var(--dock-inset, 8px); --card-gap: 4px; }
   }
   /* An action, not a caption: the words in ink, underlined like a link, the chevron saying the list goes on below. */
   .more { align-self: flex-start; gap: 4px; height: 28px; padding: 0 8px; color: var(--color-foreground); font-size: var(--text-sm); font-weight: 550; }
@@ -498,8 +516,10 @@
   .cancelled-row .given { color: var(--color-muted-foreground); }
   .answered-row .glyph { flex: none; width: var(--activity-glyph); justify-content: center; }
   .answer-detail { margin: 4px 0 8px calc(var(--activity-padding) + var(--activity-glyph) / 2); padding: 4px var(--activity-padding) 4px calc(var(--activity-glyph) / 2 + var(--activity-gap)); border-left: 1px solid var(--color-border); font-size: var(--text-sm); }
-  .answer-detail p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .answer-detail p + p { margin-top: 8px; color: var(--color-foreground); }
+  .answer-detail > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .answer-detail > :is(.answered, .answered ~ p) { margin-top: 8px; color: var(--color-foreground); }
+  /* In a receipt it keeps the receipt's size. */
+  .answer-detail > .body { --text-reading: var(--text-sm); --leading-reading: 1.5; margin-top: 6px; color: var(--color-foreground); }
 
   .options {
     display: flex;
