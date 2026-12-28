@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     app::{Order, View},
+    phone,
     sheet::{IS_COPIED, Look, press},
     texts::{MADE_HERE, Text},
     theme::{Face, TEXT_META, Theme, icon},
@@ -260,7 +261,8 @@ impl Pane for Files {
         let words = view.set.words;
         let whole = ui.max_rect();
         let top = self.told_path(ui, view, whole.top());
-        let place = Rect::from_x_y_ranges(whole.x_range().shrink(6.0), top + 6.0..=top + 32.0);
+        let tall = if phone::is_on(ui.ctx()) { phone::BUTTON } else { 26.0 };
+        let place = Rect::from_x_y_ranges(whole.x_range().shrink(6.0), top + 6.0..=top + 6.0 + tall);
         let list = whole.with_min_y(place.bottom() + 8.0);
         let before = self.sought.clone();
         page::filter(ui, view.set, place, (words.say(FILTER_HINT), words.say(FILTER_FILES)), &mut self.sought);

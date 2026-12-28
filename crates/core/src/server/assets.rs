@@ -46,7 +46,7 @@ pub async fn answer<B>(folder: &Path, request: &Request<B>) -> Response<Body> {
     if let Some(encoding) = found.encoding {
         set(CONTENT_ENCODING, encoding);
     }
-    if path == "/index.html" {
+    if matches!(path, "/index.html" | "/window.html") {
         set(CONTENT_SECURITY_POLICY, "frame-ancestors 'self'");
         set(X_FRAME_OPTIONS, "SAMEORIGIN");
     }
@@ -148,6 +148,11 @@ mod tests {
         assert_eq!((plain.status(), plain.headers().get(CONTENT_ENCODING)), (StatusCode::OK, None));
         let packed = answer(&folder, &ask("/assets/app.js", Some((ACCEPT_ENCODING, "gzip, br")))).await;
         assert_eq!(packed.headers()[CONTENT_ENCODING], "br");
+        std::fs::write(folder.join("window.html"), "a page").unwrap();
+        for page in ["/", "/window.html"] {
+            let framed = answer(&folder, &ask(page, None)).await;
+            assert_eq!(framed.headers()[X_FRAME_OPTIONS], "SAMEORIGIN", "{page}");
+        }
         let tag = packed.headers()[ETAG].to_str().unwrap().to_string();
         let again =
             File::find(&folder, "/assets/app.js", ask("/", Some((ACCEPT_ENCODING, "br"))).headers()).await.unwrap();

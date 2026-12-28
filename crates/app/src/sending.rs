@@ -3,6 +3,8 @@
 use crate::{
     app::Shown,
     composer::Composer,
+    dialogs,
+    drafts::Held,
     files::{self, File, Given, Read},
     link::Link,
     store::News,
@@ -17,9 +19,7 @@ use api::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use egui::Context;
-use rfd::AsyncFileDialog;
-use std::time::Instant;
-use tokio::runtime::Runtime;
+use web_time::Instant;
 
 /// How many files are asked for at once.
 const FILES: usize = 20;
@@ -40,7 +40,16 @@ pub enum Heard {
     Piece(Box<Upload>),
     File(Place, Named),
     NoFile(Place, String),
+    /// The core is not there for it.
+    Later(Place, Box<Read>),
     Found(ProjectId, String, Files),
+}
+
+impl Heard {
+    /// Whether what was given to the core did not get there, or found it busy.
+    pub const fn is_later(&self) -> bool {
+        matches!(self, Self::Later(..) | Self::Put(_, Err(Problem { code: code::UNAVAILABLE, .. })))
+    }
 }
 
 impl From<Heard> for News {
@@ -64,7 +73,7 @@ impl Upload {
         let params = BeginParams { thread_id: None, name, mime_type, bytes: bytes.len() as u64 };
         link.try_ask::<Begin>(params, move |answer| match answer {
             Ok(sent) => Heard::Piece(Box::new(Self { place, file, bytes, id: sent.id, at: 0 })).into(),
-            Err(problem) => Heard::NoFile(place, problem.message).into(),
+            Err(problem) => refused(place, problem, Read::again(file, Some(bytes))).into(),
         });
     }
 
@@ -82,8 +91,32 @@ impl Upload {
                 self.at = end;
                 Heard::Piece(Box::new(self)).into()
             }
-            Err(problem) => Heard::NoFile(self.place, problem.message).into(),
+            Err(problem) => refused(self.place, problem, Read::again(self.file, Some(self.bytes))).into(),
         });
+    }
+}
+
+fn read(place: Place, given: Given) -> Heard {
+    match given.read() {
+        Ok(read) => Heard::Read(place, Box::new(read)),
+        Err(error) => Heard::NoFile(place, error.to_string()),
+    }
+}
+
+/// The core did not take a file: one that is away is waited for.
+fn refused(place: Place, problem: Problem, read: Read) -> Heard {
+    if problem.code == code::UNAVAILABLE {
+        Heard::Later(place, Box::new(read))
+    } else {
+        Heard::NoFile(place, problem.message)
+    }
+}
+
+/// Has the core keep a file under the name of its bytes, or in pieces when it is too large for that.
+fn give(link: &Link, place: Place, read: Read, incognito: bool) {
+    match read.bytes {
+        Some(bytes) => Upload::begin(link, place, read.file, bytes),
+        None => put(link, place, read.file, incognito),
     }
 }
 
@@ -95,7 +128,7 @@ fn put(link: &Link, place: Place, attachment: Attachment, incognito: bool) {
             let Attachment { kind, mime_type, name, .. } = named;
             Heard::File(place, Named { kind, mime_type, name, asset_id }).into()
         }
-        Err(problem) => Heard::NoFile(place, problem.message).into(),
+        Err(problem) => refused(place, problem, Read::sent(named)).into(),
     });
 }
 
@@ -118,10 +151,7 @@ impl Composer {
                     if private && file.is_picture && read.bytes.is_none() {
                         file.hold(&read.file);
                     }
-                    match read.bytes {
-                        Some(bytes) => Upload::begin(link, place, read.file, bytes),
-                        None => put(link, place, read.file, private),
-                    }
+                    give(link, place, *read, private);
                 }
             }
             // One that was taken out goes no further.
@@ -131,19 +161,39 @@ impl Composer {
                 }
             }
             Heard::File(place, named) => {
-                if let Some(file) = self.file(place) {
-                    file.keep(named);
-                }
                 // It may have gone to another draft with the rest.
-                self.drafts.holding(place.1).into_iter().for_each(|written| written.typed(0.0));
+                if let Some(written) = self.drafts.holding(place.1) {
+                    written.settles(place.1, Some(named));
+                    written.typed(0.0);
+                }
             }
             Heard::NoFile(place, why) => {
+                self.drafts.holding(place.1).into_iter().for_each(|written| written.settles(place.1, None));
                 self.drops(ctx, place);
                 return Some(why);
+            }
+            Heard::Later(place, read) => {
+                if let Some(file) = self.file(place) {
+                    file.wait(*read);
+                }
             }
             Heard::Found(project, query, found) => self.suggest.found(project, &query, found),
         }
         None
+    }
+
+    /// The core is there again: it is given the files that waited for it.
+    pub fn gives_files(&mut self, link: &Link) {
+        for (place, read, private) in self.drafts.goes() {
+            give(link, place, read, private);
+        }
+    }
+
+    /// Reads again the files that waited in the window before this one.
+    pub fn held(&mut self, link: &Link, held: Vec<Held>) {
+        for (place, given) in self.drafts.held(held) {
+            link.aside(move || read(place, given).into());
+        }
     }
 
     /// Gives the core again a file that it forgot.
@@ -154,7 +204,7 @@ impl Composer {
     }
 
     fn file(&mut self, (_, number): Place) -> Option<&mut File> {
-        self.drafts.holding(number)?.files.iter_mut().find(|file| file.number == number)
+        self.drafts.holding(number)?.file(number)
     }
 
     /// Has room in a box for a file that comes from elsewhere.
@@ -189,35 +239,27 @@ impl Composer {
                 self.puts(ctx, shown, caret);
                 at = caret..caret;
             }
-            link.aside(move || match given.read() {
-                Ok(read) => Heard::Read(place, Box::new(read)).into(),
-                Err(error) => Heard::NoFile(place, error.to_string()).into(),
-            });
+            link.aside(move || read(place, given).into());
         }
     }
 
     /// Has the person choose files, or a folder of them, in the window their system has for it.
     pub fn choose(&self, link: &Link, shown: Shown, folder: bool) {
-        // It is made here, since some systems only show one from the thread of the window.
-        let dialog = AsyncFileDialog::new();
-        let (files, folder) =
-            if folder { (None, Some(dialog.pick_folder())) } else { (Some(dialog.pick_files()), None) };
-        link.aside(move || {
-            let chosen = async {
-                match (files, folder) {
-                    (Some(files), _) => files.await.unwrap_or_default().iter().map(|file| file.path().into()).collect(),
-                    (_, Some(folder)) => folder.await.iter().map(|folder| folder.path().into()).collect(),
-                    (None, None) => Vec::new(),
-                }
-            };
-            let files = Runtime::new().map(|runtime| runtime.block_on(chosen)).unwrap_or_default();
-            Heard::Given(shown, files.into_iter().map(Given::Path).collect()).into()
-        });
+        if folder {
+            let chosen = dialogs::folder();
+            link.later(move || async move {
+                Heard::Given(shown, chosen.await.map(Given::Path).into_iter().collect()).into()
+            });
+        } else {
+            let chosen = dialogs::files();
+            link.later(move || async move { Heard::Given(shown, chosen.await).into() });
+        }
     }
 
     /// Asks for the box of what is shown, and writes down those that changed.
     pub fn keep(&mut self, ctx: &Context, link: &Link, shown: Shown) {
-        if let Some(key) = self.drafts.missing(shown) {
+        let beside = self.drafts.missing_beside();
+        for key in self.drafts.missing(shown).into_iter().chain(beside) {
             link.try_ask::<Get>(key, |answer| match answer {
                 Ok(record) => Heard::Kept(record).into(),
                 // It is asked again once the core is back.
@@ -225,13 +267,24 @@ impl Composer {
                 Err(problem) => News::Refused(problem.message),
             });
         }
-        let (puts, next) = self.drafts.due(ctx.input(|input| input.time));
+        let now = ctx.input(|input| input.time);
+        if self.again.take_if(|at| *at <= now).is_some() {
+            self.drafts.leave();
+            self.gives_files(link);
+        }
+        let next = [self.hands(link, now), self.again.map(|at| at - now)];
+        if let Some(seconds) = next.into_iter().flatten().min_by(f64::total_cmp) {
+            ctx.request_repaint_after_secs(seconds as f32);
+        }
+    }
+
+    /// Has the core write down what is due by then. Says in how many seconds something else will be.
+    pub fn hands(&mut self, link: &Link, now: f64) -> Option<f64> {
+        let (puts, next) = self.drafts.due(now);
         for (shown, params) in puts {
             link.try_ask::<Put>(params, move |answer| Heard::Put(shown, answer).into());
         }
-        if let Some(seconds) = next {
-            ctx.request_repaint_after_secs(seconds as f32);
-        }
+        next
     }
 
     /// Has the core keep now all that is written here with its files, and waits until it does: the window goes.
@@ -241,9 +294,7 @@ impl Composer {
         let ctx = Context::default();
         loop {
             // One that another device changed meanwhile is written down a second time.
-            for (shown, params) in self.drafts.due(f64::MAX).0 {
-                link.try_ask::<Put>(params, move |answer| Heard::Put(shown, answer).into());
-            }
+            self.hands(link, f64::MAX);
             if self.folders == 0 && !self.drafts.waits() && !self.drafts.is_coming() {
                 return;
             }
@@ -272,13 +323,17 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("boite-given-folder-{}", std::process::id()));
         fs::create_dir_all(folder.join("doors")).unwrap();
         fs::write(folder.join("doors/sizes.txt"), "80 by 200").unwrap();
-        // No core answers there: the file is found, and goes no further.
+        // No core answers there: the file is found, and waits here for one.
         let link = Link::new(&Desk::plain(folder.clone()), || {}).unwrap();
-        let mut composer = Composer::default();
-        composer.attach(&Context::default(), &link, Shown::Nothing, vec![Given::Path(folder.join("doors"))]);
+        let (mut composer, shown) = (Composer::default(), Shown::Thread(api::ThreadId::new()));
+        composer.attach(&Context::default(), &link, shown, vec![Given::Path(folder.join("doors"))]);
         assert_eq!(composer.folders, 1);
-        composer.leave_written(&link, Instant::now() + Duration::from_secs(5));
+        // A box that the core is asked for is one that it is given.
+        assert!(composer.drafts.missing(shown).is_some());
+        let until = Instant::now() + Duration::from_secs(5);
+        composer.leave_written(&link, until);
         assert_eq!(composer.folders, 0);
+        assert!(Instant::now() < until, "the window closes without it");
         drop(link);
         let _ = fs::remove_dir_all(folder);
     }

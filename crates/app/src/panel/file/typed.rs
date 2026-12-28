@@ -1,13 +1,13 @@
 //! What a person typed in the files of their conversations and did not save. It outlives the tab, the conversation in
 //! view and the window: it is written down next to what the window keeps, and comes back at the next start.
 
-use crate::facts::Mark;
+use crate::{disk, facts::Mark};
 use api::{Problem, ThreadId, code};
 use egui::{Context, mutex::Mutex};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -152,7 +152,7 @@ impl Typed {
         let mut all = self.0.lock();
         let All { folder, of } = &mut *all;
         let new = || {
-            let left = fs::read(place(folder, thread, path)).ok();
+            let left = disk::read(place(folder, thread, path)).ok();
             let left = left.and_then(|bytes| serde_json::from_slice::<Left>(&bytes).ok());
             let edit = left.filter(|left| left.path == path);
             let edit =
@@ -177,7 +177,7 @@ impl Typed {
     pub fn forget(&self, thread: ThreadId) {
         let mut all = self.0.lock();
         all.of.retain(|(of, _), _| *of != thread);
-        let _ = fs::remove_dir_all(all.folder.join(thread.to_string()));
+        let _ = disk::remove_dir_all(all.folder.join(thread.to_string()));
     }
 
     /// Writes down what was typed a while ago. Gives what went wrong.
@@ -221,18 +221,18 @@ pub fn bring(folder: &Path, thread: ThreadId, path: &str, text: String) -> io::R
 /// Writes one down whole, or takes away what has nothing to say.
 fn keep(place: &Path, path: &str, edit: &Edit) -> io::Result<()> {
     if !edit.is_dirty() {
-        return fs::remove_file(place).or_else(|error| match error.kind() {
+        return disk::remove_file(place).or_else(|error| match error.kind() {
             io::ErrorKind::NotFound => Ok(()),
             _ => Err(error),
         });
     }
     let left = Left { path: path.into(), text: edit.text.clone(), disk: edit.disk.clone(), brought: edit.brought };
     if let Some(folder) = place.parent() {
-        fs::create_dir_all(folder)?;
+        disk::create_dir_all(folder)?;
     }
     let beside = place.with_extension("new");
-    fs::write(&beside, serde_json::to_vec(&left)?)?;
-    fs::rename(beside, place)
+    disk::write(&beside, serde_json::to_vec(&left)?)?;
+    disk::rename(beside, place)
 }
 
 /// A path may have signs that the name of a file may not, so it goes by a number made of it.
@@ -245,6 +245,7 @@ fn place(folder: &Path, thread: ThreadId, path: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn what_is_typed_is_written_down_until_it_is_saved() {

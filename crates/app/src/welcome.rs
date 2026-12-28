@@ -11,20 +11,21 @@ mod voice;
 use crate::{
     app::{Order, View},
     form::{self, Written},
+    phone,
     sheet::{Look, Setter, icon_button, meta, part, press},
     texts::{RETURN, Text},
     theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_BODY, TEXT_TITLE, Theme, icon},
 };
 use egui::{
-    Color32, Id, Key, Modifiers, PointerButton, Pos2, Rect, Role, Sense, Stroke, StrokeKind, TextFormat, Ui,
-    WidgetInfo, pos2, vec2,
+    Area, Color32, Context, Id, Key, Modifiers, Order as Layer, PointerButton, Pos2, Rect, Role, Sense, Stroke,
+    StrokeKind, TextFormat, Ui, WidgetInfo, pos2, vec2,
 };
-use steps::STEPS;
+use steps::{PHONE, STEPS, Step};
 
 /// The version of the tour, kept once it is closed.
 pub const TOUR: u32 = 8;
 
-const LABEL: Text = Text("Getting started", "Prise en main");
+pub const LABEL: Text = Text("Getting started", "Prise en main");
 const SHUT: Text = Text("Close the tour", "Fermer la prise en main");
 const NEXT: Text = Text("Next", "Suivant");
 const LAST: Text = Text("Let's Boite", "À moi de boiter");
@@ -47,7 +48,7 @@ pub struct Welcome {
     before: Option<Id>,
     /// The keyboard was in it in the last frame, and it is told to go.
     inside: bool,
-    leaves: bool,
+    pub leaves: bool,
     /// The person asked for a model to dictate with, once the core listens with one.
     gets: bool,
     /// When the core was last asked how the voice is.
@@ -64,6 +65,11 @@ pub fn place(whole: Rect, page: &mut Rect) -> Rect {
     let place = page.with_min_x(page.right() - (whole.width() * 0.32).clamp(340.0, 440.0));
     page.max.x = place.left() - FRAME_GAP;
     place
+}
+
+/// The steps that it has here.
+fn steps(ctx: &Context) -> &'static [Step] {
+    if phone::is_on(ctx) { &PHONE } else { &STEPS }
 }
 
 fn title() -> Id {
@@ -90,9 +96,23 @@ impl Welcome {
         self.leaves |= self.inside && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
     }
 
+    /// On a phone it hangs over the head of what is there, and leaves the box where a person writes. Says whether it stays.
+    pub fn over(&mut self, ui: &Ui, view: &View, orders: &mut Vec<Order>) -> bool {
+        let all = ui.ctx().content_rect().shrink(8.0);
+        let place = all.with_max_y(all.top() + (ui.ctx().content_rect().height() * 0.58).min(560.0));
+        let area = Area::new(Id::unique("tour")).order(Layer::Middle).fixed_pos(place.min).constrain(false);
+        let shown = area.show(ui.ctx(), |ui| {
+            ui.allocate_rect(place, Sense::click());
+            self.show(ui, view, place, orders)
+        });
+        shown.inner
+    }
+
     /// Says whether it stays.
     pub fn show(&mut self, ui: &mut Ui, view: &View, place: Rect, orders: &mut Vec<Order>) -> bool {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
+        let steps = steps(ui.ctx());
+        self.step = self.step.min(steps.len() - 1);
         ui.painter().add(theme.shadow().as_shape(place, RADIUS_LG));
         ui.painter().rect(place, RADIUS_LG, theme.overlay(), Theme::hairline(theme.over_edge()), StrokeKind::Inside);
         let head = place.with_max_y(place.top() + HEAD);
@@ -102,20 +122,23 @@ impl Welcome {
         let shut =
             icon_button(ui, set, head.right_center() - vec2(28.0, 0.0), icon::CLOSE, 16.0, words.say(SHUT), true);
         let foot = place.with_min_y(place.bottom() - FOOT);
-        let screen = Rect::from_min_max(pos2(place.left(), head.bottom() - 25.0), pos2(place.right(), foot.top()));
+        let screen = Rect::from_min_max(
+            pos2(place.left(), head.bottom() - if phone::is_on(ui.ctx()) { 0.0 } else { 25.0 }),
+            pos2(place.right(), foot.top()),
+        );
         let mut written = std::mem::take(&mut self.written);
         form::page(ui, *view, (screen, f32::INFINITY, ("tour", self.step)), (&mut written, orders), |form| {
             let said = set.text(
-                words.say(STEPS[self.step].0),
+                words.say(steps[self.step].0),
                 TextFormat { line_height: Some(27.0), ..Theme::text(Face::Title, TEXT_TITLE + 4.0, theme.foreground) },
                 form.ui.available_width(),
             );
             let line =
                 form.ui.allocate_exact_size(vec2(form.ui.available_width(), said.size().y + 6.0), Sense::hover()).0;
             let held = form.ui.interact(line, title(), Sense::focusable_noninteractive());
-            held.widget_info(|| WidgetInfo::labeled(Role::Heading, true, words.say(STEPS[self.step].0)));
+            held.widget_info(|| WidgetInfo::labeled(Role::Heading, true, words.say(steps[self.step].0)));
             form.ui.painter().galley(line.min, said, theme.foreground);
-            STEPS[self.step].1(self, form);
+            steps[self.step].1(self, form);
         });
         self.written = written;
         let done = self.foot(ui, set, foot);
@@ -134,10 +157,10 @@ impl Welcome {
 
     /// The way through the steps. Says whether the last one was left.
     fn foot(&mut self, ui: &mut Ui, set: &Setter, place: Rect) -> bool {
-        let (theme, words, middle) = (set.theme, set.words, place.center().y);
+        let (theme, words, middle, steps) = (set.theme, set.words, place.center().y, steps(ui.ctx()));
         ui.painter().hline(place.shrink2(vec2(1.0, 0.0)).x_range(), place.top(), Theme::hairline(theme.border));
         let mut to = None;
-        for (nth, (name, _)) in STEPS.iter().enumerate() {
+        for (nth, (name, _)) in steps.iter().enumerate() {
             let on = nth == self.step;
             let dot =
                 Rect::from_min_size(pos2(place.left() + 12.0 + 22.0 * nth as f32, middle - 16.0), vec2(22.0, 32.0));
@@ -158,7 +181,7 @@ impl Welcome {
         let mut button = |id: Id, text: Text, look: Look, can: bool| {
             let ink = if look == Look::Primary { theme.accent_ink } else { theme.muted };
             let said = set.line(words.say(text), Theme::text(Face::Medium, TEXT_BODY, ink), f32::INFINITY);
-            let size = vec2(said.size().x + 28.0, 32.0);
+            let size = vec2(said.size().x + 28.0, if phone::is_on(ui.ctx()) { 40.0 } else { 32.0 });
             let at = Rect::from_min_size(pos2(right - size.x, middle - size.y / 2.0), size);
             right = at.left() - 8.0;
             let mut part = part(ui, id.with("part"), at.expand(4.0));
@@ -169,7 +192,7 @@ impl Welcome {
             part.painter().galley(at.center() - said.size() / 2.0, said, ink);
             pressed.clicked() && !twice
         };
-        let is_last = self.step + 1 == STEPS.len();
+        let is_last = self.step + 1 == steps.len();
         let onward = button(onward(), if is_last { LAST } else { NEXT }, Look::Primary, true);
         if button(Id::unique("tour return"), RETURN, Look::Bare, self.step > 0) {
             to = Some(self.step - 1);

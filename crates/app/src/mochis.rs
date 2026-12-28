@@ -4,6 +4,7 @@ pub mod afresh;
 pub mod approval;
 mod builtin;
 pub mod card;
+pub mod chats;
 pub mod face;
 pub mod first;
 pub mod hand;
@@ -30,6 +31,7 @@ use api::{
 
 pub const MOCHIS: Text = Text("Mochis", "Mochis");
 
+#[derive(Clone)]
 pub struct Mochi {
     pub id: MochiId,
     pub name: String,
@@ -41,6 +43,8 @@ pub struct Mochi {
     doing: Option<String>,
     wake: Option<NextWake>,
     unread: u32,
+    /// When it last spoke, and the beginning of that.
+    last: Option<(Time, String)>,
     pub portrait: Portrait,
     /// It comes with Boite.
     builtin: bool,
@@ -89,8 +93,13 @@ impl<'a> Here<'a> {
 
 /// Those that are not put away: the ones with a pin, then the oldest.
 pub fn of(known: &Snapshot) -> Vec<Mochi> {
+    all(known, false)
+}
+
+/// Those that are, or the others.
+fn all(known: &Snapshot, away: bool) -> Vec<Mochi> {
     let mut profiles: Vec<_> = known.profiles.iter().collect();
-    profiles.retain(|profile| profile.own.status != Standing::Archived);
+    profiles.retain(|profile| (profile.own.status == Standing::Archived) == away);
     profiles.sort_by_key(|profile| (profile.own.pinned != Some(true), profile.created_at));
     let mochi = |profile: &Profile| {
         let status = known.status.iter().find(|status| status.agent_id == profile.id);
@@ -116,6 +125,7 @@ pub fn of(known: &Snapshot) -> Vec<Mochi> {
             // One that is paused has its routines, and none of them wakes it.
             wake: status.filter(|_| profile.own.status == Standing::Active).and_then(|status| status.next_wake.clone()),
             unread: status.map_or(0, |status| status.unread),
+            last: status.and_then(|status| status.last.as_ref()).map(|last| (last.at, chats::preview(&last.text))),
             builtin: profile.builtin.is_some(),
             pinned: profile.own.pinned == Some(true),
             since: profile.created_at,

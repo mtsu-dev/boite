@@ -11,11 +11,9 @@ use resvg::usvg::{
     fontdb::{Database, ID, Source},
 };
 use skrifa::{FontRef, MetadataProvider};
-use std::{
-    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
-    time::Instant,
-};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use unicode_script::UnicodeScript;
+use web_time::Instant;
 
 /// What is written in no font that it says is in this one, as in a browser.
 pub const USUAL: &str = "serif";

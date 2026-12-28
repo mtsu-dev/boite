@@ -1,0 +1,69 @@
+name: page
+
+# The window as a page of the web (docs/internals/rust.md#the-window-as-a-page), which a nightly packs beside the
+# interface of packages/ui. On a pull request it runs when what builds the page changes: rust.yml has the compiler look
+# at the rest.
+
+on:
+  pull_request:
+    paths:
+      - crates/app/page/**
+      - crates/app/package/licenses.ts
+      - crates/app/Cargo.toml
+      - Cargo.lock
+      - .github/workflows/page.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to build; empty builds the caller's own.
+        type: string
+        default: ''
+      optional:
+        description: Whether the caller goes on without the page when it could not be built.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: page-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build the page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    continue-on-error: ${{ inputs.optional || false }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      # It keeps the wasm-bindgen of the last run too, which cargo then leaves alone.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: page
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: wasm-bindgen of Cargo.lock
+        run: |
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
+          cargo install --quiet --locked wasm-bindgen-cli --version "$version"
+      - run: bun test crates/app/page
+      - run: bun crates/app/page/build.ts
+      - uses: ./.github/actions/upload-artifact
+        with:
+          name: window-page
+          path: |
+            packages/ui/public/window.html
+            packages/ui/public/window-licenses.txt
+            packages/ui/public/assets/
+          if-no-files-found: error
+          retention-days: 3

@@ -6,7 +6,7 @@ use crate::{
     link, outside,
     pictures::picture_name,
     plan,
-    shown::{Held, Player, Source, Step, Want, Which, fetched, fill, film},
+    shown::{Held, Player, Source, Step, Want, Which, fetched, film},
     store::{News, Said},
 };
 use api::{ThreadId, artifacts, attachments, files, messages::Part, messages::PartParams};
@@ -106,13 +106,16 @@ impl App {
             Step::Given(source) => {
                 let source = source.by(&self.link);
                 let (folder, name) = (self.folder.clone(), name(self.store.open.as_ref()?.part(which.0, which.1)?));
-                self.link.along(move |tell| {
+                let tell = self.link.tells();
+                self.link.later(move || async move {
                     let told = |came| tell(News::Said(thread, Said::File(which, Some(Held::Coming(came)))));
-                    let core = link::address(&folder).map_err(|problem| problem.message);
-                    let step = core.and_then(|core| {
-                        fetched(&core, &source, &name, want, &told).map_err(|error| error.to_string())
-                    });
-                    tell(News::Fetched(thread, which, want, step));
+                    let step = match link::address(&folder) {
+                        Ok(core) => {
+                            fetched(&core, &source, &name, want, &told).await.map_err(|error| error.to_string())
+                        }
+                        Err(problem) => Err(problem.message),
+                    };
+                    News::Fetched(thread, which, want, step)
                 });
                 return Some(());
             }
@@ -157,12 +160,15 @@ impl App {
                 let source = source.by(&self.link);
                 let (folder, kind, ctx) =
                     (self.folder.clone(), kind(part).unwrap_or_default().to_string(), ctx.clone());
-                self.link.aside(move || {
+                self.link.later(move || async move {
                     let told = |came| film::comes(&ctx, which, came);
-                    let came = link::address(&folder).map_err(|problem| problem.message).and_then(|core| {
-                        let came = film::put(&folder, (which, &kind), |to| fill(&core, &source, to, &told));
-                        came.map_err(|error| error.to_string())
-                    });
+                    let came = match link::address(&folder) {
+                        Ok(core) => {
+                            let came = film::brought(&folder, (which, &kind), (&core, &source), &told).await;
+                            came.map_err(|error| error.to_string())
+                        }
+                        Err(problem) => Err(problem.message),
+                    };
                     News::Fetched(thread, which, Want::Film, came.map(Step::There))
                 });
             }
@@ -178,8 +184,8 @@ impl App {
 
     /// Opens a page of the core in the browser of the person.
     pub(super) fn browse(&mut self, ctx: &Context, address: &str) {
-        match link::address(&self.folder) {
-            Ok(core) => ctx.open_url(egui::OpenUrl::new_tab(format!("http://{core}{}", self.link.path(address)))),
+        match link::origin(&self.folder) {
+            Ok(core) => ctx.open_url(egui::OpenUrl::new_tab(format!("{core}{}", self.link.path(address)))),
             Err(problem) => self.store.problems.say(problem.message),
         }
     }
@@ -257,13 +263,15 @@ mod tests {
     fn a_film_that_comes_after_its_private_conversation_was_left_leaves_no_file() {
         let folder = std::env::temp_dir().join(format!("boite-late-film-{}", std::process::id()));
         let (ctx, thread) = (Context::default(), ThreadId::new());
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let source = Source::Whole("V2hhdCBpdCBzaG93cw==".into());
         // No core answers there, and no conversation is open.
         let mut app = App::new(&ctx, folder.clone(), Words::of("en")).unwrap();
         for private in [true, false] {
             let which = (MessageId::new(), 0);
             film::asked(&ctx, which);
             film::leave(&ctx, private.then_some(&*folder));
-            let path = film::put(&folder, (which, "video/mp4"), |to| to.write_all(b"What it shows")).unwrap();
+            let path = runtime.block_on(film::brought(&folder, (which, "video/mp4"), ("", &source), &|_| {})).unwrap();
             app.hear(&ctx, News::Fetched(thread, which, Want::Film, Ok(Step::There(path.clone()))));
             let goes = (0..200).any(|_| {
                 std::thread::sleep(Duration::from_millis(if private { 25 } else { 1 }));

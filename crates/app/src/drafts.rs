@@ -4,6 +4,7 @@
 mod aside;
 mod came;
 mod early;
+mod held;
 mod instead;
 mod queue;
 mod rows;
@@ -12,8 +13,9 @@ mod written;
 
 pub use aside::DRAFTS;
 pub use came::bring;
+pub use held::{Held, read};
 pub use instead::Instead;
-pub use rows::{Entry, LINE, STARTS_LATER, Wish, loose, of, row};
+pub use rows::{Entry, STARTS_LATER, Wish, loose, of, row, tall};
 pub use written::{Written, failure};
 
 use crate::{app::Shown, kept::Carried};
@@ -88,6 +90,10 @@ pub struct Drafts {
     pub aside: Aside,
     /// What the app that came before this window left.
     pub carried: Carried,
+    /// What of it is kept here, for when the core is away.
+    kept_here: held::Mark,
+    /// The conversation that the core made of a draft that waited for it.
+    begun: Option<(Shown, ThreadId)>,
 }
 
 /// Where the core keeps the box of what is shown.
@@ -210,6 +216,15 @@ impl Drafts {
         self.aside.carry(from, to);
     }
 
+    /// The same from a draft to the conversation it became, which runs on what was chosen for it.
+    pub fn goes_on(&mut self, from: Shown, to: Shown) {
+        let Some(left) = self.boxes.get_mut(&from).filter(|left| !left.is_empty()) else {
+            return self.aside.carry(from, to);
+        };
+        left.choice = None;
+        self.carry(from, to);
+    }
+
     pub fn forget(&mut self, shown: Shown) {
         self.boxes.remove(&shown);
         self.aside.forget(shown);
@@ -230,13 +245,13 @@ impl Drafts {
 
     /// Whose box the file of this number is in by now.
     pub fn home(&self, number: u64) -> Option<Shown> {
-        let holds = |(_, written): &(&Shown, &Written)| written.files.iter().any(|file| file.number == number);
+        let holds = |(_, written): &(&Shown, &Written)| written.has(number);
         self.boxes.iter().find(holds).map(|(shown, _)| *shown)
     }
 
     /// Where the file of this number is by now.
     pub fn holding(&mut self, number: u64) -> Option<&mut Written> {
-        self.boxes.values_mut().find(|written| written.files.iter().any(|file| file.number == number))
+        self.boxes.values_mut().find(|written| written.has(number))
     }
 
     /// Whether the core has yet to learn that a box holds this file, which it does not give before. It is told at once.
@@ -255,6 +270,13 @@ impl Drafts {
         (!std::mem::replace(&mut self.of(shown).asked, true)).then_some(key)
     }
 
+    /// Those of the boxes that are not on screen, and hold what the core has yet to hear of.
+    pub fn missing_beside(&mut self) -> Vec<Key> {
+        let changed = |(shown, written): (&Shown, &Written)| (!written.asked && written.changed()).then_some(*shown);
+        let changed: Vec<_> = self.boxes.iter().filter_map(changed).collect();
+        changed.into_iter().filter_map(|shown| self.missing(shown)).collect()
+    }
+
     /// The core is new, or was away: what it has may be older or newer than this.
     pub fn again(&mut self) {
         for written in self.boxes.values_mut() {
@@ -271,7 +293,7 @@ impl Drafts {
     /// What is to be written down now, and in how many seconds something else will be.
     pub fn due(&mut self, now: f64) -> (Vec<(Shown, PutParams)>, Option<f64>) {
         let mut puts = Vec::new();
-        for (shown, written) in self.boxes.iter_mut().filter(|(_, written)| !written.answers) {
+        for (shown, written) in self.boxes.iter_mut().filter(|(_, written)| written.can_leave()) {
             if written.due.is_some_and(|due| due <= now) && written.sent.is_none() && written.asked {
                 written.due = None;
                 let Some(key) = key(*shown).filter(|_| written.changed()) else {
@@ -288,7 +310,7 @@ impl Drafts {
         let next = self
             .boxes
             .values()
-            .filter(|written| written.sent.is_none() && !written.answers)
+            .filter(|written| written.sent.is_none() && written.can_leave())
             .filter_map(|written| written.due);
         (puts, next.min_by(f64::total_cmp).map(|due| due - now))
     }
@@ -298,9 +320,9 @@ impl Drafts {
         self.boxes.values().any(|written| written.sent.is_some())
     }
 
-    /// Whether a file of a box that is to be written down is not with the core yet.
+    /// Whether a file of a box that is to be written down is on its way to the core. One that waits for it is kept here.
     pub fn is_coming(&self) -> bool {
-        self.boxes.values().any(|written| written.asked && !written.answers && written.is_coming())
+        self.boxes.values().any(|written| written.asked && !written.answers && written.is_on_its_way())
     }
 
     /// Whether something is on its way to the core, or soon will be.
@@ -310,9 +332,44 @@ impl Drafts {
 
     /// A record as the core has it now.
     pub fn hear(&mut self, record: Record) {
+        if let Some((from, thread)) = self.begins(&record) {
+            self.begun = Some((from, thread));
+            self.passes_on(from, Shown::Thread(thread), &record);
+        }
         if let Some(shown) = self.place(&record) {
             self.of(shown).take(record);
         }
+    }
+
+    /// The draft that this conversation was: its first prompt goes from the box of one to that of the other.
+    fn begins(&self, record: &Record) -> Option<(Shown, ThreadId)> {
+        if record.key.section != Section::Inputs {
+            return None;
+        }
+        let first = &record.value.as_ref()?.input.queued.first()?.id;
+        let had = |written: &Written| written.queued.iter().chain(&written.leaving).any(|item| item.id == *first);
+        let (from, _) = self.boxes.iter().find(|(shown, written)| shown.draft().is_some() && had(written))?;
+        Some((*from, record.key.id.parse().ok()?))
+    }
+
+    /// What was sent in the draft since, or that nobody heard was there, goes after what the conversation has.
+    fn passes_on(&mut self, from: Shown, to: Shown, record: &Record) {
+        let Some(left) = self.boxes.get_mut(&from) else { return };
+        left.gone = 0;
+        let (mut leaving, owed) = (std::mem::take(&mut left.leaving), std::mem::take(&mut left.owed));
+        let has = record.value.as_ref().map_or(&[][..], |value| &value.input.queued);
+        leaving.retain(|item| has.iter().all(|known| known.id != item.id));
+        if !leaving.is_empty() {
+            let written = self.of(to);
+            written.leaving.extend(leaving);
+            written.owed.extend(owed);
+            written.due = Some(0.0);
+        }
+    }
+
+    /// The same, once that conversation is known. It is told once.
+    pub fn begun(&mut self, is_known: impl Fn(ThreadId) -> bool) -> Option<(Shown, ThreadId)> {
+        self.begun.take_if(|(_, thread)| is_known(*thread))
     }
 
     /// What became of a box that was written down. One that is not accepted means that another device was faster. Says why
@@ -336,13 +393,14 @@ impl Drafts {
                 written.take(record);
                 written.due = written.changed().then_some(0.0);
             }
-            Err(Problem { code, message, .. }) => {
+            // All of it is asked again once the core is back, which drops what it had heard of.
+            Err(Problem { code: code::UNAVAILABLE, .. }) => {}
+            Err(Problem { message, .. }) => {
                 // In the order they were sent, before what was written since.
                 let back = std::mem::take(&mut written.leaving);
                 let sent = !back.is_empty();
                 back.into_iter().rev().for_each(|item| written.back(item));
-                // All of it is asked again once the core is back.
-                if code != code::UNAVAILABLE && (sent || written.refused.as_ref() != Some(&message)) {
+                if sent || written.refused.as_ref() != Some(&message) {
                     written.refused = Some(message.clone());
                     news = Some(message);
                 }

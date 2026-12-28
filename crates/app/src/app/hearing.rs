@@ -3,9 +3,10 @@
 
 use super::{App, HOME, Order, Shown, keeping, regions::Region, telling};
 use crate::{
-    desk::update::Updater,
+    desk::{away::Away, update::Updater},
     export::{self, Export, To},
     facts::Fact,
+    kept::talks,
     limits::reads::{self, Heard},
     mochis::{self, Here, Sheet, merge::Merging},
     pages::{self, accounts},
@@ -13,7 +14,7 @@ use crate::{
     pictures, portraits, secret,
     shown::{Held, Step, Want, film},
     store::{Change, News, Said},
-    whip,
+    vault, whip,
 };
 use api::{
     ThreadId,
@@ -31,6 +32,9 @@ use api::{
 use client::Told;
 use egui::Context;
 
+/// When the core is given again what it was too busy for, in seconds.
+const AGAIN: f64 = 3.0;
+
 impl App {
     pub(super) fn hear(&mut self, ctx: &Context, news: News) {
         match news {
@@ -39,6 +43,11 @@ impl App {
                 let asks = self.store.asks_anew(&change);
                 let waits = telling::waits(&change);
                 let keeps = keeping::is_on(&self.store);
+                // The core that turned this device away led to all the others.
+                let ends = vault::OWN.is_some() && self.hub.seat == HOME && self.hub.grouped;
+                if ends && matches!(change, Change::Away(Away::Refused)) {
+                    self.grouped(&None);
+                }
                 self.store.apply(change);
                 if keeping::is_on(&self.store) != keeps {
                     self.ask_apps();
@@ -153,7 +162,7 @@ impl App {
             News::Created(thread, prompt) => self.created(*thread, prompt),
             News::Apart(project, shown, prompt) => {
                 self.store.apply(Change::Project(project));
-                self.begin(shown, prompt);
+                self.begin(ctx, shown, prompt);
             }
             News::Cold(thread, said) => drop(self.weighed(ctx, thread, said)),
             News::NotSent(shown, prompt, reason) => {
@@ -176,12 +185,20 @@ impl App {
                     self.store.typed.forget(thread);
                 }
                 self.store.apply(Change::ThreadGone(thread));
+                if let Some(folder) = self.front().filter(|_| vault::TALKS) {
+                    talks::forget(&folder, thread);
+                }
                 if self.shown == Shown::Thread(thread) {
                     self.shown = Shown::Nothing;
                 }
             }
 
             News::Opened(open) => drop(self.opened(open)),
+            News::Stood(open) => self.stood_open(open),
+            News::Held(held) => {
+                self.composer.held(&self.link, held);
+                self.shown = self.composer.drafts.named(self.shown);
+            }
             News::Older(thread, asked, older) => self.prepend(thread, asked, older),
             News::Turn(turn) => {
                 self.tell_ended(ctx, &turn);
@@ -203,6 +220,10 @@ impl App {
             }
 
             News::Box(heard) => {
+                // Once it is away, all of it goes when it is back.
+                if heard.is_later() && self.store.connected {
+                    self.composer.again = Some(ctx.input(|input| input.time) + AGAIN);
+                }
                 let problem = self.composer.hear(ctx, &self.link, *heard);
                 problem.into_iter().for_each(|why| self.store.problems.say(why));
                 self.shown = self.composer.drafts.named(self.shown);
@@ -286,6 +307,7 @@ impl App {
             }
         }
         if !self.is_beside() {
+            self.goes_on(ctx);
             self.land();
         }
     }
@@ -297,6 +319,22 @@ impl App {
         let problem = saving.hear(&self.link, &self.store, self.words);
         problem.filter(|_| !seen).into_iter().for_each(|why| self.store.problems.say(why));
         self.panel.again();
+    }
+
+    /// A draft on screen that waited for its machine is a conversation by now: the page goes on with that.
+    fn goes_on(&mut self, ctx: &Context) {
+        let Some((from, thread)) = self.composer.drafts.begun(|id| self.store.thread(id).is_some()) else { return };
+        if self.shown == from {
+            let to = Shown::Thread(thread);
+            // Up to the last letter.
+            #[cfg(target_arch = "wasm32")]
+            self.adds(ctx, crate::over::taken());
+            self.composer.follow(from, to);
+            // What the person writes there since goes along.
+            self.composer.drafts.goes_on(from, to);
+            self.visit(to);
+            ctx.request_repaint();
+        }
     }
 
     /// The window shows something as soon as it is known where it opens.
@@ -312,6 +350,7 @@ impl App {
         self.store.connected(core);
         self.stood();
         self.composer.drafts.again();
+        self.composer.gives_files(&self.link);
         self.panel.again();
         self.drawer.again();
         self.store.shells.again(&self.link);

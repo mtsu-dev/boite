@@ -58,6 +58,10 @@ test('a push displays a notification and clicking it opens only a same-origin th
   sw.matchAll.mockResolvedValue([]);
   await sw.emit('notificationclick', { notification: { close, data: { threadId: 'thread-2' } } });
   expect(sw.openWindow).toHaveBeenCalledWith('https://boite.test/?thread=thread-2');
+  // The Rust window asked to be woken: the press opens that page.
+  sw.cache.match.mockImplementation(async path => path === '/home' ? new Response('/window.html') : undefined);
+  await sw.emit('notificationclick', { notification: { close, data: { threadId: 'thread-3' } } });
+  expect(sw.openWindow).toHaveBeenLastCalledWith('https://boite.test/window.html?thread=thread-3');
 });
 
 test('a push another machine sent through this one opens its thread on that machine', async () => {
@@ -150,6 +154,14 @@ test('the current navigation replaces the offline shell and a failed core uses t
   expect(await offline.text()).toBe('previous shell');
 });
 
+test('the Rust window is answered from its own page, which it keeps itself, and leaves the offline shell alone', async () => {
+  const sw = worker();
+  const request = { method: 'GET', mode: 'navigate', url: 'https://boite.test/window.html?grant=one-time', headers: new Headers() };
+  await sw.emit('fetch', { request });
+  expect(sw.cache.match).toHaveBeenCalledWith('/window.html');
+  expect(sw.put).not.toHaveBeenCalled();
+});
+
 test('a core slower than the patience gets the cached shell now and its answer kept for the next open', async () => {
   vi.useFakeTimers();
   try {
@@ -232,13 +244,13 @@ test('activation keeps other apps caches and RPC is never handled', async () => 
 test("a build's worker opens a cache of its own, and activating it leaves of the others the previous build's alone", async () => {
   const stamped = stampWorkerCache(source, '0123456789abcdef');
   expect(stamped).not.toBe(source);
-  const names = ['boite-ui-v6', 'boite-ui-v7-fedcba9876543210', 'boite-ui-v8-0123456789abcdef', 'another-app'];
+  const names = ['boite-ui-v7', 'boite-ui-v8-fedcba9876543210', 'boite-ui-v9-0123456789abcdef', 'another-app'];
   const sw = worker(stamped, names);
 
   await sw.emit('install');
-  expect(sw.caches.open).toHaveBeenCalledWith('boite-ui-v8-0123456789abcdef');
+  expect(sw.caches.open).toHaveBeenCalledWith('boite-ui-v9-0123456789abcdef');
   await sw.emit('activate');
-  expect(sw.caches.delete.mock.calls.map(([name]) => name)).toEqual(['boite-ui-v6']);
+  expect(sw.caches.delete.mock.calls.map(([name]) => name)).toEqual(['boite-ui-v7']);
 
   // A page of the build before opens a part it has not shown yet, which the core no longer has.
   sw.cache.match.mockResolvedValue(undefined);

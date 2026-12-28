@@ -1,27 +1,27 @@
 //! A frame of the window: where each surface stands. All of them are drawn from the one [`View`] made here, and what a
 //! person does in them comes back as orders.
 
-use super::{App, HOME, Machines, Order, Shown, View, regions::Region};
+use super::{App, HOME, Machines, Order, Reached, Shown, View, regions::Region};
 use crate::{
     activity,
     composer::Composer,
     conversation::Timeline,
     desk::{
         Wish,
-        away::{Away, COPY, REACHING, RESTART},
+        away::{Away, REACHING, RESTART},
         bar, dropping,
         failure::Watch,
         opening::Place,
     },
     home, incidents,
     mochis::first,
-    pictures,
+    phone, pictures,
     sheet::{Look, Setter, press},
     shown::{film, live},
     sidebar::machines::again,
     tabs,
     theme::{FRAME_GAP, Face, Ground, NAV, RADIUS_LG, TEXT_META, TITLEBAR, Theme},
-    titlebar, welcome,
+    titlebar, vault, welcome,
 };
 use egui::{
     Context, Id, Rect, Sense, StrokeKind, Ui, UiBuilder, WidgetInfo,
@@ -46,9 +46,23 @@ impl eframe::App for App {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        self.adds(ctx, crate::over::left());
+        crate::browser::page::hears(input);
+        input.events.extend(crate::over::keys());
+        input.events.extend(crate::browser::pasting::given());
+    }
+
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.leave_written();
         self.webs.clear();
+    }
+
+    /// For what the page itself has to say to it.
+    #[cfg(target_arch = "wasm32")]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 }
 
@@ -71,6 +85,11 @@ impl App {
         self.stand_in(ctx);
         self.look(ctx);
         self.share(ctx);
+        // Nothing is drawn then, and that is where the rest of it is written down.
+        #[cfg(target_arch = "wasm32")]
+        if crate::browser::page::is_hidden() {
+            self.gives(ctx);
+        }
     }
 
     fn paints(&mut self, ui: &mut Ui, native: &mut eframe::Frame) {
@@ -87,7 +106,12 @@ impl App {
             ctx.request_repaint();
         }
         self.hide_once(&ctx);
-        let set = Setter { ctx: &ctx, theme: &Theme::of(&ctx), words: self.words };
+        let mut theme = Theme::of(&ctx);
+        if self.sidebar.place().is_some() {
+            // Nothing stands around the page of a phone.
+            theme.frame = theme.background;
+        }
+        let set = Setter { ctx: &ctx, theme: &theme, words: self.words };
         // A tip keeps the lower one, which is that of the context.
         ui.visuals_mut().popup_shadow = set.theme.shadow();
         let mut orders = Vec::new();
@@ -101,6 +125,12 @@ impl App {
             for order in orders {
                 self.obey(&ctx, order);
             }
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if crate::browser::pairing::is_due(view) {
+            crate::browser::pairing::show(ui, &set);
+            crate::over::rest(&ctx, theme.frame);
             return;
         }
         bar::ground(ui, self.desk.frame, &mut orders);
@@ -127,6 +157,8 @@ impl App {
         set.theme.grained(&ctx);
         self.hold.show(&set, said);
         crate::lit::menu(ui, &set);
+        #[cfg(target_arch = "wasm32")]
+        crate::browser::pasting::tend(ui, &set);
         dropping::show(&set);
         let has_box = matches!(self.shown, Shown::Nothing | Shown::Draft(_) | Shown::Unsent(_) | Shown::Thread(_));
         dropping::take(&ctx, has_box, &mut orders);
@@ -168,6 +200,13 @@ impl App {
         pictures::sweep(&ctx);
         self.surfs(&ctx, native);
         self.steps(&ctx);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let is_in = self.sidebar.listed_alone() != Some(true);
+            crate::browser::page::is_in(is_in);
+            crate::browser::screen::tend(&self.store, self.shown, is_in && !self.is_covered(&ctx));
+        }
+        crate::over::rest(&ctx, theme.frame);
     }
 
     /// What is written down once a person goes elsewhere.
@@ -182,41 +221,99 @@ impl App {
         View { set, store: &self.store, shown: self.shown, seat: self.hub.seat, machines }
     }
 
+    /// Draws a list alone, where there is no room for more: that of the settings too.
+    fn lists(&mut self, ui: &mut Ui, set: &Setter, place: Option<phone::Place>, orders: &mut Vec<Order>) -> f32 {
+        let machines = Machines::of(&self.hub, &self.store, self.shown);
+        let view = &View { set, store: &self.store, shown: self.shown, seat: self.hub.seat, machines };
+        let all = ui.max_rect();
+        let column = Rect::from_min_max(all.min + vec2(phone::AIR, 0.0), all.max - vec2(phone::AIR, 0.0));
+        let Some(place) = place else {
+            self.pages.nav(ui, view, column, orders);
+            if orders.iter().any(|order| matches!(order, Order::Setting(..))) {
+                self.sidebar.lists(false);
+            }
+            return 0.0;
+        };
+        let column = column.with_min_y(all.top() + phone::HEAD).with_max_y(all.bottom() - phone::foot_tall());
+        if place == phone::Place::Limits {
+            crate::limits::page(ui, view, column, orders);
+        } else {
+            self.sidebar.show(ui, view, column, orders);
+        }
+        phone::over_list(ui, view, &mut self.sidebar, place, orders);
+        // The foot leads to another list.
+        let mut others = Vec::new();
+        phone::foot(ui, view, &mut self.sidebar, &mut others);
+        let end = self.covers(ui, set, column, orders);
+        if orders.iter().any(leads) {
+            self.sidebar.lists(false);
+        }
+        orders.append(&mut others);
+        end
+    }
+
     /// Draws all of it, and says where what stands at the top of the page ends.
     fn draw(&mut self, ui: &mut Ui, set: &Setter, orders: &mut Vec<Order>) -> f32 {
         // Made of the parts it reads: each surface changes one of the others.
         let machines = Machines::of(&self.hub, &self.store, self.shown);
         let view = &View { set, store: &self.store, shown: self.shown, seat: self.hub.seat, machines };
-        let kept = &self.sidebar.kept;
-        let side = kept.side();
         let all = ui.max_rect();
-        ui.painter().add(set.theme.ground(set.ctx, Ground::Frame, all, 0));
         // The settings have their list, whether that of the conversations shows or not.
         let settles = matches!(view.shown, Shown::Settings(_));
+        let alone = {
+            let tour = self.welcome.as_mut().map(|tour| &mut tour.leaves);
+            self.sidebar.fits(set.ctx, all.size(), view.shown, (tour, self.sheet.is_some()), orders)
+        };
+        let side = self.sidebar.side();
+        ui.painter().add(set.theme.ground(set.ctx, Ground::Frame, all, 0));
         let hidden = self.sidebar.is_away(machines);
+        // A page of a mochi has no room beside another on a phone: it covers whatever was there, the lists too.
+        if let Some(sheet) = self.sheet.as_mut().filter(|_| alone) {
+            sheet.show(ui, view, all, orders);
+            return self.covers(ui, set, all, orders);
+        }
+        if let Some(place) = self.sidebar.place().filter(|_| !hidden) {
+            return self.lists(ui, set, (!settles).then_some(place), orders);
+        }
         let left = match (settles, hidden) {
+            _ if alone => 0.0,
             (true, _) => NAV + FRAME_GAP,
             (false, true) => FRAME_GAP,
             (false, false) => side + FRAME_GAP,
         };
         let mut page = Rect::from_min_max(pos2(left, TITLEBAR), all.max - vec2(FRAME_GAP, FRAME_GAP));
-        let people = self.welcome.is_none() && crate::people::is_beside(view, page.width());
+        if alone {
+            page = all.with_min_y(all.top() + phone::HEAD);
+        }
+        // It is one of the lists there.
+        if alone && view.shown == Shown::Activity {
+            page.max.y -= phone::foot_tall();
+            phone::foot(ui, view, &mut self.sidebar, orders);
+        }
+        let people = (alone || self.welcome.is_none()) && crate::people::is_beside(view, page.width());
         if people {
             page.max.x = all.right() - crate::people::BESIDE - FRAME_GAP;
             let place = Rect::from_min_max(pos2(page.right() + FRAME_GAP, TITLEBAR), pos2(all.right(), page.bottom()));
             crate::people::beside(ui, view, place, orders);
         }
-        let tour = self.welcome.is_some().then(|| welcome::place(all, &mut page));
+        let tour = (self.welcome.is_some() && !alone).then(|| welcome::place(all, &mut page));
         let mut place = self.panel.place(set.ctx, &mut self.sidebar.kept.panel, view.shown.thread(), page);
         // One that was put away has no shell.
         let shells = view.thread().filter(|thread| !thread.archived).map(|thread| thread.id);
         let (page, foot, drawer) = self.drawer.place(set.ctx, &self.sidebar.kept.shells, shells, place.page);
         (place.page, place.laid) = (page, place.laid.with_max_y(foot));
         self.regions.clear();
-        ui.painter().add(set.theme.ground(set.ctx, Ground::Page, page, RADIUS_LG));
-        ui.painter().rect_stroke(page, RADIUS_LG, Theme::hairline(set.theme.frame_edge), StrokeKind::Inside);
-
-        if settles {
+        if !alone {
+            ui.painter().add(set.theme.ground(set.ctx, Ground::Page, page, RADIUS_LG));
+            ui.painter().rect_stroke(page, RADIUS_LG, Theme::hairline(set.theme.frame_edge), StrokeKind::Inside);
+        }
+        if alone {
+            if view.shown == Shown::Activity {
+                phone::over_list(ui, view, &mut self.sidebar, phone::Place::Activity, orders);
+            } else {
+                phone::over_page(ui, view, &mut self.sidebar, orders);
+            }
+        } else if settles {
             let above = if bar::room(set.ctx)[0] > 0.0 { TITLEBAR } else { 6.0 };
             let column = Rect::from_min_max(pos2(FRAME_GAP, above), pos2(NAV, all.bottom() - FRAME_GAP));
             self.pages.nav(ui, view, column, orders);
@@ -228,7 +325,7 @@ impl App {
             self.sidebar.show(ui, view, column, orders);
             self.sidebar.edge(ui, view, column);
         }
-        if !settles {
+        if !settles && !alone {
             titlebar::place(ui, view, &mut self.sidebar, page, orders);
         }
         match view.shown {
@@ -278,13 +375,19 @@ impl App {
         }
 
         let covered = ui.memory(|memory| memory.top_modal_layer().is_some());
-        let free = !covered && !self.toasts.any && tour.is_none() && self.sheet.is_none() && !place.covers();
+        let free = !covered && !self.toasts.any && self.welcome.is_none() && self.sheet.is_none() && !place.covers();
         if !kept.hushed {
             let corner = pos2(place.laid.right() - 16.0, self.composer.top - 8.0);
             kept.hushed = self.census.show(ui, view, (corner, free), orders);
         }
 
-        // What covers all of the window.
+        self.covers(ui, set, page, orders)
+    }
+
+    /// Draws what covers all of the window, and says where what stands at the top of this page ends.
+    fn covers(&mut self, ui: &mut Ui, set: &Setter, page: Rect, orders: &mut Vec<Order>) -> f32 {
+        let machines = Machines::of(&self.hub, &self.store, self.shown);
+        let view = &View { set, store: &self.store, shown: self.shown, seat: self.hub.seat, machines };
         let asked = view.on(self.asks, orders, |view, orders| {
             self.folders.take_if(|folders| !folders.show(ui, view, orders));
             self.imports.take_if(|imports| !imports.show(ui, view, orders));
@@ -293,6 +396,9 @@ impl App {
             self.sidebar.later.take_if(|later| !later.show(ui, view, orders));
             self.sidebar.leaving.take_if(|leaving| !leaving.show(ui, set, orders));
         });
+        if phone::is_on(ui.ctx()) && self.welcome.take_if(|tour| !tour.over(ui, view, orders)).is_some() {
+            self.sidebar.kept.toured = welcome::TOUR;
+        }
         // The machine left.
         if asked.is_none() {
             self.asks = HOME;
@@ -306,9 +412,24 @@ impl App {
         crate::people::over(ui, view, orders);
         self.sure.take_if(|sure| !sure.show(ui, set, orders));
         // The cards of the corner go under what says that the core is away.
-        let said = away(ui, view, page, orders).map_or(0.0, |place| place.bottom());
+        let is_said = self.is_told_away(view);
+        let said = if is_said { None } else { away(ui, view, page, orders) };
+        let said = said.map_or(0.0, |place| place.bottom());
         self.toasts.show(ui, view, (self.offered.as_ref().map(|(offer, ..)| offer), said), orders);
         said
+    }
+
+    /// Whether a phone says already, on the box or in its list, that the machine in front is offline.
+    fn is_told_away(&self, view: &View) -> bool {
+        let Some(listed) = self.sidebar.listed_alone() else { return false };
+        let has_box = matches!(view.shown, Shown::Nothing | Shown::Draft(_) | Shown::Unsent(_) | Shown::Thread(_));
+        let is_free = self.sheet.is_none() && self.sidebar.kept.panel.over(view.shown).is_none();
+        let is_told = if listed {
+            view.machines.is_several() && self.sidebar.place() == Some(phone::Place::Conversations)
+        } else {
+            has_box && is_free
+        };
+        is_told && view.machines.reached(view.machines.front) == Reached::Offline
     }
 }
 
@@ -328,10 +449,11 @@ fn conversation(
         page = above;
     }
     // In a narrow page it goes further on both sides than what is said.
-    let width = (page.width() - 42.0).min(Theme::column(ui.ctx()));
+    let air = if phone::is_on(ui.ctx()) { phone::BOX } else { vec2(21.0, 17.0) };
+    let width = (page.width() - 2.0 * air.x).min(Theme::column(ui.ctx()));
     let foot = Rect::from_min_max(
         pos2(page.center().x - width / 2.0, page.top()),
-        pos2(page.center().x + width / 2.0, page.bottom() - 17.0),
+        pos2(page.center().x + width / 2.0, page.bottom() - air.y),
     );
     let above = pos2(page.right() - 1.0, foot.bottom() - composer.height);
     let place = Rect::from_min_max(page.min + vec2(1.0, 1.0), above);
@@ -347,6 +469,15 @@ fn conversation(
     composer.show(ui, view, foot, orders);
 }
 
+/// Whether this goes to what a phone shows in the place of its list.
+fn leads(order: &Order) -> bool {
+    match order {
+        Order::Show(_) | Order::Read(..) | Order::Draft(crate::drafts::Wish::Open(_)) => true,
+        Order::On(_, order) => leads(order),
+        _ => false,
+    }
+}
+
 /// Why there is no core, or that it says nothing. Says where.
 fn away(ui: &Ui, view: &View, page: Rect, orders: &mut Vec<Order>) -> Option<Rect> {
     let (set, store) = (view.set, view.store);
@@ -357,17 +488,18 @@ fn away(ui: &Ui, view: &View, page: Rect, orders: &mut Vec<Order>) -> Option<Rec
     // The way to another machine begins at this computer: what holds both up is said of it.
     let own = all.store(HOME).filter(|own| !own.connected && !store.connected && own.away != Away::Looking);
     let store = own.unwrap_or(store);
+    let name = all.called(all.front);
+    // Where the core in front can be away as any other, it is said of it in the same way.
+    let is_far = all.front != HOME || vault::OWN.is_some();
     let said = match store.away {
-        Away::Looking if all.front != HOME => set.words.fill(REACHING, all.name(all.front)),
-        Away::Off if let Some(at) = store.copied.at => {
-            set.words.fill(COPY, all.name(all.front)).replace("{time}", &set.words.moment(at))
-        }
-        _ => store.away.say(set.words, all.name(all.front)),
+        Away::Looking if is_far && !all.name(all.front).is_empty() => set.words.fill(REACHING, name),
+        Away::Off if let Some(at) = store.copied.at => set.words.copied(name, at),
+        _ => store.away.say(set.words, name),
     };
     // This computer goes on by itself, or has to be sure. Another one is tried again.
     let does = match all.reached(all.front).remedy() {
         _ if store.away == Away::Silent(true) => Some((RESTART, Order::Desk(Wish::Restart))),
-        Some(remedy) if all.front != HOME => Some((remedy, again(all.front))),
+        Some(remedy) if is_far => Some((remedy, again(all.front))),
         _ => None,
     };
     let ink = Theme::text(Face::Text, TEXT_META, set.theme.foreground);

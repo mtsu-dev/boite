@@ -11,14 +11,32 @@ use alacritty_terminal::{
     grid::{Dimensions, Scroll},
     index::{Column, Line, Point},
     term::{Config, Osc52, cell::Cell, test::TermSize},
-    vte::ansi::{CursorShape, CursorStyle, Processor},
+    vte::ansi::{CursorShape, CursorStyle, Processor, Timeout},
 };
 use api::terminals::Shell as Named;
 use std::{
     ops::RangeInclusive,
     sync::mpsc::{Receiver, Sender, channel},
-    time::Instant,
 };
+use web_time::{Duration, Instant};
+
+/// Until when a program may take to end an update that it began: nothing of it is shown before.
+#[derive(Default)]
+pub struct Update(Option<Instant>);
+
+impl Timeout for Update {
+    fn set_timeout(&mut self, time: Duration) {
+        self.0 = Some(Instant::now() + time);
+    }
+
+    fn clear_timeout(&mut self) {
+        self.0 = None;
+    }
+
+    fn pending_timeout(&self) -> bool {
+        self.0.is_some()
+    }
+}
 
 /// A line where a command begins keeps how it stands with its first letter, as signs that write nothing: they move with
 /// the line, and go with it.
@@ -55,7 +73,7 @@ enum Phase {
 
 pub struct Live {
     pub screen: Term<Asks>,
-    pub parser: Processor,
+    pub parser: Processor<Update>,
     pub marks: Marks,
     asked: Receiver<Event>,
     /// How far what it printed was read.
@@ -204,7 +222,7 @@ impl Live {
 
     /// Ends an update that the program began and did not end. Gives when to look again.
     pub fn settle(&mut self) -> Option<Instant> {
-        let until = self.parser.sync_timeout().sync_timeout()?;
+        let until = self.parser.sync_timeout().0?;
         if until > Instant::now() {
             return Some(until);
         }

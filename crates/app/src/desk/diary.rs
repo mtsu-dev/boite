@@ -29,6 +29,10 @@ pub fn fault(folder: &Path, what: (&str, &str), message: &str, data: Value) {
 }
 
 fn write(folder: &Path, level: &str, (source, event): (&str, &str), message: &str, data: Value) {
+    // A page writes no log on the computer it is on.
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
     static RUN: OnceLock<String> = OnceLock::new();
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let run = RUN.get_or_init(|| format!("{:x}-{:x}", Time::now().0, process::id()));

@@ -83,6 +83,9 @@ from one window to the other and back.
 - Linux: the AppImage is made by the script itself, and the Debian package names the
   libraries of the window in the place of those of a web view.
 - The core still serves `packages/ui`, to phones, to browsers and to other machines.
+- The core of a nightly serves the native window too, as a page at `/window.html`
+  ([the window as a page](rust.md#the-window-as-a-page)). Nothing leads there, and
+  a Release has none.
 
 ## What each step produces
 

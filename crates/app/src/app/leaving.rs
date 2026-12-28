@@ -1,10 +1,12 @@
 //! What a window writes down before it goes, whether a person closes it or something in it broke.
 
-use super::App;
-use std::{
-    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    time::{Duration, Instant},
-};
+use super::{App, standing};
+#[cfg(target_arch = "wasm32")]
+use crate::over;
+#[cfg(target_arch = "wasm32")]
+use egui::Context;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use web_time::{Duration, Instant};
 
 /// How long a core may take to say that it has the text, before the window goes. It waits as long for its own journal,
 /// which another program may hold.
@@ -32,6 +34,45 @@ impl App {
         self.each(|app| {
             let wait = if app.store.connected { WRITES } else { RETURNS };
             app.composer.leave_written(&app.link, now + wait);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let file = standing::unsent(&app.folder, (app.hub.seat, &app.store.core));
+                app.composer.hold_last(file);
+            }
+        });
+    }
+}
+
+/// A page is not told that it goes: its system ends it once nobody sees it, and nothing can be waited for then.
+#[cfg(target_arch = "wasm32")]
+impl App {
+    /// Writes down all that was written here, now that the page may not be seen again.
+    pub(crate) fn leaves(&mut self, ctx: &Context) {
+        self.adds(ctx, over::taken());
+        self.store.typed.leave();
+        self.put_down();
+        if self.sidebar.kept != self.written || self.unwritten.is_some() {
+            self.remember();
+        }
+        self.each(|app| app.composer.drafts.leave());
+        self.gives(ctx);
+    }
+
+    /// Puts what was written over a box where that is, whatever is in view since.
+    pub(super) fn adds(&mut self, ctx: &Context, all: impl IntoIterator<Item = over::Left>) {
+        let now = ctx.input(|input| input.time);
+        for left in all {
+            self.at(left.of.0, |app| app.composer.drafts.of(left.of.1).add(&left.had, &left.written, now));
+        }
+    }
+
+    /// Gives each core what is due, and the page what that core has yet to say that it has. The clock of a page that is
+    /// not drawn stands still: nothing waits for its time.
+    pub(super) fn gives(&mut self, ctx: &Context) {
+        self.each(|app| {
+            app.composer.hands(&app.link, f64::MAX);
+            let file = standing::unsent(&app.folder, (app.hub.seat, &app.store.core));
+            app.composer.hold(ctx, f64::MAX, (&app.link, true), file);
         });
     }
 }

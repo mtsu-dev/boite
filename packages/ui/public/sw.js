@@ -14,8 +14,10 @@
  * the core no longer has. Other apps are left alone. Bump the version whenever the strategy below
  * changes, so a dev server's unstamped worker moves on too.
  */
-const CACHE = 'boite-ui-v8';
+const CACHE = 'boite-ui-v9';
 const SHELL = '/';
+/** The Rust window, a page of its own: its answer never takes the place of the app shell. */
+const WINDOW = '/window.html';
 const MANIFEST = '/manifest.webmanifest';
 const WORKER = '/sw.js';
 const RPC_PATH = '/rpc';
@@ -25,6 +27,8 @@ const SHELL_PATIENCE_MS = 100;
 /** Notification words in the user's language, written by the page; outside the `boite-ui-` caches `activate` deletes. */
 const WORDS_CACHE = 'boite-notify';
 const WORDS_PATH = '/notification-words';
+/** Which page asked to be woken, when that is the Rust window: a press opens that one. */
+const HOME_PATH = '/home';
 /** The language the page last spoke, in the same cache: the next install stores that catalogue. */
 const LOCALE_PATH = '/locale';
 
@@ -145,13 +149,15 @@ self.addEventListener('fetch', (event) => {
  * when it lands, is kept for the next open.
  */
 async function shellFromNetworkFirst(event) {
+  const shell = new URL(event.request.url).pathname === WINDOW ? WINDOW : SHELL;
   const cache = await caches.open(CACHE);
   // The request carries the pairing query, the precached entry does not, so
   // the shell is matched by its own path rather than by this request.
-  const cached = await cache.match(SHELL);
+  const cached = await cache.match(shell);
   const response = fetch(event.request).then((answer) => {
     // A full disk must not cost the navigation its answer: the write is on its own.
-    if (answer.ok) event.waitUntil(cache.put(SHELL, answer.clone()).catch(() => undefined));
+    // The Rust window puts its own page there, once all that it names is there too.
+    if (answer.ok && shell !== WINDOW) event.waitUntil(cache.put(shell, answer.clone()).catch(() => undefined));
     return answer;
   });
   // Nothing to fall back on: the core's own answer, a 5xx included, beats a
@@ -245,7 +251,7 @@ self.addEventListener('notificationclick', (event) => {
   const core = /^[0-9a-f]{64}$/.test(String(event.notification.data?.core ?? '')) ? event.notification.data.core : null;
   // A page's notice about a machine with no group id: the open window finds the thread by its own key for it.
   const key = typeof event.notification.data?.key === 'string' && event.notification.data.key.length <= 600 ? event.notification.data.key : null;
-  const url = new URL('/', self.location.origin);
+  const url = new URL(SHELL, self.location.origin);
   if (event.notification.data?.limits === true) {
     url.searchParams.set('limits', '1');
     if (typeof core === 'string') url.searchParams.set('member', core);
@@ -263,9 +269,18 @@ self.addEventListener('notificationclick', (event) => {
       existing.postMessage({ type: 'boite.open-thread', threadId: typeof threadId === 'string' ? threadId : null, ...(typeof core === 'string' ? { core } : key !== null ? { key } : {}) });
       // iOS can refuse to focus a suspended home-screen app; opening the URL then reaches the thread.
       try { await existing.focus(); } catch { await self.clients.openWindow(url.href); }
-    } else await self.clients.openWindow(url.href);
+    } else await self.clients.openWindow(await atHome(url));
   })());
 });
+
+/** The address on the page that asked to be woken, which is the app unless the Rust window did. */
+async function atHome(url) {
+  try {
+    const home = await (await caches.open(WORDS_CACHE)).match(HOME_PATH);
+    if (home && (await home.text()) === WINDOW) url.pathname = WINDOW;
+  } catch { /* Storage unavailable: the app opens. */ }
+  return url.href;
+}
 
 /** Hands an open window of this origin the message, else opens the address, which says the same at boot. */
 async function openOrTell(url, message) {

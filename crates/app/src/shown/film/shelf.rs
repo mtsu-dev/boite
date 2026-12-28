@@ -1,6 +1,7 @@
 //! The films that came, in files of the window: what decodes them reads a file. They go once they are old or too many.
+//! `browser/shelf.rs` leaves them where they are.
 
-use crate::shown::Which;
+use crate::shown::{Source, Which, saved::fill};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -40,8 +41,18 @@ pub fn there(folder: &Path, of: Which, kind: &str) -> Option<PathBuf> {
     Some(path(folder, of, kind)).filter(|path| path.is_file())
 }
 
+/// Has one of the core there.
+pub async fn brought(
+    folder: &Path,
+    of: (Which, &str),
+    (core, source): (&str, &Source),
+    told: &dyn Fn(u64),
+) -> io::Result<PathBuf> {
+    put(folder, of, |file| fill(core, source, file, told))
+}
+
 /// Puts one there. It has its name once all of it came.
-pub fn put(
+fn put(
     folder: &Path,
     (of, kind): (Which, &str),
     fill: impl FnOnce(&mut fs::File) -> io::Result<()>,

@@ -89,7 +89,9 @@ impl Suggest {
         match word {
             Word::Command(written, _) => named(view, &written.to_lowercase(), queued),
             Word::File(written, _) => {
-                let asks = view.project().map(|project| (project, written.clone()));
+                // Nobody answers while the core is away: it is asked once it is back.
+                let there = view.project().filter(|_| view.store.connected);
+                let asks = there.map(|project| (project, written.clone()));
                 if self.asked != asks {
                     if self.asked.as_ref().map(|(of, _)| of) != asks.as_ref().map(|(of, _)| of) {
                         // Those of another project are no answer, even for a moment.

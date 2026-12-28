@@ -1,7 +1,10 @@
 //! How a person reads a conversation, and the buttons they put away with the second button of the pointer.
 
 use super::{Core, Window};
-use egui::{Event, Modifiers, OutputCommand, PointerButton, accesskit::Role, vec2};
+use egui::{
+    Color32, Event, FontId, Modifiers, OutputCommand, PointerButton, Pos2, TouchDeviceId, TouchId, TouchPhase,
+    accesskit::Role, pos2, vec2,
+};
 use egui_kittest::kittest::Queryable;
 use std::cell::RefCell;
 
@@ -12,6 +15,25 @@ impl Window<'_> {
         self.flip(switch);
         self.click("Back to conversations");
         self.see(title);
+    }
+
+    /// One finger, as a screen says it: a touch, and the pointer that follows it.
+    fn touch(&mut self, phase: TouchPhase, pos: Pos2) {
+        self.harness.event(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos, force: None });
+        let button =
+            |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        match phase {
+            TouchPhase::Start => {
+                self.harness.event(Event::PointerMoved(pos));
+                self.harness.event(button(true));
+            }
+            TouchPhase::Move => self.harness.event(Event::PointerMoved(pos)),
+            TouchPhase::End | TouchPhase::Cancel => {
+                self.harness.event(button(false));
+                self.harness.event(Event::PointerGone);
+            }
+        }
+        self.harness.step();
     }
 }
 
@@ -116,4 +138,35 @@ fn a_diagram_is_copied_as_a_picture() {
     let drawn = image.pixels().iter().filter(|point| **point != ground).count();
     assert!(image.width() > image.height() && drawn > 500, "{:?}, {drawn} points drawn", image.resolution());
     assert!(image.pixels().iter().all(|point| point.is_opaque()));
+}
+
+#[test]
+fn a_finger_lights_a_word_and_moves_its_ends() {
+    let Some(core) = Core::paced("lit-by-finger", 0) else { return };
+    core.conversation("Fingers", "Alpha beta gamma delta");
+    let mut window = core.window();
+    window.click("Fingers");
+    window.see("Retry this answer");
+    window.wait();
+    let place = window.harness.query_all_by_label_contains("Alpha beta").last().unwrap().rect();
+    // On the first word of the last line, whatever the letters are as wide as.
+    let word = place.left_bottom() + vec2(12.0, -10.0);
+    window.touch(TouchPhase::Start, word);
+    // A tenth of a second each: it rests there for more than one.
+    (0..12).for_each(|_| window.harness.step());
+    window.touch(TouchPhase::End, word);
+    assert_eq!(window.takes_away(), "Alpha");
+
+    // Its last end is under the word, which a finger takes to the end of the line.
+    let end = window
+        .harness
+        .ctx
+        .fonts_mut(|fonts| fonts.layout_no_wrap("Alpha".into(), FontId::proportional(16.0), Color32::WHITE).size().x);
+    let grip = pos2(place.left() + end, place.bottom() + 6.0);
+    window.touch(TouchPhase::Start, grip);
+    for at in [0.3, 0.6, 1.0].map(|share| grip.lerp(pos2(place.right() + 20.0, grip.y), share)) {
+        window.touch(TouchPhase::Move, at);
+    }
+    window.touch(TouchPhase::End, pos2(place.right() + 20.0, grip.y));
+    assert_eq!(window.takes_away(), "Alpha beta gamma delta");
 }

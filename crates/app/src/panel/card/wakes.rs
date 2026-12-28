@@ -9,6 +9,7 @@ use crate::{
         sheet::{routines, triggers},
     },
     panel::page::Rows,
+    phone,
     sheet::{Act, Look, Setter, Sheet, meta},
     texts::{ASLEEP, COPY, EDIT, EDIT_ONE, PAUSED, REMOVE, REMOVE_ONE, ROUTINES, TOGGLE},
     theme::{Face, Ground, RADIUS_MD, TEXT_META, Theme, icon},
@@ -111,14 +112,24 @@ fn planned(rows: &mut Rows, view: &View, here: &Here, routine: &Routine, is_firs
     sheet.size = vec2(rows.wide, bottom + AROUND);
     if may(view, here) {
         let whole = Rect::from_min_size(pos2(0.0, 0.0), sheet.size);
-        sheet.aside(whole, tools(view, here, routine, (right, middle, room.x)));
+        let acts = acts(view, here, routine);
+        if phone::is_on(set.ctx) {
+            // A finger has them under it, one beside the other.
+            for (nth, (mark, name, act)) in acts.into_iter().enumerate() {
+                let at = pos2(SIDE + 14.0 + phone::BUTTON * nth as f32, bottom + 18.0);
+                sheet.tool(set, at, mark, name, act);
+            }
+            sheet.size.y = bottom + 36.0;
+        } else {
+            sheet.aside(whole, tools(set, acts, (right, middle, room.x)));
+        }
     }
     rows.named(&routine.name, sheet);
 }
 
-/// What can be done with it, over its time.
-fn tools(view: &View, here: &Here, routine: &Routine, (right, middle, room): (f32, f32, f32)) -> Sheet {
-    let (set, words) = (view.set, view.set.words);
+/// What can be done with it.
+fn acts(view: &View, here: &Here, routine: &Routine) -> Vec<(char, &'static str, Act)> {
+    let words = view.set.words;
     let mut all: Vec<_> = routines::acts(words, here.known, routine)
         .into_iter()
         .filter_map(|(mark, name, order)| Some((mark, name, Act::Does(order?))))
@@ -128,6 +139,11 @@ fn tools(view: &View, here: &Here, routine: &Routine, (right, middle, room): (f3
     all.push((icon::PENCIL, words.say(EDIT), Act::Does(edit)));
     // It asks once more, as a menu does.
     all.push((icon::TRASH, words.say(REMOVE), Act::Offers(vec![(icon::TRASH, words.say(REMOVE), remove)])));
+    all
+}
+
+/// The same over its time.
+fn tools(set: &Setter, all: Vec<(char, &'static str, Act)>, (right, middle, room): (f32, f32, f32)) -> Sheet {
     let mut sheet = Sheet::default();
     let wide = room.max(STEP * all.len() as f32);
     let place = Rect::from_min_max(pos2(right - wide, middle - 12.0), pos2(right + 4.0, middle + 12.0));

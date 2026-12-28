@@ -4,7 +4,7 @@ use super::{BLANK, Event, KEYS, Opening, Profile, Source, allows, heard};
 use crate::sheet::Setter;
 use egui::{Context, Rect, Ui};
 use std::{cell::Cell, path::PathBuf};
-use winit::raw_window_handle::HasWindowHandle;
+pub use winit::raw_window_handle::HasWindowHandle;
 use wry::{
     NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder,
     dpi::{PhysicalPosition, PhysicalSize},

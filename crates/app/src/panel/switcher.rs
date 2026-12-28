@@ -10,11 +10,11 @@ use super::{
 use crate::{
     app::{Order, View},
     habits::Control,
-    menu,
+    menu, phone,
     sheet::{Look, Setter, press},
     spelling::plain,
     terminal,
-    texts::{CUSTOMIZE, HIDE_BUTTON, Text},
+    texts::{CLOSE_NAMED, CUSTOMIZE, HIDE_BUTTON, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
     web,
 };
@@ -185,6 +185,21 @@ fn lines(view: &View, tabs: &Tabs) -> Vec<Line> {
     }
     let before = Text("{}, formerly Choose the buttons", "{}, anciennement Choisir les boutons");
     lines.push(apart(icon::SLIDERS, words.say(CUSTOMIZE), CHOOSE, Some(before), Does::Picks));
+    // No tab has a cross there.
+    if let Some((_, name)) = super::strip::front(view, view.set.ctx, Some(tabs)).filter(|_| phone::is_on(view.set.ctx))
+    {
+        let shuts = Does::Order(Order::Panel(Wish::Shut));
+        let name = words.fill(CLOSE_NAMED, &name);
+        lines.push(Line {
+            group: "",
+            mark: icon::CLOSE,
+            name,
+            about: String::new(),
+            surface: None,
+            once: None,
+            does: shuts,
+        });
+    }
     lines
 }
 
@@ -192,12 +207,13 @@ impl Switcher {
     pub fn show(&mut self, button: &Response, view: &View, tabs: &Tabs, orders: &mut Vec<Order>) {
         let popup = menu::fixed(Popup::menu(button), button).align(RectAlign::BOTTOM_END).gap(6.0);
         let frame = Frame::popup(&button.ctx.style_of(button.ctx.theme())).corner_radius(RADIUS_LG).inner_margin(6);
-        let shown = popup.frame(frame).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            ui.set_width(WIDE);
+        let popup = popup.frame(frame).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        let shown = menu::shows(popup, |ui| {
+            ui.set_width(menu::wide(ui, WIDE));
             ui.spacing_mut().item_spacing.y = 1.0;
             if self.picks { self.choose(ui, view, orders) } else { self.list(ui, view, tabs, orders) }
         });
-        if shown.is_none() && self.open {
+        if !shown && self.open {
             *self = Self::default();
         }
     }
@@ -214,10 +230,11 @@ impl Switcher {
         let (up, down, enter) = (key(Key::ArrowUp), key(Key::ArrowDown), key(Key::Enter));
         // A popup has little height of its own. Said before the first thing in it: what follows begins at the top.
         ui.set_max_height((ui.ctx().content_rect().height() - 124.0).min(676.0));
-        let place = ui.allocate_exact_size(vec2(WIDE, 34.0), Sense::hover()).0;
+        let place = ui.allocate_exact_size(vec2(menu::wide(ui, WIDE), 34.0), Sense::hover()).0;
         let before = self.sought.clone();
         page::field(ui, set, place, (icon::SEARCH, words.say(FIND)), &mut self.sought);
-        if !self.open {
+        // On a phone that would bring its keyboard over the list.
+        if !self.open && !phone::is_on(ui.ctx()) {
             ui.memory_mut(|memory| memory.request_focus(page::field_id(words.say(FIND))));
         }
         let wanted = plain(self.sought.trim());
@@ -341,11 +358,11 @@ fn note(ui: &mut Ui, set: &Setter, text: &str) {
 /// The name of a surface over what it holds. The one that Enter takes is lit, the one in front is ticked.
 fn row(ui: &mut Ui, set: &Setter, (nth, line): (usize, &Line), (lit, front): (bool, bool)) -> Response {
     let theme = set.theme;
-    let room = WIDE - 44.0 - if front { 34.0 } else { 10.0 };
+    let room = menu::wide(ui, WIDE) - 44.0 - if front { 34.0 } else { 10.0 };
     let name = set.line(&*line.name, Theme::text(Face::Medium, TEXT_BODY, theme.foreground), room);
     let about = set.text(&*line.about, Theme::text(Face::Text, TEXT_META, theme.muted), room);
     let tall = name.size().y + 2.0 + about.size().y;
-    let place = ui.allocate_exact_size(vec2(WIDE, tall + 12.0), Sense::hover()).0;
+    let place = ui.allocate_exact_size(vec2(menu::wide(ui, WIDE), tall + 12.0), Sense::hover()).0;
     let pressed = press(ui, ui.scope_id().with((nth, line.group, &line.name)), place, &line.name, Look::Drawn, theme);
     ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(&*line.about));
     if lit {

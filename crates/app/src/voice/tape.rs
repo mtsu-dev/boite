@@ -1,7 +1,7 @@
 //! What a person said so far. The microphone writes it from its own thread while the window reads it.
 
 use super::{
-    microphone::{Piece, Trouble},
+    heard::{Piece, Trouble},
     sound::{RATE, Resampler, loudness, wav},
 };
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -141,7 +141,7 @@ fn level(one: i16) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{LEAST, RATE, Tape, Turning};
-    use crate::voice::microphone::{Piece, Trouble};
+    use crate::voice::heard::{Piece, Trouble};
 
     /// Half a second at this level.
     fn piece(level: f32) -> Piece {

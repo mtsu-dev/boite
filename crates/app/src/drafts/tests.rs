@@ -246,6 +246,134 @@ fn what_leaves_for_a_core_that_is_slow_to_answer_waits_on_the_screen() {
     assert_eq!((waits(true), waits(false)), (1, 0), "one for an agent at rest begins a turn");
 }
 
+/// A message sent once the core was away, after it heard of its words as they were written.
+fn cut(drafts: &mut Drafts, shown: Shown) -> (Key, Problem) {
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(record(&key, 1, "Look here"));
+    let item = drafts.of(shown).leave();
+    drafts.of(shown).send(item, false);
+    let away = Problem { code: code::UNAVAILABLE, ..refusal("Closed") };
+    assert_eq!(drafts.due(0.0).0.len(), 1);
+    assert!(drafts.kept(shown, Err(away.clone())).is_none(), "the window says itself that the machine is away");
+    (key, away)
+}
+
+fn left(drafts: &Drafts, shown: Shown) -> Vec<&str> {
+    drafts.get(shown).unwrap().waits(true).iter().map(|item| &*item.text).collect()
+}
+
+/// What waits, and what is in the box.
+fn stands(drafts: &mut Drafts, shown: Shown) -> (String, String) {
+    (left(drafts, shown).join("|"), drafts.of(shown).text.clone())
+}
+
+#[test]
+fn what_is_sent_while_the_core_is_away_goes_once_it_is_back() {
+    let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+    let (key, _) = cut(&mut drafts, shown);
+    assert_eq!(stands(&mut drafts, shown), ("Look here".into(), "".into()), "it does not come back");
+
+    // The person is elsewhere when the core comes back.
+    drafts.again();
+    assert_eq!(drafts.missing_beside(), std::slice::from_ref(&key), "it is asked for, though it is not on screen");
+    drafts.hear(record(&key, 1, "Look here"));
+    let (puts, _) = drafts.due(0.0);
+    let value = puts[0].1.value.clone();
+    let input = &value.as_ref().unwrap().input;
+    assert_eq!((&*input.text, &*input.queued[0].text, puts[0].1.expected_revision), ("", "Look here", 1));
+
+    // It heard, and went away before it could say so.
+    drafts.kept(shown, Err(Problem { code: code::UNAVAILABLE, ..refusal("Closed") }));
+    drafts.again();
+    drafts.missing(shown);
+    drafts.hear(answer(&key, 2, value, true).unwrap().record);
+    assert_eq!(left(&drafts, shown), ["Look here"], "once, and not twice");
+}
+
+/// The core had made a conversation of the first by then: the second began another one.
+#[test]
+fn what_is_sent_while_a_draft_becomes_a_conversation_goes_there() {
+    let (mut drafts, draft) = (Drafts::default(), Shown::draft_of(Some(ProjectId::new())));
+    let sends = |drafts: &mut Drafts, text: &str| {
+        let written = drafts.of(draft);
+        (written.text, written.asked) = (text.into(), true);
+        let item = written.leave();
+        written.send(item, false);
+        drafts.due(0.0).0.remove(0).1
+    };
+    let first = sends(&mut drafts, "First");
+    let key = first.key.clone();
+    drafts.kept(draft, answer(&key, 1, first.value.clone(), true));
+    let second = sends(&mut drafts, "Second");
+    assert_eq!(second.expected_revision, 1);
+
+    let thread = ThreadId::new();
+    let mut made = record(&Key { section: Section::Inputs, id: thread.to_string() }, 1, "");
+    made.value.as_mut().unwrap().input.queued = first.value.unwrap().input.queued;
+    drafts.hear(made);
+    drafts.hear(Record { value: None, ..record(&key, 2, "") });
+    drafts.kept(draft, Ok(PutAnswer { accepted: false, record: Record { value: None, ..record(&key, 2, "") } }));
+    assert!(drafts.is_vacant(draft), "no other conversation begins");
+    assert_eq!(left(&drafts, Shown::Thread(thread)), ["First", "Second"]);
+    assert_eq!(drafts.missing_beside().len(), 1, "the core is to hear of it there");
+}
+
+#[test]
+fn what_waits_for_a_core_that_is_away_can_be_changed_or_dropped() {
+    let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+    cut(&mut drafts, shown);
+    let id = drafts.of(shown).leaving[0].id.clone();
+    drafts.of(shown).grant(Wish::Change(id));
+    assert!(left(&drafts, shown).is_empty() && drafts.of(shown).text == "Look here");
+    drafts.of(shown).let_go();
+    assert_eq!(stands(&mut drafts, shown), ("Look here".into(), "".into()));
+
+    let id = drafts.of(shown).queued[0].id.clone();
+    drafts.of(shown).grant(Wish::Drop(id));
+    assert!(left(&drafts, shown).is_empty());
+
+    let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+    cut(&mut drafts, shown);
+    let id = drafts.of(shown).leaving[0].id.clone();
+    drafts.of(shown).grant(Wish::Drop(id));
+    assert!(left(&drafts, shown).is_empty());
+}
+
+#[test]
+fn what_is_sent_while_the_core_is_away_is_there_in_the_next_window() {
+    let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+    let (key, _) = cut(&mut drafts, shown);
+    drafts.of(shown).text = "And there".into();
+    drafts.of(shown).typed(0.0);
+    assert!(drafts.holds(1.0, true).is_err_and(|due| due.is_some()), "not at each letter");
+    let held = drafts.holds(2.0, true).unwrap();
+    assert!(drafts.holds(9.0, true).is_err_and(|due| due.is_none()), "nothing changed since");
+    let held: Vec<Held> = serde_json::from_str(&serde_json::to_string(&held.held).unwrap()).unwrap();
+
+    let mut next = Drafts::default();
+    next.held(held);
+    assert_eq!(stands(&mut next, shown), ("Look here".into(), "And there".into()));
+    assert_eq!(next.missing_beside(), std::slice::from_ref(&key));
+    next.hear(record(&key, 1, "Look here"));
+    assert_eq!(next.of(shown).text, "And there", "what was sent is in the box no more");
+    let value = next.due(0.0).0.remove(0).1.value;
+    assert_eq!(value.as_ref().unwrap().input.queued.len(), 1);
+    next.kept(shown, answer(&key, 2, value, true));
+    assert!(
+        next.holds(3.0, false).is_err() && next.holds(4.0, false).unwrap().held.is_empty(),
+        "the core has all of it"
+    );
+}
+
+#[test]
+fn what_leaves_no_trace_is_not_kept_for_the_next_window() {
+    let mut drafts = Drafts::default();
+    let written = drafts.of(Shown::Unsent(Unsent::private()));
+    (written.text, written.private) = ("Between us".into(), true);
+    written.typed(0.0);
+    assert!(drafts.holds(9.0, true).is_err_and(|due| due.is_none()));
+}
+
 fn picture(id: &str) -> Named {
     Named { asset_id: id.into(), kind: api::messages::Kind::Image, mime_type: "image/png".into(), name: None }
 }
@@ -331,4 +459,19 @@ fn a_file_that_is_a_picture_after_all_moves_the_caret_with_the_names() {
     written.text = "[Image 9] \u{e9}".into();
     let caret = written.knows(written.files[0].number, true, written.text.len());
     assert_eq!((&*written.text, caret), ("[Image 10] \u{e9} [Image 1] ", written.text.len()));
+}
+
+#[test]
+fn a_prompt_whose_place_is_gone_is_one_like_any_other() {
+    let mut drafts = Drafts::default();
+    let written = drafts.of(Shown::Thread(ThreadId::new()));
+    let message = MessageId::new();
+    for (place, stays) in [(Some(message), true), (None, false)] {
+        written.text = "Said better".into();
+        let item = written.replace(message);
+        written.not_replaced(place, item);
+        assert_eq!((written.text.as_str(), written.instead.is_some()), ("Said better", stays));
+        written.clear();
+        written.instead = None;
+    }
 }

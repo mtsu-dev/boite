@@ -1,10 +1,12 @@
 //! What the window opens on: the machine, and the conversation or the page, that it was last on.
 
 use super::{App, HOME, Shown, hub::Side};
+#[cfg(target_arch = "wasm32")]
+use crate::browser::page;
 use crate::kept::{Known, On, Spot};
 use api::group::Machine;
 use egui::{Context, Event};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// How long the one it was on may take before another one stands in for it.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -18,6 +20,21 @@ impl App {
             let _ = self.composer.drafts.carried.write();
             Some(Spot { machine, on: On::Home })
         });
+        #[cfg(target_arch = "wasm32")]
+        let last = match page::pressed() {
+            Some((core, thread)) => {
+                self.sidebar.enters();
+                let known = last.and_then(|last| last.machine).filter(|known| Some(&known.core) == core.as_ref());
+                let machine = known.or_else(|| Some(Known { core: core?, ..Known::default() }));
+                Some(Spot { machine, on: On::Thread(thread) })
+            }
+            None => {
+                if page::was_in() {
+                    self.sidebar.enters();
+                }
+                last
+            }
+        };
         let Some(Spot { machine, on }) = last else { return };
         if let Some(Known { core, name, os }) = machine {
             let os = Some(os).filter(|os| !os.is_empty());

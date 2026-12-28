@@ -20,6 +20,8 @@ pulldown-cmark.workspace = true
 rusqlite = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
+# The clock of the system, and that of a browser in a page.
+web-time.workspace = true
 zeroize.workspace = true
 
 [lints]

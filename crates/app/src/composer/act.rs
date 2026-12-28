@@ -115,6 +115,8 @@ impl Composer {
             }
             return;
         }
+        // It waits with its files for a machine that is away. What leaves no trace is written down nowhere.
+        let ready = ready || !view.store.connected && !shown.is_private() && written.can_wait();
         let ready = ready && self.cold.is_none();
         if (round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), ready) || entered) && ready {
             if let Some(cold) = Cold::of(store, shown, written) {

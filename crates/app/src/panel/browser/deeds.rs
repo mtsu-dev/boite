@@ -9,7 +9,7 @@ use api::{
     },
     threads::ThreadParams,
 };
-use std::time::Instant;
+use web_time::Instant;
 
 pub enum Deed {
     Look(String),

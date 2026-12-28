@@ -1,10 +1,11 @@
 //! A version of Boite: its name, and what it changed.
 
-use super::{Hand, PAD, Place, card, flip, id, midnight, moment, read};
+use super::{Hand, Place, card, flip, id, midnight, moment, read};
 use crate::{
     app::Order,
     ask::Ask,
     form::Form,
+    phone,
     sheet::{Look, icon_button, press},
     texts::Text,
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
@@ -30,9 +31,26 @@ const HIDE_NOTE: Text = Text("Hide this note", "Masquer cette note");
 const LAST: Text = Text("Show the last change", "Voir le dernier changement");
 const OTHERS: Text = Text("Show {} more changes", "Voir les {} autres changements");
 const LESS: Text = Text("Show less", "Replier");
+/// What a mark that opens takes after the words of its button.
+const CHEVRON: f32 = 20.0;
 /// How many changes a note begins with.
 const FIRST: usize = 2;
-const TEXT_VERSION: f32 = 20.0;
+
+/// What the card of a note keeps free on its sides, the size of its name, and where the lines of its head are. A phone
+/// gives its words more of the card.
+struct Air {
+    side: f32,
+    name: f32,
+    mono: f32,
+    lines: [f32; 3],
+}
+
+const WIDE: Air = Air { side: 24.0, name: 20.0, mono: TEXT_META, lines: [30.0, 58.0, 82.0] };
+const PHONE: Air = Air { side: 14.0, name: 18.0, mono: 11.0, lines: [26.0, 50.0, 70.0] };
+
+fn air(form: &Form) -> Air {
+    if phone::is_on(form.view.set.ctx) { PHONE } else { WIDE }
+}
 
 impl Words {
     /// A version by the day it was built, or by its number. Of two that were built the same day, each has its place.
@@ -74,8 +92,8 @@ pub(super) fn version(form: &mut Form, note: &ListedNote, all: &[ListedNote], ha
     let about = set.line(about, Theme::text(Face::Text, TEXT_META, theme.muted), wide);
     let top = place.center().y - (name.size().y + about.size().y) / 2.0;
     let under = top + name.size().y;
-    form.ui.painter().galley(pos2(place.left() + PAD, top), name, theme.foreground);
-    form.ui.painter().galley(pos2(place.left() + PAD, under), about, theme.muted);
+    form.ui.painter().galley(pos2(place.left() + super::PAD, top), name, theme.foreground);
+    form.ui.painter().galley(pos2(place.left() + super::PAD, under), about, theme.muted);
     let chevron = set.icon(icon::CHEVRON_RIGHT, 16.0, theme.muted);
     form.ui.painter().galley(place.right_center() - vec2(28.0, chevron.size().y / 2.0), chevron, theme.muted);
 }
@@ -104,9 +122,10 @@ pub(super) fn changes(form: &mut Form, note: &ListedNote, all: &[ListedNote], ha
     let mut left = if open { usize::MAX } else { FIRST };
 
     // All that is said, from the top of the card.
-    let wide = form.ui.available_width() - PAD * 4.0;
+    let Air { side, lines: [first, _, rule], .. } = air(form);
+    let wide = form.ui.available_width() - side * 2.0;
     let mut lines: Vec<(f32, f32, Arc<Galley>, Color32)> = Vec::new();
-    let mut top = 82.0;
+    let mut top = rule;
     for section in sections.iter().take(if open { usize::MAX } else { 1 }) {
         let heading = format!("[ {} ]", section.heading.to_uppercase());
         let heading = set.line(heading, Theme::text(Face::Title, TEXT_META, theme.foreground), wide);
@@ -125,17 +144,17 @@ pub(super) fn changes(form: &mut Form, note: &ListedNote, all: &[ListedNote], ha
     let shown = sections.first().map_or(0, |section| section.changes.len().min(FIRST));
     let more = count - shown;
     let place = card(form, top + if more > 0 { 44.0 } else { 14.0 });
-    let at = place.min + vec2(PAD * 2.0, 0.0);
+    let at = place.min + vec2(side, 0.0);
     title(form, note, all, place);
     if words.french {
         translate(form, version, &told, place, hand);
     }
-    form.ui.painter().hline(at.x..=place.right() - PAD * 2.0, at.y + 82.0, Theme::hairline(theme.border));
+    form.ui.painter().hline(at.x..=place.right() - side, at.y + rule, Theme::hairline(theme.border));
     for (left, top, galley, ink) in lines {
         form.read(at + vec2(left, top), galley, ink);
     }
     if note.current && !note.read && hand.place == Place::News {
-        let center = place.right_top() + vec2(-24.0, 26.0);
+        let center = place.right_top() + vec2(-24.0, first - 4.0);
         if icon_button(form.ui, set, center, icon::CLOSE, 16.0, words.say(HIDE_NOTE), true) {
             hand.hidden = Some((version.clone(), form.ui.input(|input| input.time)));
             form.orders.push(read(vec![id(version)], None));
@@ -147,11 +166,16 @@ pub(super) fn changes(form: &mut Form, note: &ListedNote, all: &[ListedNote], ha
             (false, 1) => words.say(LAST).into(),
             (false, more) => words.fill(OTHERS, more),
         };
-        let wide = crate::form::button_wide(set, &name);
-        let button = Rect::from_min_size(place.left_bottom() + vec2(PAD, -40.0), vec2(wide, 30.0));
-        if crate::form::button(form.ui, set, button, (version, &name), Look::Bare) {
+        let wide = crate::form::button_wide(set, &name) + CHEVRON;
+        let button = Rect::from_min_size(place.left_bottom() + vec2(side - 12.0, -40.0), vec2(wide, 30.0));
+        if press(form.ui, Id::unique((version, "more")), button, &name, Look::Bare, theme).clicked() {
             flip(&mut hand.open, version);
         }
+        let name = set.line(&*name, Theme::text(Face::Medium, TEXT_META, theme.muted), wide);
+        let at = button.left_center() + vec2(12.0, 0.0);
+        let mark = set.icon(if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }, 14.0, theme.muted);
+        form.ui.painter().galley(pos2(at.x + name.size().x + 6.0, at.y - mark.size().y / 2.0), mark, theme.muted);
+        form.ui.painter().galley(at - vec2(0.0, name.size().y / 2.0), name, theme.muted);
     }
 }
 
@@ -159,18 +183,23 @@ pub(super) fn changes(form: &mut Form, note: &ListedNote, all: &[ListedNote], ha
 fn title(form: &mut Form, note: &ListedNote, all: &[ListedNote], place: Rect) {
     let (set, theme, words) = (form.view.set, form.view.set.theme, form.view.set.words);
     let version = &note.note.version;
-    let at = place.min + vec2(PAD * 2.0, 0.0);
+    let Air { side, name, mono, lines: [first, second, _] } = air(form);
+    let at = place.min + vec2(side, 0.0);
     let mark = set.icon(if is_release(version) { icon::TAG } else { icon::MOON }, 20.0, theme.accent_text);
-    form.ui.painter().galley(at + vec2(0.0, 30.0 - mark.size().y / 2.0), mark, theme.accent_text);
-    let name = Theme::text(Face::Title, TEXT_VERSION, theme.foreground);
+    form.ui.painter().galley(at + vec2(0.0, first - mark.size().y / 2.0), mark, theme.accent_text);
+    let name = Theme::text(Face::Title, name, theme.foreground);
     let name = set.line(words.version(note, all), name, place.width() - 130.0);
-    form.read(at + vec2(30.0, 30.0 - name.size().y / 2.0), name, theme.foreground);
+    form.read(at + vec2(30.0, first - name.size().y / 2.0), name, theme.foreground);
     let line = match moment(&note.note.at).filter(|_| is_release(version)) {
         Some(at) => format!("Boite · {}", words.date(local(at))),
         None => format!("Boite {version}"),
     };
-    let line = set.line(line, Theme::text(Face::Mono, TEXT_META, theme.muted), place.width() - 200.0);
-    form.read(at + vec2(0.0, 58.0 - line.size().y / 2.0), line, theme.muted);
+    let line = set.line(
+        line,
+        Theme::text(Face::Mono, mono, theme.muted),
+        place.width() - if words.french { 200.0 } else { 2.0 * side },
+    );
+    form.read(at + vec2(0.0, second - line.size().y / 2.0), line, theme.muted);
 }
 
 /// The way to read it in the language of the interface, and why there is none.
@@ -181,7 +210,7 @@ fn translate(form: &mut Form, version: &str, told: &Told, place: Rect, hand: &mu
         Told::Soon => TRANSLATING,
         Told::Done(_) => ORIGINAL,
     });
-    let (mut right, middle) = (place.right() - PAD, place.top() + 58.0);
+    let (mut right, middle) = (place.right() - super::PAD, place.top() + air(form).lines[1]);
     let button = form.end(&mut right, middle, (Some(icon::TRANSLATE), name), Look::Bare);
     let button = if matches!(told, Told::Failed) { button.on_hover_text(words.say(NO_TRANSLATION)) } else { button };
     if matches!(told, Told::Failed) {

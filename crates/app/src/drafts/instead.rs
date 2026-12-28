@@ -46,8 +46,11 @@ impl Written {
     /// Takes one that waits back in the box.
     pub(super) fn take_back(&mut self, id: &str) {
         self.part();
-        if let Some(at) = self.queued.iter().position(|item| item.id == id) {
-            let (item, blank) = (self.queued.remove(at), self.is_empty() && !self.is_going());
+        let queued = self.queued.iter().position(|item| item.id == id);
+        let found = queued.map(|at| (at, self.queued.remove(at)));
+        // The core may not have heard of it yet: it is the last of them there.
+        if let Some((at, item)) = found.or_else(|| Some((self.queued.len(), self.unsend(id)?))) {
+            let blank = self.is_empty() && !self.is_going();
             let kept = Box::new(item.clone());
             self.back(item);
             if blank {
@@ -79,13 +82,14 @@ impl Written {
         self.send(item, false);
     }
 
-    /// It cannot: it is here again, to be tried once more unless something else was written meanwhile.
-    pub fn not_replaced(&mut self, message: MessageId, item: Queued) {
+    /// It cannot: it is here again, to be tried once more unless something else was written meanwhile. It is a prompt
+    /// like any other when the one it was for is no more.
+    pub fn not_replaced(&mut self, message: Option<MessageId>, item: Queued) {
         self.instead = None;
         self.freed(&item.id);
         let blank = self.is_empty();
         self.back(item);
-        self.instead = blank.then_some(Instead::Sent(message, false));
+        self.instead = message.filter(|_| blank).map(|message| Instead::Sent(message, false));
     }
 
     /// Takes the text out, to be set aside. What it was to replace stays as it is, with its files.

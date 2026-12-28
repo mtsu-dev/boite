@@ -4,10 +4,10 @@
 use super::{Drafts, Unsent, Written, failure};
 use crate::{
     app::{Order, Seat, Shown, View},
-    cut, menu,
+    cut, menu, phone,
     sheet::{Look, press},
     texts::{NEW_CONVERSATION, OPEN, Text},
-    theme::{Face, RADIUS_MD, TEXT_BODY, Theme, icon},
+    theme::{Face, RADIUS_MD, Theme, icon},
 };
 use api::{ProjectId, projects::ProjectKind};
 use egui::{Id, Rect, Sense, Ui, pos2, vec2};
@@ -19,7 +19,12 @@ const CANCEL_START: Text = Text("Cancel the start", "Annuler le démarrage");
 const DELETE_DRAFT: Text = Text("Delete draft", "Supprimer le brouillon");
 /// How much of a long one its tooltip says.
 const SAID: usize = 120;
-pub const LINE: f32 = 38.0;
+const LINE: f32 = 38.0;
+
+/// How high one is.
+pub fn tall(view: &View) -> f32 {
+    LINE + phone::grown(view.set.ctx).0
+}
 
 #[derive(Clone, Debug, PartialEq)]
 enum Stands {
@@ -77,8 +82,8 @@ pub fn loose(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
     let apart = view.store.projects.iter().any(|project| project.kind == Some(ProjectKind::Drafts));
     let none = |entry: &&Entry| !apart && entry.shown.draft() == Some(None);
     for entry in view.store.drafts.iter().filter(none) {
-        let place = ui.allocate_response(vec2(ui.available_width(), LINE + 4.0), Sense::hover()).rect;
-        let place = place.with_max_y(place.top() + LINE);
+        let place = ui.allocate_response(vec2(ui.available_width(), tall(view) + 4.0), Sense::hover()).rect;
+        let place = place.with_max_y(place.top() + tall(view));
         ui.painter().rect_filled(place, RADIUS_MD, view.set.theme.card);
         row(ui, view, entry, place, orders);
     }
@@ -101,7 +106,7 @@ pub fn row(ui: &mut Ui, view: &View, entry: &Entry, place: Rect, orders: &mut Ve
     };
     let mark = set.icon(mark, 14.0, ink);
     ui.painter().galley(pos2(place.left() + 14.0, place.center().y) - mark.size() / 2.0, mark, ink);
-    let title = set.line(name, Theme::text(Face::Text, TEXT_BODY, theme.foreground), f32::INFINITY);
+    let title = set.line(name, Theme::text(Face::Text, phone::grown(set.ctx).1, theme.foreground), f32::INFINITY);
     let half = title.size().y / 2.0;
     let line = Rect::from_x_y_ranges(
         place.left() + 31.0..=place.right() - 11.0,

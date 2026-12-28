@@ -110,15 +110,16 @@ fn at(form: &mut Form, state: &State, is_free: bool) {
             form.orders.push(asks(Step::Cancel));
         }
         // What an agent is brought with ends with the core.
-        Phase::Ready if is_free => {
-            if form.end(&mut right, middle, (None, words.say(RESTART)), Look::Primary).clicked() {
-                form.orders.push(asks(Step::Install));
-            }
+        Phase::Ready
+            if is_free && form.end(&mut right, middle, (None, words.say(RESTART)), Look::Primary).clicked() =>
+        {
+            form.orders.push(asks(Step::Install));
         }
-        Phase::Available | Phase::Failed if state.version.is_some() => {
-            if form.end(&mut right, middle, (Some(icon::DOWNLOAD), words.say(APP)), Look::Primary).clicked() {
-                form.orders.push(asks(Step::Bring));
-            }
+        Phase::Available | Phase::Failed
+            if state.version.is_some()
+                && form.end(&mut right, middle, (Some(icon::DOWNLOAD), words.say(APP)), Look::Primary).clicked() =>
+        {
+            form.orders.push(asks(Step::Bring));
         }
         _ => {}
     }

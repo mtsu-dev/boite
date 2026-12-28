@@ -159,6 +159,10 @@ pub const ASLEEP: Text = Text(
 );
 pub const ACTIONS_OF: Text = Text("Actions of {}", "Actions de {}");
 pub const AGENTS: Text = Text("Agents", "Agents");
+pub const SHOW_ALL: Text = Text("Show all", "Tout afficher");
+pub const LINK_FROM: Text = Text("Link from another machine", "Lien d'une autre machine");
+#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+pub const PASTE: Text = Text("Paste", "Coller");
 pub const ALL_PROJECTS: Text = Text("All projects", "Tous les projets");
 pub const ALL_MACHINES: Text = Text("All machines", "Toutes les machines");
 pub const MACHINE: Text = Text("Machine", "Machine");
@@ -223,11 +227,11 @@ pub const WORKS: Text = Text("Working", "Au travail");
 pub const EDIT_ONE: Text = Text("Edit {}", "Modifier {}");
 /// For good, where [`REMOVE_IT`] takes it off a list.
 pub const REMOVE_ONE: Text = Text("Remove {}", "Supprimer {}");
-pub const SHOW_ALL: Text = Text("Show all", "Tout afficher");
 pub const WORK_DETAILS: Text = Text("Work details", "Suivi");
 pub const RAW_AUDIO: Text = Text("Raw audio", "Audio brut");
 /// What an agent chose and nobody asked for.
 pub const UNASKED: Text = Text("Choices you didn't ask for", "Choix que vous n'avez pas demandés");
+pub const NEW: Text = Text("New", "Nouveau");
 pub const UNTIL_RESTORED: Text = Text("Archived until restored", "Archivés jusqu’à restauration");
 
 #[cfg(test)]

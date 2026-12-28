@@ -108,6 +108,6 @@ fn one(
     for (nth, (mark, name, act)) in controls(words, open, kind).into_iter().rev().enumerate() {
         tools.tool(set, pos2(rows.wide - END - 11.0 - nth as f32 * 30.0, middle), mark, name, act);
     }
-    sheet.aside(Rect::from_min_size(Pos2::ZERO, vec2(rows.wide, sheet.size.y)), tools);
+    sheet.tools(set, Rect::from_min_size(Pos2::ZERO, vec2(rows.wide, sheet.size.y)), tools);
     rows.named(key, sheet);
 }

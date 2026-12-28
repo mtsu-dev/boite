@@ -14,7 +14,7 @@ use crate::{
     voice,
     words::Words,
 };
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use api::{
     MessageId,
     attachments::{IMAGES, LARGEST, MOST},
@@ -24,10 +24,11 @@ use api::{
 use base64::{Engine, prelude::BASE64_STANDARD};
 use egui::{Color32, ColorImage, Id, Rect, Sense, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
 use image::{ImageFormat, RgbaImage};
+use serde::{Deserialize, Serialize};
 use std::{
-    fs,
+    fmt, fs,
     io::Cursor,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -62,6 +63,37 @@ pub struct File {
     whole: Option<Arc<Attachment>>,
     /// It is on its way to the core, or there.
     asked: bool,
+    waits: Option<Waits>,
+}
+
+/// One that the core was not there for: it is given again once it is back.
+struct Waits {
+    /// What it is kept under here, should the window close before that.
+    kept: String,
+    read: Option<Arc<Read>>,
+    /// It is on its way again.
+    goes: bool,
+}
+
+/// What is kept here of one that waits.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Waiting {
+    pub kept: String,
+    /// Its place among the files of the box, whose text names the pictures by it. Nothing for one that was sent.
+    at: Option<usize>,
+    name: String,
+    is_picture: bool,
+    /// Its bytes are beside this, and large.
+    #[serde(skip)]
+    pub read: Option<Arc<Read>>,
+    #[serde(skip)]
+    pub bytes: Option<Vec<u8>>,
+    /// There was no room for them.
+    #[serde(default)]
+    pub missing: bool,
+    /// What stands for them, where the core has them already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sent: Option<Attachment>,
 }
 
 /// A recording that can be heard before it is sent. It is over when this goes.
@@ -87,12 +119,17 @@ impl Note {
 #[derive(Clone, Debug)]
 pub enum Given {
     Path(PathBuf),
+    /// A file that a browser gave, with its name.
+    Bytes(String, Vec<u8>),
+    /// One that it could not give, or that is too large for a page.
+    Lost(String),
     Picture(Arc<ColorImage>),
     /// One that went with a prompt they took back.
     Sent(Box<Attachment>),
 }
 
 /// A file that was read.
+#[derive(Clone)]
 pub struct Read {
     pub file: Attachment,
     /// All of it, when it is too large to go at once.
@@ -104,6 +141,7 @@ impl Given {
     pub fn name(&self) -> String {
         match self {
             Self::Path(path) => path.file_name().unwrap_or_default().to_string_lossy().into(),
+            Self::Bytes(name, _) | Self::Lost(name) => name.clone(),
             Self::Picture(_) => "image.png".into(),
             Self::Sent(file) => file.name.clone().unwrap_or_else(|| file.mime_type.clone()),
         }
@@ -112,9 +150,9 @@ impl Given {
     /// Whether it looks like a picture before it is read.
     pub fn is_picture(&self) -> bool {
         match self {
-            Self::Path(path) => {
-                ImageFormat::from_path(path).is_ok_and(|format| IMAGES.contains(&format.to_mime_type()))
-            }
+            Self::Path(path) => is_picture(path),
+            Self::Bytes(name, _) => is_picture(Path::new(name)),
+            Self::Lost(_) => false,
             Self::Picture(_) => true,
             Self::Sent(file) => file.kind == Kind::Image,
         }
@@ -125,6 +163,8 @@ impl Given {
         let name = self.name();
         let bytes = match self {
             Self::Path(path) => fs::read(&path).with_context(|| format!("{name} could not be read"))?,
+            Self::Bytes(_, bytes) => bytes,
+            Self::Lost(name) => bail!("{name} could not be read"),
             Self::Picture(picture) => {
                 let [width, height] = picture.resolution().map(|side| side as u32);
                 let points = picture.pixels().iter().flat_map(Color32::to_srgba_unmultiplied).collect();
@@ -141,7 +181,7 @@ impl Given {
         };
         let format = image::guess_format(&bytes).ok().map(|format| format.to_mime_type());
         let picture = format.filter(|format| IMAGES.contains(format));
-        let mime_type = picture.unwrap_or(if std::str::from_utf8(&bytes).is_ok() {
+        let mime_type = picture.or_else(|| plays(&name)).unwrap_or(if std::str::from_utf8(&bytes).is_ok() {
             "text/plain"
         } else {
             "application/octet-stream"
@@ -160,6 +200,48 @@ impl Read {
     pub fn sent(file: Attachment) -> Self {
         Self { file, bytes: None, small: None }
     }
+
+    /// One the core did not take, as it was given to it.
+    pub const fn again(file: Attachment, bytes: Option<Vec<u8>>) -> Self {
+        Self { file, bytes, small: None }
+    }
+
+    /// Whether the core has it, and this only stands for it.
+    fn is_there(&self) -> bool {
+        self.file.data.starts_with("upload:")
+    }
+
+    /// All of it, unless the core has that and this only stands for it.
+    pub fn whole(&self) -> Option<Vec<u8>> {
+        self.bytes.clone().or_else(|| BASE64_STANDARD.decode(&self.file.data).ok())
+    }
+}
+
+impl fmt::Debug for Read {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Read").field("name", &self.file.name).finish_non_exhaustive()
+    }
+}
+
+/// By its name.
+fn is_picture(path: &Path) -> bool {
+    ImageFormat::from_path(path).is_ok_and(|format| IMAGES.contains(&format.to_mime_type()))
+}
+
+/// What a film or a sound is, by its name: its message plays it.
+fn plays(name: &str) -> Option<&'static str> {
+    Some(match &*Path::new(name).extension()?.to_string_lossy().to_ascii_lowercase() {
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "ogg" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
+        _ => return None,
+    })
 }
 
 /// How many bytes these letters stand for.
@@ -204,7 +286,85 @@ impl File {
             note: None,
             whole: None,
             asked: true,
+            waits: None,
         }
+    }
+
+    /// One that waited in the window before this one, with what is to be read again.
+    pub fn waited(waiting: Waiting) -> (Option<usize>, Self, Given) {
+        let Waiting { kept, at, name, is_picture, bytes, sent, .. } = waiting;
+        let waits = Some(Waits { kept, read: None, goes: true });
+        let file = Self { waits, ..Self::coming(name.clone(), is_picture) };
+        let given = match (sent, bytes) {
+            // The core may have let go of what it had.
+            (_, Some(bytes)) => Given::Bytes(name, bytes),
+            (Some(sent), None) => Given::Sent(sent.into()),
+            (None, None) => Given::Lost(name),
+        };
+        (at, file, given)
+    }
+
+    /// The core is not there: it stays until that is.
+    pub fn wait(&mut self, read: Read) {
+        let kept = self.waits.take().map_or_else(|| MessageId::new().to_string(), |waits| waits.kept);
+        self.waits = Some(Waits { kept, read: Some(read.into()), goes: false });
+    }
+
+    /// What the core is given again now that it is there.
+    pub fn goes(&mut self) -> Option<Read> {
+        let waits = self.waits.as_mut().filter(|waits| !waits.goes)?;
+        waits.goes = true;
+        waits.read.as_deref().cloned()
+    }
+
+    /// Whether the core has yet to come back for it.
+    pub fn is_waiting(&self) -> bool {
+        self.waits.as_ref().is_some_and(|waits| !waits.goes)
+    }
+
+    /// Whether this is the one that a prompt names so.
+    pub fn stands_for(&self, kept: &str) -> bool {
+        self.waits.as_ref().is_some_and(|waits| waits.kept == kept)
+    }
+
+    /// What a prompt that waits for the core calls it, until that has a name for it.
+    pub fn meanwhile(&self) -> Option<Named> {
+        let waits = self.waits.as_ref()?;
+        let file = waits.read.as_ref().map(|read| &read.file);
+        Some(Named {
+            kind: if self.is_picture { Kind::Image } else { Kind::File },
+            mime_type: file.map_or("application/octet-stream", |file| &file.mime_type).into(),
+            name: self.name.clone(),
+            asset_id: waits.kept.clone(),
+        })
+    }
+
+    /// Draws its picture where the prompt that has it waits.
+    pub fn paint(&self, ui: &Ui, place: Rect) {
+        match &self.picture {
+            Some(picture) => kept::tile(ui, picture, place, RADIUS_MD, 1.0),
+            None => drop(ui.painter().rect_filled(place, RADIUS_MD, Theme::of(ui.ctx()).surface_3)),
+        }
+    }
+
+    /// Whether it is kept here: the core has yet to say that it took it.
+    pub const fn is_kept(&self) -> bool {
+        self.waits.is_some()
+    }
+
+    /// What to keep here of it, at this place.
+    pub fn waiting(&self, at: Option<usize>) -> Option<Waiting> {
+        let waits = self.waits.as_ref()?;
+        Some(Waiting {
+            kept: waits.kept.clone(),
+            at,
+            name: self.name.clone().unwrap_or_default(),
+            is_picture: self.is_picture,
+            read: waits.read.clone(),
+            bytes: None,
+            missing: false,
+            sent: waits.read.as_ref().filter(|read| read.is_there()).map(|read| read.file.clone()),
+        })
     }
 
     /// One the core has already.
@@ -231,7 +391,7 @@ impl File {
     }
 
     pub fn keep(&mut self, named: Named) {
-        self.named = Some(named);
+        (self.named, self.waits) = (Some(named), None);
     }
 
     pub fn is(&self, asset: &str) -> bool {
@@ -429,7 +589,7 @@ impl File {
             return false;
         };
         let (image, inner) = (numbered::name(number), place.shrink(1.0));
-        let comes = self.named.is_none();
+        let comes = self.named.is_none() && !self.is_waiting();
         match (&self.picture, &self.named) {
             (Some(picture), _) => {
                 kept::tile(ui, picture, inner, RADIUS_MD - 1, if comes { 0.5 } else { 1.0 });
@@ -458,7 +618,7 @@ impl File {
         }
         let theme = set.theme;
         let middle = pos2(place.left() + 20.0, place.center().y);
-        let about = if self.named.is_none() {
+        let about = if self.named.is_none() && !self.is_waiting() {
             spinner(ui, middle, 8.0, theme.muted);
             Some(set.words.say(ATTACH_LOADING).to_string())
         } else {
@@ -539,6 +699,13 @@ mod tests {
         assert_eq!(places(200.0, false), (2, Some((124.0, 0.0))));
         assert_eq!(places(200.0, true), (10, Some((62.0, 144.0))));
         assert_eq!((height(&files, 613.0, false), height(&[], 613.0, false)), (52.0, 0.0));
+    }
+
+    #[test]
+    fn a_film_that_is_sent_can_be_played() {
+        let kind = |name: &str| Given::Bytes(name.into(), vec![0xff, 0]).read().unwrap().file.mime_type;
+        let names = ["one.MP4", "two.mp3", "three.bin", "four"].map(kind);
+        assert_eq!(names, ["video/mp4", "audio/mpeg", "application/octet-stream", "application/octet-stream"]);
     }
 
     #[test]

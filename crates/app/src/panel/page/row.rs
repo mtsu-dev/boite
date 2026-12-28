@@ -6,6 +6,7 @@ use crate::{
     app::Order,
     diff, menu,
     order::State,
+    phone,
     sheet::{Look, Setter, Sheet, Sign, meta},
     texts::{OPEN, Text},
     theme::{Face, Ground, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
@@ -22,6 +23,14 @@ struct Carried(String);
 /// What a count of lines takes at the end of a banner.
 const COUNT: f32 = 46.0;
 
+/// From one of the tools of a row to the next.
+const TOOL: f32 = 30.0;
+
+/// The room of so many tools at the end of a row. Under a pointer they are over what stands there, on a phone beside it.
+pub fn kept(set: &Setter, tools: usize) -> f32 {
+    if phone::is_on(set.ctx) && tools > 0 { tools as f32 * TOOL + 4.0 } else { 0.0 }
+}
+
 /// What of the room of a row takes a press.
 fn ground(room: Rect) -> Rect {
     room.shrink2(vec2(6.0, 1.0))
@@ -36,13 +45,13 @@ impl Row {
             }
             sheet.place(&own.sheet, Vec2::ZERO);
             if !self.tools.is_empty() {
-                sheet.aside(own.press, self.tools(set, own.tools));
+                sheet.tools(set, own.press, self.tools(set, own.tools));
             }
             return sheet;
         }
         let ground = ground(Rect::from_min_size(Pos2::ZERO, size));
         let folds = if self.heads.is_some() { STEP } else { 0.0 };
-        let (left, right) = (INSET + folds + self.depth as f32 * STEP, size.x - END);
+        let (left, right) = (INSET + folds + self.depth as f32 * STEP, size.x - END - kept(set, self.tools.len()));
         // Its first line stands a little higher when it has two.
         let middle = if self.under.is_empty() { size.y / 2.0 } else { 18.0 };
         if self.banner {
@@ -137,7 +146,7 @@ impl Row {
             sheet.mark(Align2::LEFT_CENTER, pos2(left, 37.0), under);
         }
         if !self.tools.is_empty() {
-            sheet.aside(ground, self.tools(set, pos2(right, middle)));
+            sheet.tools(set, ground, self.tools(set, pos2(size.x - END, middle)));
         }
         sheet
     }
@@ -167,16 +176,14 @@ impl Row {
     /// Its tools, over what it says at its end.
     fn tools(&self, set: &Setter, right: Pos2) -> Sheet {
         let mut tools = Sheet::default();
-        let wide = self.tools.len() as f32 * 30.0;
+        let wide = self.tools.len() as f32 * TOOL;
         let ground = Rect::from_center_size(pos2(right.x - wide / 2.0 + 4.0, right.y), vec2(wide + 6.0, 28.0));
-        tools.fill(
-            ground,
-            6,
-            set.theme.seen(set.ctx, Ground::Page, right).blend(set.theme.hover),
-            Color32::TRANSPARENT,
-        );
+        if !phone::is_on(set.ctx) {
+            let over = set.theme.seen(set.ctx, Ground::Page, right).blend(set.theme.hover);
+            tools.fill(ground, 6, over, Color32::TRANSPARENT);
+        }
         for (nth, (mark, name, act)) in self.tools.iter().enumerate() {
-            let center = pos2(right.x - 11.0 - (self.tools.len() - 1 - nth) as f32 * 30.0, right.y);
+            let center = pos2(right.x - 11.0 - (self.tools.len() - 1 - nth) as f32 * TOOL, right.y);
             tools.tool(set, center, *mark, name.clone(), act.clone());
         }
         tools

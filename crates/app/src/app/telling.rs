@@ -9,6 +9,8 @@ use crate::{
     undo::{LASTS, Offer},
     web,
 };
+#[cfg(target_arch = "wasm32")]
+use crate::{sheet::Setter, theme::Theme};
 use api::{
     Problem, ThreadId,
     activity::{ActivityKind, Control, ControlActivity, ControlParams, CourseStatus},
@@ -74,6 +76,13 @@ impl App {
                 let is_there = |app: &mut Self| to.thread().is_none_or(|thread| app.store.thread(thread).is_some());
                 if self.at(seat, is_there) == Some(true) {
                     self.head(seat, to);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            Heard::PressedOn(core, to) => {
+                let set = &Setter { ctx, theme: &Theme::of(ctx), words: self.words };
+                if let Some(seat) = self.view(set).machines.seat(&core) {
+                    self.noticed(ctx, Heard::Pressed((seat, to)));
                 }
             }
             Heard::Unable if self.sidebar.kept.notices.on => {

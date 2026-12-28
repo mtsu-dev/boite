@@ -17,6 +17,7 @@ mod found;
 mod halves;
 mod home;
 mod hooks;
+mod index;
 mod instructions;
 pub mod keyboard;
 pub mod limits;
@@ -43,13 +44,14 @@ mod unlisted;
 pub mod usage;
 pub mod versions;
 pub mod voice;
-mod which;
+pub mod which;
 pub mod worktrees;
 
 use crate::{
     app::{Order, Shown, View},
     ask::Ask,
     form::{self, Written, named},
+    phone,
     sheet::{Look, press},
     texts::{BROWSER, SETTINGS, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
@@ -104,6 +106,10 @@ const DIAGNOSTICS: Text = Text(
 pub enum Page {
     Home,
     General,
+    /// This one and the next two are pages of a phone alone: a desktop has their cards in the general one.
+    Conversations,
+    Notices,
+    Worktrees,
     Archived,
     Appearance,
     Keyboard,
@@ -143,6 +149,9 @@ impl Page {
         match self {
             Self::Home => Text("Home", "Accueil"),
             Self::General => Text("General", "Général"),
+            Self::Conversations => Text("Conversations", "Conversations"),
+            Self::Notices => Text("Notifications", "Notifications"),
+            Self::Worktrees => Text("Worktrees", "Worktrees"),
             Self::Archived => archived::TITLE,
             Self::Appearance => Text("Appearance", "Apparence"),
             Self::Keyboard => Text("Keyboard", "Clavier"),
@@ -178,6 +187,9 @@ impl Page {
             Self::Diagnostics => DIAGNOSTICS,
             Self::Home
             | Self::General
+            | Self::Conversations
+            | Self::Notices
+            | Self::Worktrees
             | Self::Appearance
             | Self::Limits
             | Self::Mcp
@@ -188,10 +200,29 @@ impl Page {
         })
     }
 
+    /// Where its cards are, on a phone or not.
+    pub const fn at(self, is_phone: bool) -> Self {
+        match self {
+            Self::Conversations | Self::Notices | Self::Worktrees if !is_phone => Self::General,
+            page => page,
+        }
+    }
+
+    /// The page of a phone that leads to it, when that is not the list of them all.
+    pub const fn over(self) -> Option<Self> {
+        match self {
+            Self::Conversations | Self::Notices | Self::Worktrees | Self::Archived => Some(Self::General),
+            _ => None,
+        }
+    }
+
     const fn icon(self) -> char {
         match self {
             Self::Home => icon::HOUSE,
             Self::General => icon::SLIDERS,
+            Self::Conversations => icon::MESSAGES,
+            Self::Notices => icon::PHONE,
+            Self::Worktrees => icon::BRANCH,
             Self::Archived => icon::ARCHIVE,
             Self::Appearance => icon::PALETTE,
             Self::Keyboard => icon::KEYBOARD,
@@ -216,7 +247,8 @@ impl Page {
     fn is_there(self, view: &View) -> bool {
         let is_owned = matches!(
             self,
-            Self::Keyboard
+            Self::Worktrees
+                | Self::Keyboard
                 | Self::Accounts
                 | Self::Extensions
                 | Self::Mcp
@@ -234,11 +266,18 @@ impl Page {
         match self {
             // What was spent is asked for by its page, which knows of what period.
             Self::Home => vec![Ask::learn::<devices::List>(Empty {}), Ask::learn::<api::speech::Read>(Empty {})],
-            Self::Appearance | Self::Usage | Self::Browser => Vec::new(),
+            Self::Appearance | Self::Usage | Self::Browser | Self::Conversations | Self::Worktrees => Vec::new(),
             Self::Experiments => vec![Ask::learn::<api::desktop::PointerKey>(Default::default())],
-            Self::General => {
-                vec![Ask::learn::<api::telemetry::Get>(Empty {}), Ask::learn::<api::transcripts::Read>(Empty {})]
-            }
+            Self::General => vec![
+                Ask::learn::<api::telemetry::Get>(Empty {}),
+                Ask::learn::<api::transcripts::Read>(Empty {}),
+                #[cfg(target_arch = "wasm32")]
+                Ask::learn::<api::push::Status>(Empty {}),
+            ],
+            Self::Notices => vec![
+                #[cfg(target_arch = "wasm32")]
+                Ask::learn::<api::push::Status>(Empty {}),
+            ],
             Self::Keyboard => vec![Ask::learn::<api::keybindings::Get>(Empty {})],
             Self::Archived => archived::asks(),
             Self::Voice => voice::asks(),
@@ -324,6 +363,9 @@ pub struct Pages {
 impl Pages {
     /// The pages, in the place of the list, or the settings that have what is looked for.
     pub fn nav(&mut self, ui: &mut Ui, view: &View, area: Rect, orders: &mut Vec<Order>) {
+        if phone::is_on(ui.ctx()) {
+            return self.index(ui, view, area, orders);
+        }
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
         let middle = area.top() + 28.0;
         // The whole head leads back, its words too.
@@ -359,7 +401,10 @@ impl Pages {
     /// The settings open to be looked through: the keyboard is in the field then.
     pub fn open(&mut self, ctx: &Context) {
         self.found(None);
-        ctx.memory_mut(|memory| memory.request_focus(field()));
+        // On a phone that would bring its keyboard over the list.
+        if !phone::is_on(ctx) {
+            ctx.memory_mut(|memory| memory.request_focus(field()));
+        }
     }
 
     fn search(&mut self, ui: &mut Ui, view: &View, place: Rect, orders: &mut Vec<Order>) {
@@ -399,7 +444,7 @@ impl Pages {
         // The settings open to be searched.
         let now = ui.ctx().cumulative_pass_nr();
         let opens = mem::replace(&mut self.seen, now) + 1 < now;
-        if opens && view.shown == Shown::Settings(Page::Home) {
+        if opens && view.shown == Shown::Settings(Page::Home) && !phone::is_on(ui.ctx()) {
             said.request_focus();
         }
     }
@@ -413,9 +458,10 @@ impl Pages {
                 found::show(form, (&self.sought, hears), &mut self.at);
             });
         }
+        let is_phone = phone::is_on(ui.ctx());
+        let page = page.at(is_phone);
         let mut goal = self.goal.take();
         form::page(ui, *view, (place, form::WIDE, ("settings", page)), (&mut self.written, orders), |form| {
-            page.about().into_iter().for_each(|about| form.about(words.say(about)));
             which::title(form, page);
             policy::faults(form);
             form.goal = PLACES.iter().find(|(.., card)| goal == Some(card.0)).map(|(.., card)| words.say(*card));
@@ -430,9 +476,9 @@ impl Pages {
                 Page::Machines => machines::show(form, &mut self.machines),
                 _ => others::above(form, page),
             }
-            for (nth, card) in CARDS.iter().filter(|card| card.page == page).enumerate() {
+            for card in CARDS.iter().filter(|card| card.page.at(is_phone) == page) {
                 card.show(form, &mut goal);
-                others::between(form, page, nth);
+                others::under(form, card);
             }
             others::below(form, page);
             if page == Page::Machines {
@@ -456,7 +502,7 @@ fn tabs(ui: &mut Ui, view: &View, is_open: bool, orders: &mut Vec<Order>) {
             ui.painter().galley(room.left_bottom() + vec2(12.0, -12.5 - head.size().y / 2.0), head, theme.subtle);
         }
         for page in pages.iter().filter(|page| page.is_there(view)) {
-            let on = is_open && view.shown == Shown::Settings(*page);
+            let on = is_open && matches!(view.shown, Shown::Settings(shown) if shown.at(false) == *page);
             if tab(ui, view, page.icon(), set.words.say(page.name()), on, page) {
                 orders.push(Order::Setting(*page, None));
             }

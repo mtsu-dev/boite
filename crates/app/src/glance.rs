@@ -9,7 +9,7 @@ use crate::{
 use egui::{
     Context, Key, StrokeKind, Ui, Vec2, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId, pos2, vec2,
 };
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 const SIZE: Vec2 = vec2(380.0, 460.0);
 /// How long the pointer stays on the icon before it opens.
@@ -125,6 +125,7 @@ impl Glance {
     }
 
     /// Its corner in pixels, on the screen of the icon, and how many of them make a point.
+    #[cfg(not(target_arch = "wasm32"))]
     fn place(&self, zoom: f32, native: &eframe::Frame) -> Option<([f64; 2], f32)> {
         let icon = self.icon.map(f64::from);
         let middle = (icon[0] + icon[2]) / 2.0;
@@ -137,6 +138,12 @@ impl Glance {
         let (screen, scale) = screens.into_iter().find(|(screen, _)| has(*screen))?;
         let size = [f64::from(SIZE.x * zoom) * scale, f64::from(SIZE.y * zoom) * scale];
         Some((corner(middle, [icon[1], icon[3]], size, screen), self.points.unwrap_or(scale as f32 * zoom)))
+    }
+
+    /// A page has no such icon.
+    #[cfg(target_arch = "wasm32")]
+    const fn place(&self, _: f32, _: &eframe::Frame) -> Option<([f64; 2], f32)> {
+        None
     }
 }
 

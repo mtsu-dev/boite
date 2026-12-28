@@ -8,12 +8,20 @@ pub use again::Again;
 
 use latest::Latest;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::desk::record::Record;
 use crate::{
-    desk::{Desk, away::Away, far::Way, finder::Finder, record::Record},
+    desk::{
+        Desk,
+        away::Away,
+        far::{Way, is_back, is_cut},
+    },
     facts::{Fact, Mark},
     kept_words,
     store::{Change, News},
+    tasks::{self, Goes, Instant, Tasks, sleep, sleep_until},
     terminal::Shells,
+    vault,
     words::Words,
 };
 use anyhow::Result;
@@ -23,19 +31,15 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     path::{Path, PathBuf},
+    pin::pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
-    thread,
     time::Duration,
 };
-use tokio::{
-    runtime::Handle,
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-    time::{Instant, sleep, sleep_until},
-};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// How long to wait before looking for the core again: at first, and at most.
 const SOON: Duration = Duration::from_millis(250);
@@ -61,7 +65,7 @@ pub struct Link {
     /// What the shells print is read here, and the window looks at it when it draws.
     pub shells: Shells,
     told: Teller,
-    runtime: Handle,
+    tasks: Tasks,
     /// The language that the core's refusals are said in.
     french: Arc<AtomicBool>,
     /// Where the core of this computer passes on what is for another machine.
@@ -105,21 +109,19 @@ type Then = Box<dyn FnOnce(Result<Told, Problem>) -> News + Send>;
 impl Link {
     /// `wake` is called after each piece of news.
     pub fn new(desk: &Desk, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
-        Self::by(Way::Here(Box::new(Finder::new(desk))), wake)
+        Self::by(Way::here(desk), wake)
     }
 
     /// The same by another way than to the core of this computer.
     pub fn by(way: Way, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
         let (asks, asked) = unbounded_channel();
         let (tell, news) = channel();
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let told = Teller { tell, wake: Arc::new(wake) };
         let (tells, shells) = (told.clone(), Shells::default());
         let prints = shells.clone();
-        let (handle, leads) = (runtime.handle().clone(), way.leads());
-        let job = move || runtime.block_on(run(way, asked, tells, prints));
-        thread::Builder::new().name("link".into()).spawn(job)?;
-        Ok(Self { asks, news, shells, told, runtime: handle, french: Arc::default(), leads, latest: Latest::default() })
+        let leads = way.leads();
+        let tasks = Tasks::begin("link", move || run(way, asked, tells, prints))?;
+        Ok(Self { asks, news, shells, told, tasks, french: Arc::default(), leads, latest: Latest::default() })
     }
 
     pub fn speak(&self, words: &Words) {
@@ -176,7 +178,7 @@ impl Link {
             return;
         }
         let (asks, french) = (self.asks.clone(), self.french.clone());
-        self.runtime.spawn(async move {
+        self.tasks.spawn(async move {
             loop {
                 sleep(every).await;
                 let is_seen = look.seen.swap(false, Ordering::Relaxed);
@@ -222,13 +224,25 @@ impl Link {
     /// Does what takes a while away from the window. What it gives comes with the rest of the news.
     pub fn aside(&self, job: impl FnOnce() -> News + Send + 'static) {
         let told = self.told.clone();
-        thread::spawn(move || told.tell(job()));
+        tasks::aside(move || told.tell(job()));
+    }
+
+    /// Says something to the window, from wherever it is known.
+    pub fn tells(&self) -> impl Fn(News) + Send + use<> {
+        let told = self.told.clone();
+        move |news| told.tell(news)
     }
 
     /// The same for what has something to say on its way.
     pub fn along(&self, job: impl FnOnce(&dyn Fn(News)) + Send + 'static) {
         let told = self.told.clone();
-        thread::spawn(move || job(&|news| told.tell(news)));
+        tasks::aside(move || job(&|news| told.tell(news)));
+    }
+
+    /// The same for what waits for somebody or something else.
+    pub fn later<F: Future<Output = News>>(&self, job: impl FnOnce() -> F + Goes) {
+        let told = self.told.clone();
+        tasks::later(move || async move { told.tell(job().await) });
     }
 }
 
@@ -304,17 +318,22 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
                 }
                 let late = match away {
                     Away::Failed(_) | Away::Refused => FAILS_LATE,
-                    Away::Off => OFF_LATE,
+                    Away::Off if !finder.leads().is_empty() => OFF_LATE,
                     _ => LATE,
                 };
                 say(away);
                 let restarts = tokio::select! {
                     restarts = until_restart(&mut asks, &news) => Some(restarts),
                     () = sleep(wait) => None,
+                    () = is_back() => None,
                 };
                 match restarts {
                     Some(true) => {
-                        say(if matches!(finder, Way::Here(_)) { Away::Starting } else { Away::Looking });
+                        say(if finder.leads().is_empty() && vault::OWN.is_none() {
+                            Away::Starting
+                        } else {
+                            Away::Looking
+                        });
                         finder.kill().await;
                         wait = SOON;
                     }
@@ -363,6 +382,7 @@ async fn talk(
     let mut waiting: HashMap<u64, Then> = HashMap::new();
     early.into_iter().for_each(|ask| ask.post(client, &mut waiting, news));
     let (mut looks, mut silent) = (Instant::now() + SILENT, false);
+    let mut cut = pin!(is_cut(client.clone()));
     loop {
         tokio::select! {
             () = sleep_until(looks), if !waiting.is_empty() => {
@@ -373,6 +393,7 @@ async fn talk(
                 }
                 looks = Instant::now() + SILENT;
             }
+            () = &mut cut => break,
             ask = asks.recv() => {
                 let ask = match ask? {
                     Asked::Core(ask) => ask,
@@ -418,8 +439,23 @@ fn away() -> Problem {
 }
 
 /// Where the core of this folder listens.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn address(folder: &Path) -> Result<String, Problem> {
     Record::read(folder).map(|record| record.address()).ok_or_else(away)
+}
+
+/// The one that served this page.
+#[cfg(target_arch = "wasm32")]
+pub fn address(_: &Path) -> Result<String, Problem> {
+    Some(crate::browser::host()).filter(|host| !host.is_empty()).ok_or_else(away)
+}
+
+/// The same as the beginning of an address: a page is served by its core over HTTPS too.
+pub fn origin(folder: &Path) -> Result<String, Problem> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return address(folder).map(|address| format!("http://{address}"));
+    #[cfg(target_arch = "wasm32")]
+    return address(folder).map(|_| crate::browser::origin());
 }
 
 /// The data folder of the core, as the command line finds it.

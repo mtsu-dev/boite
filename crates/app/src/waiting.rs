@@ -31,6 +31,16 @@ const SOONER: Text = Text("Send it earlier", "L'envoyer plus tôt");
 const SENT_AFTER: Text =
     Text("Sent after the next tool, or when the turn ends", "Envoyé après le prochain outil, ou à la fin du tour");
 const HELD_BACK: Text = Text("Held after a refused send", "Retenu après un envoi refusé");
+/// The machine is away.
+const WAITS_FOR: Text = Text("Waiting for {}", "En attente de {}");
+const KEPT_HERE: Text = Text(
+    "Kept on this device and sent in order, once each",
+    "Gardés sur cet appareil, envoyés dans l'ordre, une seule fois chacun",
+);
+const STARTS: Text = Text(
+    "Kept on this device: the conversation starts once {} is back",
+    "Gardé sur cet appareil : la conversation démarre dès le retour de {}",
+);
 const SEND_NOW: Text = Text("Send now", "Envoyer maintenant");
 const NOW_HINT: Text = Text(
     "Stops the current turn and sends pending messages. Enter in the empty composer does the same.",
@@ -77,6 +87,7 @@ struct Bubble<'a> {
     name: String,
     said: Option<Arc<Galley>>,
     pictures: Vec<&'a Named>,
+    written: &'a Written,
     /// How many files are no picture, and how many pins of designs.
     files: usize,
     pins: usize,
@@ -84,7 +95,7 @@ struct Bubble<'a> {
 }
 
 impl<'a> Bubble<'a> {
-    fn of(view: &View, item: &'a Queued, width: f32) -> Self {
+    fn of(view: &View, written: &'a Written, item: &'a Queued, width: f32) -> Self {
         let words = view.set.words;
         let references = points::read(&item.more);
         let pins = references.iter().filter(|one| points::is_pin(one)).count();
@@ -113,7 +124,7 @@ impl<'a> Bubble<'a> {
             add(vec2(COUNT * (usize::from(files > 0) + usize::from(pins > 0)) as f32, 20.0));
         }
         let name = format!("{}: {text}", words.say(CHANGE));
-        Self { item, text, name, said, pictures, files, pins, size: size + PAD * 2.0 }
+        Self { item, text, name, said, pictures, written, files, pins, size: size + PAD * 2.0 }
     }
 
     fn draw(&self, ui: &Ui, view: &View, place: Rect, is_heard: bool, orders: &mut Vec<Order>) {
@@ -159,7 +170,9 @@ impl<'a> Bubble<'a> {
         for (nth, file) in self.pictures[..shown].iter().enumerate() {
             let place = Rect::from_min_size(from + vec2(nth as f32 * (TILE.x + GAP), 0.0), TILE);
             let kept = Stored { asset: file.asset_id.clone(), whole: false };
-            if ui.is_rect_visible(place) && kept.paint(ui, place, RADIUS_MD) {
+            if let Some(file) = self.written.owes(&file.asset_id) {
+                file.paint(ui, place);
+            } else if ui.is_rect_visible(place) && kept.paint(ui, place, RADIUS_MD) {
                 orders.push(Order::FetchKept(kept));
             }
             ui.painter().rect_stroke(place, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
@@ -182,26 +195,27 @@ fn shown(count: usize, room: f32) -> usize {
 
 /// Draws them on what is below. Says how much room they take.
 pub fn show(ui: &mut Ui, view: &View, written: &Written, below: Rect, orders: &mut Vec<Order>) -> f32 {
-    let waits = written.waits(view.store.open.as_ref().is_some_and(|open| open.running().is_some()));
+    let is_away = !view.store.connected;
+    let waits = written.waits(is_away || view.store.open.as_ref().is_some_and(|open| open.running().is_some()));
     if waits.is_empty() {
         return 0.0;
     }
     let bottom = below.top() - 8.0;
-    let last = Rect::from_min_max(pos2(below.left(), bottom - FOOT), pos2(below.right(), bottom));
-    foot(ui, view, written, last, orders);
-    let bubbles: Vec<_> = waits.into_iter().map(|item| Bubble::of(view, item, below.width() * SHARE)).collect();
+    let note = foot(ui, view, written, below.with_max_y(bottom), orders);
+    let bubbles: Vec<_> =
+        waits.into_iter().map(|item| Bubble::of(view, written, item, below.width() * SHARE)).collect();
     let whole = bubbles.iter().map(|bubble| bubble.size.y + STATE + GAP).sum::<f32>();
     // Past its share of the window the list scrolls: the conversation still shows over it.
     let tall = whole.min(ui.ctx().content_rect().height() * MOST);
-    let bottom = bottom - FOOT;
+    let bottom = bottom - note;
     let room = Rect::from_min_max(pos2(below.left(), bottom - tall), pos2(below.right(), bottom));
     ui.scope_builder(UiBuilder::new().max_rect(room).id_salt("waits"), |ui| {
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let mut at = ui.allocate_exact_size(vec2(below.width(), whole), Sense::hover()).0.min;
             for (number, bubble) in bubbles.iter().enumerate() {
                 let corner = pos2(below.right() - bubble.size.x, at.y);
-                // Nothing can be done yet with what the core has not heard of.
-                let is_heard = number < written.queued.len();
+                // Nothing can be done with what is on its way to the core.
+                let is_heard = is_away || number < written.queued.len();
                 let since = entered(ui.ctx(), Id::unique(("since", &bubble.item.id)));
                 arrive((ui.ctx(), ui.layer_id()), Arrival::SAID, since, || {
                     bubble.draw(ui, view, Rect::from_min_size(corner, bubble.size), is_heard, orders);
@@ -218,21 +232,39 @@ pub fn show(ui: &mut Ui, view: &View, written: &Written, below: Rect, orders: &m
     below.top() - room.top()
 }
 
-/// When they go, and what has them go now.
-fn foot(ui: &Ui, view: &View, written: &Written, place: Rect, orders: &mut Vec<Order>) {
+fn machine<'a>(view: &View<'a>) -> &'a str {
+    Some(&*view.store.machine).filter(|name| !name.is_empty()).unwrap_or("Boite")
+}
+
+/// When they go, and what has them go now, at the end of that place. Says how tall it is.
+fn foot(ui: &Ui, view: &View, written: &Written, within: Rect, orders: &mut Vec<Order>) -> f32 {
+    let place = within.with_min_y(within.bottom() - FOOT);
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let failed = written.queued.iter().any(|item| failure(item).is_some());
     let (name, hint, wish) =
         if failed { (SEND_AGAIN, AGAIN_HINT, Wish::Again) } else { (SEND_NOW, NOW_HINT, Wish::Now) };
     let name = (words.say(name), words.say(hint));
-    let left = if written.queued.is_empty() {
+    let is_away = !view.store.connected;
+    let left = if is_away || written.queued.is_empty() {
         place.right() - 8.0
     } else {
         word(ui, view, place.right_center(), name, || orders.push(Order::Waiting(wish)))
     };
-    let said = if failed { words.say(HELD_BACK) } else { words.say(SENT_AFTER) };
-    let said = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), place.width());
-    ui.painter().galley(pos2(left - 4.0 - said.size().x, place.center().y - said.size().y / 2.0), said, theme.muted);
+    let said = match (is_away, failed) {
+        (true, _) if view.shown.draft().is_some() => words.fill(STARTS, machine(view)),
+        (true, _) => words.say(KEPT_HERE).into(),
+        (_, true) => words.say(HELD_BACK).into(),
+        _ => words.say(SENT_AFTER).into(),
+    };
+    // A phone has it on two lines.
+    let said = set.text(said, Theme::text(Face::Text, TEXT_META, theme.muted), left - 4.0 - place.left());
+    let tall = said.size().y.max(20.0) + 10.0;
+    ui.painter().galley(
+        pos2(left - 4.0 - said.size().x, place.bottom() - (tall + said.size().y) / 2.0),
+        said,
+        theme.muted,
+    );
+    tall
 }
 
 /// Its words, as large as those of a message that was sent: the first lines of them.
@@ -259,12 +291,13 @@ fn under(ui: &Ui, view: &View, (item, number): (&Queued, usize), place: Rect, or
     if small(icon::CLOSE, words.say(DROP)) {
         orders.push(Order::Waiting(Wish::Drop(item.id.clone())));
     }
-    if number > 0 && small(icon::ARROW_UP, words.say(SOONER)) {
+    if number > 0 && view.store.connected && small(icon::ARROW_UP, words.say(SOONER)) {
         orders.push(Order::Waiting(Wish::Before(item.id.clone(), number - 1)));
     }
     let (said, ink) = match failure(item) {
         Some(why) => (words.fill(NOT_SENT, words.kept(why)), theme.danger),
-        None => return,
+        None if view.store.connected => return,
+        None => (words.fill(WAITS_FOR, machine(view)), theme.muted),
     };
     let said = set.line(said, Theme::text(Face::Text, TEXT_META, ink), place.width() * 0.7);
     ui.painter().galley(pos2(right + 9.0 - said.size().x, place.center().y - said.size().y / 2.0), said, ink);

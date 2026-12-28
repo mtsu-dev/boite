@@ -12,8 +12,8 @@ use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
+use web_time::{Duration, Instant};
 
 const ABOUT: &str = "offer.json";
 const PART: &str = "part";
@@ -127,6 +127,7 @@ impl Shelf {
         }
         says(here, total);
         file.sync_all()?;
+        #[cfg_attr(target_arch = "wasm32", expect(clippy::drop_non_drop, reason = "a page has no file there"))]
         drop(file);
         if let Err(why) = seal::check(&part, offer, &source.version, &source.key) {
             // The rest of it would not make it right.

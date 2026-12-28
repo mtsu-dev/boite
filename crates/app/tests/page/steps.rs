@@ -89,7 +89,7 @@ pub fn steps(at: &str) -> Vec<Step> {
         ),
         (
             "what is around the page of an agent",
-            Box::new(|tried| tried.ours(app::host(tried.at.trim_start_matches("http://"), "/view", "</script>"))),
+            Box::new(|tried| tried.ours(app::host(&tried.at, "/view", "</script>"))),
             Box::new(|event| matches!(event, Event::Done(_))),
         ),
         (

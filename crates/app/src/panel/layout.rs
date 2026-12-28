@@ -1,7 +1,7 @@
 //! What is open in the panel of each conversation, and how a person changes it.
 
 use super::{Film, LEAST, Surface, WIDE};
-use crate::{diff::Ways, store::Store, web::Site};
+use crate::{app::Shown, diff::Ways, store::Store, web::Site};
 use api::ThreadId;
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +61,15 @@ impl Default for Layout {
 }
 
 impl Layout {
-    pub(super) fn tabs(&self, thread: ThreadId) -> Option<&Tabs> {
+    /// What a step back does on a phone, where the panel covers the conversation: a file goes back to what was there
+    /// before it.
+    pub fn over(&self, shown: Shown) -> Option<Wish> {
+        let thread = shown.thread().filter(|thread| self.is_open(*thread))?;
+        let is_file = matches!(self.tabs(thread).and_then(Tabs::front), Some(Surface::File(_)));
+        Some(if is_file { Wish::Shut } else { Wish::Toggle })
+    }
+
+    pub fn tabs(&self, thread: ThreadId) -> Option<&Tabs> {
         self.of.iter().find(|(of, _)| *of == thread).map(|(_, tabs)| tabs)
     }
 

@@ -2,13 +2,24 @@
 
 use super::{Composer, field};
 use crate::{
-    app::{Order, Shown, View},
-    asks, limit, moving, ongoing,
-    sheet::Sheet,
+    app::{Order, Reached, Shown, View},
+    asks,
+    desk::away::OFF,
+    docked::{self, Notice, Way},
+    limit, moving, ongoing, phone,
+    sheet::{Look, Sheet},
+    sidebar::machines::again,
     store::Request,
+    texts::{RECONNECT, Text},
+    theme::icon,
     waiting,
 };
 use egui::{Rect, ScrollArea, Sense, Ui, UiBuilder};
+
+const WAITS: Text = Text(
+    "Messages sent now wait on this device and go out in order once {} answers again.",
+    "Les messages envoyés maintenant attendent sur cet appareil et partent dans l'ordre dès que {} répond de nouveau.",
+);
 
 /// The rows that are unfolded at the head of the box, or over it. Those that `room` is too short for are scrolled to.
 pub(super) fn unfolded(ui: &mut Ui, what: &str, list: &Sheet, room: Rect, orders: &mut Vec<Order>) {
@@ -18,6 +29,26 @@ pub(super) fn unfolded(ui: &mut Ui, what: &str, list: &Sheet, room: Rect, orders
             list.draw(ui, field().with(what), at, orders);
         });
     });
+}
+
+/// That the machine is offline, where a screen has no room for that over the page. Says how tall it is.
+fn offline(ui: &Ui, view: &View, below: Rect, orders: &mut Vec<Order>) -> f32 {
+    let (words, name) = (view.set.words, view.machines.called(view.seat));
+    let (title, waits) = (words.fill(OFF, name), words.fill(WAITS, name));
+    let info = view.store.copied.at.map_or_else(|| waits.clone(), |at| format!("{}. {waits}", words.copied(name, at)));
+    let notice = Notice {
+        sign: (icon::CLOUD_OFF, view.set.theme.muted),
+        title: &title,
+        info: Some(&info),
+        lines: &[],
+        ways: &[Way::new(words.say(RECONNECT), Look::Outline)],
+    };
+    let column = below.with_max_y(below.top() - 8.0).with_min_y(f32::NEG_INFINITY);
+    let (tall, pressed) = docked::show(ui, view, &notice, column);
+    if pressed.iter().any(egui::Response::clicked) {
+        orders.push(again(view.seat));
+    }
+    8.0 + tall
 }
 
 impl Composer {
@@ -40,6 +71,9 @@ impl Composer {
         }
         if let Some(written) = self.drafts.get(view.shown) {
             under.min.y -= waiting::show(ui, view, written, under, orders);
+        }
+        if phone::is_on(ui.ctx()) && view.machines.reached(view.seat) == Reached::Offline {
+            under.min.y -= offline(ui, view, under, orders);
         }
         let Shown::Thread(id) = view.shown else {
             return rect.top() - under.top();

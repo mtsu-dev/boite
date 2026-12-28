@@ -53,7 +53,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,wasm32-unknown-unknown
       - name: Install what the window links
         run: bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libasound2-dev libfontconfig1-dev libwayland-dev libwebkit2gtk-4.1-dev
       - name: Format
@@ -73,6 +73,10 @@ jobs:
           bin=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
           export CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang AR_aarch64_linux_android=$bin/llvm-ar
           cargo clippy --locked --quiet --package boite-cli --target aarch64-linux-android -- -D warnings
+      # The window is a page of the web too (.github/workflows/page.yml).
+      - name: Clippy, on the page
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --quiet --package boite-app --lib --target wasm32-unknown-unknown -- -D warnings
 
   # What only a Windows build compiles.
   checks-windows:

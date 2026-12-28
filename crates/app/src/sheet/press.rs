@@ -2,7 +2,7 @@
 
 use super::{Look, Setter};
 use crate::{
-    motion,
+    menu, motion, phone,
     theme::{self, RADIUS_LG, RADIUS_MD, Theme},
 };
 use egui::{
@@ -24,6 +24,9 @@ pub fn press(ui: &Ui, id: Id, rect: Rect, name: &str, look: Look, theme: &Theme)
         let kind = if look == Look::Link { Role::Link } else { Role::Button };
         WidgetInfo::labeled(kind, ui.is_enabled(), name)
     });
+    if phone::is_on(ui.ctx()) && (response.clicked() || response.secondary_clicked()) {
+        menu::presses(ui.ctx(), id, name);
+    }
     let corners = CornerRadius::same(RADIUS_MD);
     let is_held = response.is_pointer_button_down_on();
     let lit = match look {

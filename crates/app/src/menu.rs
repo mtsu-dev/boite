@@ -2,14 +2,18 @@
 
 mod away;
 mod conversation;
+mod docked;
 mod fixed;
+mod further;
 mod goes;
 mod moves;
 mod walk;
 
 pub use away::{Later, SHOW_NOW, SNOOZE, days, kept, put_off_under};
 pub use conversation::{COPY_LINK, conversation, courses, link};
+pub use docked::{shows, wide, within};
 pub use fixed::fixed;
+pub use further::{further, presses};
 pub use goes::{can_go, going, moves_at_all, targets};
 pub use moves::{Leaving, To};
 pub use walk::walk;
@@ -19,9 +23,10 @@ use crate::{
     form,
     habits::Control,
     pages::Page,
+    phone,
     sheet::{Look, Setter, ink, press},
     texts::{CUSTOMIZE, HIDE_BUTTON, Text},
-    theme::{Face, TEXT_BODY, TEXT_META, Theme, icon, raised},
+    theme::{Face, TEXT_META, Theme, icon, raised},
 };
 use egui::{Color32, Id, Key, Modifiers, Popup, Rect, Response, ScrollArea, Sense, SetOpenCommand, Ui, pos2, vec2};
 use std::hash::Hash;
@@ -32,6 +37,8 @@ const LINE: f32 = 33.0;
 /// A menu under the pointer is no wider than this for a word at the end of a line.
 const WIDEST: f32 = 308.0;
 const LEAST: f32 = 188.0;
+/// How much taller a line is for a finger.
+const FINGER: f32 = 15.0;
 /// A line that says more under its name.
 const TWICE: f32 = 48.0;
 /// Where its name begins, and what is free at its end.
@@ -49,7 +56,57 @@ pub fn tall(ui: &Ui, most: f32) -> ScrollArea {
 /// Opens under what was pressed.
 pub fn under(pressed: &Response, inside: impl FnOnce(&mut Ui)) {
     let style = pressed.ctx.style_of(pressed.ctx.theme());
-    fixed(Popup::menu(pressed), pressed).gap(6.0).frame(raised(&style)).show(inside);
+    lists(fixed(Popup::menu(pressed), pressed).gap(6.0).frame(raised(&style)), pressed, inside);
+}
+
+/// The same for a button that says no more than that it opens them: they are about this.
+pub fn about(pressed: &Response, name: &str, inside: impl FnOnce(&mut Ui)) {
+    if pressed.clicked() {
+        presses(&pressed.ctx, pressed.id, name);
+    }
+    under(pressed, inside);
+}
+
+/// Shows lines that lead to others from a menu that has its place and its frame.
+pub fn staged(menu: Popup<'_>, inside: impl FnOnce(&mut Ui)) {
+    let (ctx, id) = (menu.ctx().clone(), menu.get_id());
+    if !shows(menu, |ui| if phone::is_on(ui.ctx()) { further::stages(ui, id, |_| {}, inside) } else { inside(ui) }) {
+        further::leaves(&ctx, id);
+    }
+}
+
+/// Shows its lines, and on a phone over them what they are for: what was pressed says it.
+fn lists(menu: Popup<'_>, pressed: &Response, inside: impl FnOnce(&mut Ui)) {
+    let (ctx, id) = (pressed.ctx.clone(), menu.get_id());
+    if !phone::is_on(&ctx) {
+        shows(menu, inside);
+        return;
+    }
+    let key = id.with("title");
+    if let Some((_, name)) = further::pressed(&ctx).filter(|(what, _)| *what == pressed.id) {
+        ctx.data_mut(|data| data.insert_temp(key, name));
+    }
+    let title = |ui: &mut Ui| {
+        let name = ui.data(|data| data.get_temp::<String>(key)).unwrap_or_default();
+        if !name.is_empty() {
+            named(ui, &name, Theme::of(ui.ctx()).muted);
+        }
+    };
+    let is_open = shows(menu, |ui| further::stages(ui, id, title, inside));
+    if !is_open {
+        further::leaves(&ctx, id);
+    }
+}
+
+/// What a sheet is for, over its lines.
+pub fn named(ui: &mut Ui, name: &str, ink: Color32) {
+    let format = Theme::text(Face::Title, TEXT_META, ink);
+    let mut job = egui::text::LayoutJob::single_section(name.into(), format);
+    job.wrap.max_width = ui.available_width() - 2.0 * END;
+    job.halign = egui::Align::Center;
+    let name = ui.painter().layout_job(job);
+    let place = ui.allocate_response(vec2(ui.available_width(), name.size().y + 12.0), Sense::hover()).rect;
+    ui.painter().galley(place.center_top(), name, ink);
 }
 
 /// Opens where the second button was pressed, or from the keyboard as the menus of a system do.
@@ -74,7 +131,7 @@ pub fn beside(ui: &Ui, row: &Response, inside: impl FnOnce(&mut Ui)) {
     } else {
         menu
     };
-    menu.frame(raised(ui.style())).show(inside);
+    lists(menu.frame(raised(ui.style())), row, inside);
 }
 
 /// Whether that menu is open: what it is about stays lit under it.
@@ -128,21 +185,27 @@ fn laid(
     beside: f32,
 ) -> Response {
     let theme = set.theme;
-    let text = set.line(name, Theme::text(Face::Text, TEXT_BODY, ink), 320.0);
-    let most = if right { WIDEST - 2.0 * END } else { 320.0 };
+    // A sheet has the width for it nowhere but under the name.
+    let right = right && !phone::is_on(ui.ctx());
+    let (is_phone, (_, letters)) = (phone::is_on(ui.ctx()), phone::grown(ui.ctx()));
+    // On a phone each line goes from edge to edge, as tall as a finger.
+    let (least, widest, more) =
+        if is_phone { (ui.min_size().x.max(LEAST), ui.available_width(), FINGER) } else { (LEAST, WIDEST, 0.0) };
+    let text = set.line(name, Theme::text(Face::Text, letters, ink), 320.0);
+    let most = if right { widest - 2.0 * END } else { 320.0 };
     let about = about.map(|about| set.line(about, Theme::text(Face::Text, TEXT_META, theme.subtle), most));
     let size = about.as_ref().map_or(egui::Vec2::ZERO, |about| about.size());
     let aside = if beside > 0.0 { beside + 8.0 } else { 0.0 };
     let closes = if end.is_some() { 24.0 } else { 0.0 };
-    let after = right && INSET + text.size().x + 8.0 + size.x + END + closes <= WIDEST;
+    let after = right && INSET + text.size().x + 8.0 + size.x + END + closes <= widest;
     let is_under = about.is_some() && !after;
     let from = if right && !after { END } else { INSET };
     let wide = if after { INSET + text.size().x + 8.0 + size.x } else { (INSET + text.size().x).max(from + size.x) };
-    let tall = if is_under { TWICE } else { LINE };
-    let place = ui.allocate_response(vec2((wide + END + closes + aside).max(LEAST), tall), Sense::hover()).rect;
+    let tall = if is_under { TWICE } else { LINE } + more;
+    let place = ui.allocate_response(vec2((wide + END + closes + aside).max(least), tall), Sense::hover()).rect;
     let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
     walk(ui, &pressed);
-    let middle = place.top() + if is_under { 14.5 } else { LINE / 2.0 };
+    let middle = place.top() + if is_under { 14.5 } else { LINE / 2.0 } + more / 2.0;
     let quiet = if ink == theme.foreground { theme.muted } else { ink };
     for (mark, x) in [(mark, place.left() + 20.0), (end, place.right() - 20.0)] {
         if let Some(mark) = mark {
@@ -230,13 +293,26 @@ pub fn more(ui: &mut Ui, set: &Setter, mark: char, name: &str) -> Response {
     line(ui, set, Some(mark), name, Some(icon::CHEVRON_RIGHT))
 }
 
+/// The line that leads back from the lines that another one opened, which it is called after.
+fn back(ui: &mut Ui, set: &Setter, name: &str) -> Response {
+    let back = line(ui, set, Some(icon::CHEVRON_LEFT), "", None);
+    let format = Theme::text(Face::Title, phone::grown(ui.ctx()).1, set.theme.foreground);
+    let name = set.line(name, format, back.rect.width() - INSET - END);
+    let left = back.rect.left_center() + vec2(INSET, -name.size().y / 2.0);
+    ui.painter().galley(left, name, set.theme.foreground);
+    back
+}
+
 /// One line that takes something away, and opens the one that does it.
 pub fn grave(ui: &mut Ui, set: &Setter, name: &str, about: (Option<&str>, bool)) -> Response {
     laid(ui, set, (Some(icon::TRASH), Some(icon::CHEVRON_RIGHT), set.theme.danger), name, about, 0.0)
 }
 
-/// One line, with the key that does the same.
+/// One line, with the key that does the same. A phone has none to press.
 pub fn keyed(ui: &mut Ui, set: &Setter, mark: char, name: &str, key: &str) -> bool {
+    if phone::is_on(ui.ctx()) {
+        return item(ui, set, mark, name);
+    }
     let key = set.line(key, Theme::text(Face::Mono, TEXT_META, set.theme.subtle), f32::INFINITY);
     let line = lines(ui, set, (Some(mark), None, set.theme.foreground), name, None, key.size().x);
     ui.painter().galley(line.rect.right_center() - vec2(END + key.size().x, key.size().y / 2.0), key, set.theme.subtle);

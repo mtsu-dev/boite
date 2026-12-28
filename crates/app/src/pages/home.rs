@@ -116,7 +116,7 @@ fn tiles(form: &mut Form, pages: &[&Page], count: usize) {
 }
 
 /// How a page stands, when it is worth a glance, and whether that asks something of the person.
-fn status(view: &View, page: Page) -> Option<(String, bool)> {
+pub(super) fn status(view: &View, page: Page) -> Option<(String, bool)> {
     let (words, store) = (view.set.words, view.store);
     let kept = |key| table::value(view, key);
     let counted = |of: [Text; 2], count| words.fill(of[usize::from(count > 1)], count);

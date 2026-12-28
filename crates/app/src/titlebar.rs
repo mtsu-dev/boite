@@ -10,7 +10,8 @@ use crate::{
     foot,
     habits::Control,
     incidents::INCIDENTS,
-    menu, mochis,
+    menu,
+    mochis::{self, head::At},
     naming::Named,
     order::{Awaited, Row, State},
     panel::Wish,
@@ -26,7 +27,7 @@ use api::{Time, threads::Thread};
 use egui::{FontId, Id, Pos2, Rect, Response, Ui, pos2, vec2};
 
 const SIDEBAR: Text = Text("Toggle the sidebar", "Afficher ou masquer la barre latérale");
-const SEARCH: Text = Text("Search", "Rechercher");
+pub const SEARCH: Text = Text("Search", "Rechercher");
 const PARENT: Text = Text("Parent conversation", "Conversation principale");
 const TO_LIST: Text = Text("Back to the {} conversations", "Revenir aux conversations de {}");
 const PANEL: Text = Text("Panel", "Panneau");
@@ -48,7 +49,7 @@ pub fn tools(ui: &Ui, view: &View, sidebar: &mut Sidebar, (back, forth): (bool, 
             orders.push(order);
         }
     };
-    let end = sidebar.kept.side();
+    let end = sidebar.side();
     button(orders, lights + 24.0, icon::ARROW_LEFT, (words.say(BACK), ""), back, Order::Back);
     button(orders, lights + 58.0, icon::ARROW_RIGHT, (words.say(FORWARD), ""), forth, Order::Forward);
     let search = (words.say(SEARCH), "palette");
@@ -119,16 +120,23 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
         ui.painter().galley(pos2(start + 47.0, MIDDLE - name.size().y / 2.0), name, theme.foreground);
     }
     let Shown::Thread(thread) = view.shown else {
-        return crate::home::incognito(ui, view, edge + 17.0, orders);
+        return crate::home::incognito(ui, view, pos2(edge + 17.0, MIDDLE), orders);
     };
     if let Some(here) = view.mochi() {
-        return mochis::head::show(ui, view, &here, sidebar, (start + 47.0, end, edge), orders);
+        return mochis::head::show(
+            ui,
+            view,
+            &here,
+            sidebar,
+            At { left: start + 47.0, end, edge, middle: MIDDLE },
+            orders,
+        );
     }
     side(ui, view, pos2(edge, MIDDLE), sidebar.kept.panel.is_open(thread), orders);
     let Some(thread) = view.store.thread(thread) else {
         return;
     };
-    let end = crate::home::private(ui, view, end);
+    let end = crate::home::private(ui, view, pos2(end, MIDDLE));
     let left = above(ui, view, thread, sidebar, (start + 47.0, end), orders);
     let line = |right: f32| Rect::from_min_max(pos2(left, MIDDLE - 12.0), pos2(right, MIDDLE + 12.0));
     if let Some(name) = sidebar.naming.as_mut().filter(|name| name.what == Named::Title(thread.id)) {
@@ -154,7 +162,7 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
         press(ui, Id::unique("what a title does"), more, &set.words.fill(ACTIONS_OF, &thread.title), Look::Bare, theme);
     let chevron = set.icon(icon::CHEVRON_DOWN, 16.0, theme.foreground);
     ui.painter().galley(center - chevron.size() / 2.0, chevron, theme.foreground);
-    menu::under(&more, |ui| menu::conversation(ui, view, thread, Named::Title(thread.id), orders));
+    menu::about(&more, &thread.title, |ui| menu::conversation(ui, view, thread, Named::Title(thread.id), orders));
     let end = chips::show(ui, view, thread, end, orders);
     wait(ui, view, thread, Rect::from_min_max(pos2(place.right() + 55.0, 0.0), pos2(end, TITLEBAR)), whole);
 }

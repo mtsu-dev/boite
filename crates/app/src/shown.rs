@@ -1,13 +1,21 @@
 //! A file of a conversation: a picture as it is, anything else as a card that opens, keeps or plays it.
 
 pub mod film;
+mod held;
 pub mod live;
+#[cfg_attr(target_arch = "wasm32", path = "browser/saved.rs")]
 mod saved;
 pub mod sound;
 
+pub use held::{Held, Source, Step, Want, Which, cut};
 pub use live::{Frame, Word};
-pub use saved::{Held, Source, Step, Want, Which, brought, cut, fetched, fill, put, read, save};
+pub use saved::{brought, fetched, gather, put, read};
 pub use sound::Player;
+
+/// A part of what comes to be put among the downloads, or why it does not.
+pub type Piece = Result<Vec<u8>, String>;
+
+use held::HEAVIEST;
 
 use crate::{
     app::Order,
@@ -72,7 +80,7 @@ pub fn file(scene: &Scene, message: MessageId, index: usize, part: &Part, most: 
             let mut larger = Sheet::default();
             larger.fill(corner, RADIUS_SM, set.theme.surface_2, set.theme.border);
             larger.mark(Align2::CENTER_CENTER, corner.center(), set.icon(icon::LARGER, 15.0, set.theme.foreground));
-            sheet.aside(place, larger);
+            sheet.tools(set, place, larger);
         }
         return Some(sheet);
     }
@@ -85,7 +93,7 @@ fn playing(
     scene: &Scene,
     sheet: &mut Sheet,
     (of, kind, name): (Which, &str, &str),
-    (known, outline): (Option<&film::reel::Head>, &Outline),
+    (known, outline): (Option<&film::Head>, &Outline),
     most: Vec2,
 ) {
     let made = known.map(|head| head.size).or_else(|| Some([outline.width?, outline.height?]));

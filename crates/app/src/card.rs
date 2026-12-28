@@ -24,7 +24,7 @@ use api::projects::{
     Project, ProjectParams, RefreshIcon, Remove, SetAutoArchiveMergedPr, SetAutoRemoveWorktrees, SetWorktreeDefault,
     SwitchParams,
 };
-use egui::{Id, Pos2, Rect, Ui, Vec2, containers::menu::SubMenu};
+use egui::{Id, Pos2, Rect, Ui, Vec2};
 
 pub const ARCHIVE_PROJECT: Text = Text("Archive project", "Archiver le projet");
 
@@ -117,7 +117,7 @@ pub fn actions(ui: &mut Ui, view: &View, (project, open): (&Project, Open), orde
     }
     menu::rule(ui, set);
     let more = menu::more(ui, set, icon::GEAR, words.say(MANAGE));
-    SubMenu::new().show(ui, &more, |ui| manage(ui, view, project, orders));
+    menu::further(ui, set, &more, |ui| manage(ui, view, project, orders));
 }
 
 /// How Boite treats a project, and the ways to have it out of the list.
@@ -149,7 +149,7 @@ fn manage(ui: &mut Ui, view: &View, project: &Project, orders: &mut Vec<Order>) 
     }
     // Its conversations stop, so it is asked for twice.
     let remove = menu::grave(ui, set, words.say(REMOVE), (Some(words.say(REMOVED)), false));
-    SubMenu::new().show(ui, &remove, |ui| {
+    menu::further(ui, set, &remove, |ui| {
         if menu::item(ui, set, icon::TRASH, &words.fill(REMOVE_IT, &project.name)) {
             orders.push(Order::tell::<Remove>(ProjectParams { project_id }));
         }

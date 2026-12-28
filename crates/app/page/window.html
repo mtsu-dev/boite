@@ -1,0 +1,785 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0f0f0f" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="manifest" href="./window.webmanifest" />
+    <link rel="preload" href="./assets/__NAME___bg.wasm" as="fetch" type="application/wasm" crossorigin />
+    <title>Boite</title>
+    <script>
+      // The colour that the window had the last time, or that of its light or dark theme.
+      const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+      const ground = localStorage.getItem('boite:ground') ?? (dark ? '#0f0f0f' : '#dedee4');
+      document.documentElement.style.background = ground;
+      document.querySelector('meta[name=theme-color]').content = ground;
+    </script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
+
+      #opens {
+        position: fixed;
+        inset: 0;
+        width: 56px;
+        margin: auto;
+      }
+
+      /* What a screen reader has of the window: where it is drawn, and never seen. A finger goes through it. */
+      #read {
+        position: fixed;
+        top: var(--top, 0);
+        left: var(--left, 0);
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      #read > * {
+        position: absolute;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+
+      #window {
+        position: fixed;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+
+      #edges {
+        position: fixed;
+        visibility: hidden;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      }
+
+      @font-face {
+        font-family: Inter;
+        src: url('./fonts/Inter-latin.woff2') format('woff2');
+        font-weight: 100 900;
+      }
+
+      #scan {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+        background: var(--ground);
+        color: var(--ink);
+        font:
+          14px/1.5 Inter,
+          system-ui,
+          sans-serif;
+        text-align: center;
+      }
+
+      #scan header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 4px 8px 16px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+
+      #scan button {
+        min-width: 44px;
+        min-height: 44px;
+        border: 0;
+        border-radius: 10px;
+        background: none;
+        color: inherit;
+        font: inherit;
+      }
+
+      #scan main {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        margin: 0 16px;
+        overflow: hidden;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--edge);
+        border-radius: 14px;
+        background: var(--surface);
+      }
+
+      #scan video {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      #scan i {
+        position: relative;
+        box-sizing: border-box;
+        width: min(70%, 280px);
+        aspect-ratio: 1;
+        border: 2px solid var(--ink);
+        border-radius: 10px;
+        box-shadow: 0 0 0 100vmax var(--scrim);
+      }
+
+      #scan main p {
+        position: absolute;
+        inset: auto 16px;
+        margin: 0;
+      }
+
+      #scan main button {
+        margin-top: 16px;
+        padding: 0 18px;
+        background: var(--accent);
+        color: var(--accentInk);
+        font-weight: 500;
+      }
+
+      #scan footer {
+        padding: 14px 20px 18px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      #written,
+      #marked {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        outline: 0;
+        resize: none;
+        overflow-y: auto;
+        scrollbar-width: none;
+        background: none;
+        font-family: Inter, system-ui, sans-serif;
+        letter-spacing: -0.006em;
+      }
+
+      /* The words of the box, in their inks, under the box itself. */
+      #marked {
+        overflow: hidden;
+        pointer-events: none;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <img id="opens" src="./icons/icon.svg" alt="" />
+    <div id="edges"></div>
+    <canvas id="window"></canvas>
+    <div id="read"><button id="reads" style="width: 1px; height: 1px"></button></div>
+    <script type="module">
+      import start, { open } from './assets/__NAME__.js';
+
+      const canvas = document.getElementById('window');
+      const seen = window.visualViewport;
+      const edges = document.getElementById('edges');
+      // Safari lays its keyboard over the page and says so here alone. The window keeps clear of a notch and of the bar
+      // of a system, which have its colour around it.
+      // Chrome makes the page shorter instead: the tallest that this width had says whether a keyboard is there.
+      let tallest = 0, widest = 0, isTyped = false;
+      const fit = () => {
+        if (innerWidth !== widest) [widest, tallest] = [innerWidth, 0];
+        tallest = Math.max(tallest, innerHeight);
+        isTyped = matchMedia('(pointer: coarse)').matches && tallest - seen.height > 120;
+        const room = getComputedStyle(edges);
+        const [above, right, below, left] = ['Top', 'Right', 'Bottom', 'Left'].map((side) => parseFloat(room[`padding${side}`]));
+        const isWritten = innerHeight - seen.height > 100;
+        const top = seen.offsetTop + above;
+        canvas.style.height = `${seen.height - above - (isWritten ? 0 : below)}px`;
+        canvas.style.width = `${innerWidth - left - right}px`;
+        canvas.style.top = `${top}px`;
+        canvas.style.left = `${left}px`;
+        document.body.style.setProperty('--top', `${top}px`);
+        document.body.style.setProperty('--left', `${left}px`);
+      };
+      if (seen) {
+        seen.addEventListener('resize', fit);
+        seen.addEventListener('scroll', fit);
+        fit();
+      }
+      // A finger is told as a touch too, and that one says that it is no mouse.
+      window.addEventListener(
+        'pointerdown',
+        (event) => {
+          if (event.pointerType !== 'mouse' && event.target === canvas) event.stopPropagation();
+        },
+        true,
+      );
+      // What is pressed beside the words that are written, as what sends them, leaves the keyboard open.
+      window.addEventListener(
+        'pointerup',
+        (event) => {
+          const written = document.activeElement;
+          if (event.pointerType === 'mouse' || event.target !== canvas || written.id !== 'written') return;
+          if (event.clientY > written.getBoundingClientRect().top) event.stopPropagation();
+        },
+        true,
+      );
+      // What the window says to the worker, for `src/browser/notices.rs` and `waking.rs`.
+      const WAKES = 'boite.window.wakes';
+      const worker = async () => {
+        const found = await navigator.serviceWorker?.getRegistration('./');
+        if (!found?.active) throw new Error('The worker of this page is not there yet. Reload and try again.');
+        return found;
+      };
+      const EAR = `registerProcessor('ear', class extends AudioWorkletProcessor {
+        #kept = new Float32Array(2048);
+        #count = 0;
+        process([[voice]]) {
+          if (!voice) return true;
+          this.#kept.set(voice, this.#count);
+          this.#count += voice.length;
+          if (this.#count >= this.#kept.length) {
+            this.port.postMessage(this.#kept.slice());
+            this.#count = 0;
+          }
+          return true;
+        }
+      });`;
+      // A picture no larger than an agent needs it, as a photo of a phone is not. Safari alone reads its own kind (HEIC).
+      const LONGEST = 2000;
+      const drawn = (image, wide, high, kind) => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: wide, height: high });
+        const pen = canvas.getContext('2d');
+        pen.imageSmoothingQuality = 'high';
+        if (kind === 'image/jpeg') {
+          pen.fillStyle = 'white';
+          pen.fillRect(0, 0, wide, high);
+        }
+        pen.drawImage(image, 0, 0, wide, high);
+        return new Promise((done) =>
+          canvas.toBlob(
+            (blob) => {
+              // An iPhone lets go of a canvas once it has no size.
+              canvas.width = canvas.height = 0;
+              done(blob?.type === kind ? blob : null);
+            },
+            kind,
+            0.85,
+          ),
+        );
+      };
+      const isClear = (image) => {
+        const pen = Object.assign(document.createElement('canvas'), { width: 200, height: 200 }).getContext('2d');
+        pen.drawImage(image, 0, 0, 200, 200);
+        return pen.getImageData(0, 0, 200, 200).data.some((part, at) => at % 4 === 3 && part < 255);
+      };
+      const light = async (file) => {
+        const isOwn = /\.hei[cf]$/i.test(file.name) || /^image\/hei[cf]/.test(file.type);
+        if ((!isOwn && !/^image\/(?!gif|svg)/.test(file.type)) || file.size > 50 * 1024 * 1024) return file;
+        const image = new Image();
+        image.src = URL.createObjectURL(file);
+        try {
+          await image.decode();
+          const { naturalWidth: wide, naturalHeight: high } = image;
+          const share = Math.min(1, LONGEST / Math.max(wide, high));
+          const isReadable = !isOwn && /^image\/(png|jpeg|webp)$/.test(file.type);
+          if (isReadable && share === 1 && file.size <= 512 * 1024) return file;
+          const size = [wide, high].map((side) => Math.max(1, Math.round(side * share)));
+          const canClear = /^image\/(png|webp)$/.test(file.type);
+          const png = canClear && (await drawn(image, ...size, 'image/png'));
+          const jpeg = canClear && isClear(image) && png ? null : await drawn(image, ...size, 'image/jpeg');
+          const all = [isReadable && share === 1 && file, png, jpeg].filter(Boolean);
+          const least = all.sort((one, other) => one.size - other.size)[0];
+          if (!least || least === file) return file;
+          const name = (file.name || 'image').replace(/\.[^.]*$/, '');
+          return new File([least], `${name}.${least === png ? 'png' : 'jpg'}`, { type: least.type });
+        } catch {
+          return file;
+        } finally {
+          URL.revokeObjectURL(image.src);
+        }
+      };
+      // Two copies of it are held at once.
+      const HEAVIEST = 256 * 1024 * 1024;
+      const whole = (files) =>
+        Promise.all(
+          [...files].map(async (file) => {
+            try {
+              const lit = await light(file);
+              if (lit.size <= HEAVIEST) return [lit.name, new Uint8Array(await lit.arrayBuffer())];
+            } catch {
+              // One of a cloud may not come. The others do.
+            }
+            return [file.name, null];
+          }),
+        );
+      const told = async (id) => (await worker()).getNotifications({ tag: id });
+      const isGranted = () => isSecureContext && self.Notification?.permission === 'granted';
+      // Where a link that adds a device leads: this page, on the machine that it names.
+      const paired = (link) => {
+        try {
+          const { origin, protocol, searchParams } = new URL(link);
+          const core = new URL(searchParams.get('core') ?? origin);
+          const grant = searchParams.get('grant');
+          if (!grant || [protocol, core.protocol].some((kind) => !/^https?:$/.test(kind))) return null;
+          return `${core.origin}${location.pathname}?${new URLSearchParams({ grant })}`;
+        } catch {
+          return null;
+        }
+      };
+      // What finds a code in what the camera shows: the browser, or else the window, given a small picture in grey.
+      const finder = async (reads) => {
+        if ((await self.BarcodeDetector?.getSupportedFormats().catch(() => []))?.includes('qr_code')) {
+          const finds = new BarcodeDetector({ formats: ['qr_code'] });
+          return async (video) => (await finds.detect(video)).map(({ rawValue }) => rawValue);
+        }
+        const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        return async (video) => {
+          const share = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
+          const [wide, high] = [video.videoWidth, video.videoHeight].map((side) => Math.round(side * share));
+          Object.assign(pen.canvas, { width: wide, height: high });
+          pen.drawImage(video, 0, 0, wide, high);
+          const { data } = pen.getImageData(0, 0, wide, high);
+          const greys = new Uint8Array(wide * high);
+          for (let at = 0; at < greys.length; at++) greys[at] = (data[at * 4] * 77 + data[at * 4 + 1] * 151 + data[at * 4 + 2] * 28) >> 8;
+          return [reads(greys, wide, high)];
+        };
+      };
+      // The screen that stays lit. Refused once, it is asked for again when the work begins anew or the page comes back.
+      const canLight = isSecureContext && navigator.wakeLock;
+      const lamp = { wanted: false, state: 'off', held: null, turn: 0 };
+      const relight = async () => {
+        const turn = ++lamp.turn;
+        lamp.held?.release().catch(() => {});
+        lamp.held = null;
+        if (!lamp.wanted || document.hidden) {
+          if (lamp.state === 'held') lamp.state = 'off';
+          return;
+        }
+        try {
+          const held = await navigator.wakeLock.request('screen');
+          if (turn !== lamp.turn) return held.release();
+          Object.assign(lamp, { held, state: 'held' });
+          held.addEventListener('release', () => {
+            // The system took it back from a page that is still seen, as to save the battery.
+            if (lamp.held === held) Object.assign(lamp, { held: null, state: document.hidden ? 'off' : 'refused' });
+          });
+        } catch {
+          if (turn === lamp.turn) lamp.state = document.hidden ? 'off' : 'refused';
+        }
+      };
+      if (canLight) document.addEventListener('visibilitychange', relight);
+      // What the page keeps for when its machine is away, sealed by a key that no script can read.
+      const vault = (() => {
+        if (!globalThis.crypto?.subtle || !globalThis.indexedDB) return null;
+        const FEW = 20;
+        const asks = (request) => new Promise((done, fails) => {
+          request.onsuccess = () => done(request.result);
+          request.onerror = () => fails(request.error);
+        });
+        const opens = async () => {
+          const opening = indexedDB.open('boite.window', 1);
+          opening.onupgradeneeded = () => ['keys', 'kept', 'ages'].forEach((name) => opening.result.createObjectStore(name));
+          const base = await asks(opening);
+          // The system closes it at will, and another page may need it so.
+          base.onclose = () => (opened = undefined);
+          base.onversionchange = () => (base.close(), base.onclose());
+          const of = (name, mode) => base.transaction(name, mode).objectStore(name);
+          let key = await asks(of('keys', 'readonly').get('own'));
+          if (!key) {
+            const made = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+            const keys = of('keys', 'readwrite');
+            // Another page may have made one meanwhile.
+            key = (await asks(keys.get('own'))) ?? (await asks(keys.put(made, 'own')), made);
+          }
+          return { base, of, key };
+        };
+        let opened, last = Promise.resolve();
+        // One after the other: what is read is what was written last.
+        const does = async (job, isLast) => {
+          try {
+            return await job(await (opened ??= opens()));
+          } catch (why) {
+            // One that did not open, or that is no more, is opened again.
+            opened = undefined;
+            if (isLast) throw why;
+            return does(job, true);
+          }
+        };
+        const next = (job) => (last = last.catch(() => {}).then(() => does(job)));
+        const way = (name, iv) => ({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(name) });
+        const drops = (base, names) => new Promise((done, fails) => {
+          const change = base.transaction(['kept', 'ages'], 'readwrite');
+          for (const name of names) for (const store of ['kept', 'ages']) change.objectStore(store).delete(name);
+          change.oncomplete = done;
+          change.onerror = change.onabort = () => fails(change.error);
+        });
+        const inside = (folder) => IDBKeyRange.bound(`${folder}/`, `${folder}/\uffff`);
+        return {
+          read: (name) => next(async ({ of, key }) => {
+            const kept = await asks(of('kept', 'readonly').get(name));
+            // What no key opens any more is lost for good, as if it were not there.
+            return kept && crypto.subtle.decrypt(way(name, kept.iv), key, kept.sealed).then((all) => new Uint8Array(all), () => undefined);
+          }),
+          write: (name, bytes) => next(async ({ base, of, key }) => {
+            const iv = crypto.getRandomValues(new Uint8Array(12));
+            const sealed = await crypto.subtle.encrypt(way(name, iv), key, bytes);
+            await new Promise((done, fails) => {
+              const change = base.transaction(['kept', 'ages'], 'readwrite');
+              change.objectStore('kept').put({ iv, sealed }, name);
+              change.objectStore('ages').put(Date.now(), name);
+              change.oncomplete = done;
+              change.onerror = change.onabort = () => fails(change.error);
+            });
+            const folder = inside(name.slice(0, name.lastIndexOf('/')));
+            const [names, ages] = await Promise.all([asks(of('ages', 'readonly').getAllKeys(folder)), asks(of('ages', 'readonly').getAll(folder))]);
+            const beside = (one) => one.lastIndexOf('/') === name.lastIndexOf('/');
+            const old = names.map((one, at) => [ages[at], one]).filter(([, one]) => beside(one)).sort((a, b) => b[0] - a[0]).slice(FEW);
+            if (old.length) await drops(base, old.map(([, one]) => one));
+          }),
+          // Until the function that it gives is called, and what was asked before that is done, no other tab has it. One
+          // that sleeps with it is not waited for.
+          holds: (name) => new Promise((given) => {
+            if (!navigator.locks) return given();
+            const kept = () => new Promise((ends) => given(() => last.then(ends, ends)));
+            navigator.locks.request(`boite.window.${name}`, { signal: AbortSignal.timeout(2000) }, kept).catch(() => given());
+          }),
+          forget: (name) => next(async ({ base, of }) => drops(base, [name, ...(await asks(of('ages', 'readonly').getAllKeys(inside(name))))])).catch(() => {}),
+        };
+      })();
+      const paste = {};
+      // The browser says when the page may ask to be installed: it is kept for the button of the settings.
+      let offer;
+      addEventListener('beforeinstallprompt', (event) => {
+        event.preventDefault();
+        offer = event;
+      });
+      addEventListener('appinstalled', () => (offer = undefined));
+      // The system takes the drawing away from a page that is behind for long. It begins again once it is seen: what was
+      // written is kept, and so is where the person was. One that is lost at once again waits before it begins once more.
+      const LOST = 'boite.window.lost';
+      canvas.addEventListener('webglcontextlost', (event) => {
+        event.preventDefault();
+        let waits;
+        const again = () => {
+          if (document.hidden) return;
+          clearTimeout(waits);
+          const left = Number(sessionStorage.getItem(LOST)) + 10_000 - Date.now();
+          if (left > 0) return void (waits = setTimeout(again, left));
+          document.removeEventListener('visibilitychange', again);
+          sessionStorage.setItem(LOST, Date.now());
+          setTimeout(() => location.reload(), 500);
+        };
+        document.addEventListener('visibilitychange', again);
+        again();
+      });
+      // What a page opens has no hold on it.
+      const opens = window.open.bind(window);
+      window.open = (address, target) => opens(address, target, target === '_blank' ? 'noopener' : '');
+      window.boite = {
+        vault: vault ?? { read: async () => undefined, write: async () => {}, holds: async () => {}, forget() {} },
+        lit: () => (canLight ? lamp.state : 'none'),
+        lights(wanted) {
+          if (!canLight || wanted === lamp.wanted) return;
+          lamp.wanted = wanted;
+          relight();
+        },
+        copied: async () => (await navigator.clipboard?.readText().catch(() => '')) ?? '',
+        pasting(x, y, wide, tall, name) {
+          paste.button?.remove();
+          paste.button = null;
+          if (!(wide > 0)) return;
+          const button = (paste.button = document.createElement('button'));
+          button.ariaLabel = name;
+          button.style.cssText = `position:fixed;z-index:3;opacity:0;border:0;padding:0;left:calc(var(--left, 0px) + ${x}px);top:calc(var(--top, 0px) + ${y}px);width:${wide}px;height:${tall}px`;
+          // The field keeps the keyboard.
+          for (const event of ['pointerdown', 'mousedown']) button.addEventListener(event, (pressed) => pressed.preventDefault());
+          button.onclick = async () => (paste.text = await window.boite.copied());
+          document.body.append(button);
+        },
+        pasted() {
+          const { text } = paste;
+          paste.text = undefined;
+          return text;
+        },
+        pairs(link) {
+          const target = paired(link);
+          if (target) location.assign(target);
+          return !!target;
+        },
+        scan(json, reads) {
+          const looks = JSON.parse(json);
+          const make = (kind, inside, text = '') => {
+            const made = document.createElement(kind);
+            made.textContent = text;
+            inside.append(made);
+            return made;
+          };
+          const all = document.createElement('div');
+          all.id = 'scan';
+          all.role = 'dialog';
+          all.ariaModal = 'true';
+          all.ariaLabel = looks.title;
+          for (const [name, value] of Object.entries(looks)) if (typeof value === 'string') all.style.setProperty(`--${name}`, value);
+          const head = make('header', all, looks.title);
+          const shuts = make('button', head, '\u00d7');
+          Object.assign(shuts.style, { fontSize: '26px', fontWeight: 400 });
+          shuts.ariaLabel = looks.shut;
+          const view = make('main', all);
+          const video = make('video', view);
+          // An iPhone opens it in a player of its own otherwise.
+          video.muted = video.playsInline = true;
+          make('i', view);
+          const said = make('p', view, looks.starts);
+          said.role = 'status';
+          make('footer', all, looks.hint);
+          document.body.append(all);
+          shuts.focus();
+          // The way back closes it, and is the window's again after that.
+          history.pushState(null, '');
+          let stream, isOver = false;
+          return new Promise((done) => {
+            const ends = (what, isBack = false) => {
+              if (isOver) return;
+              isOver = true;
+              stream?.getTracks().forEach((track) => track.stop());
+              all.remove();
+              window.removeEventListener('keydown', key, true);
+              const leaves = () => {
+                window.removeEventListener('popstate', back, true);
+                done(what);
+              };
+              if (isBack) return leaves();
+              window.removeEventListener('popstate', back, true);
+              window.addEventListener('popstate', (event) => (event.stopImmediatePropagation(), leaves()), { capture: true, once: true });
+              history.back();
+            };
+            const back = (event) => {
+              event.stopImmediatePropagation();
+              ends(null, true);
+            };
+            const key = (event) => {
+              event.stopImmediatePropagation();
+              if (event.key !== 'Escape') return;
+              event.preventDefault();
+              ends(null);
+            };
+            window.addEventListener('popstate', back, true);
+            window.addEventListener('keydown', key, true);
+            shuts.onclick = () => ends(null);
+            const looksFor = async () => {
+              if (!navigator.mediaDevices) throw { name: 'Insecure' };
+              stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } } });
+              if (isOver) return stream.getTracks().forEach((track) => track.stop());
+              video.srcObject = stream;
+              await video.play();
+              said.remove();
+              const finds = await finder(reads);
+              while (!isOver) {
+                const codes = video.videoWidth ? await finds(video).catch(() => []) : [];
+                const link = !isOver && codes.find((code) => code && paired(code));
+                if (link) return ends(link);
+                await new Promise((next) => setTimeout(next, 150));
+              }
+            };
+            looksFor().catch((why) => {
+              if (isOver) return;
+              const names = { Insecure: 'insecure', NotAllowedError: 'denied', SecurityError: 'denied', NotFoundError: 'missing', OverconstrainedError: 'missing' };
+              view.querySelector('i').remove();
+              view.append(said);
+              said.role = 'alert';
+              said.textContent = looks.troubles[names[why?.name] ?? 'failed'];
+              said.append(document.createElement('br'));
+              make('button', said, looks.paste).onclick = () => ends('paste');
+            });
+          });
+        },
+        files(kinds, several) {
+          const asks = Object.assign(document.createElement('input'), { type: 'file', accept: kinds, multiple: several });
+          asks.style.display = 'none';
+          document.body.append(asks);
+          return new Promise((done) => {
+            const ends = () => {
+              asks.remove();
+              done(whole(asks.files));
+            };
+            asks.addEventListener('change', ends);
+            asks.addEventListener('cancel', ends);
+            asks.click();
+          });
+        },
+        gives(hears) {
+          const takes = (event, given) => {
+            if (!given?.files.length) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            whole(given.files).then(hears);
+          };
+          window.addEventListener('paste', (event) => takes(event, event.clipboardData), true);
+          window.addEventListener('drop', (event) => {
+            takes(event, event.dataTransfer);
+            // The window still thinks that they are over it.
+            canvas.dispatchEvent(new DragEvent('dragleave'));
+          }, true);
+        },
+        typed: () => isTyped,
+        installed: () => (matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'is' : offer ? 'asks' : ''),
+        install() {
+          offer?.prompt();
+          offer = undefined;
+        },
+        lacks: () => (!isSecureContext ? 'https' : navigator.serviceWorker && self.PushManager && self.Notification ? '' : 'push'),
+        async wake(key) {
+          // Safari hears this in the press alone, before anything is waited for.
+          if ((await Notification.requestPermission()) !== 'granted') throw new Error('denied');
+          const { pushManager } = await worker();
+          const old = await pushManager.getSubscription();
+          const plain = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+          const isOurs = old?.options.applicationServerKey && plain(old.options.applicationServerKey) === key.replace(/=+$/, '');
+          if (old && !isOurs) await old.unsubscribe();
+          const given = isOurs ? old : await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+          localStorage.setItem(WAKES, 'on');
+          // What is pressed opens this page, and not the other one of this address.
+          await (await caches.open('boite-notify')).put('/home', new Response(location.pathname));
+          return JSON.stringify(given);
+        },
+        sleep() {
+          localStorage.removeItem(WAKES);
+          caches.open('boite-notify').then((kept) => kept.delete('/home')).catch(() => {});
+        },
+        show(id, title, body, threadId, core) {
+          if (!isGranted() || localStorage.getItem(WAKES)) return;
+          const icon = './icons/icon-192.png';
+          worker().then((worker) => worker.showNotification(title, { body, icon, badge: icon, tag: id, data: { threadId, core } })).catch(() => {});
+        },
+        close(id) {
+          if (isGranted()) told(id).then((all) => all.forEach((one) => one.close())).catch(() => {});
+        },
+        count(waits) {
+          navigator.setAppBadge?.(waits).catch(() => {});
+        },
+        // The window is a picture to a screen reader: the first thing that one finds is a button that has it read. It is
+        // kept, as nothing tells a page that there is one.
+        reads(wanted, pressed) {
+          const [read, asks] = ['read', 'reads'].map((id) => document.getElementById(id));
+          const isFrench = navigator.language.startsWith('fr');
+          asks.ariaLabel = isFrench ? "Lire Boite avec un lecteur d'écran" : 'Read Boite with a screen reader';
+          const begin = () => {
+            localStorage.setItem('boite.window.reads', 'on');
+            asks.remove();
+            wanted();
+          };
+          asks.addEventListener('click', begin);
+          read.addEventListener('click', ({ target }) => target.dataset.id && pressed(target.dataset.id));
+          if (localStorage.getItem('boite.window.reads')) begin();
+        },
+        lay(json) {
+          const read = document.getElementById('read');
+          const there = new Map([...read.children].map((one) => [one.dataset.id, one]));
+          let last = null;
+          for (const { id, role, name, place, on, open, off, live } of JSON.parse(json)) {
+            const one = there.get(id) ?? document.createElement('div');
+            there.delete(id);
+            const put = (key, value) => {
+              if (value === undefined || value === '') one.removeAttribute(key);
+              else if (one.getAttribute(key) !== String(value)) one.setAttribute(key, value);
+            };
+            one.dataset.id = id;
+            put('role', role);
+            put('tabindex', role && role !== 'img' ? -1 : undefined);
+            // Words are read as words, and what is pressed by its name.
+            put('aria-label', role && name);
+            if (one.textContent !== name) one.textContent = name;
+            put(role === 'button' ? 'aria-pressed' : 'aria-checked', on);
+            put('aria-expanded', open);
+            put('aria-disabled', off);
+            put('aria-live', live ? 'polite' : undefined);
+            const [left, top, width, height] = place;
+            put('style', `left:${left}px;top:${top}px;width:${width}px;height:${height}px`);
+            // What stays in its place keeps the reader on it.
+            const next = last ? last.nextSibling : read.firstChild;
+            if (next !== one) read.insertBefore(one, next);
+            last = one;
+          }
+          there.forEach((one) => one.remove());
+        },
+        // The microphone in pieces of a tenth of a second at most, until `stop`. Safari starts the clock in a press alone.
+        hear(name, takes, fails) {
+          let context, stream, isOver = false;
+          const stop = () => {
+            isOver = true;
+            stream?.getTracks().forEach((track) => {
+              track.onended = null;
+              track.stop();
+            });
+            context?.close().catch(() => {});
+            context = stream = undefined;
+          };
+          const open = async () => {
+            if (!isSecureContext || !navigator.mediaDevices) throw { name: 'Open' };
+            // Nothing of it is played.
+            context = new AudioContext('setSinkId' in AudioContext.prototype ? { sinkId: { type: 'none' } } : {});
+            const ready = context.resume();
+            ready.catch(() => {});
+            const audio = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+            const given = await navigator.mediaDevices.getUserMedia({ audio });
+            if (isOver) return given.getTracks().forEach((track) => track.stop());
+            stream = given;
+            await ready;
+            const script = URL.createObjectURL(new Blob([EAR], { type: 'text/javascript' }));
+            await context?.audioWorklet.addModule(script);
+            URL.revokeObjectURL(script);
+            if (isOver) return;
+            const ear = new AudioWorkletNode(context, 'ear');
+            ear.port.onmessage = ({ data }) => isOver || takes(data, sampleRate);
+            const { sampleRate } = context;
+            stream.getTracks().forEach((track) => (track.onended = () => isOver || fails('Unplugged')));
+            context.createMediaStreamSource(stream).connect(ear).connect(context.destination);
+          };
+          open().catch((why) => {
+            const isLate = isOver;
+            stop();
+            if (!isLate) fails(String(why?.name));
+          });
+          return { stop };
+        },
+        pressed(hears) {
+          navigator.serviceWorker?.addEventListener('message', ({ data }) => {
+            if (data?.type === 'boite.open-thread' && data.threadId) hears(data.threadId, data.core);
+          });
+        },
+      };
+      window.__memory = (await start()).memory;
+      await open(canvas);
+      document.getElementById('opens').remove();
+      // The next visit opens without a network: the worker answers it with what this page puts in its store. That waits
+      // until the window is there, which it must not slow down.
+      const keep = async () => {
+        await navigator.serviceWorker.register('./sw.js');
+        await navigator.serviceWorker.ready;
+        const store = (await caches.keys()).filter((name) => name.startsWith('boite-ui-')).pop();
+        const cache = store && (await caches.open(store));
+        if (!cache) return;
+        // The core may have a later page by now than this one, with other files. It goes there with those, not before.
+        const page = await fetch('./window.html', { cache: 'reload' });
+        if (!page.ok) return;
+        const parts = new Set((await page.clone().text()).match(/\.\/assets\/window-\w+\.(js|wasm)/g));
+        const has = await Promise.all([...parts].map((part) => cache.match(part)));
+        await cache.addAll([...parts].filter((_, at) => !has[at]));
+        await cache.put('./window.html', page);
+      };
+      if (navigator.serviceWorker) keep().catch(() => {});
+    </script>
+  </body>
+</html>

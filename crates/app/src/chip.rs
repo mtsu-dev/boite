@@ -2,19 +2,21 @@
 //! it opens over the box.
 
 use crate::{
-    logo,
+    logo, menu, phone,
     sheet::{Look, Setter, press},
     theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_META, Theme, icon},
 };
 use egui::{
-    Color32, Frame, Galley, Id, Popup, PopupCloseBehavior, Pos2, Rect, RectAlign, Response, SetOpenCommand, Ui, pos2,
-    text::LayoutJob, vec2,
+    Color32, Frame, Galley, Id, Popup, PopupCloseBehavior, Pos2, Rect, RectAlign, Response, SetOpenCommand, StrokeKind,
+    Ui, pos2, text::LayoutJob, vec2,
 };
 use std::sync::Arc;
 
 const TALL: f32 = 32.0;
 const PAD: f32 = 10.0;
 const SIGN: f32 = 14.0;
+/// One under a finger: how tall it is, the air at its sides, and what is between its sign and its value.
+const PILL: (f32, f32, f32) = (40.0, 8.0, 4.0);
 const CHEVRON: f32 = 12.0;
 /// Between the parts of one, and between two of them, where the words have room and where they lack it.
 const GAP: f32 = 7.0;
@@ -107,13 +109,22 @@ impl Chip<'_> {
     }
 
     fn draw(&self, ui: &Ui, set: &Setter, at: Pos2, (said, opens, pad): (Option<Arc<Galley>>, bool, f32)) -> Response {
-        let place = Rect::from_min_size(at - vec2(0.0, TALL / 2.0), vec2(width(said.as_ref(), opens, pad), TALL));
+        let is_pill = phone::is_on(ui.ctx());
+        let (tall, gap) = if is_pill { (PILL.0, PILL.2) } else { (TALL, GAP) };
+        let wide = width(said.as_ref(), opens, pad) - if said.is_some() { GAP - gap } else { 0.0 };
+        let place = Rect::from_min_size(at - vec2(0.0, tall / 2.0), vec2(wide, tall));
+        if is_pill {
+            let ground = set.theme.foreground.gamma_multiply(0.04);
+            let line = Theme::hairline(set.theme.border);
+            ui.painter().rect(place, tall / 2.0, ground, line, StrokeKind::Inside);
+        }
         let id = known(&self.name[..self.name.find(':').unwrap_or(0)]);
         let pressed = press(ui, id, place, &self.name, Look::Drawn, set.theme);
         let is_lit = pressed.hovered() || Popup::is_id_open(ui.ctx(), Popup::default_response_id(&pressed));
         let lit = crate::motion::light(ui.ctx(), id, is_lit);
         if lit > 0.0 {
-            ui.painter().rect_filled(place, RADIUS_MD, set.theme.hover.gamma_multiply(lit));
+            let radius = if is_pill { tall / 2.0 } else { f32::from(RADIUS_MD) };
+            ui.painter().rect_filled(place, radius, set.theme.hover.gamma_multiply(lit));
         }
         let ink = self.ink.lerp_to_gamma(set.theme.foreground, lit);
         let center = pos2(place.left() + pad + SIGN / 2.0, at.y);
@@ -126,7 +137,7 @@ impl Chip<'_> {
             Sign::Logo { provider, name } => logo::show(ui, set, provider, name, center, SIGN),
         }
         if let Some(said) = said {
-            let corner = pos2(place.left() + pad + SIGN + GAP, at.y - said.size().y / 2.0);
+            let corner = pos2(place.left() + pad + SIGN + gap, at.y - said.size().y / 2.0);
             ui.painter().galley(corner, said, ink);
         }
         if opens {
@@ -161,6 +172,9 @@ pub fn least(whole: f32) -> f32 {
 /// Draws them from a point on, in a box this wide, with the most words the room allows. The first gives up the end of
 /// its value last.
 pub fn row(ui: &Ui, set: &Setter, chips: &[Chip], mut at: Pos2, (room, whole): (f32, f32)) -> Vec<Response> {
+    if phone::is_on(ui.ctx()) {
+        return pills(ui, set, chips, at, room);
+    }
     let (mut narrow, pad) = (whole <= NARROW, pad(whole));
     let lay = |written| -> Vec<_> { chips.iter().map(|chip| chip.said(set, written, f32::INFINITY)).collect() };
     let wide = |said: &[Option<Arc<Galley>>], written: Room, narrow| {
@@ -192,6 +206,25 @@ pub fn row(ui: &Ui, set: &Setter, chips: &[Chip], mut at: Pos2, (room, whole): (
     chips.iter().zip(said).map(draw).collect()
 }
 
+/// The same for a finger: each is a pill that says its value, and the first gives up the end of its own.
+fn pills(ui: &Ui, set: &Setter, chips: &[Chip], mut at: Pos2, room: f32) -> Vec<Response> {
+    let mut said: Vec<_> = chips.iter().map(|chip| chip.said(set, Room::Snug, f32::INFINITY)).collect();
+    let least = PILL.1 * 2.0 + SIGN + PILL.2;
+    let words = |said: &Option<Arc<Galley>>| said.as_ref().map_or(0.0, |said| said.size().x);
+    let wide = said.iter().map(|said| least + words(said) + APART[0]).sum::<f32>() - APART[0];
+    if let (Some(first), Some(own)) = (chips.first(), said.first().map(words))
+        && wide > room
+    {
+        said[0] = first.said(set, Room::Snug, (own - (wide - room)).max(LEAST));
+    }
+    let draw = |(chip, said): (&Chip, _)| {
+        let pressed = chip.draw(ui, set, at, (said, false, PILL.1));
+        at.x = pressed.rect.right() + APART[0];
+        pressed
+    };
+    chips.iter().zip(said).map(draw).collect()
+}
+
 /// The control that sets this.
 fn known(what: &str) -> Id {
     Id::unique(("chip", what))
@@ -202,29 +235,41 @@ pub fn open(ctx: &egui::Context, what: &str) {
     Popup::open_id(ctx, known(what).with("popup"));
 }
 
-/// The card a control opens, right over it however tall the box is. Says whether it is open.
-pub fn card(ui: &Ui, button: &Response, margin: impl Into<egui::Margin>, inside: impl FnOnce(&mut Ui)) -> bool {
-    over(ui, Popup::menu(button), RectAlign::TOP_START, margin, inside)
+/// The card a control opens, right over it however tall the box is. On a phone it is a sheet of that name, if it has
+/// one, and the margin is that at its sides. Says whether it is open.
+pub fn card(
+    ui: &Ui,
+    button: &Response,
+    name: &str,
+    margin: impl Into<egui::Margin>,
+    inside: impl FnOnce(&mut Ui),
+) -> bool {
+    over(ui, Popup::menu(button), (RectAlign::TOP_START, name), margin, inside)
 }
 
 /// The same for one that may be open before the press: that one leaves it open. It ends where its button ends.
 pub fn stays(ui: &Ui, button: &Response, margin: impl Into<egui::Margin>, inside: impl FnOnce(&mut Ui)) -> bool {
     let popup = Popup::menu(button).open_memory(button.clicked().then_some(SetOpenCommand::Bool(true)));
-    over(ui, popup, RectAlign::TOP_END, margin, inside)
+    over(ui, popup, (RectAlign::TOP_END, ""), margin, inside)
 }
 
 fn over(
     ui: &Ui,
     popup: Popup<'_>,
-    align: RectAlign,
+    (align, name): (RectAlign, &str),
     margin: impl Into<egui::Margin>,
     inside: impl FnOnce(&mut Ui),
 ) -> bool {
-    popup
+    let margin = margin.into();
+    let popup = popup
         .align(align)
         .gap(OVER)
         .frame(Frame::popup(ui.style()).corner_radius(RADIUS_LG).inner_margin(margin))
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(inside)
-        .is_some()
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    menu::within(popup, margin.left, |ui| {
+        if phone::is_on(ui.ctx()) && !name.is_empty() {
+            menu::named(ui, name, Theme::of(ui.ctx()).foreground);
+        }
+        inside(ui);
+    })
 }

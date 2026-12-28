@@ -78,6 +78,9 @@ impl App {
     pub(super) fn ask_page(&self) {
         if let Shown::Settings(page) = self.shown {
             page.asks().iter().for_each(|ask| ask.run(&self.link));
+            // The list of the pages, which a phone goes back to from any of them, says whether dictation is ready.
+            #[cfg(target_arch = "wasm32")]
+            Ask::learn::<api::speech::Read>(Empty {}).run(&self.link);
             self.ask_sights(&self.store.projects);
         }
         if self.shown == Shown::Incidents {
@@ -173,6 +176,8 @@ impl App {
         self.link.try_ask::<threads::Get>(params, move |answer| match answer {
             // The person did not ask for it: the window goes elsewhere.
             Err(problem) if returns && problem.code == code::NOT_FOUND => News::ThreadGone(thread_id, false),
+            // The window says that the machine is away, and asks again once it is back.
+            Err(problem) if problem.code == code::UNAVAILABLE => News::Done,
             answer => News::read(answer, |snapshot| News::Opened(Box::new(Conversation::from(snapshot)))),
         });
         self.requests();

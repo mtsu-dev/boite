@@ -6,7 +6,7 @@ mod scan;
 
 pub use languages::{Language, language};
 
-use crate::{sheet::Setter, theme::Theme};
+use crate::{sheet::Setter, tasks::Hand, theme::Theme};
 use egui::{
     Color32, Context, Galley, TextFormat,
     mutex::Mutex,
@@ -17,11 +17,7 @@ use scan::{Kind, scan};
 use std::{
     cell::OnceCell,
     ops::Range,
-    sync::{
-        Arc, LazyLock,
-        mpsc::{Sender, channel},
-    },
-    thread,
+    sync::{Arc, LazyLock},
 };
 
 /// A longer one stays as it is.
@@ -39,20 +35,18 @@ static ALL: LazyLock<Mutex<Vec<Known>>> = LazyLock::new(Mutex::default);
 
 type Ask = (Arc<str>, &'static Language, Context);
 
-static READER: LazyLock<Sender<Ask>> = LazyLock::new(|| {
-    let (asks, asked) = channel::<Ask>();
-    thread::spawn(move || {
-        for (text, language, ctx) in asked {
-            let spans = Arc::new(scan(&text, language));
-            let mut all = ALL.lock();
-            for known in all.iter_mut().filter(|known| Arc::ptr_eq(&known.text, &text)) {
-                known.spans = Some(spans.clone());
-            }
-            drop(all);
-            ctx.request_repaint();
+/// Without it a text has one colour.
+static READER: LazyLock<Option<Hand<Ask>>> = LazyLock::new(|| {
+    let read = |(text, language, ctx): Ask| {
+        let spans = Arc::new(scan(&text, language));
+        let mut all = ALL.lock();
+        for known in all.iter_mut().filter(|known| Arc::ptr_eq(&known.text, &text)) {
+            known.spans = Some(spans.clone());
         }
-    });
-    asks
+        drop(all);
+        ctx.request_repaint();
+    };
+    Hand::new("colours", move || read).ok()
 });
 
 /// The parts of a text, or those of what it was before more was written after it, and whether they are its own.
@@ -70,7 +64,9 @@ fn parts(ctx: &Context, text: &str, language: &'static Language) -> (Option<Arc<
     } else {
         let own: Arc<str> = text.into();
         all.push(Known { text: own.clone(), language, spans: None });
-        let _ = READER.send((own, language, ctx.clone()));
+        if let Some(reader) = &*READER {
+            reader.give((own.clone(), language, ctx.clone()));
+        }
         let mut letters: usize = all.iter().map(|known| known.text.len()).sum();
         while letters > KEPT {
             letters -= all.remove(0).text.len();

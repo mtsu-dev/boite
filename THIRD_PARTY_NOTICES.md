@@ -270,6 +270,16 @@ Ported to Rust in the same way:
    limitations under the License.
 ```
 
+## alacritty_terminal
+
+Source: https://github.com/alacritty/alacritty (`alacritty_terminal`) at
+version 0.26.0, by Christian Duerr, Joe Wilm and the Alacritty contributors,
+under Apache-2.0, whose text stands under another heading of this file.
+
+`vendor/alacritty_terminal` is that crate without the shell that it starts
+itself, as the head of its `Cargo.toml` says, and stands in the place of the
+one of crates.io for the native window.
+
 ## epaint
 
 Source: https://github.com/emilk/egui (`crates/epaint`) at version 0.38.1,

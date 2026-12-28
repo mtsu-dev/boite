@@ -1,6 +1,6 @@
 //! Where a film is, by itself or by the sound that goes with it.
 
-use std::time::Instant;
+use web_time::Instant;
 
 /// What a sound says it is behind by no more than this is the same moment, told twice.
 const SHAKES: f64 = 0.1;

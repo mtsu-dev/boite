@@ -7,7 +7,7 @@ use super::{
 use api::{
     mochis::{Ensure, Get, GetBrain, SaveBrain},
     notebooks,
-    routines::Schedule,
+    routines::{self, Schedule},
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -111,6 +111,28 @@ fn a_routine_says_when_it_comes_before_it_is_kept() {
 }
 
 #[test]
+fn the_brief_that_boite_made_is_changed_from_what_it_is() {
+    let Some(core) = Core::paced("whole-brief", 0) else { return };
+    let id = core.mochi("Olive", None);
+    let brief = || core.call::<Get>(json!({})).routines.into_iter().find(|one| one.builtin.is_some());
+    if brief().is_none() {
+        core.call::<routines::Save>(json!({ "value": {
+            "agentId": id, "name": "Morning brief", "prompt": "/say Fine.", "enabled": true, "builtin": "morning",
+            "schedule": { "kind": "daily", "time": "09:00", "timezone": "UTC" },
+        } }));
+    }
+    let mut window = core.window();
+    window.press("Olive, Done");
+    window.click("Info");
+    window.click("Edit");
+    window.fill("At", "08:15");
+    window.reach("Save");
+    let is_new = |one: routines::Routine| matches!(one.schedule, Schedule::Daily { time, .. } if time == "08:15");
+    window.until("the new time", |_| brief().is_some_and(is_new));
+    window.see("Morning brief");
+}
+
+#[test]
 fn a_new_session_reads_the_note_and_a_notebook_opens() {
     let Some(core) = Core::paced("whole-session", 0) else { return };
     let olive = core.mochi("Olive", None);
@@ -198,7 +220,7 @@ fn speed_of_the_settings_of_a_mochi() {
     core.mochi("Basil", None);
     for nth in 0..3 {
         let schedule = json!({ "kind": "interval", "everyMinutes": 600 });
-        core.call::<api::routines::Save>(json!({ "value": {
+        core.call::<routines::Save>(json!({ "value": {
             "agentId": olive, "name": format!("Round {nth}"), "prompt": "/say Fine.", "enabled": true, "schedule": schedule,
         } }));
         core.call::<api::triggers::Save>(json!({ "value": {

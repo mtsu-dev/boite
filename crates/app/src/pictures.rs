@@ -9,7 +9,7 @@ mod viewer;
 
 pub use viewer::{Seen, Viewer};
 
-use crate::{link::Link, shown, store::Conversation, store::News, theme::Theme};
+use crate::{link::Link, shown, store::Conversation, store::News, tasks, theme::Theme};
 use api::{
     MessageId, Problem,
     artifacts::{self, CopyParams, SIZES},
@@ -23,7 +23,7 @@ use egui::{
 };
 use image::imageops::FilterType;
 use shapes::{Shapes, Size};
-use std::{collections::HashMap, io, path::Path, thread};
+use std::{collections::HashMap, io, path::Path};
 
 /// So many frames after it was last drawn, a picture goes.
 const KEPT: u64 = 120;
@@ -229,7 +229,7 @@ fn apart(
     if !bytes.as_deref().is_some_and(shapes::is) {
         return then(bytes);
     }
-    thread::spawn(move || news(then(bytes)));
+    tasks::aside(move || news(then(bytes)));
     News::Inside
 }
 

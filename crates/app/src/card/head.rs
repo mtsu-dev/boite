@@ -78,7 +78,9 @@ pub fn head(
     let after = After::of(view, card, (counts, open, gone, away));
     let ink = if gone { theme.muted } else { theme.foreground };
     let name = |wide| set.line(&project.name, Theme::text(Face::Title, TEXT_TITLE, ink), wide);
-    let (whole, host) = (name(f32::INFINITY), open.twin.then(|| meta(set, view.machines.name(view.seat), theme.muted)));
+    // A finger points at no sign to read which machine it stands for.
+    let is_named = open.twin || crate::phone::is_on(ui.ctx()) && view.machines.tells(view.seat);
+    let (whole, host) = (name(f32::INFINITY), is_named.then(|| meta(set, view.machines.name(view.seat), theme.muted)));
     let beside = host.as_ref().map_or(0.0, |host| 8.0 + host.size().x);
     let end = if room.0 < 240.0 { rect.right() } else { rect.right() - MORE };
     let mut pills = Pills { ui, view, project: project.id, right: end, middle, away, pressed: None };
@@ -170,14 +172,16 @@ fn more(ui: &Ui, view: &View, (project, open): (&Project, Open), at: Pos2, order
     ui.painter().rect_filled(Rect::from_center_size(at, vec2(32.0, 32.0)), RADIUS_MD, set.theme.card);
     let name = set.words.fill(ACTIONS_OF, &project.name);
     let more = menu::slight(ui, set, id(project.id).with("more"), at, (icon::MORE, 15.0), &name);
-    menu::under(&more, |ui| actions(ui, view, (project, open), orders));
+    menu::about(&more, &project.name, |ui| actions(ui, view, (project, open), orders));
 }
 
-/// Under the pointer, or once the keyboard is on the name or on its button.
+/// Under the pointer, or once the keyboard is on the name or on its button. A finger points at nothing: a phone always has
+/// it.
 fn is_pointed(ui: &Ui, id: Id, rect: Rect) -> bool {
     let focused = ui.memory(|memory| memory.focused());
     // What takes a conversation has nothing to press.
-    ui.rect_contains_pointer(rect) && !DragAndDrop::has_any_payload(ui.ctx())
+    crate::phone::is_on(ui.ctx())
+        || ui.rect_contains_pointer(rect) && !DragAndDrop::has_any_payload(ui.ctx())
         || focused.is_some_and(|focused| [id, id.with("more")].contains(&focused))
         || Popup::is_id_open(ui.ctx(), id.with("more").with("popup"))
         || menu::is_beside(ui, id)

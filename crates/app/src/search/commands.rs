@@ -5,6 +5,7 @@ use crate::{
     chords::{self, Command},
     incidents,
     palette::Line,
+    phone,
     spelling::{answers, rank},
     texts::{ALL_PROJECTS, COMMANDS, Text},
     theme::icon,
@@ -101,7 +102,10 @@ pub fn commands<'a>(view: &View<'a>, written: &str, here: bool) -> Vec<Line<'a>>
     let line =
         |mark, name| Line { group: words.say(COMMANDS), goes: RUNS, mark, title: words.say(name), ..Line::default() };
     let offered = chords::ALL.iter().chain(chords::KEYLESS).filter(|command| here || !command.here);
-    let offered = offered.filter(|command| !["palette", chords::WHEEL].contains(&command.id));
+    // On a phone the list is a page of its own: there is nothing to show or hide.
+    let is_phone = phone::is_on(view.set.ctx);
+    let offered = offered
+        .filter(|command| !["palette", chords::WHEEL].contains(&command.id) && !(is_phone && command.id == "sidebar"));
     let mut found: Vec<_> = offered
         .filter_map(|command| {
             let name = name(command, view);

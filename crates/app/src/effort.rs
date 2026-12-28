@@ -2,7 +2,7 @@
 
 use crate::{
     app::{Order, View},
-    chip,
+    chip, menu, phone,
     sheet::{Look, press},
     texts::{DEFAULT, EFFORT, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
@@ -21,8 +21,6 @@ const SPEED: Text = Text("Response speed", "Vitesse de réponse");
 const WIDE: f32 = 248.0;
 const TRACK: f32 = 34.0;
 const THUMB: f32 = 13.0;
-/// From the end of the track to the first stop.
-const END: f32 = 15.0;
 
 /// The levels of a model, and the one a choice is at: none while the agent keeps its own.
 pub struct Levels<'a> {
@@ -58,17 +56,20 @@ pub fn card(
     orders: &mut Vec<Order>,
 ) {
     let levels = Levels::of(model, choice);
-    chip::card(ui, button, vec2(12.0, 11.0), |ui| {
-        ui.set_width(WIDE);
-        let head = ui.allocate_response(vec2(WIDE, 28.0), Sense::hover()).rect;
+    let is_phone = phone::is_on(ui.ctx());
+    let (sides, high, track) = if is_phone { (16.0, 44.0, 44.0) } else { (12.0, 28.0, TRACK) };
+    chip::card(ui, button, view.set.words.say(EFFORT), vec2(sides, 11.0), |ui| {
+        let wide = menu::wide(ui, WIDE);
+        ui.set_width(wide);
+        let head = ui.allocate_response(vec2(wide, high), Sense::hover()).rect;
         if let Some((speed, on)) = speed(model, choice) {
             faster(ui, view, head, speed, on, |speed| {
                 orders.push(Order::Choose(composer::Choice { speed, ..choice.clone() }))
             });
         }
         let Some(levels) = &levels else { return };
-        ui.add_space(10.0);
-        let track = ui.allocate_response(vec2(WIDE, TRACK), Sense::hover()).rect;
+        ui.add_space(if is_phone { 0.0 } else { 10.0 });
+        let track = ui.allocate_response(vec2(wide, track), Sense::hover()).rect;
         if let Some(at) = slide(ui, view, (head, track), levels) {
             let effort = Some(levels.all[at].id.clone());
             orders.push(Order::Choose(composer::Choice { effort, ..choice.clone() }));
@@ -114,12 +115,14 @@ fn slide(ui: &Ui, view: &View, (head, track): (Rect, Rect), levels: &Levels) -> 
     if ui.memory(|memory| memory.focused()) != Some(id) {
         lever.request_focus();
     }
+    // From the end of the track to the first stop.
+    let end = track.height() / 2.0 - 2.0;
     let stop = |at: usize| {
         let share = if last == 0 { 0.5 } else { at as f32 / last as f32 };
-        pos2(lerp(track.left() + END..=track.right() - END, share), track.center().y)
+        pos2(lerp(track.left() + end..=track.right() - end, share), track.center().y)
     };
     let under = |pointer: Pos2| {
-        let share = (pointer.x - track.left() - END) / (track.width() - END * 2.0);
+        let share = (pointer.x - track.left() - end) / (track.width() - end * 2.0);
         (share.clamp(0.0, 1.0) * last as f32).round() as usize
     };
     let held = (lever.dragged() || lever.is_pointer_button_down_on())
@@ -131,7 +134,13 @@ fn slide(ui: &Ui, view: &View, (head, track): (Rect, Rect), levels: &Levels) -> 
     let ink = if hovered.is_some() { theme.suggestion } else { theme.foreground };
     let title = set.line(levels.name(view, hovered.or(at)), Theme::text(Face::Medium, TEXT_BODY, ink), WIDE);
     ui.painter().galley(head.center() - title.size() / 2.0, title, ink);
-    ui.painter().rect(track, 17, theme.active, Theme::hairline(theme.active.blend(theme.border)), StrokeKind::Inside);
+    ui.painter().rect(
+        track,
+        track.height() / 2.0,
+        theme.active,
+        Theme::hairline(theme.active.blend(theme.border)),
+        StrokeKind::Inside,
+    );
     if let Some(at) = at {
         fill(ui, theme, track, stop(at).x, if last == 0 { 1.0 } else { at as f32 / last as f32 });
     }
@@ -150,13 +159,18 @@ fn slide(ui: &Ui, view: &View, (head, track): (Rect, Rect), levels: &Levels) -> 
         }
     }
     if let Some(at) = at {
-        let radius = if held.is_some() { THUMB * 0.92 } else { THUMB };
+        let radius = if held.is_some() { thumb(track) * 0.92 } else { thumb(track) };
         ui.painter().circle(stop(at), radius, Color32::WHITE, Theme::hairline(theme.border));
     }
     moved(ui, &lever, levels.at, last).or_else(|| {
         let left = lever.drag_stopped() || lever.clicked();
         left.then(|| lever.interact_pointer_pos().map(under)).flatten().filter(|to| Some(*to) != levels.at)
     })
+}
+
+/// Half of what is taken hold of, in a track as tall as this.
+fn thumb(track: Rect) -> f32 {
+    if track.height() > TRACK { THUMB + 1.0 } else { THUMB }
 }
 
 /// Where the arrows take it.
@@ -182,7 +196,9 @@ fn moved(ui: &Ui, lever: &Response, at: Option<usize>, last: usize) -> Option<us
 
 /// The part of the track up to the thumb, which lights up with the level.
 fn fill(ui: &Ui, theme: &Theme, track: Rect, to: f32, share: f32) {
-    let place = Rect::from_min_max(track.min + Vec2::splat(4.0), pos2(to + THUMB, track.bottom() - 4.0));
+    let round = thumb(track);
+    let edge = track.height() / 2.0 - round;
+    let place = Rect::from_min_max(track.min + Vec2::splat(edge), pos2(to + round, track.bottom() - edge));
     let light = 0.4 + 0.6 * share;
     let shadow = Shadow {
         offset: [0, 0],
@@ -190,19 +206,19 @@ fn fill(ui: &Ui, theme: &Theme, track: Rect, to: f32, share: f32) {
         spread: 1,
         color: theme.accent.gamma_multiply(0.1 + 0.55 * share),
     };
-    ui.painter().add(shadow.as_shape(place, 13));
+    ui.painter().add(shadow.as_shape(place, round));
     let (from, end) = (theme.accent.gamma_multiply(light * 0.45), theme.accent.gamma_multiply(light));
     // The ground first: the light of the halo is under it, and must not show through.
-    ui.painter().rect_filled(place, 13, theme.surface_2.blend(theme.active));
+    ui.painter().rect_filled(place, round, theme.surface_2.blend(theme.active));
     let color = |x: f32| from.lerp_to_gamma(end, (x - place.left()) / place.width());
     let mut mesh = Mesh::default();
     mesh.colored_vertex(place.center(), color(place.center().x));
     let arc = |middle: f32, first: usize| {
         (first..=first + 24).map(move |step| {
-            pos2(middle, place.center().y) + THUMB * Vec2::angled(step as f32 / 48.0 * TAU - FRAC_PI_2)
+            pos2(middle, place.center().y) + round * Vec2::angled(step as f32 / 48.0 * TAU - FRAC_PI_2)
         })
     };
-    let points: Vec<Pos2> = arc(place.right() - THUMB, 0).chain(arc(place.left() + THUMB, 24)).collect();
+    let points: Vec<Pos2> = arc(place.right() - round, 0).chain(arc(place.left() + round, 24)).collect();
     for point in &points {
         mesh.colored_vertex(*point, color(point.x));
     }

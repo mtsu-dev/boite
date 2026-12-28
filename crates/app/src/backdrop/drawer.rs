@@ -5,14 +5,14 @@ use super::{
     hue::paint,
     pen::{Pen, Sheet},
 };
+use crate::tasks;
 use egui::{ColorImage, Context};
 use std::{
     io,
     sync::{
         Arc,
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, channel},
     },
-    thread,
 };
 use vello_cpu::Pixmap;
 
@@ -26,7 +26,7 @@ pub struct Asked {
 }
 
 pub struct Drawer {
-    asks: Sender<Asked>,
+    asks: tasks::Hand<Asked>,
     drawn: Receiver<ColorImage>,
     pub is_busy: bool,
 }
@@ -34,14 +34,11 @@ pub struct Drawer {
 impl Drawer {
     /// It ends when this goes.
     pub fn new(ctx: &Context) -> io::Result<Self> {
-        let ((asks, asked), (gives, drawn), ctx) = (channel::<Asked>(), channel(), ctx.clone());
-        thread::Builder::new().name("backdrop".into()).spawn(move || {
+        let ((gives, drawn), ctx) = (channel(), ctx.clone());
+        let asks = tasks::Hand::new("backdrop", || {
             let mut hand = None;
-            for asked in asked {
-                if gives.send(draw(&mut hand, &asked)).is_err() {
-                    return;
-                }
-                if asked.wakes {
+            move |asked: Asked| {
+                if gives.send(draw(&mut hand, &asked)).is_ok() && asked.wakes {
                     ctx.request_repaint();
                 }
             }
@@ -51,7 +48,7 @@ impl Drawer {
 
     pub fn ask(&mut self, asked: Asked) {
         // One that is gone never says that it is done: the last picture stays.
-        self.is_busy = self.asks.send(asked).is_ok();
+        self.is_busy = self.asks.give(asked);
     }
 
     pub fn take(&mut self) -> Option<ColorImage> {

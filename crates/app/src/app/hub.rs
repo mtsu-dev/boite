@@ -3,7 +3,7 @@
 //!
 //! A machine is known by its seat: a project or a conversation can have the same id on two of them.
 
-use super::{App, Machines, Order, Shown};
+use super::{App, Machines, Order, Shown, standing};
 use crate::{
     ask::Ask,
     composer::Composer,
@@ -14,13 +14,13 @@ use crate::{
     drafts::{Drafts, Wish},
     home,
     incidents::Register,
-    kept::{Past, copy::Copy},
+    kept::Past,
     link::Link,
     mochis::Sheet,
     notices::{Known, Looks},
     pages::Pages,
     panel::Panel,
-    store::{Change, News, Store},
+    store::{News, Store},
     terminal::Drawer,
     words::Words,
 };
@@ -30,7 +30,8 @@ use api::{
     group::{Get, Group, Machine},
 };
 use egui::{Context, Event, PointerButton};
-use std::{collections::HashSet, iter::once, mem, path::Path, time::Instant};
+use std::{collections::HashSet, iter::once, mem, path::Path};
+use web_time::Instant;
 
 /// Which machine. No number is given twice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -119,10 +120,12 @@ impl Side {
 
     /// After it, what is written there and not kept yet goes on.
     fn tend(&mut self, ctx: &Context, home: &Path) {
-        if self.seat != HOME {
-            let core = self.store.core.clone();
-            self.store.copies(ctx, &self.link, || far::folder(home, &core));
+        if let Some(folder) = standing::folder(home, (self.seat, &self.store.core)) {
+            self.store.copies(ctx, &self.link, || Some(folder.clone()));
         }
+        let now = ctx.input(|input| input.time);
+        let file = standing::unsent(home, (self.seat, &self.store.core));
+        self.composer.hold(ctx, now, (&self.link, !self.store.connected), file);
         self.store.shells.sweep();
         self.composer.keep(ctx, &self.link, Shown::Nothing);
         self.composer.tend(ctx, &self.link, Shown::Nothing);
@@ -243,10 +246,7 @@ impl App {
 
     pub(super) fn after_beside(&mut self, ctx: &Context) {
         self.hub.sides.iter_mut().for_each(|side| side.tend(ctx, &self.folder));
-        if self.hub.seat != HOME {
-            let core = self.store.core.clone();
-            self.store.copies(ctx, &self.link, || far::folder(&self.folder, &core));
-        }
+        self.keep_front(ctx);
     }
 
     /// Nobody has anything of theirs in front.
@@ -313,10 +313,7 @@ impl App {
         let mut composer = Composer::default();
         let own = far::folder(&self.folder, &machine.core_id);
         composer.drafts = own.as_deref().map_or_else(Drafts::default, Drafts::new);
-        link.aside(move || match own.and_then(|folder| Copy::read(&folder)) {
-            Some(copy) => Change::Copy(copy.into()).into(),
-            None => News::Done,
-        });
+        standing::recall(&link, &self.folder, (Seat(self.hub.last), &machine.core_id));
         let store = Store {
             core: machine.core_id.clone(),
             machine: machine.name.clone(),

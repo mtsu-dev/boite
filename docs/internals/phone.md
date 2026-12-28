@@ -602,12 +602,12 @@ core behind it; both are skipped. A registration that fails is one
 
 ## What is cached, and what never is
 
-Each build uses `boite-ui-v8-<build id>`, where the build ID hashes the asset
+Each build uses `boite-ui-v9-<build id>`, where the build ID hashes the asset
 filenames. Vite stamps it into `dist/sw.js` before compression. Activation
 removes the older `boite-ui-` caches with their hashed assets, but for the last
 one: a phone whose core takes more than 100 ms to answer opens on the shell it
 has, so after an update that page still asks for files that the core no longer
-has. Other applications' caches are left alone. Development uses unstamped `boite-ui-v8`.
+has. Other applications' caches are left alone. Development uses unstamped `boite-ui-v9`.
 
 | Request | Rule |
 |---|---|

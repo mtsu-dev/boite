@@ -1,6 +1,6 @@
 //! A window that speaks to two machines or more, each with a real core.
 
-use super::{Core, opens_at, program, run, told::Desk};
+use super::{Core, composer::give, opens_at, program, run, told::Desk};
 use api::{Empty, devices, group};
 use app::notices::Heard;
 use client::Client;
@@ -211,6 +211,13 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     window.until("what becomes of a message", |window| {
         window.get_by_role(Role::MultilineTextInput).accesskit_node().placeholder() == Some("Sends when Attic is back")
     });
+    // A file waits as the words do.
+    fs::write(core.folder.join("site/notes.md"), "# Notes").unwrap();
+    give(&mut window, &core, "notes.md");
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("Read them");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.gone("Remove notes.md");
+    window.see("Read them");
     // What was said stays, and the first one goes on.
     window.see("Hello from there");
     window.click("Here");
@@ -218,6 +225,10 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     other.returns();
     window.until("the machine again", |window| window.query_all_by_label_contains("Attic is offline").next().is_none());
     window.click("There");
+    window.until("the file with its words", |window| {
+        ["Read them", "notes.md"].iter().all(|said| window.query_all_by_label_contains(said).next().is_some())
+    });
+    window.gone("Stop");
     window.ask("Back again");
 }
 

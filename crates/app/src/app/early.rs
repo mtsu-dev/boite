@@ -30,7 +30,7 @@ impl App {
             return;
         }
         for (shown, prompt, now) in mem::take(&mut self.early) {
-            self.composer.drafts.of(shown).freed(&prompt.id);
+            let prompt = self.composer.drafts.of(shown).freed(&prompt.id).map_or(prompt, Box::new);
             let own = shown.thread().and_then(|thread| commands::beside(&self.store, thread, &prompt.text));
             let order = match own.filter(|_| prompt.attachments.is_empty()) {
                 None => Order::Send(shown, prompt, now),
@@ -49,8 +49,8 @@ impl App {
     pub(super) fn give_up_early(&mut self) {
         for (shown, prompt, _) in mem::take(&mut self.early).into_iter().rev() {
             let written = self.composer.drafts.of(shown);
-            written.freed(&prompt.id);
-            written.back(*prompt);
+            let prompt = written.freed(&prompt.id).unwrap_or(*prompt);
+            written.back(prompt);
         }
     }
 }

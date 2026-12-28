@@ -6,7 +6,7 @@ use crate::{
     app::Order,
     form::Form,
     sheet::{Look, ring},
-    texts::{ALLOW, CANCEL, SAVE, Text},
+    texts::{ALLOW, CANCEL, NEW, SAVE, Text},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
 };
 use api::plugins::{
@@ -17,7 +17,6 @@ use serde_json::json;
 
 const ASKS: Text = Text("{} wants to access your Boite", "{} veut accéder à votre Boite");
 const REACHES: Text = Text("What {} may reach", "Ce que {} peut atteindre");
-const NEW: Text = Text("New", "Nouveau");
 const PROGRAM: Text = Text("Runs a program on this machine", "Lance un programme sur la machine");
 const PROGRAM_ABOUT: Text = Text(
     "It runs with Boite's rights. It cannot be unticked: the plugin does not work without it.",

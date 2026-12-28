@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    player::{BRIEF, hear, whole},
+    *,
+};
+use std::sync::mpsc::channel;
 
 #[test]
 fn a_piece_goes_at_the_rate_of_the_speakers() {

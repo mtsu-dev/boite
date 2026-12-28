@@ -13,8 +13,8 @@ use std::{
         atomic::{AtomicU64, Ordering::Relaxed},
     },
     thread::{self, Thread},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LOG: &str = "shell-error.log";
 /// There when the last window broke, until the next one said so.
@@ -64,7 +64,7 @@ fn reason(payload: &(dyn Any + Send)) -> String {
 /// Adds this to what went wrong.
 pub fn write(folder: &Path, what: &str) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let version = super::finder::release();
+    let version = super::release();
     let line = format!("[unix {now}] Boite {version} on {}: {what}\n", std::env::consts::OS);
     let written = fs::create_dir_all(folder)
         .and_then(|()| File::options().create(true).append(true).open(folder.join(LOG)))

@@ -14,7 +14,7 @@ pub mod triggers;
 
 use dress::Dress;
 pub use engine::ENGINE;
-pub use new::NEW;
+pub use new::{NEW, WELCOME};
 pub use rules::{MORNING, notifies};
 
 use super::{Here, builtin, head, moves};
@@ -23,6 +23,7 @@ use crate::{
     ask::Ask,
     form::{self, Form, Written},
     models::Picker,
+    phone,
     sheet::{Look, icon_button},
     texts::{ACTIVE, ARCHIVED, CANCEL, PAUSED, SETTINGS_OF, STATUS, Text},
     theme::{Face, Theme, icon},
@@ -148,7 +149,8 @@ impl Sheet {
             What::Routine(..) | What::Trigger(..) => name,
             What::Settings(_) => words.fill(SETTINGS_OF, name),
         };
-        let (top, place) = place.split_top_bottom_at_y(place.top() + BAR);
+        let (top, place) =
+            place.split_top_bottom_at_y(place.top() + if phone::is_on(ui.ctx()) { phone::HEAD } else { BAR });
         let loses = wakes.is_written().then_some(triggers::DISCARDS);
         let loses = loses.or_else(|| cards.is_written().then_some(domains::DISCARDS));
         *leaves &= loses.is_some();
@@ -180,7 +182,7 @@ impl Sheet {
                         let routine = here.known.routines.iter().find(|routine| Some(routine.id) == one);
                         *plan = Some(routine.map_or_else(|| routines::Plan::new(first), routines::Plan::of));
                     }
-                    routines::show(form, &here, plan);
+                    routines::show(form, &here, one, plan);
                 }
                 What::Trigger(_, one) => {
                     let Some(here) = view.mochi() else {
@@ -201,7 +203,7 @@ impl Sheet {
                         rules::rights(form, &here);
                     }
                     rules::writes(form, &here);
-                    routines::show(form, &here, plan);
+                    routines::show(form, &here, None, plan);
                     triggers::show(form, &here, wakes);
                     connectors::show(form, &here, uses);
                     runs::show(form, &here, pickers);

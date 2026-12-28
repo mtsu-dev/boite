@@ -62,10 +62,10 @@ enum Origin {
 }
 
 impl Origin {
-    fn read(&self) -> io::Result<Vec<u8>> {
+    async fn read(&self) -> io::Result<Vec<u8>> {
         match self {
             Self::Disk(path) => std::fs::read(path),
-            Self::Core(core, source) => brought(core, source),
+            Self::Core(core, source) => brought(core, source).await,
         }
     }
 }
@@ -329,8 +329,8 @@ impl Pane for File {
             if let Some(Ok(FileContent { content: Content::Image(_), .. })) = &pane.content
                 && let Some(from) = pane.origin(asks)
             {
-                let read = move || picture::read(from.read().ok()?);
-                asks.aside::<Self, _>(read, |pane, found, _| pane.picture.came(found));
+                let read = move || async move { picture::read(from.read().await.ok()?) };
+                asks.later::<Self, _, _>(read, |pane, found, _| pane.picture.came(found));
             }
         });
         asks.link.try_ask::<Read>(params, heard);

@@ -2,6 +2,7 @@
 //! time or guessed.
 
 mod bar;
+mod finger;
 mod marks;
 mod opening;
 mod place;
@@ -14,6 +15,7 @@ use crate::{
     edits, lit,
     mochis::Here,
     motion::{Arrival, arrive},
+    phone,
     rail::{Rail, WIDE},
     runs::Fold,
     said::{self, How, Reads, Scene, Shapes},
@@ -27,6 +29,7 @@ use crate::{
 };
 use api::{MessageId, ThreadId, TurnId, threads::Phase};
 use egui::{EventFilter, Id, Key, Pos2, Rect, Role::Label, Sense, Ui, WidgetInfo, pos2, vec2};
+use finger::Finger;
 use marks::{Marks, Spots};
 use place::{Place, arrange};
 use shown::{Shown, scored};
@@ -83,6 +86,7 @@ pub struct Timeline {
     pub crew: bool,
     /// How far a page in an answer was scrolled past its end: the pointer over it is not ours.
     pushed: f32,
+    finger: Finger,
     /// How many older messages came since it was drawn.
     older: usize,
     /// The words that a person looks for in it.
@@ -218,7 +222,9 @@ impl Timeline {
         let Some(open) = &store.open else { return };
         self.waits = None;
         let view = ui.max_rect();
-        let width = (view.width() - 2.0 * WIDE - 8.0).min(Theme::column(ui.ctx()));
+        // A phone has no rail.
+        let beside = if phone::is_on(ui.ctx()) { 27.0 } else { WIDE + 4.0 };
+        let width = (view.width() - 2.0 * beside).min(Theme::column(ui.ctx()));
         if self.thread != Some(open.thread) {
             let score = self.score.as_ref().map(|_| Score::default());
             let (atlas, wave, goal) = (self.atlas, self.wave, self.goal);
@@ -493,8 +499,10 @@ impl Timeline {
         if held > 0.0 && ui.input(|input| input.key_pressed(Key::End)) {
             self.go_to_end();
         }
+        let taken = self.thread.map_or(0.0, |thread| self.finger.takes(ui, view, own(thread)));
+        let pushed = pushed + taken;
         let keyed = crate::wheel::keyed(ui.ctx());
-        let mut goes = false;
+        let mut goes = taken != 0.0;
         let moved = ui.input(|input| {
             let keys = input.num_presses(Key::PageUp) as f32 - input.num_presses(Key::PageDown) as f32;
             let lines = input.num_presses(Key::ArrowUp) as f32 - input.num_presses(Key::ArrowDown) as f32;
@@ -502,7 +510,7 @@ impl Timeline {
             let taken = over.is_some_and(|at| self.strips.values_mut().any(|strip| strip.scroll(at, by)));
             // The wheel took them where the pointer is over a page.
             let own = if over.is_some() && keyed { 0.0 } else { keys * page + lines * held };
-            goes = over.is_some() && !taken && by != 0.0;
+            goes |= over.is_some() && !taken && by != 0.0;
             pushed + own + if over.is_some() && !taken { by } else { 0.0 }
         });
         if goes {

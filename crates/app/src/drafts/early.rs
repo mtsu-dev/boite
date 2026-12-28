@@ -14,7 +14,7 @@ use api::{
 use serde_json::Value;
 
 pub(super) struct Early {
-    item: Queued,
+    pub(super) item: Queued,
     /// What its conversation is to begin with, once that is asked for.
     on: Option<On>,
 }
@@ -33,9 +33,9 @@ impl Written {
         self.due = Some(0.0);
     }
 
-    /// It goes, or comes back in the box.
-    pub fn freed(&mut self, id: &str) {
-        self.take_early(id);
+    /// It goes, or comes back in the box. Gives it with the names that its files have by now.
+    pub fn freed(&mut self, id: &str) -> Option<Queued> {
+        self.take_early(id).map(|early| early.item)
     }
 
     fn take_early(&mut self, id: &str) -> Option<Early> {

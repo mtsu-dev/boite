@@ -5,10 +5,10 @@ use crate::{
     app::{Order, View},
     choices,
     effort::Levels,
-    logo,
+    logo, phone,
     sheet::{Look, icon_button, press},
     texts::{EFFORT, Text},
-    theme::{CONTROL_HEAD, Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
+    theme::{CONTROL_HEAD, Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
 };
 use api::{
     composer::Choice,
@@ -28,6 +28,12 @@ const NO_MODELS_AT_ALL: Text = Text(
 const OLD_MODELS: Text = Text("Legacy models", "Anciens modèles");
 const NO_LEVELS: Text = Text("This model has no effort levels", "Ce modèle n'a pas de niveaux d'effort");
 const LINE: f32 = 34.0;
+/// The same for a finger.
+const FINGER: f32 = 48.0;
+
+fn high(ui: &Ui) -> f32 {
+    if phone::is_on(ui.ctx()) { FINGER } else { LINE }
+}
 
 /// A model in a list, and what is said of it there.
 struct Entry<'a> {
@@ -112,9 +118,10 @@ impl Picker {
     /// A model with its star and, under the one in use, its levels of effort.
     fn entry(&mut self, ui: &mut Ui, view: &View, choice: &Choice, entry: &Entry, orders: &mut Vec<Order>) {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let place = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
+        let place = ui.allocate_response(vec2(ui.available_width(), high(ui)), Sense::hover()).rect;
         if ui.is_rect_visible(place) {
-            let star = pos2(place.right() - 15.0, place.center().y);
+            let is_phone = phone::is_on(ui.ctx());
+            let star = pos2(place.right() - if is_phone { 22.0 } else { 15.0 }, place.center().y);
             let line = place.with_max_x(place.right() - CONTROL_HEAD);
             let id = ui.scope_id().with((&entry.agent.id, entry.id));
             let pressed = press(ui, id, line, entry.name, Look::Drawn, theme);
@@ -128,7 +135,11 @@ impl Picker {
                 let check = set.icon(icon::CHECK, 14.0, theme.accent_text);
                 ui.painter().galley(sign - check.size() / 2.0, check, theme.accent_text);
             }
-            let name = set.line(entry.name, Theme::text(Face::Text, TEXT_BODY, theme.foreground), line.width() - 56.0);
+            let name = set.line(
+                entry.name,
+                Theme::text(Face::Text, phone::grown(ui.ctx()).1, theme.foreground),
+                line.width() - 56.0,
+            );
             ui.painter().galley(pos2(place.left() + 30.0, sign.y - name.size().y / 2.0), name, theme.foreground);
             if !entry.on && entry.model.is_some_and(|model| model.effort.is_some()) {
                 let zap = set.icon(icon::ZAP, 12.0, theme.muted);
@@ -163,8 +174,11 @@ pub(super) fn levels(ui: &mut Ui, view: &View, model: &Model, choice: &Choice, o
     let Some(levels) = Levels::of(model, choice) else {
         return note(ui, view, words.say(NO_LEVELS));
     };
-    let line = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
-    let middle = line.top() + 15.0;
+    let line = ui.allocate_response(vec2(ui.available_width(), high(ui)), Sense::hover()).rect;
+    let is_phone = phone::is_on(ui.ctx());
+    let middle = if is_phone { line.center().y } else { line.top() + 15.0 };
+    // Half of its height, and the air at its sides.
+    let (half, air) = if is_phone { (22.0, 14.0) } else { (13.0, 10.0) };
     let zap = set.icon(icon::ZAP, 12.0, theme.muted);
     ui.painter().galley(pos2(line.left() + 30.0, middle - zap.size().y / 2.0), zap, theme.muted);
     let of = set.line(words.say(EFFORT), Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
@@ -174,7 +188,7 @@ pub(super) fn levels(ui: &mut Ui, view: &View, model: &Model, choice: &Choice, o
         let on = levels.at == Some(at);
         let name = words.level(level);
         let said = set.line(name, Theme::text(Face::Medium, TEXT_META, theme.foreground), f32::INFINITY);
-        let place = Rect::from_min_size(pos2(left, middle - 13.0), vec2(said.size().x + 20.0, 26.0));
+        let place = Rect::from_min_size(pos2(left, middle - half), vec2(said.size().x + 2.0 * air, 2.0 * half));
         left = place.right() + 2.0;
         if on {
             ui.painter().rect_filled(place, RADIUS_MD, theme.accent_soft);
@@ -189,7 +203,7 @@ pub(super) fn levels(ui: &mut Ui, view: &View, model: &Model, choice: &Choice, o
 /// The line that opens and closes the older models.
 fn older(ui: &mut Ui, view: &View, open: bool) -> bool {
     let (set, theme, name) = (view.set, view.set.theme, view.set.words.say(OLD_MODELS));
-    let place = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
+    let place = ui.allocate_response(vec2(ui.available_width(), high(ui)), Sense::hover()).rect;
     let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
     let said = set.line(name, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
     ui.painter().galley(pos2(place.left() + 30.0, place.center().y - said.size().y / 2.0), said, theme.muted);

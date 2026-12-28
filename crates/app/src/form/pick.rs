@@ -40,8 +40,9 @@ impl Form<'_> {
     ) -> Option<T> {
         let muted = self.view.set.theme.muted;
         let sign = self.signs.map_or(0.0, |(_, wide)| wide + SIGN);
-        let sizes: Vec<_> =
-            all.iter().map(|(_, text)| self.choice(text, muted).size().x + self.around() + sign).collect();
+        // On a phone they share the width of the card: it is enough that they fit there.
+        let around = if self.is_phone() { 14.0 } else { self.around() };
+        let sizes: Vec<_> = all.iter().map(|(_, text)| self.choice(text, muted).size().x + around + sign).collect();
         if track_wide(&sizes) > room.min(self.wide()) {
             self.signs = None;
             self.menu(name, about, all, at)
@@ -187,7 +188,9 @@ impl Form<'_> {
         at: T,
         sizes: &[f32],
     ) -> Option<T> {
-        let (wide, tall) = (track_wide(sizes), self.track());
+        let sizes: Vec<_> =
+            sizes.iter().map(|size| size + if self.is_phone() { self.around() - 14.0 } else { 0.0 }).collect();
+        let (wide, tall) = (track_wide(&sizes), self.track());
         let (face, size) = if self.small { (Face::Text, TEXT_BODY) } else { (Face::Medium, TEXT_HEAD) };
         let ink = self.view.set.theme.foreground;
         let named = self.view.set.line(name, Theme::text(face, size, ink), f32::INFINITY).size().x;
@@ -198,9 +201,13 @@ impl Form<'_> {
             Rect::from_center_size(rect.center(), vec2(wide, tall))
         } else {
             self.line(name, about, 0.0);
+            if self.is_phone() {
+                let place = self.more(46.0 + 14.0);
+                return self.spread_over(place.with_max_y(place.top() + 46.0), (name, Role::RadioButton), all, at);
+            }
             Rect::from_min_size(self.more(tall + 14.0).min, vec2(wide, tall))
         };
-        self.segments(track, (name, Role::RadioButton), all, at, sizes)
+        self.segments(track, (name, Role::RadioButton), all, at, &sizes)
     }
 
     /// How tall the track is here, and what is around each name in it.
@@ -224,6 +231,17 @@ impl Form<'_> {
     pub fn tabs_over<T: Copy + PartialEq>(&mut self, track: Rect, name: &str, all: &[(T, String)], at: T) -> Option<T> {
         let each = (track.width() - track_wide(&[])) / all.len() as f32 - 2.0;
         self.tabs_in(track, name, all, at, &vec![each; all.len()])
+    }
+
+    fn spread_over<T: Copy + PartialEq>(
+        &mut self,
+        track: Rect,
+        what: (&str, Role),
+        all: &[(T, String)],
+        at: T,
+    ) -> Option<T> {
+        let each = (track.width() - track_wide(&[])) / all.len() as f32 - 2.0;
+        self.segments(track, what, all, at, &vec![each; all.len()])
     }
 
     /// The same on a line that other things are on, before this place. What comes next ends before them.
@@ -293,9 +311,10 @@ impl Form<'_> {
             let ink = if on { theme.foreground } else { ink(self.ui, &pressed, theme) };
             let text = self.choice(text, ink);
             let room = if let Some((sign, wide)) = signs {
-                let center = (self.around() + wide) / 2.0;
-                sign(self.ui.painter(), place.left_center() + vec2(center, 0.0), nth, ink);
-                place.with_min_x(place.left() + wide + SIGN)
+                let start = place.center().x - (wide + SIGN + text.size().x) / 2.0;
+                sign(self.ui.painter(), pos2(start + wide / 2.0, place.center().y), nth, ink);
+                let after = start + wide + SIGN;
+                Rect::from_x_y_ranges(after..=after + text.size().x, place.y_range())
             } else {
                 place
             };

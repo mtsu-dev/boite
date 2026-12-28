@@ -4,6 +4,7 @@
 mod carried;
 pub mod copy;
 mod place;
+pub mod talks;
 
 pub use carried::{Carried, DISMISSED, GLASS, Left, OLD_STARS, PRESENCE, STARS, is_local};
 pub use place::{Known, On, Past, Spot};
@@ -11,6 +12,7 @@ pub use place::{Known, On, Past, Spot};
 use crate::{
     backdrop::Scenery,
     desk::{material::Material, opening::Place},
+    disk,
     experiments::Experiments,
     habits::Habits,
     order::Display,
@@ -30,11 +32,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
-    fs, io,
+    io,
     path::Path,
     thread::sleep,
-    time::{Duration, Instant},
 };
+use web_time::{Duration, Instant};
 
 const FILE: &str = "window.json";
 /// The last one that this window could not read whole.
@@ -340,7 +342,7 @@ impl Kept {
     /// nothing may be written in its place.
     pub fn read(folder: &Path) -> (Self, Option<io::Error>) {
         let (mut wrong, mut first) = (None, false);
-        let read = |name| patient(|| fs::read(folder.join(name)));
+        let read = |name| patient(|| disk::read(folder.join(name)));
         let bytes = read(FILE).unwrap_or_else(|error| {
             first = error.kind() == io::ErrorKind::NotFound;
             wrong = (!first).then_some(error);
@@ -349,7 +351,7 @@ impl Kept {
         let parts: Value = serde_json::from_slice(&bytes).unwrap_or_default();
         let mut kept: Self = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
             // Another version may have written it: what is written next takes its place.
-            wrong = fs::write(folder.join(UNREAD), &bytes).err();
+            wrong = disk::write(folder.join(UNREAD), &bytes).err();
             let mut whole = serde_json::to_value(Self::default()).unwrap_or_default();
             if let Value::Object(parts) = &parts {
                 parts.iter().for_each(|(name, part)| take(&mut whole, &[name], part));
@@ -387,13 +389,17 @@ impl Kept {
     /// All of it or nothing, whatever happens meanwhile.
     pub fn write(&self, folder: &Path) -> anyhow::Result<()> {
         let new = folder.join(NEW);
-        fs::write(&new, serde_json::to_vec(self)?)?;
-        Ok(fs::rename(new, folder.join(FILE))?)
+        disk::write(&new, serde_json::to_vec(self)?)?;
+        Ok(disk::rename(new, folder.join(FILE))?)
     }
 }
 
 /// Reads a file that another program may hold for a moment, as an antivirus does with one that just changed.
 fn patient<T>(read: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    // No other program is at the storage of a page, which has no other thread to wait on.
+    if cfg!(target_arch = "wasm32") {
+        return read();
+    }
     let began = Instant::now();
     loop {
         match read() {
@@ -431,6 +437,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::cell::Cell;
+    use std::fs;
 
     #[test]
     fn a_file_that_is_held_for_a_moment_is_read_after_it() {

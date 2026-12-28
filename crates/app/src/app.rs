@@ -23,6 +23,7 @@ mod meeting;
 mod opened;
 mod orders;
 mod regions;
+mod standing;
 mod start;
 mod surfing;
 mod tabbed;
@@ -92,8 +93,8 @@ use std::{
         Arc,
         mpsc::{Receiver, Sender, channel},
     },
-    time::{Duration, Instant},
 };
+use web_time::{Duration, Instant};
 
 /// How many messages a page has.
 const PAGE: usize = 40;
@@ -140,7 +141,7 @@ impl Shown {
     }
 
     /// Nothing of it is kept.
-    const fn is_private(self) -> bool {
+    pub const fn is_private(self) -> bool {
         matches!(self, Self::Unsent(Unsent { incognito: true, .. }))
     }
 }
@@ -255,7 +256,8 @@ impl App {
         let (kept, unread) = Kept::read(&folder);
         let mut app = Self {
             link: Link::new(&desk, move || wake.request_repaint())?,
-            store: Store::default(),
+            // A page is on no disk of a machine, not even of the one it came from.
+            store: Store { afar: cfg!(target_arch = "wasm32"), ..Store::default() },
             words,
             shown: Shown::Nothing,
             past: Vec::new(),
@@ -329,7 +331,9 @@ impl App {
         }
         app.try_out();
         app.settle(ctx)?;
+        standing::recall(&app.link, &app.folder, (app.hub.seat, &app.store.core));
         app.start(ctx);
+        app.shown.thread().into_iter().for_each(|thread| app.recall_thread(thread));
         Ok(app)
     }
 
@@ -337,7 +341,10 @@ impl App {
     #[must_use]
     pub fn telling(mut self, desk: notices::Desk) -> Self {
         let tell = self.newsman();
-        self.notices.show_on(desk, Arc::new(move |heard| tell(News::Notice(heard))));
+        let hears: notices::Hears = Arc::new(move |heard| tell(News::Notice(heard)));
+        #[cfg(target_arch = "wasm32")]
+        notices::system::begin(hears.clone());
+        self.notices.show_on(desk, hears);
         self
     }
 
@@ -381,6 +388,7 @@ impl App {
             return;
         }
         if let Shown::Thread(thread) = to {
+            self.recall_thread(thread);
             self.open(thread, self.shown.thread());
             let unread = self.store.thread(thread).filter(|thread| thread.unread);
             self.timeline.opens(thread, unread.and_then(|thread| thread.first_unread_message_id));

@@ -33,8 +33,8 @@ use api::{
     messages::{Outline, Part},
 };
 use egui::{
-    Color32, Context, CornerRadius, CursorIcon, Event, EventFilter, Id, Key, Modal, Modifiers, Pos2, Rect, Role, Sense,
-    Ui, Vec2, WidgetInfo, epaint::RectShape, pos2, vec2,
+    Color32, Context, CornerRadius, CursorIcon, Event, EventFilter, Id, Key, Modal, Modifiers, Pos2, Rect, Response,
+    Role, Sense, Ui, Vec2, WidgetInfo, epaint::RectShape, pos2, vec2,
 };
 use std::sync::Arc;
 
@@ -48,6 +48,8 @@ const STEP: f32 = 0.5;
 const SHADE: f32 = 0.88;
 /// How long a step takes to settle, in seconds.
 const SETTLE: f32 = 0.16;
+/// How far a finger pulls a picture to put it away or to see the next, or an eighth of the window where that is more.
+const PULL: f32 = 56.0;
 /// How long it says that something is done.
 const TOLD: f64 = 1.8;
 
@@ -114,6 +116,10 @@ pub struct Viewer {
     view: View,
     /// It goes to its new place by itself, and does not follow a hand.
     settles: bool,
+    /// How far a finger holds it from its place, down or to a side.
+    pull: Vec2,
+    /// Two fingers were on it, and one still is.
+    pinched: bool,
     /// The diagram as large as it is made, and as it was last drawn.
     chart: Option<(Vec2, f32, Sheet)>,
     /// What is drawn again of a picture of shapes.
@@ -165,6 +171,8 @@ impl Viewer {
             at,
             view: View::FITTED,
             settles: false,
+            pull: Vec2::ZERO,
+            pinched: false,
             chart: None,
             near: None,
             told: None,
@@ -359,7 +367,12 @@ impl Viewer {
         };
         let from = |at: Pos2| at - stage.center();
         let is_film = self.plays().is_some();
-        if let Some(at) = held.hover_pos().filter(|_| !menu && !is_film) {
+        let two = ui.input(|input| input.multi_touch()).filter(|_| !menu && !is_film);
+        if let Some(two) = two {
+            let scale = self.view.scale * two.zoom_delta;
+            (self.view, self.settles) = (self.view.around(scale, from(two.center_pos)), false);
+            self.view.by += two.translation_delta;
+        } else if let Some(at) = held.hover_pos().filter(|_| !menu && !is_film) {
             zoom::Own::Wheel.keep(ui.ctx());
             let (by, pinch) = ui.input(|input| (input.smooth_scroll_delta(), input.zoom_delta()));
             if pinch != 1.0 || by.y != 0.0 && by.y.abs() >= by.x.abs() {
@@ -370,13 +383,16 @@ impl Viewer {
                 self.settles = false;
             }
         }
-        if held.dragged() && self.view.scale > 1.0 {
+        if self.pulled(ui, &held, two.is_some(), stage.size()) {
+            return true;
+        }
+        if held.dragged() && self.view.scale > 1.0 && two.is_none() {
             self.view.by += held.drag_delta();
             self.settles = false;
         }
         self.view = self.view.bounded(fitted, stage.size());
         let shown = self.settled(ui);
-        let place = Rect::from_center_size(stage.center() + shown.by, fitted * shown.scale);
+        let place = Rect::from_center_size(stage.center() + shown.by + self.pull, fitted * shown.scale);
         if let Some(film) = self.plays() {
             film::large(ui, set, place, &film, orders);
         } else {
@@ -395,6 +411,23 @@ impl Viewer {
             (self.view, self.settles) = (self.view.turned(from(at)).bounded(fitted, stage.size()), true);
         }
         held.clicked() && on.is_none() && !menu
+    }
+
+    /// A finger that pulls a whole picture: down or up puts it away, to a side brings the one beside it. Says whether it
+    /// is put away.
+    fn pulled(&mut self, ui: &Ui, held: &Response, two: bool, room: Vec2) -> bool {
+        let touched = ui.input(egui::InputState::any_touches);
+        self.pinched = touched && (two || self.pinched);
+        if held.dragged() && touched {
+            let from = held.total_drag_delta().filter(|_| !self.pinched && self.view.scale <= 1.0).unwrap_or_default();
+            self.pull = if from.x.abs() > from.y.abs() { vec2(from.x, 0.0) } else { vec2(0.0, from.y) };
+            return false;
+        }
+        let pull = std::mem::take(&mut self.pull);
+        if pull.x.abs() > PULL.max(room.x / 8.0) {
+            self.go(ui.ctx(), if pull.x > 0.0 { self.at.wrapping_sub(1) } else { self.at + 1 });
+        }
+        pull.y.abs() > PULL.max(room.y / 8.0)
     }
 
     /// Where it is on its way to where it goes.

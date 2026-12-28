@@ -10,6 +10,7 @@ use crate::{
     sheet::{Look, press},
     texts::{ALL_MACHINES, CONNECTED, RECONNECT, Text},
     theme::{Face, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
+    vault,
 };
 use egui::{Id, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
@@ -116,7 +117,7 @@ fn line(ui: &mut Ui, view: &View, (seat, reached): (Seat, Reached), on: bool, or
     let (name, state) = (view.machines.name(seat), words.say(reached.word()));
     let name = if seat == HOME { format!("{name} ({})", words.say(OURS)) } else { name.into() };
     let id = Id::unique(("machine", seat));
-    if let Some(remedy) = reached.remedy().filter(|_| seat != HOME) {
+    if let Some(remedy) = reached.remedy().filter(|_| seat != HOME || vault::OWN.is_some()) {
         let at = pos2(place.right() - 17.0, place.center().y);
         let said = format!("{}: {name}", words.say(remedy));
         if menu::small(ui, set, id.with("again"), at, icon::REFRESH, &said).clicked() {
