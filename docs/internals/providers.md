@@ -2398,7 +2398,7 @@ row's own among off, low, high and max, or all four when the row lists no way
 to think that the agent knows; the highest is the default. The quota rows are
 those of the route's pool (`dshPool`).
 
-An `auto/deepseek-*` row is a model that Douane makes, from sources, an order
+An `auto/*` row is a model that Douane makes, from sources, an order
 and a version that only Douane knows. Boite lists each as Douane names it, and
 has no quota for it. `auto/deepseek-flash` is the default where it is listed,
 and otherwise the first Flash of the list. Before that list is read, the default is

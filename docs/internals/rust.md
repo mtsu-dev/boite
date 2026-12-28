@@ -1111,7 +1111,7 @@ merges.
 - DeepSeek Harness always asks for one model, and the core asks it in its place
   (`gateway/dsh.rs`): the agent holds no key, and never knows who serves it, so a
   conversation goes on when that changes. The gateway's list says who can
-  (`gateway/dsh/sources.rs`). An `auto/deepseek-*` is a model that Douane makes:
+  (`gateway/dsh/sources.rs`). An `auto/*` is a model that Douane makes:
   the core lists it as Douane names it, and knows neither its plans nor its
   version. Douane says who answered in `x-douane-source`, which the log has. A
   conversation that names no model starts on the default of that list, or on

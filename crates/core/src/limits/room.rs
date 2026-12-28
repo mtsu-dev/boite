@@ -62,6 +62,10 @@ fn model(db: &Db, thread: &Thread, provider: &Provider) -> Result<String> {
 pub fn known(db: &Db, app: &App, thread: &Thread) -> Result<Room> {
     let provider = app.providers.get(&thread.provider_id)?;
     let model = &*model(db, thread, &provider)?;
+    // Only Douane knows whose accounts one of its own models takes, so it is asked, and says when it has none.
+    if provider.speaks == "dsh" && sources::is_auto(model) {
+        return Ok(Room::Open);
+    }
     if is_pooled(db, app, thread)? {
         let pools = quotas::kept(db)?.providers;
         let Some(pool) = pool_of(&pools, &provider.id, &provider.speaks, model) else { return Ok(Room::Unknown) };

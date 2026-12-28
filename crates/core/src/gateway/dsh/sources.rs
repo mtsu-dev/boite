@@ -45,12 +45,12 @@ pub fn is_deepseek(model: &str) -> bool {
 
 /// Whether a gateway offers it to the agent.
 pub fn is_one(offer: &Offer) -> bool {
-    is_its_own(offer) || Served::of(offer).is_some()
+    is_auto(&offer.model.id) || Served::of(offer).is_some()
 }
 
 /// Whether Douane makes the model itself. Who answers for it, and with which version, is the affair of Douane alone.
-fn is_its_own(offer: &Offer) -> bool {
-    plan(&offer.model.id) == "auto" && is_deepseek(&offer.model.id)
+pub fn is_auto(model: &str) -> bool {
+    plan(model) == "auto"
 }
 
 /// The list of the agent: what Douane makes itself, as it says it, then what the others serve. It starts on [`AUTO`]
@@ -60,7 +60,7 @@ pub fn catalog(offers: &[Offer]) -> Vec<Model> {
     let served = newest(offers);
     let has_auto = offers.iter().any(|offer| offer.model.id == AUTO);
     let first = if has_auto { Some(AUTO) } else { flash(&served) };
-    let own = offers.iter().filter(|offer| is_its_own(offer)).map(|offer| {
+    let own = offers.iter().filter(|offer| is_auto(&offer.model.id)).map(|offer| {
         let Model { id, name, effort, .. } = &offer.model;
         Model { default: first == Some(&**id), ..shown(id, name, effort.as_ref()) }
     });
@@ -163,7 +163,7 @@ fn parts(name: &str) -> Option<(&str, Option<&str>, &str)> {
 /// The newest of each line that a source serves: the plans in their order, then the others.
 fn newest(offers: &[Offer]) -> Vec<Served<'_>> {
     let mut newest = Vec::<Served>::new();
-    for one in offers.iter().filter(|offer| !is_its_own(offer)).filter_map(Served::of) {
+    for one in offers.iter().filter(|offer| !is_auto(&offer.model.id)).filter_map(Served::of) {
         match newest.iter_mut().find(|known| (&known.plan, &known.line) == (&one.plan, &one.line)) {
             Some(known) if one.version > known.version => *known = one,
             Some(_) => {}
@@ -224,7 +224,7 @@ mod tests {
                 row("auto/deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017"),
                 row("auto/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214"),
                 json!({ "id": "auto/deepseek-quick", "name": "Quick", "sources": ["opendesign/a"] }),
-                row("auto/kimi", "Kimi"),
+                row("auto/any", "Any Auto"),
             ],
         ];
         let offers = offers(&rows.concat());
@@ -237,6 +237,7 @@ mod tests {
                 "DeepSeek V4.1 Flash 1017 · Auto",
                 "DeepSeek V4.1 Flash 1214 · Auto",
                 "Quick · Auto",
+                "Any Auto · Auto",
                 "DeepSeek V4.1 Flash Eco · OpenDesign",
                 "DeepSeek V4.1 Flash 1214 · Fireworks Nexus",
                 "DeepSeek V4.1 Flash 1214 Ultra-fast · Fireworks Nexus",
@@ -252,7 +253,7 @@ mod tests {
             let levels: Vec<_> = effort.levels.iter().map(|level| &*level.id).collect();
             (levels.join(" "), effort.default.clone().unwrap())
         };
-        assert_eq!([levels(7), levels(4)], ["off high max", "off low high max"].map(|all| (all.into(), "max".into())));
+        assert_eq!([levels(8), levels(5)], ["off high max", "off low high max"].map(|all| (all.into(), "max".into())));
         assert_eq!(models.iter().map(|model| model.default).collect::<Vec<_>>()[..2], [true, false]);
         assert_eq!(small(&models), AUTO);
     }

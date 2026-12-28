@@ -2,9 +2,10 @@ import type { ModelInfo } from '@boite/contracts';
 
 export interface FavoriteModel { providerId: string; accountId: string; model: ModelInfo }
 export const FAVORITES_KEY = 'boite.model-favorites.v1';
-/** Not what an agent picks by itself. Who serves a model, before its id or after its name (`dshModel`), does not count. */
+/** An `auto/` model is one that Douane makes and names, not an agent's unnamed default. */
 export function isNamedModel(model: ModelInfo): boolean {
-  return !/^(default|auto)\b(?!\/)/i.test(model.id) && !/\b(default|auto)\b/i.test(model.name.replace(/ · [^·]*$/, ''));
+  return /^auto\//i.test(model.id) ||
+    !/^(default|auto)(?:\b|[[(/])/i.test(model.id) && !/\b(default|auto)(?:\b|$)/i.test(model.name);
 }
 /** Quality tiers, then numeric generation. Unknown families retain provider order. */
 export function orderedModels(models: ModelInfo[]): ModelInfo[] {

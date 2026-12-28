@@ -264,15 +264,13 @@ fn called(store: &Store, side: &Side) -> String {
     if is_bare(id, name) { agent() } else { name.clone() }
 }
 
-/// Whether a model is only what its agent picks by itself. Who serves one, before its id or after its name, says nothing
-/// of that.
+/// Whether a model is only what its agent picks by itself. Douane makes and names those of `auto/`.
 fn is_bare(id: &str, name: &str) -> bool {
-    let has = |text: &str, word: &str| {
+    let is = |text: &str, word: &str| {
         text.split(|sign: char| !sign.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(word))
     };
-    let own = name.rsplit_once(" · ").map_or(name, |(own, _)| own);
-    let start = id.split(['[', '(']).next().filter(|start| !start.contains('/')).unwrap_or_default();
-    ["default", "auto"].iter().any(|word| has(own, word) || has(start, word))
+    let start = id.split(['[', '(', '/']).next().unwrap_or_default();
+    !id.starts_with("auto/") && ["default", "auto"].iter().any(|word| is(name, word) || is(start, word))
 }
 
 /// What of the conversation was told to the new session.
@@ -296,11 +294,11 @@ mod tests {
     use super::is_bare;
 
     #[test]
-    fn who_serves_a_model_does_not_make_it_the_pick_of_its_agent() {
-        assert!(!is_bare("auto/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214 · Auto"));
-        for (id, name) in
-            [("auto", "Auto"), ("default[1m]", "Opus"), ("openrouter/auto", "Auto"), ("a", "Default (best)")]
-        {
+    fn a_model_that_douane_makes_is_not_the_pick_of_its_agent() {
+        for (id, name) in [("auto/mine", "DeepSeek Auto · Auto"), ("auto/gone", "auto/gone"), ("a", "Opus")] {
+            assert!(!is_bare(id, name), "{id}");
+        }
+        for (id, name) in [("auto", "Auto"), ("default[1m]", "Opus"), ("openrouter/auto", "Auto")] {
             assert!(is_bare(id, name), "{id}");
         }
     }

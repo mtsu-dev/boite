@@ -213,8 +213,8 @@ version of each, under the name of the subscription or service behind it:
 
 - **Auto** has the models you make in Douane, on its Models page. Douane picks
   the subscription for each request, in the order you gave there. A new one
-  whose id starts with `deepseek-` appears here by itself. The limits of an
-  Auto are in Douane: Boite does not know which subscription answers.
+  appears here by itself, under the name you gave it. The limits of an Auto are
+  in Douane: Boite does not know which subscription answers.
 - Any other row stays on its own source, and stops when that source has no
   quota left.
 

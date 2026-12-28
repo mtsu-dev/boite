@@ -160,3 +160,27 @@ async fn a_source_is_one_that_the_gateway_lists_whether_or_not_somebody_looked()
     assert_eq!(refused, "model: DeepSeek Harness does not offer nexus/deepseek-v4.1-flash.");
     core.stop().await;
 }
+
+#[tokio::test]
+async fn a_conversation_held_by_a_limit_goes_on_with_an_auto() {
+    if !is_fenced() {
+        return;
+    }
+    let set = Set::of_all([vec![Say::Text("From Douane.")]]).await;
+    let mut listed = rows(&[ROUTE]);
+    listed["data"].as_array_mut().unwrap().push(json!({ "id": "auto/mine", "name": "Mine" }));
+    set.gateway.give("/v1/models", 200, listed);
+    let mut core = set.core().await;
+    set.lead(&core, true).await;
+    let thread = core.thread(&set.folder).await;
+    named(&core, &thread).await;
+    core.turn(thread.id, "/limit 0").await;
+    let is_held = |thread: &Thread| thread.retry.is_none() && thread.recovery.is_some();
+    core.hear::<api::threads::Updated>(|told| is_held(&told.0.read().unwrap())).await;
+    let account = core.account("dsh").await.unwrap().id;
+    core.change(thread.id, json!({ "accountId": account, "model": "auto/mine" })).await;
+    let goes_on = |told: &api::turns::Started| told.0.execution.operation == Some(api::turns::Operation::Resume);
+    let turn = core.hear::<api::turns::Started>(goes_on).await.0;
+    assert_eq!(turn.execution.model.as_deref(), Some("auto/mine"));
+    core.stop().await;
+}

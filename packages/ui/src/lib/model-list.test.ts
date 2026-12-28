@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { dshModel, type ModelInfo } from '@boite/contracts';
 import { FIRST_MODELS, favoriteIds, firstModels, groupLabel, groupModels, nameInGroup, pickerModels } from './model-list';
-import { orderedModels, readFavorites, FAVORITES_KEY } from './model-order';
+import { isNamedModel, orderedModels, readFavorites, FAVORITES_KEY } from './model-order';
 
 const models = (count: number): ModelInfo[] =>
   Array.from({ length: count }, (_, index) => ({ id: `vendor${index % 3}/model-${index}`, name: `Model ${index}` }) as ModelInfo);
@@ -54,6 +54,11 @@ test('only named models are listed, with frontier models ahead of lightweight an
   const models = ['default', 'gpt-6-mini', 'gpt-5.5', 'gpt-6-astra', 'gpt-5.6'].map((id) => ({ id, name: id }));
   expect(orderedModels(models).map((m) => m.id)).toEqual(['gpt-6-astra', 'gpt-5.6', 'gpt-5.5', 'gpt-6-mini']);
 });
+test('a model that Douane makes is named by its id alone, whatever its name', () => {
+  const named = (id: string, name = id) => isNamedModel({ id, name });
+  expect([named('auto/deepseek-flash'), named('auto/quick', 'DeepSeek Auto · Auto')]).toEqual([true, true]);
+  expect([named('auto'), named('default[1m]'), named('openrouter/auto', 'Auto')]).toEqual([false, false, false]);
+});
 test('favorites survive reload and malformed storage is ignored', () => {
   localStorage.setItem(FAVORITES_KEY, JSON.stringify([{ providerId: 'codex', accountId: 'a', model: { id: 'gpt-6-astra', name: 'Astra' } }, null]));
   expect(readFavorites()).toHaveLength(1);
@@ -63,10 +68,10 @@ test('favorites survive reload and malformed storage is ignored', () => {
 });
 
 test('DeepSeek Harness keeps its Auto first and its sources in order, each group under the name of who serves it', () => {
-  const models = [dshModel('auto/deepseek-flash', 'DeepSeek Flash'), dshModel('auto/deepseek-quick', 'Quick'), dshModel('opendesign/deepseek-v4.1-flash-eco', 'DeepSeek V4.1 Flash Eco'),
+  const models = [dshModel('auto/deepseek-flash', 'DeepSeek Flash'), dshModel('auto/quick', 'My Auto'), dshModel('opendesign/deepseek-v4.1-flash-eco', 'DeepSeek V4.1 Flash Eco'),
     dshModel('opencode_go/deepseek-v4-pro', 'DeepSeek V4 Pro')];
   expect(pickerModels('dsh', models)).toEqual(models);
   const groups = groupModels(models).map(({ key, models: rows }) => { const label = groupLabel('dsh', key); return [label, rows.map(row => nameInGroup(row, label))]; });
-  expect(groups).toEqual([['Auto', ['DeepSeek Flash', 'Quick']], ['OpenDesign', ['DeepSeek V4.1 Flash Eco']], ['OpenCode Go', ['DeepSeek V4 Pro']]]);
+  expect(groups).toEqual([['Auto', ['DeepSeek Flash', 'My Auto']], ['OpenDesign', ['DeepSeek V4.1 Flash Eco']], ['OpenCode Go', ['DeepSeek V4 Pro']]]);
   expect(groupLabel('opencode', 'opencode_go')).toBe('opencode_go');
 });
