@@ -138,22 +138,22 @@ test('behind Douane it lists the DeepSeek sources, whatever else the gateway and
       }
     }
 
-    // Its quota is the pool of the source it names, never another subscription's; Auto's is the first of its own.
+    // Its quota is the pool of the source it names, never another subscription's. Only Douane knows that of Auto.
     const route = limitQuotaRoute(provider, DSH_GATEWAY_ROUTE, { kind: 'douane' }, false);
     expect(route?.kind).toBe('gateway');
     const pools = ['xai', 'mistral', 'opencode_go'].map(providerId => ({ providerId, name: providerId, display: 'accounts' as const, entries: [] }));
     expect(matchGatewayProvider(pools, provider, DSH_GATEWAY_ROUTE)?.providerId).toBe('opencode_go');
     expect(matchGatewayProvider(pools.filter(pool => pool.providerId !== 'opencode_go'), provider, DSH_GATEWAY_ROUTE)).toBeNull();
     expect(matchGatewayProvider(pools, provider, 'opendesign/deepseek-v4.1-flash-1214')).toBeNull();
-    expect(matchGatewayProvider(pools, provider, DSH_AUTO_MODEL)?.providerId).toBe('opencode_go');
+    expect(matchGatewayProvider(pools, provider, DSH_AUTO_MODEL)).toBeNull();
 
-    // Auto has room while any of its pools has some, and is spent once all are.
+    // A named source has room while its own pool has some.
     const pool = (providerId: string, usedPercent: number): GatewayQuotaProvider => ({ providerId, name: providerId, entries: [{ id: providerId, label: 'plan', status: 'ready', accounts: 1, error: null,
       windows: [{ id: 'weekly', label: 'Weekly', usedPercent, resetsAt: null }] }] } as unknown as GatewayQuotaProvider);
     const all = { kind: 'gateway' as const, windows: (windows: QuotaWindow[]) => windows };
-    const auto = (...used: number[]) => matchGatewayProvider([pool('opendesign', used[0]!), pool('opencode_go', used[1]!), pool('openrouter', 0)], provider, DSH_AUTO_MODEL);
-    expect([gatewayPoolHasRoom(auto(100, 40), all), gatewayPoolSpent(auto(100, 40), all)]).toEqual([true, false]);
-    expect([gatewayPoolHasRoom(auto(100, 100), all), gatewayPoolSpent(auto(100, 100), all)]).toEqual([false, true]);
+    const go = (used: number) => matchGatewayProvider([pool('opendesign', 0), pool('opencode_go', used)], provider, DSH_GATEWAY_ROUTE);
+    expect([gatewayPoolHasRoom(go(40), all), gatewayPoolSpent(go(40), all)]).toEqual([true, false]);
+    expect([gatewayPoolHasRoom(go(100), all), gatewayPoolSpent(go(100), all)]).toEqual([false, true]);
 
     // After a restart nothing has read the list yet: a source named outside the picker asks for it.
     expect(needsModelDiscovery(provider, 'unread', 'mistral/deepseek-v4-1-flash-1017', null, null)).toBe(true);

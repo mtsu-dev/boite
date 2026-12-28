@@ -197,9 +197,6 @@ pub struct Model {
     /// One that hands each request to another model, which is not known before.
     #[serde(default, rename = "virtual", skip_serializing_if = "none")]
     pub routes: Option<bool>,
-    /// The pools of a gateway that one of its own models draws from, the first choice first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sources: Vec<String>,
 }
 
 /// The model of a name, and the alias when it is one. An id comes before an alias.

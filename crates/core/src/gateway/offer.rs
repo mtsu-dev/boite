@@ -64,7 +64,6 @@ impl Offer {
                 effort: (!levels.is_empty()).then_some(Efforts { levels, default }),
                 speeds: speeds(row),
                 media: media(row),
-                sources: sources(row),
                 ..Model::default()
             },
             endpoints: api::from_value(&row["supported_endpoint_types"]).ok(),
@@ -102,18 +101,6 @@ fn choices(list: &Value) -> Vec<(Choice, bool)> {
         }
     }
     choices
-}
-
-/// Whose models a model of the gateway itself stands for.
-fn sources(row: &Value) -> Vec<String> {
-    let mut pools = Vec::new();
-    let ids = row["sources"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    for pool in ids.filter_map(|id| id.split_once('/')).map(|(pool, _)| pool.to_lowercase()) {
-        if !pools.contains(&pool) {
-            pools.push(pool);
-        }
-    }
-    pools
 }
 
 /// What it hears or watches.

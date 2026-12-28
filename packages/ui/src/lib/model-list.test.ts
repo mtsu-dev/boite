@@ -63,10 +63,10 @@ test('favorites survive reload and malformed storage is ignored', () => {
 });
 
 test('DeepSeek Harness keeps its Auto first and its sources in order, each group under the name of who serves it', () => {
-  const models = [dshModel('auto/deepseek-flash', 'DeepSeek Flash'), dshModel('auto/deepseek-v4.1-flash-1214', 'DeepSeek V4.1 Flash 1214'), dshModel('opendesign/deepseek-v4.1-flash-eco', 'DeepSeek V4.1 Flash Eco'),
+  const models = [dshModel('auto/deepseek-flash', 'DeepSeek Flash'), dshModel('auto/deepseek-quick', 'Quick'), dshModel('opendesign/deepseek-v4.1-flash-eco', 'DeepSeek V4.1 Flash Eco'),
     dshModel('opencode_go/deepseek-v4-pro', 'DeepSeek V4 Pro')];
   expect(pickerModels('dsh', models)).toEqual(models);
   const groups = groupModels(models).map(({ key, models: rows }) => { const label = groupLabel('dsh', key); return [label, rows.map(row => nameInGroup(row, label))]; });
-  expect(groups).toEqual([['Auto', ['DeepSeek Flash', 'DeepSeek V4.1 Flash 1214']], ['OpenDesign', ['DeepSeek V4.1 Flash Eco']], ['OpenCode Go', ['DeepSeek V4 Pro']]]);
+  expect(groups).toEqual([['Auto', ['DeepSeek Flash', 'Quick']], ['OpenDesign', ['DeepSeek V4.1 Flash Eco']], ['OpenCode Go', ['DeepSeek V4 Pro']]]);
   expect(groupLabel('opencode', 'opencode_go')).toBe('opencode_go');
 });

@@ -2,7 +2,7 @@
   import { onDestroy, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { Check, ChevronRight, Star, RefreshCw, Zap } from '@lucide/svelte';
-  import { DSH_PROVIDER_ID, isDshAuto, resolveModelSelection, type Account, type ModelInfo } from '@boite/contracts';
+  import { DSH_PROVIDER_ID, resolveModelSelection, type Account, type ModelInfo } from '@boite/contracts';
   import AccountSeats from './AccountSeats.svelte';
   import ModelSearch from './ModelSearch.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
@@ -273,11 +273,10 @@
     return words.length === 0 || modelMatches(model, words);
   }
 
-  /** A matching default stays above long lists; filtering never changes the selection. DeepSeek's Auto leads its own group, beside the versions it can be kept to. */
+  /** A matching default stays above long lists; filtering never changes the selection. */
   let pinnedModel = $derived.by((): ModelInfo | null => {
     if (!grouped || !shown) return null;
     const id = store.defaultModelOf(shown);
-    if (isDshAuto(id)) return null;
     return shownModels.find((m) => m.id === id && matches(m)) ?? null;
   });
 

@@ -1,4 +1,4 @@
-import { DSH_PROVIDER_ID, dshPools, subscriptionProxyOf, subscriptionProxyOnly, type AccountQuota, type ProviderSummary, type Settings } from '@boite/contracts';
+import { DSH_PROVIDER_ID, dshPool, subscriptionProxyOf, subscriptionProxyOnly, type AccountQuota, type ProviderSummary, type Settings } from '@boite/contracts';
 
 /** The upstream route wins over names inside it: openrouter/anthropic/claude is OpenRouter. */
 function gatewayProvider(model: string | null, provider: Pick<ProviderSummary, 'id' | 'protocol'>): string | null {
@@ -22,8 +22,6 @@ export function pinnedQuotaRows(
   choice: { providerId: string; model: string | null } | null,
   provider: Pick<ProviderSummary, 'id' | 'protocol'> | null,
   settings: Pick<Settings, 'subscriptionProxy'> | null,
-  /** The pools the chosen model's row lists (`ModelInfo.sources`). */
-  sources?: readonly string[],
 ): AccountQuota[] {
   if (!choice || !provider || choice.providerId !== provider.id) return [];
   const proxy = subscriptionProxyOf(settings, provider);
@@ -35,9 +33,8 @@ export function pinnedQuotaRows(
   if (!proxy || (openCode && !gatewayModel)) {
     return rows.filter(row => !row.gateway && row.providerId === choice.providerId);
   }
-  // An Auto draws from several of the gateway's pools, a named DeepSeek source from its own.
   if (provider.id === DSH_PROVIDER_ID) {
-    return dshPools(choice.model, sources).flatMap(pool => rows.filter(row => row.gateway?.kind === proxy.kind && row.providerId === pool));
+    return rows.filter(row => row.gateway?.kind === proxy.kind && row.providerId === dshPool(choice.model));
   }
   const upstream = gatewayProvider(choice.model, provider);
   return rows.filter(row => row.gateway?.kind === proxy.kind && row.providerId === upstream);

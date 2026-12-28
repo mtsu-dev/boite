@@ -209,15 +209,12 @@ the agent to inspect an earlier image again, attach it again or give its
 path. Only the images of the current request are sent.
 
 The picker lists the DeepSeek models from V4 on that Douane serves, the newest
-version each source has, under the name of the subscription or service behind it:
+version of each, under the name of the subscription or service behind it:
 
-- **Auto** uses a subscription that still has quota. When one is out of quota
-  or down, the same request goes to the next. **DeepSeek Flash** takes any
-  version. A row with a date, such as **DeepSeek V4.1 Flash 1214**, stays on
-  that version and moves only between the subscriptions that serve it.
-  You choose the subscriptions and their order in Douane, under
-  `[auto_models.deepseek-flash]` and `[auto_models."deepseek-v4.1-flash-1214"]`
-  in its configuration. Boite shows each one that Douane has.
+- **Auto** has the models you make in Douane, on its Models page. Douane picks
+  the subscription for each request, in the order you gave there. A new one
+  whose id starts with `deepseek-` appears here by itself. The limits of an
+  Auto are in Douane: Boite does not know which subscription answers.
 - Any other row stays on its own source, and stops when that source has no
   quota left.
 

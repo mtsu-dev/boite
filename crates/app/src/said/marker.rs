@@ -261,17 +261,18 @@ fn called(store: &Store, side: &Side) -> String {
     let agent = || store.agent(&side.provider_id).to_string();
     let Some(id) = &side.model else { return agent() };
     let name = known(store, side).map_or(id, |model| &model.name);
-    if bare(id, name) { agent() } else { name.clone() }
+    if is_bare(id, name) { agent() } else { name.clone() }
 }
 
-/// Whether a model is only what its agent picks by itself. An Auto of DeepSeek has a name of its own, and versions to tell apart.
-fn bare(id: &str, name: &str) -> bool {
+/// Whether a model is only what its agent picks by itself. Who serves one, before its id or after its name, says nothing
+/// of that.
+fn is_bare(id: &str, name: &str) -> bool {
     let has = |text: &str, word: &str| {
         text.split(|sign: char| !sign.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(word))
     };
-    let route = id.split(['[', '(', '/']).next().unwrap_or_default();
-    let named = id.to_ascii_lowercase().starts_with("auto/deepseek-");
-    !named && ["default", "auto"].iter().any(|word| has(name, word) || has(route, word))
+    let own = name.rsplit_once(" · ").map_or(name, |(own, _)| own);
+    let start = id.split(['[', '(']).next().filter(|start| !start.contains('/')).unwrap_or_default();
+    ["default", "auto"].iter().any(|word| has(own, word) || has(start, word))
 }
 
 /// What of the conversation was told to the new session.
@@ -292,12 +293,15 @@ fn counts(words: &Words, given: Handover) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::bare;
+    use super::is_bare;
 
     #[test]
-    fn an_auto_of_deepseek_is_told_from_its_other_versions() {
-        assert!(!bare("auto/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214 · Auto"));
-        assert!(!bare("Auto/DeepSeek-Flash", "DeepSeek Flash · Auto"));
-        assert!(bare("auto", "Auto") && bare("default", "Default (recommended)") && bare("openrouter/auto", "Auto"));
+    fn who_serves_a_model_does_not_make_it_the_pick_of_its_agent() {
+        assert!(!is_bare("auto/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214 · Auto"));
+        for (id, name) in
+            [("auto", "Auto"), ("default[1m]", "Opus"), ("openrouter/auto", "Auto"), ("a", "Default (best)")]
+        {
+            assert!(is_bare(id, name), "{id}");
+        }
     }
 }

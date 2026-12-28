@@ -55,10 +55,9 @@ export function currentQuotaAccount(rows: AccountQuota[] | null, store: Store): 
   const thread = store.openThread;
   if (!thread || !rows?.length) return null;
   const provider = store.providerOf(thread.providerId);
-  const choice = chipChoice(store, thread);
   const routed = thread.providerId === 'muse' && store.gatewayOf('muse')
     ? rows.filter(row => row.gateway?.kind === 'douane' && row.providerId === 'meta')
-    : pinnedQuotaRows(rows, choice, provider, store.settings, choice ? store.modelOf(choice)?.sources : undefined);
+    : pinnedQuotaRows(rows, chipChoice(store, thread), provider, store.settings);
   const candidates = routed.filter(row => row.gateway?.status !== 'disabled');
   const [first] = candidates;
   if (!first?.gateway) return candidates.find(row => row.accountId === thread.accountId) ?? null;

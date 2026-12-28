@@ -231,8 +231,7 @@ impl Gateway {
 
     /// A model under the name its agent knows it by.
     fn shown(&self, offer: Offer) -> Model {
-        // Only DeepSeek Harness reads who serves a model, from a list of its own.
-        let mut model = Model { sources: Vec::new(), ..offer.model };
+        let mut model = offer.model;
         match self.way {
             Way::Claude => {
                 model = canonical(model);
