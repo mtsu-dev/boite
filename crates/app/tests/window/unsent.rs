@@ -1,6 +1,11 @@
 //! Conversations that are not sent yet: of no project, that leave no trace, and several at once.
 
-use super::{Core, Window, composer::throw, kept::Road, unlost::types};
+use super::{
+    Core, Window,
+    composer::{send_with, throw},
+    kept::Road,
+    unlost::types,
+};
 use api::{
     composer::{ListPage, PageParams, Put, PutParams},
     projects::{List, ProjectKind},
@@ -126,7 +131,8 @@ fn one_that_is_sent_while_the_core_is_away_begins_once_that_is_back() {
     window.see("Looking for Boite");
     throw(&mut window, &core, "plan.txt");
     window.see("Remove plan.txt");
-    window.write("Begin with this");
+    types(&mut window, "Begin with this");
+    send_with(&mut window, "plan.txt");
     window.click("Begin with this");
     window.see("Edit this waiting message: Begin with this");
     types(&mut window, "And then this");

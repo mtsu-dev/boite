@@ -45,7 +45,7 @@ impl Window<'_> {
 fn the_window_is_not_black_while_the_accounts_are_looked_at_over_its_icon() {
     let Some(core) = Core::among("glance-alone", 0, light) else { return };
     let mut window = by_day(&core);
-    window.see("New conversation");
+    window.see("Start a conversation in");
     assert!(Seen::of(&window).is_whole(), "{:?}", Seen::of(&window));
     window.minimized(true);
     window.harness.state_mut().wished(Wish::Hover(Some([1000, 780, 1024, 800])));
@@ -62,7 +62,7 @@ fn the_window_is_not_black_while_the_accounts_are_looked_at_over_its_icon() {
 fn a_window_where_nothing_is_drawn_yet_has_the_colour_of_its_ground() {
     let Some(core) = Core::among("ground", 0, light) else { return };
     let mut window = by_day(&core);
-    window.see("New conversation");
+    window.see("Start a conversation in");
     let visuals = window.harness.ctx.global_style().visuals.clone();
     let clear = eframe::App::clear_color(window.harness.state(), &visuals).map(|part| (part * 255.0).round() as u8);
     // Its edge is the frame around the page.
@@ -154,7 +154,7 @@ fn breaks(name: &str, held: Duration) {
 fn what_the_disk_refuses_for_a_moment_is_written_after_it() {
     let Some(core) = Core::paced("refused", 0) else { return };
     let mut window = core.window();
-    window.see("New conversation");
+    window.see("Start a conversation in");
     let kept = core.folder.join("data/window.json");
     fs::remove_file(&kept).unwrap();
     // Nothing can take the place of a folder that has something in it.

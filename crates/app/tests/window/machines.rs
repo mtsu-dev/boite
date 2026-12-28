@@ -1,6 +1,12 @@
 //! A window that speaks to two machines or more, each with a real core.
 
-use super::{Core, composer::give, opens_at, program, run, told::Desk};
+use super::{
+    Core,
+    composer::{give, send_with},
+    opens_at, program, run,
+    told::Desk,
+    unlost::types,
+};
 use api::{Empty, devices, group};
 use app::notices::Heard;
 use client::Client;
@@ -214,9 +220,8 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     // A file waits as the words do.
     fs::write(core.folder.join("site/notes.md"), "# Notes").unwrap();
     give(&mut window, &core, "notes.md");
-    window.harness.get_by_role(Role::MultilineTextInput).type_text("Read them");
-    window.key(Modifiers::NONE, Key::Enter);
-    window.gone("Remove notes.md");
+    types(&mut window, "Read them");
+    send_with(&mut window, "notes.md");
     window.see("Read them");
     // What was said stays, and the first one goes on.
     window.see("Hello from there");

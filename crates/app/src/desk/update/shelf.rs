@@ -127,7 +127,7 @@ impl Shelf {
         }
         says(here, total);
         file.sync_all()?;
-        #[cfg_attr(target_arch = "wasm32", expect(clippy::drop_non_drop, reason = "a page has no file there"))]
+        #[cfg_attr(target_arch = "wasm32", allow(clippy::drop_non_drop, reason = "a page has no file there"))]
         drop(file);
         if let Err(why) = seal::check(&part, offer, &source.version, &source.key) {
             // The rest of it would not make it right.
