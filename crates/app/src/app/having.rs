@@ -6,7 +6,7 @@ use crate::{
     link, outside,
     pictures::picture_name,
     plan,
-    shown::{Held, Player, Source, Step, Want, Which, fetched},
+    shown::{Held, Player, Source, Step, Want, Which, fetched, fill, film},
     store::{News, Said},
 };
 use api::{ThreadId, artifacts, attachments, files, messages::Part, messages::PartParams};
@@ -34,8 +34,15 @@ impl App {
         let (part, message) = (open.part(which.0, which.1)?, which.0);
         // A page is read in a browser, from the core itself: from the disk it would have the rights of a file there.
         let view = matches!(part, Part::Artifact(file) if want == Want::Open && file.mime_type == PAGE);
+        if want == Want::Film
+            && let Some(path) = film::there(&self.folder, which, kind(part).unwrap_or_default())
+        {
+            film::came(ctx, which, Ok(path));
+            return Some(());
+        }
         match held {
-            Some(Held::Coming(_)) => return None,
+            // A film that is being saved is fetched for itself.
+            Some(Held::Coming(_)) if want != Want::Film => return None,
             Some(Held::There(path)) if want != Want::Keep && !view && path.exists() => {
                 let path = path.clone();
                 return self.had(ctx, thread, which, want, Step::There(path));
@@ -78,7 +85,7 @@ impl App {
             }
             _ => return None,
         }
-        if !stays {
+        if !stays && want != Want::Film {
             self.store.said(thread, Said::File(which, Some(Held::Coming(0))));
         }
         Some(())
@@ -87,6 +94,9 @@ impl App {
     /// Goes on with a file that the core gave, or that is here now.
     pub(super) fn had(&mut self, ctx: &Context, thread: ThreadId, which: Which, want: Want, step: Step) -> Option<()> {
         let open = self.store.open.as_ref().filter(|open| open.thread == thread);
+        if want == Want::Film {
+            return self.plays(ctx, open?.part(which.0, which.1)?, (thread, which), step);
+        }
         let saved = open.and_then(|open| open.files.get(&which)).filter(|held| matches!(held, Held::There(_))).cloned();
         let held = match step {
             Step::Given(Source::Page(address)) => {
@@ -123,6 +133,9 @@ impl App {
             }
             Step::There(path) => {
                 self.reach(thread, which, want, path.clone());
+                if let Some(viewer) = self.looked.as_mut().filter(|_| want == Want::Save) {
+                    viewer.tell(ctx, self.words, Ok(false));
+                }
                 Some(Held::There(path))
             }
             Step::Sound(bytes) => {
@@ -133,6 +146,28 @@ impl App {
             }
         };
         self.store.said(thread, Said::File(which, held));
+        Some(())
+    }
+
+    /// Goes on with a film that the core gave, or that is here now.
+    fn plays(&self, ctx: &Context, part: &Part, (thread, which): (ThreadId, Which), step: Step) -> Option<()> {
+        match step {
+            Step::There(path) => film::came(ctx, which, Ok(path)),
+            Step::Given(source) => {
+                let source = source.by(&self.link);
+                let (folder, kind, ctx) =
+                    (self.folder.clone(), kind(part).unwrap_or_default().to_string(), ctx.clone());
+                self.link.aside(move || {
+                    let told = |came| film::comes(&ctx, which, came);
+                    let came = link::address(&folder).map_err(|problem| problem.message).and_then(|core| {
+                        let came = film::put(&folder, (which, &kind), |to| fill(&core, &source, to, &told));
+                        came.map_err(|error| error.to_string())
+                    });
+                    News::Fetched(thread, which, Want::Film, came.map(Step::There))
+                });
+            }
+            Step::Taken(_) | Step::Sound(_) => {}
+        }
         Some(())
     }
 
@@ -168,12 +203,21 @@ impl App {
         match want {
             Want::Open => outside::open(&self.link, self.words, path),
             Want::Show => outside::show(&self.link, self.words, path),
-            Want::Save | Want::Keep => {}
+            Want::Save | Want::Keep | Want::Film => {}
             Want::Play | Want::From(_) => self.link.aside(move || {
                 let sound = crate::shown::read(&path).map(Step::Sound).map_err(|error| error.to_string());
                 News::Fetched(thread, which, want, sound)
             }),
         }
+    }
+}
+
+/// What the core says that a file is.
+fn kind(part: &Part) -> Option<&str> {
+    match part {
+        Part::Artifact(file) => Some(&file.mime_type),
+        Part::File(file) => Some(&file.mime_type),
+        _ => None,
     }
 }
 

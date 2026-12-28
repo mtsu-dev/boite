@@ -99,6 +99,10 @@ pub enum Event {
     Changed,
     /// What it ran in is gone.
     Broke,
+    /// The same, for a reason that the next one will not have: it is made again by itself.
+    Again,
+    /// What a profile kept is gone, or why it is not. It is said of the profile and not of a page.
+    Erased(Option<String>),
 }
 
 /// How the keyboard leaves a page.

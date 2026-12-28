@@ -212,6 +212,10 @@ impl App {
 
     /// Every device has the same stars: the list that changed last is the one they keep.
     pub(super) fn star(&mut self, agent: String, id: String, name: String) {
+        // The whole list is written each time: one that is not known yet would be lost.
+        if !self.store.has_settings() {
+            return;
+        }
         let stars = &mut self.store.favorites;
         let before = stars.len();
         stars.retain(|star| star.provider_id.0 != agent || star.model.id.0 != id);
@@ -284,5 +288,22 @@ impl App {
                 Err(reason) => News::NotSent(shown, prompt, reason),
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::words::Words;
+
+    #[test]
+    fn a_star_waits_for_the_others_to_be_known() {
+        let folder = std::env::temp_dir().join(format!("boite-star-{}", std::process::id()));
+        // No core answers there: the window never hears which stars there are.
+        let mut app = App::new(&Context::default(), folder.clone(), Words::of("en")).unwrap();
+        app.star("echo".into(), "echo-1".into(), "Echo".into());
+        assert!(app.store.favorites.is_empty(), "a list of one would take the place of what the core has");
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

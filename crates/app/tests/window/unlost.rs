@@ -172,7 +172,8 @@ fn a_box_that_the_core_refuses_says_so() {
     names.into_iter().for_each(|name| give(&mut window, &core, name));
     types(&mut window, "Read them");
     window.see("the attachments weigh");
-    holds(&mut window, "Read them");
+    // Each picture came with its name.
+    holds(&mut window, "[Image 1] [Image 2] [Image 3] Read them");
 }
 
 #[test]

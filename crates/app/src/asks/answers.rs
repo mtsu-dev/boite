@@ -10,10 +10,19 @@ use api::{
     questions::{Answer, AnswerParams, Question, QuestionAnswer},
 };
 
-/// Picks one of the options, and nothing else.
-pub fn option(asked: &Question, option: String) -> Order {
-    let answer = QuestionAnswer { option_ids: vec![option], ..QuestionAnswer::default() };
-    Order::tell::<Answer>(AnswerParams::new(asked.thread_id, asked.id, answer))
+/// Picks these options, and says nothing else.
+pub fn options(asked: &Question, option_ids: Vec<String>) -> Order {
+    let answer = QuestionAnswer { option_ids, ..QuestionAnswer::default() };
+    Order::Answer(AnswerParams::new(asked.thread_id, asked.id, answer).into())
+}
+
+/// Sends an answer of picks alone.
+pub fn sends(params: AnswerParams) -> Order {
+    let id = params.question_id;
+    Order::Ask(Ask::of::<Answer>(params, move |answer| match answer {
+        Ok(_) => News::Done,
+        Err(problem) => News::NotAnswered(id, None, problem.message),
+    }))
 }
 
 /// Sends what was in the box of `from` as the answer. All of it goes back there when the core does not take it.
@@ -27,10 +36,11 @@ pub fn written(asked: &Question, option_ids: Vec<String>, from: Shown, given: Qu
 
 /// An answer takes the files themselves, and the box knows their names: each is asked for, then the answer leaves.
 fn gather(params: AnswerParams, mut left: Vec<Named>, back: (Shown, Queued)) -> Order {
+    let id = params.question_id;
     if left.is_empty() {
         return Order::Ask(Ask::of::<Answer>(params, move |answer| match answer {
             Ok(_) => News::Answered(back.0),
-            Err(problem) => News::NotSent(back.0, back.1.clone(), problem.message),
+            Err(problem) => News::NotAnswered(id, Some(back.clone()), problem.message),
         }));
     }
     let next = left.remove(0);
@@ -40,6 +50,6 @@ fn gather(params: AnswerParams, mut left: Vec<Named>, back: (Shown, Queued)) -> 
             params.attachments.push(file);
             News::Then(Box::new(gather(params, left.clone(), back.clone())))
         }
-        Err(problem) => News::NotSent(back.0, back.1.clone(), problem.message),
+        Err(problem) => News::NotAnswered(id, Some(back.clone()), problem.message),
     }))
 }

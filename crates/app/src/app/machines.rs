@@ -5,7 +5,7 @@ use super::{
     hub::{Hub, Side},
     view::View,
 };
-use crate::{desk::away::Away, store::Store};
+use crate::{desk::away::Away, kept::Past, store::Store};
 use api::{ThreadId, group};
 use std::iter::once;
 
@@ -15,6 +15,9 @@ pub struct Machines<'a> {
     store: &'a Store,
     shown: Shown,
     sides: &'a [Side],
+    /// The machines in the order of the lists, and the categories as the person put them.
+    order: &'a [Past],
+    pub categories: &'a [String],
     /// The conversations that are open side by side.
     pub tabs: &'a [(Seat, ThreadId)],
 }
@@ -45,12 +48,20 @@ impl Reached {
 
 impl<'a> Machines<'a> {
     pub(super) fn of(hub: &'a Hub, store: &'a Store, shown: Shown) -> Self {
-        Self { front: hub.seat, store, shown, sides: &hub.sides, tabs: &hub.tabs }
+        Self {
+            front: hub.seat,
+            store,
+            shown,
+            sides: &hub.sides,
+            order: &hub.order,
+            categories: &hub.categories,
+            tabs: &hub.tabs,
+        }
     }
 
     /// A window that has one machine.
     pub const fn alone(store: &'a Store) -> Self {
-        Self { front: HOME, store, shown: Shown::Nothing, sides: &[], tabs: &[] }
+        Self { front: HOME, store, shown: Shown::Nothing, sides: &[], order: &[], categories: &[], tabs: &[] }
     }
 
     pub const fn is_several(&self) -> bool {
@@ -67,10 +78,11 @@ impl<'a> Machines<'a> {
         once((self.front, self.store)).chain(self.sides.iter().map(Side::store))
     }
 
-    /// This computer, then the others as they came, whichever is in front.
+    /// As the person had them, then this computer and the others as they came, whichever is in front.
     pub fn all(self) -> Vec<(Seat, &'a Store)> {
         let mut all: Vec<_> = self.stores().collect();
-        all.sort_by_key(|(seat, _)| *seat);
+        let place = |(seat, store): (Seat, &Store)| self.order.iter().position(|one| is_it(one, seat, store));
+        all.sort_by_key(|one| (place(*one).unwrap_or(self.order.len()), one.0));
         all
     }
 
@@ -123,6 +135,18 @@ impl<'a> Machines<'a> {
     pub fn are_two(self) -> bool {
         self.stores().filter(|(_, store)| Reached::of(store) == Reached::Ready).nth(1).is_some()
     }
+}
+
+/// Whether a machine of the app before is this one. One that never said its key goes by its address, or by its name.
+fn is_it(one: &Past, seat: Seat, store: &Store) -> bool {
+    if seat == HOME || one.core.is_empty() && one.address.is_empty() {
+        return seat == HOME && *one == Past::default();
+    }
+    let is_known = |known: &group::Machine| {
+        let bare = |address: &str| address.trim_end_matches('/').to_lowercase();
+        known.addresses.iter().any(|own| bare(own) == bare(&one.address)) || known.name == one.name
+    };
+    one.is(&store.core) || one.core.is_empty() && store.known.as_ref().is_some_and(is_known)
 }
 
 impl<'a> View<'a> {

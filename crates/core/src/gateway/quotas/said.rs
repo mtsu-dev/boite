@@ -124,6 +124,7 @@ impl Reader<'_> {
             id,
             used_percent: percent("used_percent").or_else(|| Some(100.0 - percent("remaining_percent")?))?,
             resets_at: self.when(&row["reset_at"]),
+            duration_ms: None,
             primary: (row["primary"] == true).then_some(true),
             // It is a share already. Anything else says something else.
             outside_percent: row["outside_percent"].as_f64().filter(|share| (0.0..=100.0).contains(share)),

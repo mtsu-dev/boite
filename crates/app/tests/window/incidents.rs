@@ -4,10 +4,11 @@ use super::{Core, Window};
 use api::{
     Empty,
     incidents::{Create, CreateParams, Incident, IncidentStatus, List, ListParams, Priority, Scope},
-    projects,
+    projects, settings,
 };
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable};
+use serde_json::json;
 
 impl Core {
     fn scope(&self) -> Scope {
@@ -155,4 +156,27 @@ fn a_project_that_comes_while_the_page_is_open_is_read_too() {
     core.rests(thread);
     core.report("The build fails", Priority::P2);
     window.see("!1 The build fails");
+}
+
+#[test]
+fn a_person_takes_all_filters_off_at_once() {
+    let Some(core) = Core::start("unfiltered") else { return };
+    core.call::<settings::Set>(json!({ "incidents": true }));
+    let thread = core.conversation("The build", "Say something");
+    core.rests(thread);
+    core.report("The build fails", Priority::P2);
+    let mut window = core.window();
+    window.click("Incidents");
+    window.see("!1 The build fails");
+    assert!(window.harness.query_by_label("Clear the filters").is_none());
+    // The tabs and the search share the line in halves.
+    let wide = |role, name| window.harness.get_by_role_and_label(role, name).rect().width();
+    let (tabs, search) = (wide(Role::TabList, "Status"), wide(Role::TextInput, "Search: words, !12, p0"));
+    assert!((search - tabs).abs() < 30.0, "{tabs} for the tabs, {search} for the search");
+    window.click("P0");
+    window.see("No incident matches");
+    window.click("Agents");
+    window.click("Clear the filters");
+    window.see("!1 The build fails");
+    window.gone("Clear the filters");
 }

@@ -206,7 +206,7 @@ impl Later {
         let Some(thread) = view.store.thread(self.thread) else {
             return false;
         };
-        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.surface_2);
+        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.overlay());
         let shown = Modal::new(Id::unique("later")).frame(frame).show(ui.ctx(), |ui| {
             let area = ui.allocate_response(SIZE, Sense::hover()).rect;
             let write = |ui: &Ui, text: &str, face, size, ink, top: f32| {

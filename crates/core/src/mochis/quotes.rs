@@ -21,16 +21,22 @@ pub struct Said {
 }
 
 /// The characters a pass reads of all that was said.
-const READ: usize = 40_000;
+pub const READ: usize = 40_000;
 
 /// What a person and their mochi said to each other, the oldest first: so many characters of a message of the person,
-/// and of an answer. What the core wrote is not of it.
-pub fn said(db: &Db, which: &str, params: impl Params, (asked, answered): (usize, usize)) -> Result<Vec<Said>> {
+/// and of an answer, in the last `most` of them. What the core wrote is not of it.
+pub fn said(
+    db: &Db,
+    which: &str,
+    params: impl Params,
+    (asked, answered): (usize, usize),
+    most: usize,
+) -> Result<Vec<Said>> {
     let sql = format!(
         "SELECT messages.data ->> 'role' = 'user', messages.data ->> 'createdAt', group_concat(head ->> 'text', char(10) ORDER BY idx) AS said
          FROM messages JOIN parts ON message = messages.seq JOIN turns ON turns.id = turn
          WHERE messages.data ->> 'role' IN ('user', 'assistant') AND head ->> 'type' = 'text' AND {which}
-         GROUP BY message HAVING trim(said, char(9, 10, 13, 32)) <> '' ORDER BY message DESC LIMIT 400"
+         GROUP BY message HAVING trim(said, char(9, 10, 13, 32)) <> '' ORDER BY message DESC LIMIT {most}"
     );
     let mut said = db.all(&sql, params, |row| Ok(Said { by_user: row.get(0)?, at: row.get(1)?, text: row.get(2)? }))?;
     for one in &mut said {
@@ -38,7 +44,7 @@ pub fn said(db: &Db, which: &str, params: impl Params, (asked, answered): (usize
         one.text = if one.by_user { start(&one.text, asked) } else { end(&one.text, answered) };
     }
     said.reverse();
-    Ok(latest(said))
+    Ok(said)
 }
 
 /// As much of what was said last as a pass reads.
@@ -50,6 +56,25 @@ pub fn latest(mut said: Vec<Said>) -> Vec<Said> {
     };
     let kept = said.iter().rev().take_while(fits).count();
     said.split_off(said.len() - kept)
+}
+
+/// How many of the first of them fit in so many `characters`. An answer goes with the words that reply to it: a "yes" is
+/// read right after what it answers.
+pub fn first(said: &[Said], characters: usize) -> usize {
+    let mut long = 0;
+    let fits = |one: &&Said| {
+        long += one.text.chars().count();
+        long <= characters
+    };
+    let mut kept = said.iter().take_while(fits).count().max(1);
+    while kept > 1 && said.get(kept).is_some_and(|next| next.by_user) {
+        kept -= 1;
+    }
+    // The rest is found by its time: what was said at the same one stays together.
+    while said.get(kept).is_some_and(|next| next.at <= said[kept - 1].at) {
+        kept += 1;
+    }
+    kept
 }
 
 pub fn rule(name: &str) -> String {

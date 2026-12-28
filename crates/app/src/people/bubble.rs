@@ -3,12 +3,13 @@
 
 use super::heard::{Row, Stands};
 use crate::{
+    lit,
     sheet::{Look, Setter, press},
     texts::{ANSWER, PRIVATE, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::contacts::Chat;
-use egui::{Color32, Galley, Id, Label, Rect, Sense, Ui, UiBuilder, WidgetInfo, accesskit::Role, pos2, vec2};
+use egui::{Color32, Galley, Id, Rect, Sense, Ui, UiBuilder, WidgetInfo, accesskit::Role, pos2, vec2};
 use std::sync::Arc;
 
 const PRIVATE_TIP: Text = Text("Only the two of you can read this message.", "Seuls vous deux pouvez lire ce message.");
@@ -164,7 +165,7 @@ impl Bubble {
         let inside = egui::StrokeKind::Inside;
         ui.painter().rect(ground, RADIUS_LG, fill, Theme::hairline(edge), inside);
         let text = UiBuilder::new().max_rect(ground.shrink2(PAD)).id_salt(("said", row.seq));
-        ui.scope_builder(text, |ui| ui.add(Label::new(self.text).selectable(true)));
+        ui.scope_builder(text, |ui| lit::label(ui, self.text));
         under(ui, set, (ground.bottom() + 4.0 + STAMP / 2.0, at), row, around)
     }
 }

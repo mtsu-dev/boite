@@ -775,8 +775,13 @@ the row is written every two seconds while an answer grows.
   word (`BOITE_HOST_ALONE`, in seconds). With `BOITE_KEEPER=0` they end as soon
   as the core leaves.
 - What an accident cut goes on by itself with the next core, and so does what
-  waited, up to an hour later (`ABSENCE`, `turns/restart.rs`). Later than that, or
-  after somebody closed Boite, a person says so.
+  waited, for as long after as the machine's setting `resumeAfterAbsence` says: an
+  hour unless somebody chose (`turns/comeback.rs`, `features.resumeAfterAbsence`).
+  Later than that, or after somebody closed Boite, a person says so. A turn, a
+  team, a run of a workflow, a goal, a loop whose moment passed, a waiting prompt
+  and a retry planned after an error all read that one limit, and so does what
+  comes in from the Boite before. Agents that start again do so one second
+  apart (`take_place`), but for a conversation that is on a screen.
 - A fault in one conversation ends that conversation's turn, never the core.
 
 A client draws what an agent did without reading it: `turns.steps` gives the
@@ -811,7 +816,8 @@ its turn in a document: `done/<id>`, `model/<id>`, `started/<id>`.
 A team whose child was at work when somebody closed the core, or when it went away
 for over an hour, is paused (`team::cut`), as a workflow is. Its parent is not woken
 to hear that the child was cut: it reads that with the next prompt of a person.
-After any other restart the children go on.
+After any other restart the children go on, and an update pauses no team whose
+agents are still at work, whatever the setting says of absences.
 
 An agent that lost an answer asks again with the same request id, and gets what
 the first one made (`requests.rs`). A command that waits for an answer, a letter
@@ -940,8 +946,9 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
   is paused, its account was taken back, its agent is off. A wake is a fact and
   waits as one; a report, a letter or a goal waits where it is. `held::release`
   is part of `wakes::consider`, so nothing is woken twice.
-- `quiet.rs` reads the one line of a turn that found nothing. It hides neither a
-  failure nor a question, whatever the line says.
+- `quiet.rs` reads the one line of a turn that found nothing, by the rules of
+  `api/src/turns/quiet.rs`, which the window reads the history with. It hides
+  neither a failure nor a question, whatever the line says.
 - `merge/` makes several mochis into one: a new row, a new conversation and a new
   folder, named in a document before anything is in it. What they had going on
   changes hands and they are archived as they were, so that `undo.rs` only gives it
@@ -966,6 +973,8 @@ merges.
   and its prompts leave from there.
 - A turn that runs takes them too, as soon as a call of it ends (`drafts::join`),
   when its agent can hear them and they were written for what it runs on.
+  One that its agent was told waits until the agent reads it, and can no longer
+  be changed or taken back (`drafts/given.rs`).
 - A conversation that is free never has a queue that could go. Whoever takes
   away what a queue waits for calls `pump`, or holds the queue (`drafts::pause`).
 - A prompt that is refused stays first, says why, and holds the others.
@@ -1221,9 +1230,9 @@ signature of the archive makes any of it true (`sign.rs`).
   `~/.codex`) in a terminal too. What is beside it goes only by that choice, and
   only for sessions that a conversation here names: never with a conversation
   that is forgotten, and as a session that no conversation uses only with
-  `unlinked`, which the person turns on by itself. A file of an open conversation
-  also stays until nobody wrote to it for as long. On a trial beside another
-  Boite nothing of it is touched.
+  `unlinked`, which the person turns on by itself, and while nobody uses it
+  (`used.rs`). A file of an open conversation also stays until nobody wrote to it
+  for as long. On a trial beside another Boite nothing of it is touched.
 - A pack is a folder, `packed/<conversation>/`, with the lines as the agent wrote
   them. `about.json` says what it is about and which sessions it has,
   `failures.json` what went wrong in them, so there is no index to keep right.
@@ -1282,7 +1291,9 @@ places where the Boite before this one had them: nobody downloads one twice.
 - An account has one reading of its plan (`limits/`), whoever it comes from: its
   agent at work, or its provider when somebody looks. A reset that is spent has a name
   written down before it is asked for, so an attempt nobody saw the end of goes on
-  under that name and spends nothing twice (`limits/reset.rs`).
+  under that name and spends nothing twice (`limits/reset.rs`). A window says how
+  long it is when its agent does, or when its name is known (`limits/length.rs`):
+  the interfaces tell the pace of an account from it (`app/src/limits/pace.rs`).
 - An agent asks for another model with a card in its conversation
   (`agent/change.rs`). The owner can trust it with the next ones, until they choose
   themselves, put the conversation away or start another core. A turn that was
@@ -1335,6 +1346,12 @@ The window is a program of its computer (`app/src/desk/`):
 - Where the person chose no colours, it is dark or light as the desktop is. On
   Linux that is asked of the desktop's portal too, which also tells a change
   (`shade.rs`). A desktop without one gets the light colours.
+- On Windows 11 the compositor draws acrylic (from build 22523) or mica (from
+  22000) behind it (`material.rs`). The choice is `look.glass` in `window.json`,
+  and its row shows only where there is one to make. The frame hides 80 % of the
+  material and a page 90 % (`theme/grain.rs`), what lies over a page all of it
+  (`Theme::overlay`). A window that the compositor refused is opaque, and
+  `logs/shell.0.ndjson` says why (`shell.window.material`).
 - Whether it starts at sign-in is what the system says, read at each start
   (`login.rs`).
 - `update/` brings the next release of an installed window, from the same feed
@@ -1386,6 +1403,11 @@ loaded before a page is in view, and the last one that closes takes it away.
 - There a page comes as pictures: what changed is written in memory that both have, and
   the window draws it under the rest (`web/linux.rs`), so nothing hides it. Keys, wheel and
   pointer go back to it. A page at rest sends nothing.
+- `web/linux/card.rs` says who draws those pages. The card does where it was seen to: on Wayland
+  with the NVIDIA driver from 620, or where the person's variables ask for it. It draws in WebKit's own process and the picture comes by
+  memory, the one way that works in a window nobody sees. A card that ends the program, or draws
+  nothing for 5 s after the first page is there, is not asked again, and the page is made anew
+  on the processor. [Renderer](portability.md#webkitgtk-renderer-on-linux) has the figures.
 - `web::draws()` says whether pages can be drawn, once: on Linux, whether `boite-page` is beside
   the window and `libwebkit2gtk-4.1.so.0` on the computer. Without them, what needs a page offers
   what it had before, and the panel says what to install.
@@ -1396,6 +1418,25 @@ loaded before a page is in view, and the last one that closes takes it away.
   (`app/designing.rs`), and its frames are of another origin inside of it.
 - `tests/page.rs` opens real pages. On Linux it wants a screen (`xvfb-run`) and
   `cargo build -p boite-page --features webkit` before it, and says so when it runs none.
+
+A conversation shows what `packages/ui` shows of it (`app/src/said/`):
+
+- `hidden.rs` says of each part whether it stays in sight, stays while the turn
+  goes on, or is behind the line of its turn. `folded.rs` makes the shapes of a
+  whole conversation from that, once for each change of it, so a frame lays out
+  nothing that is hidden.
+- `opener.rs` is the line that opens the steps, "Worked for 51s". What a person
+  opened is kept by the turn (`Fold::Steps`), and Find or a link to a message opens
+  what it reaches for as long as it is there.
+- `checked.rs` is the one line of the wakes in a row that found nothing. A turn
+  that was recorded before the core said so (`turn.quiet`) is read by its words.
+- `spent.rs` says how long a turn worked: without the time it stood on the person,
+  and with the turns before it that worked on the same request, which
+  `api/src/turns/request.rs` reads for the core and the window.
+- Of several questions, `composer/asked.rs` keeps which one has the box and what was
+  picked for each. `ongoing.rs` is the strip above the box: it stops what the button
+  of the box does not stop at that moment.
+- The Wave opens the steps by itself, so with it the line is only the time.
 
 The panel shows the pages of the agent and the screens of phones as pictures
 (`app/src/panel/browser/`, `app/src/panel/devices/`):
@@ -1412,6 +1453,27 @@ The panel shows the pages of the agent and the screens of phones as pictures
 - A video that a person makes of a tab (`browser/takes.rs`) goes on while they
   look elsewhere. It is written among the downloads as it comes, and closing its
   tab ends it first.
+
+A film plays where it stands in its conversation (`app/src/shown/film.rs` and `film/`).
+Its bytes come as those of any file do, into the `films` folder of the window's data,
+which keeps 512 MB at most and nothing for longer than a day once a window starts; a
+private conversation takes its own with it. Up to 32 MB they come once the film is in
+sight, and else when the person plays it. A thread for each open film (`plays.rs`)
+reads three pictures ahead of the one that shows and then waits: a film that stands, or
+is out of sight, asks for no frame. The sound (`sound.rs`) is the clock while there is
+one that can be read, and `clock.rs` goes by itself otherwise. The sound of a WebM is not
+read. On Windows the pictures come from Media Foundation, whose libraries are looked for
+at the first film, since some editions lack them. A film that the system cannot read
+keeps the card of a file, which says so.
+
+A film of a conversation is read by what its system has for it (`app/src/shown/film/reel/`),
+and the program brings no codec: AVFoundation on macOS, GStreamer on Linux, which is
+only looked for when the first film is opened. What the computer has no decoder for
+(`gstreamer1.0-libav` has most) is an error that names it. The graphics card is only
+asked when nothing else can read a film, since its driver may end the program. A film
+that was written as it was filmed does not know its length, and GStreamer then tells
+what it has met so far: its end is looked for. A film that gives no picture for five
+seconds is given up.
 
 The window records by itself (`app/src/voice/`): `microphone.rs` alone knows how
 a device is read, and opens none before a person asks. A test names a WAV file in

@@ -1,18 +1,24 @@
 //! What is open in the panel of each conversation, and how a person changes it.
 
-use super::{Film, Surface, WIDE};
+use super::{Film, LEAST, Surface, WIDE};
 use crate::{diff::Ways, store::Store, web::Site};
 use api::ThreadId;
 use serde::{Deserialize, Serialize};
 
 /// Of how many conversations the tabs are remembered.
 const MOST: usize = 100;
+/// The widest it is with the desk of a mochi alone in it.
+const DESK: f32 = 380.0;
 
 /// How the panel was left: how wide, and with which tabs in each conversation, the last one shown at the end.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
     pub(super) wide: f32,
+    /// The width that two clicks on its edge replaced: the next two bring it back.
+    pub(super) before: Option<f32>,
+    /// The width it had from before this window was looked at once.
+    pub(super) weighed: bool,
     pub(super) of: Vec<(ThreadId, Tabs)>,
     pub ways: Ways,
     /// The pages of the person's own browser that have a tab.
@@ -42,13 +48,51 @@ pub struct Tabs {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { wide: WIDE, of: Vec::new(), ways: Ways::default(), film: Film::default(), sites: Vec::new() }
+        Self {
+            wide: WIDE,
+            before: None,
+            weighed: false,
+            of: Vec::new(),
+            ways: Ways::default(),
+            film: Film::default(),
+            sites: Vec::new(),
+        }
     }
 }
 
 impl Layout {
     pub(super) fn tabs(&self, thread: ThreadId) -> Option<&Tabs> {
         self.of.iter().find(|(of, _)| *of == thread).map(|(_, tabs)| tabs)
+    }
+
+    /// How wide it wants to be. What a mochi does and is, alone there, is a column beside its conversation.
+    pub(super) fn wide(&self, thread: ThreadId) -> f32 {
+        let is_alone = self
+            .tabs(thread)
+            .is_some_and(|tabs| !tabs.surfaces.is_empty() && tabs.surfaces.iter().all(Surface::is_desk));
+        if is_alone { self.wide.min(DESK) } else { self.wide }
+    }
+
+    /// The usual width, and from there the one it replaced.
+    pub(super) fn turn(&mut self) {
+        let other = if self.wide == WIDE { self.before.take() } else { self.before.replace(self.wide).and(None) };
+        self.wide = other.unwrap_or(WIDE);
+    }
+
+    /// A width a person pulled it to.
+    pub(super) fn pulled(&mut self, wide: f32) {
+        self.wide = wide.round().max(LEAST);
+        if self.wide != WIDE {
+            self.before = None;
+        }
+    }
+
+    /// One that was left with more of the page than the conversation opens at its usual width, once: it is what the
+    /// first window it opens in is for. Two clicks on its edge bring the other back, and what is pulled later is kept.
+    pub(super) fn weigh(&mut self, page: f32) {
+        if !std::mem::replace(&mut self.weighed, true) && self.wide > WIDE && self.wide > page / 2.0 {
+            self.turn();
+        }
     }
 
     pub fn is_open(&self, thread: ThreadId) -> bool {
@@ -145,6 +189,12 @@ impl Tabs {
                 let listed = surface.listed();
                 self.used.retain(|one| *one != listed);
                 self.used.push(listed);
+                // What a mochi does and what it is are two sides of one tab.
+                if surface.is_desk()
+                    && let Some(desk) = self.surfaces.iter_mut().find(|one| one.is_desk())
+                {
+                    *desk = surface.clone();
+                }
                 self.at = self.surfaces.iter().position(|one| *one == surface).unwrap_or_else(|| {
                     self.surfaces.push(surface);
                     self.surfaces.len() - 1
@@ -218,6 +268,46 @@ mod tests {
         assert_eq!(tabs.front(), Some(&Surface::Files), "the one before the one that closes comes in front");
         tabs.change(Wish::Close(0));
         assert!(!tabs.open);
+    }
+
+    #[test]
+    fn a_desk_alone_is_a_column() {
+        let (mut layout, thread) = (Layout::default(), ThreadId::new());
+        layout.change(thread, Wish::Show(Surface::Desk));
+        layout.change(thread, Wish::Show(Surface::Card));
+        assert_eq!(layout.wide(thread), DESK);
+        layout.change(thread, Wish::Show(Surface::Browser));
+        assert_eq!(layout.wide(thread), WIDE);
+        layout.wide = 320.0;
+        layout.change(thread, Wish::Close(2));
+        assert_eq!(layout.wide(thread), 320.0, "a person made it narrower");
+    }
+
+    #[test]
+    fn two_clicks_on_its_edge_give_the_usual_width_and_then_the_one_before() {
+        let mut layout = Layout::default();
+        layout.pulled(700.4);
+        layout.turn();
+        assert_eq!((layout.wide, layout.before), (WIDE, Some(700.0)));
+        layout.turn();
+        assert_eq!((layout.wide, layout.before), (700.0, None));
+        layout.turn();
+        layout.pulled(500.0);
+        layout.turn();
+        assert_eq!((layout.wide, layout.before), (WIDE, Some(500.0)), "what is pulled takes the place of it");
+    }
+
+    #[test]
+    fn a_width_from_before_that_leaves_less_to_the_conversation_is_the_usual_one_once() {
+        let mut layout = Layout { wide: 1033.0, ..Layout::default() };
+        layout.weigh(1932.0);
+        assert_eq!((layout.wide, layout.before), (WIDE, Some(1033.0)));
+        layout.turn();
+        layout.weigh(1932.0);
+        assert_eq!(layout.wide, 1033.0, "the person chose it here");
+        let mut layout = Layout { wide: 700.0, ..Layout::default() };
+        layout.weigh(1932.0);
+        assert_eq!(layout.wide, 700.0);
     }
 
     #[test]

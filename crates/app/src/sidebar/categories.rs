@@ -1,32 +1,38 @@
 //! The categories a person puts their projects in: folds that they named, in place of those the list makes by itself.
 
-use super::{LINE, Sidebar, drag::dashes, fold::Fold, toggle};
+use super::{
+    LINE, Sidebar,
+    drag::{What, dashes},
+    fold::Fold,
+    prompt::Prompt,
+    toggle,
+};
 use crate::{
     app::{Order, Seat, View},
     card::ring,
     experiments::Experiment,
+    facts::Mark,
     menu,
-    naming::Named,
-    order::{Card, Display, Row, State, categories, is_same},
+    order::{Card, Display, Row, State, categories, is_same, key},
     phrases::Counted,
     sheet::{Setter, meta},
     state,
     store::{News, Store},
     texts::{Text, WORKING_WORD},
-    theme::{Face, RADIUS_LG, TEXT_META, Theme, icon},
+    theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_META, Theme, icon},
 };
 use api::{
     ProjectId,
     projects::{
-        AddCategory, AddCategoryParams, Category, CategoryParams, OrderCategories, OrderParams, Project,
-        RemoveCategory, RenameCategory, RenameCategoryParams, SetCategory, SetCategoryParams,
+        AddCategory, AddCategoryParams, Category, CategoryParams, Project, RemoveCategory, SetCategory,
+        SetCategoryParams,
     },
 };
 use egui::{Color32, Galley, Id, Pos2, Rect, Role, Sense, Ui, WidgetInfo, containers::menu::SubMenu, pos2, vec2};
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
 const CATEGORY: Text = Text("Category", "Catégorie");
-const NEW: Text = Text("New category", "Nouvelle catégorie");
+pub(super) const NEW: Text = Text("New category", "Nouvelle catégorie");
 const LOOSE: Text = Text("No category", "Aucune catégorie");
 const EMPTY: Text = Text(
     "No project here. Drag one onto this category, or choose it in a project menu.",
@@ -34,7 +40,7 @@ const EMPTY: Text = Text(
 );
 const OUT: Text = Text("Drop here for no category", "Déposer ici pour aucune catégorie");
 const ACTIONS: Text = Text("Actions of the category {}", "Actions de la catégorie {}");
-const RENAME: Text = Text("Rename category", "Renommer la catégorie");
+pub(super) const RENAME: Text = Text("Rename category", "Renommer la catégorie");
 const UP: Text = Text("Move category up", "Monter la catégorie");
 const DOWN: Text = Text("Move category down", "Descendre la catégorie");
 const DELETE: Text = Text("Delete category", "Supprimer la catégorie");
@@ -49,6 +55,11 @@ const WORDY: f32 = 272.0;
 struct Group<'a> {
     id: &'a str,
     name: &'a str,
+    /// Its name as the folds are kept, or nothing.
+    key: String,
+    /// Whether it is the first, or the last, and what its menu says of its place: higher, or lower.
+    ends: (bool, bool),
+    moves: Cell<Option<bool>>,
     /// What it is on each machine that has it.
     own: Vec<(Seat, &'a Category)>,
     cards: Vec<&'a Card>,
@@ -70,26 +81,51 @@ impl Sidebar {
     /// The cards in their folds. Those in none have a fold too, once there is one to set them apart from.
     pub(super) fn groups(&mut self, ui: &mut Ui, view: &View, cards: &[Card], orders: &mut Vec<Order>) {
         let machines = self.machines(view);
-        let known = categories(machines.iter().map(|(_, store)| *store));
-        let of = |id: Option<&str>| cards.iter().filter(|card| card.category.as_deref() == id).collect::<Vec<_>>();
-        if matches!(self.naming.as_ref().map(|naming| &naming.what), Some(Named::NewCategory(_))) {
-            let place = line(ui);
-            self.name(ui, view.set, (place, &[]), orders);
+        let known = categories(machines.iter().map(|(_, store)| *store), view.machines.categories);
+        let names: Vec<_> = known.iter().map(|one| key(&one.name)).collect();
+        if let Some(held) = &mut self.held {
+            held.shown.categories.clone_from(&names);
         }
-        for &category in &known {
+        let of = |key: Option<&str>| cards.iter().filter(|card| card.category.as_deref() == key).collect::<Vec<_>>();
+        let mut order = None;
+        for (nth, &category) in known.iter().enumerate() {
             let same = machines.iter().flat_map(|(seat, store)| store.categories.iter().map(|one| (*seat, one)));
             let own =
                 same.filter(|(_, one)| machines.len() > 1 && is_same(one, category) || one.id == category.id).collect();
-            let group = Group { id: &category.id, name: &category.name, own, cards: of(Some(&category.id)) };
-            let top = ui.cursor().top();
-            ui.set_opacity(if self.sorted.is(&category.id) { 0.4 } else { 1.0 });
+            let (key, ends) = (names[nth].clone(), (nth == 0, nth + 1 == known.len()));
+            let (cards, moves) = (of(Some(&key)), Cell::default());
+            let group = Group { id: &category.id, name: &category.name, key, ends, moves, own, cards };
+            let (what, top) = (What::category(&category.name), ui.cursor().top());
+            let across = ui.max_rect().x_range();
+            let before = self.gap(ui, (what, false));
+            ui.add_space(before);
+            let room =
+                self.room(ui, view, (what, false), Rect::from_x_y_ranges(across, top..=top + before - FRAME_GAP));
+            self.lands(room);
+            let begins = ui.cursor().top();
+            ui.set_opacity(self.faint(what));
             self.group(ui, view, &group, orders);
             ui.set_opacity(1.0);
-            let place = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
-            self.sorted.over(ui, view.set.theme, (&known, &category.id), place);
+            let ends = ui.cursor().top();
+            let after = self.gap(ui, (what, true));
+            ui.add_space(after);
+            let room =
+                self.room(ui, view, (what, true), Rect::from_x_y_ranges(across, ends..=ends + after - FRAME_GAP));
+            self.lands(room);
+            let place = Rect::from_x_y_ranges(across, begins..=ends);
+            self.among(ui, &names[nth], (place, Rect::from_x_y_ranges(across, top..=ends + after)));
+            if let Some(up) = group.moves.take() {
+                let mut moved = names.clone();
+                moved.swap(nth, if up { nth - 1 } else { nth + 1 });
+                order = Some(moved);
+            }
         }
-        self.sorted.drop_it(ui, view.set, &known, &machines, orders);
-        let loose = Group { id: "", name: view.set.words.say(LOOSE), own: Vec::new(), cards: of(None) };
+        if let Some(order) = order {
+            self.sorts(view, &order, orders);
+        }
+        let name = view.set.words.say(LOOSE);
+        let (key, ends, moves) = (String::new(), (true, true), Cell::default());
+        let loose = Group { id: "", name, key, ends, moves, own: Vec::new(), cards: of(None) };
         if known.is_empty() || loose.cards.is_empty() {
             loose.cards.iter().for_each(|card| self.card(ui, view, card, orders));
             if loose.cards.is_empty() && self.lifts_out(view) {
@@ -102,7 +138,7 @@ impl Sidebar {
                     400.0,
                 );
                 ui.painter().galley(place.center() - said.size() / 2.0, said, view.set.theme.muted);
-                self.over_category(ui, view, None, place);
+                self.over_category(ui, view, (None, true), place);
             }
         } else {
             self.group(ui, view, &loose, orders);
@@ -110,50 +146,36 @@ impl Sidebar {
     }
 
     fn group(&mut self, ui: &mut Ui, view: &View, group: &Group, orders: &mut Vec<Order>) {
-        let (set, open) = (view.set, !self.kept.shut.contains(group.id));
+        let (set, open, what) = (view.set, !self.kept.shut.contains(&group.key), What::category(group.name));
         let place = line(ui);
-        self.over_category(ui, view, group.own.first().map(|(_, category)| *category), place);
-        ui.painter().hline(place.x_range(), place.top(), Theme::hairline(set.theme.border));
-        if self.naming.as_ref().is_some_and(|naming| naming.what == Named::Category(group.id.into())) {
-            self.name(ui, set, (place, &group.own), orders);
-        } else {
-            // It lies behind the head, as what moves a project does.
-            self.sorted.lifts(ui, group.id, place);
-            if head(ui, view, group, (place.with_min_y(place.top() + 2.0), open), orders) {
-                toggle(&mut self.kept.shut, group.id.into());
-            }
-        }
-        if !open {
-            return;
-        }
-        ui.add_space(3.0);
-        group.cards.iter().for_each(|card| self.card(ui, view, card, orders));
-        if group.cards.is_empty() {
+        // One without a project takes what is let go under its name too.
+        let empty = (open && group.cards.is_empty()).then(|| {
+            ui.add_space(3.0);
             let said = Theme::text(Face::Text, TEXT_META, set.theme.muted);
             let said = set.text(set.words.say(EMPTY), said, ui.available_width() - 20.0);
             let place = ui.allocate_response(vec2(ui.available_width(), said.size().y + 14.0), Sense::hover()).rect;
-            ui.painter().galley(place.min + vec2(10.0, 4.0), said, set.theme.muted);
+            (place, said)
+        });
+        let whole = empty.as_ref().map_or(place, |(under, _)| place.union(*under));
+        self.over_category(ui, view, (group.own.first().map(|(_, category)| *category), open), whole);
+        let slid = vec2(0.0, self.slide.at(what.slides(), place.top()));
+        if let Some((under, said)) = empty {
+            ui.painter().galley(under.min + slid + vec2(10.0, 4.0), said, set.theme.muted);
         }
-    }
-
-    /// The field in which a category takes its name.
-    fn name(&mut self, ui: &mut Ui, set: &Setter, (place, own): (Rect, &[(Seat, &Category)]), orders: &mut Vec<Order>) {
-        let place = place.shrink2(vec2(14.0, 7.0)).with_min_x(place.left() + 29.0);
-        let font = egui::FontId::new(TEXT_META, Face::Text.into());
-        let (Some(naming), from) = (&mut self.naming, orders.len()) else { return };
-        if !naming.field(ui, set, place, font, orders) {
-            return;
+        let place = place.translate(slid);
+        self.lies(what, place.min);
+        ui.painter().hline(place.x_range(), place.top(), Theme::hairline(set.theme.border));
+        // It lies behind the head, as what moves a project does. The projects in none have no place to change.
+        if !group.id.is_empty() && self.lifts(ui, view, (what, view.seat), place) {
+            self.lift((what, view.seat), group.name);
         }
-        // The same one has its name on every machine.
-        if orders.len() > from && !own.is_empty() {
-            let name = naming.text.trim();
-            let named = |(seat, one): &(Seat, &Category)| {
-                let named = RenameCategoryParams { category_id: one.id.clone(), name: name.into() };
-                Order::tell::<RenameCategory>(named).on(*seat)
-            };
-            orders.splice(from.., own.iter().map(named));
+        if head(ui, view, group, (place.with_min_y(place.top() + 2.0), open), orders) {
+            toggle(&mut self.kept.shut, group.key.clone());
         }
-        self.naming = None;
+        if open && !group.cards.is_empty() {
+            ui.add_space(3.0);
+            group.cards.iter().for_each(|card| self.card(ui, view, card, orders));
+        }
     }
 }
 
@@ -267,26 +289,14 @@ impl Needs {
 fn actions(ui: &mut Ui, view: &View, group: &Group, orders: &mut Vec<Order>) {
     let (set, words) = (view.set, view.set.words);
     if menu::item(ui, set, icon::PENCIL_LINE, words.say(RENAME)) {
-        orders.push(Order::Name(Named::Category(group.id.into()), group.name.into()));
+        let own = group.own.iter().map(|(seat, one)| (*seat, one.id.clone()));
+        orders.push(Order::Category(Prompt::rename(group.name, own.collect())));
     }
-    // The first machine that has it places it.
-    let Some((seat, order)) = group.own.first().and_then(|(seat, _)| {
-        let store = view.machines.store(*seat)?;
-        Some((*seat, store.categories.iter().map(|category| category.id.clone()).collect::<Vec<_>>()))
-    }) else {
-        return;
-    };
-    let place = order.iter().position(|id| id == group.id).unwrap_or_default();
-    for (mark, name, from) in [
-        (icon::ARROW_UP, UP, place.checked_sub(1)),
-        (icon::ARROW_DOWN, DOWN, (place + 1 < order.len()).then_some(place)),
-    ] {
-        // Two neighbors change places.
-        let chosen = ui.add_enabled_ui(from.is_some(), |ui| menu::item(ui, set, mark, words.say(name))).inner;
-        if let Some(from) = from.filter(|_| chosen) {
-            let mut category_ids = order.clone();
-            category_ids.swap(from, from + 1);
-            orders.push(Order::tell::<OrderCategories>(OrderParams { category_ids }).on(seat));
+    for (mark, name, up, is_end) in
+        [(icon::ARROW_UP, UP, true, group.ends.0), (icon::ARROW_DOWN, DOWN, false, group.ends.1)]
+    {
+        if ui.add_enabled_ui(!is_end, |ui| menu::item(ui, set, mark, words.say(name))).inner {
+            group.moves.set(Some(up));
         }
     }
     let delete = menu::grave(ui, set, words.say(DELETE), (Some(words.say(STAY)), false));
@@ -299,18 +309,27 @@ fn actions(ui: &mut Ui, view: &View, group: &Group, orders: &mut Vec<Order>) {
     });
 }
 
-/// Puts a project of this machine in a category, or in none. One that only another machine has is made on this one.
-pub(super) fn placed(store: &Store, project_id: ProjectId, category: Option<&Category>) -> Order {
+/// Puts a project of this machine in a category, or in none. One that only another machine has is made on this one. The
+/// mark tells who waits for it what came of it.
+pub(super) fn placed(store: &Store, project_id: ProjectId, category: Option<&Category>, mark: Option<Mark>) -> Order {
     let known = |category: &Category| store.categories.iter().find(|one| is_same(one, category));
     let category_id = match category.map(|category| known(category).ok_or(category)) {
         Some(Err(other)) => {
             let made = AddCategoryParams { name: other.name.clone() };
-            return Order::ask::<AddCategory>(made, move |made| News::Sorted(project_id, made.id));
+            let news = move |made: Category| News::Sorted(project_id, made.id);
+            return match mark {
+                Some(mark) => Order::hands::<AddCategory>(mark, made, news),
+                None => Order::ask::<AddCategory>(made, news),
+            };
         }
         Some(Ok(own)) => Some(own.id.clone()),
         None => None,
     };
-    Order::tell::<SetCategory>(SetCategoryParams { project_id, category_id })
+    let sorted = SetCategoryParams { project_id, category_id };
+    match mark {
+        Some(mark) => Order::hands::<SetCategory>(mark, sorted, |_| News::Done),
+        None => Order::tell::<SetCategory>(sorted),
+    }
 }
 
 /// The line of the menu of a project that puts it in a category.
@@ -319,7 +338,7 @@ pub fn choose(ui: &mut Ui, view: &View, project: &Project, orders: &mut Vec<Orde
     let line = menu::more(ui, set, icon::FOLDER, words.say(CATEGORY));
     SubMenu::new().show(ui, &line, |ui| {
         let machines = view.machines.all();
-        let all = categories(machines.iter().map(|(_, store)| *store));
+        let all = categories(machines.iter().map(|(_, store)| *store), view.machines.categories);
         let own = view.store.categories.iter().find(|own| Some(&own.id) == project.category.as_ref());
         for category in [None].into_iter().chain(all.into_iter().map(Some)) {
             let on = match own.zip(category) {
@@ -329,13 +348,13 @@ pub fn choose(ui: &mut Ui, view: &View, project: &Project, orders: &mut Vec<Orde
             };
             let name = category.map_or(words.say(LOOSE), |category| &category.name);
             if menu::choice(ui, set, on, name, None) {
-                orders.push(placed(view.store, project.id, category));
+                orders.push(placed(view.store, project.id, category, None));
                 ui.close();
             }
         }
         menu::rule(ui, set);
         if menu::item(ui, set, icon::FOLDER_PLUS, words.say(NEW)) {
-            orders.push(Order::Name(Named::NewCategory(project.id), String::new()));
+            orders.push(Order::Category(Prompt::new(view.seat, project.id)));
         }
     });
 }

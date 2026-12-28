@@ -15,7 +15,7 @@ use crate::{
     form::{CONTROL, Form, TEXT_HEAD},
     pages::policy,
     sheet::{Look, press, spinner},
-    texts::{RETURN, Text},
+    texts::{RECOMMENDED, RETURN, Text},
     theme::{Face, TEXT_META, Theme, icon},
 };
 use api::{
@@ -36,7 +36,6 @@ const BEGIN_TIP: Text = Text(
     "Crée un lien à usage unique. Boite demande d'abord où est la personne, et ne partage ni ne publie rien sans votre accord.",
 );
 const WHERE: Text = Text("Where is the person?", "Où est la personne\u{a0}?");
-const RECOMMENDED: Text = Text("Recommended", "Recommandé");
 const TAILNET: Text = Text("Already on my Tailscale", "Déjà sur mon Tailscale");
 const TAILNET_ABOUT: Text = Text(
     "Private: the link alone. Nothing is shared or published.",

@@ -1,6 +1,6 @@
 //! What the file of the keys says that makes no sense, in the words of a person: the core writes it for a log.
 
-use super::{BARE, Hand, UNKNOWN, said};
+use super::{BARE, BARE_WHEEL, Hand, ON_WHEEL, UNKNOWN, said};
 use crate::{chords, form::Form, sheet::Look, texts::Text, words::Words};
 use api::keybindings::{Key, Keybindings};
 
@@ -46,7 +46,8 @@ const FILE: [(&str, Text); 3] = [
     ),
 ];
 /// And with the keys of one command.
-const KEYS: [(&str, Text); 8] = [
+const KEYS: [(&str, Text); 9] = [
+    ("has no modifier: the wheel", BARE_WHEEL),
     ("has no modifier", BARE),
     ("names no key", NO_KEY),
     ("ends on a modifier", NO_KEY),
@@ -59,13 +60,7 @@ const KEYS: [(&str, Text); 8] = [
             "Seuls Ctrl, Alt, Maj ou Win peuvent précéder la dernière touche.",
         ),
     ),
-    (
-        "is a key, and ",
-        Text(
-            "This one runs on the wheel: hold the keys, then turn it.",
-            "Celle-ci se lance à la molette\u{a0}: tenez les touches, puis tournez-la.",
-        ),
-    ),
+    ("is a key, and ", ON_WHEEL),
     (
         "is the wheel, ",
         Text(
@@ -177,6 +172,12 @@ mod tests {
                 "palette",
                 "mod+f25",
                 UNKNOWN.0,
+            ),
+            (
+                r#"keybindings.json: "zoom-wheel": "wheel" has no modifier: the wheel"#,
+                "zoom-wheel",
+                "wheel",
+                BARE_WHEEL.0,
             ),
             (r#"keybindings.json: "palette": expected a chord string like"#, "palette", "", NOT_CHORD.0),
             (r#"keybindings.json: not valid JSON (eof)"#, "", "", FILE[0].1.0),

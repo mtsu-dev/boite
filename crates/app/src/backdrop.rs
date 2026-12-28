@@ -18,7 +18,7 @@ use crate::{
     experiments::Experiment,
     kept::Kept,
     motion::SLIDE,
-    pages,
+    pages, pictures,
     theme::{Ground, RADIUS_LG, Theme},
 };
 use drawer::{Asked, Drawer};
@@ -275,7 +275,7 @@ impl Live {
         let now = ctx.input(|input| input.time);
         if let Some(picture) = self.drawer.take() {
             if let Some(held) = &mut self.picture {
-                held.set(picture, TextureOptions::LINEAR);
+                pictures::over(held, picture);
             } else {
                 self.picture = Some(ctx.load_texture("backdrop", picture, TextureOptions::LINEAR));
                 self.came = now;
@@ -324,8 +324,13 @@ impl Live {
         if share < 1.0 {
             ui.ctx().request_repaint();
         }
-        // The fade of Grain shows through it.
-        let whole = if Theme::of(ui.ctx()).grain { 0.62 } else { 1.0 };
+        // What is behind the page shows through it: a material, or the fade of Grain.
+        let theme = Theme::of(ui.ctx());
+        let whole = match (theme.glass, theme.grain) {
+            (true, _) => 0.9,
+            (_, true) => 0.62,
+            _ => 1.0,
+        };
         let all = Rect::from_min_size(pos2(0.0, 0.0), Vec2::splat(1.0));
         let ink = Color32::WHITE.gamma_multiply(share * whole);
         let shape = RectShape::filled(place, RADIUS_LG, ink).with_texture(picture.id(), all);

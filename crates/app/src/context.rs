@@ -41,15 +41,15 @@ const RADIUS: f32 = 4.75;
 /// How wide the box is beside an open panel.
 const BESIDE: RangeInclusive<f32> = 480.0..=680.0;
 
-/// Where the ring ends, the top of the box, how much room it may take there, and how wide the box is.
-pub type Place = (Pos2, f32, (f32, f32));
+/// Where the ring ends, how much room it may take there, and how wide the box is.
+pub type Place = (Pos2, (f32, f32));
 
 /// Draws the ring so that it ends at a point. Says where it begins.
 pub fn show(
     ui: &Ui,
     view: &View,
     thread: &Thread,
-    (end, top, (room, whole)): Place,
+    (end, (room, whole)): Place,
     seen: &mut Option<Seen>,
     orders: &mut Vec<Order>,
 ) -> f32 {
@@ -110,7 +110,7 @@ pub fn show(
         ui.painter().galley(pos2(from.x + 16.0, end.y - short.size().y / 2.0), short, ink);
     }
     near::follow(ui, &button);
-    let open = chip::stays(ui, &button, top, 14, |ui| card::show(ui, view, thread, cache, seen, orders));
+    let open = chip::stays(ui, &button, 14, |ui| card::show(ui, view, thread, cache, seen, orders));
     menu::put_away(ui, view, &button, Control::Context, orders);
     if !open {
         card::closed(ui.ctx());

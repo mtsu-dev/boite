@@ -519,9 +519,9 @@ export function listen(ctx: StoreContext, client: Client): void {
       s.threadFailure(entry.threadId, entry.turnId, s.rowOf(entry.threadId)?.title ?? strings.app.name);
       return;
     }
-    s.error = entry.threadId
-      ? s.rowOf(entry.threadId)?.title ?? strings.app.name
-      : entry.message;
-    s.errorThreadId = entry.threadId ?? null;
+    // What the core has to say to the person comes in its own words, as that a model refuses to write the mochis' memory.
+    if (!entry.threadId) { s.reportError(entry.message); return; }
+    s.error = s.rowOf(entry.threadId)?.title ?? strings.app.name;
+    s.errorThreadId = entry.threadId;
   });
 }

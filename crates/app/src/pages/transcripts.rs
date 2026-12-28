@@ -89,6 +89,10 @@ const ALWAYS_HINT: Text = Text(
     "After 7 days without activity, in ~/.claude and ~/.codex too. A terminal can no longer resume a session once it is compacted.",
     "Après 7 jours sans activité, dans ~/.claude et ~/.codex aussi. Un terminal ne peut plus reprendre une session une fois compactée.",
 );
+const ALWAYS_FREES: Text = Text(
+    "Today it would free about {} ({count} sessions).",
+    "Aujourd'hui, cela libérerait environ {} ({count} sessions).",
+);
 const KEY: &str = "transcriptStorage";
 /// How long a person has not typed when what their days would free is measured.
 const PAUSE: f64 = 0.4;
@@ -138,7 +142,7 @@ fn inside(
     let picked = mine.mode.or(applied);
     let custom = mine.custom.or(saved.and_then(|saved| saved.custom)).unwrap_or_else(|| usual(&form.view));
     let names = MODES.map(|(mode, name, _)| (Some(mode), words.say(name).to_string()));
-    form.signs(sign);
+    form.signs(sign, 14.0);
     if let Some(mode) = form.ways(words.say(MODE), &names, picked) {
         mine.mode = mode;
         mine.changed = 0.0;
@@ -163,14 +167,28 @@ fn inside(
     }
     compare::show(form, mine, (picked, custom));
     let Some(saved) = saved else { return };
-    unlinked(form, forecast.and_then(Result::ok));
+    let forecast = forecast.and_then(Result::ok);
+    unlinked(form, forecast);
     let features = &form.view.store.features;
     if features.get("unlinkedSessions").and_then(serde_json::Value::as_bool) == Some(true)
-        && form.switch(words.say(ALWAYS), words.say(ALWAYS_HINT), saved.unlinked)
+        && form.switch(words.say(ALWAYS), &always(words, forecast.filter(|_| !saved.unlinked)), saved.unlinked)
     {
         put(form, &TranscriptStorage { unlinked: !saved.unlinked, ..saved.clone() });
         mine.asked = None;
     }
+}
+
+/// What it does and what that costs, with what it would free until it is on.
+fn always(words: &Words, forecast: Option<&Forecast>) -> String {
+    let hint = words.say(ALWAYS_HINT);
+    let now = forecast.map(|now| now.automatic).filter(|now| now.sessions > 0);
+    now.map_or_else(
+        || hint.into(),
+        |now| {
+            let frees = words.fill(ALWAYS_FREES, words.weight(now.freed_bytes));
+            format!("{hint} {}", frees.replace("{count}", &now.sessions.to_string()))
+        },
+    )
 }
 
 fn sign(painter: &Painter, at: Pos2, nth: usize, ink: Color32) {

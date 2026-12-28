@@ -94,6 +94,8 @@ pub enum Output {
     Begin(String),
     /// This message came after its turn.
     Untold(i64),
+    /// It has read this message, which was added to its turn.
+    Taken(i64),
     /// The words it said in a turn that does not reach its end.
     Spent(u64),
     /// What the turn used, where words do not stand for tokens.

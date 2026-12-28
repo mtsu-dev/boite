@@ -10,7 +10,7 @@ use crate::{
     mochis::MOCHIS,
     sheet::{Look, press},
     texts::Text,
-    theme::icon,
+    theme::{Face, TEXT_META, Theme, icon},
 };
 use api::group::{Group, HomeParams, Machine, SetBotsHome, SetSettingsHome};
 use egui::{Rect, pos2, vec2};
@@ -27,6 +27,7 @@ const MOCHIS_HINT: Text = Text(
     "Accueille les nouveaux mochis et le mochi Contacts, la seule entrée du groupe pour les contacts. Les mochis déjà créés restent où ils sont\u{a0}; déplacez-en un depuis ses réglages.",
 );
 const NOT_SHARED: Text = Text("Not shared", "Non partagés");
+const YOU: Text = Text("(you)", "(vous)");
 const MOST: usize = 80;
 
 /// The machines of a group, this computer before the others.
@@ -105,6 +106,20 @@ pub fn machine(form: &mut Form, group: &Group, one: &Machine) -> bool {
     looks
 }
 
+/// This one, that no group has yet.
+pub fn alone(form: &mut Form) -> bool {
+    let store = form.view.store;
+    let one = Machine {
+        core_id: store.core.clone(),
+        name: store.machine.clone(),
+        os: Some(store.os.clone()),
+        addresses: Vec::new(),
+        epoch: 0,
+        last_seen_at: None,
+    };
+    row(form, &one, true)
+}
+
 /// Its sign and its name, that a person changes where they are, over how it stands.
 fn row(form: &mut Form, one: &Machine, is_own: bool) -> bool {
     let mut nickname = nickname(&form.view, &one.core_id);
@@ -124,6 +139,11 @@ fn row(form: &mut Form, one: &Machine, is_own: bool) -> bool {
         // Its own name again, when nothing is left.
         nickname.name = if typed == one.name { String::new() } else { typed };
         keep(form, &one.core_id, &nickname);
+    }
+    if is_own {
+        let (words, muted) = (form.view.set.words, form.view.set.theme.muted);
+        let said = form.view.set.line(words.say(YOU), Theme::text(Face::Text, TEXT_META, muted), 60.0);
+        form.read(field.right_center() + vec2(10.0, -said.size().y / 2.0), said, muted);
     }
     stands::under(form, one, is_own, Rect::from_min_max(pos2(left + 2.0, field.bottom()), place.max));
     stands::ends(

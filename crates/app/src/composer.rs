@@ -2,6 +2,7 @@
 
 mod above;
 mod act;
+mod asked;
 mod buttons;
 pub mod change;
 pub mod cold;
@@ -9,10 +10,12 @@ mod deck;
 mod field;
 mod ghost;
 mod mention;
+mod pictured;
 mod pins;
 mod question;
 mod recall;
 
+pub use deck::is_plain;
 pub use field::{field, put_caret};
 pub use mention::{DROP, offer, takes};
 
@@ -25,26 +28,28 @@ use crate::{
     drafts::{Drafts, Instead, Written},
     files::{self},
     models::Picker,
-    ongoing,
+    motion, ongoing,
     panel::dropped,
     secret,
     sheet::{Look, press},
     spell::Spell,
     stopped,
-    store::Request,
+    store::{Request, Store},
     suggest::Suggest,
     texts::{SEND, TASKS},
     theme::{Ground, LEADING_READING, RADIUS_BUBBLE, Theme, icon},
     voice::{self, Dictation},
     waiting::Wish,
 };
-use api::{QuestionId, TurnId, questions::Question};
+use api::{ThreadId, TurnId, questions::Question};
+use asked::{Asked, Hand};
 use buttons::{DISC, given, more, round, send_wide};
 use cold::Cold;
 use egui::{Color32, Context, Event, ImeEvent, Key, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use field::{caret, hint, lit, reading, write};
+use pictured::Clip;
 use recall::Walk;
-use std::{collections::HashSet, mem};
+use std::{collections::HashSet, mem, time::Duration};
 
 #[derive(Default)]
 pub struct Composer {
@@ -76,11 +81,14 @@ pub struct Composer {
     pub top: f32,
     /// The tasks of the agent are listed at the head of the box.
     tasks: bool,
-    /// The options chosen for the question in view.
-    picked: (Option<QuestionId>, Vec<String>),
-    /// The question that the person folded.
-    folded: Option<QuestionId>,
+    asked: Asked,
+    /// Where the card of a question was the last time.
+    card: Option<Rect>,
     walk: Option<Walk>,
+    /// What was copied out of a box with its pictures.
+    clip: Option<Clip>,
+    /// The file whose name the pointer is over.
+    lit: Option<u64>,
     /// The turns whose suggested next message was put away.
     unwanted: HashSet<TurnId>,
     /// An input method is choosing letters.
@@ -89,10 +97,16 @@ pub struct Composer {
     had: Option<(Shown, bool)>,
     /// The keyboard was brought here by a key. The box has a ring until a person writes, presses or goes elsewhere.
     pub landed: bool,
+    /// The keyboard comes here once the box is in view: what lies over it takes a frame to go.
+    pub called: bool,
     /// What the box and what is above it needed the last time: the conversation ends there.
     pub height: f32,
     /// The card of a call that waits is out of sight.
     pub away: bool,
+    /// The cards of those at work are in view, and say how they are.
+    pub told: bool,
+    /// Those at work are listed over the line that counts them.
+    crew: bool,
     /// What is above it alone.
     over: f32,
 }
@@ -124,19 +138,22 @@ impl Composer {
     /// What is written on each machine stays there.
     pub fn trade(&mut self, other: &mut Self) {
         mem::swap(&mut self.drafts, &mut other.drafts);
+        mem::swap(&mut self.asked, &mut other.asked);
         mem::swap(&mut self.secret, &mut other.secret);
         mem::swap(&mut self.aside, &mut other.aside);
         mem::swap(&mut self.voice, &mut other.voice);
         mem::swap(&mut self.recordings, &mut other.recordings);
         mem::swap(&mut self.cold, &mut other.cold);
         mem::swap(&mut self.behind, &mut other.behind);
+        // Its pictures are with the core they were copied from.
+        mem::swap(&mut self.clip, &mut other.clip);
     }
 
     /// The person goes elsewhere: what was over the box is over nothing.
     pub fn leave(&mut self) {
         // One whose compaction is under way goes behind it all the same.
         self.behind.extend(self.cold.take().filter(|cold| cold.compacts));
-        (self.seen, self.change) = (None, None);
+        (self.seen, self.change, self.crew) = (None, None, false);
     }
 
     /// Writes something under what is written, for the person to send or to change.
@@ -151,27 +168,43 @@ impl Composer {
 
     /// Picks an option, or lets go of it. A card with a button for each answer sends it at once.
     pub fn pick(&mut self, asked: &Question, option: String) -> Option<Order> {
-        if !deck::is_plain(asked) {
-            return Some(answers::option(asked, option));
+        if !is_plain(asked) {
+            return Some(answers::options(asked, vec![option]));
         }
-        if self.picked.0 != Some(asked.id) {
-            self.picked = (Some(asked.id), Vec::new());
-        }
-        let is_new = !self.picked.1.contains(&option);
-        self.picked.1.retain(|known| asked.multiple && *known != option);
-        self.picked.1.extend(is_new.then_some(option));
+        self.asked.pick(asked.id, option, asked.multiple);
         None
+    }
+
+    /// Sees what waits in the conversation in view. One that came while the person wrote has the box once they are done.
+    fn sees(&mut self, ui: &Ui, store: &Store, thread: ThreadId) {
+        let points = self.card.take().is_some_and(|card| ui.rect_contains_pointer(card));
+        let written = self.drafts.get(Shown::Thread(thread));
+        // What was written before this window began is not here yet: what it is for is not known either.
+        if store.connected && !written.is_some_and(Written::is_heard) {
+            return;
+        }
+        let rest = written.map_or(0.0, |written| written.rest(ui.input(|input| input.time)));
+        let began = written.and_then(Written::began);
+        let written = written.is_some_and(|written| !written.is_empty());
+        let hand = Hand { written, writes: written || rest > 0.0, began, points };
+        if self.asked.follow(store, thread, hand) && rest > 0.0 {
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(rest));
+        }
     }
 
     pub fn show(&mut self, ui: &mut Ui, view: &View, area: Rect, orders: &mut Vec<Order>) {
         let View { set, store, shown, .. } = *view;
         let theme = set.theme;
-        let asked = store.open.as_ref().filter(|open| Shown::Thread(open.thread) == shown);
-        let asked = asked.and_then(|open| store.request(open.thread));
-        let question = asked.and_then(Request::question);
-        if self.picked.0 != question.map(|asked| asked.id) {
-            self.picked = (question.map(|asked| asked.id), Vec::new());
+        let thread = store.open.as_ref().map(|open| open.thread).filter(|thread| Shown::Thread(*thread) == shown);
+        if mem::take(&mut self.called) {
+            ui.memory_mut(|memory| memory.request_focus(field()));
         }
+        if let Some(thread) = thread {
+            self.sees(ui, store, thread);
+        }
+        let over = thread.and_then(|thread| self.over(store, thread));
+        // What is written answers this, or goes to the agent as a message.
+        let asked = thread.and_then(|thread| self.asked(store, thread));
         if let Some(tall) = stopped::show(ui, view, area, orders) {
             return self.takes(ui, area.bottom() - tall, area.bottom());
         }
@@ -181,10 +214,16 @@ impl Composer {
             self.drafts.of(shown).worktree.get_or_insert(default);
         }
         self.drafts.of(shown).private = view.is_private();
-        let folded = question.is_some_and(|asked| self.is_folded(asked));
-        let deck = question.map(|asked| deck::card(view, asked, &self.picked.1, folded, area.width()));
-        // What is written goes to the agent as a message while the question is folded.
-        let asked = asked.filter(|_| !folded);
+        let answers = asked.and_then(Request::question).is_some();
+        let mut pager = 0.0;
+        let card = thread.zip(over).and_then(|(thread, over)| Some((thread, over, over.question()?)));
+        let deck = card.map(|(thread, over, question)| {
+            let mut sheet = asked::pager(set, store, (thread, over), area.width());
+            pager = sheet.size.y;
+            let state = deck::State { picked: self.asked.picked(question.id), folded: self.is_folded(thread), answers };
+            sheet.place(&deck::card(view, question, &state, area.width()), vec2(0.0, pager));
+            sheet
+        });
         let open = store.open.as_ref().filter(|open| Shown::Thread(open.thread) == shown);
         let ongoing::Head { sheet: deck, folds, list } = match (deck, open) {
             (Some(sheet), _) => ongoing::Head { sheet, ..Default::default() },
@@ -214,6 +253,7 @@ impl Composer {
             (false, false) if aimed.is_some() => theme.composer_focus,
             (false, false) => theme.edge,
         };
+        let edge = motion::tint(ui.ctx(), field().with("edge"), edge, motion::SLIDE);
         ground(ui, theme, rect, edge);
         self.landed &= ui.memory(|memory| memory.has_focus(field())) && !ui.input(|input| input.pointer.any_pressed());
         if self.landed {
@@ -228,10 +268,14 @@ impl Composer {
         }
         let deck_tall = deck.size.y;
         deck.draw(ui, field().with("deck"), rect.min, orders);
-        question.into_iter().for_each(|asked| self.fold(ui, view, asked, (rect.min, rect.width())));
+        let from = rect.min + vec2(0.0, pager);
+        if let Some((thread, _, question)) = card {
+            self.card = Some(rect.with_max_y(rect.top() + deck_tall));
+            self.fold(ui, view, (thread, question, answers), (from, rect.width()));
+        }
         if under > 0.0 {
             let room = Rect::from_min_size(rect.min + vec2(0.0, deck_tall), vec2(rect.width() - 4.0, under));
-            above::unfolded(ui, list, room, orders);
+            above::unfolded(ui, "list", &list, room, orders);
         }
         if let Some(line) = line {
             let waited = matches!(self.drafts.of(shown).instead, Some(Instead::Waiting(..)));
@@ -240,7 +284,8 @@ impl Composer {
                 self.drafts.of(shown).let_go();
             }
         }
-        files::show(ui, view, &mut self.drafts.of(shown).files, places.files, orders);
+        let Written { files, unfolded, .. } = self.drafts.of(shown);
+        orders.extend(files::show(ui, view, (files, unfolded), places.files, self.lit));
         pins::show(ui, view, &self.drafts.of(shown).points, places.files, orders);
         let entered = self.text(ui, view, asked, &places, orders);
         heard.into_iter().for_each(|heard| heard.draw(ui, places.heard));
@@ -265,7 +310,7 @@ impl Composer {
         let (pad, least, foot) = if tall { (vec2(21.0, 19.0), 2, 31.7) } else { (vec2(15.0, 13.0), 1, 24.0) };
         let width = area.width() - pad.x * 2.0;
         let written = self.drafts.of(view.shown);
-        let files = files::height(view, &written.files, width) + pins::height(view, &written.points, width);
+        let files = files::height(&written.files, width, written.unfolded) + pins::height(view, &written.points, width);
         let words = view.set.text(written.text.clone(), reading(view.set.theme.foreground), width);
         let lines = words.rows.len().max(least);
         let field = (lines as f32 * LEADING_READING).min(view.set.ctx.content_rect().height() * 0.4);
@@ -295,6 +340,10 @@ impl Composer {
     ) -> bool {
         let composed = self.composes(ui);
         let speaks = self.spoken(view.shown).is_some_and(Dictation::is_busy);
+        // All boxes are one field: an undo would bring in what was written in another one.
+        if self.had.is_some_and(|(shown, _)| shown != view.shown) {
+            field::undo_to(ui.ctx(), None);
+        }
         let written = self.drafts.of(view.shown);
         // A person goes on from the end of what comes back.
         if !written.text.is_empty() && self.had != Some((view.shown, false)) {
@@ -320,8 +369,15 @@ impl Composer {
         // One that is held down was pressed for something else: it still sends, and stops nothing.
         let is_held = |event: &Event| matches!(event, Event::Key { key: Key::Enter, repeat: true, .. });
         let is_held = ui.input(|input| input.events.iter().any(is_held));
-        let (entered, drawn) =
-            write(ui, view.set, at.text, (&mut written.text, lit(view, &written.choice, &written.points), hint, tab));
+        self.clips(ui, view.shown);
+        let written = self.drafts.of(view.shown);
+        let points = lit(view, &written.choice, &written.points).with(written.pictures());
+        let typed = (caret(ui.ctx()), written.text.clone());
+        let (entered, drawn) = write(ui, view.set, at.text, (&mut written.text, points, hint, tab));
+        self.wholes(ui.ctx(), view.shown, typed);
+        orders.extend(self.asks_again(view.shown));
+        orders.extend(self.points(ui, view.set.theme, view.shown, &drawn));
+        let written = self.drafts.of(view.shown);
         let entered = entered && !composed;
         if let Some(caret) = self.spell.show(ui, view, &drawn, &mut written.text, orders) {
             put_caret(ui.ctx(), caret);
@@ -335,10 +391,10 @@ impl Composer {
         }
         self.had = Some((view.shown, written.text.is_empty()));
         let is_asked = asked.and_then(Request::question).is_some();
-        if entered && !is_held && !is_asked && !speaks && written.is_empty() && !written.queued.is_empty() {
-            orders.push(Order::Waiting(Wish::Now));
-        }
-        entered
+        // While the agent waits for the person, what they picked goes, and what they wrote comes after.
+        let now = entered && !is_held && !is_asked && !speaks && written.is_empty() && act::goes_now(view, written);
+        orders.extend(now.then_some(Order::Waiting(Wish::Now)));
+        entered && !now && !(is_held && written.is_empty())
     }
 
     /// Whether an input method was choosing letters. The Enter that ends that is not one that sends.
@@ -357,10 +413,9 @@ impl Composer {
 
     /// What goes with the prompt, what it runs on, and the room that is left.
     fn row(&mut self, ui: &mut Ui, view: &View, at: &Places, mut end: f32, orders: &mut Vec<Order>) {
-        let top = at.rect.top();
         let plus = pos2(at.left + 15.0, at.middle);
         let written = self.drafts.of(view.shown);
-        if let Some(sign) = more(ui, view, written, (plus, top), orders) {
+        if let Some(sign) = more(ui, view, written, plus, orders) {
             // A command begins a prompt; a file can be anywhere.
             let begins = written.text.is_empty() || written.text.ends_with(char::is_whitespace);
             written.text = match sign {
@@ -375,7 +430,7 @@ impl Composer {
         if let Some(thread) = thread {
             let whole = at.rect.width();
             let room = end - at.left - 47.0 - chip::least(whole);
-            let place = (pos2(end - 4.0, at.middle), top, (room - 4.0, whole));
+            let place = (pos2(end - 4.0, at.middle), (room - 4.0, whole));
             end = context::show(ui, view, thread, place, &mut self.seen, orders);
         }
         let choice = match thread {
@@ -384,7 +439,7 @@ impl Composer {
         };
         if let Some(choice) = &choice {
             let from = pos2(at.left + 39.0, at.middle);
-            let place = (from, (end - from.x - 8.0, at.rect.width()), top);
+            let place = (from, (end - from.x - 8.0, at.rect.width()));
             choices::show(ui, view, choice, &mut self.picker, place, orders);
         }
     }

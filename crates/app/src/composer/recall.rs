@@ -142,17 +142,17 @@ impl Composer {
     pub fn bring(&mut self, link: &Link, open: &Conversation, message_id: MessageId) -> Option<()> {
         let shown = Shown::Thread(open.thread);
         let message = open.messages.iter().find(|message| message.head.id == message_id)?;
+        let mut files = Vec::new();
         for (part_index, part) in message.parts.iter().enumerate() {
             let (kind, mime_type, name) = match part {
                 Part::Image(image) => (Kind::Image, image.mime_type.clone(), image.alt.clone()),
                 Part::File(file) => (Kind::File, file.mime_type.clone(), file.name.clone()),
                 _ => continue,
             };
-            let coming = File::coming(name.clone().unwrap_or_else(|| mime_type.clone()));
+            let coming = File::coming(name.clone().unwrap_or_else(|| mime_type.clone()), kind == Kind::Image);
             let place = (shown, coming.number);
-            let written = self.drafts.of(shown);
-            written.brought.push(coming.number);
-            written.files.push(coming);
+            self.drafts.of(shown).brought.push(coming.number);
+            files.push(coming);
             let part = PartParams { thread_id: open.thread, message_id, part_index };
             link.try_ask::<attachments::Read>(part.into(), move |answer| {
                 let read = answer.map_err(|problem| problem.message).and_then(|bytes| {
@@ -165,6 +165,8 @@ impl Composer {
                 })
             });
         }
+        // Its text names them by their place among all: those that the person added come after.
+        drop(self.drafts.of(shown).files.splice(0..0, files));
         Some(())
     }
 }

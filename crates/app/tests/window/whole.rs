@@ -101,7 +101,7 @@ fn a_routine_says_when_it_comes_before_it_is_kept() {
     window.fill("At", "nine");
     window.see("Write a time as 09:00.");
     window.fill("At", "08:15");
-    window.see("Every day at 08:15");
+    window.see("Every day at 8:15 AM");
     window.reach("Plan it");
     let routine = || core.call::<Get>(json!({})).routines.into_iter().find(|one| one.prompt == "/say Good morning.");
     window.until("the routine", |_| routine().is_some());

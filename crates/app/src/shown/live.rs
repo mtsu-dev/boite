@@ -6,6 +6,7 @@
 use super::{Held, NOT_HAD, SAVED, Which};
 use crate::{
     app::{Order, View},
+    desk::bar,
     said::Scene,
     sheet::{Setter, Sheet, icon_button},
     store::Conversation,
@@ -149,7 +150,7 @@ pub fn large(ui: &Ui, view: &View, of: Which, orders: &mut Vec<Order>) -> bool {
         ui.allocate_exact_size(window.size(), Sense::hover());
         ui.painter().rect_filled(window, 0, set.theme.background);
         let edge = (window.width() * 0.04).clamp(12.0, 48.0);
-        let room = Rect::from_min_max(window.min + vec2(edge, 12.0), window.max - Vec2::splat(edge));
+        let room = Rect::from_min_max(bar::below(ui.ctx()).min + vec2(edge, 12.0), window.max - Vec2::splat(edge));
         let (head, _) = room.split_top_bottom_at_y(room.top() + 30.0);
         let title = set.line(&told.title, Theme::text(Face::Text, TEXT_META, set.theme.muted), head.width() - 50.0);
         let said = ui.interact(head, Id::unique("large page title"), Sense::hover());

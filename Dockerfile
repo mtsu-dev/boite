@@ -37,6 +37,7 @@ COPY --from=build /app /app
 COPY .cargo .cargo
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
+COPY vendor vendor
 COPY apps/shell/scripts/crate-licenses.ts apps/shell/scripts/crate-licenses.ts
 ARG BOITE_VERSION
 ARG BOITE_RELEASE_TELEMETRY=

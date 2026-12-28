@@ -10,6 +10,7 @@ mod asked;
 mod begin;
 mod check;
 mod clock;
+mod comeback;
 mod compact;
 mod copies;
 mod ends;
@@ -41,6 +42,7 @@ pub use begin::{begin_waiting, let_go, pump, says_loss};
 use check::refuse_second;
 pub use check::{check, check_images, refusal, sees};
 pub use clock::{rest, stand};
+pub use comeback::{Returning, since};
 pub use compact::{MARGIN, due as compact_if_full, in_words, needs_list};
 pub use copies::{Copies, close as close_copies};
 pub use ends::{Again, End};
@@ -55,7 +57,7 @@ pub use pause::{Update, paused, unpause};
 pub use requests::{
     REPEATED, content, forget_requests, made, made_saying, remember, remember_in, remember_saying, request_in, reused,
 };
-pub use restart::{ABSENCE, Arrival, UPDATED, came_in, leave, recover};
+pub use restart::{Arrival, UPDATED, came_in, leave, recover};
 pub use resume::{due, forget_session, give_up, is_taken_up, lose_session, resume as resume_failed, stated, take_up};
 pub use run::Run;
 pub use session::prepared::{self, Prepared};
@@ -254,6 +256,7 @@ pub fn execution(thread: &Thread) -> Execution {
         background_recovery: None,
         queued_input_session: None,
         queued_input_interrupted: None,
+        check_failed: None,
     }
 }
 
@@ -337,8 +340,21 @@ pub fn say_in_as(
     references: &[Value],
     from: Option<SentFrom>,
 ) -> Result<()> {
+    let message = say_added(tx, turn, prompt, typed, attachments, references, from)?;
+    add(tx, turn.thread_id, message)
+}
+
+/// What a person adds to a turn, as the parts of a message.
+fn added(
+    tx: &mut Tx,
+    turn: &Turn,
+    prompt: String,
+    typed: &str,
+    attachments: Vec<Attachment>,
+    references: &[Value],
+) -> Result<Vec<Part>> {
     let references = references::read(references, &prompt)?;
-    let (thread, now) = (tx.get::<Thread>(turn.thread_id)?, tx.now);
+    let thread = tx.get::<Thread>(turn.thread_id)?;
     // The turn stays on its model, whatever the conversation is on since.
     let Execution { provider_id, account_id, model, .. } = turn.execution.clone();
     check_images(tx, &Thread { provider_id, account_id, model, ..thread.clone() }, &attachments)?;
@@ -346,6 +362,36 @@ pub fn say_in_as(
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
     references::attach(&mut parts, &references)?;
+    Ok(parts)
+}
+
+/// Has the agent hear in its turn what a person says, under a mark. It is no message before the agent has read it.
+pub fn add_unsaid(
+    tx: &mut Tx,
+    turn: &Turn,
+    prompt: String,
+    attachments: Vec<Attachment>,
+    references: &[Value],
+    mark: i64,
+) -> Result<()> {
+    let typed = prompt.clone();
+    let parts = added(tx, turn, prompt, &typed, attachments.clone(), references)?;
+    let text = parts.into_iter().filter_map(|part| if let Part::Text(text) = part { Some(text.text) } else { None });
+    tell_added(tx, turn.thread_id, text.collect(), attachments, mark)
+}
+
+/// Says in a turn what a person added to it. Its agent has it already, or is told next.
+pub fn say_added(
+    tx: &mut Tx,
+    turn: &Turn,
+    prompt: String,
+    typed: &str,
+    attachments: Vec<Attachment>,
+    references: &[Value],
+    from: Option<SentFrom>,
+) -> Result<i64> {
+    let mut parts = added(tx, turn, prompt, typed, attachments, references)?;
+    let (thread, now) = (tx.get::<Thread>(turn.thread_id)?, tx.now);
     origin::sign(tx, &mut parts, from);
     let message = say(tx, turn, Role::User, &parts)?;
     // The lists have a conversation where its person last wrote in it.
@@ -355,15 +401,19 @@ pub fn say_in_as(
     if !matches!(tx.caller, Caller::Plugin(_)) {
         talk::resumed(tx, thread.id)?;
     }
-    add(tx, thread.id, message)
+    Ok(message)
 }
 
 /// Has the agent hear in its turn what a person says in this message.
 fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     let (text, attachments) = messages::said(tx, message)?;
+    tell_added(tx, thread, text, attachments, message)
+}
+
+fn tell_added(tx: &mut Tx, thread: ThreadId, text: String, files: Vec<Attachment>, mark: i64) -> Result<()> {
     let text = messages::expanded(tx, thread, text)?;
-    let attachments = for_agent(tx.app, tx, attachments)?;
-    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message), ..Prompt::default() }))
+    let attachments = for_agent(tx.app, tx, files)?;
+    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(mark), ..Prompt::default() }))
 }
 
 /// Among what an agent has yet to be told, the word that is for its process: once its turn is over, that goes with all

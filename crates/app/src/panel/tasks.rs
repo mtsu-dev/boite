@@ -4,6 +4,7 @@ mod counts;
 mod field;
 mod goal;
 mod planned;
+mod watches;
 
 use super::{
     Asks, Pane, Wish,
@@ -14,7 +15,7 @@ use crate::{
     app::{Order, View},
     sheet::Act,
     store::Conversation,
-    texts::{PAUSE, RESUME, TAKE_OUT, Text, WATCHES},
+    texts::{PAUSE, RESUME, TAKE_OUT, Text},
     theme::icon,
     undo,
     words::Words,
@@ -23,7 +24,6 @@ use api::{
     Json, ThreadId,
     activity::{ActivityKind, Control, ControlActivity, ControlParams, CourseStatus},
     messages::{Part, ToolParams, ToolPart},
-    pulls::{PullRequestWatch, Unwatch, WatchParams},
     resources::KillTree,
     threads::{BackgroundKind, BackgroundTask, ThreadParams},
     todos::{self, Todo, TodoStatus},
@@ -34,13 +34,11 @@ use goal::goals;
 use planned::planned;
 use std::collections::HashMap;
 
-const CONFLICT: Text = Text("Conflicts with {}", "En conflit avec {}");
 const STOP_LOOP: Text = Text("Stop the turn and pause the loop", "Arrêter le tour et mettre la boucle en pause");
 const FINISH: Text = Text("Mark complete", "Marquer terminée");
 const BEHIND: Text = Text("In the background", "En arrière-plan");
 const STOP_PROCESSES: Text =
     Text("Stop the processes of this conversation", "Arrêter les processus de cette conversation");
-const STOP_WATCH: Text = Text("Stop watching", "Arrêter la surveillance");
 const PROJECT_TASKS: Text = Text("Project todos", "Tâches du projet");
 const NO_TASKS: Text = Text("No todo on this project", "Aucune tâche sur ce projet");
 const REMOVE_TASK: Text = Text("Remove this todo", "Supprimer cette tâche");
@@ -170,9 +168,7 @@ impl Pane for Tasks {
                     goals(rows, view, open);
                     background(rows, view, thread_id, &self.outputs);
                     let watches = view.store.thread(thread_id).map_or(&[][..], |thread| &thread.pull_request_watches);
-                    if !watches.is_empty() && rows.part(view.set.words.say(WATCHES), &number(watches.len())) {
-                        watches.iter().for_each(|watch| watched(rows, view, thread_id, watch));
-                    }
+                    watches::watches(rows, view, thread_id, watches);
                     planned(rows, view, &open.doing);
                     if rows.part(view.set.words.say(PROJECT_TASKS), "") {
                         rows.room(field::ROW, under);
@@ -267,24 +263,6 @@ fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashM
             ..Row::default()
         });
     }
-}
-
-fn watched(rows: &mut Rows, view: &View, thread_id: ThreadId, watch: &PullRequestWatch) {
-    let (words, theme) = (view.set.words, view.set.theme);
-    let checks = watch.seen.as_ref().map(|seen| seen.checks);
-    let failing = checks.as_ref().is_some_and(|checks| checks.failed > 0);
-    let conflict = watch.seen.as_ref().filter(|seen| seen.conflicting).map(|seen| words.fill(CONFLICT, &seen.base));
-    let checks = checks.map(|checks| words.checks_of(checks.total, checks.running, checks.failed));
-    let mark = if failing { icon::PULL_FAILING } else { icon::PULL_OPEN };
-    let stop = Order::tell::<Unwatch>(WatchParams { thread_id, url: Some(watch.url.clone()) });
-    rows.row(Row {
-        mark: Some(Mark::Icon(mark, theme.pull_open)),
-        title: format!("{} #{}", watch.repository, watch.number),
-        under: [conflict, checks].into_iter().flatten().collect::<Vec<_>>().join(", "),
-        order: Some(Order::Visit(watch.url.clone())),
-        tools: vec![(icon::SQUARE, words.say(STOP_WATCH).into(), Act::Does(stop))],
-        ..Row::default()
-    });
 }
 
 fn project(rows: &mut Rows, view: &View, thread_id: ThreadId, todo: &Todo) {

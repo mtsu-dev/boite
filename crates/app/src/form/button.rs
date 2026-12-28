@@ -7,7 +7,8 @@ use crate::{
     theme::{Face, TEXT_BODY, TEXT_META, Theme},
 };
 use egui::{
-    Color32, Id, Painter, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Color32, Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    epaint::RectShape, pos2, vec2,
 };
 
 const SURE: Text = Text("Confirm: {}", "Confirmer\u{a0}: {}");
@@ -25,7 +26,7 @@ fn switch_of(ui: &Ui, set: &Setter, rect: Rect, name: &str, on: bool) -> bool {
     let theme = set.theme;
     let pressed = ui.interact(rect, ui.scope_id().with(("switch", name)), Sense::click());
     pressed.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), on, name));
-    let way = ui.ctx().animate_bool_with_time(pressed.id, on, 0.15);
+    let way = crate::motion::turn(ui.ctx(), pressed.id, on);
     track(ui.painter(), theme, rect, way);
     if pressed.has_focus() {
         let half = rect.height() / 2.0;
@@ -39,11 +40,20 @@ fn switch_of(ui: &Ui, set: &Setter, rect: Rect, name: &str, on: bool) -> bool {
 
 /// What a switch looks like, `way` of it done.
 pub fn track(painter: &Painter, theme: &Theme, rect: Rect, way: f32) {
+    painter.extend(tracked(theme, rect, way));
+}
+
+/// The same, for who draws it later.
+pub fn tracked(theme: &Theme, rect: Rect, way: f32) -> [Shape; 2] {
     let half = rect.height() / 2.0;
     let rim = Stroke::new((half / 7.0).max(1.0), theme.switch_rim.lerp_to_gamma(theme.foreground, way));
-    painter.rect(rect, half, theme.surface_3.lerp_to_gamma(theme.foreground, way), rim, StrokeKind::Inside);
+    let ground = theme.surface_3.lerp_to_gamma(theme.foreground, way);
     let knob = rect.left_center() + vec2(half + (rect.width() - 2.0 * half) * way, 0.0);
-    painter.circle_filled(knob, half - half.min(12.0) / 3.0, theme.subtle.lerp_to_gamma(theme.background, way));
+    let ink = theme.subtle.lerp_to_gamma(theme.background, way);
+    [
+        Shape::Rect(RectShape::new(rect, half, ground, rim, StrokeKind::Inside)),
+        Shape::circle_filled(knob, half - half.min(12.0) / 3.0, ink),
+    ]
 }
 
 /// What a button that asks once more says now, and whether it was pressed before. It forgets as soon as it is not drawn.
@@ -132,14 +142,16 @@ impl Form<'_> {
         let (set, theme) = (self.view.set, self.view.set.theme);
         let ink = match look {
             Look::Primary => theme.accent_ink,
-            Look::Outline => theme.foreground,
+            Look::Outline | Look::Pill => theme.foreground,
             Look::Drawn | Look::Bare | Look::Link => theme.muted,
         };
         let said = set.line(name, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY);
         let sign = sign.map(|sign| set.icon(sign, 14.0, ink));
         let before = if sign.is_some() { 20.0 } else { 0.0 };
-        let size = vec2(said.size().x + before + if look == Look::Bare { 20.0 } else { 26.0 }, 32.0);
-        let place = Rect::from_min_size(pos2(*right - size.x, middle - 16.0), size);
+        // The one that a line is there for is as tall as a button of a page.
+        let tall = if look == Look::Primary { CONTROL } else { 32.0 };
+        let size = vec2(said.size().x + before + if look == Look::Bare { 20.0 } else { 26.0 }, tall);
+        let place = Rect::from_min_size(pos2(*right - size.x, middle - tall / 2.0), size);
         let pressed = press(self.ui, self.ui.scope_id().with(("end", name)), place, name, look, theme);
         let inset = (size.x - said.size().x - before) / 2.0;
         if let Some(sign) = sign {
@@ -147,6 +159,17 @@ impl Form<'_> {
         }
         self.ui.painter().galley(place.left_center() + vec2(inset + before, -said.size().y / 2.0), said, ink);
         *right = place.left() - 4.0;
+        pressed
+    }
+
+    /// The one of them that ends or takes away something for good. It is asked about before it is drawn.
+    pub fn end_red(&mut self, right: &mut f32, middle: f32, name: &str) -> Response {
+        let (set, theme) = (self.view.set, self.view.set.theme);
+        let said = set.line(name, Theme::text(Face::Medium, TEXT_META, theme.danger), f32::INFINITY);
+        let place = Rect::from_min_max(pos2(*right - said.size().x - 26.0, middle - 16.0), pos2(*right, middle + 16.0));
+        let pressed = press(self.ui, self.ui.scope_id().with(("red", name)), place, name, Look::Outline, theme);
+        self.ui.painter().galley(place.center() - said.size() / 2.0, said, theme.danger);
+        *right = place.left() - 8.0;
         pressed
     }
 

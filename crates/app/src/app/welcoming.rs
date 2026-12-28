@@ -5,7 +5,7 @@ use crate::{
     choices,
     habits::{Profile, Start},
     mochis::Here,
-    panel::Wish,
+    panel::{Surface, Wish},
     welcome::Welcome,
 };
 use api::{
@@ -13,6 +13,14 @@ use api::{
     composer::Choice,
     threads::{PermissionMode, Thread},
 };
+use egui::Context;
+use std::mem;
+
+/// A window that is no larger has no room for a desk beside a conversation.
+const WIDE: f32 = 720.0;
+const TALL: f32 = 500.0;
+/// Of how many mochis it is known that their desk was opened.
+const DESKS: usize = 200;
 
 impl App {
     /// Whether it is known if somebody works here already, which is found once, when the conversations are.
@@ -73,6 +81,24 @@ impl App {
         if let Some(choice) = choice.filter(|_| profile == Profile::Everyday) {
             self.choose(Choice { permission_mode: PermissionMode::Default, ..choice });
         }
+    }
+
+    /// Opens the desk of a mochi beside its conversation, the first time that the person goes there with room for both.
+    /// A panel in use keeps that for another time.
+    pub(super) fn first_visit(&mut self, ctx: &Context) {
+        let size = ctx.content_rect().size();
+        let here = self.shown.thread().and_then(|thread| Here::of(&self.store, thread));
+        let here = here.map(|here| (here.profile.id, (here.thread, size.x > WIDE && size.y > TALL)));
+        let before = mem::replace(&mut self.visit, here.map(|(_, visit)| visit));
+        let Some((mochi, visit)) = here.filter(|(_, visit)| Some(*visit) != before) else { return };
+        let (thread, has_room) = visit;
+        if !has_room || self.sidebar.kept.desks.contains(&mochi) || !self.sidebar.kept.panel.is_bare(thread) {
+            return;
+        }
+        let desks = &mut self.sidebar.kept.desks;
+        desks.push(mochi);
+        desks.drain(..desks.len().saturating_sub(DESKS));
+        self.grant(Wish::Show(Surface::Desk));
     }
 
     /// A panel that nothing was put in opens on what its person looks at first.

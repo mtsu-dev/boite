@@ -103,7 +103,7 @@ impl Leaving {
     /// Draws it over the window. Says whether it stays.
     pub fn show(&self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) -> bool {
         let (theme, words) = (set.theme, set.words);
-        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.surface_2);
+        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
         let shown = Modal::new(Id::unique("leaving")).frame(frame).show(ui.ctx(), |ui| {
             ui.set_width(WIDE);
             ui.spacing_mut().item_spacing.y = 0.0;

@@ -1,14 +1,20 @@
 //! What is left of each subscription: as a share at the foot of the list, and in the popup that it opens.
 
 pub mod moves;
+pub mod pace;
+pub mod reads;
+pub mod tone;
 
 use crate::{
     app::{Order, Shown, View},
     choices,
     habits::Control,
     logo, menu,
-    pages::Page,
-    popover::{Popover, meter, tag},
+    pages::{
+        Page,
+        limits::{PIN, UNPIN},
+    },
+    popover::{Popover, Pulled, tag},
     sheet::{Look, Setter, press},
     store::Store,
     texts::{CONNECT_PROVIDER, LEFT, Text},
@@ -18,14 +24,21 @@ use crate::{
 };
 use api::{
     AccountId, Time,
-    accounts::{Quota, QuotaStatus, Quotas, QuotasParams, Window},
+    accounts::{Quota, QuotaStatus, Quotas, Window},
 };
 use chrono::Datelike;
-use egui::{Color32, Id, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Galley, Id, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
+use pace::{Pace, Verdict};
+use reads::State;
+use std::sync::Arc;
+use tone::Tone;
+pub use tone::bar;
 
 const WIDE: f32 = 340.0;
 /// What is left in the window that speaks for an account.
 const TEXT_LEAD: f32 = 20.0;
+/// The line of its pace, where it has one of its own.
+pub const PACED: f32 = 18.0;
 pub const TITLE: Text = Text("Account limits", "Limites des comptes");
 pub const AGAIN: Text = Text("Refresh quotas", "Actualiser les quotas");
 const PAGE: Text = Text("Limits page", "Page des limites");
@@ -37,7 +50,7 @@ const HERE: Text = Text("This conversation", "Cette conversation");
 const NOTHING: Text = Text("Unavailable", "Indisponible");
 pub const STALE: Text = Text("Last successful reading", "Dernière lecture réussie");
 pub const OPENS: Text = Text("Resets {}", "Repart {}");
-pub const NO_RESET: Text = Text("Reset time not reported", "Heure de réinitialisation non communiquée");
+const NO_RESET: Text = Text("Reset time not reported", "Heure de réinitialisation non communiquée");
 const HOURS: Text = Text("{} hours", "{} heures");
 
 /// How much is left of a hundred, to the tenth.
@@ -113,15 +126,6 @@ fn used(view: &View) -> Option<AccountId> {
     }
 }
 
-/// Green while there is enough, and red once there is none. What is low is read in the ink of the text.
-fn ink(theme: &Theme, window: &Window) -> Color32 {
-    match window.used_percent {
-        100.0.. => theme.danger,
-        80.0.. => theme.foreground,
-        _ => theme.success,
-    }
-}
-
 /// The gauge at the foot of the list, whose right end is there. Gives where it begins.
 pub fn gauge(ui: &Ui, view: &View, right: egui::Pos2, orders: &mut Vec<Order>) -> f32 {
     if !view.store.shows(Control::Limits) {
@@ -134,29 +138,34 @@ pub fn gauge(ui: &Ui, view: &View, right: egui::Pos2, orders: &mut Vec<Order>) -
     let fresh = |quota: &&&Quota| quota.status == QuotaStatus::Ready && quota.error.is_none();
     let window = quota.filter(fresh).and_then(|quota| first(quota));
     let window = window.filter(|window| window.resets_at.is_none_or(|at| at > Time::now()));
+    reads::see(ui.ctx(), reads::FOOT);
+    let ink = window.map_or(theme.muted, |window| Tone::shown(window, State::Read).text(theme));
     let share = window.map(|window| {
         let share = words.either(format!("{}%", words.share(left(window))), format!("{} %", words.share(left(window))));
-        set.line(share, Theme::text(Face::Title, TEXT_META, theme.muted), f32::INFINITY)
+        set.line(share, Theme::text(Face::Title, TEXT_META, ink), f32::INFINITY)
     });
     let wide = share.as_ref().map_or(32.0, |share| share.size().x + 34.0);
     let place = Rect::from_min_max(right - vec2(wide, 16.0), right + vec2(0.0, 16.0));
     let name = match (window, quota) {
         (Some(window), Some(quota)) => {
+            let pace = Pace::shown(window, State::Read).filter(|pace| matches!(pace.verdict, Verdict::Ahead(..)));
+            let pace = pace.and_then(|pace| pace.said(words, false)).map(|said| format!(" · {said}"));
             format!(
-                "{}, {}: {}",
+                "{}, {}: {}{}",
                 words.account(&quota.label),
                 words.window(&window.label),
-                words.fill(LEFT, words.share(left(window)))
+                words.fill(LEFT, words.share(left(window))),
+                pace.unwrap_or_default()
             )
         }
         _ => words.say(TITLE).into(),
     };
     let button = press(ui, Id::unique("limits"), place, &name, Look::Bare, theme).on_hover_text(&name);
     menu::put_away(ui, view, &button, Control::Limits, orders);
-    let mark = set.icon(icon::GAUGE, 17.0, theme.muted);
-    ui.painter().galley(pos2(place.left() + 7.0, right.y - mark.size().y / 2.0), mark, theme.muted);
+    let mark = set.icon(icon::GAUGE, 17.0, ink);
+    ui.painter().galley(pos2(place.left() + 7.0, right.y - mark.size().y / 2.0), mark, ink);
     if let Some(share) = share {
-        ui.painter().galley(pos2(place.left() + 28.0, right.y - share.size().y / 2.0), share, theme.muted);
+        ui.painter().galley(pos2(place.left() + 28.0, right.y - share.size().y / 2.0), share, ink);
     }
     card(view, WIDE).show(&button, view.set, orders, |ui, orders| {
         list(ui, view, &shown, (account.as_deref(), WIDE), orders);
@@ -170,19 +179,27 @@ fn card(view: &View, wide: f32) -> Popover<'static> {
         mark: icon::GAUGE,
         title: words.say(TITLE),
         wide,
-        end: Some((
-            icon::REFRESH,
-            words.say(AGAIN),
-            Order::learn::<Quotas>(QuotasParams { refresh: true, request_id: None }),
-        )),
+        end: Some((icon::REFRESH, words.say(AGAIN), reads::refresh())),
+        near: pin(view),
+        busy: view.store.limits.is_busy(),
         foot: Some((words.say(PAGE), Order::Setting(Page::Limits, None))),
+        pulled: Some((Pulled::Limits, view.store.talls)),
     }
+}
+
+/// Keeps them in sight: nothing read, nothing to pin, and what is pinned can still be taken down.
+fn pin(view: &View) -> Option<(char, &'static str, Order)> {
+    let (is_pinned, words) = (view.store.pinned, view.set.words);
+    let (sign, does) = if is_pinned { (icon::PIN_OFF, UNPIN) } else { (icon::PIN, PIN) };
+    let order = Order::Set("window.pinned", (!is_pinned).into());
+    (is_pinned || !shown(view.store).is_empty()).then(|| (sign, words.say(does), order))
 }
 
 /// All of it at once, in a window of this size that has nothing else.
 pub fn whole_list(ui: &mut Ui, view: &View, size: Vec2, orders: &mut Vec<Order>) {
     let most = size.y - 90.0;
-    card(view, size.x).fill(ui, view.set, most, orders, |ui, orders| {
+    // Over the icon beside the clock nothing is kept in sight.
+    Popover { near: None, ..card(view, size.x) }.fill(ui, view.set, most, orders, |ui, orders| {
         let top = ui.cursor().top();
         list(ui, view, &shown(view.store), (None, size.x), orders);
         // The way to the page stands at the foot, however few they are.
@@ -192,6 +209,8 @@ pub fn whole_list(ui: &mut Ui, view: &View, size: Vec2, orders: &mut Vec<Order>)
 
 fn list(ui: &mut Ui, view: &View, shown: &[&Quota], (used, wide): (Option<&str>, f32), orders: &mut Vec<Order>) {
     let (set, words) = (view.set, view.set.words);
+    reads::see(ui.ctx(), reads::CARD);
+    failed(ui, view, wide);
     if shown.is_empty() {
         // Whether there are accounts is not known before the core says so.
         let read = view.store.facts.of::<Quotas>();
@@ -220,15 +239,28 @@ fn list(ui: &mut Ui, view: &View, shown: &[&Quota], (used, wide): (Option<&str>,
         }
     }
     let of = |(number, quota): (usize, &&Quota)| {
-        account(ui, set, quota, (number > 0, used == Some(&quota.account_id)), wide)
+        let is_used = used == Some(&quota.account_id);
+        ui.push_id(&quota.account_id, |ui| account(ui, view, quota, (number > 0, is_used), wide)).inner
     };
     let rows: Vec<_> = shown.iter().enumerate().map(of).collect();
     moves::rows(ui, set.theme, view.store, shown, &rows, orders);
 }
 
+/// Why the last reading failed, over what is known since the one before.
+fn failed(ui: &mut Ui, view: &View, wide: f32) {
+    let Some(reason) = &view.store.limits.failed else { return };
+    let (set, ink) = (view.set, view.set.theme.danger);
+    let said = set.words.fill(crate::pages::limits::FAILED, reason);
+    let said = set.text(said, Theme::text(Face::Text, TEXT_META, ink), wide - 24.0);
+    let room = ui.allocate_exact_size(vec2(wide - 16.0, said.size().y + 16.0), Sense::hover());
+    room.1.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, said.text()));
+    ui.painter().galley(room.0.min + vec2(4.0, 8.0), said, ink);
+}
+
 /// An account, with each of its windows once it is unfolded.
-fn account(ui: &mut Ui, set: &Setter, quota: &Quota, (apart, used): (bool, bool), wide: f32) -> Response {
-    let (theme, words) = (set.theme, set.words);
+fn account(ui: &mut Ui, view: &View, quota: &Quota, (apart, used): (bool, bool), wide: f32) -> Response {
+    let set = view.set;
+    let (theme, words, state) = (set.theme, set.words, view.store.limits.state(quota));
     let id = Id::unique(("quota", &quota.account_id));
     let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
     let windows = &quota.limits.windows;
@@ -253,12 +285,12 @@ fn account(ui: &mut Ui, set: &Setter, quota: &Quota, (apart, used): (bool, bool)
     if pressed.clicked() && !windows.is_empty() {
         ui.data_mut(|data| data.insert_temp(id, !open));
     }
-    head(ui, set, quota, place, share, (open, used));
+    head(ui, set, (quota, state), place, share, (open, used));
     let inside = Rect::from_min_max(place.left_top() + vec2(32.0, 26.0), place.max - vec2(4.0, 0.0));
     if !open {
-        small(ui, set, quota, inside);
+        small(ui, set, quota, inside, state);
     } else {
-        windows.iter().for_each(|window| whole(ui, set, window, false));
+        windows.iter().for_each(|window| whole(ui, set, window, false, state));
     }
     let under = inside.min + vec2(0.0, lines as f32 * 22.0);
     let (mark, said, ink) = match (&quota.error, opens) {
@@ -268,19 +300,32 @@ fn account(ui: &mut Ui, set: &Setter, quota: &Quota, (apart, used): (bool, bool)
         (None, None) => return pressed,
     };
     reset(ui, set, under, (mark, &said, ink), inside.width());
+    // Its room is that of one line: when it runs out is said once it is unfolded, and under the pointer.
+    let pace = main.filter(|_| quota.error.is_none()).and_then(|main| paced(set, main, state, true));
+    if let Some((said, ink)) = pace {
+        ui.painter().galley(pos2(inside.right() - said.size().x, under.y), said, ink);
+    }
     pressed
 }
 
 /// The name of an account, and what is left of what empties first.
-fn head(ui: &Ui, set: &Setter, quota: &Quota, place: Rect, share: String, (open, used): (bool, bool)) {
+fn head(
+    ui: &Ui,
+    set: &Setter,
+    (quota, state): (&Quota, State),
+    place: Rect,
+    share: String,
+    (open, used): (bool, bool),
+) {
     let theme = set.theme;
     let middle = place.top() + 13.0;
     logo::show(ui, set, &quota.provider_id, &quota.provider_name, pos2(place.left() + 14.0, middle), 20.0);
     let chevron = set.icon(if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }, 12.0, theme.subtle);
     ui.painter().galley(pos2(place.right() - 18.0, middle - chevron.size().y / 2.0), chevron, theme.subtle);
-    let share = set.line(share, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), 200.0);
+    let ink = first(quota).map_or(theme.foreground, |window| Tone::shown(window, state).text(theme));
+    let share = set.line(share, Theme::text(Face::Title, TEXT_TITLE, ink), 200.0);
     let from = place.right() - 26.0 - share.size().x;
-    ui.painter().galley(pos2(from, middle - share.size().y / 2.0), share, theme.foreground);
+    ui.painter().galley(pos2(from, middle - share.size().y / 2.0), share, ink);
     let start = pos2(place.left() + 32.0, middle);
     let name = set.line(
         set.words.account(&quota.label),
@@ -295,7 +340,7 @@ fn head(ui: &Ui, set: &Setter, quota: &Quota, place: Rect, share: String, (open,
 }
 
 /// The windows of an account in a few lines, two on each.
-fn small(ui: &Ui, set: &Setter, quota: &Quota, inside: Rect) {
+fn small(ui: &Ui, set: &Setter, quota: &Quota, inside: Rect, state: State) {
     let main = first(quota).map(|window| &window.id);
     let mut windows: Vec<_> = quota.limits.windows.iter().collect();
     windows.sort_by_key(|window| Some(&window.id) != main);
@@ -309,26 +354,21 @@ fn small(ui: &Ui, set: &Setter, quota: &Quota, inside: Rect) {
         let name = set.line(short, Theme::text(Face::Text, TEXT_META, ink), 58.0);
         ui.painter().galley(corner + vec2(0.0, 11.0 - name.size().y / 2.0), name, ink);
         let track = Rect::from_min_max(corner + vec2(66.0, 7.5), corner + vec2(half, 14.5));
-        bar(ui, set, track, window, &label);
+        bar(ui, set, track, window, &label, state);
     }
 }
 
-pub fn bar(ui: &Ui, set: &Setter, track: Rect, window: &Window, label: &str) {
-    let share = left(window);
-    let name = format!("{label}: {}", set.words.fill(LEFT, set.words.share(share)));
-    meter(ui, set.theme, track, share as f32 / 100.0, ink(set.theme, window), &name);
-}
-
 /// A window with all that is known of it. The one that leads the card of its account is larger.
-pub fn whole(ui: &mut Ui, set: &Setter, window: &Window, leads: bool) {
+pub fn whole(ui: &mut Ui, set: &Setter, window: &Window, leads: bool, state: State) {
     let (theme, words) = (set.theme, set.words);
     let (size, thick, below) = if leads { (TEXT_LEAD, 10.0, 30.0) } else { (TEXT_META, 7.0, 24.0) };
     let says = leads || window.resets_at.is_some();
-    let tall = below + thick + if says { 25.0 } else { 7.0 };
+    let wraps = says && wraps(set, window, state, ui.available_width() - 36.0);
+    let tall = below + thick + if says { 25.0 } else { 7.0 } + if wraps { PACED } else { 0.0 };
     let room = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::hover()).0;
     let inside = Rect::from_min_max(room.min + vec2(32.0, 0.0), room.max - vec2(4.0, 0.0));
     let label = words.window(&window.label);
-    let ink = if window.used_percent >= 100.0 { theme.danger } else { theme.foreground };
+    let ink = Tone::shown(window, state).text(theme);
     let share =
         set.line(words.fill(LEFT, words.share(left(window))), Theme::text(Face::Title, size, ink), f32::INFINITY);
     let name = set.line(&label, Theme::text(Face::Medium, TEXT_META, theme.foreground), inside.width() - 90.0);
@@ -336,12 +376,34 @@ pub fn whole(ui: &mut Ui, set: &Setter, window: &Window, leads: bool) {
     ui.painter().galley(pos2(inside.left(), middle - name.size().y / 2.0), name, theme.foreground);
     ui.painter().galley(inside.right_top() - vec2(share.size().x, 0.0), share, ink);
     let track = Rect::from_min_size(inside.min + vec2(0.0, below), vec2(inside.width(), thick));
-    bar(ui, set, track, window, &label);
+    bar(ui, set, track, window, &label, state);
     if says {
-        let said = window.resets_at.map_or(words.say(NO_RESET).into(), |at| words.fill(OPENS, words.opens(at)));
         let at = inside.min + vec2(0.0, below + thick + 3.0);
-        reset(ui, set, at, (icon::AGAIN, &said, theme.muted), inside.width());
+        reset(ui, set, at, (icon::AGAIN, &resets(words, window), theme.muted), inside.width());
+        if let Some((said, ink)) = paced(set, window, state, false) {
+            let at = if wraps { at + vec2(17.0, PACED) } else { pos2(inside.right() - said.size().x, at.y) };
+            ui.painter().galley(at, said, ink);
+        }
     }
+}
+
+pub fn resets(words: &Words, window: &Window) -> String {
+    window.resets_at.map_or(words.say(NO_RESET).into(), |at| words.fill(OPENS, words.opens(at)))
+}
+
+/// What is said of its pace beside when it opens again, in the colour of the bar when it goes too fast.
+fn paced(set: &Setter, window: &Window, state: State, short: bool) -> Option<(Arc<Galley>, Color32)> {
+    let pace = Pace::shown(window, state)?;
+    let is_ahead = matches!(pace.verdict, Verdict::Ahead(..));
+    let ink = if is_ahead { Tone::shown(window, state).text(set.theme) } else { set.theme.muted };
+    Some((set.line(pace.said(set.words, short)?, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY), ink))
+}
+
+/// Whether that takes a line of its own, in a card this wide.
+pub fn wraps(set: &Setter, window: &Window, state: State, wide: f32) -> bool {
+    let format = Theme::text(Face::Text, TEXT_META, set.theme.muted);
+    let resets = || set.line(resets(set.words, window), format, f32::INFINITY).size().x;
+    paced(set, window, state, false).is_some_and(|(said, _)| 17.0 + resets() + 16.0 + said.size().x > wide)
 }
 
 fn reset(ui: &Ui, set: &Setter, at: egui::Pos2, (mark, said, ink): (char, &str, Color32), wide: f32) {

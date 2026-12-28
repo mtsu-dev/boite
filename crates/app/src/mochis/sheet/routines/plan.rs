@@ -47,7 +47,7 @@ const QUICK: [Text; 3] = [
 const PACES: [u32; 7] = [15, 30, 60, 120, 360, 720, 1440];
 const BAD_DATE: Text = Text("Write a date as 2027-01-31 09:00.", "Écrivez une date comme 2027-01-31 09:00.");
 const BAD_TIME: Text = Text("Write a time as 09:00.", "Écrivez une heure comme 09:00.");
-const NEXT: Text = Text("Next: {}", "Prochaine fois\u{a0}: {}");
+pub const NEXT: Text = Text("Next: {}", "Prochaine fois\u{a0}: {}");
 const PAST: Text =
     Text("This date has passed. Pick a time to come.", "Cette date est passée. Choisissez un moment à venir.");
 const SOME_DAY: Text = Text("Pick at least one day.", "Choisissez au moins un jour.");
@@ -328,7 +328,7 @@ pub fn show(form: &mut Form, held: &mut Option<Plan>) {
         Err(why) => words.say(*why).to_string(),
         Ok(when) => {
             let next = next(when, Local::now()).filter(|_| !plan.is_away);
-            let next = next.map(|at| words.fill(NEXT, super::when(words, at)));
+            let next = next.map(|at| words.fill(NEXT, words.due(at)));
             [Some(describe(words, when)), next].into_iter().flatten().collect::<Vec<_>>().join(" · ")
         }
     };

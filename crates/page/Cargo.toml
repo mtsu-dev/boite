@@ -16,7 +16,7 @@ name = "boite-page"
 required-features = ["webkit"]
 
 [features]
-webkit = ["dep:gtk", "dep:rustix", "dep:webkit2gtk", "dep:wry"]
+webkit = ["dep:gtk", "dep:memmap2", "dep:rustix", "dep:webkit2gtk", "dep:wry"]
 
 [dependencies]
 serde.workspace = true
@@ -24,7 +24,8 @@ serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = { version = "0.19", optional = true }
-rustix = { version = "1", features = ["fs"], optional = true }
+memmap2 = { version = "0.9", optional = true }
+rustix = { version = "1", features = ["fs", "stdio"], optional = true }
 webkit2gtk = { version = "3", features = ["v2_40"], optional = true }
 wry = { version = "0.58.2", default-features = false, features = ["os-webview"], optional = true }
 

@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import type { AccountQuota, RpcEvents } from '@boite/contracts';
 import type { Client } from './client';
-import { quotaReader, QuotaReader, REFRESH_SHOWN_MS } from './quota-reader.svelte';
+import { quotaReader, QuotaReader, quotaTone, REFRESH_SHOWN_MS } from './quota-reader.svelte';
 
 const row = (id: string, used = 20): AccountQuota => ({
   accountId: id, providerId: id, providerName: id, label: id, enabled: true,
@@ -136,4 +136,8 @@ test('legacy URL-only rows are not assigned to a newly identified core', () => {
   const endpoint = 'quota-cache-legacy';
   new QuotaReader(endpoint).accept([row('old-account')]);
   expect(quotaReader(endpoint, { dataDir: '/replacement' }).rows).toBeNull();
+});
+
+test('a limit is yellow from 30 % left and red from 10 %', () => {
+  expect([0, 69.9, 70, 89, 90, 100].map((used) => quotaTone(used))).toEqual(['ok', 'ok', 'low', 'low', 'end', 'end']);
 });

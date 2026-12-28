@@ -397,6 +397,10 @@ impl Codec for Codex {
         !self.turn.is_deaf
     }
 
+    fn says_taken(&self) -> bool {
+        true
+    }
+
     fn is_heard(&mut self) -> bool {
         take(&mut self.is_heard)
     }

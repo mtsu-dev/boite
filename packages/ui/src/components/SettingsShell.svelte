@@ -331,6 +331,7 @@
     ['general', 'quiet', strings.settings.muteAgents],
     ['general', 'agents-alone', strings.agentsAlone.reach],
     ['general', 'agents-alone', strings.agentsAlone.bots],
+    ...(store.core?.features?.resumeAfterAbsence ? [['general', 'agents-alone', strings.agentsAlone.outage] as [SettingsTab, string, string]] : []),
     ['general', 'discord-presence', strings.presence.show],
     ['general', 'discord-presence', strings.presence.showProjects],
     ['resources', 'limits', strings.settings.memoryProtection],

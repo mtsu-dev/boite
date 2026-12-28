@@ -90,6 +90,22 @@ pub trait Codec: Send {
         true
     }
 
+    /// Whether it says when it [took](Event::Taken) what was added to its turn, which waits until then.
+    fn says_taken(&self) -> bool {
+        false
+    }
+
+    /// Whether it [waits](Self::is_between) after the calls of each answer: what is added is told there, or it would lie
+    /// in the agent for as long as the next calls take.
+    fn lets_in(&self) -> bool {
+        false
+    }
+
+    /// It waits between two requests, and takes what it is told before it [goes on](Self::goes_on).
+    fn is_between(&self) -> bool {
+        false
+    }
+
     /// The longest side of a picture that it can be given, if there is one. A longer one is made smaller first.
     fn widest(&self) -> Option<u32> {
         None

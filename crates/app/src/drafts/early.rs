@@ -6,7 +6,11 @@ use crate::{
     files::File,
     web::points::{self, Points},
 };
-use api::composer::{Choice, Named, Queued};
+use api::{
+    composer::{Choice, Named, Queued},
+    messages::Kind,
+    references::PreviewReference,
+};
 use serde_json::Value;
 
 pub(super) struct Early {
@@ -67,26 +71,45 @@ impl Written {
         on.map_or((&self.choice, self.worktree), |on| (&on.choice, on.worktree))
     }
 
+    /// The texts to write down, in their order, with what each names of pages. The pictures of all of them go in a row,
+    /// so each text names its own after those before it.
+    fn parts(&self) -> Vec<(String, Vec<PreviewReference>)> {
+        let pictures = |item: &Queued| item.attachments.iter().filter(|file| file.kind == Kind::Image).count();
+        let early = self.early.iter().map(|early| &early.item);
+        let early = early.map(|item| (&*item.text, points::read(&item.more), pictures(item)));
+        let mut before = 0;
+        let parts = early.chain([(&*self.text, self.points.all().to_vec(), self.pictures())]);
+        let parts = parts.map(|(text, mut points, count)| {
+            let text = points::renumber(&mut points, text, count, |number| Some(before + number));
+            before += count;
+            (text, points)
+        });
+        parts.collect()
+    }
+
     /// The text to write down.
     pub(super) fn whole(&self) -> String {
-        let texts = self.early.iter().map(|early| &*early.item.text).chain([&*self.text]);
+        let texts = self.parts().into_iter().map(|(text, _)| text);
         texts.filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n")
     }
 
     /// What that text names of pages, at its places in the whole.
     pub(super) fn pointed(&self) -> Vec<Value> {
         let mut all = Points::default();
-        let early = self.early.iter().map(|early| (&*early.item.text, points::read(&early.item.more)));
         let mut whole = String::new();
-        for (text, points) in
-            early.chain([(&*self.text, self.points.all().to_vec())]).collect::<Vec<_>>().into_iter().rev()
-        {
+        for (text, points) in self.parts().into_iter().rev() {
             if !text.is_empty() {
-                whole = if whole.is_empty() { text.into() } else { format!("{text}\n{whole}") };
+                whole = if whole.is_empty() { text } else { format!("{text}\n{whole}") };
             }
             all.before(points, &whole);
         }
         points::values(all.all())
+    }
+
+    /// The files of what left the box.
+    pub(super) fn gone_with(&self) -> Vec<String> {
+        let files = self.early.iter().flat_map(|early| &early.item.attachments);
+        files.map(|file| file.asset_id.clone()).collect()
     }
 
     /// The files to write down.

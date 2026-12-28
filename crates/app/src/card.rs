@@ -182,12 +182,17 @@ pub const REMOVED: Text =
 
 /// The logo of a project, or its letter.
 pub fn tile(ui: &Ui, set: &Setter, project: &Project, center: Pos2) {
-    let place = Rect::from_center_size(center, Vec2::splat(18.0));
+    sized(ui, set, project, center, 18.0);
+}
+
+/// The same, as wide as that.
+pub fn sized(ui: &Ui, set: &Setter, project: &Project, center: Pos2, wide: f32) {
+    let place = Rect::from_center_size(center, Vec2::splat(wide));
     if portraits::show_logo(ui, project, place) || tech::show(ui, set.theme, project, place) {
         return;
     }
     ui.painter().rect_filled(place, 5, set.theme.surface_3);
     let letter: String = project.name.chars().take(1).flat_map(char::to_uppercase).collect();
-    let letter = set.line(letter, Theme::text(Face::Text, 13.0, set.theme.muted), f32::INFINITY);
+    let letter = set.line(letter, Theme::text(Face::Text, wide - 5.0, set.theme.muted), f32::INFINITY);
     ui.painter().galley(center - letter.size() / 2.0, letter, set.theme.muted);
 }

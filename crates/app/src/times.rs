@@ -55,6 +55,12 @@ impl Words {
         }
     }
 
+    /// How long what a person asked was worked on, over several turns.
+    pub fn worked_in_all(&self, seconds: f32) -> String {
+        let time = self.lasted(seconds);
+        self.either(format!("Worked for {time} in total"), format!("A travaillé {time} au total"))
+    }
+
     /// When and how a turn ended.
     pub fn ended(&self, status: TurnStatus, at: api::Time) -> String {
         let (english, french) = match status {
@@ -119,17 +125,35 @@ impl Words {
         self.fill(Text("Back {}", "De retour {}"), self.due(at))
     }
 
-    /// A time to come: today and tomorrow are said by their names, and a day further than its name by its date.
+    /// A moment of a plan: today and tomorrow are said by their names, and any other day by its date.
     pub fn due(&self, at: api::Time) -> String {
-        let then = local(at);
-        let day = match (then.date_naive() - Local::now().date_naive()).num_days() {
-            0 => ("today at", "aujourd’hui à"),
-            1 => ("tomorrow at", "demain à"),
-            2..=6 => return self.moment(at),
-            _ => return format!("{} {}", self.date(then), self.time(&then)),
+        let (then, now) = (local(at), Local::now());
+        let time = self.hour(then.time());
+        let (english, french) = match (then.date_naive() - now.date_naive()).num_days() {
+            0 => ("today".into(), "aujourd’hui".into()),
+            1 => ("tomorrow".into(), "demain".into()),
+            _ => {
+                let (day, month) = (then.weekday().num_days_from_monday() as usize, then.month0() as usize);
+                let year = |mark: &str| match then.year() {
+                    year if year == now.year() => String::new(),
+                    year => format!("{mark} {year}"),
+                };
+                let english = format!("{}, {} {}{}", DAYS[day], MONTHS[month], then.day(), year(","));
+                (english, format!("{} {} {}{}", JOURS[day], then.day(), MOIS[month], year("")))
+            }
         };
-        let time = self.time(&then);
-        self.either(format!("{} {time}", day.0), format!("{} {time}", day.1))
+        self.either(format!("{english} at {time}"), format!("{french} à {time}"))
+    }
+
+    /// When a mochi wakes: the time first, for the end of a line that is cut to be the name of what it does. What is of
+    /// today has no day.
+    pub(crate) fn wakes(&self, at: api::Time) -> String {
+        let then = local(at);
+        if then.date_naive() != Local::now().date_naive() {
+            return self.due(at);
+        }
+        let time = self.hour(then.time());
+        self.either(time.clone(), format!("à {time}"))
     }
 
     /// How long ago, in the few letters a row has room for.
@@ -205,7 +229,34 @@ pub fn elapsed(words: &Words, from: api::Time, to: api::Time) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::words::Hours;
     use api::Time;
+    use chrono::{Days, NaiveDate};
+
+    #[test]
+    fn a_wake_says_its_time_then_its_day_when_that_is_another_one() {
+        let nine = |day: NaiveDate| {
+            let at = day.and_hms_opt(9, 0, 0).unwrap().and_local_timezone(Local).unwrap();
+            let at = Time(at.timestamp_millis());
+            (Words::of("en").wakes(at), Words::of("fr").wakes(at))
+        };
+        let today = Local::now().date_naive();
+        assert_eq!(nine(today), ("9:00 AM".into(), "à 9:00".into()));
+        assert_eq!(nine(today + Days::new(1)), ("tomorrow at 9:00 AM".into(), "demain à 9:00".into()));
+        let far = NaiveDate::from_ymd_opt(2051, 10, 9).unwrap();
+        assert_eq!(nine(far), ("Mon, Oct 9, 2051 at 9:00 AM".into(), "lun. 9 oct. 2051 à 9:00".into()));
+    }
+
+    #[test]
+    fn an_hour_has_no_zero_before_it_in_a_plan_and_has_one_where_something_was_said() {
+        let at = Local::now().date_naive().and_hms_opt(9, 5, 0).unwrap().and_local_timezone(Local).unwrap();
+        let both = |words: &Words| [words.hour(at.time()), words.clock(Time(at.timestamp_millis()))];
+        let (english, french) = (Words::of("en"), Words::of("fr"));
+        assert_eq!(both(french), ["9:05", "09:05"]);
+        assert_eq!(both(english), ["9:05 AM", "09:05 AM"]);
+        assert_eq!(both(english.with(Hours::TwentyFour)), ["09:05", "09:05"]);
+        assert_eq!(french.due(Time(at.timestamp_millis())), "aujourd’hui à 9:05");
+    }
 
     #[test]
     fn a_turn_says_how_long_it_took() {

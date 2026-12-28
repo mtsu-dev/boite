@@ -90,7 +90,7 @@ pub fn under(ui: &Ui, view: &View, project: &Project, place: Rect, (what, count,
     }
     let pressed = press(ui, Id::unique((what as u8, project.id)), place, &said, Look::Bare, theme);
     ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_expanded(on));
-    let ink = if on || pressed.hovered() { theme.foreground } else { theme.muted };
+    let ink = if on { theme.foreground } else { crate::sheet::ink(ui, &pressed, theme) };
     let left = place.left() + 10.0;
     let name = if what == Counted::Working {
         work(ui, theme, pos2(left + 5.0, middle), view.machines.reached(view.seat) != Reached::Ready);

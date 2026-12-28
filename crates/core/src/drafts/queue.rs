@@ -3,7 +3,13 @@
 //! One leaves in the change that makes a turn of it, under its own id: a client that sent it as well, or a core that
 //! stopped in between, makes one turn of it. One that cannot leave stays, says why, and holds those behind it.
 
-use super::{attached, find, key_of, launch::find_folder, save};
+use super::{
+    attached, find,
+    given::{self, Given},
+    key_of,
+    launch::find_folder,
+    save,
+};
 use crate::{
     attachments::place_all,
     error::{Error, Result, refuse},
@@ -208,7 +214,7 @@ fn batch(tx: &Tx, first: &Queued, queued: &[Queued]) -> Result<Batch> {
 }
 
 /// A client that lost the answer may send these again: in the queue, be it of the draft they came from, or as a turn.
-fn remember(tx: &mut Tx, thread: ThreadId, sent: &[Queued], made: &str) -> Result<()> {
+pub(super) fn remember(tx: &mut Tx, thread: ThreadId, sent: &[Queued], made: &str) -> Result<()> {
     // One that left with others, or with files, was not said as it is.
     let said = |item: &Queued| {
         (sent.len() == 1 && item.attachments.is_empty())
@@ -231,11 +237,17 @@ fn request_of(item: &Queued, thread: impl Display) -> String {
 }
 
 /// The first prompts join a turn whose agent takes additions, if they were written for what it runs on. What does not
-/// waits for its end, and says there why it cannot leave.
-pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
+/// waits for its end, and says there why it cannot leave. With an agent that `says` when it takes them, they wait here
+/// [until then](given).
+pub fn join(tx: &mut Tx, turn: TurnId, says: bool) -> Result<()> {
     let turn = tx.get::<Turn>(turn)?;
     let mut record = find(tx, key_of(turn.thread_id))?;
-    let Some(first) = head(record.value.as_ref()) else { return Ok(()) };
+    if head(record.value.as_ref()).is_none() {
+        return Ok(());
+    }
+    let queued = record.value.as_ref().map_or(&[][..], |value| &value.input.queued);
+    let queued = given::untold(tx, turn.thread_id, queued)?;
+    let Some(first) = queued.first() else { return Ok(()) };
     let waits = first.request.is_some() || first.after_compaction.is_some() || Typed::read(&first.text).is_some();
     let thread = tx.get::<Thread>(turn.thread_id)?;
     // What a person chose since is for the next one, be it the same again.
@@ -244,15 +256,21 @@ pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
     if waits || is_other || is_away || !first.choice.as_ref().is_none_or(|choice| is_for(choice, &turn.execution)) {
         return Ok(());
     }
-    let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
-    let Batch { count, prompt, mut attachments, references, from } = batch(tx, &input.queued[0], &input.queued)?;
+    let Batch { count, prompt, mut attachments, references, from } = batch(tx, first, &queued)?;
     place_all(tx, &mut attachments)?;
-    match turns::say_in(tx, &turn, prompt, attachments, &references, from) {
+    let said = if says {
+        let items = queued[..count].to_vec();
+        given::give(tx, turn.thread_id, Given { mark: 0, turn: turn.id, items, prompt, attachments, references, from })
+    } else {
+        turns::say_in(tx, &turn, prompt, attachments, &references, from)
+    };
+    match said {
         Err(Error::Internal(error)) => return Err(Error::Internal(error)),
-        Err(_) => return Ok(()),
-        Ok(()) => {}
+        Ok(()) if !says => {}
+        _ => return Ok(()),
     }
-    remember(tx, turn.thread_id, &input.queued[..count], &turn.id.to_string())?;
+    remember(tx, turn.thread_id, &queued[..count], &turn.id.to_string())?;
+    let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
     input.queued.drain(..count);
     save(tx, &mut record)
 }
@@ -286,7 +304,7 @@ pub fn catch_up(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some((turn, call)) = turns::last_call(tx, thread)? else { return Ok(()) };
     let record = find(tx, key_of(thread))?;
     let seen = head(record.value.as_ref()).and_then(|first| first.more.get("afterBoundary"));
-    if seen.is_some_and(|seen| *seen == call) { Ok(()) } else { join(tx, turn) }
+    if seen.is_some_and(|seen| *seen == call) { Ok(()) } else { join(tx, turn, false) }
 }
 
 /// Sets a goal or a loop, which makes its own turns. Gives the conversation that has it.

@@ -60,7 +60,7 @@ impl Hold {
             told.widget_info(|| WidgetInfo::labeled(Role::Label, true, words.say(HOLD)));
             let paint = ui.painter();
             paint.add(theme.shadow().as_shape(place, RADIUS_LG));
-            paint.rect(place, RADIUS_LG, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
+            paint.rect(place, RADIUS_LG, theme.overlay(), Theme::hairline(theme.edge), StrokeKind::Inside);
             let at = place.min + vec2(12.0, 8.0);
             let beside = pos2(at.x + does.size().x + 8.0, at.y + does.size().y - or.size().y - 1.0);
             let foot = at.y + does.size().y + 6.0;

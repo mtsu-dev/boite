@@ -5,7 +5,7 @@
 mod glance;
 
 use super::{Core, Window, givesup::signer, settings::write};
-use api::{Empty, Refresh, accounts, installs, mcp, providers};
+use api::{Empty, accounts, mcp, providers, settings::ProxyMode};
 use egui::{MissingGlyphPolicy, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable};
 use serde_json::json;
@@ -54,7 +54,9 @@ const CODEX: &str = r#"
 while read -r line; do
   id=$(printf %s "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
   case "$line" in
-    *rateLimits/read*) echo "{\"id\":$id,\"result\":$(cat "$CODEX_HOME/limits.json")}" ;;
+    *rateLimits/read*)
+      while [ -f "$CODEX_HOME/hold" ]; do sleep 0.1; done
+      echo "{\"id\":$id,\"result\":$(cat "$CODEX_HOME/limits.json")}" ;;
     *ResetCredit/consume*)
       echo one >> "$CODEX_HOME/spent"
       while [ ! -f "$CODEX_HOME/go" ]; do sleep 0.1; done
@@ -147,7 +149,7 @@ fn a_person_adds_a_server_and_tests_it() {
     fs::write(&program, SERVER).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let mut window = core.window();
-    window.page("MCP servers");
+    window.page("MCP Servers");
     window.see("Read and edit files inside a directory you choose.");
     window.see("Needs Node.js (npx) on this machine.");
     window.reach("Add custom server");
@@ -260,9 +262,9 @@ fn web() -> String {
     address
 }
 
-#[test]
-fn a_person_says_no_to_a_version_of_an_agent() {
-    let started = Core::among("skipped", 15, |folder| {
+/// A core whose one agent of its own says that it is version 1.0.0, while the web says 2.0.0 is out.
+fn potter(name: &str) -> Option<Core> {
+    Core::among(name, 15, |folder| {
         let program = folder.join("potter");
         script(&program, r#"test "$1" = --version && echo potter 1.0.0"#);
         let profile = json!({
@@ -279,19 +281,46 @@ fn a_person_says_no_to_a_version_of_an_agent() {
         });
         write(&folder.join("data/providers/potter.json"), &agent);
         vec![("BOITE_WEB", web())]
-    });
-    let Some(core) = started else { return };
-    core.runtime.block_on(core.client.call::<installs::Updates>(&Refresh { refresh: true })).unwrap();
+    })
+}
+
+/// What the updaters say is in one card, under the button that asks them.
+#[test]
+fn a_person_looks_for_newer_agents_and_says_no_to_a_version() {
+    let Some(core) = potter("looked") else { return };
     let mut window = core.window();
     // The arrow between two versions is in the fonts of the system, which a test has none of.
     window.harness.ctx.set_missing_glyph_policy(MissingGlyphPolicy::Tofu);
-    window.see("Remind me later");
     window.page("Providers");
-    window.reach("Details: Potter");
-    window.reach("Advanced settings");
-    window.see("Version 2.0.0 is available");
+    window.see("Mistral Vibe");
+    window.reach("Check for updates");
+    window.see("Checked at");
+    window.see("1.0.0 → 2.0.0");
     window.reach("Skip");
     window.see("2.0.0 skipped");
     window.reach("Offer it again");
-    window.see("Version 2.0.0 is available");
+    window.see("1.0.0 → 2.0.0");
+}
+
+/// The agents go through a gateway from the page they are on.
+#[test]
+fn a_person_sends_the_agents_through_a_gateway_from_their_page() {
+    let Some(core) = Core::start("proxied") else { return };
+    let mut window = core.window();
+    window.page("Providers");
+    window.see("Mistral Vibe");
+    window.see("Sends Claude and Codex through one gateway");
+    window.flip("Use a subscription proxy");
+    let mode = || core.settings().subscription_proxy.map(|proxy| (proxy.enabled, proxy.mode));
+    window.until("the proxy", |_| mode().is_some_and(|(enabled, _)| enabled));
+    window.see("API URL");
+    let mode_of = "Douane on this machine";
+    window.until(mode_of, |window| window.query_by_role_and_label(Role::RadioButton, mode_of).is_some());
+    window.harness.get_by_role_and_label(Role::RadioButton, mode_of).scroll_to_me();
+    window.harness.run_steps(30);
+    window.take(Role::RadioButton, mode_of);
+    window.until("the plugin", |_| mode() == Some((true, Some(ProxyMode::Local))));
+    window.see("The Douane plugin is not installed on this machine.");
+    window.reach("Open Plugins");
+    window.see("Douane");
 }

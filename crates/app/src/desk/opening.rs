@@ -27,6 +27,17 @@ pub struct Place {
     size: [f32; 2],
     /// It took the whole screen, and goes back to this.
     whole: bool,
+    /// How many pixels a point of its screen has: two screens may differ, and only this tells whose point it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scale: Option<f32>,
+}
+
+/// A screen: its pixels, those its bars leave, and how many of them a point has.
+#[derive(Clone, Copy, Debug)]
+struct Screen {
+    all: Area,
+    left: Area,
+    scale: f64,
 }
 
 impl Place {
@@ -41,7 +52,7 @@ impl Place {
         }
         let size = window.inner_rect?.size() * zoom;
         let at = window.outer_rect.map(|all| (all.min.to_vec2() * zoom).into());
-        Some(Self { at, size: size.into(), whole: false })
+        Some(Self { at, size: size.into(), whole: false, scale: window.native_pixels_per_point })
     }
 
     /// Where it was left the last time.
@@ -49,6 +60,22 @@ impl Place {
         let place = Kept::read(folder).0.place?;
         let fits = |(side, least): (f32, f64)| side.is_finite() && f64::from(side) >= least;
         place.size.into_iter().zip(SMALLEST).all(fits).then_some(place)
+    }
+
+    /// Its pixels among these screens, no larger than the one it was on. None where a person could not take it by its
+    /// bar: that screen may be gone.
+    fn among(self, screens: &[Screen]) -> Option<Area> {
+        let scale = f64::from(self.scale?);
+        let at = self.at?.map(|side| (f64::from(side) * scale).round() as i32);
+        let own = Area { at, size: self.size.map(|side| (f64::from(side) * scale) as u32) };
+        let screen = screens.iter().find(|screen| screen.all.has(own.bar()))?;
+        let size = [0, 1].map(|side| {
+            let wanted = (f64::from(self.size[side]) * screen.scale).round() as u32;
+            (wanted.min(screen.left.size[side]), wanted > screen.left.size[side])
+        });
+        // One that is cut goes where all of it is seen. A person may have left the others partly out of sight.
+        let at = [0, 1].map(|side| if size[side].1 { screen.left.at[side] } else { at[side] });
+        Some(Area { at, size: size.map(|(side, _)| side) })
     }
 }
 
@@ -90,18 +117,45 @@ fn size(room: [f64; 2]) -> [f64; 2] {
 
 /// Whether a person can take it by its bar: the screen it was on may be gone.
 fn is_there(window: &Window) -> bool {
-    let (Ok(at), own) = (window.outer_position(), window.inner_size()) else { return true };
-    let bar = [at.x + own.width as i32 / 2, at.y + 20];
-    window.available_monitors().any(|screen| {
-        let (from, all) = (screen.position(), screen.size());
-        let within = |at: i32, from: i32, all: u32| (from..from + all as i32).contains(&at);
-        within(bar[0], from.x, all.width) && within(bar[1], from.y, all.height)
-    })
+    let Ok(at) = window.outer_position() else { return true };
+    let own = Area { at: at.into(), size: window.inner_size().into() };
+    window.available_monitors().any(|screen| Area::whole(&screen).has(own.bar()))
+}
+
+/// Puts it back on the screen it was on, and says whether that one is there.
+fn back(window: &Window, last: Place) -> bool {
+    // Elsewhere the system keeps the places of its windows to itself, or tells them in points of its own.
+    let is_told = cfg!(not(target_os = "macos")) && window.outer_position().is_ok();
+    if !is_told || last.at.is_none() || last.scale.is_none() {
+        return is_there(window);
+    }
+    let screens = window.available_monitors().map(|screen| Screen {
+        all: Area::whole(&screen),
+        left: Area::of(window, &screen),
+        scale: screen.scale_factor(),
+    });
+    let Some(own) = last.among(&screens.collect::<Vec<_>>()) else { return false };
+    let size: [u32; 2] = window.inner_size().into();
+    let is_so = if last.whole {
+        window.current_monitor().is_some_and(|screen| Area::whole(&screen).has(own.bar()))
+    } else {
+        let is_at = window.outer_position().is_ok_and(|at| [at.x, at.y] == own.at);
+        is_at && size.iter().zip(own.size).all(|(now, wanted)| now.abs_diff(wanted) <= 1)
+    };
+    if !is_so {
+        // The size comes after the screen, which may have another scale.
+        window.set_outer_position(PhysicalPosition::<i32>::from(own.at));
+        let _ = window.request_inner_size(PhysicalSize::<u32>::from(own.size));
+        if last.whole {
+            window.set_maximized(true);
+        }
+    }
+    true
 }
 
 /// Gives it its size and puts it in the middle, before it shows, unless it opens as it was left.
 pub fn fit(window: &Window, last: Option<Place>) {
-    if last.is_some() && is_there(window) {
+    if last.is_some_and(|last| back(window, last)) {
         return;
     }
     let screen = window.current_monitor().or_else(|| window.primary_monitor());
@@ -133,15 +187,41 @@ mod tests {
     }
 
     #[test]
+    fn it_goes_back_to_its_own_screen_and_no_larger() {
+        let screen = |at, size: [u32; 2], scale| {
+            let left = Area { at, size: [size[0], size[1] - 40] };
+            Screen { all: Area { at, size }, left, scale }
+        };
+        let (small, large) = (screen([0, 0], [2560, 1440], 1.0), screen([2560, 0], [3840, 2160], 1.5));
+        let place = |at, size, scale| Place { at: Some(at), size, whole: false, scale: Some(scale) };
+        // The same points are those of either screen, and its scale tells which.
+        let left = place([2000.0, 40.0], [1200.0, 800.0], 1.5);
+        assert_eq!(left.among(&[small, large]), Some(Area { at: [3000, 60], size: [1800, 1200] }));
+        assert_eq!(left.among(&[small]), None, "that screen is gone");
+        // The large one was changed for a smaller one, in its place.
+        let laptop = screen([0, 0], [1920, 1080], 1.0);
+        let wide = place([30.0, 20.0], [2300.0, 900.0], 1.0);
+        assert_eq!(wide.among(&[laptop]), Some(Area { at: [0, 20], size: [1920, 900] }));
+        let beside = place([1200.0, 20.0], [1000.0, 900.0], 1.0);
+        assert_eq!(beside.among(&[laptop]), Some(Area { at: [1200, 20], size: [1000, 900] }), "as a person left it");
+        let far = place([f32::MAX, -9e30], [1000.0, 900.0], 1.0);
+        assert_eq!(far.among(&[laptop, large]), None);
+    }
+
+    #[test]
     fn it_opens_as_it_was_left() {
         let mut window = ViewportInfo {
             inner_rect: Some(Rect::from_min_size(pos2(50.0, 60.0), vec2(500.0, 400.0))),
             outer_rect: Some(Rect::from_min_size(pos2(50.0, 40.0), vec2(500.0, 420.0))),
+            native_pixels_per_point: Some(1.5),
             ..ViewportInfo::default()
         };
         // What it shows is twice as large: its points are too.
         let left = Place::now(None, &window, 2.0);
-        assert_eq!(left, Some(Place { at: Some([100.0, 80.0]), size: [1000.0, 800.0], whole: false }));
+        assert_eq!(
+            left,
+            Some(Place { at: Some([100.0, 80.0]), size: [1000.0, 800.0], whole: false, scale: Some(1.5) })
+        );
         window.inner_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0)));
         window.maximized = Some(true);
         let whole = Place::now(left, &window, 1.0);

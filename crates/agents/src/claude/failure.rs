@@ -91,6 +91,8 @@ pub fn outcome(refused: Option<&Refused>, result: &Value, limits: &Limits, model
     let why = match error {
         _ if is_limit => Failure::Limit { resets_at: limits.last() },
         "authentication_failed" => Failure::SignedOut,
+        "billing_error" => Failure::Unpaid,
+        _ if status == Some(402) => Failure::Unpaid,
         "" if status == Some(401) || is_signed_out(said) => Failure::SignedOut,
         // It says `server_error` for one that has no room, which calls for no more than patience.
         "overloaded" | "server_error" => Failure::Busy,

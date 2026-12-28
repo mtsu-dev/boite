@@ -6,7 +6,10 @@ use egui::{
     Event, HoveredFile, Key, Modifiers, PointerButton, Pos2, ResizeDirection, ViewportCommand, ViewportEvent,
     ViewportId, accesskit::Role, pos2,
 };
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{self, Queryable},
+};
 use std::{fs, sync::Arc};
 
 /// A place of the bar where nothing is.
@@ -169,4 +172,37 @@ fn a_folder_that_is_dropped_becomes_a_project() {
     window.harness.step();
     window.gone("Drop to add a project");
     window.see("site");
+}
+
+/// A picture over all of the window has its own buttons under those of the window, which stay over everything.
+#[test]
+fn the_buttons_of_a_picture_are_not_under_those_of_the_window() {
+    let Some(core) = Core::paced("under-bar", 0) else { return };
+    image::RgbImage::from_pixel(200, 60, image::Rgb([40, 90, 160])).save(core.folder.join("site/street.png")).unwrap();
+    core.conversation("What it saw", "/run boite attach street.png\nHere it is.");
+    let mut window = ours(&core, "en");
+    window.click("What it saw");
+    let street = || kittest::By::new().role(Role::Button).label("street.png");
+    window.hit("the picture", |window| {
+        let all = window.query_all(street()).map(|button| button.rect());
+        all.max_by(|one, other| one.area().total_cmp(&other.area()))
+    });
+    window.see("200 × 60");
+    for wide in [1280.0, 700.0] {
+        window.harness.set_size(egui::vec2(wide, 700.0));
+        window.harness.run_steps(3);
+        let bar = window.harness.get_by_role_and_label(Role::Button, "Minimize").rect();
+        for name in ["Download", "Media actions"] {
+            // The picture has some of its own in the conversation, further down.
+            let tools = window.harness.query_all_by_role_and_label(Role::Button, name).map(|tool| tool.rect());
+            let tool = tools.min_by(|one, other| one.top().total_cmp(&other.top())).unwrap();
+            assert!(tool.top() >= bar.bottom(), "{wide} wide: {name} is at {tool}, the bar ends at {}", bar.bottom());
+        }
+    }
+    let closes = || kittest::By::new().role(Role::Button).label("Close");
+    window.hit("the lower of the two that close", |window| {
+        let all = window.query_all(closes()).map(|button| button.rect());
+        all.max_by(|one, other| one.top().total_cmp(&other.top()))
+    });
+    window.gone("200 × 60");
 }

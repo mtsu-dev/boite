@@ -15,7 +15,7 @@ pub struct Row {
     pub unread: bool,
     /// Since when, for what counts its time.
     pub since: Option<Time>,
-    /// How many of its subagents are at work, and how many of them wait for the person.
+    /// How many of its subagents did not end, and how many of those wait for the person.
     pub crew: usize,
     pub asking: usize,
     /// The machine it is on.
@@ -30,6 +30,8 @@ pub struct Row {
     pub asleep: bool,
     /// It is under the mochi that has it in hand, and in its project as well.
     pub desk: bool,
+    /// Its agent put it in Done before the person read it.
+    pub filed: bool,
 }
 
 impl Row {
@@ -50,7 +52,8 @@ impl Row {
             state,
             unread: thread.unread,
             since,
-            crew: at_work.len(),
+            // A subagent of a subagent that asks is told of here, and has no row.
+            crew: crew.iter().filter(|row| row.state.goes_on()).count().max(asking),
             asking,
             seat: Seat::default(),
             mixed: false,
@@ -58,6 +61,7 @@ impl Row {
             mochi: None,
             asleep: asleep_until(thread, Time::now()).is_some(),
             desk: false,
+            filed: thread.agent_done_at.is_some(),
         }
     }
 
@@ -72,9 +76,10 @@ impl Row {
         waits(self.state, self.unread)
     }
 
-    /// Whether it is news of what ended, which goes once it is read.
+    /// Whether it is news, which goes once it is read: a failure, or what its agent put in Done. That one ended its turn
+    /// is none, its row says it.
     pub fn is_news(&self) -> bool {
-        self.unread && matches!(self.state, State::Failed | State::Stopped | State::New)
+        self.unread && (self.state == State::Failed || self.state == State::New && self.filed)
     }
 
     /// Whether it says more than its name and how it stands, on a second line.

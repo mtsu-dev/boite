@@ -14,7 +14,6 @@ use crate::{
     facts::Mark,
     form::{self, Form},
     logo,
-    popover::tag,
     sheet::{Look, icon_button},
     texts::{ALL_MACHINES, ALL_PROJECTS, MACHINE, PROJECT, PROVIDER, Text},
     theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
@@ -24,7 +23,7 @@ use api::{
     usage::{History, HistoryParams, Past},
     whips::{Stats, StatsParams},
 };
-use egui::{Id, Rect, Sense, Vec2, pos2, vec2};
+use egui::{Align2, Color32, Id, Pos2, Rect, Sense, StrokeKind, Vec2, pos2, vec2};
 use scope::{Answers, Asks};
 use std::{collections::BTreeMap, sync::Arc};
 use sums::{Sum, Summary};
@@ -49,7 +48,7 @@ const PER_DAY: Text = Text(
     "{} per day and provider. Use the arrow keys to read each day.",
     "{} par jour et par fournisseur. Utilisez les flèches pour lire chaque jour.",
 );
-const TEXT_TOTAL: f32 = 32.0;
+const TEXT_TOTAL: f32 = 38.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Measure {
@@ -288,6 +287,15 @@ fn narrow(form: &mut Form, hand: &mut Hand, spent: &[(Seat, &Past)]) {
     }
 }
 
+/// A word on what the total stands on, with only a line around it. Gives where it ends.
+fn pill(form: &Form, left: Pos2, text: &str, (ink, edge): (Color32, Color32)) -> f32 {
+    let said = form.view.set.line(text, Theme::text(Face::Text, TEXT_META, ink), 300.0);
+    let place = Align2::LEFT_CENTER.anchor_size(left, said.size() + vec2(22.0, 6.0));
+    form.ui.painter().rect_stroke(place, place.height() / 2.0, Theme::hairline(edge), StrokeKind::Inside);
+    form.read(place.min + vec2(11.0, 3.0), said, ink);
+    place.right()
+}
+
 fn overview(form: &mut Form, hand: &Hand, summary: &Summary) {
     let (set, theme, words) = (form.view.set, form.view.set.theme, form.view.set.words);
     let (total, measure) = (&summary.total, hand.measure);
@@ -305,10 +313,11 @@ fn overview(form: &mut Form, hand: &Hand, summary: &Summary) {
         let is_whole = counted == total.turns;
         let said = if is_whole { said } else { format!("{} {said}", words.say(PARTIAL)) };
         let ink = if is_whole { theme.muted } else { theme.foreground };
-        right = tag(form.ui, set, pos2(right, middle), &said, ink) + 8.0;
+        let edge = if is_whole { theme.border } else { theme.edge };
+        right = pill(form, pos2(right, middle), &said, (ink, edge)) + 8.0;
     }
     if measure == Measure::Cost && counted > 0 {
-        let end = tag(form.ui, set, pos2(right, middle), words.say(NO_INVOICE), theme.muted);
+        let end = pill(form, pos2(right, middle), words.say(NO_INVOICE), (theme.muted, theme.border));
         let place = Rect::from_min_max(pos2(right, middle - 10.0), pos2(end, middle + 10.0));
         form.ui.interact(place, form.ui.scope_id().with("invoice"), Sense::hover()).on_hover_text(words.say(NOTE));
     }

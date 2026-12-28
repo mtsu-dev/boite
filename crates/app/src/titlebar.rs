@@ -15,15 +15,15 @@ use crate::{
     order::{Awaited, Row, State},
     panel::Wish,
     search::Sought,
-    sheet::{Look, icon_button, meta, press},
+    sheet::{Look, Setter, meta, press, told_button},
     sidebar::Sidebar,
     store::Request,
-    texts::{ACTIONS_OF, ADD_PROJECT, BACK, DISPLAY, FORWARD, NEW_CONVERSATION, RENAME, Text},
-    theme::{FRAME_GAP, Face, RADIUS_MD, TITLEBAR, Theme, icon},
+    texts::{ACTIONS_OF, ACTIVITY, ADD_PROJECT, BACK, DISPLAY, FILTERS, FORWARD, NEW_CONVERSATION, RENAME, Text},
+    theme::{FRAME_GAP, Face, RADIUS_MD, TEXT_META, TITLEBAR, Theme, icon},
     times::elapsed,
 };
 use api::{Time, threads::Thread};
-use egui::{FontId, Id, Pos2, Rect, Ui, pos2, vec2};
+use egui::{FontId, Id, Pos2, Rect, Response, Ui, pos2, vec2};
 
 const SIDEBAR: Text = Text("Toggle the sidebar", "Afficher ou masquer la barre latérale");
 const SEARCH: Text = Text("Search", "Rechercher");
@@ -35,20 +35,24 @@ const PANEL_HINT: Text = Text(
     "Panneaux : modifications, fichiers, navigateur et outils de cette conversation, à côté de la discussion",
 );
 const MIDDLE: f32 = TITLEBAR / 2.0;
+/// A list as wide as this has room for a word above it.
+const WORDED: f32 = 320.0;
 const TEXT: f32 = 14.0;
 
 /// The buttons above the list.
 pub fn tools(ui: &Ui, view: &View, sidebar: &mut Sidebar, (back, forth): (bool, bool), orders: &mut Vec<Order>) {
     let (set, words, [lights, _]) = (view.set, view.set.words, bar::room(view.set.ctx));
-    let button = |orders: &mut Vec<Order>, x, mark, name, on, order| {
-        if icon_button(ui, set, pos2(x, MIDDLE), mark, 16.0, name, on) {
+    let button = |orders: &mut Vec<Order>, x, mark, (name, key), on, order| {
+        let hint = view.store.chords.hint(name, key, words.french);
+        if told_button(ui, set, pos2(x, MIDDLE), (mark, 16.0), (name, &hint), on) {
             orders.push(order);
         }
     };
     let end = sidebar.kept.side();
-    button(orders, lights + 24.0, icon::ARROW_LEFT, words.say(BACK), back, Order::Back);
-    button(orders, lights + 58.0, icon::ARROW_RIGHT, words.say(FORWARD), forth, Order::Forward);
-    button(orders, end - 84.0, icon::SEARCH, words.say(SEARCH), true, Order::Seek(Sought::Conversation));
+    button(orders, lights + 24.0, icon::ARROW_LEFT, (words.say(BACK), ""), back, Order::Back);
+    button(orders, lights + 58.0, icon::ARROW_RIGHT, (words.say(FORWARD), ""), forth, Order::Forward);
+    let search = (words.say(SEARCH), "palette");
+    button(orders, end - 84.0, icon::SEARCH, search, true, Order::Seek(Sought::Conversation));
     if view.store.shows(Control::AddProject) {
         let at = pos2(end - 50.0, MIDDLE);
         let add = menu::small(ui, set, Id::unique("add project"), at, icon::FOLDER_PLUS, words.say(ADD_PROJECT));
@@ -58,11 +62,30 @@ pub fn tools(ui: &Ui, view: &View, sidebar: &mut Sidebar, (back, forth): (bool, 
         menu::put_away(ui, view, &add, Control::AddProject, orders);
     }
     if let Some(next) = view.next() {
-        button(orders, end - 16.0, icon::PLUS, words.say(NEW_CONVERSATION), true, Order::Show(next));
+        let new = (words.say(NEW_CONVERSATION), "new-thread");
+        button(orders, end - 16.0, icon::PLUS, new, true, Order::Show(next));
     }
-    let options =
-        menu::small(ui, set, Id::unique("options"), pos2(end - 118.0, MIDDLE), icon::FILTER, words.say(DISPLAY));
+    let options = filter(ui, set, pos2(end - 102.0, MIDDLE), end - lights >= WORDED);
     sidebar.options(&options, view, orders);
+}
+
+/// What sorts the list: the one button of these that has its word where there is room, as nothing else says what its
+/// sign does.
+fn filter(ui: &Ui, set: &Setter, right: Pos2, has_word: bool) -> Response {
+    let theme = set.theme;
+    let word = |ink| set.line(set.words.say(FILTERS), Theme::text(Face::Medium, TEXT_META, ink), f32::INFINITY);
+    let wide = if has_word { word(theme.muted).size().x + 35.0 } else { 32.0 };
+    let place = Rect::from_min_max(pos2(right.x - wide, MIDDLE - 16.0), right).with_max_y(MIDDLE + 16.0);
+    let pressed = press(ui, Id::unique("options"), place, set.words.say(DISPLAY), Look::Bare, theme);
+    let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
+    let sign = set.icon(icon::FILTER, 16.0, ink);
+    let left = place.left() + if has_word { 7.0 } else { (wide - sign.size().x) / 2.0 };
+    ui.painter().galley(pos2(left, MIDDLE - sign.size().y / 2.0), sign, ink);
+    if has_word {
+        let word = word(ink);
+        ui.painter().galley(pos2(place.left() + 28.0, MIDDLE - word.size().y / 2.0), word, ink);
+    }
+    pressed.on_hover_text(set.words.say(DISPLAY))
 }
 
 /// The button that shows the list or puts it out of the way, then where one is: `project / conversation`, or
@@ -74,8 +97,10 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
     let start = page.left().max(lights);
     let away = sidebar.is_away(view.machines);
     let panel = if away { icon::PANEL_OPEN } else { icon::PANEL_CLOSE };
+    let name = set.words.say(SIDEBAR);
+    let hint = view.store.chords.hint(name, "sidebar", set.words.french);
     if !sidebar.is_bare(view.machines)
-        && icon_button(ui, set, pos2(start + 22.0, MIDDLE), panel, 16.0, set.words.say(SIDEBAR), true)
+        && told_button(ui, set, pos2(start + 22.0, MIDDLE), (panel, 16.0), (name, &hint), true)
     {
         sidebar.turn(view.machines);
     }
@@ -83,13 +108,14 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
     let edge = ui.ctx().content_rect().right() - buttons.max(FRAME_GAP) - 22.0;
     let edge = if away { foot::above(ui, view, pos2(edge, MIDDLE), orders) } else { edge };
     let end = page.right().min(edge - 12.0) - 12.0;
-    if view.shown == Shown::Incidents {
-        let name = set.line(set.words.say(INCIDENTS), Theme::text(Face::Text, TEXT, theme.foreground), 260.0);
-        ui.painter().galley(pos2(start + 47.0, MIDDLE - name.size().y / 2.0), name, theme.foreground);
-    }
-    if view.shown == Shown::People {
-        let name =
-            set.line(set.words.say(crate::people::CONTACTS), Theme::text(Face::Text, TEXT, theme.foreground), 260.0);
+    let page = match view.shown {
+        Shown::Activity => Some(ACTIVITY),
+        Shown::Incidents => Some(INCIDENTS),
+        Shown::People => Some(crate::people::CONTACTS),
+        _ => None,
+    };
+    if let Some(page) = page {
+        let name = set.line(set.words.say(page), Theme::text(Face::Text, TEXT, theme.foreground), 260.0);
         ui.painter().galley(pos2(start + 47.0, MIDDLE - name.size().y / 2.0), name, theme.foreground);
     }
     let Shown::Thread(thread) = view.shown else {
@@ -141,11 +167,7 @@ fn side(ui: &Ui, view: &View, center: Pos2, is_open: bool, orders: &mut Vec<Orde
     }
     let pressed = menu::bare(ui, view.set, Id::unique("panel"), center, icon::PANEL_RIGHT, name);
     ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_expanded(is_open));
-    let mut hint = words.say(PANEL_HINT).to_owned();
-    if let Some(keys) = view.store.chords.label("panel", words.french) {
-        hint = format!("{hint} ({keys})");
-    }
-    if pressed.on_hover_text(hint).clicked() {
+    if pressed.on_hover_text(view.store.chords.hint(words.say(PANEL_HINT), "panel", words.french)).clicked() {
         orders.push(Order::Panel(Wish::Toggle));
     }
 }
@@ -209,7 +231,7 @@ fn awaited(view: &View, thread: &Thread, row: &Row) -> Option<(String, Time)> {
         (Some(Request::Question(asked)), ..) => (asked.text.clone(), asked.created_at),
         (Some(Request::Permission(asked)), ..) => (asks::call(asked), asked.created_at),
         (Some(asked @ Request::Window(..)), ..) => (asks::about(words, asked), asked.since()),
-        (None, State::Awaits(Awaited::Crew), Some(since)) => (words.crew(row.crew, false), since),
+        (None, State::Awaits(Awaited::Crew), Some(since)) => (words.subagents(row.crew), since),
         (None, State::Awaits(_), Some(since)) => (words.state(row.state).unwrap_or_default().into(), since),
         (None, ..) => return None,
     })

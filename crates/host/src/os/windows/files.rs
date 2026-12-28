@@ -60,6 +60,12 @@ pub fn is_worked_in(folder: &Path) -> bool {
     removes.is_err_and(|error| error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32))
 }
 
+/// Whether a program has this file open, this one included: then the system gives it to nobody alone.
+pub fn is_open(file: &Path) -> bool {
+    let alone = OpenOptions::new().read(true).share_mode(0).open(file);
+    alone.is_err_and(|error| error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32))
+}
+
 /// Opens a file. One in a cloud drive is a link of a kind, so a link is followed: its identity tells on it.
 pub fn open_file(path: &Path, writing: bool) -> io::Result<File> {
     OpenOptions::new().read(!writing).write(writing).open(path)

@@ -25,8 +25,8 @@ use alacritty_terminal::{
 };
 use api::terminals::{Resize, ResizeParams, TerminalId, Write, WriteParams};
 use egui::{
-    Context, Event, EventFilter, FontId, Galley, IMEPurpose, Id, ImeEvent, Key, Modifiers, Painter, Pos2, Rect,
-    Response, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo, output::IMEOutput, pos2, vec2,
+    Context, Event, EventFilter, FontId, Galley, IMEPurpose, Id, ImeEvent, Painter, Pos2, Rect, Response, Role, Sense,
+    StrokeKind, Ui, Vec2, WidgetInfo, output::IMEOutput, pos2, vec2,
 };
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
@@ -238,15 +238,6 @@ impl Screen<'_, '_> {
                 self.look.composed.clear();
                 text
             }
-            Event::Key {
-                key: key @ (Key::ArrowUp | Key::ArrowDown),
-                pressed: true,
-                modifiers: Modifiers::CTRL | Modifiers::COMMAND,
-                ..
-            } if self.live.marked() && !mode.contains(TermMode::ALT_SCREEN) => {
-                self.live.jump(key == Key::ArrowUp);
-                String::new()
-            }
             Event::Key { key, pressed: true, modifiers, .. } if self.look.composed.is_empty() => {
                 keys::bytes(key, modifiers, mode).unwrap_or_default()
             }
@@ -309,7 +300,7 @@ impl Screen<'_, '_> {
     fn cursor(&self, painter: &Painter, at: Rect, shape: CursorShape, shows: bool) {
         let theme = self.view.set.theme;
         if !self.look.composed.is_empty() {
-            let font = FontId::new(super::glyphs::SIZE, Face::Mono.into());
+            let font = FontId::new(super::glyphs::SIZE, Face::Terminal.into());
             let galley = painter.layout_no_wrap(self.look.composed.clone(), font, theme.foreground);
             let under = Rect::from_min_size(at.min, vec2(galley.size().x, at.height()));
             painter.rect_filled(under, 0, theme.surface_3);

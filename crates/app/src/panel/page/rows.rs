@@ -7,7 +7,7 @@ use crate::{
     markdown,
     panel::Wish,
     sheet::{Look, Sheet, meta},
-    theme::{Face, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use egui::{
     Align2, Color32, Rect, pos2,
@@ -76,10 +76,11 @@ impl Rows<'_> {
     }
 
     pub fn row(&mut self, row: Row) {
-        let tall = match row.banner {
-            true => BANNER,
-            false if row.under.is_empty() => LOW,
-            false => TALL,
+        let tall = match (&row.own, row.banner) {
+            (Some(own), _) => own.sheet.size.y,
+            (None, true) => BANNER,
+            (None, false) if row.under.is_empty() => LOW,
+            (None, false) => TALL,
         };
         let name = if row.key.is_empty() { row.title.clone() } else { row.key.clone() };
         self.add(&name, tall, Some(row), None).breaks = true;
@@ -100,6 +101,11 @@ impl Rows<'_> {
     /// What only this surface has.
     pub fn sheet(&mut self, sheet: Sheet) {
         self.add("", sheet.size.y, None, Some(sheet));
+    }
+
+    /// Nothing, this tall.
+    pub fn gap(&mut self, tall: f32) {
+        self.add("", tall, None, Some(Sheet::default()));
     }
 
     /// The same, that [`Page::reach`](super::Page::reach) finds by this name.
@@ -198,6 +204,42 @@ impl Rows<'_> {
         sheet.place(&said, from.to_vec2());
         sheet.size.y = card.bottom() + 6.0;
         self.sheet(sheet);
+    }
+
+    /// The same in a row that has its own look, after its name and this wide.
+    pub fn quoted(&self, key: &str, name: &str, text: &str, wide: f32) -> Sheet {
+        let (set, theme, room) = (self.set, self.set.theme, wide - 18.0);
+        let strong = Theme::text(Face::Title, TEXT_META, theme.muted);
+        let mut job = LayoutJob::single_section(format!("{name} "), strong.clone());
+        job.append(text.trim(), 0.0, Theme::text(Face::Text, TEXT_META, theme.subtle));
+        job.wrap = TextWrapping { max_width: room, max_rows: 3, ..TextWrapping::default() };
+        let glance = set.job(job);
+        let is_cut = glance.elided || text.trim_end().ends_with("...") || text.trim_end().ends_with('\u{2026}');
+        let is_open = is_cut && self.flipped.contains(key);
+        let mut said = Sheet::default();
+        if is_open {
+            let name = set.line(name, strong, room);
+            let top = name.size().y + 4.0;
+            said.mark(Align2::LEFT_TOP, pos2(0.0, 0.0), name);
+            said.place(&markdown::prose(set, text, room, theme.foreground, &mut Vec::new()), vec2(0.0, top));
+        } else {
+            said.mark(Align2::LEFT_TOP, pos2(0.0, 0.0), glance);
+        }
+        let card = Rect::from_min_size(pos2(0.0, 0.0), vec2(wide, said.size.y + if is_open { 38.0 } else { 12.0 }));
+        let mut sheet = Sheet::default();
+        sheet.fill(card, RADIUS_SM, theme.surface_2, Color32::TRANSPARENT);
+        if is_cut {
+            let press = if is_open { card.with_min_y(card.bottom() - 28.0) } else { card };
+            sheet.press(press, name, Look::Bare, Order::Panel(Wish::Flip(key.into())));
+            if is_open {
+                sheet.mark(Align2::CENTER_CENTER, press.center(), set.icon(icon::CHEVRON_UP, 14.0, theme.muted));
+            }
+        } else {
+            sheet.told(card, format!("{name} {}", text.trim()), false);
+        }
+        sheet.place(&said, vec2(9.0, 6.0));
+        sheet.size = card.size();
+        sheet
     }
 
     /// What the last lines of a program say.

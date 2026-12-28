@@ -3,30 +3,29 @@
 use super::{others::learned, table::value};
 use crate::{
     app::{Order, Shown, View},
-    form::{Form, PAD, sure_button, sure_wide},
+    form::{Form, hand, keep},
     live,
     order::{self, State},
     sheet::{Look, press},
     state,
     store::Store,
-    texts::{AGENTS, MEGA, MEMORY, Text},
-    theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, Theme},
+    texts::{AGENTS, CANCEL, DURATION, MEGA, MEMORY, Text},
+    theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme},
     times::elapsed,
     tip,
     toasts::memory::{reached, what},
     words::Words,
 };
 use api::{
-    Empty, Time,
+    Empty, ThreadId, Time,
     resources::{List, Machine, MachineSnapshot, Memory, MemoryState, ProcessRecord, ThreadResources},
     threads::ThreadParams,
     trace::{KeepAwake, MemoryNews},
 };
-use egui::{Color32, Id, Rect, Sense, Stroke, WidgetInfo, accesskit::Role, pos2, vec2};
+use egui::{Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, WidgetInfo, accesskit::Role, pos2, vec2};
 use std::cmp::Reverse;
 
 const MB: u64 = 1024 * 1024;
-const LINE: f32 = 46.0;
 
 const AUTO: Text = Text("Auto: {}", "Auto\u{a0}: {}");
 const CAPPED: Text = Text(
@@ -58,10 +57,21 @@ const PROTECTION: Text = Text("Protection status", "État de la protection");
 const ENOUGH: Text = Text("Enough memory", "Mémoire suffisante");
 const CROSSED: Text = Text("Memory limit crossed", "Limite de mémoire dépassée");
 const OFF: Text = Text("Memory protection is off", "Protection mémoire désactivée");
-pub const LIVE: Text = Text("Running now", "En cours");
 pub const IDLE: Text = Text("Nothing is running right now.", "Rien ne tourne en ce moment.");
 pub const PROCESSES: Text = Text("processes", "processus");
 const KILL: Text = Text("Kill tree", "Tuer l'arborescence");
+const ASKS: Text =
+    Text("Kill every process of this conversation?", "Tuer tous les processus de cette conversation\u{a0}?");
+const KILLS: Text = Text("Kill", "Tuer");
+const EXECUTABLE: Text = Text("Executable", "Exécutable");
+const PID: Text = Text("PID", "PID");
+/// The head of a table of programs, each of its rows, and where the column of their numbers ends.
+const HEAD: f32 = 52.0;
+const ROW: f32 = 33.0;
+const PIDS: f32 = 0.68;
+/// Between two numbers side by side, and the least that one takes.
+const APART: f32 = 32.0;
+const LEAST: f32 = 160.0;
 
 /// What the settings come to on this machine, in megabytes, as the core counts them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,47 +127,44 @@ pub fn last(form: &mut Form) {
     form.remark(&said, view.set.theme.muted);
 }
 
-/// Under the switch that keeps the machine awake: that nothing here can.
-pub fn awake(form: &mut Form) {
-    if form.view.store.facts.known::<KeepAwake>().is_some_and(|vigil| !vigil.available) {
-        form.remark(form.view.set.words.say(SLEEPS), form.view.set.theme.muted);
+/// Why this machine cannot be kept awake, when nothing here can.
+pub fn sleeps(view: &View) -> Option<Text> {
+    view.store.facts.known::<KeepAwake>().filter(|vigil| !vigil.available).map(|_| SLEEPS)
+}
+
+/// What is said under one of the limits: what it is here when nothing chose it, or why less than it applies.
+pub fn note(view: &View, key: &str) -> Option<String> {
+    let (words, limits, now) = (view.set.words, Limits::now(view)?, chosen(view, key));
+    let auto = |mb| Some(words.fill(AUTO, mega(words, mb)));
+    match KEYS.iter().position(|one| *one == key)? {
+        0 => Some(mega(words, limits.budget)),
+        1 if now == 0 => auto(limits.cap),
+        1 if now > limits.budget => Some(words.fill(CAPPED, mega(words, limits.budget))),
+        2 if now == 0 => auto(limits.reserve),
+        2 => {
+            let free = view.store.facts.known::<Machine>()?.memory.available_bytes?;
+            (now * MB > free).then(|| words.fill(ABOVE, words.weight(free)))
+        }
+        _ => None,
     }
 }
 
-/// Under the share of all agents: how much that is here.
-pub fn budget(form: &mut Form) {
-    if let Some(limits) = Limits::now(&form.view) {
-        form.remark(&mega(form.view.set.words, limits.budget), form.view.set.theme.muted);
-    }
+/// What is said in the field of the most of one conversation while nothing chose it: a zero there would read as none.
+pub fn usual(view: &View, key: &str) -> Option<String> {
+    (key == KEYS[1] && chosen(view, key) == 0).then(|| note(view, key).unwrap_or_default())
 }
 
-/// Under the most of one conversation: what nothing gives, or why it is less than what was written.
-pub fn cap(form: &mut Form) {
-    let (words, cap) = (form.view.set.words, chosen(&form.view, KEYS[1]));
-    let said = match Limits::now(&form.view) {
-        Some(limits) if cap == 0 => words.fill(AUTO, mega(words, limits.cap)),
-        Some(limits) if cap > limits.budget => words.fill(CAPPED, mega(words, limits.budget)),
-        _ => return,
-    };
-    form.remark(&said, form.view.set.theme.muted);
-}
-
-/// Under what stays free: what nothing gives, or that there is less now. Then all of them on one bar.
-pub fn reserve(form: &mut Form) {
-    let (words, reserve) = (form.view.set.words, chosen(&form.view, KEYS[2]));
-    let Some(limits) = Limits::now(&form.view) else { return };
-    let free = form.view.store.facts.known::<Machine>().and_then(|machine| machine.memory.available_bytes);
-    if reserve == 0 {
-        form.remark(&words.fill(AUTO, mega(words, limits.reserve)), form.view.set.theme.muted);
-    } else if let Some(free) = free.filter(|free| reserve * MB > *free) {
-        form.remark(&words.fill(ABOVE, words.weight(free)), form.view.set.theme.muted);
-    }
-    bar(form, limits);
+/// How much memory one of the limits is here.
+pub fn comes_to(view: &View, key: &str) -> Option<String> {
+    let limits = Limits::now(view)?;
+    let nth = KEYS.iter().position(|one| *one == key)?;
+    Some(view.set.words.weight([limits.budget, limits.cap, limits.reserve][nth] * MB))
 }
 
 /// The memory of the machine: what the agents may hold from its start, what one may as a mark in it, and what stays
 /// free from its end.
-fn bar(form: &mut Form, limits: Limits) {
+pub fn bar(form: &mut Form) {
+    let Some(limits) = Limits::now(&form.view) else { return };
     let (set, words, theme) = (form.view.set, form.view.set.words, form.view.set.theme);
     let size = |mb: u64| words.weight(mb * MB);
     let whole = words.fill(WHOLE, size(limits.total));
@@ -219,96 +226,154 @@ fn hatch(painter: &egui::Painter, place: Rect, ink: Color32) {
     }
 }
 
-/// How near the limits are, then what the agents run.
-pub fn show(form: &mut Form) {
+/// How near the limits are.
+pub fn now(form: &mut Form) {
     live::look::<Machine>(form, Empty {}, None);
     live::look::<Memory>(form, Empty {}, None);
-    live::look::<List>(form, Empty {}, None);
     learned::<Machine>(form, MEMORY, memory);
-    learned::<List>(form, LIVE, |form, all| {
-        if all.iter().all(|one| one.live.is_empty() && one.load.processes == 0) {
-            form.note(form.view.set.words.say(IDLE), form.view.set.theme.muted);
-        }
-        let mut all: Vec<_> = all.iter().filter(|one| !one.live.is_empty() || one.load.processes > 0).collect();
-        all.sort_by_key(|one| Reverse(one.load.memory_bytes));
-        live::rows(
-            form,
-            Id::unique("running"),
-            &mut all,
-            |one| one.thread_id,
-            |form, one| {
-                form.part(one.thread_id, true, |form| running(form, one));
-            },
-        );
-    });
 }
 
+/// What the agents run, each on a card of its own.
+pub fn show(form: &mut Form) {
+    live::look::<List>(form, Empty {}, None);
+    let theme = form.view.set.theme;
+    let all = match form.view.store.facts.of::<List>() {
+        None => return form.bare(|form| form.wait()),
+        Some(Err(reason)) => return form.bare(|form| form.note(reason, theme.danger)),
+        Some(Ok(all)) => all,
+    };
+    let mut all: Vec<_> = all.iter().filter(|one| !one.live.is_empty() || one.load.processes > 0).collect();
+    if all.is_empty() {
+        return form.bare(|form| form.note(form.view.set.words.say(IDLE), theme.muted));
+    }
+    all.sort_by_key(|one| Reverse(one.load.memory_bytes));
+    let id = Id::unique("kills");
+    let mut asked: Option<ThreadId> = hand(form.ui.ctx(), form.view.store, id);
+    live::rows(
+        form,
+        Id::unique("running"),
+        &mut all,
+        |one| one.thread_id,
+        |form, one| {
+            form.part(one.thread_id, true, |form| {
+                form.cells(1, (f32::INFINITY, 1, true), |form, _| running(form, one, &mut asked));
+                form.ui.add_space(20.0);
+            });
+        },
+    );
+    keep(form.ui.ctx(), form.view.store, id, asked);
+}
+
+/// Three numbers side by side, each under its name.
 fn memory(form: &mut Form, machine: &MachineSnapshot) {
-    let (view, words, theme) = (form.view, form.view.set.words, form.view.set.theme);
+    let (view, set, words, theme) = (form.view, form.view.set, form.view.set.words, form.view.set.theme);
     let limits = Limits::now(&view);
     let over = |bytes: Option<u64>, limit: Option<u64>| {
         let bytes = bytes.map_or_else(|| words.say(UNKNOWN).into(), |bytes| words.weight(bytes));
         limit.map_or_else(|| bytes.clone(), |mb| format!("{bytes} / {}", words.weight(mb * MB)))
     };
     let (agents, free) = if is_on(&view) { (OF_BUDGET, AVAILABLE) } else { (AGENTS, AVAILABLE_ONLY) };
-    form.fact(words.say(agents), &over(Some(machine.memory.agent_bytes), limits.map(|limits| limits.budget)));
-    form.fact(words.say(free), &over(machine.memory.available_bytes, limits.map(|limits| limits.reserve)));
     let (said, ink) = match view.store.facts.known::<Memory>().map(|memory| memory.state) {
-        _ if !is_on(&view) => (OFF, theme.muted),
-        Some(MemoryState::Ok) => (ENOUGH, theme.muted),
+        _ if !is_on(&view) => (OFF, theme.foreground),
+        Some(MemoryState::Ok) => (ENOUGH, theme.foreground),
         Some(MemoryState::Critical) => (CROSSED, theme.danger),
-        None => (UNKNOWN, theme.muted),
+        None => (UNKNOWN, theme.foreground),
     };
-    form.outcome(words.say(PROTECTION), "", (words.say(said), ink));
+    let numbers = [
+        (agents, over(Some(machine.memory.agent_bytes), limits.map(|limits| limits.budget)), theme.foreground),
+        (free, over(machine.memory.available_bytes, limits.map(|limits| limits.reserve)), theme.foreground),
+        (PROTECTION, words.say(said).into(), ink),
+    ];
+    let across = (((form.wide() + APART) / (LEAST + APART)) as usize).clamp(1, numbers.len());
+    let wide = (form.wide() - APART * (across - 1) as f32) / across as f32;
+    for (nth, row) in numbers.chunks(across).enumerate() {
+        let place = if nth == 0 { form.room(70.0) } else { form.more(60.0) };
+        for (nth, (name, value, ink)) in row.iter().enumerate() {
+            let left = place.left() + (wide + APART) * nth as f32;
+            let name = set.line(words.say(*name), Theme::text(Face::Text, TEXT_META, theme.muted), wide);
+            let value = set.line(&**value, Theme::text(Face::Text, TEXT_META, *ink), wide);
+            let top = place.center().y - (name.size().y + value.size().y + 6.0) / 2.0;
+            let below = top + name.size().y + 6.0;
+            form.read(pos2(left, top), name, theme.muted);
+            form.read(pos2(left, below), value, *ink);
+        }
+    }
 }
 
-/// One conversation: how it stands and what it holds, then its programs.
-fn running(form: &mut Form, one: &ThreadResources) {
-    let (view, set, words) = (form.view, form.view.set, form.view.set.words);
-    let place = form.room(LINE);
-    if form.is_near(place) {
-        let mut right = place.right();
-        let what = (&*one.title, words.say(KILL));
-        let wide = sure_wide(form.ui, set, what);
-        let kill = Rect::from_min_max(pos2(right - wide, place.top()), place.max);
-        if sure_button(form.ui, set, kill, what) {
+/// One conversation: how it stands and what it holds, then a table of its programs.
+fn running(form: &mut Form, one: &ThreadResources, asked: &mut Option<ThreadId>) {
+    let (view, set, words, theme) = (form.view, form.view.set, form.view.set.words, form.view.set.theme);
+    let (all, tall) = (form.ui.available_width(), HEAD + ROW * (one.live.len() + 1) as f32);
+    let place = form.ui.allocate_exact_size(vec2(all, tall), Sense::hover()).0;
+    if !form.is_near(place) {
+        return;
+    }
+    let head = place.with_max_y(place.top() + HEAD);
+    let round = CornerRadius { nw: RADIUS_LG, ne: RADIUS_LG, sw: 0, se: 0 };
+    form.ui.painter().rect_filled(head, round, theme.surface_2);
+    form.ui.painter().hline(place.x_range(), head.bottom(), Theme::hairline(theme.border));
+    let (middle, mut right) = (head.center().y, head.right() - 10.0);
+    if *asked == Some(one.thread_id) {
+        if form.end(&mut right, middle, (None, words.say(CANCEL)), Look::Bare).clicked() {
+            *asked = None;
+        }
+        right -= 4.0;
+        if form.end_red(&mut right, middle, words.say(KILLS)).clicked() {
             form.orders.push(Order::change::<api::resources::KillTree>(ThreadParams { thread_id: one.thread_id }));
+            *asked = None;
         }
-        right -= wide + 12.0;
-        let cpu = if one.load_available.cpu { cpu(words, one.load.cpu_percent) } else { words.say(UNKNOWN).into() };
-        let load = [
-            format!("{} {}", one.load.processes, words.say(PROCESSES)),
-            cpu,
-            if one.load_available.memory { words.weight(one.load.memory_bytes) } else { words.say(UNKNOWN).into() },
-        ];
-        form.end_words(&mut right, place.center().y, (None, &load.join(" · ")), set.theme.muted);
-        stands(form, view.store, one, place.center().y);
-        let ground =
-            Rect::from_min_max(pos2(place.left() + 14.0, place.top() + 6.0), pos2(right, place.bottom() - 6.0));
-        let id = form.ui.scope_id().with("open");
-        if press(form.ui, id, ground, &one.title, Look::Bare, set.theme).clicked() {
-            form.orders.push(Order::Show(Shown::Thread(one.thread_id)));
-        }
-        let title =
-            set.line(&*one.title, Theme::text(Face::Medium, TEXT_BODY, set.theme.foreground), ground.width() - 12.0);
-        form.ui.painter().galley(ground.left_center() + vec2(6.0, -title.size().y / 2.0), title, set.theme.foreground);
+        form.end_words(&mut right, middle, (None, words.say(ASKS)), theme.danger);
+    } else if form.end_red(&mut right, middle, words.say(KILL)).clicked() {
+        *asked = Some(one.thread_id);
     }
-    for process in &one.live {
-        program(form, process);
+    let load = [
+        format!("{} {}", one.load.processes, words.say(PROCESSES)),
+        if one.load_available.cpu { cpu(words, one.load.cpu_percent) } else { words.say(UNKNOWN).into() },
+        if one.load_available.memory { words.weight(one.load.memory_bytes) } else { words.say(UNKNOWN).into() },
+    ];
+    for said in load.iter().rev() {
+        form.end_words(&mut right, middle, (None, said), theme.muted);
     }
-    if !one.live.is_empty() {
-        form.more(6.0);
+    stands(form, view.store, one, pos2(head.left() + 18.0, middle));
+    let ground = Rect::from_min_max(pos2(head.left() + 30.0, middle - 14.0), pos2(right, middle + 14.0));
+    let title = set.line(&*one.title, Theme::text(Face::Title, TEXT_BODY, theme.foreground), ground.width());
+    let ground = ground.with_max_x(ground.left() + title.size().x);
+    if press(form.ui, form.ui.scope_id().with("open"), ground, &one.title, Look::Drawn, theme).clicked() {
+        form.orders.push(Order::Show(Shown::Thread(one.thread_id)));
+    }
+    form.ui.painter().galley(ground.left_center() - vec2(0.0, title.size().y / 2.0), title, theme.foreground);
+    let names = [EXECUTABLE, PID, DURATION].map(|name| words.say(name).to_string());
+    let row = Rect::from_min_size(head.left_bottom(), vec2(place.width(), ROW));
+    cells(form, row, &names, Face::Medium);
+    for (nth, process) in one.live.iter().enumerate() {
+        let row = row.translate(vec2(0.0, ROW * (nth + 1) as f32));
+        form.ui.painter().hline(row.x_range(), row.top(), Theme::hairline(theme.border));
+        program(form, process, row.with_min_y(row.top() + 1.0));
     }
 }
 
-fn stands(form: &Form, store: &Store, one: &ThreadResources, middle: f32) {
-    let (left, set) = (form.ui.max_rect().left() + PAD, form.view.set);
+/// The three words of a row of the table: the first from its start, the others up to where their column ends.
+fn cells(form: &Form, row: Rect, said: &[String; 3], face: Face) {
+    let (set, theme) = (form.view.set, form.view.set.theme);
+    let row = row.shrink2(vec2(10.0, 0.0));
+    let ends = [None, Some(row.left() + row.width() * PIDS), Some(row.right())];
+    for (nth, (said, end)) in said.iter().zip(ends).enumerate() {
+        let face = if nth == 0 && face == Face::Text { Face::Mono } else { face };
+        let wide = row.width() * if nth == 0 { PIDS - 0.15 } else { 0.3 };
+        let said = set.line(&**said, Theme::text(face, TEXT_META, theme.foreground), wide);
+        let left = end.map_or(row.left(), |end| end - said.size().x);
+        form.ui.painter().galley(pos2(left, row.center().y - said.size().y / 2.0), said, theme.foreground);
+    }
+}
+
+fn stands(form: &Form, store: &Store, one: &ThreadResources, at: Pos2) {
+    let set = form.view.set;
     match store.thread(one.thread_id).map(|thread| order::state(thread).0) {
         // The page is looked at for a while: nothing turns in it.
         Some(State::Works) => {
-            form.ui.painter().circle_filled(pos2(left + 6.0, middle), 4.0, set.theme.accent_text);
+            form.ui.painter().circle_filled(at, 4.0, set.theme.accent_text);
         }
-        Some(state) => state::mark(form.ui, set, state, pos2(left + 6.0, middle)),
+        Some(state) => state::mark(form.ui, set, state, at),
         None => {}
     }
 }
@@ -320,31 +385,17 @@ pub fn cpu(words: &Words, percent: f32) -> String {
     if words.french { format!("{}\u{a0}%", said.replace('.', ",")) } else { format!("{said}%") }
 }
 
-/// A program by its name, with the command that began it, its number and how long it has run.
-fn program(form: &mut Form, one: &ProcessRecord) {
-    let place = form.more(38.0);
-    if !form.is_near(place) {
-        return;
-    }
-    let (set, words, theme) = (form.view.set, form.view.set.words, form.view.set.theme);
-    let place = place.with_min_x(place.left() + 20.0);
+/// A program by its name, its number and how long it has run. The command that began it is under the pointer.
+fn program(form: &Form, one: &ProcessRecord, row: Rect) {
+    let (words, theme) = (form.view.set.words, form.view.set.theme);
     let (name, command) = (crate::runs::file(&one.exe), one.command_line.as_ref().unwrap_or(&one.exe));
     let since = elapsed(words, one.started_at, Time::now());
-    let end = format!("PID {} · {since}", one.pid);
-    let read = form.ui.interact(place, form.ui.scope_id().with(("process", one.pid)), Sense::hover());
-    read.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{name}, {end}, {command}")));
-    let end = set.line(end, Theme::text(Face::Text, TEXT_META, theme.muted), place.width() / 2.0);
-    let room = place.width() - end.size().x - 16.0;
-    let title = set.line(name, Theme::text(Face::Mono, TEXT_META, theme.foreground), room);
-    let under = set.line(command, Theme::text(Face::Mono, 12.0, theme.subtle), room);
-    let top = place.center().y - (title.size().y + under.size().y) / 2.0;
-    form.ui.painter().galley(
-        pos2(place.right() - end.size().x, place.center().y - end.size().y / 2.0),
-        end,
-        theme.muted,
-    );
-    form.ui.painter().galley(pos2(place.left(), top + title.size().y), under, theme.subtle);
-    form.ui.painter().galley(pos2(place.left(), top), title, theme.foreground);
+    let read = form.ui.interact(row, form.ui.scope_id().with(("process", one.pid)), Sense::hover());
+    read.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{name}, PID {}, {since}, {command}", one.pid)));
+    if read.hovered() {
+        form.ui.painter().rect_filled(row, 0, theme.surface_2);
+    }
+    cells(form, row, &[name.into(), one.pid.to_string(), since], Face::Text);
     read.on_hover_text(command);
 }
 

@@ -37,6 +37,11 @@ impl Past {
         if self.name.is_empty() { &self.address } else { &self.name }
     }
 
+    /// Whether it is the machine of this key.
+    pub fn is(&self, core: &str) -> bool {
+        !core.is_empty() && self.core == core
+    }
+
     pub fn under(&self) -> &str {
         if self.name.is_empty() { "" } else { &self.address }
     }

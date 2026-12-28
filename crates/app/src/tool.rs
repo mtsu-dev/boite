@@ -1,5 +1,9 @@
 //! A step of an agent: what it is about in a line, and the card it opens on, with all that came of it.
 
+mod says;
+
+pub use says::{says, searches_web};
+
 use crate::{
     app::Order,
     decision::Verdict,
@@ -7,7 +11,7 @@ use crate::{
     pictures::Picture,
     runs::Fold,
     sheet::{Look, Setter, Sheet, meta},
-    texts::{DENIED, Text},
+    texts::{DENIED, SHOW_ALL, Text},
     theme::{Face, RADIUS_SM, TEXT_BODY, Theme},
     words::Words,
     work::Source,
@@ -19,7 +23,6 @@ use api::{
 };
 use egui::{Align2, Rect, pos2, vec2};
 
-const SHOW_ALL: Text = Text("Show all", "Tout afficher");
 const ALLOWED: Text = Text("Allowed by you", "Autorisé par vous");
 
 /// How many lines of an output or of a change are laid out until a person wants all of it.
@@ -84,9 +87,11 @@ pub fn about(words: &Words, parts: &[Part], index: usize) -> About {
     }
 }
 
-/// What it is for. A shell is its command, whatever that one does.
+/// What it is for. A shell is its command, whatever that one does. Until its agent has written what it asks, its name
+/// is all there is to tell.
 pub fn deed(call: &Tool) -> Deed {
-    command(call).map_or(call.deed.unwrap_or(Deed::Other), |_| Deed::Command)
+    let known = command(call).map(|_| Deed::Command).or(call.deed);
+    known.or_else(|| Deed::named(&call.name)).unwrap_or(Deed::Other)
 }
 
 pub fn command(call: &Tool) -> Option<&str> {
@@ -151,6 +156,13 @@ pub fn is_light(part: &Part) -> bool {
 /// Whether a call changed a file, or does.
 pub fn edits(call: &Tool) -> bool {
     deed(call) == Deed::Edit && !matches!(call.status, ToolStatus::Error | ToolStatus::Denied)
+}
+
+/// Whether what a call made is the point: a page or a picture has a line of its own, and so has a change unless they are
+/// `grouped`. Whoever reads a file made nothing.
+pub fn stands_alone(call: &Tool, grouped: bool) -> bool {
+    let made = call.documents.iter().any(|made| !grouped || !matches!(made, Document::Diff { .. }));
+    if made { deed(call) != Deed::Read } else { !grouped && edits(call) }
 }
 
 /// Whether a step has more than its line to show.

@@ -2,9 +2,11 @@
 
 use crate::{
     app::{Order, Shown, View},
-    choices, limits, logo,
+    choices,
+    limits::{self, pace::Pace, reads::State},
+    logo,
     pages::{Page, limits as page},
-    sheet::icon_button,
+    sheet::{icon_button, turning},
     texts::Text,
     theme::{Face, RADIUS_LG, TEXT_META, TEXT_TITLE, Theme, icon},
 };
@@ -25,6 +27,7 @@ const MOST: f32 = 320.0;
 
 /// Draws it at the bottom of this place. Gives what is left over it.
 pub fn show(ui: &mut Ui, view: &View, area: Rect, orders: &mut Vec<Order>) -> Rect {
+    limits::reads::see(ui.ctx(), limits::reads::PINNED);
     let rows = rows(view);
     let said = view.set.text(view.set.words.say(EMPTY), meta(view.set.theme, false), area.width() - 40.0);
     let rest: f32 = if rows.is_empty() { said.size().y + 10.0 } else { rows.iter().map(|row| tall(row)).sum() };
@@ -44,7 +47,9 @@ pub fn show(ui: &mut Ui, view: &View, area: Rect, orders: &mut Vec<Order>) -> Re
                     let room = ui.allocate_exact_size(vec2(ui.available_width(), rest), Sense::hover()).0;
                     ui.painter().galley(room.min + vec2(4.0, 0.0), said, view.set.theme.muted);
                 }
-                rows.iter().for_each(|row| account(ui, view, row));
+                for row in &rows {
+                    ui.push_id(&row.account_id, |ui| account(ui, view, row));
+                }
             });
         });
     });
@@ -90,8 +95,9 @@ fn head(ui: &Ui, view: &View, place: Rect, first: Option<&Quota>, orders: &mut V
         orders.push(Order::Setting(Page::Limits, None));
     }
     let end = pos2(place.right() - 16.0, middle);
-    if icon_button(ui, set, end - vec2(30.0, 0.0), icon::REFRESH, 13.0, words.say(limits::AGAIN), true) {
-        orders.push(page::refresh());
+    let is_busy = view.store.limits.is_busy();
+    if turning(ui, set, end - vec2(30.0, 0.0), (icon::REFRESH, 13.0), words.say(limits::AGAIN), is_busy) {
+        orders.push(limits::reads::refresh());
     }
     if icon_button(ui, set, end, icon::PIN_OFF, 14.0, words.say(page::UNPIN), true) {
         orders.push(Order::Set("window.pinned", false.into()));
@@ -107,30 +113,33 @@ fn account(ui: &mut Ui, view: &View, row: &Quota) {
     let read = ui.interact(Rect::from_min_size(at, said.size()), ui.scope_id().with(&row.account_id), Sense::hover());
     read.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
     ui.painter().galley(at, said, view.set.theme.foreground);
+    let state = view.store.limits.state(row);
     for (nth, one) in row.limits.windows.iter().enumerate() {
         let top = room.top() + ACCOUNT + WINDOW * nth as f32;
-        window(ui, view, Rect::from_min_size(pos2(room.left(), top), vec2(room.width(), WINDOW)), (name, one));
+        window(ui, view, Rect::from_min_size(pos2(room.left(), top), vec2(room.width(), WINDOW)), (name, one), state);
     }
 }
 
-/// The name of a window, a track, and how much is left. When it opens again is in its tooltip.
-fn window(ui: &Ui, view: &View, line: Rect, (account, window): (&str, &Window)) {
+/// The name of a window, a track, and how much is left. When it opens again and how fast it goes are in its tooltip.
+fn window(ui: &Ui, view: &View, line: Rect, (account, window): (&str, &Window), state: State) {
     let (set, words) = (view.set, view.set.words);
     let (label, middle) = (words.window(&window.label), line.center().y);
     let amount = words.share(limits::left(window));
     let amount = words.either(format!("{amount}%"), format!("{amount} %"));
-    let ink = if window.used_percent >= 100.0 { set.theme.danger } else { set.theme.foreground };
+    let ink = limits::tone::Tone::shown(window, state).text(set.theme);
     let amount = set.line(amount, Theme::text(Face::Text, TEXT_META, ink), 60.0);
     let room = line.width() - 48.0 - 20.0;
     let name = set.line(&label, meta(set.theme, false), room * 0.47);
     ui.painter().galley(pos2(line.left(), middle - name.size().y / 2.0), name, set.theme.muted);
     let from = line.left() + room * 0.47 + 10.0;
     let track = Rect::from_min_max(pos2(from, middle - 2.0), pos2(line.right() - 58.0, middle + 2.0));
-    limits::bar(ui, set, track, window, &format!("{account} {label}"));
+    limits::bar(ui, set, track, window, &format!("{account} {label}"), state);
     let at = pos2(line.right() - amount.size().x, middle - amount.size().y / 2.0);
     ui.painter().galley(at, amount, ink);
-    let resets =
-        window.resets_at.map_or(words.say(limits::NO_RESET).into(), |at| words.fill(limits::OPENS, words.opens(at)));
+    let mut resets = limits::resets(words, window);
+    if let Some(said) = Pace::shown(window, state).and_then(|pace| pace.said(words, false)) {
+        resets = format!("{resets} · {said}");
+    }
     ui.interact(line, ui.scope_id().with((account, &window.id)), Sense::hover()).on_hover_text(resets);
 }
 

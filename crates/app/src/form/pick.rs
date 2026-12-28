@@ -3,15 +3,17 @@
 use super::{CONTROL, Form, TEXT_HEAD};
 use crate::{
     menu,
-    sheet::{Look, press},
+    sheet::{Look, ink, press},
     texts::CHOOSE,
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use egui::{Color32, Galley, Rect, Response, Role, Sense, StrokeKind, WidgetInfo, pos2, vec2};
 use std::sync::Arc;
 
-/// The room of the sign before a name.
-const SIGN: f32 = 26.0;
+/// What a button that opens a menu has around its name: its sides, and the chevron apart from it.
+const AFTER: f32 = 52.0;
+/// Between the sign before a name and the name.
+const SIGN: f32 = 6.0;
 /// How tall the track of a few choices is, and what is around the name of each: on a page, then in a small card.
 const TRACK: [f32; 2] = [38.0, 32.0];
 const AROUND: [f32; 2] = [30.0, 22.0];
@@ -37,7 +39,7 @@ impl Form<'_> {
         room: f32,
     ) -> Option<T> {
         let muted = self.view.set.theme.muted;
-        let sign = if self.signs.is_some() { SIGN } else { 0.0 };
+        let sign = self.signs.map_or(0.0, |(_, wide)| wide + SIGN);
         let sizes: Vec<_> =
             all.iter().map(|(_, text)| self.choice(text, muted).size().x + self.around() + sign).collect();
         if track_wide(&sizes) > room.min(self.wide()) {
@@ -65,6 +67,21 @@ impl Form<'_> {
         let (now, wide) = self.chosen(all, at);
         let button = self.ui.allocate_exact_size(vec2(wide, CONTROL), Sense::hover()).0;
         self.ui.add_space(8.0);
+        self.offer(button, (name, now, Look::Outline), all, at)
+    }
+
+    /// The same at the end of a line, as tall as a field beside it. What comes next ends before it.
+    pub fn end_menu<T: Copy + PartialEq>(
+        &mut self,
+        right: &mut f32,
+        middle: f32,
+        name: &str,
+        all: &[(T, String)],
+        at: T,
+    ) -> Option<T> {
+        let (now, wide) = self.chosen(all, at);
+        let button = Rect::from_min_size(pos2(*right - wide, middle - CONTROL / 2.0), vec2(wide, CONTROL));
+        *right = button.left() - 12.0;
         self.offer(button, (name, now, Look::Outline), all, at)
     }
 
@@ -105,7 +122,8 @@ impl Form<'_> {
         self.ui.add_space(6.0);
         let pressed = press(self.ui, self.ui.scope_id().with(("pill", name)), place, name, Look::Drawn, theme);
         pressed.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
-        let ground = if on || pressed.hovered() { theme.surface_3 } else { theme.card };
+        let lit = crate::motion::light(self.ui.ctx(), pressed.id, on || pressed.hovered());
+        let ground = theme.card.lerp_to_gamma(theme.surface_3, lit);
         self.ui.painter().rect_filled(place, 13, ground);
         self.ui.painter().galley(place.center() - text.size() / 2.0, text, theme.foreground);
         pressed
@@ -115,7 +133,7 @@ impl Form<'_> {
     fn chosen<'t, T: Copy + PartialEq>(&self, all: &'t [(T, String)], at: T) -> (&'t str, f32) {
         let now = all.iter().find(|(one, _)| *one == at);
         let now = now.map_or(self.view.set.words.say(CHOOSE), |(_, text)| text);
-        (now, self.choice(now, self.view.set.theme.foreground).size().x + 44.0)
+        (now, self.choice(now, self.view.set.theme.foreground).size().x + AFTER)
     }
 
     fn offer<T: Copy + PartialEq>(
@@ -144,7 +162,7 @@ impl Form<'_> {
     pub fn opens_on(&mut self, name: &str, about: &str, now: &str, face: Face) -> Response {
         let ink = self.view.set.theme.foreground;
         let text = self.view.set.line(now, Theme::text(face, TEXT_META, ink), 280.0);
-        let wide = text.size().x + 44.0;
+        let wide = text.size().x + AFTER;
         let rect = self.line(name, about, wide);
         let button = Rect::from_center_size(rect.center(), vec2(wide, CONTROL));
         self.opener(button, (name, now), Look::Outline, text)
@@ -154,9 +172,10 @@ impl Form<'_> {
         let (set, theme) = (self.view.set, self.view.set.theme);
         let id = self.ui.scope_id().with(("pick", name));
         let pressed = press(self.ui, id, button, &format!("{name}: {now}"), look, theme);
-        self.ui.painter().galley(button.left_center() + vec2(14.0, -text.size().y / 2.0), text, theme.foreground);
-        let chevron = set.icon(icon::CHEVRON_DOWN, 12.0, theme.suggestion);
-        self.ui.painter().galley(button.right_center() + vec2(-24.0, -6.0 - 3.0), chevron, theme.suggestion);
+        self.ui.painter().galley(button.left_center() + vec2(13.0, -text.size().y / 2.0), text, theme.foreground);
+        let chevron = set.icon(icon::CHEVRON_DOWN, 14.0, theme.muted);
+        let at = button.right_center() + vec2(-27.0, -chevron.size().y / 2.0);
+        self.ui.painter().galley(at, chevron, theme.muted);
         pressed
     }
 
@@ -199,6 +218,12 @@ impl Form<'_> {
         let track = self.ui.allocate_exact_size(vec2(track_wide(&sizes), self.track()), Sense::hover()).0;
         self.ui.add_space(16.0);
         self.tabs_in(track, name, all, at, &sizes)
+    }
+
+    /// The same in a place that they fill, each as wide as the others.
+    pub fn tabs_over<T: Copy + PartialEq>(&mut self, track: Rect, name: &str, all: &[(T, String)], at: T) -> Option<T> {
+        let each = (track.width() - track_wide(&[])) / all.len() as f32 - 2.0;
+        self.tabs_in(track, name, all, at, &vec![each; all.len()])
     }
 
     /// The same on a line that other things are on, before this place. What comes next ends before them.
@@ -265,11 +290,12 @@ impl Form<'_> {
             if pressed.hovered() || pressed.has_focus() {
                 self.pointed = Some(nth);
             }
-            let ink = if on || pressed.hovered() { theme.foreground } else { theme.muted };
+            let ink = if on { theme.foreground } else { ink(self.ui, &pressed, theme) };
             let text = self.choice(text, ink);
-            let room = if let Some(sign) = signs {
-                sign(self.ui.painter(), place.left_center() + vec2(24.0, 0.0), nth, ink);
-                place.with_min_x(place.left() + SIGN)
+            let room = if let Some((sign, wide)) = signs {
+                let center = (self.around() + wide) / 2.0;
+                sign(self.ui.painter(), place.left_center() + vec2(center, 0.0), nth, ink);
+                place.with_min_x(place.left() + wide + SIGN)
             } else {
                 place
             };

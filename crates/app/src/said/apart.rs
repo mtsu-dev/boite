@@ -1,6 +1,6 @@
 //! What stands between the messages: a date, an event, an error.
 
-use super::{IN, Scene, folded::attempts};
+use super::{IN, Scene};
 use crate::{
     app::Order,
     runs::Fold,
@@ -42,7 +42,7 @@ fn ruled(said: Arc<Galley>, ink: Color32, width: f32) -> Sheet {
         let line = Rect::from_min_size(pos2(left, middle), vec2(room, 1.0));
         sheet.fill(line, 0, ink, Color32::TRANSPARENT);
     }
-    sheet.text(pos2(width / 2.0, middle) - said.size() / 2.0, said);
+    sheet.note(pos2(width / 2.0, middle) - said.size() / 2.0, said);
     sheet.size.y = middle * 2.0;
     sheet
 }
@@ -98,7 +98,7 @@ fn history(scene: &Scene, message: &Message, first: usize, width: f32) -> Sheet 
     let Scene { set, open, folds, .. } = *scene;
     let theme = set.theme;
     let last = open.messages.iter().position(|other| other.head.id == message.head.id).unwrap_or(first);
-    let attempts = attempts(open, first..last + 1);
+    let attempts = scene.shapes.attempts(open, first..last + 1);
     let fold = Fold::Failures(open.messages[first].head.turn_id);
     let unfolded = folds.contains(&fold);
     let mut sheet = Sheet::default();
@@ -118,7 +118,7 @@ fn history(scene: &Scene, message: &Message, first: usize, width: f32) -> Sheet 
         let left = 38.0 + time.size().x.max(60.0) + 10.0;
         let why = set.text(set.words.kept(why), Theme::text(Face::Text, TEXT_META, theme.muted), width - left - 16.0);
         let bottom = top + why.size().y;
-        sheet.text(pos2(38.0, top), time);
+        sheet.note(pos2(38.0, top), time);
         sheet.text(pos2(left, top), why);
         sheet.size = vec2(width, bottom);
     }

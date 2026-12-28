@@ -4,7 +4,7 @@
 use super::{Hand, alerts, extras};
 use crate::{
     form::Form,
-    limits::{self, moves},
+    limits::{self, moves, reads::State},
     logo,
     popover::tag,
     sheet::{Look, press},
@@ -74,7 +74,7 @@ fn move_to(form: &mut Form, quotas: &[&Quota], wish: Option<(usize, usize)>) {
     }
 }
 
-fn window(form: &mut Form, window: &Window, leads: bool) {
+fn window(form: &mut Form, window: &Window, leads: bool, state: State) {
     let rect = form.more(if leads {
         72.0
     } else if window.resets_at.is_some() {
@@ -82,9 +82,12 @@ fn window(form: &mut Form, window: &Window, leads: bool) {
     } else {
         44.0
     });
-    let place = Rect::from_min_max(rect.min - vec2(32.0, 0.0), rect.max + vec2(4.0, 0.0));
+    let has_reset = leads || window.resets_at.is_some();
+    let wraps = has_reset && limits::wraps(form.view.set, window, state, rect.width());
+    let more = if wraps { form.more(limits::PACED).height() } else { 0.0 };
+    let place = Rect::from_min_max(rect.min - vec2(32.0, 0.0), rect.max + vec2(4.0, more));
     let mut ui = form.ui.new_child(UiBuilder::new().max_rect(place).id_salt(&window.id));
-    limits::whole(&mut ui, form.view.set, window, leads);
+    limits::whole(&mut ui, form.view.set, window, leads, state);
     if let Some(share) = window.outside_percent.filter(|share| *share > 0.0) {
         let words = form.view.set.words;
         form.remark(&words.fill(OUTSIDE, words.share(share)), form.view.set.theme.muted);
@@ -97,10 +100,11 @@ fn card(form: &mut Form, hand: &mut Hand, quota: &Quota, moves: bool) -> Option<
     let handle = head(form, hand, quota, moves);
     alerts::show(form, hand, quota);
     let (words, theme) = (form.view.set.words, form.view.set.theme);
+    let state = form.view.store.limits.state(quota);
     let main = limits::first(quota);
     let windows = &quota.limits.windows;
     if let Some(main) = main {
-        window(form, main, true);
+        window(form, main, true, state);
     }
     let mut others = windows.iter().filter(|window| main.is_none_or(|main| main.id != window.id)).peekable();
     if others.peek().is_some() {
@@ -108,7 +112,7 @@ fn card(form: &mut Form, hand: &mut Hand, quota: &Quota, moves: bool) -> Option<
         let rule = form.more(12.0);
         form.ui.painter().hline(rule.x_range(), rule.top(), Theme::hairline(theme.border));
     }
-    others.for_each(|window| self::window(form, window, false));
+    others.for_each(|window| self::window(form, window, false, state));
     extras::credits(form, quota);
     extras::resets(form, hand, quota);
     let pooled = quota.gateway.as_ref().is_some_and(|gateway| !gateway.credits.is_empty());

@@ -4,10 +4,13 @@
 mod chord;
 mod table;
 
-pub use chord::{Chord, Reserved, held};
+pub use chord::{Chord, Reserved, held, own};
 pub use table::{Bound, Chords, Place, entry, meet};
 
 use crate::{texts::Text, theme::icon, words::Words};
+
+/// The one command that the wheel runs, and no key.
+pub const WHEEL: &str = "zoom-wheel";
 
 pub struct Command {
     pub id: &'static str,
@@ -71,6 +74,7 @@ commands! { ALL
     "waiting-next" "alt+shift+down" ARROW_DOWN "Next conversation that needs you" "Conversation suivante qui vous attend" false;
     "project-previous" "mod+alt+pageup" ARROW_UP "Previous project" "Projet précédent" false;
     "project-next" "mod+alt+pagedown" ARROW_DOWN "Next project" "Projet suivant" false;
+    "zoom-wheel" "" ZOOM_IN "Interface size with the wheel" "Taille de l'interface à la molette" false;
     "thread-1" "alt+1" ARROW_RIGHT "First conversation of the list" "Première conversation de la liste" false;
 }
 
@@ -91,6 +95,8 @@ commands! { SHELL
     "terminal-close" "mod+w" CLOSE "Close the terminal" "Fermer le terminal" true;
     "terminal-find" "mod+shift+f" SEARCH "Find in the terminal" "Chercher dans le terminal" true;
     "terminal-history" "mod+shift+h" HISTORY "Recent commands of the shell" "Commandes récentes du shell" true;
+    "terminal-previous-command" "mod+up" ARROW_UP "Scroll to the previous prompt" "Remonter à l'invite précédente" true;
+    "terminal-next-command" "mod+down" ARROW_DOWN "Scroll to the next prompt" "Descendre à l'invite suivante" true;
     "terminal-next-tab" "mod+pagedown" ARROW_RIGHT "Next terminal tab" "Onglet de terminal suivant" true;
     "terminal-previous-tab" "mod+pageup" ARROW_LEFT "Previous terminal tab" "Onglet de terminal précédent" true;
 }

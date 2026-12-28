@@ -9,6 +9,7 @@ mod methods;
 mod row;
 mod setup;
 mod signing;
+mod updates;
 
 pub(super) use body::UNINSTALL;
 pub(super) use local::TITLE as LOCAL;
@@ -17,6 +18,7 @@ pub(super) use methods::REINSTALL;
 pub use account::{REVEAL, begin_rename, masked, rename};
 pub use row::USE;
 pub use setup::{READY, is_free, own};
+pub use updates::show as updates;
 
 use crate::{
     app::Order,
@@ -107,10 +109,8 @@ fn family(agent: &str) -> &str {
     if agent == "opencode-v2" { "opencode" } else { agent }
 }
 
-pub fn show(form: &mut Form) {
-    let (words, store, id) = (form.view.set.words, form.view.store, Id::unique(HAND));
-    let mut hand: Hand = form::hand(form.ui.ctx(), form.view.store, id);
-    follow(form, &mut hand);
+/// The agents by the line they are in, the one that names it first.
+fn rows(store: &Store) -> Vec<Vec<&Provider>> {
     let mut rows: Vec<Vec<&Provider>> = Vec::new();
     for agent in &store.providers {
         match rows.iter_mut().find(|row| family(&row[0].id) == family(&agent.id)) {
@@ -119,6 +119,20 @@ pub fn show(form: &mut Form) {
             None => rows.push(vec![agent]),
         }
     }
+    rows
+}
+
+/// How many of those lines have an agent that can work now.
+pub fn connected(store: &Store) -> usize {
+    let is_ready = |agent: &&Provider| agent.enabled && agent.available && setup::answers(store, agent);
+    rows(store).iter().filter(|row| row.iter().any(is_ready)).count()
+}
+
+pub fn show(form: &mut Form) {
+    let (words, store, id) = (form.view.set.words, form.view.store, Id::unique(HAND));
+    let mut hand: Hand = form::hand(form.ui.ctx(), form.view.store, id);
+    follow(form, &mut hand);
+    let rows = rows(store);
     let is_ready = |agent: &&Provider| agent.enabled && Step::of(store, &hand, agent) == Step::Ready;
     let (off, on): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.iter().all(|agent| !agent.enabled));
     let (here, rest): (Vec<_>, Vec<_>) = on.into_iter().partition(|row| row.iter().any(is_ready));

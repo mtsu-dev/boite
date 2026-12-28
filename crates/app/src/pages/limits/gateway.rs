@@ -1,13 +1,13 @@
 //! The gateway that answers for the accounts signed in here: on or off, what is left of its own accounts, and where
 //! it is.
 
-use super::{Hand, cards};
+use super::{Hand, cards, moves};
 use crate::{
     app::Order,
     facts::Mark,
-    form::{Field, Form},
+    form::{Field, Form, hand, keep},
     logo,
-    pages::{accounts::USE, policy},
+    pages::{Page, accounts::USE, policy},
     sheet::Look,
     store::{Change, News, Store},
     texts::{OPEN_IT, REMOVE, SAVE, Text},
@@ -16,9 +16,10 @@ use crate::{
 use api::{
     accounts::Quota,
     gateway::{Configure, ConfigureParams, PoolStatus, Quotas, SetEnabled, SetEnabledParams},
+    plugins::{GatewayStatus, List, Status},
     settings::Settings,
 };
-use egui::{Sense, pos2, vec2};
+use egui::{Id, Sense, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 const USE_ABOUT: Text = Text(
@@ -30,7 +31,7 @@ const VIA: Text = Text("via {}", "via {}");
 const FAILED: Text = Text("Could not read the {} limits", "Impossible de lire les limites de {}");
 const EMPTY: Text = Text("{} reports no limits yet.", "{} ne signale encore aucune limite.");
 const CONFIGURE: Text = Text("Configure proxy", "Configurer le proxy");
-const HEADING: Text = Text("Subscription proxy", "Proxy d'abonnements");
+pub const HEADING: Text = Text("Subscription proxy", "Proxy d'abonnements");
 const ABOUT: Text = Text(
     "Claude and Codex use this machine's gateway, Grok and Antigravity do too behind Douane, and OpenCode 2 adds its other models to its own. Other agents keep their own configuration.",
     "Claude et Codex utilisent la passerelle de cette machine, Grok et Antigravity aussi derrière Douane, et OpenCode 2 ajoute ses autres modèles aux siens. Les autres agents gardent leur configuration.",
@@ -48,6 +49,23 @@ const BAD: Text = Text(
     "Enter a full address starting with http:// or https://.",
     "Saisissez une adresse complète qui commence par http:// ou https://.",
 );
+const OFF: Text = Text(
+    "Sends Claude and Codex through one gateway, such as Douane, instead of the accounts signed in here.",
+    "Fait passer Claude et Codex par une passerelle, comme Douane, au lieu des comptes connectés ici.",
+);
+const WHERE: Text = Text("Where the gateway runs", "Où tourne la passerelle");
+const REMOTE: Text = Text("Remote gateway", "Passerelle distante");
+const LOCAL_ABOUT: Text = Text(
+    "The Douane plugin, installed and run by Boite from Settings > Plugins. The proxy points at its loopback port by itself, and follows it if the port changes.",
+    "Le plugin Douane, installé et lancé par Boite depuis Réglages > Extensions. Le proxy pointe tout seul sur son port local, et le suit si le port change.",
+);
+const MISSING: Text = Text(
+    "The Douane plugin is not installed on this machine.",
+    "Le plugin Douane n'est pas installé sur cette machine.",
+);
+const STOPPED: Text = Text("The Douane plugin is stopped.", "Le plugin Douane est arrêté.");
+const STARTING: Text = Text("The Douane plugin is starting.", "Le plugin Douane démarre.");
+const PLUGINS: Text = Text("Open Plugins", "Ouvrir Extensions");
 const DOUANE: &str = "douane";
 const CLI: &str = "cliproxyapi";
 
@@ -70,6 +88,11 @@ impl Setup {
 
     pub fn name(&self) -> &'static str {
         if self.is_douane() { "Douane" } else { "CLIProxyAPI" }
+    }
+
+    /// Whether it is the Douane that Boite runs here.
+    fn is_local(&self) -> bool {
+        self.mode.as_deref() == Some("local")
     }
 
     fn first(kind: &str) -> Self {
@@ -127,7 +150,7 @@ pub fn switch(form: &mut Form) {
     let (words, name) = (form.view.set.words, now.name());
     form.card("", |form| {
         let origin = now.base_url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
-        let origin = if now.mode.as_deref() == Some("local") { words.say(LOCAL).into() } else { origin };
+        let origin = if now.is_local() { words.say(LOCAL).into() } else { origin };
         let called = words.fill(USE, name);
         form.about(words.say(USE_ABOUT));
         // One that is on can always be turned off.
@@ -189,45 +212,149 @@ pub fn pools(form: &mut Form, hand: &mut Hand, pooled: &[&Quota]) {
     }
 }
 
-/// Where it is and what it takes to speak to it. Each answer is kept as soon as it is given.
+/// Where it is and what it takes to speak to it, folded under what is left of its accounts.
 pub fn configure(form: &mut Form) {
     let words = form.view.set.words;
-    let now = setup(form.view.store).unwrap_or_else(|| Setup::first(DOUANE));
+    let mut is_open = false;
+    form.bare(|form| is_open = form.folds(words.say(CONFIGURE), ""));
+    form.ui.add_space(8.0);
+    if is_open {
+        form.explain([("", words.say(ABOUT))]);
+        form.card(words.say(HEADING), |form| fields(form, false));
+    }
+}
+
+/// The same among the agents that go through it: its switch and what it does, and the rest once it is on.
+pub fn card(form: &mut Form) {
+    let words = form.view.set.words;
     form.explain([("", words.say(ABOUT))]);
-    form.card(words.say(HEADING), |form| {
-        if !form.unfold(words.say(CONFIGURE)) {
-            return;
+    form.card(words.say(HEADING), |form| fields(form, true));
+}
+
+/// Each answer is kept as soon as it is given. While it is off the rest `folds`: a person can still say where it is
+/// before anything goes through it.
+fn fields(form: &mut Form, folds: bool) {
+    let words = form.view.set.words;
+    let now = sent(form).or_else(|| setup(form.view.store)).unwrap_or_else(|| Setup::first(DOUANE));
+    let mut next = now.clone();
+    let held = policy::gate(&form.view, &now.base_url).filter(|_| !now.enabled);
+    form.part("on", true, |form| {
+        form.about(words.say(USE_ABOUT));
+        form.lock(held);
+        let under = if now.enabled { "" } else { words.say(OFF) };
+        if form.switch(words.say(ENABLE), under, now.enabled) {
+            next.enabled = !now.enabled;
         }
-        let mut next = now.clone();
-        let held = policy::gate(&form.view, &now.base_url).filter(|_| !now.enabled);
-        form.part("on", true, |form| {
-            form.about(words.say(USE_ABOUT));
-            form.lock(held);
-            if form.switch(words.say(ENABLE), "", now.enabled) {
-                next.enabled = !now.enabled;
-            }
-        });
-        if now.mode.as_deref() == Some("local") {
-            form.note(words.say(LOCAL), form.view.set.theme.muted);
-        } else {
-            let kinds = [(DOUANE, "Douane".to_string()), (CLI, "CLIProxyAPI".to_string())];
-            let kind = if now.is_douane() { DOUANE } else { CLI };
-            if let Some(kind) = form.pick(words.say(HEADING), "", &kinds, kind) {
-                next = now.of(kind);
-            }
-            let field = || Field { wide: 380.0, hint: "http://", ..Field::default() };
-            if let Some(base) = form.field(words.say(BASE), "", &now.base_url, field()) {
-                next = now.at(base.trim().into());
-            }
-            if let Some(url) = form.field(words.say(DASHBOARD), "", &now.dashboard_url, field()) {
-                next.dashboard_url = url.trim().into();
-            }
-        }
-        if next != now {
-            if next.is_sound() { save(form, &next, None) } else { form.orders.push(Order::Say(BAD)) }
-        }
-        key(form, &now);
     });
+    if folds && !now.enabled && !form.unfold(words.say(CONFIGURE)) {
+        return turn(form, &now, &next);
+    }
+    if let Some(moved) = whereabouts(form, &now) {
+        next = moved;
+    }
+    if now.is_local() {
+        plugin(form);
+    } else if let Some(changed) = addresses(form, &now) {
+        next = changed;
+    }
+    turn(form, &now, &next);
+    key(form, &now);
+    if now.is_douane() && setup(form.view.store).is_some() {
+        moves::show(form);
+    }
+}
+
+fn turn(form: &mut Form, now: &Setup, next: &Setup) {
+    let is_switch = *next == Setup { enabled: next.enabled, ..now.clone() };
+    if next != now && is_switch && setup(form.view.store).is_some() {
+        // Where it is stays as the core has it, which follows the plugin by itself.
+        let mark = Mark::next();
+        form.orders.push(Order::hands::<SetEnabled>(mark, SetEnabledParams { enabled: next.enabled }, kept));
+        remember(form, mark, next);
+    } else if next != now {
+        if next.is_sound() { save(form, next, None) } else { form.orders.push(Order::Say(BAD)) }
+    }
+}
+
+fn last() -> Id {
+    Id::unique("the gateway that was sent")
+}
+
+/// What was sent last, until the core answers: the next change goes on from it.
+fn sent(form: &Form) -> Option<Setup> {
+    let store = form.view.store;
+    let (mark, setup) = hand::<Option<(Mark, Setup)>>(form.ui.ctx(), store, last())?;
+    store.facts.taken(mark).is_none().then_some(setup)
+}
+
+fn remember(form: &Form, mark: Mark, setup: &Setup) {
+    keep(form.ui.ctx(), form.view.store, last(), Some((mark, setup.clone())));
+}
+
+/// One somewhere else, or the Douane that Boite runs here, whose address the core writes by itself.
+fn whereabouts(form: &mut Form, now: &Setup) -> Option<Setup> {
+    let (words, id) = (form.view.set.words, Id::unique("the gateway before the plugin"));
+    let all = [(false, words.say(REMOTE).to_string()), (true, words.say(LOCAL).to_string())];
+    form.about(words.say(LOCAL_ABOUT));
+    let is_local = form.pick(words.say(WHERE), "", &all, now.is_local())?;
+    if is_local {
+        keep(form.ui.ctx(), form.view.store, id, Some(now.clone()));
+        return Some(Setup { kind: DOUANE.into(), mode: Some("local".into()), ..now.clone() });
+    }
+    // The one that was written before comes back.
+    let before: Option<Setup> = hand(form.ui.ctx(), form.view.store, id);
+    let before = before.unwrap_or_else(|| Setup::first(DOUANE));
+    Some(Setup { enabled: now.enabled, mode: Some("remote".into()), ..before })
+}
+
+/// How the plugin does, and the way to it while it does not answer.
+fn plugin(form: &mut Form) {
+    let (words, theme) = (form.view.set.words, form.view.set.theme);
+    let Some(all) = form.view.store.facts.known::<List>() else { return };
+    let douane = all.iter().find(|plugin| plugin.id == DOUANE && plugin.status == Status::Installed);
+    let gateway = douane.and_then(|plugin| plugin.gateway.as_ref());
+    let (said, ink) = match gateway {
+        None => (words.say(MISSING).into(), theme.subtle),
+        Some(gateway) => match gateway.status {
+            GatewayStatus::Running => {
+                let version = gateway.version.as_deref().map(|version| format!(" {version}")).unwrap_or_default();
+                let answers = words.either("answers on".into(), "répond sur".into());
+                (format!("Douane{version} {answers} 127.0.0.1:{}.", gateway.port), theme.success)
+            }
+            GatewayStatus::Starting | GatewayStatus::Updating => (words.say(STARTING).into(), theme.accent),
+            GatewayStatus::Crashed => (words.say(STOPPED).into(), theme.danger),
+            GatewayStatus::Stopped => (words.say(STOPPED).into(), theme.subtle),
+        },
+    };
+    let is_up = gateway.is_some_and(|gateway| gateway.status == GatewayStatus::Running);
+    let rect = form.more(48.0);
+    form.ui.painter().circle_filled(rect.left_center() + vec2(3.0, 0.0), 3.0, ink);
+    let mut right = rect.right();
+    if !is_up && form.end(&mut right, rect.center().y, (None, words.say(PLUGINS)), Look::Outline).clicked() {
+        form.orders.push(Order::Setting(Page::Extensions, None));
+    }
+    let text = Theme::text(Face::Text, TEXT_META, theme.muted);
+    let said = form.view.set.line(&said, text, right - rect.left() - 28.0);
+    form.read(rect.left_center() + vec2(16.0, -said.size().y / 2.0), said, theme.muted);
+}
+
+/// Which gateway answers, and where.
+fn addresses(form: &mut Form, now: &Setup) -> Option<Setup> {
+    let words = form.view.set.words;
+    let mut next = None;
+    let kinds = [(DOUANE, "Douane".to_string()), (CLI, "CLIProxyAPI".to_string())];
+    let kind = if now.is_douane() { DOUANE } else { CLI };
+    if let Some(kind) = form.pick(words.say(HEADING), "", &kinds, kind) {
+        next = Some(now.of(kind));
+    }
+    let field = || Field { wide: 380.0, hint: "http://", ..Field::default() };
+    if let Some(base) = form.field(words.say(BASE), "", &now.base_url, field()) {
+        next = Some(now.at(base.trim().into()));
+    }
+    if let Some(url) = form.field(words.say(DASHBOARD), "", &now.dashboard_url, field()) {
+        next = Some(Setup { dashboard_url: url.trim().into(), ..now.clone() });
+    }
+    next
 }
 
 fn key(form: &mut Form, now: &Setup) {
@@ -247,6 +374,7 @@ fn save(form: &mut Form, setup: &Setup, key: Option<Option<String>>) {
     if let Ok(subscription_proxy) = proxy {
         let mark = if matches!(key, Some(Some(_))) { form.entrust(form.view.set.words.say(KEY)) } else { Mark::next() };
         form.orders.push(Order::hands::<Configure>(mark, ConfigureParams { subscription_proxy, key }, kept));
+        remember(form, mark, setup);
     }
 }
 

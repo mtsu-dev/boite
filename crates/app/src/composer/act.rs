@@ -9,13 +9,13 @@ use crate::{
     app::{Order, View},
     asks::answers,
     commands,
-    drafts::Instead,
+    drafts::{Instead, Written},
     sheet::Look,
     store::{Conversation, Request},
     texts::{ANSWER, SEND, STOP, Text},
     theme::icon,
 };
-use api::{messages::Decision, permissions};
+use api::{messages::Decision, permissions, threads::ThreadStatus};
 use egui::{Pos2, Ui};
 
 const WAITING_FIRST: Text = Text(
@@ -28,6 +28,13 @@ const ONGOING: Text = Text(
     "Les références ne sont pas disponibles avec /goal ou /loop. Envoyez un message ordinaire ou retirez les références.",
 );
 
+/// Whether what waits to be sent goes at once, in the place of what runs. An agent that waits for the person is not
+/// stopped for it.
+pub(super) fn goes_now(view: &View, written: &Written) -> bool {
+    let waits = view.thread().is_some_and(|thread| thread.status == ThreadStatus::Waiting);
+    !written.queued.is_empty() && !waits && view.store.connected
+}
+
 impl Composer {
     /// The button at the end of the box, and what it or Enter asks for: to answer, to stop or to send.
     pub(super) fn act(
@@ -39,15 +46,25 @@ impl Composer {
         orders: &mut Vec<Order>,
     ) {
         let View { set, store, shown, .. } = *view;
+        let picks = shown.thread().filter(|_| entered && asked.and_then(Request::question).is_none());
+        let picks = picks.and_then(|thread| self.picks(store, thread));
         let written = self.drafts.of(shown);
         if let Some(Request::Question(asked)) = asked {
             // A file that is on its way is waited for.
-            let ready = written.is_ready() && written.is_kept() || (written.is_empty() && !self.picked.1.is_empty());
+            let picked = self.asked.picked(asked.id);
+            let ready = written.is_ready() && written.is_kept() || (written.is_empty() && !picked.is_empty());
+            let ready = ready && !self.asked.is_going(asked.id);
             let pressed = worded(ui, set, end, set.words.say(ANSWER), ready.then_some(Look::Primary));
             if ready && (pressed || entered) {
-                orders.push(answers::written(asked, self.picked.1.clone(), shown, written.answer()));
+                orders.push(answers::written(asked, picked.to_vec(), shown, written.answer()));
+                self.asked.answered(asked.thread_id, asked.id);
+                self.asked.goes(asked.id);
             }
             return;
+        }
+        // With nothing else to send, Enter sends what is picked on the card.
+        if let Some(picks) = picks.filter(|_| written.is_empty() && written.instead.is_none()) {
+            return orders.push(picks);
         }
         let own = commands::read(view, &written.text, !written.queued.is_empty()).filter(|_| written.files.is_empty());
         if let Some(own) = own {

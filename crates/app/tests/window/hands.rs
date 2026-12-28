@@ -1,5 +1,7 @@
 //! What a person does with the window: looks, waits, points and types.
 
+#[cfg(unix)]
+use super::Core;
 use super::{STUCK, Window};
 use app::App;
 use egui::{Event, Key, Modifiers, PointerButton, Rect, accesskit::Role};
@@ -8,6 +10,29 @@ use egui_kittest::{
     kittest::{self, Queryable},
 };
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+impl Core {
+    /// Has it answer nobody while a person does this, as when it has much to do.
+    pub(super) fn stalled(&self, does: impl FnOnce()) {
+        /// Goes on whatever happened, or the end of the test would wait for it.
+        struct Still(u32);
+        impl Still {
+            fn has(&self, signal: &str) -> bool {
+                let told = std::process::Command::new("kill").args([signal, &self.0.to_string()]).status();
+                told.is_ok_and(|status| status.success())
+            }
+        }
+        impl Drop for Still {
+            fn drop(&mut self) {
+                self.has("-CONT");
+            }
+        }
+        let still = Still(self.child.id());
+        assert!(still.has("-STOP"));
+        does();
+    }
+}
 
 impl Window<'_> {
     /// Lets the window live until `done`, a frame each time it asks for one. What `done` asks the core is looked at in

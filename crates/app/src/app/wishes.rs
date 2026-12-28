@@ -79,9 +79,7 @@ impl App {
             tray.speak(self.words);
         }
         self.tend_update(ctx);
-        if let Some(order) = self.glance.tend(ctx) {
-            self.obey(ctx, order);
-        }
+        self.glance.tend(ctx);
     }
 
     /// One that nobody asked for hides after its first frame, which is what makes the system show it.

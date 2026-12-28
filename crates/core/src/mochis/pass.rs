@@ -10,7 +10,7 @@ use super::{
     copies::{self, Files},
     mail, memory,
     quotes::Said,
-    tidy,
+    refused, tidy,
 };
 use crate::{
     context,
@@ -84,7 +84,7 @@ pub enum End {
 }
 
 impl Purpose {
-    fn limit(&self) -> Duration {
+    pub fn limit(&self) -> Duration {
         let minutes = match self {
             Self::Routine(_) => 20,
             Self::Memory { .. } => 10,
@@ -97,6 +97,11 @@ impl Purpose {
     /// Whether it works as its mochi does, with all of its tools. Another is a question and its answer.
     pub fn acts(&self) -> bool {
         matches!(self, Self::Routine(_))
+    }
+
+    /// Whether it writes the memory of its mochi.
+    pub fn writes(&self) -> bool {
+        matches!(self, Self::Memory { .. } | Self::Tidy { .. })
     }
 
     /// What one over a memory reads.
@@ -116,17 +121,35 @@ pub fn ready(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     Ok(team::Ready::beside(Selection { provider_id, account_id, model, effort, permission_mode }, None))
 }
 
+/// Whether the model of one is [let be](refused) since it ran.
+pub fn is_refused(tx: &Tx, pass: &Pass) -> Result<bool> {
+    let run = tx.get::<Turn>(pass.turn)?.execution;
+    refused::is_let_be(tx, run.account_id, run.model.as_ref())
+}
+
 /// What one runs on that has no tool, or why it cannot.
 pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
+    match choice(tx, mochi)? {
+        Some(to) => bare_on(tx, to),
+        None => refuse!("every model that {} may use for this is refused for now", mochi.name()),
+    }
+}
+
+/// The model of one that has no tool. `None` while each that it may use is [let be](refused).
+pub fn choice(tx: &Tx, mochi: &Mochi) -> Result<Option<Selection>> {
     let Thread { provider_id, account_id, model, effort, .. } = tx.get::<Thread>(mochi.thread())?;
     let provider = tx.app.providers.get(&provider_id)?;
     let (protocol, _) = provider.runnable()?;
     let own = Selection { provider_id, account_id, model, effort, ..mochi.profile.own.selection.clone() };
     // A small model is enough, if its person lets it or its subagents use one.
-    let Some(small) = small::model(tx, &provider, protocol, account_id)? else { return bare_on(tx, own) };
-    let (to, config) = (Selection { model: Some(small), effort: None, ..own.clone() }, mochi.config());
-    let may = allowed::allows(tx, mochi, &config, &to)? || allowed::allows_beside(tx, mochi, &config, &to)?;
-    bare_on(tx, if may { to } else { own })
+    if let Some(small) = small::model(tx, &provider, protocol, account_id)? {
+        let (to, config) = (Selection { model: Some(small), effort: None, ..own.clone() }, mochi.config());
+        let may = allowed::allows(tx, mochi, &config, &to)? || allowed::allows_beside(tx, mochi, &config, &to)?;
+        if may && !refused::is_let_be(tx, to.account_id, to.model.as_ref())? {
+            return Ok(Some(to));
+        }
+    }
+    Ok(if refused::is_let_be(tx, own.account_id, own.model.as_ref())? { None } else { Some(own) })
 }
 
 /// The same, on what somebody chose.
@@ -161,6 +184,9 @@ pub fn begin(
     let parent = tx.get::<Thread>(mochi.thread())?;
     let child = team::born(tx, &parent, ready, title, label.clone(), team::For::Pass { sealed: !purpose.acts() })?;
     let turn = turns::add_alone(tx, child.id, Operation::Delegation, prompt, &label)?;
+    if purpose.writes() {
+        refused::tried(tx, &turn)?;
+    }
     let (at, limit) = (tx.now, purpose.limit());
     tx.put(&Pass { thread: child.id, mochi: mochi.profile.id, turn: turn.id, at, purpose, files })?;
     timers::set(tx, &Timer::Pass(child.id), at + limit)?;
@@ -180,7 +206,7 @@ pub fn runs(db: &Db, thread: ThreadId) -> Result<bool> {
 
 /// Whether one runs that writes the memory of a mochi.
 pub fn writes(db: &Db, mochi: MochiId) -> Result<bool> {
-    Ok(of(db, mochi)?.iter().any(|pass| matches!(pass.purpose, Purpose::Memory { .. } | Purpose::Tidy { .. })))
+    Ok(of(db, mochi)?.iter().any(|pass| pass.purpose.writes()))
 }
 
 pub fn shown(passes: &[Pass]) -> Vec<Apart> {
@@ -258,6 +284,9 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
             End::Failed(turn.error.clone().unwrap_or_else(|| "The pass failed.".into()))
         }
     };
+    if turn.status == TurnStatus::Done && pass.purpose.writes() {
+        refused::answered(tx, turn)?;
+    }
     if let End::Answer(answer) = &end
         && memory::shortens(tx, &tx.get::<Mochi>(pass.mochi)?, &pass, answer)?
     {
@@ -280,14 +309,19 @@ fn over(tx: &mut Tx, pass: &Pass, end: End) -> Result<()> {
     timers::unset(tx, &Timer::Pass(pass.thread))?;
     threads::archive(tx, ArchiveParams { thread_id: pass.thread, archived: Some(true), only_if_idle: false })?;
     let mochi = tx.get::<Mochi>(pass.mochi)?;
-    match &pass.purpose {
+    let goes_on = match &pass.purpose {
         Purpose::Routine(routine) => return apart::ended(tx, &mochi, pass, *routine, end),
         Purpose::Memory { .. } => memory::ended(tx, &mochi, pass, end)?,
-        Purpose::Tidy { until, .. } => tidy::ended(tx, &mochi, pass, *until, end)?,
+        Purpose::Tidy { until, .. } => {
+            tidy::ended(tx, &mochi, pass, *until, end)?;
+            true
+        }
         Purpose::Sort { mailbox, mail: sorted } => return mail::sorted(tx, *mailbox, sorted, &end),
-    }
+    };
     // What was said meanwhile, and the nights of the other mochis.
-    memory::resume(tx, &mochi)?;
+    if goes_on {
+        memory::resume(tx, &mochi)?;
+    }
     tidy::consider(tx)
 }
 

@@ -100,7 +100,8 @@ pub fn place(form: &mut Form, name: &'static str) {
         {
             form.orders.push(to("shared", &folder));
         }
-        if form.button(words.say(CHOOSE), "", words.say(CHOOSE), Look::Outline) {
+        // The window of the system shows the folders of this computer alone.
+        if !form.view.store.afar && form.button(words.say(CHOOSE), "", words.say(CHOOSE), Look::Outline) {
             form.orders.push(choose(&mine.found));
         }
         if let Some(folder) = mine.found.lock().unwrap_or_else(PoisonError::into_inner).take() {

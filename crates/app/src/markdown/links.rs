@@ -67,7 +67,7 @@ impl Target {
             Self::File(path, _) => ways.extend([
                 (icon::FOLDER, words.say(SHOW_IN_FOLDER), Order::Linked(path.clone(), With::Shows)),
                 (icon::COPY, words.say(COPY_PATH), Order::Linked(path.clone(), With::Copies)),
-                copy(COPY_RELATIVE, path),
+                (icon::COPY, words.say(COPY_RELATIVE), Order::Linked(path.clone(), With::CopiesWithin)),
             ]),
         }
         ways

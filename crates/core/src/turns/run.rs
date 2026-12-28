@@ -3,6 +3,7 @@
 //! A [`Run`] is an agent process at work in a conversation, and how far the journal has followed it. Its row is saved
 //! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
 
+mod leaving;
 mod measured;
 mod memory;
 mod named;
@@ -18,7 +19,7 @@ use super::{
     last_begun, live, tell,
 };
 use crate::{
-    App, accounts, asks, background,
+    App, accounts, asks, drafts,
     error::{Error, Result, log},
     files::place,
     gateway, hooks, limits,
@@ -36,6 +37,8 @@ use api::{
     turns::{Turn, Usage},
 };
 use host::ChildId;
+pub use leaving::Leaves;
+use leaving::Unread;
 use named::Early;
 pub use phase::progress;
 use requests::Request;
@@ -107,6 +110,14 @@ pub struct Run {
     /// What it will start by itself, which keeps it open too.
     #[serde(default)]
     pub jobs: Vec<String>,
+    /// Whether it is about to end, for another one to come after it.
+    #[serde(default)]
+    pub leaves: Leaves,
+    #[serde(default)]
+    unread: Unread,
+    /// It began a turn although it leaves, and is ended at once.
+    #[serde(skip)]
+    pub is_late: bool,
     writing: Option<Writing>,
     /// What the clients had seen of that and the journal did not have, as the last core [left](Self::leave).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -149,7 +160,7 @@ pub struct Run {
     /// The last call that ended between two steps of its turn, for what was written before that and comes after.
     #[serde(default)]
     pub last_call: Option<(TurnId, String)>,
-    /// What its answer shows, once it is about to end.
+    /// What its answer shows and is not shown yet, once it is about to end.
     #[serde(skip)]
     pub pictures: Vec<Artifact>,
 }
@@ -212,6 +223,9 @@ impl Run {
             is_deaf: false,
             background: vec![],
             jobs: vec![],
+            leaves: Leaves::No,
+            unread: Unread::default(),
+            is_late: false,
             unwanted: false,
             complaint: String::new(),
             writing: None,
@@ -295,10 +309,13 @@ impl Run {
                 Ok(())
             }
             (Event::Commands(commands), _) => threads::offers(tx, thread_id, commands),
-            (Event::Background(tasks), turn) => background::follow(tx, thread_id, turn, &mut self.background, tasks),
-            (Event::Over { id, state }, _) => background::over(tx, thread_id, &mut self.background, &id, state),
+            (event @ (Event::Background(_) | Event::Over { .. }), _) => self.follows_work(tx, event),
             (Event::Jobs(jobs), _) => {
                 self.jobs = jobs;
+                Ok(())
+            }
+            (Event::Begin { is_wake, .. }, None) if self.is_left(tx)? => {
+                self.begins_late(is_wake);
                 Ok(())
             }
             (Event::Begin { is_wake: true, .. }, None) if tx.get::<Thread>(thread_id)?.wake.is_none() => {
@@ -306,6 +323,7 @@ impl Run {
                 Ok(())
             }
             (Event::Begin { text, label, is_wake }, None) => {
+                self.has_read();
                 self.turn = Some(alone::begun(tx, thread_id, text, label, is_wake)?);
                 Ok(())
             }
@@ -313,6 +331,7 @@ impl Run {
             (Event::Begin { .. }, Some(_)) => Ok(()),
             (Event::Tasks(tasks), _) => tasks::set(tx, thread_id, tasks).map(drop),
             (Event::Untold(message), _) => self.untold(tx, message),
+            (Event::Taken(mark), _) => drafts::taken(tx, thread_id, mark),
             (Event::Suggestion(text), _) => {
                 let last = last_begun(tx, thread_id)?;
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
@@ -379,7 +398,10 @@ impl Run {
                 self.is_at(tx, Phase::Working, None);
                 self.part(tx, part.0)
             }
-            (Event::Request(id), _) => self.asks_again(tx, id),
+            (Event::Request(id), _) => {
+                self.has_read();
+                self.asks_again(tx, id)
+            }
             (Event::TakeBack(id), _) => self.take_back(tx, &id),
             (Event::Apart, _) => self.settle(tx, false),
             (Event::Aloud, _) => self.aloud(tx),
@@ -432,6 +454,10 @@ impl Run {
         }
         // Told again at once, it would give it back again and again, and nothing else would have its turn in the core.
         self.is_deaf = self.turn.is_some();
+        if message < 0 {
+            // It never left: the next turn has it with all that waits.
+            return drafts::let_go_of(tx, self.thread, message);
+        }
         give_back(tx, self.thread, message)
     }
 

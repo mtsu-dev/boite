@@ -228,6 +228,7 @@ fn a_failure_says_what_to_do() {
         ),
         ("rate_limit", 429, "resets 5pm", Failure::Limit { resets_at: Some(5_000) }, "This Claude account has hit"),
         ("server_error", 529, "Overloaded", Failure::Busy, "Claude is overloaded"),
+        ("billing_error", 400, "Credit balance is too low", Failure::Unpaid, "Claude reported a billing problem"),
         ("invalid_request", 400, "Prompt is too long", Failure::Other, "Claude refused the request as invalid. Prompt"),
         ("new_one", 400, "", Failure::Other, "Claude stopped on an API error (new_one)."),
         ("unknown", 400, "Autocompact is thrashing: ", Failure::Full, "Claude could not compact this conversation"),

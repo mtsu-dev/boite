@@ -3,13 +3,13 @@
 use super::{
     colours,
     deck::{Deck, PANES, Tab},
-    drawer::{Drawer, NAMED, Wish, does},
+    drawer::{Drawer, FULL, NAMED, Wish, does},
     lists::{FIND, RECENT},
     marks::base,
 };
 use crate::{
     app::{Order, View},
-    sheet::{Look, icon_button, press},
+    sheet::{Look, press, told_button},
     texts::Text,
     theme::{CONTROL_HEAD, Face, RADIUS_SM, TEXT_META, Theme, icon},
 };
@@ -38,6 +38,8 @@ impl Drawer {
         let room = Rect::from_min_max(place.min + vec2(13.0, 4.0), pos2(right, place.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(room).id_salt("shells"), |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(room));
+            // The wheel of a mouse goes down, and there is only one way to go.
+            ui.style_mut().always_scroll_the_only_direction = true;
             let tabs = ScrollArea::horizontal().scroll_bar_visibility(AlwaysHidden);
             tabs.show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -101,6 +103,7 @@ impl Drawer {
         if pressed.clicked() {
             orders.extend(does(Wish::Show(number), id));
         }
+        crate::pan::keeps(&pressed);
         let closes = pressed.clicked_by(PointerButton::Middle);
         pressed.on_hover_text(about(view, said));
         if closes || !alone && close(ui, view, number, pos2(place.right() - 12.0, place.center().y)) {
@@ -108,6 +111,11 @@ impl Drawer {
         }
     }
 }
+
+const TAB_FULL: Text = Text(
+    "A tab holds {} shells at most. Open a new terminal instead.",
+    "Un onglet contient au plus {} shells. Ouvrez plutôt un nouveau terminal.",
+);
 
 /// The folder of a shell, and what it does or how its last command ended.
 fn about(view: &View, said: Said) -> String {
@@ -137,16 +145,16 @@ fn buttons(ui: &Ui, view: &View, id: TerminalId, deck: &Deck, place: Rect, order
     let more = deck.shells().count() < MOST as usize;
     let splits = more && deck.tabs.get(deck.front()).is_none_or(|tab: &Tab| tab.panes.len() < PANES);
     let all = [
-        (icon::CLOSE, Text("Close the shell", "Fermer le shell"), Some(Wish::Close(deck.at)), true),
-        (icon::CHEVRON_DOWN, Text("Hide the terminal", "Masquer le terminal"), Some(Wish::Toggle), true),
-        (icon::ROWS, Text("Split down", "Diviser en bas"), Some(Wish::Split(true)), splits),
-        (icon::COLUMNS, Text("Split right", "Diviser à droite"), Some(Wish::Split(false)), splits),
-        (icon::PLUS, Text("New terminal", "Nouveau terminal"), Some(Wish::New), more),
-        (icon::HISTORY, RECENT, None, true),
-        (icon::SEARCH, FIND, None, true),
+        (icon::CLOSE, Text("Close the shell", "Fermer le shell"), "terminal-close", Some(Wish::Close(deck.at)), true),
+        (icon::CHEVRON_DOWN, Text("Hide the terminal", "Masquer le terminal"), "terminal", Some(Wish::Toggle), true),
+        (icon::ROWS, Text("Split down", "Diviser en bas"), "terminal-split-vertical", Some(Wish::Split(true)), splits),
+        (icon::COLUMNS, Text("Split right", "Diviser à droite"), "terminal-split", Some(Wish::Split(false)), splits),
+        (icon::PLUS, Text("New terminal", "Nouveau terminal"), "terminal-new", Some(Wish::New), more),
+        (icon::HISTORY, RECENT, "terminal-history", None, true),
+        (icon::SEARCH, FIND, "terminal-find", None, true),
     ];
     let mut right = place.right() - 7.0;
-    for (mark, name, wish, on) in all {
+    for (mark, name, key, wish, on) in all {
         if name == RECENT {
             // What is about the shell, then what is about the drawer.
             let line = Rangef::point(place.center().y).expand(7.0);
@@ -156,7 +164,14 @@ fn buttons(ui: &Ui, view: &View, id: TerminalId, deck: &Deck, place: Rect, order
         let center = pos2(right - CONTROL_HEAD / 2.0, place.center().y);
         right -= CONTROL_HEAD + 8.0;
         let size = if name == FIND { 14.0 } else { 15.0 };
-        let pressed = icon_button(ui, view.set, center, mark, size, view.set.words.say(name), on);
+        let said = view.set.words.say(name);
+        let words = view.set.words;
+        let hint = match on {
+            true => view.store.chords.hint(said, key, words.french),
+            false if more => format!("{said}\n{}", words.fill(TAB_FULL, PANES)),
+            false => format!("{said}\n{}", words.fill(FULL, MOST)),
+        };
+        let pressed = told_button(ui, view.set, center, (mark, size), (said, &hint), on);
         match (wish, view.store.shells.get(id).filter(|_| pressed)) {
             (Some(wish), _) if pressed => orders.extend(does(wish, id)),
             (None, Some(shell)) => {

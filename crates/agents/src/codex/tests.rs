@@ -80,6 +80,18 @@ fn failure(event: &Event) -> Failure {
 }
 
 #[test]
+fn what_codex_accepts_waits_until_it_reads_it() {
+    let mut talk = Talk::running(Session::default());
+    let more = Prompt { text: "more".into(), added: Some(-7), ..Prompt::default() };
+    let (_, asked) = talk.tell(Command::Steer(more));
+    assert_eq!(asked[0]["params"]["clientUserMessageId"], "-7");
+    let said = |name: Value| json!({ "method": "item/started", "params": { "item": { "type": "userMessage", "id": "u", "clientId": name } } });
+    assert_eq!(talk.hear([json!({ "id": asked[0]["id"], "result": { "turnId": "t" } })]).0, []);
+    assert!(!talk.hear([said(Value::Null)]).0.contains(&Event::Taken(-7)), "that is another one");
+    assert!(talk.hear([said(json!("-7"))]).0.contains(&Event::Taken(-7)));
+}
+
+#[test]
 fn what_codex_does_not_take_is_given_back() {
     let more = || Command::Steer(Prompt { text: "more".into(), added: Some(7), ..Prompt::default() });
     let refused = "cannot steer a compact turn";

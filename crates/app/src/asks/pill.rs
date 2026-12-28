@@ -24,7 +24,9 @@ pub fn show(ui: &Ui, view: &View, below: Rect, orders: &mut Vec<Order>) -> f32 {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let here = view.shown.thread();
     let mut waiting = view.store.requests.iter().rev().filter_map(|asked| match asked {
-        Request::Permission(asked) if Some(view.store.root(asked.thread_id)) == here => Some(asked),
+        Request::Permission(asked) if here.is_some_and(|here| view.store.is_under(asked.thread_id, here)) => {
+            Some(asked)
+        }
         _ => None,
     });
     let Some(asked) = waiting.next() else {
@@ -37,7 +39,7 @@ pub fn show(ui: &Ui, view: &View, below: Rect, orders: &mut Vec<Order>) -> f32 {
     let mut right = size.x - 12.0;
     // What runs as root is allowed on its card, which shows all of it.
     for verdict in Verdict::all(asked).filter(|verdict| *verdict == Verdict::Deny || !decision::is_root(asked)) {
-        let Choice { name, whole, hint, look, order } = verdict.choice(words, asked);
+        let Choice { name, whole, hint, look, order, .. } = verdict.choice(words, asked);
         right = sheet.answer(set, right, TALL / 2.0, (&name, &whole, &hint), look, order) - 8.0;
     }
     let place = Rect::from_min_max(pos2(6.0, 4.0), pos2(right, TALL - 4.0));

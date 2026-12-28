@@ -1,6 +1,7 @@
 //! The commands by what they are about. Each is in one group.
 
 use super::Text;
+use crate::chords;
 
 pub const ALL: [(Text, &[&str]); 6] = [
     (
@@ -20,6 +21,7 @@ pub const ALL: [(Text, &[&str]); 6] = [
             "add-project",
             "import-session",
             "pair",
+            chords::WHEEL,
         ],
     ),
     (
@@ -35,6 +37,8 @@ pub const ALL: [(Text, &[&str]); 6] = [
             "terminal-close",
             "terminal-find",
             "terminal-history",
+            "terminal-previous-command",
+            "terminal-next-command",
             "terminal-next-tab",
             "terminal-previous-tab",
         ],

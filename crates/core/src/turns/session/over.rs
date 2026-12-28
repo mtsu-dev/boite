@@ -2,6 +2,7 @@
 
 use super::{agent::Agent, due::PATIENCE};
 use crate::{
+    artifacts::answers,
     errand::patience,
     error::Result,
     logs::story,
@@ -10,7 +11,7 @@ use crate::{
     turns::{
         ends::{Again, End},
         resume, review_loss,
-        run::Run,
+        run::{Leaves, Run},
     },
 };
 use agents::{Command, Event, Out};
@@ -29,6 +30,9 @@ impl Agent {
     pub fn close(&mut self) {
         if !self.closed {
             self.closed = true;
+            if self.run.leaves == Leaves::No {
+                self.run.leaves = Leaves::Closed;
+            }
             self.close_at = None;
             self.kill_at = Some(Instant::now() + patience(PATIENCE));
             self.child.close_input();
@@ -84,13 +88,18 @@ impl Agent {
         if !was_idle {
             let mut out = Out::default();
             self.codec.dies(&said, &mut out);
+            if !self.closed {
+                // Its last line has no end, and names what it shows all the same.
+                self.run.pictures = answers::pictures(self.app, &self.run, &out.events, true).await;
+            }
             self.commit(|_, _, _| Ok(out))?;
         }
         let exit = self.exit.unwrap_or_default();
         let complaint = dsh::explain(&said);
         // Not one that failed: one that nobody can say anything of, because its host went away.
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
-        let again = if vanished { Again::AfterCrash } else { Again::AfterError };
+        // Nor one that the core itself ends: its turn goes on in the next one.
+        let again = if vanished || self.closed { Again::AfterCrash } else { Again::AfterError };
         // How each of those it started ended, where the system tells: it forgets them with the agent.
         let is_told = host::FOLLOWS.0 == "events" && !vanished;
         let last = if is_told { self.app.host.measure(vec![self.run.child]).await } else { vec![] };
@@ -127,6 +136,7 @@ impl Agent {
             }
             let is_idle = run.turn.is_none();
             Run::forget(tx, run.thread)?;
+            run.hands_on(tx)?;
             if is_idle && !self.closed { review_loss(tx, run.thread) } else { Ok(()) }
         })?;
         self.child.forget();

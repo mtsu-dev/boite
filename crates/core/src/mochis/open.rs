@@ -149,6 +149,7 @@ fn in_context(item: &Item, today: &str) -> String {
 }
 
 /// The file while it is changed.
+#[derive(Clone)]
 pub struct List {
     lines: Vec<String>,
     path: PathBuf,
@@ -172,6 +173,11 @@ impl List {
         let known = found.map(|(_, item)| item.id).collect::<Vec<_>>().join(", ");
         let known = if known.is_empty() { known } else { format!(": {known}") };
         refuse!("no item {} in {}; boite mochi open lists them{known}", id.trim(), self.path.display());
+    }
+
+    /// Whether one says this already.
+    pub fn says(&self, text: &str) -> bool {
+        self.lines.iter().filter_map(|line| parsed(line)).any(|item| item.text == text)
     }
 
     /// Puts a new one after the last.
@@ -220,13 +226,23 @@ impl List {
         Ok(new_id(&format!("{archive}\n{}", self.lines.join("\n"))))
     }
 
-    /// What the file is to hold, if it changes. A list that is full may still get shorter.
-    pub fn whole(&self) -> Result<Option<String>> {
-        let file = self.lines.join("\n") + "\n";
+    /// Whether it holds more than it may. One that was full may still get shorter.
+    pub fn is_too_full(&self) -> bool {
+        let file = self.file();
         let long = file.chars().count();
-        if long > self.before.chars().count() && (items(&file).len() > ITEMS || long > CHARACTERS) {
+        long > self.before.chars().count() && (items(&file).len() > ITEMS || long > CHARACTERS)
+    }
+
+    fn file(&self) -> String {
+        self.lines.join("\n") + "\n"
+    }
+
+    /// What the file is to hold, if it changes.
+    pub fn whole(&self) -> Result<Option<String>> {
+        if self.is_too_full() {
             refuse!("{}", self.full());
         }
+        let file = self.file();
         Ok((file != self.before).then_some(file))
     }
 

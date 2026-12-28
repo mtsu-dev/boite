@@ -48,6 +48,9 @@ impl Hands {
             ctx.input(|input| (input.events.clone(), input.focused, input.pointer.latest_pos()));
         let is_in = |at: Pos2| place.contains(at) && floor.as_ref().is_some_and(|floor| floor.contains_pointer());
         let was = std::mem::replace(&mut self.over, at.is_some_and(is_in));
+        if self.over {
+            crate::pan::keep(ctx);
+        }
         let scale = ctx.pixels_per_point();
         let mut takes = None;
         for event in &events {
@@ -61,6 +64,15 @@ impl Hands {
                     if is_in(*pos) {
                         self.press(*pos, place, scale, (*button, *modifiers), &tell);
                     }
+                }
+                // Those that lead back and forth do it in the page, and not in our window, which hears them once released.
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Extra1 | PointerButton::Extra2,
+                    pressed: false,
+                    ..
+                } if is_in(*pos) => {
+                    ctx.input_mut(|input| input.events.retain(|other| other != event));
                 }
                 Event::PointerButton { pos, button, pressed: false, modifiers } if self.down.contains(button) => {
                     let mask = self.mask(*modifiers);

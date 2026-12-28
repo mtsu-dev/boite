@@ -2,6 +2,7 @@
 //! page and never loads anything of itself. What it draws comes here as pictures, which stand under the rest of ours,
 //! and what a person does over one goes back to it.
 
+mod card;
 mod hands;
 mod keys;
 mod list;
@@ -21,8 +22,10 @@ use program::Program;
 use std::{
     cell::Cell,
     collections::HashMap,
+    fs, io,
     path::PathBuf,
     sync::{Arc, OnceLock, Weak},
+    thread,
 };
 use winit::raw_window_handle::HasWindowHandle;
 
@@ -53,6 +56,21 @@ impl Ground {
             Profile::Named(name) => self.folder.join("profiles").join(name),
         };
         Jar::Kept(folder.display().to_string())
+    }
+
+    /// Erases what the pages of a profile kept, once they are closed. Says how it went.
+    pub fn erase(
+        &self,
+        _: &impl HasWindowHandle,
+        name: &str,
+        tell: impl Fn(Event) + Clone + Send + 'static,
+    ) -> Option<View> {
+        let folder = self.folder.join("profiles").join(name);
+        thread::spawn(move || {
+            let problem = fs::remove_dir_all(folder).err().filter(|error| error.kind() != io::ErrorKind::NotFound);
+            tell(Event::Erased(problem.map(|error| error.to_string())));
+        });
+        None
     }
 
     /// The one that runs, or another one.
@@ -251,6 +269,7 @@ fn hear(said: Heard, is_ours: bool, told: &Mutex<Told>, tell: &impl Fn(Event)) {
             told.lock().drawn = Some((size, at, points));
             return tell(Event::Changed);
         }
+        Heard::Again => return tell(Event::Again),
         Heard::Said(said) => said,
     };
     tell(match said {
@@ -288,6 +307,8 @@ fn hear(said: Heard, is_ours: bool, told: &Mutex<Told>, tell: &impl Fn(Event)) {
 /// What the program said, with its pictures read.
 enum Heard {
     Said(Said),
+    /// The card did not draw it. It is made again, for the [card or the processor](card::failed).
+    Again,
     /// How large all is, where this part begins, and the part.
     Drawn([usize; 2], [usize; 2], ColorImage),
 }

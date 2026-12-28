@@ -4,14 +4,21 @@
 
 mod apart;
 pub mod asked;
-mod choices;
+mod checked;
+pub mod choices;
 mod folded;
 mod foot;
+mod hidden;
 mod line;
 mod marker;
+mod opener;
 mod pinned;
 mod placed;
+mod sent;
+mod spent;
 mod tail;
+#[cfg(test)]
+mod talk;
 mod went;
 mod woken;
 mod words;
@@ -23,11 +30,9 @@ use crate::{
     runs::{self, Fold, Piece},
     secret,
     sheet::{Act, Setter, Sheet, extent, meta},
-    shown::file,
     store::{Conversation, Message, Store},
-    team::Team,
     texts::{COPY, Text},
-    theme::{Face, LEADING_READING, RADIUS_BUBBLE, TEXT_META, TEXT_READING, Theme, icon},
+    theme::{COLUMN, Face, LEADING_READING, RADIUS_BUBBLE, TEXT_META, TEXT_READING, Theme, icon},
     tiles::{self},
     times::local,
     web::points,
@@ -40,10 +45,12 @@ use api::{
     threads::Thread,
 };
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Vec2, pos2, vec2};
-pub use folded::{Shape, over, shapes};
+pub use folded::{How, Shape, Shapes};
 use foot::{end, name};
+pub use hidden::Reads;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
     rc::Rc,
 };
 pub use tail::tail;
@@ -76,10 +83,12 @@ pub struct Scene<'a> {
     /// The conversation that gave this one its work, where that is told.
     pub parent: Option<&'a Thread>,
     pub folds: &'a HashSet<Fold>,
+    /// What of it shows, and what a line stands for.
+    pub shapes: &'a Shapes,
     /// What each turn did stands over its answer, and not in it.
     pub wave: bool,
-    /// Those it gave work to stand in a card.
-    pub team: Option<&'a Team>,
+    /// The cards of those it gave work to.
+    pub cards: &'a [agents::Stands<'a>],
     /// The first item of the attempts that failed up to the message laid out.
     pub failed: Option<usize>,
     /// The first message that nobody read.
@@ -90,7 +99,7 @@ pub struct Scene<'a> {
 #[derive(Default)]
 pub struct Laid {
     prose: HashMap<usize, Vec<markdown::Block>>,
-    /// By their first step, with what their turn had done by then.
+    /// By their first step, with what they were laid out from.
     runs: HashMap<usize, (u64, Rc<Sheet>)>,
 }
 
@@ -99,21 +108,32 @@ impl Laid {
     pub fn refold(&mut self) {
         self.runs.clear();
     }
+
+    /// Everything is laid out again. Which words were there stays known: they do not come a second time.
+    pub fn forget(&mut self) {
+        self.runs.clear();
+        self.prose.values_mut().for_each(|blocks| *blocks = Vec::new());
+    }
 }
 
 /// What stands over a message: the room at the top of the page, a new day, and the team its agent put to work.
 pub fn lead(scene: &Scene, item: usize) -> Sheet {
-    let (set, messages) = (scene.set, &scene.open.messages);
+    let Scene { set, shapes, .. } = *scene;
+    let messages = &scene.open.messages;
     let mut sheet = Sheet::default();
     sheet.size.y = if item == 0 { TOP } else { 0.0 };
-    let day = |message: &Message| local(message.head.created_at).date_naive();
     let Some(message) = messages.get(item) else {
         return sheet;
     };
-    let before = messages[..item].iter().map(day).max().or_else(|| Some(local(Time::now()).date_naive()));
-    if before.is_some_and(|before| if item == 0 { before != day(message) } else { before < day(message) }) {
+    let day = |at: Time| local(at).date_naive();
+    let at = shapes.time(scene.open, item);
+    let begins = match shapes.before(item) {
+        Some(before) => day(before) < day(at),
+        None => day(Time::now()) != day(at),
+    };
+    if begins && shapes.shows(item) {
         let name = Theme::text(Face::Title, TEXT_META, set.theme.foreground);
-        let name = set.line(set.words.day(message.head.created_at), name, f32::INFINITY);
+        let name = set.line(set.words.day(at), name, f32::INFINITY);
         let middle = pos2(scene.width / 2.0, sheet.size.y + 21.0);
         let chip = Rect::from_center_size(middle, vec2(name.size().x + 26.0, 18.0));
         for (left, right) in [(0.0, chip.left() - GAP), (chip.right() + GAP, scene.width)] {
@@ -128,20 +148,8 @@ pub fn lead(scene: &Scene, item: usize) -> Sheet {
         sheet.place(&unread(set, scene.width), vec2(0.0, sheet.size.y));
         sheet.size.y += GAP;
     }
-    let began = scene.team.and_then(|team| Some((team, agents::at(team)?)));
-    let comes = |message: &Message, at: Time| message.head.created_at.0 > at.0;
-    if let Some((team, at)) = began.filter(|(_, at)| comes(message, *at))
-        && !messages[..item].iter().any(|before| comes(before, at))
-    {
-        together(scene, team, &mut sheet);
-    }
+    agents::put(scene, item, &mut sheet, (GAP, APART));
     sheet
-}
-
-fn together(scene: &Scene, team: &Team, sheet: &mut Sheet) {
-    let top = sheet.size.y + APART - GAP;
-    sheet.place(&agents::card(scene, team), vec2(0.0, top));
-    sheet.size.y += APART;
 }
 
 /// A message, under its lead and under the wave of its turn: what stands over it, then itself unless a line stands for it.
@@ -157,9 +165,9 @@ pub fn lay(scene: &Scene, item: usize, shape: Shape, laid: &mut Laid) -> Sheet {
     if let Some(change) = marker::switched(scene, message) {
         sheet = change;
     }
-    if let Shape::Quiet { series, own, open } = shape {
+    if let Shape::Quiet { open } = shape {
         let top = sheet.size.y;
-        sheet.place(&folded::lines(scene, item, series, own, open), vec2(0.0, top));
+        sheet.place(&checked::lines(scene, scene.shapes.rows(item)), vec2(0.0, top));
         sheet.size.y += GAP;
         if !open {
             return sheet;
@@ -177,16 +185,18 @@ pub fn lay(scene: &Scene, item: usize, shape: Shape, laid: &mut Laid) -> Sheet {
 }
 
 fn whole(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
-    if let Some(given) = went::given(scene, message, scene.parent.filter(|_| given(scene.open, message))) {
-        return given;
+    let given = went::given(scene, message, scene.parent.filter(|_| given(scene.open, message)));
+    let line = given.or_else(|| went::line(scene, message)).or_else(|| marker::wake(scene, message));
+    let mut sheet = match (line, message.head.role) {
+        (Some(line), _) => line,
+        (None, Role::User) => went::told(scene, message, asked(scene, message)),
+        (None, Role::Assistant | Role::System) => return answered(scene, message, laid),
+    };
+    // A turn that did something and said nothing has its line there.
+    if let Some(foot) = foot::under(scene, message).filter(foot::Foot::opens) {
+        foot.put(&mut sheet);
     }
-    if let Some(line) = went::line(scene, message).or_else(|| marker::wake(scene, message)) {
-        return line;
-    }
-    match message.head.role {
-        Role::User => went::told(scene, message, asked(scene, message)),
-        Role::Assistant | Role::System => answered(scene, message, laid),
-    }
+    sheet
 }
 
 /// Whether a prompt is the work that another conversation gave.
@@ -194,48 +204,44 @@ fn given(open: &Conversation, message: &Message) -> bool {
     open.before.is_none() && open.messages.first().is_some_and(|first| first.head.id == message.head.id)
 }
 
-/// What the person said, in a bubble on their side.
+/// What the person said, in a bubble on their side, with what they sent under their words.
 fn asked(scene: &Scene, message: &Message) -> Sheet {
     let Scene { set, open, width, wave, .. } = *scene;
     let theme = set.theme;
-    let mut sheet = Sheet::default();
-    let (mut words, mut named) = (Vec::new(), Vec::new());
-    for (index, part) in message.parts.iter().enumerate() {
-        if let Part::Text(text) = part {
-            if words.is_empty() {
-                named = points::read(&text.more);
-            }
-            words.push(points::shown(text));
-        } else if let Some(file) = file(scene, message.head.id, index, part, vec2(300.0, 220.0)) {
-            let top = sheet.size.y;
-            sheet.place(&file, vec2(width - file.size.x, top));
-            sheet.size.y += 8.0;
-        }
-    }
-    let words = words.join("\n");
+    let texts: Vec<_> =
+        message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text) } else { None }).collect();
+    let words = texts.iter().map(|text| points::shown(text)).collect::<Vec<_>>().join("\n");
     let mut format = Theme::text(Face::Text, TEXT_READING, theme.foreground);
     format.line_height = Some(LEADING_READING);
-    let room = (width * 0.85).min(720.0) - PAD.x * 2.0;
-    let named = pinned::read(scene, message, named);
+    let room = (width * 0.85).min(prose(Theme::column(set.ctx))) - PAD.x * 2.0;
+    let named = texts.first().map(|text| points::read(&text.more)).unwrap_or_default();
+    let named = pinned::read(scene, message, named).with(sent::pictures(message).count());
     let mut job = points::paint(&words, &named, &format, theme.accent_text, room);
     if points::command(&words).is_some() {
         job.sections[0].format.font_id.family = Face::Title.into();
     }
     let galley = set.job(job);
     let pins: Vec<_> = named.pins().collect();
-    let chips = pinned::chips(scene, &pins, room);
-    let mut size = if words.is_empty() && !pins.is_empty() { Vec2::ZERO } else { extent(&galley, room) };
-    let below = size.y + if size.y > 0.0 { 8.0 } else { 0.0 };
-    if !pins.is_empty() {
-        size = vec2(size.x.max(chips.size.x), below + chips.size.y);
+    let mut within = Sheet::default();
+    if !words.is_empty() {
+        within.size = extent(&galley, room);
+        within.text(Pos2::ZERO, galley.clone());
+        sent::links(scene, message, &galley, &mut within);
     }
-    let size = size + PAD * 2.0;
-    let bubble = Rect::from_min_size(pos2(width - size.x, sheet.size.y), size);
+    let below = [sent::files(scene, message, room), pinned::chips(scene, &pins, room), sent::row(scene, message, room)];
+    for part in below.iter().filter(|part| part.size.y > 0.0) {
+        let top = within.size.y + if within.size.y > 0.0 { 8.0 } else { 0.0 };
+        let wide = within.size.x.max(part.size.x);
+        within.place(part, vec2(0.0, top));
+        within.size = vec2(wide, top + part.size.y);
+    }
+    let size = within.size + PAD * 2.0;
+    let bubble = Rect::from_min_size(pos2(width - size.x, 0.0), size);
     let corners = CornerRadius { se: 6, ..CornerRadius::same(RADIUS_BUBBLE) };
+    let mut sheet = Sheet::default();
     sheet.shape(theme.rest(bubble, corners));
     sheet.fill(bubble, corners, theme.said, theme.accent_edge);
-    sheet.text(bubble.min + PAD, galley);
-    sheet.place(&chips, bubble.min.to_vec2() + PAD + vec2(0.0, below));
+    sheet.place(&within, bubble.min.to_vec2() + PAD);
 
     let mut tools = Sheet::default();
     let middle = bubble.bottom() + 14.0;
@@ -256,41 +262,55 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
     sheet
 }
 
+/// How wide a prompt is at most, in a conversation this wide: words are read in shorter lines than the rest.
+fn prose(column: f32) -> f32 {
+    match column {
+        column if column.is_infinite() => column,
+        column if column > COLUMN => 1040.0,
+        _ => 720.0,
+    }
+}
+
 /// What the agent said, and what it did in between.
 fn answered(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
-    let Scene { open, width, wave, .. } = *scene;
+    let Scene { open, width, wave, shapes, .. } = *scene;
     let turn = message.head.turn_id;
-    let of_turn =
-        || open.messages.iter().filter(|other| other.head.turn_id == turn && other.head.role == Role::Assistant);
-    // A page stands elsewhere than its message does.
-    let page = placed::page(message).is_some();
-    let first = of_turn().find(|other| placed::page(other).is_none()).or(of_turn().next_back());
-    let named = !wave && first.is_some_and(|first| first.head.id == message.head.id);
-    let done = of_turn().map(|message| message.done).max().unwrap_or_default();
-    let pieces = runs::pieces(&message.parts, scene.store.reading.grouped);
+    // A page stands elsewhere than its message does, and so does a file that the answer names.
+    let page = placed::is_elsewhere(scene, message);
+    let named = !wave && shapes.under(turn).is_some_and(|under| under.named == Some(message.head.id));
+    let done = open.messages.iter().filter(|other| other.head.turn_id == turn).map(|message| message.done).max();
+    let pieces = runs::pieces(&message.parts, shapes.left(message.head.id), scene.store.reading.grouped);
     // Its last words are the answer. Those before a step, and those that still come, only accompany the work.
     let worked = pieces.iter().rposition(|piece| matches!(piece, Piece::Run(_)));
-    let follows = of_turn().skip_while(|other| other.head.id != message.head.id).skip(1);
-    let on = message.streams() || follows.flat_map(|other| &other.parts).any(|part| matches!(part, Part::Tool(_)));
+    let on = message.streams() || goes_on(scene, message);
+    let late = hidden::late(open, message);
     let mut sheet = Sheet::default();
     for (nth, piece) in pieces.iter().enumerate() {
         let part = match piece {
             Piece::Run(_) if wave => continue,
             Piece::Part(_) if page => continue,
             Piece::Run(run) => {
-                let known = laid.runs.get(&run[0]).filter(|(at, _)| *at == done).map(|(_, sheet)| sheet.clone());
+                let mut from = DefaultHasher::new();
+                (done, run, shapes.is_closed(turn)).hash(&mut from);
+                let from = from.finish();
+                let known = laid.runs.get(&run[0]).filter(|(of, _)| *of == from).map(|(_, sheet)| sheet.clone());
                 let known = known.unwrap_or_else(|| Rc::new(runs::run(scene, message, run, width - IN)));
-                laid.runs.insert(run[0], (done, known.clone()));
+                laid.runs.insert(run[0], (from, known.clone()));
                 known
             }
             Piece::Part(index) => {
-                let bare = on || worked.is_some_and(|worked| nth < worked);
+                let comes = message.streams() && index + 1 == message.parts.len();
+                let accompanies = on || worked.is_some_and(|worked| nth < worked);
+                let bare = if late == Some(*index) { comes } else { accompanies };
                 Rc::new(said(scene, message, *index, bare, laid).unwrap_or_default())
             }
         };
         if part.size.y > 0.0 {
             let top = if sheet.size.y > 0.0 { sheet.size.y + GAP } else { 0.0 };
-            sheet.part(part, vec2(IN, top));
+            match piece {
+                Piece::Run(_) => sheet.beside(part, vec2(IN, top)),
+                Piece::Part(_) => sheet.part(part, vec2(IN, top)),
+            }
         }
     }
     for under in placed::others(scene, message).into_iter().chain(choices::note(scene, message)) {
@@ -311,6 +331,18 @@ fn answered(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
         whole.aside(Rect::from_min_size(Pos2::ZERO, whole.size), name);
     }
     whole
+}
+
+/// Whether the agent did more after a message, as far as it shows. What it did after a person wrote again is for them: the
+/// words before that were its answer.
+fn goes_on(scene: &Scene, message: &Message) -> bool {
+    let Scene { open, shapes, .. } = *scene;
+    let after = open.messages.iter().enumerate().skip_while(|(_, other)| other.head.id != message.head.id).skip(1);
+    let after = after.take_while(|(_, other)| other.head.role != Role::User);
+    after.filter(|(_, other)| other.head.turn_id == message.head.turn_id).any(|(item, other)| {
+        let does = |(part, _): (usize, &Part)| shapes.draws(open, item, part);
+        other.parts.iter().enumerate().filter(|(_, part)| matches!(part, Part::Tool(_))).any(does)
+    })
 }
 
 /// One thing that was said. `bare` words have no bubble: they are not the answer.

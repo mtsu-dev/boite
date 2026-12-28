@@ -1,11 +1,8 @@
 //! What Claude Code says of the person's hooks, and what it asks through [ours](OURS).
 
-use super::{Claude, pictures};
+use super::Claude;
 use crate::{Event, Out, hooks::ended, read::words};
-use api::{
-    hooks::{Outcome, Ran},
-    threads::PermissionMode,
-};
+use api::hooks::{Outcome, Ran};
 use serde_json::{Value, json};
 
 /// A hook that asks Boite rather than a command. The program runs it even where those of the person are off.
@@ -40,11 +37,7 @@ impl Claude {
             "PreCompact" if words(&input["custom_instructions"]).trim().is_empty() => self.wishes(),
             "Stop" => {
                 self.lists_jobs(input, out);
-                if self.misses_a_picture(input) {
-                    json!({ "decision": "block", "reason": pictures::TOLD })
-                } else {
-                    json!({})
-                }
+                json!({})
             }
             _ => json!({}),
         })
@@ -53,17 +46,6 @@ impl Claude {
     /// What a summary has to keep.
     pub(super) fn wishes(&self) -> Value {
         self.focus.as_ref().map_or(json!({}), |focus| json!({ "systemMessage": focus }))
-    }
-
-    /// Whether the answer it is about to end shows one that nobody would see. It hears so once in a turn.
-    fn misses_a_picture(&mut self, input: &Value) -> bool {
-        let (Some(turn), Some(cwd)) = (&mut self.turn, &self.pictures_from) else { return false };
-        let is_missing = !(turn.interrupted || turn.missed_a_picture)
-            && self.mode != PermissionMode::Plan
-            && input["stop_hook_active"] != true
-            && pictures::is_outside(words(&input["last_assistant_message"]), cwd);
-        turn.missed_a_picture |= is_missing;
-        is_missing
     }
 }
 

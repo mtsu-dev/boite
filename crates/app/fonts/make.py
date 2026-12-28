@@ -39,7 +39,9 @@ chevron-left eye shield-exclamation-point activity
  puzzle messages-square message-square-plus list-todo square-check bot-message-square mouse-pointer-click paintbrush shield-check app-window whip
  blocks mouse-pointer-2 pen-tool arrow-up-right camera power rotate-cw-square audio-lines
  folder-archive message-square-dashed loader-circle grip-vertical folder-x cloud-off radar pencil-line
- message-circle volume-x panel-right file-image target repeat rotate-cw shield-question-mark""".split()
+ message-circle volume-x panel-right file-image target repeat rotate-cw shield-question-mark
+ lamp-desk sun
+ timer hourglass ruler timer-off clock-fading""".split()
 LOGOS = "claude codex opencode pi grok mistral openrouter muse dsh".split()
 # A pull request whose checks fail says it with the exclamation mark of the wave, in the place of its second branch.
 OURS = {"pull-request-failed": [["circle", {"cx": "6", "cy": "6", "r": "3"}], ["path", {"d": "M6 9v12"}],

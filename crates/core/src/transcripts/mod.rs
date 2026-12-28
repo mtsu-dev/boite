@@ -13,6 +13,7 @@ mod gone;
 mod kinds;
 mod pack;
 mod read;
+mod used;
 mod work;
 
 pub use contents::{Session, take_over};
@@ -35,7 +36,9 @@ use api::{
     rules::Whole,
     settings::{TranscriptMode, TranscriptPolicy},
     threads::{Thread, ThreadStatus},
-    transcripts::{CompactUnlinked, Forecast, Images, Preview, PreviewParams, Read, Step, Unlinked, UnlinkedParams},
+    transcripts::{
+        Automatic, CompactUnlinked, Forecast, Images, Preview, PreviewParams, Read, Step, Unlinked, UnlinkedParams,
+    },
 };
 use pack::{Seen, all, weight};
 use serde::{Deserialize, Serialize};
@@ -47,7 +50,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use work::start;
+use work::{QUIET, start};
 
 pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// A deletion may be taken back for this long, even when it is packed at once.
@@ -168,6 +171,8 @@ struct Plan {
     old: Vec<Old>,
     /// What no conversation names. Beside the login that an agent has by itself, only if the person asked for it.
     unlinked: HashMap<Owned, Vec<Seen>>,
+    /// What is there all the same while they did not.
+    theirs: HashMap<Owned, Vec<Seen>>,
     bytes: u64,
 }
 
@@ -188,6 +193,11 @@ fn is_due(since: Option<Time>, days: Option<Whole<0, 3650>>) -> bool {
 fn is_quiet(files: &[Seen], days: Option<Whole<0, 3650>>) -> bool {
     let is_quiet = |file: &Seen| file.written.elapsed().ok().zip(days).is_some_and(|(ago, days)| ago >= DAY * days.0);
     files.iter().all(is_quiet)
+}
+
+/// Whether nobody wrote for so many days to the files of what no conversation names.
+fn is_idle(files: &[Seen], days: u32) -> bool {
+    !files.is_empty() && is_quiet(files, Some(Whole(days)))
 }
 
 /// Whose login it is that an agent keeps its files beside.
@@ -272,7 +282,7 @@ fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Plan> {
     let bytes = disk.values().map(weight).sum();
     // Which files a conversation goes on from is known once all of them are here.
     if !app.coming.is_empty() {
-        return Ok(Plan { old: vec![], unlinked: HashMap::new(), bytes });
+        return Ok(Plan { old: vec![], unlinked: HashMap::new(), theirs: HashMap::new(), bytes });
     }
     let (open, gone, mut own, named) = app.read(|view| {
         let gone =
@@ -302,8 +312,8 @@ fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Plan> {
         });
     let old = old.collect();
     let mut unlinked = unnamed(disk, &named);
-    unlinked.retain(|(folder, _), _| folder.is_some() || takes_unlinked);
-    Ok(Plan { old, unlinked, bytes })
+    let theirs = unlinked.extract_if(|(folder, _), _| folder.is_none() && !takes_unlinked).collect();
+    Ok(Plan { old, unlinked, theirs, bytes })
 }
 
 /// One that ended in an error is as old as any other.
@@ -330,8 +340,12 @@ async fn preview(ctx: Ctx, PreviewParams { policy }: PreviewParams) -> Result<Fo
                 shown.for_each(|file| (images.count, images.bytes) = (images.count + 1, images.bytes + file.bytes));
             }
         }
-        let kept_ratio = ratio(plan.old.iter().flat_map(Old::files).chain(plan.unlinked.values().flatten()));
-        let packed = kept_ratio.map_or(0, |ratio| (compact.bytes as f64 * (1.0 - ratio)) as u64);
+        let idle = plan.unlinked.values().chain(plan.theirs.values()).filter(|files| is_idle(files, QUIET));
+        let idle: Vec<_> = idle.collect();
+        let sample = plan.old.iter().flat_map(Old::files).chain(plan.unlinked.values().flatten());
+        let kept_ratio = ratio(sample.chain(plan.theirs.values().flatten()));
+        let frees = |bytes: u64| kept_ratio.map_or(0, |ratio| (bytes as f64 * (1.0 - ratio)) as u64);
+        let packed = frees(compact.bytes);
         let archive_bytes = folders.iter().map(|folder| weight(&folder.files)).sum();
         Ok(Forecast {
             total_bytes: plan.bytes + archive_bytes,
@@ -340,6 +354,10 @@ async fn preview(ctx: Ctx, PreviewParams { policy }: PreviewParams) -> Result<Fo
             unlinked: Unlinked {
                 sessions: plan.unlinked.len() as u32,
                 bytes: plan.unlinked.values().map(weight).sum(),
+            },
+            automatic: Automatic {
+                sessions: idle.len() as u32,
+                freed_bytes: frees(idle.into_iter().map(weight).sum()),
             },
             policy,
             compact,

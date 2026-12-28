@@ -132,7 +132,7 @@ impl Way<'_> {
         let place = Rect::from_min_size(left - vec2(0.0, Self::TALL / 2.0), vec2(self.wide(), Self::TALL));
         let pressed = press(ui, Id::unique(("mochis", self.asks)), place, &self.said, Look::Bare, theme);
         let dot = if self.asks { theme.live } else { theme.foreground };
-        let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
+        let ink = crate::sheet::ink(ui, &pressed, theme);
         ui.painter().circle_filled(pos2(left.x + 10.0, left.y), 4.0, dot);
         let at = pos2(left.x + 18.0, left.y - self.word.size().y / 2.0);
         ui.painter().galley(at, self.word.clone(), ink);

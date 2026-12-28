@@ -3,7 +3,7 @@
 mod plan;
 mod times;
 
-pub use plan::{Plan, zone};
+pub use plan::{NEXT, Plan, zone};
 
 use super::{Here, beside, rules::MORNING};
 use crate::{
@@ -12,14 +12,14 @@ use crate::{
     sheet::{Look, icon_button},
     texts::{DONE, EDIT, PAUSE, PAUSED, REMOVE, RESUME, ROUTINES, Text},
     theme::{CONTROL_HEAD, icon},
-    times::local,
     words::Words,
 };
 use api::{
-    RoutineId, Time,
+    RoutineId,
     mochis::{Snapshot, Standing, State},
     routines::{Builtin, Outcome, Remove, Routine, RoutineParams, Run, RunParams, Save, SaveParams, Schedule},
 };
+use chrono::NaiveTime;
 use egui::{Id, Rect, Role, Sense, Vec2, WidgetInfo};
 use serde_json::json;
 
@@ -32,7 +32,7 @@ pub const ADD: Text = Text("Add a routine", "Ajouter une routine");
 pub const RUN: Text = Text("Run now", "Lancer maintenant");
 const RUN_BUSY: Text =
     Text("It is at work: run it again once its turn ends", "Il travaille\u{a0}: relance-la quand son tour est fini");
-const CHECKED: Text = Text(
+pub const CHECKED: Text = Text(
     "Wakes only when its check finds something new: {}",
     "Ne se réveille que si sa vérification trouve du nouveau\u{a0}: {}",
 );
@@ -70,7 +70,7 @@ pub fn title<'a>(words: &Words, routine: &'a Routine) -> &'a str {
 pub fn describe(words: &Words, schedule: &Schedule) -> String {
     match schedule {
         Schedule::Once { at } => {
-            words.either(format!("Once, {}", when(words, *at)), format!("Une fois, {}", when(words, *at)))
+            words.either(format!("Once, {}", words.due(*at)), format!("Une fois, {}", words.due(*at)))
         }
         Schedule::Interval { every_minutes: 60 } => words.either("Every hour".into(), "Toutes les heures".into()),
         Schedule::Interval { every_minutes: 1440 } => words.either("Every day".into(), "Tous les jours".into()),
@@ -82,14 +82,17 @@ pub fn describe(words: &Words, schedule: &Schedule) -> String {
             words.either(format!("Every {n} minutes"), format!("Toutes les {n} minutes"))
         }
         Schedule::Daily { time, days: None, .. } => {
+            let time = hour(words, time);
             words.either(format!("Every day at {time}"), format!("Tous les jours à {time}"))
         }
         Schedule::Daily { time, days: Some(days), .. } => on_days(words, time, days),
         Schedule::Monthly { day, time, .. } => {
+            let time = hour(words, time);
             words.either(format!("Every month on day {day} at {time}"), format!("Le {day} de chaque mois à {time}"))
         }
         Schedule::Yearly { month, day, time, .. } => {
-            let month = MONTHS.get(usize::from(*month) - 1).map_or("", |month| words.say(*month));
+            let (month, time) =
+                (MONTHS.get(usize::from(*month) - 1).map_or("", |month| words.say(*month)), hour(words, time));
             words.either(
                 format!("Every year on {month} {day} at {time}"),
                 format!("Le {day} {month} de chaque année à {time}"),
@@ -99,7 +102,7 @@ pub fn describe(words: &Words, schedule: &Schedule) -> String {
 }
 
 fn on_days(words: &Words, time: &str, days: &[u8]) -> String {
-    let mut days = days.to_vec();
+    let (mut days, time) = (days.to_vec(), hour(words, time));
     days.sort_unstable();
     match &*days {
         [1, 2, 3, 4, 5] => words.either(format!("Weekdays at {time}"), format!("Du lundi au vendredi à {time}")),
@@ -112,10 +115,9 @@ fn on_days(words: &Words, time: &str, days: &[u8]) -> String {
     }
 }
 
-/// A time to come, with its date when the name of its day does not say which.
-fn when(words: &Words, at: Time) -> String {
-    let is_near = at.0 - Time::now().0 < 6 * 24 * 3_600_000;
-    if is_near { words.moment(at) } else { format!("{}, {}", words.date(local(at)), words.time(&local(at))) }
+/// The time of a schedule, on the clock of the person.
+fn hour(words: &Words, time: &str) -> String {
+    NaiveTime::parse_from_str(time, times::CLOCK).map_or_else(|_| time.into(), |time| words.hour(time))
 }
 
 /// What it did last time.
@@ -129,7 +131,7 @@ pub fn last(words: &Words, routine: &Routine) -> Option<String> {
         Outcome::Skipped => Text("skipped", "sauté"),
         Outcome::Nothing => Text("nothing new", "rien de nouveau"),
     });
-    let when = words.moment(at);
+    let when = words.due(at);
     Some(words.either(format!("Last run {when}: {state}"), format!("Dernière exécution {when}\u{a0}: {state}")))
 }
 
@@ -152,7 +154,7 @@ fn is_over(routine: &Routine) -> bool {
 pub fn stands(words: &Words, routine: &Routine) -> String {
     match routine.next_at {
         _ if is_over(routine) => words.say(DONE).into(),
-        Some(at) if routine.enabled => when(words, at),
+        Some(at) if routine.enabled => words.due(at),
         _ => words.say(PAUSED).into(),
     }
 }
@@ -170,7 +172,7 @@ pub fn acts(words: &Words, known: &Snapshot, routine: &Routine) -> Vec<(char, &'
         let (id, expected_revision) = (Some(routine.id), Some(routine.revision));
         let flip = Order::tell::<Save>(SaveParams { id, expected_revision, thread_id: None, value });
         let (mark, name) =
-            if routine.enabled { (icon::MOON, words.say(PAUSE)) } else { (icon::AGAIN, words.say(RESUME)) };
+            if routine.enabled { (icon::PAUSE, words.say(PAUSE)) } else { (icon::PLAY, words.say(RESUME)) };
         acts.push((mark, name, Some(flip)));
     }
     acts

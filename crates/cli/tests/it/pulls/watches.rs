@@ -84,14 +84,19 @@ async fn what_is_done_but_still_watched_is_not_news() {
     let github = GitHub::new(&folder);
     let mut core = github.core(&folder).await;
     let (watches, rests) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
-    github.show(&pull(1, json!({})));
+    // Its checks still run. Those of the other one are over: it waits for a person, as the conversation does.
+    let run = json!({ "name": "test", "status": "IN_PROGRESS", "conclusion": null, "detailsUrl": "https://x/run" });
+    let rollup = json!({ "statusCheckRollup": { "first": { "totalCount": 1, "nodes": [run] } } });
+    github.show(&pull(1, json!({ "commits": { "nodes": [{ "commit": rollup }] } })));
+    github.show(&pull(2, json!({})));
     core.unsubscribe(watches).await;
     core.unsubscribe(rests).await;
-    let lines = [format!("pr link {}", url(1)), "pr watch".into(), "thread done".into()];
-    core.turn(watches, &commands(lines)).await;
-    core.turn(rests, &commands(["thread done"])).await;
-    let row = core.row(watches).await;
-    assert!(row.unread && row.agent_done_at.is_some() && row.pull_request_watches.len() == 1, "{row:?}");
+    for (thread, number) in [(watches, 1), (rests, 2)] {
+        let lines = [format!("pr link {}", url(number)), "pr watch".into(), "thread done".into()];
+        core.turn(thread, &commands(lines)).await;
+        let row = core.row(thread).await;
+        assert!(row.unread && row.agent_done_at.is_some() && row.pull_request_watches.len() == 1, "{row:?}");
+    }
     let told = boite(&folder, &["state", "inbox", "--json"]).unwrap();
     assert!(told.contains(&rests.to_string()) && !told.contains(&watches.to_string()), "{told}");
     core.stop().await;

@@ -9,6 +9,7 @@ mod antigravity;
 mod claude;
 pub mod codex;
 mod grok;
+mod length;
 mod opencode;
 mod page;
 pub mod reset;
@@ -377,7 +378,10 @@ fn is_unwanted(db: &Db, account: AccountId) -> Result<bool> {
 /// Every account as it was last read.
 pub fn all(db: &Db, app: &App) -> Result<Vec<Quota>> {
     let mut rows = match quotas::rows(db)? {
-        Some(rows) => rows,
+        Some(mut rows) => {
+            rows.iter_mut().for_each(|row| length::fill(&mut row.limits.windows));
+            rows
+        }
         None => {
             let accounts = db.rows::<Account>("ORDER BY rowid", [])?;
             accounts.into_iter().map(|account| quota(db, app, account)).collect::<Result<_>>()?
@@ -402,6 +406,8 @@ fn quota(db: &Db, app: &App, account: Account) -> Result<Quota> {
         Some(error) => Reading { error: Some(error.problem().message), said: error.said(), ..Reading::default() },
         None => kept,
     };
+    let mut kept = kept;
+    length::fill(&mut kept.limits.windows);
     let status = match &kept {
         _ if is_served || !tells => QuotaStatus::Unsupported,
         _ if is_unwanted || forbidden.is_some() => QuotaStatus::Disabled,

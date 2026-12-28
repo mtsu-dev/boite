@@ -1,20 +1,24 @@
 //! The conversation on screen: what was said in it, and what the core tells of it while it is.
 
-use super::{Said, changes::put, page, readable};
+use super::{Said, Threads, changes::put, page, readable};
 use crate::{
+    pictures::{Came, Picture},
     shown::{Frame, Held, Which},
     team::Team,
     toasts::files::Moved,
 };
 use api::{
-    MessageId, ThreadId, TurnId,
-    activity::{Activity, ActivityKind, Course, Suggestion},
+    MessageId, RunId, ThreadId, TurnId,
+    activity::{Activity, ActivityKind, Course, CourseStatus, Suggestion},
     messages::{self, Head, MessageState, Part, Role},
     pulls::LinkedPullRequest,
-    threads::{BackgroundRecord, BackgroundTask, Command, Snapshot},
+    team::{Child, Native},
+    threads::{BackgroundRecord, BackgroundTask, Command, Snapshot, Thread},
     trace::{MemoryEvent, MemoryNews},
-    turns::{Turn, TurnStatus},
+    turns::{Turn, TurnStatus, unmarked},
+    workflows::Run,
 };
+use egui::{ColorImage, Vec2};
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
@@ -38,8 +42,17 @@ pub struct Conversation {
     pub suggestion: Option<Suggestion>,
     /// The pull requests it is about.
     pub pulls: Vec<LinkedPullRequest>,
-    /// The subagents it gave work to.
+    /// The subagents it gave work to, and the steps of its workflows.
     pub team: Option<Team>,
+    /// What the core said of them, last.
+    pub told: Vec<(Thread, Child)>,
+    /// Those that its provider runs by itself.
+    pub natives: Vec<Native>,
+    /// Its workflows, the first one first, and another number at each change of them.
+    pub runs: Vec<Run>,
+    pub flows: u64,
+    /// The conversation of each of their steps, with the workflow it is of.
+    pub steps: HashMap<ThreadId, RunId>,
     /// They are paused: none begins until a person lets them go on.
     pub paused: bool,
     /// It writes to no other conversation, and hears none, until a person lets it.
@@ -51,6 +64,8 @@ pub struct Conversation {
     pub files: HashMap<Which, Held>,
     /// The pages that its agent published, as they stand in its answers.
     pub frames: HashMap<Which, Frame>,
+    /// The size of each picture of shapes, which only what draws it knows. It has none when it was given up.
+    pub shapes: HashMap<Which, Option<Vec2>>,
 }
 
 /// What its agent set itself to do, and what it left running in the background.
@@ -79,9 +94,28 @@ pub struct Message {
     pub revision: u64,
     /// The one of the last change that was not a word more: what was done in it is read again.
     pub done: u64,
+    /// The same, but for the words of a thought too: where the parts stand is read again.
+    pub made: u64,
 }
 
-fn revision() -> u64 {
+/// What a change did to a message.
+enum Did {
+    /// Its words are others.
+    Said,
+    /// A thought that was there already goes on.
+    Thought,
+    Made,
+}
+
+/// The messages before those that are known, with their turns, and before which there is more.
+pub struct Older {
+    pub messages: Vec<Message>,
+    pub turns: Vec<Turn>,
+    pub before: Option<MessageId>,
+}
+
+/// Another number each time, never used before.
+pub fn revision() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(0);
     LAST.fetch_add(1, Relaxed) + 1
 }
@@ -100,6 +134,11 @@ impl From<Snapshot> for Conversation {
             suggestion: shown.suggestion,
             pulls: Vec::new(),
             team: None,
+            told: Vec::new(),
+            natives: Vec::new(),
+            runs: Vec::new(),
+            flows: 0,
+            steps: HashMap::new(),
             paused: false,
             cut: false,
             doing: Doing {
@@ -111,6 +150,7 @@ impl From<Snapshot> for Conversation {
             stopped: shown.memory_events.into_iter().rfind(killed),
             files: HashMap::new(),
             frames: HashMap::new(),
+            shapes: HashMap::new(),
         }
     }
 }
@@ -134,12 +174,18 @@ impl Conversation {
             suggestion: None,
             pulls: Vec::new(),
             team: None,
+            told: Vec::new(),
+            natives: Vec::new(),
+            runs: Vec::new(),
+            flows: 0,
+            steps: HashMap::new(),
             paused: false,
             cut: false,
             doing: Doing::default(),
             stopped: None,
             files: HashMap::new(),
             frames: HashMap::new(),
+            shapes: HashMap::new(),
         }
     }
 
@@ -150,9 +196,12 @@ impl Conversation {
 
     pub(super) fn hear(&mut self, said: Said) {
         match said {
-            Said::Older(mut older, before) => {
-                older.append(&mut self.messages);
-                (self.messages, self.before) = (older, before);
+            Said::Older(mut older) => {
+                older.messages.append(&mut self.messages);
+                // A turn cut by the page is known already, and better.
+                older.turns.retain(|turn| self.turns.iter().all(|known| known.id != turn.id));
+                older.turns.append(&mut self.turns);
+                (self.messages, self.turns, self.before) = (older.messages, older.turns, older.before);
             }
             Said::Message(message) => {
                 self.taken = None;
@@ -163,13 +212,15 @@ impl Conversation {
                 self.change(delta.message_id, |message| match message.parts.get_mut(delta.part_index) {
                     Some(Part::Text(part)) => {
                         part.text.push_str(&delta.text);
-                        false
+                        Did::Said
                     }
                     Some(Part::Thinking(part)) => {
+                        // Its first words have it show.
+                        let shows = !part.text.trim().is_empty();
                         part.text.push_str(&delta.text);
-                        true
+                        if shows { Did::Thought } else { Did::Made }
                     }
-                    _ => false,
+                    _ => Did::Said,
                 });
             }
             Said::Part(message, index, part) => {
@@ -178,20 +229,20 @@ impl Conversation {
                         Some(known) => *known = *part,
                         None => message.parts.push(*part),
                     }
-                    true
+                    Did::Made
                 });
             }
             Said::Ended(ended) => {
                 self.change(ended.message_id, |message| {
                     message.head.state = ended.state;
-                    false
+                    Did::Said
                 });
             }
             Said::Turn(turn) => {
                 // Its messages show what is over with it, and the last one how long it took.
                 let now = revision();
                 let its = self.messages.iter_mut().filter(|message| message.head.turn_id == turn.id);
-                its.for_each(|message| (message.revision, message.done) = (now, now));
+                its.for_each(|message| (message.revision, message.done, message.made) = (now, now, now));
                 put(&mut self.turns, *turn, |turn| turn.id);
             }
             Said::Switched(now) => {
@@ -219,8 +270,22 @@ impl Conversation {
             Said::Team(team) => {
                 let config = &team.config;
                 self.paused = team.root_thread_id == self.thread && config.enabled && config.paused;
-                let before = self.team.take();
-                self.team = Team::of(self, &team, before);
+                // Of a subagent, it is the team that it is in: those of its provider are not its own.
+                let is_own = team.root_thread_id == self.thread;
+                self.natives = if is_own { team.native_agents } else { Vec::new() };
+                self.told =
+                    team.agents.into_iter().filter_map(|child| Some((child.thread.read().ok()?, child))).collect();
+            }
+            Said::Runs(mut runs) => {
+                runs.retain(|run| run.root_thread_id == self.thread);
+                runs.sort_by_key(|run| run.created_at.0);
+                let steps = runs.iter().flat_map(|run| run.nodes.iter().map(move |node| (run.id, node)));
+                let steps = steps.flat_map(|(run, node)| {
+                    let before = node.previous.iter().flatten().chain(&node.instances);
+                    before.filter_map(move |one| Some((one.thread_id?, run)))
+                });
+                self.steps = steps.collect();
+                (self.runs, self.flows) = (runs, revision());
             }
             Said::Cut(cut) => self.cut = cut,
             Said::File(which, held) => {
@@ -230,6 +295,7 @@ impl Conversation {
                 }
                 self.again(which.0);
             }
+            Said::Film(which) => self.again(which.0),
             Said::Frame(which, frame) => {
                 self.frames.insert(which, frame);
                 self.again(which.0);
@@ -242,15 +308,33 @@ impl Conversation {
         }
     }
 
-    /// Changes a message, and says whether more than its words did.
-    fn change(&mut self, id: MessageId, change: impl FnOnce(&mut Message) -> bool) {
+    /// Has those who work for it as the list of conversations has them.
+    pub fn follow(&mut self, threads: &Threads) {
+        let before = self.team.take();
+        self.team = Team::of(self, threads.iter(), before);
+    }
+
+    /// Changes a message, and follows what that did to it.
+    fn change(&mut self, id: MessageId, change: impl FnOnce(&mut Message) -> Did) {
         // The one that changes is nearly always the last.
         if let Some(message) = self.messages.iter_mut().rfind(|message| message.head.id == id) {
-            let done = change(message);
+            let did = change(message);
             message.revision = revision();
-            if done {
+            if !matches!(did, Did::Said) {
                 message.done = message.revision;
             }
+            if matches!(did, Did::Made) {
+                message.made = message.revision;
+            }
+        }
+    }
+
+    /// Lays one of shapes out as large as it is, or as another file when it cannot be drawn.
+    pub fn drew(&mut self, picture: Picture, came: &Came) {
+        let which = (picture.message, picture.part);
+        let size = came.image.as_ref().map(ColorImage::source_size);
+        if came.shapes.is_some() && picture.document.is_none() && self.shapes.insert(which, size) != Some(size) {
+            self.again(which.0);
         }
     }
 
@@ -276,17 +360,20 @@ impl Conversation {
         self.messages.iter().find(said).map(|message| message.head.id)
     }
 
-    /// The last thing its agent said.
-    pub fn answer(&self) -> Option<String> {
+    /// All that its agent said in the last turn where it said something. What a mochi writes for the core is not in it.
+    pub fn answer(&self, is_of_mochi: bool) -> Option<String> {
         let said = |message: &Message| {
-            let words = message
-                .parts
-                .iter()
-                .filter_map(|part| if let Part::Text(text) = part { Some(&*text.text) } else { None });
-            let words = words.collect::<Vec<_>>().join("\n");
-            (message.head.role == Role::Assistant && !words.trim().is_empty()).then_some(words)
+            let words = message.parts.iter().filter_map(|part| match part {
+                Part::Text(text) if is_of_mochi => Some(unmarked(&text.text).trim().to_string()),
+                Part::Text(text) => Some(text.text.trim().to_string()),
+                _ => None,
+            });
+            words.filter(|words| !words.is_empty()).collect::<Vec<_>>()
         };
-        self.messages.iter().rev().find_map(said)
+        let answers = self.messages.iter().filter(|message| message.head.role == Role::Assistant);
+        let turn = answers.clone().rfind(|message| !said(message).is_empty())?.head.turn_id;
+        let all = answers.filter(|message| message.head.turn_id == turn).flat_map(said);
+        Some(all.collect::<Vec<_>>().join("\n\n"))
     }
 
     /// The place of a message among those that are known.
@@ -297,12 +384,18 @@ impl Conversation {
     pub fn running(&self) -> Option<&Turn> {
         self.turns.iter().find(|turn| turn.status == TurnStatus::Running)
     }
+
+    /// Whether there is something to stop: a turn, or a goal or a loop between two of them.
+    pub fn is_going(&self) -> bool {
+        let is_on = |kind| self.doing.course(kind).is_some_and(|course| course.status == CourseStatus::Active);
+        self.running().is_some() || is_on(ActivityKind::Goal) || is_on(ActivityKind::Loop)
+    }
 }
 
 impl From<messages::Message> for Message {
     fn from(message: messages::Message) -> Self {
         let revision = revision();
-        Self { head: message.head, parts: readable(&message.parts), revision, done: revision }
+        Self { head: message.head, parts: readable(&message.parts), revision, done: revision, made: revision }
     }
 }
 
@@ -316,7 +409,8 @@ impl Message {
 mod tests {
     use super::*;
     use crate::store::Store;
-    use api::{Json, Time, messages::Text};
+    use api::{AccountId, Json, Time, messages::Text};
+    use serde_json::json;
 
     fn message(thread: ThreadId, state: MessageState, text: &str) -> messages::Message {
         let turn_id = TurnId::new();
@@ -363,12 +457,55 @@ mod tests {
         assert!(store.open.as_ref().unwrap().messages[0].streams());
     }
 
+    /// What a conversation shows is read again as a whole when a part begins to show, not at each word of it.
+    #[test]
+    fn a_thought_shows_from_its_first_words_on() {
+        let (thread, mut store) = open(Vec::new());
+        let thought = json!({ "type": "thinking", "text": "" });
+        let mut coming = message(thread, MessageState::Streaming, "One");
+        coming.parts = vec![serde_json::from_value(thought).unwrap()];
+        let id = coming.head.id;
+        store.said(thread, Said::Message(Box::new(coming)));
+        let mut hears = |text: &str| {
+            let text = text.to_string();
+            store.said(thread, Said::Delta(messages::Delta { thread_id: thread, message_id: id, part_index: 0, text }));
+            let message = &store.open.as_ref().unwrap().messages[0];
+            (message.made, message.done)
+        };
+        let nothing = hears(" ");
+        let first = hears("I look");
+        assert!(first.0 > nothing.0, "its first words");
+        let more = hears(" at it");
+        assert_eq!(more.0, first.0);
+        assert!(more.1 > first.1, "its own words are laid out again");
+    }
+
     #[test]
     fn older_messages_go_before_the_known_ones() {
         let (thread, mut store) = open(Vec::new());
         store.said(thread, Said::Message(Box::new(message(thread, MessageState::Complete, "new"))));
-        store.said(thread, Said::Older(vec![message(thread, MessageState::Complete, "old").into()], None));
+        let messages = vec![message(thread, MessageState::Complete, "old").into()];
+        store.said(thread, Said::Older(Older { messages, turns: Vec::new(), before: None }));
         assert_eq!((said(&store, 0), said(&store, 1)), (vec!["old"], vec!["new"]));
+    }
+
+    #[test]
+    fn older_turns_come_too_and_never_in_place_of_a_known_one() {
+        let turn = |id: TurnId, status: &str| -> Turn {
+            let execution = json!({ "providerId": "echo", "accountId": AccountId::new(), "model": null, "effort": null,
+                "speed": null, "permissionMode": "default", "sessionId": null, "sessionGeneration": 0,
+                "selectionVersion": 0, "operation": null });
+            let turn = json!({ "id": id, "threadId": ThreadId::new(), "status": status, "queuedAt": 0, "startedAt": 0,
+                "finishedAt": null, "usage": null, "error": null, "execution": execution });
+            serde_json::from_value(turn).unwrap()
+        };
+        let (thread, mut store) = open(Vec::new());
+        let (old, cut) = (TurnId::new(), TurnId::new());
+        store.open.as_mut().unwrap().turns = vec![turn(cut, "done")];
+        let turns = vec![turn(old, "done"), turn(cut, "running")];
+        store.said(thread, Said::Older(Older { messages: Vec::new(), turns, before: None }));
+        let known: Vec<_> = store.open.as_ref().unwrap().turns.iter().map(|turn| (turn.id, turn.status)).collect();
+        assert_eq!(known, [(old, TurnStatus::Done), (cut, TurnStatus::Done)]);
     }
 
     #[test]

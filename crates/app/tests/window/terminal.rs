@@ -226,3 +226,22 @@ fn a_flood_leaves_the_window_at_its_rate() {
     }
     eprintln!("50 MB in {took:?}");
 }
+
+#[test]
+fn a_shell_leaves_the_window_the_keys_that_mean_nothing_in_it() {
+    let Some(core) = Core::among("shell-keys", 0, plain) else { return };
+    for (title, says) in [("One", "The first word"), ("Two", "The second word")] {
+        core.rests(core.conversation(title, says));
+    }
+    let mut window = core.window();
+    window.click("One");
+    window.see("The first word");
+    window.drawer();
+    // A letter with Ctrl is for what runs there.
+    let ctrl = if cfg!(target_os = "macos") { Modifiers::CTRL } else { Modifiers::COMMAND };
+    window.key(ctrl, Key::K);
+    window.harness.run_steps(3);
+    assert!(window.harness.query_by_role(Role::TextInput).is_none(), "the search opened over a shell");
+    window.key(Modifiers::ALT, Key::Num1);
+    window.see("The second word");
+}

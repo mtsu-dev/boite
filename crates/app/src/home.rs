@@ -9,15 +9,15 @@ use crate::{
     drafts::Wish,
     palette::Line,
     sheet::{Look, meta, press},
-    spelling::answers,
     texts::Text,
     theme::{Ground, RADIUS_MD, TITLEBAR, Theme, icon},
     welcome::first,
     words::Words,
 };
 use api::projects::{Project, ProjectKind};
-use egui::{Id, Pos2, Rect, Role, Sense, Shape, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use egui::{Color32, Id, Pos2, Rect, Role, Sense, Shape, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use sentence::Sentence;
+use std::iter;
 
 const DRAFTS: Text = Text("Drafts", "Brouillons");
 const DRAFTS_ABOUT: Text = Text(
@@ -101,7 +101,8 @@ pub fn incognito(ui: &Ui, view: &View, right: f32, orders: &mut Vec<Order>) {
     let place = Rect::from_min_size(pos2(right - size.x, TITLEBAR / 2.0 - 15.0), size);
     let pressed = press(ui, Id::unique("incognito"), place, name, Look::Drawn, theme);
     ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_toggled(on.into()));
-    let ground = theme.seen(ui.ctx(), Ground::Frame, place.center());
+    // A material shows through the frame, and no patch of a plain colour is laid on it.
+    let ground = if theme.glass { Color32::TRANSPARENT } else { theme.seen(ui.ctx(), Ground::Frame, place.center()) };
     let ground = if on || pressed.hovered() { ground.blend(theme.active) } else { ground };
     ui.painter().rect_filled(place, RADIUS_MD, ground);
     let mark = set.icon(icon::MASK, 16.0, ink);
@@ -140,7 +141,7 @@ pub fn private(ui: &Ui, view: &View, right: f32) -> f32 {
 
 /// Where a new conversation can begin on a machine, for the search: the drafts first, then the projects. What is written
 /// goes along.
-pub fn places<'a>(view: &View<'a>, projects: Vec<Line<'a>>, written: &str) -> Vec<Line<'a>> {
+pub fn places<'a>(view: &View<'a>, projects: Vec<Line<'a>>) -> Vec<Line<'a>> {
     let words = view.set.words;
     let settles = |project| {
         let wish = if view.is_front() { Wish::Settle(project) } else { Wish::Hand(view.seat, project) };
@@ -155,13 +156,12 @@ pub fn places<'a>(view: &View<'a>, projects: Vec<Line<'a>>, written: &str) -> Ve
         ..Line::default()
     };
     let own = projects.into_iter().filter(|line| line.project.is_none_or(|project| project.kind.is_none()));
-    let drafts = Some(drafts).filter(|line| answers(line.title, written));
     let now = view.project().filter(|_| view.is_front());
     let own = own.map(|line| {
         let project = line.project.map(|project| project.id);
         Line { on: project == now, order: settles(project), ..line }
     });
-    drafts.into_iter().chain(own).collect()
+    iter::once(drafts).chain(own).collect()
 }
 
 /// The core has one name for the drafts, and a person reads it in their language wherever a project is said.

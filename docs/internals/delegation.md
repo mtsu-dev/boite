@@ -153,14 +153,14 @@ tick per phase; a click opens its graph. The components are
 
 While the thread waits on work it sent, one quiet line stands above the
 composer card, outside it, in the same words on a desktop and a phone: a
-spinner, "Waiting on 4 subagents" (or workflows, or both; "· 1 queued" follows
-with queued messages), their names in muted ink cut at a word (a phone cuts
-them earlier, never drops them while a word fits), and at the right a Stop
+spinner, one mark per provider, "Waiting on 4 subagents", or the name of the
+only one, and at the right a Stop
 that names what it stops: "Stop
 subagents" or "Stop workflows" for the work it sent, "Stop all" when it also
 ends the turn, its tooltip saying the rest. A press on the counts unfolds one
-row per subagent and workflow, each opening it, then the queued messages with
-their Edit and Delete. A provider's own running subagents count in it, and
+row per subagent and workflow, each opening it, a workflow's steps under its
+own row. The number is the badge's (`workingChildren`): the steps of a
+workflow count, the workflow does not. A provider's own running subagents count in it, and
 Stop ends the turn that runs them. An agent a command started follows its own
 process: it counts too, but the line offers no Stop for it alone. A
 subagent's own conversation counts only the children it started, never itself

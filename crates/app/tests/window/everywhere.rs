@@ -6,7 +6,7 @@ use super::{
     unlost::types,
 };
 use app::App;
-use egui::{Key, Modifiers, accesskit::Role};
+use egui::{Event, Key, Modifiers, accesskit::Role};
 use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
@@ -54,8 +54,9 @@ fn the_search_finds_what_is_on_every_machine() {
     window.click("Here");
     window.see("Hello from here");
     window.seek("cellar");
-    // The last of what has this name: the conversations come before their project.
-    window.press("Cellar");
+    // What has this very name comes first, before the conversations that are in it.
+    window.until("the project", |window| window.query_all_by_role_and_label(Role::Button, "Cellar").count() > 1);
+    window.key(Modifiers::NONE, Key::Enter);
     window.see("Back to results");
     window.until("the one conversation of the project", |window| {
         window.query_all_by_role_and_label(Role::Button, "Cellar 0").next().is_some()
@@ -104,6 +105,31 @@ fn a_new_conversation_goes_to_a_project_of_another_machine() {
     window.click("New conversation");
     window.see("Project: site");
     assert_eq!(written(&window), "");
+}
+
+#[test]
+fn the_best_answer_of_all_machines_is_the_first_project() {
+    let Some((core, other)) = pair("best") else { return };
+    core.rests(core.conversation("Here", "Hello from here"));
+    core.quiet("Wine cellar", 0);
+    other.rests(other.conversation("There", "Hello from there"));
+    other.quiet("Cellar", 0);
+    let mut window = core.window();
+    window.see("There");
+    window.see("Project: site");
+    types(&mut window, "Look at this");
+    window.key(Modifiers::COMMAND, Key::F);
+    window.until("the search", |window| window.query_by_role(Role::TextInput).is_some());
+    window.harness.run_steps(2);
+    window.harness.event(Event::Text("cellar".into()));
+    window.harness.step();
+    assert!(says(&window.harness, "Cellar", "Attic"), "it says which machine each is on");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.see("Project: Cellar");
+    window.until("what was written, there", |window| {
+        let field = window.query_by_role(Role::MultilineTextInput);
+        field.and_then(|field| field.value()).as_deref() == Some("Look at this")
+    });
 }
 
 #[test]
@@ -249,10 +275,9 @@ fn a_person_sees_what_was_spent_on_every_machine_or_on_one() {
     window.reach("Task manager");
     let away = |window: &Harness<App>| window.query_all_by_label("Switched off or out of reach").count();
     window.until("the one that is away", |window| away(window) == 1);
-    window.see("Nothing is running right now.");
-    window.press("Machine: ");
-    window.take(Role::CheckBox, "Attic");
-    window.until("the agents of the one that is away", |window| away(window) == 2);
+    window.see("1 of 2 machines online");
+    window.reach("Show the agents on Attic");
+    window.see("Machine disconnected");
 }
 
 #[test]

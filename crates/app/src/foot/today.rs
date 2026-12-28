@@ -11,7 +11,7 @@ use crate::{
             sums::{Sum, Summary, colour, edges},
         },
     },
-    popover::Popover,
+    popover::{Popover, Pulled},
     store::News,
     texts::Text,
     theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
@@ -45,7 +45,10 @@ pub fn under(view: &View, button: &Response, orders: &mut Vec<Order>) {
         title: words.say(TODAY),
         wide: WIDE,
         end: None,
+        near: None,
+        busy: false,
         foot: Some((words.say(Page::Usage.name()), Order::Setting(Page::Usage, None))),
+        pulled: Some((Pulled::Today, view.store.talls)),
     };
     popover.show(button, set, orders, |ui, orders| {
         if menu::opens(ui, "today") {

@@ -32,17 +32,24 @@ pub fn tile(painter: &Painter, place: Rect, theme: &Theme) {
     painter.rect_filled(side, corners, theme.frame);
     painter.circle_filled(pos2(side.center().x, side.top() + wide * 0.155), wide * 0.035, theme.accent);
     let inside = Rect::from_min_max(
-        pos2(side.right() + wide * 0.064, place.top() + wide * 0.064),
-        place.max - vec2(wide * 0.064, wide * 0.056),
+        pos2(side.right() + wide * 0.08, place.top() + wide * 0.08),
+        place.max - vec2(wide * 0.08, wide * 0.07),
     );
-    let font = Theme::text(Face::Title, wide * 0.17, theme.foreground).font_id;
-    painter.text(inside.min - vec2(0.0, wide * 0.03), egui::Align2::LEFT_TOP, SAMPLE, font, theme.foreground);
+    // The line of the web interface is as high as its letters, from the top of what is inside.
+    let font = Theme::text(Face::Title, wide * 0.21, theme.foreground).font_id;
+    let middle = inside.min + vec2(0.0, wide * 0.105);
+    painter.text(middle, egui::Align2::LEFT_CENTER, SAMPLE, font, theme.foreground);
     for (nth, ink) in [theme.success, theme.live, theme.danger].into_iter().enumerate() {
-        let at = inside.right_top() + vec2(-wide * 0.022, wide * (0.03 + 0.064 * nth as f32));
-        painter.circle_filled(at, wide * 0.022, ink);
+        let at = inside.right_top() + vec2(-wide * 0.0275, wide * (0.0375 + 0.08 * nth as f32));
+        painter.circle_filled(at, wide * 0.0275, ink);
     }
-    let bar = inside.with_min_y(inside.bottom() - wide * 0.112);
-    writes(painter, bar, (theme.surface_2, theme.foreground.gamma_multiply(0.16)), theme);
+    let bar = inside.with_min_y(inside.bottom() - wide * 0.14);
+    let edge = Theme::hairline(theme.foreground.gamma_multiply(0.16));
+    painter.rect(bar, bar.height() / 2.0, theme.surface_2, edge, StrokeKind::Inside);
+    let line = vec2((bar.width() - wide * 0.07) * 0.45, 2.0);
+    let line = Rect::from_min_size(bar.left_center() + vec2(wide * 0.05, -1.0), line);
+    painter.rect_filled(line, 1, theme.foreground.gamma_multiply(0.4));
+    painter.circle_filled(bar.right_center() - vec2(wide * 0.07, 0.0), wide * 0.05, theme.accent);
     painter.rect_stroke(place, RADIUS_SM, Theme::hairline(theme.edge), StrokeKind::Inside);
 }
 

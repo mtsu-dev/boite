@@ -8,13 +8,13 @@ mod requests;
 mod threads;
 
 pub use news::{Change, News, Said};
-pub use open::{Conversation, Doing, Message};
+pub use open::{Conversation, Doing, Message, Older, revision};
 pub use requests::{Request, Which};
 pub use threads::Threads;
 
 use crate::{
     chords::Chords,
-    desk::away::Away,
+    desk::{away::Away, material::Material},
     drafts::Entry,
     facts::Facts,
     habits::{Control, Hidden},
@@ -23,6 +23,7 @@ use crate::{
     mochis::{Mochi, moves::Moves},
     order::spoken,
     panel::{Asides, Typed},
+    popover::Talls,
     presence::Presence,
     terminal::Shells,
     theme::Fonts,
@@ -63,6 +64,8 @@ pub struct Store {
     pub connected: bool,
     /// The contacts, while they are on.
     pub people: crate::people::People,
+    /// The core takes this window for a paired device, which may do less than its owner.
+    pub guest: bool,
     /// Why it is not, or why the core it is connected to says nothing.
     pub away: Away,
     /// That the window broke the last time, to say once the core is there.
@@ -80,6 +83,8 @@ pub struct Store {
     /// What the core is on, by its name.
     pub machine: String,
     pub os: String,
+    /// It is not this computer: its paths are read there, and never here.
+    pub afar: bool,
     /// What that core has and another may not, as it said when the window came to it.
     pub features: Map<String, Value>,
     /// How it follows the programs of an agent, in its words.
@@ -121,12 +126,16 @@ pub struct Store {
     pub shells: Shells,
     /// What is typed in the files and not saved.
     pub typed: Typed,
+    /// What can be put behind the window, for its person to choose from.
+    pub materials: &'static [Material],
     /// The canvas of designs is on.
     pub designs: bool,
     /// What is written elsewhere in the panel and not sent.
     pub aside: Asides,
     /// What is left of the model in use shows at the foot of the list.
     pub pinned: bool,
+    /// How tall a person made what the foot of the list opens.
+    pub talls: Talls,
     /// Whether the rope of the Whip is out. Nothing while there is no Whip.
     pub whip: Option<bool>,
     /// How many of its cracks the core counted since the window opened.
@@ -141,6 +150,8 @@ pub struct Store {
     pub presence: Presence,
     /// What the page in view asked for.
     pub facts: Facts,
+    /// How far the reading of the limits is.
+    pub limits: crate::limits::reads::Reads,
     /// The programs whose windows the agents of each project may see.
     pub allowed: HashMap<ProjectId, Result<api::windows::Allowed, String>>,
     /// The sign-ins that run, and how the last ones ended.
@@ -207,6 +218,7 @@ impl Store {
         mem::swap(&mut self.tray, &mut other.tray);
         mem::swap(&mut self.hidden, &mut other.hidden);
         mem::swap(&mut self.pinned, &mut other.pinned);
+        mem::swap(&mut self.talls, &mut other.talls);
         mem::swap(&mut self.mode, &mut other.mode);
         mem::swap(&mut self.problems, &mut other.problems);
         self.settings.extend(other.settings.remove_entry("window"));
@@ -232,6 +244,12 @@ impl Store {
         self.projects.iter().find(|project| project.kind == Some(ProjectKind::Drafts)).map(|project| project.id)
     }
 
+    /// Whether the core said its settings. Those of this window are there before: without the others, a switch would show
+    /// what nobody chose, and a press on it would write that down.
+    pub fn has_settings(&self) -> bool {
+        self.settings.keys().any(|key| key != "window")
+    }
+
     /// Whether the window has this button.
     pub fn shows(&self, control: Control) -> bool {
         !self.hidden.0.contains(&control)
@@ -247,6 +265,12 @@ impl Store {
             id = parent;
         }
         id
+    }
+
+    /// Whether a conversation is this one, or works for it at any depth.
+    pub fn is_under(&self, id: ThreadId, of: ThreadId) -> bool {
+        let parent = |id: &ThreadId| self.thread(*id).and_then(|thread| thread.parent_thread_id);
+        std::iter::successors(Some(id), parent).any(|id| id == of)
     }
 
     pub fn pull(&self, id: ThreadId) -> Option<&Badge> {

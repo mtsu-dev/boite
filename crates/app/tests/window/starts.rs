@@ -28,6 +28,8 @@ fn projects_at_rest_fold_under_what_they_are() {
     window.see("Inactive · 1");
     window.see("No conversations · 1");
     window.see("asleep 0");
+    // They slide to their places.
+    window.wait();
     assert!(window.height_of("asleep 0") > window.height_of("Asks"));
     window.gone("empty");
     window.click("No conversations · 1");

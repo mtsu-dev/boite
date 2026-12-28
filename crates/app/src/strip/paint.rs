@@ -4,8 +4,9 @@ use super::{LINE, LIT, Open, Stage, Strip, Turn};
 use crate::{
     app::Order,
     diff,
+    motion::takes,
     sheet::{Look, Setter, Sheet, meta, press},
-    texts::{STOPPED, Text},
+    texts::{SHOW_STEPS, STOPPED, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, Theme, icon},
     tool::About,
     wave::{self, End, Kind},
@@ -16,7 +17,6 @@ use egui::{Align2, Color32, Galley, Id, LayerId, Pos2, Rect, StrokeKind, pos2, t
 use std::sync::Arc;
 
 const ANSWERING: Text = Text("Answering", "Répond");
-const STEPS: Text = Text("Show the steps", "Voir les étapes");
 const UNFOLD_WAVE: Text = Text("Show the wave of this turn", "Voir l'onde de ce tour");
 const FOLD: Text = Text("Fold", "Replier");
 
@@ -37,7 +37,8 @@ impl Strip {
             painter.rect_filled(Rect::from_x_y_ranges(across, place.y_range().expand(4.0)), 5, theme.active);
         }
         let works = self.work.live && !on.turn.waits;
-        let lit = on.set.ctx.animate_bool_with_time(on.id().with("lit"), works || over || pointed.is_some(), LIT);
+        let (lit, time) = (works || over || pointed.is_some(), takes(on.set.ctx, LIT));
+        let lit = on.set.ctx.animate_bool_with_time(on.id().with("lit"), lit, time);
         let still = !self.work.live && self.settling(on.set.ctx, on.turn) >= 1.0;
         let shown = place.with_max_x(place.left() + (place.width() + 2.0) * unfolded);
         let painter = painter.with_clip_rect(painter.clip_rect().intersect(shown));
@@ -82,7 +83,7 @@ impl Strip {
         let Stage { ui, set, .. } = *on;
         let (next, name, icon) = match (self.open, whole) {
             (Open::Folded, false) => (Open::Wave, set.words.say(UNFOLD_WAVE), icon::CHEVRON_DOWN),
-            (Open::Folded | Open::Wave, _) => (Open::Steps(None), set.words.say(STEPS), icon::CHEVRON_DOWN),
+            (Open::Folded | Open::Wave, _) => (Open::Steps(None), set.words.say(SHOW_STEPS), icon::CHEVRON_DOWN),
             (Open::Steps(_), _) => (Open::Folded, set.words.say(FOLD), icon::CHEVRON_UP),
         };
         let chip = Rect::from_min_size(at, vec2(words.size().x + 40.0, LINE));
@@ -112,7 +113,7 @@ impl Strip {
         let rect = Rect::from_min_size(at + vec2(left, 0.0), card.size);
         let painter = set.ctx.layer_painter(LayerId::new(egui::Order::Tooltip, Id::unique("moment")));
         painter.add(set.theme.shadow().as_shape(rect, RADIUS_LG));
-        painter.rect(rect, RADIUS_LG, set.theme.surface_2, Theme::hairline(set.theme.edge), StrokeKind::Inside);
+        painter.rect(rect, RADIUS_LG, set.theme.overlay(), Theme::hairline(set.theme.edge), StrokeKind::Inside);
         card.paint(&painter, rect.min);
     }
 
@@ -142,7 +143,7 @@ impl Strip {
             let said = set.text(said, Theme::text(Face::Text, TEXT_BODY, theme.muted), most - 26.0);
             card.text(pos2(13.0, 38.0), said);
         }
-        card.size.x = head.max(card.size.x + 13.0).clamp(240.0, most);
+        card.size.x = head.max(card.size.x + 13.0).max(240.0).min(most);
         card.mark(Align2::RIGHT_CENTER, pos2(card.size.x - 13.0, 21.0), right);
         card.size.y = (card.size.y + 10.0).max(42.0);
         card

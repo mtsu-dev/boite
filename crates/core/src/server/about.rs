@@ -53,6 +53,7 @@ fn features() -> Map<String, serde_json::Value> {
         "threadListPages",
         "archivedThreads",
         "unlinkedSessions",
+        "resumeAfterAbsence",
         "attachmentUploads",
         "sharedUploads",
         "browserStream",
@@ -126,7 +127,7 @@ mod tests {
     use std::{collections::BTreeSet, fs};
 
     /// What the TypeScript core never learned to do.
-    const ONLY_HERE: [&str; 3] = ["chunkedRequests", "sharedUploads", "unlinkedSessions"];
+    const ONLY_HERE: [&str; 4] = ["chunkedRequests", "resumeAfterAbsence", "sharedUploads", "unlinkedSessions"];
 
     /// The clients show a part of the interface only to a core that says it has it, so nothing fails without the word.
     #[test]

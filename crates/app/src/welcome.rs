@@ -94,7 +94,7 @@ impl Welcome {
     pub fn show(&mut self, ui: &mut Ui, view: &View, place: Rect, orders: &mut Vec<Order>) -> bool {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
         ui.painter().add(theme.shadow().as_shape(place, RADIUS_LG));
-        ui.painter().rect(place, RADIUS_LG, theme.surface_2, Theme::hairline(theme.over_edge()), StrokeKind::Inside);
+        ui.painter().rect(place, RADIUS_LG, theme.overlay(), Theme::hairline(theme.over_edge()), StrokeKind::Inside);
         let head = place.with_max_y(place.top() + HEAD);
         let label = meta(set, words.say(LABEL), theme.muted);
         mark(ui, head.left_center() + vec2(26.0, 0.0), theme.muted);

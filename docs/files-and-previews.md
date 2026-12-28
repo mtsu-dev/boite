@@ -77,16 +77,20 @@ most 512 MB.
   the agent edits or deletes the original, and after a restart.
 - A paired phone downloads it too.
 
-When the agent puts a local image on a line of its own in a reply, Boite
-copies it from the thread's folder as the reply finishes. You can open the
-image on your phone even if the original changes. A missing file, an image
-outside the folder or a web address stays a link. Examples in fenced blocks and inline code
-stay as code. Boite skips automatic copies in incognito conversations,
-shared threads, councils and subagent replies.
+When the agent names a picture, a video or a sound in a reply, Boite copies
+it as soon as that line is written and draws it there, or under the
+paragraph, the list entry or the table that speaks of it. The copy stays on
+your phone and in the conversation even if the original changes. The file can
+be in the thread's folder or anywhere else on a disk of the machine the agent
+works on, such as a screenshot in `/tmp`. Boite checks that it is what its name
+says, and never reads a network share for this. One turn can copy 40 files and
+256 MB.
 
-If Claude points to a screenshot outside the folder, Boite can ask it once
-to attach a copy before finishing. This can use another model request.
-Boite itself never reads the outside file to make the preview.
+In the desktop app, a picture that cannot be shown has a small card with its
+name and the reason, never a bare link. Press the card to look for the file.
+Examples in code stay as code. Boite makes no copy in incognito conversations,
+councils and subagent replies, and none from outside the folder in work done
+for a contact.
 
 Relative paths start at the thread's folder. If the agent works in a
 subfolder, include that folder in the path or use an absolute path.
@@ -146,8 +150,9 @@ file is not there loses its underline.
   instead of guessing.
 - Copying a selection keeps paths as the agent wrote them. A Markdown link
   with its own label keeps that label. To get its path, use Copy path.
-- An image hosted on the web stays a link, so reading an answer contacts no
-  site.
+- An image hosted on the web is never loaded by itself, so reading an answer
+  contacts no site. The desktop app shows a card that opens it when you press
+  it; a browser shows a link.
 
 Turned off, file links stay plain text and PDFs lose their preview. Files the
 agent sent stay downloadable.

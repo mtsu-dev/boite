@@ -35,7 +35,10 @@ impl Muse {
                     }
                 }
                 // Muse has read it.
-                Some("userMessage") => self.turn.added.retain(|added| item["commandId"] != *added.order),
+                Some("userMessage") => {
+                    let read = self.turn.added.extract_if(.., |added| item["commandId"] == *added.order);
+                    out.events.extend(read.filter_map(|added| added.prompt.added).map(Event::Taken));
+                }
                 _ => self.call(item, method == "item/started", out),
             },
             _ => {}

@@ -88,7 +88,8 @@ fn brains(form: &mut Form, root: &Root) {
         let mark = form.entrust(name);
         form.orders.push(Order::hands::<SetRoot>(mark, RootParams { path: Some(path) }, |_| News::Done));
     }
-    if form.button("", "", words.say(CHOOSE), Look::Outline) {
+    // The window of the system shows the folders of this computer alone.
+    if !form.view.store.afar && form.button("", "", words.say(CHOOSE), Look::Outline) {
         form.orders.push(choose(&found));
     }
     keep(form.ui.ctx(), form.view.store, id, found);

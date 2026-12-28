@@ -132,7 +132,8 @@ fn window(id: &str, usual: u64, seen: &Value) -> Option<Window> {
         minutes => format!("{} hours", minutes as f64 / 60.0),
     };
     let resets_at = seen["resetsAt"].as_i64().map(|seconds| Time(seconds * 1000));
-    Some(Window { id: id.into(), label, used_percent, resets_at, primary: None, outside_percent: None })
+    let duration_ms = seen["windowDurationMins"].as_i64().map(|minutes| minutes * 60_000);
+    Some(Window { id: id.into(), label, used_percent, resets_at, duration_ms, primary: None, outside_percent: None })
 }
 
 /// What a failure calls for: its code says, or else the sentence Codex writes for that code.
@@ -150,6 +151,8 @@ fn failure(error: &Value, resets_at: Option<i64>) -> Outcome {
         Failure::Limit { resets_at }
     } else if code == "unauthorized" || status == Some(401) || says("401 Unauthorized") {
         Failure::SignedOut
+    } else if status == Some(402) {
+        Failure::Unpaid
     } else if ["serverOverloaded", "rateLimitExceeded", "internalServerError"].contains(&code)
         || status.is_some_and(|status| status == 429 || status >= 500)
         || says("Selected model is at capacity")

@@ -11,18 +11,17 @@ use crate::{
 use api::{Time, threads::Thread};
 use egui::{Id, Pos2, Rect, Ui, pos2, vec2};
 
-/// How many subagents are at work or wait, up to that point. A press shows each of them under the row. Says whether it
+/// How many subagents did not end, up to that point. A press shows each of them under the row. Says whether it
 /// was pressed, and where what comes before it ends.
 pub fn crew(ui: &Ui, view: &View, thread: &Thread, (row, open): (&Row, bool), right: Pos2) -> (bool, Pos2) {
     let (set, theme) = (view.set, view.set.theme);
-    let shown = if row.crew > 0 { row.crew } else { row.asking };
-    if shown == 0 || is_stale(view, row) {
+    if row.crew == 0 || is_stale(view, row) {
         return (false, right);
     }
     let ink = if row.asking > 0 { theme.live } else { theme.accent_text };
-    let count = set.line(shown.to_string(), Theme::text(Face::Title, 12.0, ink), f32::INFINITY);
+    let count = set.line(row.crew.to_string(), Theme::text(Face::Title, 12.0, ink), f32::INFINITY);
     let place = Rect::from_min_max(right - vec2(count.size().x + 23.0, 8.0), right + vec2(0.0, 8.0));
-    let said = set.words.crew(shown, row.crew == 0);
+    let said = set.words.crews(row.crew, row.asking);
     // What it takes is taller than what is seen of it.
     let pressed = press(ui, Id::unique(("crew", thread.id)), place.expand2(vec2(2.0, 6.0)), &said, Look::Drawn, theme);
     let pressed = pressed.on_hover_text(&said);

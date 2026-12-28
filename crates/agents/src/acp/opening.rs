@@ -247,7 +247,6 @@ impl Acp {
             // Those are for agents that take them as they start, which hear of a limit by a variable here.
             suggests: false,
             sums_up: false,
-            attaches: false,
             is_brief: false,
             compaction: None,
             // An agent that it started may still be there, unseen, and would go with this process.

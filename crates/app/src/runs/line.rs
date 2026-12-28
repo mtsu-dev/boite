@@ -64,8 +64,15 @@ impl<'a> Line<'a> {
 
     /// How long it took, or a clock and an arc while it goes on.
     pub(super) fn time(&mut self, from: Option<Time>, to: Option<Time>, live: bool, open: bool) {
-        let Some(from) = from else { return };
         let (set, left) = (self.set, self.right + 8.0);
+        let Some(from) = from else {
+            // Nothing says since when, but it goes on all the same.
+            if live {
+                self.sheet.spin(pos2(left + 6.0, MIDDLE));
+                self.right = left + 12.0;
+            }
+            return;
+        };
         if live {
             self.sheet.clock(set, Align2::LEFT_CENTER, pos2(left, MIDDLE), from, true);
             // As wide as an hour in digits, for what follows to stay in place.

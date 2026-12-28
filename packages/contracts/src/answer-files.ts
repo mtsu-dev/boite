@@ -92,7 +92,9 @@ function slashes(path: string): string {
  * `<`, `>`, `:`, line breaks and edge spaces encoded (`placeLine`), then as
  * written. A URL names no file here.
  */
-export function wantedPaths(path: string): string[] {
+export function wantedPaths(written: string): string[] {
+  // `file:///tmp/a.png` and `file:///C:/a.png` are files of the conversation's machine.
+  const path = written.replace(/^file:\/\/(?:localhost)?(?=\/[^/])/i, '').replace(/^\/(?=[a-z]:\/)/i, '');
   if (/^[a-z][a-z\d+.-]+:/i.test(path) || path.startsWith('//')) return [];
   let read = path;
   try { read = decodeURIComponent(path); } catch { /* a stray % stays as written */ }

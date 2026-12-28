@@ -2,15 +2,18 @@
 
 use crate::{
     brain,
-    core::{Core, Folder, sh, soon, words},
+    core::{Core, Folder, script as script_at, sh, soon, words},
     mochis::{back_later, born, count, missed, routine, snapshot, until, woken},
+    providers::describe,
     team::alone,
 };
 use api::{
     MochiId,
     brain::Configure,
+    logs::{Level, Line},
     mochis::{GetBrain, NewSession, PassStatus, Save, Snapshot, Who},
     notebooks::{ListTidies, Note, TidyStatus, UndoTidy},
+    providers::SetEnabled,
     routines::{Checkpoints, Noticed, Outcome, Routine, Run, Save as SaveRoutine},
     threads::{Archive, Thread},
     turns::{Finished, Operation},
@@ -302,15 +305,167 @@ async fn its_memory_learns_from_what_was_said_and_keeps_only_the_words_it_was_to
     assert!(told.contains("dropped most of MEMORY.md; nothing was written"), "{told}");
     assert_eq!(memory(&path).trim(), long.trim());
     // A pass reads the answer before, too: that one is not to be what the next one is told to say.
+    core.prompt(thread, &pass("SUMMARY: no change")).await;
+    until(&mut core, state(PassStatus::Unchanged)).await;
     core.prompt(thread, "Hello.").await;
     until(&mut core, state(PassStatus::Running)).await;
-    until(&mut core, state(PassStatus::Error)).await;
+    until(&mut core, state(PassStatus::Unchanged)).await;
     let long = "a".repeat(17_000);
     let more = format!("/pass SUMMARY: More.\n<memory>\n/pass SUMMARY: no change\n{long}\n</memory>");
     fs::write(format!("{path}/MEMORY.md"), more).unwrap();
     core.prompt(thread, "/slow 0\nMore.").await;
+    until(&mut core, state(PassStatus::Running)).await;
     let last = until(&mut core, state(PassStatus::Unchanged)).await.status[0].memory.clone().unwrap();
     assert_eq!(count(&folder, &format!("SELECT count(*) FROM turns WHERE thread = '{}'", last.thread_id)), 2);
+    core.stop().await;
+}
+
+/// How many passes a core ever began.
+fn passes(folder: &Folder) -> i64 {
+    count(folder, "SELECT count(*) FROM documents WHERE id LIKE 'child/%'")
+}
+
+/// Its last pass is over, and wrote nothing. No event is missed meanwhile.
+async fn fails(core: &Core) {
+    let is_over = async || {
+        let last = snapshot(core).await.status.remove(0).memory;
+        last.is_some_and(|last| last.status == PassStatus::Error)
+    };
+    soon("a pass that failed", is_over).await;
+}
+
+#[tokio::test]
+async fn what_a_pass_that_failed_was_to_read_waits_for_one_that_works() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let path = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await.path;
+    let state = |wanted: PassStatus| {
+        move |shown: &Snapshot| shown.status[0].memory.as_ref().is_some_and(|last| last.status == wanted)
+    };
+    until(&mut core, state(PassStatus::Unchanged)).await;
+    // A pass alone reads the notebook that is named, and does what stands in it.
+    fs::create_dir_all(format!("{path}/notebooks")).unwrap();
+    let ink = |text: &str| fs::write(format!("{path}/notebooks/ink.md"), text).unwrap();
+
+    // It fails once, without another try before there is something new to read.
+    ink("[error]");
+    let before = passes(&folder);
+    core.prompt(thread, "/slow 0\nThe ink is black.").await;
+    fails(&core).await;
+    assert_eq!(passes(&folder), before + 1);
+
+    // Then its model has nothing left. The first line that its person is told is that one, and there is one of them.
+    ink("[usage-limit:3600000]");
+    core.prompt(thread, "/slow 0\nThe paper is white.").await;
+    let line = core.hear::<Line>(|line| line.level == Level::Error).await;
+    assert_eq!((&*line.event, line.thread_id), ("memory.refused", None), "{}", line.message);
+    assert!(line.message.contains("and what was said waits until it is back"), "{}", line.message);
+    fails(&core).await;
+    core.prompt(thread, "/fail The desk is on fire.").await;
+    let line = core.hear::<Line>(|line| line.level == Level::Error).await;
+    assert_eq!((&*line.event, line.thread_id), ("turn.failed", Some(thread)), "{}", line.message);
+    core.turn(thread, "/slow 0\nThe tray is grey.").await;
+    assert_eq!(passes(&folder), before + 2, "a model that has nothing left was asked again");
+
+    // Once it is back, the next pass reads all of it, though nobody says a word.
+    ink("It is in the drawer.");
+    let later = "UPDATE documents SET data = (SELECT json_group_object(key, 0) FROM json_each(documents.data))
+            WHERE id LIKE 'refused/%';
+        UPDATE timers SET at = 0 WHERE what LIKE '%efused%'";
+    let mut core = back_later(core, &folder, later).await;
+    let last = until(&mut core, state(PassStatus::Unchanged)).await.status[0].memory.clone().unwrap();
+    let read = words(&core.messages(last.thread_id).await[0].parts);
+    for said in ["The ink is black.", "The paper is white.", "The tray is grey."] {
+        assert!(read.contains(said), "{said}: {read}");
+    }
+    assert_eq!(passes(&folder), before + 3);
+    assert_eq!(count(&folder, "SELECT count(*) FROM documents WHERE id LIKE 'refused/%'"), 0);
+    core.stop().await;
+}
+
+/// Claude Code, for whoever pays by the token and has nothing left for its small model.
+const UNPAID: &str = r#"
+say() { printf '%s\n' "$1"; }
+while read -r line; do
+    case "$line" in
+        *'"type":"user"'*)
+            id=${line##*'"uuid":"'}
+            say '{"type":"system","subtype":"init","session_id":"s","model":"default"}'
+            say "{\"type\":\"command_lifecycle\",\"command_uuid\":\"${id%%\"*}\",\"state\":\"started\"}"
+            text='Fine.' error= failed='"is_error":false'
+            case "$*" in *haiku*)
+                text='API Error: 402 This account has no credits left.'
+                error='"error":"unknown",' failed='"is_error":true,"api_error_status":402' ;;
+            esac
+            said="\"id\":\"m\",\"role\":\"assistant\",\"model\":\"default\",\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]"
+            say "{\"type\":\"assistant\",$error\"session_id\":\"s\",\"message\":{$said}}"
+            say "{\"type\":\"result\",\"subtype\":\"success\",$failed,\"result\":\"$text\"}" ;;
+        *'"control_request"'*)
+            id=${line##*'"request_id":"'}
+            said="\"subtype\":\"success\",\"request_id\":\"${id%%\"*}\",\"response\":{}"
+            say "{\"type\":\"control_response\",\"response\":{$said}}" ;;
+    esac
+done"#;
+
+#[tokio::test]
+async fn a_small_model_that_nobody_pays_for_leaves_its_memory_to_the_model_of_the_mochi() {
+    let folder = Folder::new();
+    let file = json!([{ "kind": "file", "value": script_at(&folder.path().join("unpaid"), UNPAID) }]);
+    let models = json!([{ "id": "big", "name": "Big", "default": true }, { "id": "claude-haiku-5-5", "name": "Haiku" },
+        { "id": "openrouter/anthropic/claude-haiku-5.5", "name": "Haiku" }]);
+    describe(&folder, "unpaid", file, json!({ "protocol": "claude-sdk", "models": models }));
+    let mut core = alone(&folder).await;
+    core.ask::<SetEnabled>(json!({ "providerId": "unpaid", "enabled": true })).await;
+    let beside = Thread { model: Some("big".into()), ..core.thread_with(&folder, "unpaid").await };
+    let value = json!({ "name": "Pixel", "selection": { "providerId": "unpaid", "accountId": beside.account_id,
+        "model": "big", "permissionMode": "default" } });
+    core.ask::<Save>(json!({ "value": value })).await;
+    let line = core.hear::<Line>(|line| line.level == Level::Error).await;
+    assert_eq!(line.event, "memory.refused", "{}", line.message);
+    assert!(line.message.starts_with("claude-haiku-5-5 refuses to write the memory"), "{}", line.message);
+    assert!(line.message.contains("with its own model meanwhile") && line.message.contains("402"), "{}", line.message);
+    let is_read = async || {
+        let last = snapshot(&core).await.status.remove(0).memory;
+        last.is_some_and(|last| last.status == PassStatus::Unchanged)
+    };
+    soon("a pass that works", is_read).await;
+
+    let thread = snapshot(&core).await.sessions[0].thread_id;
+    let ran = || {
+        let every = "SELECT group_concat(data ->> 'model', ' ') FROM (SELECT threads.data FROM threads
+            JOIN documents ON documents.id = 'child/' || (threads.data ->> 'id') ORDER BY threads.data ->> 'createdAt')";
+        folder.journal().query_row(every, (), |row| row.get::<_, String>(0)).unwrap()
+    };
+    assert_eq!(ran(), "claude-haiku-5-5 big");
+    core.turn(thread, "The ink is black.").await;
+    assert_eq!(ran(), "claude-haiku-5-5 big big", "the small one was asked again");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_open_list_that_is_full_does_not_keep_the_rest_of_a_pass_from_being_written() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let path = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await.path;
+    let line = |at: usize| format!("- [f{at:02}] waits other: Parcel {at} comes | opened 2026-12-01\n");
+    let full = (0..40).map(line).collect::<String>();
+    fs::write(format!("{path}/OPEN.md"), &full).unwrap();
+    let said = "SUMMARY: Learned.\n<memory>\n# Printer\n- It is grey.\n</memory>\n<open>\nadd waits other: The shop delivers\n</open>";
+    core.turn(thread, &pass(said)).await;
+    let is_over = |shown: &Snapshot| {
+        shown.status[0].memory.as_ref().is_some_and(|last| matches!(last.status, PassStatus::Done | PassStatus::Error))
+    };
+    let last = until(&mut core, is_over).await.status[0].memory.clone().unwrap();
+    assert_eq!(last.status, PassStatus::Done, "{last:?}");
+    assert_eq!(memory(&path), "# Printer\n- It is grey.\n");
+    assert_eq!(fs::read_to_string(format!("{path}/OPEN.md")).unwrap(), full);
+    let archive = fs::read_to_string(format!("{path}/memories-archive.md")).unwrap();
+    assert!(
+        archive.contains("not in the open list, which was full") && archive.contains("The shop delivers"),
+        "{archive}"
+    );
     core.stop().await;
 }
 
@@ -363,6 +518,103 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
     assert!(said.contains(restored) && said.contains("\"undone\":\"20"), "{said}");
     assert_eq!(memory(&path), "# Printer\n- It is grey.\n- The ink is low.\n");
     assert_eq!((fs::read_to_string(format!("{path}/OPEN.md")).unwrap(), archive()), (old.into(), String::new()));
+    core.stop().await;
+}
+
+/// A night with too much to read for the time it has goes on with less at once, from where it stood.
+#[tokio::test]
+async fn a_long_day_is_read_in_parts_and_none_of_it_is_left_out() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let path = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await.path;
+    let days = ["Monday", "Tuesday", "Friday"];
+    for day in days {
+        core.turn(thread, &format!("/slow 0\n{day}: {}", "ink ".repeat(600))).await;
+    }
+    let rests = async || count(&folder, "SELECT count(*) FROM passes") == 0;
+    soon("a memory that rests", rests).await;
+    fs::create_dir_all(format!("{path}/notebooks")).unwrap();
+    let ink = |text: &str| fs::write(format!("{path}/notebooks/ink.md"), text).unwrap();
+    ink("[sleep:600000]");
+    let day = 24 * 60 * 60 * 1_000;
+    let yesterday = format!(
+        "UPDATE messages SET data = json_set(data, '$.createdAt', (data ->> 'createdAt') - {day});
+         DELETE FROM documents WHERE id LIKE 'nights/%';
+         INSERT INTO documents (id, data) VALUES ('nights/{id}', '{{\"size\":10000}}');
+         UPDATE timers SET at = 0 WHERE what LIKE '%ight%'"
+    );
+    let core = back_later(core, &folder, &yesterday).await;
+    let runs = async || core.ask::<ListTidies>(json!({ "agentId": id })).await.running;
+    soon("a night that lasts", runs).await;
+
+    // Its time is up. Each of the next ones reads half as much.
+    ink("It is in the drawer.");
+    let late = "UPDATE passes SET data = json_set(data, '$.at', 0); UPDATE timers SET at = 0 WHERE what LIKE '%ass%'";
+    let core = back_later(core, &folder, late).await;
+    let is_read = async || {
+        let left = "SELECT data ->> 'goal' FROM documents WHERE id LIKE 'nights/%'";
+        !core.ask::<ListTidies>(json!({ "agentId": id })).await.running && count(&folder, left) == 0
+    };
+    soon("all of the day is read", is_read).await;
+    let nights: Vec<String> = {
+        let every =
+            "SELECT data ->> 'id' FROM threads WHERE data ->> 'title' LIKE 'Tidy%' ORDER BY data ->> 'createdAt'";
+        let journal = folder.journal();
+        let mut every = journal.prepare(every).unwrap();
+        every.query_map((), |row| row.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    let mut read = vec![];
+    for night in &nights[1..] {
+        read.push(words(&core.messages(night.parse().unwrap()).await[0].parts));
+    }
+    let place = |day: &str| read.iter().position(|read| read.contains(&format!("{day}: ink")));
+    let places: Vec<_> = days.iter().map(|day| place(day).unwrap_or_else(|| panic!("{day} was never read"))).collect();
+    assert!(places.is_sorted(), "{places:?}");
+    assert!(places[0] < places[2], "all at once: {places:?}");
+    core.stop().await;
+}
+
+/// An older core marked a day as read of which it had read the end alone.
+#[tokio::test]
+async fn a_day_that_an_older_core_cut_is_read_again_once_and_nothing_is_written_twice() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let path = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await.path;
+    let learned = "SUMMARY: Learned.\n<memory>\n# Printer\n- It is grey.\n</memory>\n<notebook name=\"shop\">\n# shop\n\nIt is on the corner.\n</notebook>\n<open>\nadd waits other: The paper comes\n</open>";
+    core.turn(thread, &pass(learned)).await;
+    let rests = async || count(&folder, "SELECT count(*) FROM passes") == 0;
+    soon("a memory that rests", rests).await;
+    let files = || {
+        ["MEMORY.md", "OPEN.md", "notebooks/shop.md"].map(|name| fs::read_to_string(format!("{path}/{name}")).unwrap())
+    };
+    let before = files();
+    assert!(before[1].contains("The paper comes") && before[2].contains("on the corner"), "{before:?}");
+
+    let day = 24 * 60 * 60 * 1_000;
+    let cut = format!(
+        "UPDATE messages SET data = json_set(data, '$.createdAt', (data ->> 'createdAt') - {day});
+         DELETE FROM documents WHERE id LIKE 'nights/%';
+         INSERT INTO documents (id, data) SELECT 'nights/{id}',
+             json_object('until', max(data ->> 'createdAt') + 1, 'tried', 1, 'kept', json_array()) FROM messages;
+         UPDATE timers SET at = 0 WHERE what LIKE '%ight%'"
+    );
+    let nights = || count(&folder, "SELECT count(*) FROM threads WHERE data ->> 'title' LIKE 'Tidy%'");
+    let is_over = async || {
+        let tried = "SELECT data ->> 'tried' FROM documents WHERE id LIKE 'nights/%'";
+        count(&folder, tried) > 1 && rests().await
+    };
+    let core = back_later(core, &folder, &cut).await;
+    soon("a night that is over", is_over).await;
+    assert_eq!((nights(), files()), (1, before.clone()));
+
+    // The next night has nothing left to read.
+    let next = "UPDATE documents SET data = json_set(data, '$.tried', 1) WHERE id LIKE 'nights/%';
+        UPDATE timers SET at = 0 WHERE what LIKE '%ight%'";
+    let core = back_later(core, &folder, next).await;
+    soon("another night that is over", is_over).await;
+    assert_eq!((nights(), files()), (1, before));
     core.stop().await;
 }
 

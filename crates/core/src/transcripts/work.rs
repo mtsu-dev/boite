@@ -1,11 +1,12 @@
 //! What is due is done here: files packed, read back and only then removed, and packs erased.
 
 use super::{
-    ABOUT, About, DAY, Folder, Old,
+    ABOUT, About, Folder, Old,
     contents::{Contents, RECORDS},
-    folders, is_at_rest, is_due, is_image,
+    folders, is_at_rest, is_due, is_idle, is_image,
     pack::{self, Seen, all, pack, strip, weight},
     packed, plan, policy, takes_unlinked,
+    used::is_used,
 };
 use crate::{
     App, attachments,
@@ -16,10 +17,11 @@ use crate::{
     threads, turns,
 };
 use api::{ThreadId, Time, settings::TranscriptPolicy, threads::Thread, transcripts::Progress};
-use std::{collections::HashSet, fs, path::Path};
+use std::{collections::HashSet, fs, iter, path::Path};
 
-/// How long nobody wrote to what no conversation names when it is packed by itself, in days.
-const QUIET: u32 = 7;
+/// How long nobody wrote to what no conversation names when it is packed by itself, in days. Who works with one in a
+/// terminal comes back to it within a week, and it is what a person asks for by hand.
+pub const QUIET: u32 = 7;
 
 /// Does what is due, unless that is being done. What no conversation names is packed when the person asked for it, now
 /// or for good.
@@ -53,10 +55,7 @@ fn work(app: &'static App, unlinked: Option<u32>) -> Result<()> {
     let is_wanted = || Ok::<_, Error>(unlinked.is_some() || app.read(|view| takes_unlinked(view))?);
     if is_wanted()? {
         let mut quiet = plan(app, &TranscriptPolicy::default())?.unlinked;
-        quiet.retain(|_, files| {
-            let written = files.iter().filter_map(|file| file.written.elapsed().ok()).min();
-            written.is_some_and(|ago| ago >= DAY * unlinked.unwrap_or(QUIET))
-        });
+        quiet.retain(|_, files| is_idle(files, unlinked.unwrap_or(QUIET)));
         let many = quiet.len();
         for (index, ((_, session), files)) in quiet.into_iter().enumerate() {
             if !is_wanted()? {
@@ -170,11 +169,38 @@ fn leave(tx: &mut Tx, Old { thread, deleted, sessions }: &Old) -> Result<bool> {
 }
 
 fn put_away_unlinked(app: &'static App, session: &str, files: &[Seen]) -> Result<Freed> {
-    let folder = packed(app).join(format!("session-{session}"));
-    let mut contents = Contents::of(&folder);
-    let packed = pack_all(&folder, session, files, &mut contents)?;
-    contents.save(&folder, About { title: session.into(), packed_at: Time::now(), ..About::default() })?;
-    Ok((1, 0, remove(files)?.saturating_sub(packed)))
+    put_away_unless(&packed(app), session, files, || is_used(app, session, files))
+}
+
+/// Does nothing for one that is in use, or that somebody takes up while it is packed: another look finds it at rest.
+fn put_away_unless(
+    packed: &Path,
+    session: &str,
+    files: &[Seen],
+    mut is_used: impl FnMut() -> Result<bool>,
+) -> Result<Freed> {
+    if is_used()? {
+        return Ok((0, 0, 0));
+    }
+    // A program that had it open all along may write the rest of it to a new file, which is no reason to lose the start.
+    let names = iter::once(format!("session-{session}")).chain((2..).map(|nth| format!("session-{session}-{nth}")));
+    let folder = names.map(|name| packed.join(name)).find(|folder| !folder.join(ABOUT).exists());
+    let folder = folder.expect("there is always another name");
+    let freed: Result<Option<Freed>> = (|| {
+        let mut contents = Contents::of(&folder);
+        let bytes = pack_all(&folder, session, files, &mut contents);
+        if is_used()? {
+            return Ok(None);
+        }
+        let bytes = bytes?;
+        contents.save(&folder, About { title: session.into(), packed_at: Time::now(), ..About::default() })?;
+        Ok(Some((1, 0, remove(files)?.saturating_sub(bytes))))
+    })();
+    // Without this, what stays whole where it was would be here too.
+    if !matches!(freed, Ok(Some(_))) && files.iter().all(|file| file.path.exists()) && folder.exists() {
+        fs::remove_dir_all(&folder)?;
+    }
+    freed.map(Option::unwrap_or_default)
 }
 
 /// Packs the files of a conversation in a folder with its name, each under its own.
@@ -252,4 +278,38 @@ fn erase_images(Folder { path, mut about, files }: Folder) -> Result<Freed> {
     about.images_erased = true;
     write_whole(&path.join(ABOUT), serde_json::to_vec(&about)?)?;
     Ok((0, 0, weight(&files).saturating_sub(weight(&all(&path)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{env, process};
+
+    #[test]
+    fn one_that_is_written_to_while_it_is_packed_stays_whole() {
+        let folder = env::temp_dir().join(format!("boite-used-{}", process::id()));
+        let (packed, file) = (folder.join("packed"), folder.join("one.jsonl"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&file, "{\"first\":1}\n").unwrap();
+        let seen = || vec![Seen::of(&file).unwrap()];
+        // Nobody has it before the pack, and somebody writes a line right after.
+        let (files, mut looks) = (seen(), 0);
+        let freed = put_away_unless(&packed, "one", &files, || {
+            looks += 1;
+            if looks == 2 {
+                fs::write(&file, "{\"first\":1}\n{\"second\":2}\n")?;
+            }
+            Ok(Seen::of(&file).as_ref() != files.first())
+        });
+        assert_eq!((freed.unwrap(), looks), ((0, 0, 0), 2));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{\"first\":1}\n{\"second\":2}\n");
+        assert!(!packed.join("session-one").exists(), "a pack without its last line helps nobody");
+        // Its program goes on in a new file after the pack: both are kept.
+        for name in ["session-one", "session-one-2"] {
+            assert_eq!(put_away_unless(&packed, "one", &seen(), || Ok(false)).unwrap().0, 1);
+            assert!(packed.join(name).join("one/one.jsonl.zst").exists() && !file.exists(), "{name}");
+            fs::write(&file, "{\"third\":3}\n").unwrap();
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

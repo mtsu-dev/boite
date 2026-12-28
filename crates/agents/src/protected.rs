@@ -140,7 +140,7 @@ pub fn keeps(protocol: Protocol, provider: &str, mode: PermissionMode) -> bool {
 /// all. Where an agent that reads what it finds around it works: beside the project, in a folder with nothing in it. pi
 /// is told where it keeps its conversation.
 pub fn settle(protocol: Protocol, session: &mut Session) {
-    (session.attaches, session.strict) = (false, true);
+    session.strict = true;
     let Some(held) = &session.protected else { return };
     let inside = |name: &str| Path::new(&held.folder).join(name).to_string_lossy().into_owned();
     let (workspace, sessions) = (inside("workspace"), inside("sessions"));

@@ -64,7 +64,7 @@ impl Alert {
 }
 
 /// The names of the windows are those of each provider.
-fn period(window: &Window) -> Option<Period> {
+pub fn period(window: &Window) -> Option<Period> {
     let text = format!("{} {}", window.id, window.label).to_lowercase();
     // `7d`, `7 d`, `7-day`, but not `17d`.
     let lasts = |count: char, unit: char| {
@@ -240,7 +240,15 @@ mod tests {
 
     fn window(id: &str, label: &str, used_percent: f64, resets_at: i64) -> Window {
         let resets_at = Some(Time(resets_at));
-        Window { id: id.into(), label: label.into(), used_percent, resets_at, primary: None, outside_percent: None }
+        Window {
+            id: id.into(),
+            label: label.into(),
+            used_percent,
+            resets_at,
+            duration_ms: None,
+            primary: None,
+            outside_percent: None,
+        }
     }
 
     #[test]

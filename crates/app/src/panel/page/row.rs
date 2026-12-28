@@ -30,6 +30,16 @@ fn ground(room: Rect) -> Rect {
 impl Row {
     pub(super) fn lay(&self, set: &Setter, size: Vec2) -> Sheet {
         let (theme, mut sheet) = (set.theme, Sheet::default());
+        if let Some(own) = &self.own {
+            if let Some(order) = &self.order {
+                sheet.press(own.press, self.title.clone(), Look::Bare, order.clone());
+            }
+            sheet.place(&own.sheet, Vec2::ZERO);
+            if !self.tools.is_empty() {
+                sheet.aside(own.press, self.tools(set, own.tools));
+            }
+            return sheet;
+        }
         let ground = ground(Rect::from_min_size(Pos2::ZERO, size));
         let folds = if self.heads.is_some() { STEP } else { 0.0 };
         let (left, right) = (INSET + folds + self.depth as f32 * STEP, size.x - END);

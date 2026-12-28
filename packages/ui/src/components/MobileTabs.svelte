@@ -124,8 +124,8 @@
       background: var(--color-live); box-shadow: 0 0 0 2px var(--color-background);
     }
     .dot.working { background: var(--color-muted-foreground); }
-    /* Limits: caution once an account runs low, danger once one is out, as the rail foot's ring. */
-    .dot.limit { background: var(--color-caution); }
-    .dot.limit.out { background: var(--color-danger); }
+    /* Limits: yellow once an account runs low, red once one is out, as the bars. */
+    .dot.limit { background: var(--limit-low); }
+    .dot.limit.out { background: var(--limit-end); }
   }
 </style>

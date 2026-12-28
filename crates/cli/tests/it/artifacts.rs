@@ -137,7 +137,7 @@ async fn an_answer_ends_with_its_pictures() {
     fs::write(project.join("photo.avif"), photo).unwrap();
     fs::write(project.join("other.avif"), [b"\0\0\0\x14", &photo[4..]].concat()).unwrap();
     fs::write(project.join("fake.png"), "words").unwrap();
-    for at in 0..18 {
+    for at in 0..42 {
         DynamicImage::new_rgb8(2, 2).save(project.join(format!("{at}.png"))).unwrap();
     }
     let mut core = Core::start(&folder).await;
@@ -152,18 +152,78 @@ async fn an_answer_ends_with_its_pictures() {
     };
     let failed = core.prompt(thread, "![](0.png)\n\n/fail").await;
     assert_eq!(core.finished(failed.id).await.status, TurnStatus::Error);
-    assert_eq!(sources(&core).await, [] as [&str; 0]);
+    assert_eq!(sources(&core).await, ["0.png"], "it came with its line, whatever became of the turn");
 
     core.turn(thread, &named(&["other.avif", "fake.png", "photo.avif"].map(String::from))).await;
-    assert_eq!(sources(&core).await, ["photo.avif"]);
-    let many: Vec<_> = (0..18).map(|at| format!("{at}.png")).collect();
+    assert_eq!(sources(&core).await[1..], ["photo.avif"]);
+    let many: Vec<_> = (0..42).map(|at| format!("{at}.png")).collect();
     core.turn(thread, &named(&many)).await;
-    assert_eq!(sources(&core).await[1..], many[..16]);
+    assert_eq!(sources(&core).await[2..], many[..40]);
+
+    // From elsewhere on this machine, among other words, and before the last of its calls.
+    let far = folder.path().join("a shot.png");
+    DynamicImage::new_rgb8(2, 2).save(&far).unwrap();
+    fs::write(folder.path().join("key.png"), "words").unwrap();
+    let whole = far.to_string_lossy().replace('\\', "/");
+    let lines =
+        format!("Look:\n![Far]({whole})\n\nThis is ![one](1.png) of [two](2.png).\n\n![](../key.png)\n/tool ok\nDone.");
+    core.turn(thread, &lines).await;
+    let shown = sources(&core).await;
+    let [seen, one, two] = &shown[42..] else { panic!("{shown:?}") };
+    assert!(seen.ends_with("/a shot.png") && Path::new(seen).is_absolute(), "{seen}");
+    assert_eq!([one, two], ["1.png", "2.png"]);
 
     let secret = core.incognito("echo").await;
     fs::copy(project.join("0.png"), Path::new(&secret.cwd).join("0.png")).unwrap();
     core.turn(secret.id, "![](0.png)").await;
     assert_eq!(published(&core, secret.id).await.len(), 0);
+    core.stop().await;
+}
+
+/// The files that the answers of a conversation showed.
+#[cfg(unix)]
+async fn sources(core: &Core, thread: ThreadId) -> Vec<String> {
+    let shown = published(core, thread).await.into_iter().filter_map(|(_, part)| match part {
+        Part::Artifact(Artifact { source, .. }) => source,
+        _ => None,
+    });
+    shown.collect()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_answer_that_is_cut_shows_what_came_after_its_line() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let turn = core.prompt(thread, "![](late.png)\n/ask Go on?\n/shell kill -9 $PPID").await;
+    let asked = core.hear::<api::questions::Asked>(|_| true).await.0;
+    assert!(sources(&core, thread).await.is_empty(), "it is not there yet");
+    DynamicImage::new_rgb8(2, 2).save(folder.path().join("project/late.png")).unwrap();
+    core.reply(&asked, "yes").await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Error);
+    assert_eq!(sources(&core, thread).await, ["late.png"]);
+    core.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_lines_of_an_answer_share_what_a_turn_may_copy() {
+    let folder = Folder::new();
+    for name in ["one.png", "two.png"] {
+        DynamicImage::new_rgb8(2, 2).save(folder.path().join("project").join(name)).unwrap();
+    }
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let turn = core.prompt(thread, "![](one.png)\n/ask Go on?\n![](two.png)").await;
+    let asked = core.hear::<api::questions::Asked>(|_| true).await.0;
+    assert_eq!(sources(&core, thread).await, ["one.png"]);
+    // As if it had been a film of 256 MB.
+    let heavy = "UPDATE parts SET head = json_set(head, '$.bytes', 268435456) WHERE head ->> 'source' = 'one.png'";
+    assert_eq!(folder.journal().execute(heavy, ()).unwrap(), 1);
+    core.reply(&asked, "yes").await;
+    core.finished(turn.id).await;
+    assert_eq!(sources(&core, thread).await, ["one.png"], "there is no room for the other");
     core.stop().await;
 }
 

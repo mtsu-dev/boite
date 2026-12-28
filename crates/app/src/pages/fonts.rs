@@ -9,8 +9,9 @@ use crate::{
     menu,
     sheet::{Look, Setter, press, spinner},
     store::News,
-    texts::Text,
-    theme::{Face, Family, OURS, OURS_CODE, TEXT_BODY, TEXT_READING, Theme, icon},
+    texts::{self, Text},
+    theme::{Face, Family, OURS, OURS_CODE, SYSTEM, TEXT_BODY, TEXT_READING, Theme, icon},
+    words::Words,
 };
 use egui::{FontFamily, FontId, Rect, Role, Sense, TextFormat, Ui, WidgetInfo, pos2, vec2};
 use serde_json::Value;
@@ -57,9 +58,10 @@ impl Of {
     fn show(&self, form: &mut Form, name: &str) {
         let (set, store) = (form.view.set, form.view.store);
         let now = table::value(&form.view, self.key).as_str();
-        let lacks = now.filter(|_| store.fonts.lacks[self.nth]);
-        let about = lacks.map(|now| set.words.fill(LACKS, now)).unwrap_or_default();
-        let opened = form.opens_on(name, &about, now.unwrap_or(self.ours.0), self.face);
+        let said = now.map_or(self.ours.0, |now| said(set.words, now));
+        let lacks = store.fonts.lacks[self.nth] && now.is_some();
+        let about = if lacks { set.words.fill(LACKS, said) } else { String::new() };
+        let opened = form.opens_on(name, &about, said, self.face);
         let (age, orders, held) = (store.facts.age, &mut *form.orders, opened.has_focus());
         menu::under(&opened, |ui| {
             let listed = store.fonts.listed(age);
@@ -90,7 +92,8 @@ impl Of {
 
     /// Ours, then those of the computer. Gives the one that is chosen.
     fn list(&self, ui: &mut Ui, set: &Setter, all: &[&Family], now: Option<&str>, held: bool) -> Option<Value> {
-        let others = || all.iter().filter(|one| one.name != self.ours.0);
+        // Nor what the system writes the other in.
+        let others = || all.iter().filter(|one| one.name != self.ours.0 && one.name != SYSTEM[1 - self.nth]);
         let at = now.and_then(|now| others().position(|one| one.name == now)).map_or(0, |nth| nth + 1);
         let lines = others().count() + 1;
         // It opens at the one in use, once what it holds is there.
@@ -105,7 +108,7 @@ impl Of {
                 let one = nth.checked_sub(1).and_then(|nth| others().nth(nth));
                 let (name, face) = one.map_or_else(
                     || (self.ours.0, FontFamily::Name(self.ours.1.into())),
-                    |one| (one.name.as_str(), one.face()),
+                    |one| (said(set.words, &one.name), one.face()),
                 );
                 let line = line(ui, set, name, face, nth == at);
                 if begins && held && nth == at {
@@ -125,6 +128,11 @@ impl Of {
         let room = form.more(said.size().y + 14.0);
         form.ui.painter().galley(room.min, said, set.theme.muted);
     }
+}
+
+/// What a font is called.
+fn said<'a>(words: &Words, name: &'a str) -> &'a str {
+    if SYSTEM.contains(&name) { words.say(texts::SYSTEM) } else { name }
 }
 
 /// A font by its name, in its own face.

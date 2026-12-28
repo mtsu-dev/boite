@@ -5,7 +5,7 @@ use crate::{
     back::{self, Prompt},
     composer::put_caret,
     files::Given,
-    store::{Conversation, Message, Said},
+    store::{Conversation, Older, Said},
     texts::Text,
     undo::Offer,
     web::points,
@@ -17,9 +17,6 @@ const NOT_ASIDE: Text = Text(
     "This draft contains element references and cannot be stashed. Send it or remove the references first.",
     "Ce brouillon contient des références et ne peut pas être mis de côté. Envoyez-le ou retirez les références.",
 );
-
-/// Older messages, and before which there is more.
-type Older = (Vec<Message>, Option<MessageId>);
 
 impl App {
     /// Says whether it is on screen: the answer may come after the person went elsewhere.
@@ -38,10 +35,16 @@ impl App {
         here
     }
 
-    pub(super) fn taken_back(&mut self, open: Box<Conversation>, prompt: Prompt, files: Vec<Attachment>) {
+    pub(super) fn taken_back(
+        &mut self,
+        ctx: &Context,
+        open: Box<Conversation>,
+        prompt: Prompt,
+        files: Vec<Attachment>,
+    ) {
         let shown = Shown::Thread(open.thread);
         self.opened(open);
-        self.give_back(shown, prompt, files);
+        self.give_back(ctx, shown, prompt, files);
     }
 
     /// The prompt that left the box takes the place of the one that went.
@@ -95,10 +98,10 @@ impl App {
     }
 
     /// Puts what was sent back in the box, with its files.
-    pub(super) fn give_back(&mut self, shown: Shown, (prompt, points): Prompt, files: Vec<Attachment>) {
+    pub(super) fn give_back(&mut self, ctx: &Context, shown: Shown, (prompt, points): Prompt, files: Vec<Attachment>) {
         self.composer.drafts.of(shown).restores(&prompt, points::given(&points));
         let files = files.into_iter().map(|file| Given::Sent(Box::new(file))).collect();
-        self.composer.attach(&self.link, shown, files);
+        self.composer.attach(ctx, &self.link, shown, files);
     }
 
     pub(super) fn prepend(&mut self, thread: ThreadId, asked: MessageId, older: Result<Older, String>) {
@@ -106,15 +109,15 @@ impl App {
         if self.store.open.as_ref().is_none_or(|open| open.thread != thread || open.before != Some(asked)) {
             return;
         }
-        let (older, before) = match older {
+        let older = match older {
             Ok(older) => older,
             Err(why) => {
                 self.timeline.miss();
                 return self.store.problems.say(why);
             }
         };
-        self.timeline.shifted(older.len());
-        self.store.said(thread, Said::Older(older, before));
+        self.timeline.shifted(older.messages.len());
+        self.store.said(thread, Said::Older(older));
         self.plans();
     }
 

@@ -39,6 +39,8 @@ pub enum Want {
     Play,
     /// To hear it from this second on.
     From(f64),
+    /// To play it here: its own place says what became of it.
+    Film,
 }
 
 impl Want {
@@ -86,19 +88,32 @@ const HEAVIEST: usize = 256 << 20;
 
 /// Has a file here, as what is wanted of it needs it.
 pub fn fetched(core: &str, source: &Source, name: &str, want: Want, told: &dyn Fn(u64)) -> io::Result<Step> {
-    let fill = |to: &mut dyn Write| match source {
-        Source::Address(address) | Source::Page(address) => fetch(core, address, to, told),
-        Source::Whole(data) => {
-            let data = data.rsplit(',').next().unwrap_or_default();
-            to.write_all(&BASE64_STANDARD.decode(data).map_err(io::Error::other)?)
-        }
-    };
+    let fill = |to: &mut dyn Write| fill(core, source, to, told);
     if want.heard() {
         let mut memory = Memory(Vec::new(), HEAVIEST);
         fill(&mut memory)?;
         return Ok(Step::Sound(memory.0));
     }
     save(name, |file| fill(file)).map(Step::There)
+}
+
+/// Writes all of it there, and says how much of it came.
+pub fn fill(core: &str, source: &Source, to: &mut dyn Write, told: &dyn Fn(u64)) -> io::Result<()> {
+    match source {
+        Source::Address(address) | Source::Page(address) => fetch(core, address, to, told),
+        Source::Whole(data) => {
+            let data = data.rsplit(',').next().unwrap_or_default();
+            to.write_all(&BASE64_STANDARD.decode(data).map_err(io::Error::other)?)
+        }
+    }
+}
+
+/// All of what the core gives at this address, in memory.
+pub fn brought(core: &str, source: &Source) -> io::Result<Vec<u8>> {
+    match fetched(core, source, "", Want::Play, &|_| {})? {
+        Step::Sound(bytes) => Ok(bytes),
+        _ => Err(io::ErrorKind::InvalidData.into()),
+    }
 }
 
 /// How often what came is said.

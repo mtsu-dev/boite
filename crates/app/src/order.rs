@@ -5,7 +5,7 @@ mod idle;
 mod merge;
 mod row;
 
-pub use merge::{categories, is_same};
+pub use merge::{categories, is_same, key, slots};
 pub use row::Row;
 
 use crate::{app::Seat, store::Store};
@@ -93,7 +93,7 @@ pub struct Card {
     pub part: Option<Part>,
     /// Where another day begins among the rows, with a time of it, when they are listed by day.
     pub days: Vec<(usize, Time)>,
-    /// The category it is in, among those there are.
+    /// The name of the category it is in, among those there are, as [`key`] writes it.
     pub category: Option<String>,
     pub rows: Vec<Row>,
     /// How many it has that were not archived, those put off with them.
@@ -179,7 +179,8 @@ fn idle(thread: &Thread) -> (State, Option<Time>) {
         let since = asked.or(thread.background_work.as_ref().map(|work| work.since)).or(wait);
         return (State::Awaits(what), since);
     }
-    match thread.pull_request_watches.iter().map(|watch| watch.since).min() {
+    // Once its checks said how they went, only a person can move it: its agent did what it had to.
+    match thread.pull_request_watches.iter().filter(|watch| watch.waits()).map(|watch| watch.since).min() {
         Some(since) => (State::Awaits(Awaited::Checks), thread.request_since.or(Some(since))),
         None if thread.unread => (State::New, None),
         None => (State::Rests, None),
@@ -199,6 +200,12 @@ impl State {
 
     pub fn is_busy(self) -> bool {
         self.rank() == 2
+    }
+
+    /// Whether a subagent has not ended: one that waits for a command or for the person has not. This is the one rule
+    /// of every count of subagents in the window.
+    pub fn goes_on(self) -> bool {
+        self.is_busy() || self == Self::Waits
     }
 
     /// Whether it stands out from the rest, read or not.
@@ -255,21 +262,29 @@ impl Listing {
             return Self { cards: vec![card], idle: Vec::new(), parts, shelf, crews };
         }
         let projects = store.projects.iter().filter(|project| project.archived != Some(true));
-        let mut projects: Vec<_> = projects.map(|project| (lively(project, &threads), project)).collect();
-        projects.sort_by_key(|(last, _)| Reverse(*last));
         let mut totals = HashMap::<_, usize>::new();
-        let roots = store.threads.iter().filter(|thread| thread.parent_thread_id.is_none() && !thread.incognito);
-        for thread in roots.filter(|thread| !thread.archived) {
-            *totals.entry(thread.project_id).or_default() += 1;
+        let mut lively = HashMap::<_, Time>::new();
+        for thread in store.threads.iter().filter(|thread| thread.parent_thread_id.is_none() && !thread.incognito) {
+            // One that is done, archived or put off counts here: its project stays where it was.
+            let last = lively.entry(thread.project_id).or_default();
+            *last = (*last).max(spoken(thread));
+            *totals.entry(thread.project_id).or_default() += usize::from(!thread.archived);
         }
+        // When something last went on in a project, then when it was added.
+        let last = |project: &Project| {
+            let known = lively.get(&Some(project.id)).copied();
+            (known.max(project.archived_activity_at).unwrap_or_default(), project.created_at)
+        };
+        let mut projects: Vec<_> = projects.map(|project| (last(project), project)).collect();
+        projects.sort_by_key(|(last, _)| Reverse(*last));
         let cards = projects.into_iter().map(|(last, project)| {
             let own = |thread: &Thread| thread.project_id == Some(project.id);
             let mut away: Vec<_> = threads.iter().filter(|(thread, _)| thread.archived && own(thread)).collect();
             away.sort_by_key(|(thread, _)| Reverse(thread.done_at.or(thread.archived_at)));
             let (done, archived): (Vec<_>, Vec<_>) = away.into_iter().partition(|(thread, _)| thread.done_at.is_some());
             let rows = |list: Vec<&(&Thread, Row)>| list.into_iter().map(|(_, row)| *row).collect();
-            let known = |id: &String| store.categories.iter().any(|category| category.id == *id);
-            let category = project.category.clone().filter(|id| display.categories && known(id));
+            let is_own = |category: &&Category| display.categories && Some(&category.id) == project.category.as_ref();
+            let category = store.categories.iter().find(is_own).map(|category| key(&category.name));
             let (done, archived) = (rows(done), rows(archived));
             let (project, total) = (Some(project.id), totals.get(&Some(project.id)).copied().unwrap_or_default());
             Card { project, category, rows: listed(&own), total, done, archived, last, ..Card::default() }
@@ -280,8 +295,9 @@ impl Listing {
 
     /// The projects in this order, by category when they are in some. One that is not in it comes last.
     pub fn sort(&mut self, order: &[ProjectId], categories: &[&Category]) {
+        let names: Vec<_> = categories.iter().map(|category| key(&category.name)).collect();
         let place = |card: &Card| {
-            let category = categories.iter().position(|category| Some(&category.id) == card.category.as_ref());
+            let category = names.iter().position(|name| Some(name) == card.category.as_ref());
             let project = order.iter().position(|id| Some(*id) == card.project);
             (category.unwrap_or(usize::MAX), project.unwrap_or(order.len()))
         };
@@ -339,9 +355,76 @@ fn shelved(project: &Project) -> Time {
     project.archived_activity_at.unwrap_or(project.created_at)
 }
 
-/// When something last went on in a project, then when it was added.
-fn lively(project: &Project, threads: &[(&Thread, Row)]) -> (Time, Time) {
-    let own = threads.iter().filter(|(thread, _)| thread.project_id == Some(project.id) && !thread.archived);
-    let last = own.map(|(thread, _)| spoken(thread)).chain(project.archived_activity_at).max();
-    (last.unwrap_or_default(), project.created_at)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::AccountId;
+    use serde_json::json;
+
+    #[test]
+    fn a_conversation_is_over_once_its_pull_request_waits_for_a_person_alone() {
+        let stands = |unread: bool, seen: serde_json::Value| {
+            let watch =
+                json!({ "url": "u", "repository": "o/r", "number": 2, "since": 1, "seen": seen, "paused": null });
+            let thread = json!({
+                "id": ThreadId::new(), "projectId": ProjectId::new(), "title": "One", "titleSource": "user",
+                "providerId": "echo", "accountId": AccountId::new(), "permissionMode": "default", "cwd": "/",
+                "status": "idle", "unread": unread, "archived": false, "pinned": false, "createdAt": 0, "updatedAt": 0,
+                "pullRequestWatches": [watch],
+            });
+            state(&serde_json::from_value(thread).unwrap()).0
+        };
+        let seen = |running: usize, failed: usize, queue: serde_json::Value| {
+            json!({
+                "checkedAt": 1, "head": "1969d3c", "base": "main", "conflicting": false, "queue": queue,
+                "checks": { "total": 3, "running": running, "failed": failed },
+            })
+        };
+        let checks = State::Awaits(Awaited::Checks);
+        assert_eq!(stands(false, json!(null)), checks, "nobody looked at them yet");
+        assert_eq!(stands(false, seen(1, 0, json!(null))), checks);
+        assert_eq!(stands(false, seen(0, 0, json!({ "position": 2 }))), checks, "the queue has checks of its own");
+        for failed in [0, 1] {
+            assert_eq!(stands(true, seen(0, failed, json!(null))), State::New);
+            assert_eq!(stands(false, seen(0, failed, json!(null))), State::Rests);
+        }
+    }
+
+    #[test]
+    fn a_project_stays_where_it_was_when_a_conversation_of_it_is_put_away() {
+        let (garden, shop) = (ProjectId::new(), ProjectId::new());
+        let project = |id: ProjectId, name: &str| -> Project {
+            serde_json::from_value(json!({ "id": id, "name": name, "path": format!("/{name}"), "createdAt": 0 }))
+                .unwrap()
+        };
+        let thread = |project: ProjectId, at: i64, more: serde_json::Value| -> Thread {
+            let mut thread = json!({
+                "id": ThreadId::new(), "projectId": project, "title": "One", "titleSource": "user", "providerId": "echo",
+                "accountId": AccountId::new(), "permissionMode": "default", "cwd": "/", "status": "idle", "unread": false,
+                "archived": false, "pinned": false, "createdAt": at, "updatedAt": at,
+            });
+            thread.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            serde_json::from_value(thread).unwrap()
+        };
+        let later = Time::now().0 + 1_000_000;
+        // The core counts what was put away in its project, and says so a little later.
+        for more in [
+            json!({}),
+            json!({ "archived": true, "archivedAt": 40, "doneAt": 40 }),
+            json!({ "archived": true, "archivedAt": 40 }),
+            json!({ "snoozedUntil": later }),
+        ] {
+            let threads =
+                vec![thread(garden, 30, more.clone()), thread(shop, 20, json!({})), thread(garden, 10, json!({}))];
+            let store = Store {
+                projects: vec![project(shop, "shop"), project(garden, "garden")],
+                threads: threads.into(),
+                ..Store::default()
+            };
+            let listing = Listing::of(&store, Display { group_idle: false, ..Display::default() });
+            let order: Vec<_> = listing.cards.iter().filter_map(|card| card.project).collect();
+            assert_eq!(order, [garden, shop], "{more}");
+            assert_eq!(listing.cards[0].total, if more["archived"] == true { 1 } else { 2 });
+        }
+    }
 }

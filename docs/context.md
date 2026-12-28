@@ -163,7 +163,8 @@ removing one also stops the turn it is running.
 While a turn of a loop runs, the bar's Stop the turn and pause the loop
 button is its one stop; Escape does the same. Both go on through an update or
 a restart of Boite. After you closed Boite, or when it was stopped for more
-than an hour, press resume to continue. Archiving the conversation pauses
+than an hour (Go on by itself after an outage, in Settings, General, changes
+that), press resume to continue. Archiving the conversation pauses
 them. Undoing a loop's turns takes them off its count: a finished loop waits
 paused, ready to resume, and putting the turns back returns them.
 

@@ -22,6 +22,16 @@ impl Window<'_> {
         let link = || kittest::By::new().role(Role::Link).label(name);
         self.hit(name, |window| window.query_all(link()).last().map(|link| link.rect()));
     }
+
+    /// Clicks the button of this name that is nearest to a text: the panel beside it has one of the same name.
+    fn press_near(&mut self, text: &str, name: &str) {
+        let button = || kittest::By::new().role(Role::Button).label(name);
+        self.hit(name, |window| {
+            let near = window.query_all_by_label_contains(text).last()?.rect().center();
+            let far = |place: &egui::Rect| place.center().distance(near);
+            window.query_all(button()).map(|it| it.rect()).min_by(|one, two| far(one).total_cmp(&far(two)))
+        });
+    }
 }
 
 #[test]
@@ -45,7 +55,14 @@ fn a_person_follows_what_an_answer_names() {
         window.query_by_label("File contents").is_some_and(|text| text.rect().top() < -3000.0)
     });
     window.follow("gone/none.rs");
-    window.see("Not found on this computer: gone/none.rs");
+    window.see("Not found on this computer");
+    // What it says is where it was looked for, and can be copied.
+    let whole = core.folder.join("site").join("gone").join("none.rs").display().to_string();
+    window.see(&whole);
+    for name in ["Copy path", "Copied", "Close"] {
+        window.press_near(&whole, name);
+    }
+    window.gone("Not found on this computer");
 
     let link = || kittest::By::new().role(Role::Link).label("the notes");
     let pos = window.harness.query_all(link()).last().unwrap().rect().center();
@@ -168,6 +185,8 @@ fn a_person_keeps_a_file_and_hears_a_sound() {
     let mut window = core.window();
     window.click("What it made");
     window.see("Open bikes.csv");
+    // The end of the turn draws its files again, somewhere else.
+    window.see("Worked for");
     window.hit("Download", |window| {
         let all = window.query_all(kittest::By::new().role(Role::Button).label("Download"));
         all.map(|button| button.rect()).max_by(|one, other| one.top().total_cmp(&other.top()))
@@ -190,6 +209,33 @@ fn a_person_keeps_a_file_and_hears_a_sound() {
         Some(line.rect())
     });
     window.until("its middle", |window| at(window).is_some_and(|second| (29.0..40.0).contains(&second)));
+
+    // How loud it is stays for the next sound and the next day.
+    let level = |window: &egui_kittest::Harness<app::App>| {
+        window.query_by_role_and_label(Role::Slider, "Volume")?.accesskit_node().numeric_value()
+    };
+    assert_eq!(level(&window.harness), Some(100.0));
+    window.hit("half as loud", |window| Some(window.query_by_role_and_label(Role::Slider, "Volume")?.rect()));
+    window.until("half as loud", |window| level(window).is_some_and(|level| (45.0..55.0).contains(&level)));
+    window.click("Mute");
+    window.see("Unmute");
+    assert_eq!(level(&window.harness), Some(0.0));
+    window.until("it is kept", |_| level_kept(&core).1);
+    let half = level_kept(&core).0;
+    assert!((45..55).contains(&half), "{half}");
+    drop(window);
+    // It opens where the person was.
+    let mut window = core.window();
+    window.click("Unmute");
+    window.see("Mute");
+    assert_eq!(level(&window.harness), Some(half as f64));
+    window.until("what was chosen last", |_| level_kept(&core) == (half, false));
+}
+
+/// How loud the window was left, and whether it was muted.
+fn level_kept(core: &Core) -> (u64, bool) {
+    let loud = &core.kept()["loud"];
+    (loud["level"].as_u64().unwrap_or(100), loud["muted"].as_bool().unwrap_or_default())
 }
 
 #[test]
@@ -209,6 +255,8 @@ fn a_person_looks_at_a_picture_near() {
     window.until("the second picture", |window| {
         window.query_all(kittest::By::new().role(Role::Button).label("bikes.png")).next().is_some()
     });
+    // The end of the turn draws them again, somewhere else.
+    window.see("Worked for");
     window.hit("the first picture", |window| {
         let all = window.query_all(kittest::By::new().role(Role::Button).label("street.png"));
         all.map(|button| button.rect()).max_by(|one, other| one.area().total_cmp(&other.area()))
@@ -226,6 +274,47 @@ fn a_person_looks_at_a_picture_near() {
     window.click("Fit image");
     window.key(Modifiers::NONE, Key::Escape);
     window.gone("Zoom in");
+}
+
+#[test]
+fn a_picture_that_an_answer_names_is_seen_there() {
+    if !apart("read::a_picture_that_an_answer_names_is_seen_there") {
+        return;
+    }
+    let Some(core) = Core::paced("named", 0) else { return };
+    for (name, wide) in [("site/street.png", 200), ("a far one.png", 150)] {
+        let picture = image::RgbImage::from_pixel(wide, 60, image::Rgb([40, 90, 160]));
+        picture.save(core.folder.join(name)).unwrap();
+    }
+    let far = core.folder.join("a far one.png").to_string_lossy().replace('\\', "/");
+    let answer = [
+        "/run boite attach street.png",
+        "/tool ok",
+        "The first one:",
+        "",
+        "![Avant : l'accueil](street.png)",
+        "",
+        &format!("![Une autre]({far})"),
+        "",
+        "[![Une](street.png) ![Deux](gone.svg)](https://example.com)",
+        "",
+        "![Perdue](gone.png)",
+        "",
+        "And that is all.",
+    ];
+    core.conversation("What it named", &answer.join("\n"));
+    let mut window = core.window();
+    window.click("What it named");
+    for picture in ["street.png", "a far one.png"] {
+        window.until(picture, |window| window.query_all_by_role_and_label(Role::Button, picture).next().is_some());
+    }
+    let top = |window: &Window, label: &str| {
+        let all = window.harness.query_all_by_label(label).map(|one| one.rect().top());
+        all.fold(f32::MAX, f32::min)
+    };
+    let tops = ["street.png", "a far one.png", "Open Perdue"].map(|label| top(&window, label));
+    assert!(tops.is_sorted() && tops[0] < tops[1], "each where the answer names it: {tops:?}");
+    assert!(window.harness.query_all_by_role(Role::Link).next().is_none(), "no link stands for a picture");
 }
 
 /// All that an answer can draw, and words between.

@@ -21,6 +21,8 @@ pub(super) struct Line<'a> {
     /// From where each thing is.
     parts: Vec<(f32, Arc<Galley>)>,
     pub(super) right: f32,
+    /// Its height: more than one line when its words wrap.
+    pub(super) tall: f32,
     /// It has yet to happen: its rules are dashed, and the pointer is told so.
     pub(super) comes: bool,
     /// Where it leads.
@@ -29,12 +31,13 @@ pub(super) struct Line<'a> {
 
 impl<'a> Line<'a> {
     pub(super) fn new(set: &'a Setter<'a>) -> Self {
-        Self { set, sheet: Sheet::default(), parts: Vec::new(), right: 0.0, comes: false, goes: None }
+        Self { set, sheet: Sheet::default(), parts: Vec::new(), right: 0.0, tall: TALL, comes: false, goes: None }
     }
 
     pub(super) fn add(&mut self, gap: f32, galley: Arc<Galley>) {
         let left = self.right + gap;
         self.right = left + galley.size().x;
+        self.tall = self.tall.max(galley.size().y + 8.0);
         self.parts.push((left, galley));
     }
 
@@ -61,8 +64,8 @@ impl<'a> Line<'a> {
 
     /// Puts it where it stands. What unfolds under it is pressed, and says so under the pointer.
     pub(super) fn put(self, sheet: &mut Sheet, left: f32, name: &str, opens: Option<(bool, Fold)>) {
-        let place = Rect::from_min_size(pos2(left - 6.0, 0.0), vec2(self.right + 30.0, TALL));
-        let middle = TALL / 2.0;
+        let place = Rect::from_min_size(pos2(left - 6.0, 0.0), vec2(self.right + 30.0, self.tall));
+        let middle = self.tall / 2.0;
         if let Some((open, fold)) = opens {
             sheet.press(place, name, Look::Drawn, Order::Fold(fold));
             let mark = if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT };

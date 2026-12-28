@@ -23,8 +23,8 @@ use tokio::{
 
 /// How long a summary may take.
 const PATIENCE: Duration = Duration::from_secs(300);
-/// What Claude Code says of an entry that the file of its session does not have.
-const UNWRITTEN: &str = "No message found with message.uuid";
+/// What Claude Code says of an entry that the file of its session does not have, and of a session that has no file.
+const UNWRITTEN: [&str; 2] = ["No message found with message.uuid", "No conversation found with session ID"];
 /// How long a busy machine may take to write one there, once it was said.
 const WRITES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 
@@ -88,9 +88,10 @@ async fn compacted(
     agent: &mut Option<Apart>,
     name: &mut Option<String>,
 ) -> Result<Made> {
+    let unwritten = |said: &str| UNWRITTEN.iter().any(|words| said.contains(words));
     for wait in WRITES {
         match attempted(app, id, of, from, agent, name).await {
-            Err(error) if error.problem().message.contains(UNWRITTEN) => sleep(wait).await,
+            Err(error) if unwritten(&error.problem().message) => sleep(wait).await,
             made => return made,
         }
     }
@@ -111,7 +112,7 @@ async fn attempted(
     session.model.clone_from(&of.model);
     (session.resume, session.resume_at) = (Some(of.session.clone()), Some(from.entry.clone()));
     session.servers.clear();
-    (session.suggests, session.sums_up, session.attaches) = (false, false, false);
+    (session.suggests, session.sums_up) = (false, false);
     if let Some(rules) = &mut session.compaction {
         rules.tokens = None;
     }

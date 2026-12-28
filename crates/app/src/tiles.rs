@@ -5,7 +5,7 @@ use crate::{
     app::Order,
     diff,
     panel::{Surface, Wish},
-    pictures::Picture,
+    pictures::{Picture, shapes},
     said::Scene,
     sheet::{Look, Setter, Sheet, meta},
     store::Conversation,
@@ -17,7 +17,6 @@ use crate::{
 };
 use api::{
     TurnId,
-    attachments::IMAGES,
     messages::{Artifact, Document, Part, ToolStatus},
     pulls::{LinkedPullRequest, PullState},
     steps::Deed,
@@ -70,8 +69,9 @@ pub fn shows(open: &Conversation, from: Source) -> bool {
     let messages = open.messages.iter().rev().take_while(|message| Some(message.head.turn_id) == last);
     let mut parts =
         messages.flat_map(|message| message.parts.iter().enumerate().rev().map(|part| (message.head.id, part)));
-    let picture = |part: &Part| matches!(part, Part::Artifact(file) if IMAGES.contains(&&*file.mime_type));
-    let found = parts.find(|(_, (_, part))| picture(part));
+    let picture = |part: &Part| matches!(part, Part::Artifact(file) if shapes::is_seen(&file.mime_type));
+    let found =
+        parts.find(|(message, (index, part))| picture(part) && open.shapes.get(&(*message, *index)) != Some(&None));
     found.is_some_and(|(message, (index, _))| (message, index) == from)
 }
 

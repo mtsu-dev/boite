@@ -58,6 +58,11 @@ impl Request {
         }
     }
 
+    /// Whether its agent does nothing until it is answered.
+    pub fn holds(&self) -> bool {
+        self.question().is_none_or(|asked| asked.r#async != Some(true))
+    }
+
     const fn is_window(&self) -> bool {
         matches!(self, Self::Window(..))
     }
@@ -66,7 +71,16 @@ impl Request {
 impl Store {
     /// What waits in a conversation or for one of its subagents, the first that was asked.
     pub fn request(&self, thread: ThreadId) -> Option<&Request> {
-        self.requests.iter().rfind(|asked| self.root(asked.thread()) == thread)
+        self.requests.iter().rfind(|asked| self.is_under(asked.thread(), thread))
+    }
+
+    /// The questions that wait in a conversation or for one of its subagents: its own first, those that hold their agent
+    /// before those that do not, then the first that was asked.
+    pub fn questions(&self, thread: ThreadId) -> Vec<&Request> {
+        let waits = |asked: &&Request| asked.question().is_some() && self.is_under(asked.thread(), thread);
+        let mut all: Vec<_> = self.requests.iter().filter(waits).collect();
+        all.sort_by_key(|asked| (asked.thread() != thread, !asked.holds(), asked.since().0));
+        all
     }
 
     /// Whether a conversation asks something else than it did. The core says what only to a window that has it open.

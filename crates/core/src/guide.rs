@@ -168,13 +168,6 @@ pub fn is_told(db: &Db, thread: &Thread) -> Result<bool> {
     Ok(thread.context_mode.as_ref().is_none_or(|context| context.guides) && brain::guides(db)?)
 }
 
-/// Whether an agent was told how to have a picture shown, in our own words.
-pub fn tells_of_pictures(db: &Db, thread: &Thread) -> Result<bool> {
-    let is_ours = settings(db)?.boite_instructions.is_none_or(|own| !own.contains_key("agent.panel"));
-    let is_reached = thread.context_mode.as_ref().is_none_or(|context| context.hooks);
-    Ok(is_ours && is_reached && !team::is_unattended(db, thread.id)? && is_told(db, thread)?)
-}
-
 /// How to answer, said at every prompt: a style that was said once fades after a few answers. What Boite asks in the
 /// middle of a session goes without it.
 fn style(db: &Db, thread: &Thread, turn: &Turn) -> Result<String> {

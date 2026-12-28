@@ -8,7 +8,7 @@ use super::{
 use crate::kept::Kept;
 use api::{ProjectId, ThreadId, core::CoreInfo};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// A machine, by all that the app knew it by.
 pub struct Who<'a> {
@@ -17,6 +17,8 @@ pub struct Who<'a> {
     urls: Vec<String>,
     /// Whether a conversation is on it, for one that was reached elsewhere since.
     has: &'a dyn Fn(ThreadId) -> bool,
+    /// Those it has, for what was written while it had another name or address.
+    pub projects: HashSet<ProjectId>,
 }
 
 impl Who<'_> {
@@ -69,7 +71,12 @@ impl Carried {
     pub fn who<'a>(&self, core: &'a CoreInfo, has: &'a dyn Fn(ThreadId) -> bool) -> Who<'a> {
         let known = read(self.rest.get(super::before::ALL));
         let own = known.as_array().into_iter().flatten().filter(|one| one["coreId"] == *core.core_id);
-        Who { core, urls: own.filter_map(|one| one["url"].as_str().map(str::to_string)).collect(), has }
+        Who {
+            core,
+            urls: own.filter_map(|one| one["url"].as_str().map(str::to_string)).collect(),
+            has,
+            projects: HashSet::new(),
+        }
     }
 
     /// The releases that were put off for the machine that an address leads to.
@@ -118,10 +125,16 @@ impl Carried {
 
     /// The list, and what stood beside and below each conversation.
     pub fn show_there(&mut self, who: &Who, kept: &mut Kept) {
-        for key in self.family(FOLDED, |of| who.is_it(&serde_json::from_str(of).unwrap_or_default())) {
-            let ids: Vec<Value> = serde_json::from_value(read(self.take(&key).as_ref())).unwrap_or_default();
-            kept.folded.extend(ids.iter().filter_map(project));
+        let ids = |text: Option<&String>| -> Vec<ProjectId> {
+            read(text).as_array().into_iter().flatten().filter_map(project).collect()
+        };
+        let mut own = self.family(FOLDED, |of| who.is_it(&serde_json::from_str(of).unwrap_or_default()));
+        if own.is_empty() {
+            let is_its = |id: &ProjectId| who.projects.contains(id);
+            own = self.family(FOLDED, |_| true);
+            own.retain(|key| ids(self.rest.get(key)).iter().any(is_its));
         }
+        own.iter().for_each(|key| kept.folded.extend(ids(self.take(key).as_ref())));
         self.order_there(who, kept);
         let mut left = read(self.rest.get(PANELS));
         let own = split(&mut left["threads"], who);
@@ -150,13 +163,18 @@ impl Carried {
     /// The projects go after those that they were after, and the order waits for the last machine that is in it.
     fn order_there(&mut self, who: &Who, kept: &mut Kept) {
         let view = read(self.rest.get(VIEW));
+        let keys = || view["keys"].as_array().into_iter().flatten();
+        let named: HashSet<_> = keys().filter_map(|key| who.project(key)).collect();
+        let is_its = |key: &Value, id: &ProjectId| {
+            who.project(key).is_some() || who.projects.contains(id) && !named.contains(id)
+        };
         let mut after = None;
         let mut waits = false;
-        for key in view["keys"].as_array().into_iter().flatten() {
+        for key in keys() {
             let Some(id) = key.as_str().and_then(|key| project(&serde_json::from_str::<Value>(key).ok()?[1])) else {
                 continue;
             };
-            if who.project(key).is_some() && !kept.order.contains(&id) {
+            if is_its(key, &id) && !kept.order.contains(&id) {
                 let at = after.and_then(|before| kept.order.iter().position(|one| *one == before));
                 kept.order.insert(at.map_or(0, |at| at + 1), id);
             }

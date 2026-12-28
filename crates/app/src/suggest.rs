@@ -56,6 +56,8 @@ struct Choice {
     name: String,
     /// What a command is followed by.
     takes: String,
+    /// The keys that do the same.
+    keys: String,
     about: String,
     does: Does,
     /// Whose command it is.
@@ -99,7 +101,14 @@ impl Suggest {
                 let choice = |path: &String| {
                     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
                     let does = Does::Writes(format!("@{path} "));
-                    Choice { name: name.into(), takes: String::new(), about: folder.into(), does, part: None }
+                    Choice {
+                        name: name.into(),
+                        takes: String::new(),
+                        keys: String::new(),
+                        about: folder.into(),
+                        does,
+                        part: None,
+                    }
                 };
                 self.files.iter().take(FILES).map(choice).collect()
             }
@@ -182,8 +191,8 @@ impl Suggest {
         ui.painter().rect(
             place,
             RADIUS_LG,
-            theme.surface_2,
-            Theme::hairline(theme.surface_2.blend(theme.edge)),
+            theme.overlay(),
+            Theme::hairline(theme.overlay().blend(theme.edge)),
             StrokeKind::Inside,
         );
         // The conversation is under it.
@@ -223,7 +232,7 @@ impl Suggest {
                 }
             });
             if seen.content_size.y - seen.state.clamped_offset().y > place.height() {
-                cut::foot(ui, place.shrink(1.0), theme.surface_2);
+                cut::foot(ui, place.shrink(1.0), theme.overlay());
             }
         });
         taken
@@ -236,17 +245,21 @@ impl Suggest {
         if pressed.hovered() && ui.input(|input| input.pointer.is_moving()) {
             self.at = number;
         }
-        let ground = if number == self.at { theme.surface_2.blend(theme.active) } else { theme.surface_2 };
+        let ground = if number == self.at { theme.overlay().blend(theme.active) } else { theme.overlay() };
         ui.painter().rect_filled(line, RADIUS_SM, ground);
         let mut name = LayoutJob::default();
         name.append(&choice.name, 0.0, Theme::text(Face::Mono, TEXT_META, theme.foreground));
         name.append(&choice.takes, 8.0, Theme::text(Face::Mono, TEXT_META, theme.subtle));
         let first = if choice.about.is_empty() { line.height() / 2.0 } else { 14.5 };
         let about = set.line(&choice.about, Theme::text(Face::Text, TEXT_META, theme.subtle), f32::INFINITY);
-        for (said, middle) in [(set.job(name), first), (about, 35.0)] {
+        let keys = set.line(&choice.keys, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
+        let end = line.right() - 12.0 - keys.size().x;
+        let left = if choice.keys.is_empty() { line.right() } else { end };
+        ui.painter().galley(pos2(end, line.top() + first - keys.size().y / 2.0), keys, theme.muted);
+        for (said, middle, right) in [(set.job(name), first, left), (about, 35.0, line.right())] {
             let half = said.size().y / 2.0;
             let row = Rect::from_x_y_ranges(
-                line.left() + 12.0..=line.right() - 8.0,
+                line.left() + 12.0..=right - 8.0,
                 line.top() + middle - half..=line.top() + middle + half,
             );
             cut::line(ui, said, row);
@@ -264,8 +277,8 @@ fn nothing(ui: &Ui, view: &View, text: Text, below: Rect) {
     ui.painter().rect(
         place,
         RADIUS_LG,
-        theme.surface_2,
-        Theme::hairline(theme.surface_2.blend(theme.edge)),
+        theme.overlay(),
+        Theme::hairline(theme.overlay().blend(theme.edge)),
         StrokeKind::Inside,
     );
     ui.painter().galley(place.min + vec2(14.0, 9.0), said, theme.muted);
@@ -281,6 +294,7 @@ fn named(view: &View, written: &str, queued: bool) -> Vec<Choice> {
     let theirs = commands.iter().map(|command| Choice {
         name: format!("/{}", command.name),
         takes: command.hint.clone().unwrap_or_default(),
+        keys: String::new(),
         about: command.description.clone().unwrap_or_default(),
         does: Does::Writes(format!("/{} ", command.name)),
         part: Some(words.whose(false)),
@@ -288,6 +302,7 @@ fn named(view: &View, written: &str, queued: bool) -> Vec<Choice> {
     let own = commands::own(view, queued).into_iter().map(|own| Choice {
         name: own.name.into(),
         takes: own.takes.map(|takes| words.say(takes).into()).unwrap_or_default(),
+        keys: view.store.chords.label(&format!("composer-{}", &own.name[1..]), words.french).unwrap_or_default(),
         about: words.say(own.about).into(),
         does: own.does,
         part: Some(words.whose(true)),

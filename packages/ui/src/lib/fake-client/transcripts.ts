@@ -57,6 +57,7 @@ export function transcriptMethods(ctx: FakeContext): Pick<FakeMethods, Transcrip
       return {
         policy: p, totalBytes, archiveBytes: ARCHIVED.bytes, compact, erase, images: { count: 0, bytes: 0 },
         freedBytes: Math.round(compact.bytes * (1 - KEPT)) + erase.bytes, keptRatio: KEPT, unlinked,
+        automatic: { sessions: unlinked.sessions, freedBytes: Math.round(unlinked.bytes * (1 - KEPT)) },
       };
     },
     'transcripts.progress': async () => { owner('transcripts.progress'); return progress; },

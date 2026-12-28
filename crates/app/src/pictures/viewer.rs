@@ -3,22 +3,40 @@
 
 mod tools;
 
-use super::{Held, Picture, picture_name, printed, view::View};
+use super::{
+    Held, Picture, bytes,
+    kept::Stored,
+    picture_name, printed,
+    shapes::{self, Near},
+    taken,
+    view::View,
+};
 use crate::{
     app::Order,
+    desk::bar,
     link::Link,
     markdown::chart,
+    motion::takes,
     sheet::{IS_COPIED, Setter, Sheet},
-    shown,
-    store::{Conversation, Store},
+    shown::{
+        self, Want, Which,
+        film::{self, Told},
+    },
+    store::{Conversation, News, Store},
     theme::{RADIUS_MD, Theme},
     words::Words,
+    zoom,
 };
-use api::{MessageId, attachments::IMAGES, messages::Part};
+use api::{
+    MessageId,
+    composer::{Asset, AssetGet},
+    messages::{Outline, Part},
+};
 use egui::{
     Color32, Context, CornerRadius, CursorIcon, Event, EventFilter, Id, Key, Modal, Modifiers, Pos2, Rect, Role, Sense,
     Ui, Vec2, WidgetInfo, epaint::RectShape, pos2, vec2,
 };
+use std::sync::Arc;
 
 /// From the edge of the window to what stands at it.
 const EDGE: f32 = 16.0;
@@ -37,11 +55,33 @@ const TOLD: f64 = 1.8;
 #[derive(Clone, Debug)]
 pub enum Seen {
     Picture(Picture),
+    /// One of a box, that was not sent yet.
+    Stored(Stored),
     /// A diagram, by its source: it is drawn again at each size.
     Chart(String),
+    /// It plays there as it does where it stands.
+    Film(Arc<Told>),
 }
 
 impl Seen {
+    /// Where a picture stands.
+    fn held(&self, ctx: &Context) -> Option<Held> {
+        match self {
+            Self::Picture(picture) => picture.held(ctx),
+            Self::Stored(kept) => kept.held(ctx),
+            Self::Chart(_) | Self::Film(_) => None,
+        }
+    }
+
+    /// What asks for it.
+    fn fetch(&self) -> Option<Order> {
+        match self {
+            Self::Picture(picture) => Some(Order::Fetch(*picture)),
+            Self::Stored(kept) => Some(Order::FetchKept(kept.clone())),
+            Self::Chart(_) | Self::Film(_) => None,
+        }
+    }
+
     /// Gives it to the clipboard or to the downloads.
     pub fn take(
         self,
@@ -52,10 +92,17 @@ impl Seen {
     ) -> Option<()> {
         match self {
             Self::Picture(picture) => picture.take(link, store.open.as_ref()?, name, saves),
+            Self::Stored(kept) => link.try_ask::<AssetGet>(Asset { asset_id: kept.asset }, move |answer| {
+                let problem = answer.as_ref().err().map(|problem| problem.message.clone());
+                let came = answer.ok().and_then(|file| bytes(&file.data));
+                News::Taken(taken(came, problem, &name, saves))
+            }),
             Self::Chart(source) => {
                 let set = Setter { ctx, theme: &Theme::of(ctx), words };
                 printed::take(&set, link, &source, name, saves)?;
             }
+            // It is had as any file is.
+            Self::Film(_) => return None,
         }
         Some(())
     }
@@ -69,6 +116,8 @@ pub struct Viewer {
     settles: bool,
     /// The diagram as large as it is made, and as it was last drawn.
     chart: Option<(Vec2, f32, Sheet)>,
+    /// What is drawn again of a picture of shapes.
+    near: Option<Near>,
     /// What there is to say, and until when when it goes by itself.
     told: Option<(String, f64)>,
     /// What had the keyboard before.
@@ -88,13 +137,40 @@ impl Viewer {
         Self::of(items, at)
     }
 
+    /// Opens on a film, among them too.
+    pub fn film(open: Option<&Conversation>, film: Arc<Told>) -> Self {
+        let mut items: Vec<_> = open.map(gallery).unwrap_or_default();
+        let same = |(seen, _): &(Seen, String)| matches!(seen, Seen::Film(one) if one.of == film.of);
+        let at = items.iter().position(same).unwrap_or_else(|| {
+            items = vec![(Seen::Film(film.clone()), film.name.clone())];
+            0
+        });
+        Self::of(items, at)
+    }
+
+    /// Opens on one of those of a box, each with the name of its bytes and its own.
+    pub fn kept(all: Vec<(String, String)>, at: usize) -> Self {
+        let seen = |(asset, name)| (Seen::Stored(Stored { asset, whole: true }), name);
+        Self::of(all.into_iter().map(seen).collect(), at)
+    }
+
     /// Opens on a diagram.
     pub fn chart(source: String, words: &Words) -> Self {
         Self::of(vec![(Seen::Chart(source), words.say(chart::DIAGRAM).into())], 0)
     }
 
     const fn of(items: Vec<(Seen, String)>, at: usize) -> Self {
-        Self { items, at, view: View::FITTED, settles: false, chart: None, told: None, before: None, begun: false }
+        Self {
+            items,
+            at,
+            view: View::FITTED,
+            settles: false,
+            chart: None,
+            near: None,
+            told: None,
+            before: None,
+            begun: false,
+        }
     }
 
     /// What became of a copy or of a file: why not, or that it is there.
@@ -117,13 +193,21 @@ impl Viewer {
             .backdrop_color(set.theme.frame.gamma_multiply(SHADE));
         let shown = modal.show(ui.ctx(), |ui| {
             ui.allocate_exact_size(window.size(), Sense::hover());
-            self.lay(ui, set, window, orders)
+            self.lay(ui, set, bar::below(ui.ctx()), orders)
         });
         let stays = !shown.inner && !shown.should_close();
         if !stays && let Some(before) = self.before {
             ui.memory_mut(|memory| memory.request_focus(before));
         }
+        if !stays && let Some(film) = self.plays() {
+            film::uncovered(ui.ctx(), film.of);
+        }
         stays
+    }
+
+    /// The film that is looked at.
+    fn plays(&self) -> Option<Arc<Told>> {
+        if let Seen::Film(film) = &self.items[self.at].0 { Some(film.clone()) } else { None }
     }
 
     /// All of it. Returns whether it is to be closed.
@@ -134,7 +218,7 @@ impl Viewer {
         if !menu {
             self.keys(ui, orders);
         }
-        let mut closes = self.stage(ui, set, stage, fitted, menu);
+        let mut closes = self.stage(ui, set, stage, (fitted, menu), orders);
         self.view = self.view.bounded(fitted.unwrap_or_default().1, stage.size());
         self.caption(ui, set, window, fitted.map(|(made, _)| made));
         closes |= self.tools(ui, set, window, orders);
@@ -149,18 +233,11 @@ impl Viewer {
         closes
     }
 
-    /// The size it was made in, and the one that fits: a picture is never drawn larger than it is, a diagram is.
+    /// The size it was made in, and the one that fits: a picture is never drawn larger than it is. A diagram is, and
+    /// so are shapes.
     fn fitted(&mut self, ui: &Ui, set: &Setter, stage: Vec2, orders: &mut Vec<Order>) -> Option<(Vec2, Vec2)> {
         let room = stage - Vec2::splat(EDGE * 2.0);
         match &self.items[self.at].0 {
-            Seen::Picture(picture) => match picture.held(ui.ctx()) {
-                None => {
-                    orders.push(Order::Fetch(*picture));
-                    None
-                }
-                Some(Held::There(_, made)) => Some((made, made * (room / made).min_elem().clamp(0.0, 1.0))),
-                Some(_) => None,
-            },
             Seen::Chart(source) => {
                 if self.chart.is_none() {
                     self.chart = chart::sized(set, source, 1.0).ok().map(|sheet| (sheet.size, 1.0, sheet));
@@ -168,16 +245,49 @@ impl Viewer {
                 let (made, ..) = self.chart.as_ref()?;
                 Some((*made, *made * (room / *made).min_elem().max(0.0)))
             }
+            Seen::Film(film) => {
+                // Until it is open it has the place of most of them.
+                let made = film::size(ui.ctx(), film.of).unwrap_or(vec2(1280.0, 720.0));
+                Some((made, made * (room / made).min_elem().clamp(0.0, 1.0)))
+            }
+            seen => match seen.held(ui.ctx()) {
+                None => {
+                    orders.extend(seen.fetch());
+                    None
+                }
+                Some(Held::There(_, made, shapes)) => {
+                    let most = if shapes.is_some() { f32::INFINITY } else { 1.0 };
+                    Some((made, made * (room / made).min_elem().clamp(0.0, most)))
+                }
+                Some(_) => None,
+            },
         }
     }
 
     fn keys(&mut self, ui: &Ui, orders: &mut Vec<Order>) {
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+        if let Some(film) = self.plays() {
+            // The arrows go through a film that is alone, and from one thing to the next otherwise.
+            let alone = if self.items.len() == 1 { 5.0 } else { 0.0 };
+            for (key, does) in [
+                (Key::Space, film::Key::Turn),
+                (Key::K, film::Key::Turn),
+                (Key::M, film::Key::Quiet),
+                (Key::J, film::Key::By(-10.0)),
+                (Key::L, film::Key::By(10.0)),
+                (Key::ArrowLeft, film::Key::By(-alone)),
+                (Key::ArrowRight, film::Key::By(alone)),
+            ] {
+                if !(matches!(does, film::Key::By(by) if by == 0.0)) && pressed(Modifiers::NONE, key) {
+                    film::key(ui.ctx(), film.of, &does, orders);
+                }
+            }
+        }
         if pressed(Modifiers::NONE, Key::ArrowLeft) {
-            self.go(self.at.wrapping_sub(1));
+            self.go(ui.ctx(), self.at.wrapping_sub(1));
         }
         if pressed(Modifiers::NONE, Key::ArrowRight) {
-            self.go(self.at + 1);
+            self.go(ui.ctx(), self.at + 1);
         }
         if pressed(Modifiers::NONE, Key::Plus) || pressed(Modifiers::NONE, Key::Equals) {
             self.step(STEP);
@@ -205,25 +315,41 @@ impl Viewer {
         }
     }
 
-    fn go(&mut self, to: usize) {
+    fn go(&mut self, ctx: &Context, to: usize) {
         if to < self.items.len() && to != self.at {
+            self.plays().into_iter().for_each(|film| film::pause(ctx, film.of));
             (self.at, self.view, self.settles) = (to, View::FITTED, false);
             (self.chart, self.told) = (None, None);
         }
     }
 
     fn step(&mut self, by: f32) {
+        // A film is whole in its place: its tools are at its foot.
+        if self.plays().is_some() {
+            return;
+        }
         (self.view, self.settles) = (self.view.around(self.view.scale + by, Vec2::ZERO), true);
     }
 
     fn take(&mut self, saves: bool, orders: &mut Vec<Order>) {
         let (seen, name) = &self.items[self.at];
+        if let Seen::Film(film) = seen {
+            orders.extend(saves.then_some(Order::File(film.of, Want::Save)));
+            return;
+        }
         orders.push(Order::Take(seen.clone(), name.clone(), saves));
         self.told = None;
     }
 
     /// The picture, and what the pointer does with it. Returns whether what is around it was pressed.
-    fn stage(&mut self, ui: &Ui, set: &Setter, stage: Rect, fitted: Option<(Vec2, Vec2)>, menu: bool) -> bool {
+    fn stage(
+        &mut self,
+        ui: &Ui,
+        set: &Setter,
+        stage: Rect,
+        (fitted, menu): (Option<(Vec2, Vec2)>, bool),
+        orders: &mut Vec<Order>,
+    ) -> bool {
         let name = &self.items[self.at].1;
         // It takes no keyboard: its keys are heard wherever that is.
         let held = ui.interact(stage, ui.scope_id().with("stage"), Sense::click_and_drag() - Sense::FOCUSABLE);
@@ -232,7 +358,9 @@ impl Viewer {
             return held.clicked();
         };
         let from = |at: Pos2| at - stage.center();
-        if let Some(at) = held.hover_pos().filter(|_| !menu) {
+        let is_film = self.plays().is_some();
+        if let Some(at) = held.hover_pos().filter(|_| !menu && !is_film) {
+            zoom::Own::Wheel.keep(ui.ctx());
             let (by, pinch) = ui.input(|input| (input.smooth_scroll_delta(), input.zoom_delta()));
             if pinch != 1.0 || by.y != 0.0 && by.y.abs() >= by.x.abs() {
                 let scale = self.view.scale * pinch * if pinch == 1.0 { (by.y / NOTCH).exp() } else { 1.0 };
@@ -249,7 +377,11 @@ impl Viewer {
         self.view = self.view.bounded(fitted, stage.size());
         let shown = self.settled(ui);
         let place = Rect::from_center_size(stage.center() + shown.by, fitted * shown.scale);
-        self.paint(ui, set, stage, place);
+        if let Some(film) = self.plays() {
+            film::large(ui, set, place, &film, orders);
+        } else {
+            self.paint(ui, set, stage, place);
+        }
         let on = held.interact_pointer_pos().or_else(|| held.hover_pos()).filter(|at| place.contains(*at));
         if held.hovered() {
             ui.set_cursor_icon(match on {
@@ -259,7 +391,7 @@ impl Viewer {
                 Some(_) => CursorIcon::Grab,
             });
         }
-        if let Some(at) = on.filter(|_| held.double_clicked()) {
+        if let Some(at) = on.filter(|_| held.double_clicked() && !is_film) {
             (self.view, self.settles) = (self.view.turned(from(at)).bounded(fitted, stage.size()), true);
         }
         held.clicked() && on.is_none() && !menu
@@ -267,7 +399,7 @@ impl Viewer {
 
     /// Where it is on its way to where it goes.
     fn settled(&self, ui: &Ui) -> View {
-        let time = if self.settles { SETTLE } else { 0.0 };
+        let time = if self.settles { takes(ui.ctx(), SETTLE) } else { 0.0 };
         let id = ui.scope_id().with(("view", self.at));
         let to = |name, value| ui.ctx().animate_value_with_time(id.with(name), value, time);
         let View { scale, by } = self.view;
@@ -277,13 +409,6 @@ impl Viewer {
     fn paint(&mut self, ui: &Ui, set: &Setter, stage: Rect, place: Rect) {
         let painter = ui.painter().with_clip_rect(stage);
         match &self.items[self.at].0 {
-            Seen::Picture(picture) => {
-                if let Some(Held::There(texture, _)) = picture.held(ui.ctx()) {
-                    let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-                    let shape = RectShape::filled(place, CornerRadius::same(RADIUS_MD), Color32::WHITE);
-                    painter.add(shape.with_texture(texture.id(), whole));
-                }
-            }
             Seen::Chart(source) => {
                 painter.rect_filled(place.expand(EDGE), RADIUS_MD, set.theme.code);
                 let Some((made, scale, sheet)) = &mut self.chart else {
@@ -298,6 +423,19 @@ impl Viewer {
                 }
                 sheet.paint(&painter, place.center() - sheet.size / 2.0);
             }
+            seen => {
+                let Some(Held::There(texture, _, shapes)) = seen.held(ui.ctx()) else { return };
+                let corners = CornerRadius::same(RADIUS_MD);
+                if let Some(shapes) = shapes {
+                    let near = self.near.take().filter(|near| near.is_of(&shapes));
+                    let near = self.near.insert(near.unwrap_or_else(|| Near::new(shapes)));
+                    near.paint(&painter, &texture, place, corners);
+                } else {
+                    let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+                    let shape = RectShape::filled(place, corners, Color32::WHITE);
+                    painter.add(shape.with_texture(texture.id(), whole));
+                }
+            }
         }
     }
 }
@@ -305,16 +443,30 @@ impl Viewer {
 /// So many points of a wheel bring it nearer by the base of the logarithm.
 const NOTCH: f32 = 180.0;
 
-/// The pictures of a conversation, in the order they are read.
+fn filmed(of: Which, name: &str, outline: &Outline) -> Seen {
+    Seen::Film(Arc::new(Told { of, name: name.into(), bytes: outline.bytes, is_known: true }))
+}
+
+/// The pictures and the films of a conversation, in the order they are read.
 fn gallery(open: &Conversation) -> Vec<(Seen, String)> {
     let messages = open.messages.iter();
     let parts =
         messages.flat_map(|message| message.parts.iter().enumerate().map(|(at, part)| (message.head.id, at, part)));
     let seen = |(message, part, of): (MessageId, usize, &Part)| {
+        if open.shapes.get(&(message, part)) == Some(&None) {
+            return None;
+        }
         let name = match of {
+            Part::Artifact(file) if file.mime_type.starts_with("video/") => {
+                return Some((filmed((message, part), &file.name, &file.outline), file.name.clone()));
+            }
+            Part::File(file) if file.mime_type.starts_with("video/") => {
+                let name = file.name.as_ref().unwrap_or(&file.mime_type);
+                return Some((filmed((message, part), name, &file.outline), name.clone()));
+            }
             Part::Image(image) => image.alt.clone().unwrap_or_else(|| picture_name(None, &image.mime_type)),
-            Part::Artifact(file) if IMAGES.contains(&&*file.mime_type) => file.name.clone(),
-            Part::File(file) if IMAGES.contains(&&*file.mime_type) => {
+            Part::Artifact(file) if shapes::is_seen(&file.mime_type) => file.name.clone(),
+            Part::File(file) if shapes::is_seen(&file.mime_type) => {
                 file.name.clone().unwrap_or_else(|| picture_name(None, &file.mime_type))
             }
             Part::WindowCapture(taken) if taken.thumbnail.is_some() => taken.process.clone(),
