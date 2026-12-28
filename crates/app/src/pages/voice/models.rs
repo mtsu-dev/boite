@@ -6,7 +6,7 @@ use crate::{
     form::{CONTROL, Field, Form, LINE, TEXT_HEAD, button, button_wide},
     menu,
     sheet::{Look, press, spinner},
-    texts::{ADD, DOWNLOAD, MEGA, REMOVE, REMOVE_ONE, Text},
+    texts::{ADD, DOWNLOAD, DOWNLOADING, MEGA, REMOVE, REMOVE_ONE, Text},
     theme::{Face, TEXT_META, Theme, icon},
     words::Words,
 };
@@ -31,7 +31,6 @@ const COHERE: Text = Text(
     "14 languages: the one set in Language above, else the app's",
     "14 langues\u{a0}: celle choisie dans Langue plus haut, sinon celle de l'app",
 );
-const DOWNLOADING: Text = Text("Downloading", "Téléchargement");
 const FREES: Text = Text("This frees {}.", "Cela libère {}.");
 const COMES_AGAIN: Text =
     Text("Using it again means downloading it again.", "Pour le réutiliser, il faudra le télécharger de nouveau.");

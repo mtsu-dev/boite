@@ -14,7 +14,7 @@ use crate::{
     pictures, portraits, secret,
     shown::{Held, Step, Want, film},
     store::{Change, News, Said},
-    whip,
+    updates, whip,
 };
 use api::{
     ThreadId,
@@ -369,6 +369,7 @@ impl App {
         settings.into_iter().for_each(|all| self.store.apply(Change::Settings(Box::new(all))));
         self.meet();
         self.store.facts.keep(fact);
+        updates::settles(&mut self.store);
     }
 
     fn limits(&mut self, heard: Heard) {

@@ -276,6 +276,16 @@ pub fn since(ctx: &Context, began: f64) -> f32 {
     1.0 - (1.0 - share).powi(5)
 }
 
+/// How strong something is that breathes: all of it, down to `low` and back in this many seconds.
+pub fn breathes(ctx: &Context, period: f64, low: f32) -> f32 {
+    if is_still(ctx) {
+        return 1.0;
+    }
+    ctx.request_repaint_after_secs(1.0 / 60.0);
+    let deep = 1.0 - ((ctx.input(|input| input.time) / period).fract() as f32 * 2.0 - 1.0).abs();
+    1.0 - (1.0 - low) * deep * deep * (3.0 - 2.0 * deep)
+}
+
 /// How much of a turn between off and on is done.
 pub fn turn(ctx: &Context, id: Id, on: bool) -> f32 {
     ctx.animate_bool_with_time(id, on, takes(ctx, TURN))

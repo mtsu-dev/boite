@@ -1,17 +1,21 @@
 //! What became of what an agent asked: a line with its sign, and the question behind it once it has its answer.
 
-use super::Scene;
+use super::{Laid, Scene};
 use crate::{
     app::Order,
     asks,
     decision::Verdict,
+    markdown::{self, Tier},
     runs::{self, Fold},
     sheet::{Act, Look, Setter, Sheet},
     store::Message,
     texts::Text,
     theme::{Face, TEXT_META, Theme, icon},
 };
-use api::{messages::Part, questions::QuestionAnswer};
+use api::{
+    messages::Part,
+    questions::{QuestionAnswer, told},
+};
 use egui::{
     Align2, Color32, Galley, Pos2, Rect, pos2,
     text::{LayoutJob, TextWrapping},
@@ -52,7 +56,7 @@ pub fn permission(set: &Setter, verdict: Verdict, tool: &str, width: f32) -> She
 }
 
 /// A question that no longer waits.
-pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f32) -> Option<Sheet> {
+pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f32, laid: &mut Laid) -> Option<Sheet> {
     let (set, theme, words) = (scene.set, scene.set.theme, scene.set.words);
     let part = &message.parts[index];
     let sign = (icon::ASKS, theme.subtle);
@@ -65,7 +69,7 @@ pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f3
     }
     let Part::Question { text, options, answer: Some(answer), .. } = part else { return None };
     let Some(answer) = answer else {
-        let said = words.fill(Verdict::Unanswered.receipt(), text);
+        let said = words.fill(Verdict::Unanswered.receipt(), told::head(text));
         return Some(row(set, sign, line(set, [(&said, theme.muted), ("", theme.muted)], width - LEFT)));
     };
     let given = given(answer, |id| options.iter().find(|one| one.id == *id).map_or(id, |one| &one.label).into());
@@ -89,11 +93,23 @@ pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f3
     sheet.size.y = runs::LINE;
     if open {
         let top = sheet.size.y + 4.0;
-        for (said, face) in [(Some(text), Face::Medium), (Some(&given), Face::Text), (files.as_ref(), Face::Text)] {
-            if let Some(said) = said.filter(|said| !said.is_empty()) {
-                let said = set.text(&**said, Theme::text(face, TEXT_META, theme.foreground), width - LEFT);
-                sheet.text(pos2(LEFT, sheet.size.y + 4.0), said);
-            }
+        let put = |sheet: &mut Sheet, said: &str, face| {
+            let said = set.text(said, Theme::text(face, TEXT_META, theme.foreground), width - LEFT);
+            sheet.text(pos2(LEFT, sheet.size.y + 4.0), said);
+        };
+        let told::Told { head, body } = told::cut(text);
+        put(&mut sheet, &head, Face::Medium);
+        if !body.is_empty() {
+            let (from, tier) = (Some((message.head.id, index)), Tier::Plan);
+            let told = markdown::Told { from, folds: scene.folds, streams: false, begins: false, tier, files: true };
+            let known = laid.prose.entry(index).or_default();
+            let body = markdown::answer(set, &body, width - LEFT, theme.foreground, known, Some(&told));
+            let top = sheet.size.y + 6.0;
+            sheet.place(&body, vec2(LEFT, top));
+            sheet.size.y = top + body.size.y + 4.0;
+        }
+        for said in [Some(&given), files.as_ref()].into_iter().flatten().filter(|said| !said.is_empty()) {
+            put(&mut sheet, said, Face::Text);
         }
         let rail = Rect::from_min_max(pos2(15.0, top), pos2(16.0, sheet.size.y + 4.0));
         sheet.fill(rail, 0, theme.border, Color32::TRANSPARENT);

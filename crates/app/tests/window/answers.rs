@@ -286,3 +286,63 @@ fn an_answer_leaves_once_with_all_that_it_has() {
     assert_eq!(text(&window.harness), "", "it came back: the pick left alone");
     window.see("With the bell");
 }
+
+#[test]
+fn a_question_with_steps_lists_them_and_is_answered_as_any_other() {
+    const HEAD: &str = "The first half of the test ran whole, at 60 orders a minute, and the second half is left to run \
+                        without a restart this time.";
+    const LAST: &str = "Press Send.";
+    let Some(core) = Core::paced("answers-steps", 0) else { return };
+    let thread = core.conversation("Asks", "Hello");
+    core.rests(thread);
+    let text = format!("{HEAD} 1) Open the orders. 2) Wait 1 minute. 3) {LAST}");
+    let asked = json!({ "threadId": thread, "text": text, "options": ["Done", "Another error"] });
+    core.call::<questions::Ask>(asked);
+    let mut window = core.window();
+    window.click("Asks");
+    window.see("Skip question");
+    let place = |window: &Window, name: &str| window.harness.get_by_label(name).rect();
+    let (first, last) = (place(&window, "Open the orders."), place(&window, LAST));
+    assert!(first.bottom() < last.top() && first.left() == last.left(), "a step a line: {first}, {last}");
+    assert!(last.bottom() < place(&window, "Done").top(), "the choices are under the steps");
+    // The question alone is left of a folded card, and is what the core never cut.
+    window.click(FOLD);
+    window.gone(LAST);
+    assert_eq!(window.is_drawn(HEAD), 2, "the folded card has its title, as the bar of the window does");
+    assert_eq!(core.still_asks(thread), [text]);
+    window.click(UNFOLD);
+    window.see(LAST);
+    window.click("Another error");
+    window.enter();
+    window.until("the answer", |_| core.still_asks(thread).is_empty());
+    window.gone("Skip question");
+    // Its receipt opens on the question and its steps.
+    window.click("You answered: Another error");
+    window.see(LAST);
+}
+
+#[test]
+fn a_long_question_scrolls_between_its_title_and_its_choices() {
+    let Some(core) = Core::paced("answers-long", 0) else { return };
+    let thread = core.conversation("Asks", "Hello");
+    core.rests(thread);
+    let wide = "The bikes of last year stand on all of them, and every one that is sold leaves room for a new one of this \
+                year, which comes in March.";
+    let lines: Vec<_> = (1..=40).map(|line| format!("Shelf {line} has its bikes.")).collect();
+    let text = format!("Which shelf do I empty?\n\n{wide}\n\n{}", lines.join("\n\n"));
+    core.call::<questions::Ask>(json!({ "threadId": thread, "text": text, "options": ["Left", "Right"] }));
+    let mut window = core.window();
+    window.click("Asks");
+    window.see("Skip question");
+    for (across, tall) in [(1280.0, 800.0), (880.0, 560.0)] {
+        window.harness.set_size(vec2(across, tall));
+        window.harness.run_steps(4);
+        let field = window.harness.get_by_role(Role::MultilineTextInput).rect();
+        let choice = window.harness.get_by_role_and_label(Role::Button, "Right").rect();
+        let title = window.harness.get_by_label("Which shelf do I empty?").rect();
+        assert!(title.top() > 0.0 && field.bottom() < tall, "{title} and {field} are in a window {tall} high");
+        assert!(title.bottom() < choice.top() && choice.bottom() < field.top(), "{title}, {choice}, {field}");
+        let said = window.harness.get_by_label(wide).rect();
+        assert!(said.right() < across - 20.0, "{said} is wrapped again in a window {across} wide");
+    }
+}

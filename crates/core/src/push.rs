@@ -28,7 +28,7 @@ use api::{
         self, Kind, Kinds, Label, Notification, Status, Subscribe, Subscribed, Subscription, Test, Unsubscribe, Values,
         Wanted, excerpt,
     },
-    questions::Question,
+    questions::{Question, told},
     secrets::SecretRequest,
     threads::Thread,
     turns::{Turn, TurnStatus},
@@ -155,7 +155,7 @@ pub fn permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
 }
 
 pub fn question(tx: &mut Tx, asked: &Question) -> Result<()> {
-    request(tx, asked.thread_id, asked.id.to_string(), &asked.text, push::question(asked))
+    request(tx, asked.thread_id, asked.id.to_string(), &told::head(&asked.text), push::question(asked))
 }
 
 /// Only that somebody is wanted.

@@ -36,6 +36,8 @@ fn a_page_opens_as_any_other_file() {
     core.conversation("What it built", "/run boite attach bikes.html\nHere it is.");
     let mut window = core.window();
     window.click("What it built");
+    // The end of the turn draws its files again, somewhere else.
+    window.see("Worked for");
     let home = env::home_dir().unwrap();
     let saved = home.join("Downloads/bikes.html");
     for times in 1..=2 {
@@ -52,6 +54,7 @@ fn a_page_opens_as_any_other_file() {
         fs::write(core.folder.join("site/wheels.html"), "<title>Wheels</title>Two").unwrap();
         core.conversation("What it drew", "/run boite view wheels.html\nHere it is.");
         window.click("What it drew");
+        window.see("Worked for");
         window.finds_button("Wheels", vec2(-20.0, 20.0));
         window.until("the page, saved", |_| home.join("Downloads/wheels.html").exists());
     }

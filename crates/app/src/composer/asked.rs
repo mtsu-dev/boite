@@ -9,7 +9,11 @@ use crate::{
     texts::{NEXT_QUESTION, PREVIOUS_QUESTION, Text},
     theme::{Face, TEXT_META, Theme, icon},
 };
-use api::{QuestionId, ThreadId, Time, composer::Queued, questions::Question};
+use api::{
+    QuestionId, ThreadId, Time,
+    composer::Queued,
+    questions::{Question, told},
+};
 use egui::{Align2, Context, Id, Rect, Vec2, pos2};
 use std::collections::{HashMap, HashSet};
 
@@ -252,7 +256,7 @@ pub(super) fn pager(set: &Setter, store: &Store, (thread, on): (ThreadId, &Reque
     let right = arrow(right, icon::CHEVRON_RIGHT, NEXT_QUESTION, at + 1, &mut sheet) + 8.0;
     if let Some(next) = all.get(at + 1).and_then(|asked| asked.question()) {
         let format = Theme::text(Face::Text, TEXT_META, theme.subtle);
-        let then = set.line(words.fill(THEN, &next.text), format, (width - right - 12.0).max(0.0));
+        let then = set.line(words.fill(THEN, told::head(&next.text)), format, (width - right - 12.0).max(0.0));
         sheet.text(pos2(right, middle - then.size().y / 2.0), then);
     }
     sheet.size.y = PAGER;

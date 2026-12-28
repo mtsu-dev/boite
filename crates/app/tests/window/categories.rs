@@ -169,6 +169,8 @@ fn a_new_category_is_made_on_the_machine_of_its_project() {
     let Some((core, other)) = grouped("made", &[("Garden", "Work")], &[("Cellar", "")]) else { return };
     let mut window = core.window();
     window.see("Cellar 0");
+    // The list slides to its place first.
+    window.wait();
     window.hover("Cellar");
     window.click("Actions of Cellar");
     window.click("Category");
@@ -183,7 +185,7 @@ fn a_new_category_is_made_on_the_machine_of_its_project() {
     window.holds("the new category", || other.sorted("Cellar").as_deref() == Some("Été à deux"));
     assert_eq!(core.categories(), ["Work"]);
     window.see("Été à deux");
-    // The list slides to its new order first.
+    // And to its new order.
     window.wait();
     // One that this machine lacks has the name that another one gave it.
     window.hover("Cellar");
