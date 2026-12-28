@@ -19,7 +19,7 @@ pub trait Row: Serialize + DeserializeOwned {
     /// What the journal keeps of it.
     fn json(&self) -> Result<String> {
         let mut json = serde_json::to_string(self)?;
-        json.extend(repeat_n(' ', json.len().next_multiple_of(Self::ROOM) - json.len()));
+        json.extend(repeat_n(' ', json.len().next_multiple_of(Self::ROOM.max(1)) - json.len()));
         Ok(json)
     }
 
