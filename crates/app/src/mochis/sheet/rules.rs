@@ -4,12 +4,14 @@ use super::{Here, beside, head};
 use crate::{
     form::{Field, Form, switch},
     texts::Text,
+    theme::{Face, RADIUS_MD, TEXT_BODY, Theme},
     words::Words,
 };
 use api::{
     mochis::{Notify, Rights},
     routines::{Builtin, Save, SaveParams, Schedule},
 };
+use egui::{Rect, StrokeKind, pos2, vec2};
 use serde_json::{Value, json};
 
 const MAY: Text = Text("What it may do", "Ce qu'il a le droit de faire");
@@ -37,6 +39,8 @@ const PROPOSED: Text = Text(
     "read|search|prepare a fix or a draft|commit locally;push|merge|send a message or a mail|write to an outside service|touch a server|spend money;force-push|delete a conversation|read a password",
     "lire|chercher|préparer un correctif ou un brouillon|commiter en local;pousser|fusionner|envoyer un message ou un mail|écrire sur un service extérieur|toucher un serveur|dépenser;force-push|supprimer une conversation|lire un mot de passe",
 );
+/// What the core calls one of them otherwise than the window does.
+const STORED: (&str, &str) = ("delete a conversation", "delete a thread");
 const NO_RULES: Text =
     Text("No rules yet: it works as it always has.", "Aucune règle pour l'instant\u{a0}: il fait comme avant.");
 const PROPOSE: Text = Text("Start from the proposed lists", "Partir des listes proposées");
@@ -70,7 +74,8 @@ const BRIEF: &str = "Morning brief: at most three short lines, in the user's lan
 const NINE: &str = "09:00";
 
 pub fn proposed() -> Rights {
-    let mut lists = PROPOSED.0.split(';').map(|list| list.split('|').map(Into::into).collect());
+    let mut lists =
+        PROPOSED.0.split(';').map(|list| list.split('|').map(|rule| turned(Words::of("en"), rule, false)).collect());
     let mut next = || lists.next().unwrap_or_default();
     Rights { alone: next(), ask: next(), never: next() }
 }
@@ -80,8 +85,10 @@ fn turned(words: &Words, rule: &str, is_shown: bool) -> String {
     let rule = rule.split_whitespace().collect::<Vec<_>>().join(" ");
     let all = |text: &'static str| text.split([';', '|']);
     let [from, to] = if is_shown { [PROPOSED.0, words.say(PROPOSED)] } else { [words.say(PROPOSED), PROPOSED.0] };
+    let rule = if is_shown && rule.eq_ignore_ascii_case(STORED.1) { STORED.0.into() } else { rule };
     let known = all(from).zip(all(to)).find(|(from, _)| from.to_lowercase() == rule.to_lowercase());
-    known.map_or(rule, |(_, to)| to.into())
+    let said = known.map_or(rule, |(_, to)| to.into());
+    if !is_shown && said.eq_ignore_ascii_case(STORED.0) { STORED.1.into() } else { said }
 }
 
 /// The rules of a list as they were written, a line for each.
@@ -129,11 +136,10 @@ pub fn lists(form: &mut Form, rights: &Rights) -> (Option<Rights>, bool) {
         {
             changed = Some(proposed());
         }
-        for (nth, (name, list)) in
-            [(ALONE, &rights.alone), (ASKS, &rights.ask), (NEVER, &rights.never)].iter().enumerate()
-        {
-            let (name, own) = (words.say(*name), list.iter().map(|rule| turned(words, rule, true)).collect::<Vec<_>>());
-            let written = form.prose(name, "", &own.join("\n"), words.say(A_LINE));
+        let named = [ALONE, ASKS, NEVER].map(|name| words.say(name));
+        let own = [&rights.alone, &rights.ask, &rights.never]
+            .map(|list| list.iter().map(|rule| turned(words, rule, true)).collect::<Vec<_>>().join("\n"));
+        for (nth, (name, written)) in named.into_iter().zip(boxes(form, named, &own)).enumerate() {
             let lines = written.as_deref().map(|written| read(words, written));
             let problem = lines.as_deref().and_then(|lines| wrong(words, lines));
             // The person mends them where they wrote them.
@@ -152,6 +158,41 @@ pub fn lists(form: &mut Form, rights: &Rights) -> (Option<Rights>, bool) {
         }
     });
     (changed, is_wrong)
+}
+
+/// The three lists: the first two beside each other with room for that, and what it never does under them, apart.
+fn boxes(form: &mut Form, named: [&'static str; 3], own: &[String; 3]) -> [Option<String>; 3] {
+    const HEAD: f32 = 30.0;
+    const BETWEEN: f32 = 8.0;
+    let (set, wide) = (form.view.set, form.wide());
+    let theme = set.theme;
+    let is_pair = wide >= 560.0;
+    let pair = if is_pair { (wide - BETWEEN) / 2.0 } else { wide };
+    let wides = [pair, pair, wide];
+    let talls: [f32; 3] = std::array::from_fn(|nth| {
+        let text = form.held(named[nth]).unwrap_or(&own[nth]);
+        // One more line, to write the next rule on.
+        HEAD + form.tall(&format!("{text}\n"), wides[nth])
+    });
+    let mut written = [None, None, None];
+    let rows: &[&[usize]] = if is_pair { &[&[0, 1], &[2]] } else { &[&[0], &[1], &[2]] };
+    for row in rows {
+        let tall = row.iter().map(|nth| talls[*nth]).fold(0.0, f32::max);
+        let room = form.more(tall + BETWEEN);
+        for (at, nth) in row.iter().copied().enumerate() {
+            let left = room.left() + at as f32 * (pair + BETWEEN);
+            let place = Rect::from_min_size(pos2(left, room.top()), vec2(wides[nth], tall));
+            let edge = if form.has(named[nth]) { theme.composer_focus } else { theme.edge };
+            let line = Theme::hairline(theme.card.blend(edge));
+            form.ui.painter().rect_stroke(place, RADIUS_MD, line, StrokeKind::Inside);
+            let ink = if nth == 2 { theme.danger } else { theme.foreground };
+            let name = set.line(named[nth], Theme::text(Face::Title, TEXT_BODY, ink), wides[nth] - 24.0);
+            form.ui.painter().galley(place.min + vec2(12.0, 8.0), name, ink);
+            let look = Field { hint: set.words.say(A_LINE), tall: true, bare: true, ..Field::default() };
+            written[nth] = form.write(place.with_min_y(place.top() + HEAD - 6.0), named[nth], &own[nth], look);
+        }
+    }
+    written
 }
 
 pub fn rights(form: &mut Form, here: &Here) {
@@ -234,6 +275,12 @@ fn a_list_is_kept_in_english_and_what_the_core_refuses_is_said() {
     assert_eq!(read(french, "Lire\n\n  pousser \nrelire  les tests"), ["read", "push", "relire les tests"]);
     assert_eq!(turned(french, "force-push", true), "force-push");
     assert_eq!(turned(french, "spend money", true), "dépenser");
+    // As the core has it, and as a window wrote it before.
+    let gone = "supprimer une conversation";
+    assert_eq!(["delete a thread", "delete a conversation"].map(|rule| turned(french, rule, true)), [gone, gone]);
+    assert_eq!(turned(Words::of("en"), "delete a thread", true), "delete a conversation");
+    assert_eq!(read(french, gone), ["delete a thread"]);
+    assert_eq!(proposed().never, ["force-push", "delete a thread", "read a password"]);
     assert_eq!(wrong(french, &["read".into(), "Read".into()]).unwrap(), french.fill(TWICE, "lire"));
     assert_eq!(wrong(french, &vec!["é".repeat(LONG); 1]), None);
     assert!(wrong(french, &["é".repeat(LONG + 1)]).is_some());

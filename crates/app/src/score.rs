@@ -196,7 +196,7 @@ impl Score {
         let rect = Rect::from_min_size(pos2(left, below.y), size);
         let painter = set.ctx.layer_painter(LayerId::new(egui::Order::Tooltip, Id::unique("moment")));
         painter.add(set.theme.shadow().as_shape(rect, RADIUS_LG));
-        painter.rect(rect, RADIUS_LG, set.theme.surface_2, Theme::hairline(set.theme.edge), StrokeKind::Inside);
+        painter.rect(rect, RADIUS_LG, set.theme.overlay(), Theme::hairline(set.theme.edge), StrokeKind::Inside);
         let (left, first) = (rect.left() + 13.0, rect.top() + 21.0);
         painter.galley(pos2(left, first - name.size().y / 2.0), name, Color32::PLACEHOLDER);
         let right = rect.right() - 13.0 - time.size().x;

@@ -4,14 +4,14 @@
 use super::{others::learned, saved::Saved};
 use crate::{
     app::{Order, View},
-    form::{Form, button, button_wide},
+    form::{CONTROL, Form, button, button_wide},
     sheet::Look,
-    texts::{ERROR, EXPORT, STATUS, SYSTEM, Text},
-    theme::{Face, TEXT_BODY, Theme, icon},
+    texts::{ERROR, STATUS, SYSTEM, Text},
+    theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
     words::Words,
 };
 use api::logs::{Export, Level, Origin, Summarize, Summary, Trouble, lasted};
-use egui::{Rect, pos2, vec2};
+use egui::{Rect, Sense, WidgetInfo, accesskit::Role, pos2, vec2};
 use std::{cmp::Reverse, collections::BTreeMap};
 
 mod events;
@@ -28,12 +28,12 @@ const STATE_HINT: Text = Text(
 pub const DAY: Text = Text("Last 24 hours", "Dernières 24 heures");
 const CALM: Text =
     Text("No warning or error in the last 24 hours.", "Aucun avertissement ni erreur ces dernières 24 heures.");
-const EXPORT_NAME: Text = Text("Anonymized logs", "Journaux anonymisés");
+const EXPORT_NAME: Text = Text("Export anonymized logs", "Exporter les journaux anonymisés");
 const EXPORT_HINT: Text = Text(
     "The last 24 hours in one text file a developer can read: environment, grouped problems, conversations and the timeline.",
     "Les dernières 24 heures dans un fichier texte lisible par un développeur\u{a0}: environnement, problèmes regroupés, conversations et chronologie.",
 );
-const FACTS: Text = Text("Version, system and files", "Version, système et fichiers");
+const FACTS: Text = Text("This machine", "Cette machine");
 const UPTIME: Text = Text("Core running for", "Cœur lancé depuis");
 const FILES: Text = Text("Log files", "Fichiers de journal");
 const NO_FILE: Text = Text("No log file yet", "Aucun fichier de journal pour le moment");
@@ -47,6 +47,8 @@ const LOGGED: Text = Text("Logged by {}, event {event}", "Consigné par {}, év�
 const MISSING: Text = Text("not on this machine", "absent de cette machine");
 /// Between one count and the next.
 const GAP: f32 = 16.0;
+/// The line of the two buttons.
+const BUTTONS: f32 = CONTROL + 28.0;
 const WARNING: Text = Text("Warning", "Avertissement");
 
 pub fn show(form: &mut Form) {
@@ -72,31 +74,51 @@ fn state(form: &mut Form, day: &Summary) {
     let count = |level| day.counts.get(&level).copied().unwrap_or_default();
     let all = [Level::Error, Level::Warn, Level::Info, Level::Debug];
     let is_calm = count(Level::Error) + count(Level::Warn) == 0;
-    let said = all.map(|level| {
-        let ink = if level == Level::Error && count(level) > 0 { theme.danger } else { theme.foreground };
+    let place = form.room(if is_calm { 66.0 } else { 44.0 });
+    let middle = place.top() + 22.0;
+    let set = form.view.set;
+    let line = |text: &str, face, ink| set.line(text, Theme::text(face, TEXT_META, ink), f32::INFINITY);
+    // Only the number has the colour: the word beside it says of what.
+    let counts = all.map(|level| {
         let said = counted(words, level, count(level));
-        (form.view.set.line(said, Theme::text(Face::Text, TEXT_BODY, ink), f32::INFINITY), ink)
+        let (number, word) = said.rsplit_once(' ').unwrap_or((&said, ""));
+        let bright = if level == Level::Error { theme.danger } else { theme.foreground };
+        let quiet = if matches!(level, Level::Info | Level::Debug) { theme.subtle } else { theme.muted };
+        let (number, word) = (line(number, Face::Title, bright), line(word, Face::Text, quiet));
+        let wide = number.size().x + 4.0 + word.size().x;
+        (level, said, (number, bright), (word, quiet), wide)
     });
-    let wide = said.iter().map(|(said, _)| said.size().x + GAP).sum::<f32>() - GAP;
-    let place = form.told(words.say(DAY), "", if is_calm { words.say(CALM) } else { "" }, wide);
-    let mut at = place.left_center();
-    for (said, ink) in said {
-        let wide = said.size().x + GAP;
-        form.read(at - vec2(0.0, said.size().y / 2.0), said, ink);
-        at.x += wide;
+    let room = place.width() - counts.iter().map(|(.., wide)| wide + GAP).sum::<f32>();
+    let since = set.line(words.say(DAY), Theme::text(Face::Text, TEXT_META, theme.muted), room.max(0.0));
+    form.read(pos2(place.left(), middle - since.size().y / 2.0), since, theme.muted);
+    let mut right = place.right();
+    for (level, said, (number, bright), (word, quiet), wide) in counts.into_iter().rev() {
+        let tall = word.size().y;
+        let ground = Rect::from_min_size(pos2(right - wide, middle - tall / 2.0), vec2(wide, tall));
+        let read = form.ui.interact(ground, form.ui.scope_id().with(("count", level as u8)), Sense::hover());
+        read.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
+        form.ui.painter().galley(pos2(right - word.size().x, ground.top()), word, quiet);
+        form.ui.painter().galley(ground.min, number, bright);
+        right = ground.left() - GAP;
+    }
+    if is_calm {
+        let calm = line(words.say(CALM), Face::Text, theme.subtle);
+        form.read(pos2(place.left(), middle + 12.0), calm, theme.subtle);
     }
     let saved = Saved::of(form, "diagnostics");
-    form.about(words.say(EXPORT_HINT));
-    form.part("export", !saved.is_busy(), |form| {
-        if form.button(words.say(EXPORT_NAME), "", words.say(EXPORT), Look::Outline) {
-            // The core takes out of it what is personal.
-            form.orders.push(saved.save::<Export>(Default::default(), "boite-diagnostics.txt", |file| file.text));
-        }
-    });
+    // The two things to do with them are side by side, the one that reaches somebody first.
+    let place = form.room(BUTTONS);
+    let (mut left, middle) = (place.left(), place.center().y);
+    report::button(form, &mut left, middle);
+    let export = form.start(&mut left, middle, (Some(icon::DOWNLOAD), words.say(EXPORT_NAME)), Look::Outline);
+    if export.on_hover_text(words.say(EXPORT_HINT)).clicked() && !saved.is_busy() {
+        // The core takes out of it what is personal.
+        form.orders.push(saved.save::<Export>(Default::default(), "boite-diagnostics.txt", |file| file.text));
+    }
     saved.show(form);
     report::show(form);
     let of = &day.environment;
-    if form.unfold(&format!("{} · {} · {}", words.say(FACTS), of.version, of.platform)) {
+    if form.folds(words.say(FACTS), &format!("{} · {}", of.version, of.platform)) {
         form.fact("Boite", &format!("{} · {}", of.version, of.channel));
         form.fact(words.say(SYSTEM), &format!("{} {} · {}", of.platform, of.os_release, of.arch));
         form.fact(words.say(UPTIME), &lasted(of.uptime_ms as f64));
@@ -167,9 +189,20 @@ fn grouped<'a>(view: &View, all: &'a [Trouble]) -> Vec<Found<'a>> {
 fn problem(form: &mut Form, one: &Found) {
     let (view, words, theme) = (form.view, form.view.set.words, form.view.set.theme);
     let seen = words.fill(LAST_SEEN, words.past(one.kinds[0].last_at));
-    let under = format!("{} · {}× · {seen}", level(words, one.level), words.grouped(one.count as u64));
-    let sign = if one.level == Level::Error { (icon::ALERT, theme.danger) } else { (icon::WARNING, theme.muted) };
-    if !form.unfold_sign(sign, &one.name, &under) {
+    let (rect, open) = form.folded("problem", &one.name);
+    let ink = if one.level == Level::Error { theme.danger } else { theme.muted.lerp_to_gamma(theme.danger, 0.55) };
+    let (set, middle) = (view.set, rect.center().y);
+    let said = set.line(level(words, one.level), Theme::text(Face::Title, TEXT_META, ink), rect.width() / 3.0);
+    let after = rect.left() + said.size().x.max(44.0) + 10.0;
+    form.read(pos2(rect.left(), middle - said.size().y / 2.0), said, ink);
+    let mut right = rect.right();
+    for said in [seen, format!("{}×", words.grouped(one.count as u64))] {
+        form.end_words(&mut right, middle, (None, &said), theme.muted);
+    }
+    let name = Theme::text(Face::Text, TEXT_BODY, theme.foreground);
+    let name = set.line(&*one.name, name, right - after);
+    form.ui.painter().galley(pos2(after, middle - name.size().y / 2.0), name, theme.foreground);
+    if !open {
         return;
     }
     for kind in &one.kinds {

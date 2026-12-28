@@ -4,9 +4,9 @@ use super::{Panel, Surface, Tabs, Wish, frame::LAUNCHER, site};
 use crate::{
     app::{Order, View},
     menu,
-    sheet::{Look, Setter, icon_button, press},
+    sheet::{Look, Setter, icon_button, ink, press},
     texts::{CLOSE, CLOSE_NAMED, MENTION, REFRESH, Text},
-    theme::{Face, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
 };
 use egui::{
     Color32, Context, EventFilter, Galley, Id, Key, Modifiers, PointerButton, Pos2, Rect, Response, Role, ScrollArea,
@@ -138,6 +138,8 @@ impl Panel {
         self.brought = Some(front);
         ui.scope_builder(UiBuilder::new().max_rect(room).id_salt("tabs"), |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(room.expand2(vec2(2.0, 4.0))));
+            // The wheel of a mouse goes down, and there is only one way to go.
+            ui.style_mut().always_scroll_the_only_direction = true;
             ScrollArea::horizontal().scroll_bar_visibility(AlwaysHidden).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = APART;
@@ -219,7 +221,12 @@ fn tab(
     if front {
         ui.painter().rect(place, 8, theme.lit(), Theme::hairline(theme.lit().blend(theme.border)), StrokeKind::Inside);
     }
-    let pressed = press(ui, id, ground, &name, if front { Look::Drawn } else { Look::Bare }, theme);
+    let pressed = press(ui, id, ground, &name, Look::Drawn, theme);
+    if !front && pressed.hovered() {
+        // At once, as the one in front is: the line of the tabs stands still while the page under it changes.
+        let over = if pressed.is_pointer_button_down_on() { theme.active } else { theme.hover };
+        ui.painter().rect_filled(ground, RADIUS_MD, over);
+    }
     let ink = if front || pressed.hovered() { theme.foreground } else { theme.muted };
     let icon = set.icon(mark, 14.0, ink);
     let center = pos2(place.left() + 15.0, place.center().y);
@@ -227,6 +234,7 @@ fn tab(
     if pressed.clicked() && !front {
         orders.push(Order::Panel(Wish::Show(surface.clone())));
     }
+    crate::pan::keeps(&pressed);
     if pressed.clicked_by(PointerButton::Middle) {
         orders.push(Order::Panel(Wish::Close(nth)));
     }
@@ -255,7 +263,7 @@ pub(super) fn worded(ui: &Ui, set: &Setter, id: Id, right: Pos2, (mark, said, op
     let wide = 8.0 + 14.0 + 6.0 + said.size().x + if opens { 19.0 } else { 0.0 } + 8.0;
     let place = Rect::from_min_max(right - vec2(wide, 14.0), right + vec2(0.0, 14.0));
     let pressed = press(ui, id, place, said.text(), Look::Bare, theme);
-    let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
+    let ink = ink(ui, &pressed, theme);
     let mut left = place.left() + 8.0;
     let chevron = opens.then(|| set.icon(icon::CHEVRON_DOWN, 13.0, ink));
     for part in [Some(set.icon(mark, 14.0, ink)), Some(said), chevron].into_iter().flatten() {

@@ -171,7 +171,7 @@ impl Pasted {
     /// Says whether to paste it as it is, or nothing of it, once the person chose.
     fn show(&mut self, ui: &Ui, view: &View, orders: &mut Vec<Order>) -> Option<bool> {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.surface_2);
+        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
         let count = self.keys.len();
         let title = if count > 1 { words.fill(MANY, count) } else { words.say(ONE).into() };
         let shown = Modal::new(Id::unique("pasted")).frame(frame).show(ui.ctx(), |ui| {

@@ -326,6 +326,11 @@ impl Theme {
         if dark { on_dark } else { on_light }
     }
 
+    /// The same with a hue that is none of them.
+    pub fn hued(dark: bool, hue: u16) -> Self {
+        super::tinted(dark, f32::from(hue))
+    }
+
     /// The colours that a person chose, or those of Boite. They are nobody's but who asks: one that follows the pointer
     /// has another at each frame.
     pub fn chosen(colours: Option<Colours>, dark: bool, accent: usize) -> Self {
@@ -343,6 +348,7 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::limits::tone::Tone;
 
     #[test]
     fn the_text_of_every_palette_can_be_read() {
@@ -353,6 +359,10 @@ mod tests {
             for ink in [theme.muted, theme.subtle, theme.success, theme.danger, theme.live, theme.accent_text] {
                 let least = mix::least(mix::number(ink), &colours.grounds());
                 assert!(least >= READABLE, "{ink:?} of {name} has {least}");
+            }
+            for tone in [Tone::Well, Tone::Low, Tone::End] {
+                let least = mix::least(mix::number(tone.text(&theme)), &colours.grounds());
+                assert!(least >= READABLE, "{tone:?} of {name} has {least}, dark: {dark}");
             }
         }
     }

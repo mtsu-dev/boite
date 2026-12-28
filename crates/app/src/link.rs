@@ -287,7 +287,7 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
         match found {
             Ok((client, welcome, events)) => {
                 said.take();
-                news.tell(News::Connected(Box::new(welcome.core)));
+                news.tell(News::Connected(Box::new(welcome.core), welcome.principal));
                 if talk(&client, events, (early, &mut asks), &news, &shells, &mut finder).await.is_none() {
                     return;
                 }

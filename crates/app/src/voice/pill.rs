@@ -216,8 +216,8 @@ impl Dictation {
         ui.painter().rect(
             place,
             TALL / 2.0,
-            theme.surface_2,
-            Theme::hairline(theme.surface_2.blend(edge)),
+            theme.overlay(),
+            Theme::hairline(theme.overlay().blend(edge)),
             StrokeKind::Inside,
         );
 

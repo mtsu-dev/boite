@@ -107,8 +107,7 @@ fn a_person_sees_the_window_that_an_agent_shows() {
     window.click("Close");
     window.see("No window is open in this conversation.");
     // What the person allowed is in the settings, where it is taken back.
-    window.click("Settings");
-    window.click("Machines and updates");
+    window.page("Machines and updates");
     window.see("xmessage");
     window.reach("Remove");
     window.reach("Confirm: Remove");

@@ -4,7 +4,7 @@
 use crate::{
     app::View,
     form::{self, Form, Written},
-    texts::{ADVANCED_SETTINGS, PAUSED, REFRESH, RUNNING, Text},
+    texts::{ADVANCED_SETTINGS, OFF, PAUSED, REFRESH, RUNNING, Text},
     theme::{Theme, icon},
     words::Words,
 };
@@ -17,7 +17,7 @@ use api::{
 use egui::{Context, Id, Rect, Ui};
 
 pub const LINKED: Text = Text("Linked conversations", "Conversations liées");
-pub const UNLINKED: Text = Text("Off", "Désactivée");
+pub const UNLINKED: Text = OFF;
 const REACHED_BY_NONE: Text = Text(
     "Other agents cannot find, read or contact this conversation.",
     "Les autres agents ne peuvent ni trouver, ni lire, ni contacter cette conversation.",

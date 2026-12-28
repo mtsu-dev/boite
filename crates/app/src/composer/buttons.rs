@@ -6,7 +6,7 @@ use crate::{
     drafts::Written,
     files::Given,
     habits::Control,
-    menu,
+    menu, motion,
     sheet::{Look, Setter, meta, press},
     store::Request,
     texts::{ANSWER, COMMANDS, MENTION, Text},
@@ -33,7 +33,7 @@ pub(super) fn more(
     ui: &Ui,
     view: &View,
     written: &mut Written,
-    (center, top): (Pos2, f32),
+    center: Pos2,
     orders: &mut Vec<Order>,
 ) -> Option<&'static str> {
     let (set, words) = (view.set, view.set.words);
@@ -42,7 +42,7 @@ pub(super) fn more(
     let mark = set.icon(icon::PLUS, 16.0, set.theme.muted);
     ui.painter().galley(center - mark.size() / 2.0, mark, set.theme.muted);
     let mut sign = None;
-    chip::card(ui, &button, top, 6, |ui| {
+    chip::card(ui, &button, 6, |ui| {
         let key = view.store.chords.label("composer-attach", words.french).unwrap_or_default();
         if menu::keyed(ui, set, icon::PAPERCLIP, words.say(ATTACH), &key) {
             orders.push(Order::Files { folder: false });
@@ -111,10 +111,16 @@ pub(super) fn round(ui: &Ui, set: &Setter, right: Pos2, icon: char, name: &str, 
         (false, icon::SQUARE) => (theme.active, theme.foreground),
         (false, _) => (theme.active, theme.faint),
     };
-    ui.painter().circle_filled(rect.center(), 16.0, ground);
+    let id = pressed.id;
+    let ground = motion::tint(ui.ctx(), id.with("ground"), ground, motion::TURN);
+    let ink = motion::tint(ui.ctx(), id.with("ink"), ink, motion::TURN);
+    // It gives a little under the finger, unless there is nothing to do yet.
+    let gives = (strong || icon == icon::SQUARE) && pressed.is_pointer_button_down_on();
+    let size = 1.0 - 0.06 * motion::light(ui.ctx(), id, gives);
+    ui.painter().circle_filled(rect.center(), 16.0 * size, ground);
     // These two are drawn with a wider line than the others.
-    let at = |x: f32, y: f32| rect.center() + vec2(x, y) * (16.0 / 24.0);
-    let line = |wide: f32| Stroke::new(wide * 16.0 / 24.0, ink);
+    let at = |x: f32, y: f32| rect.center() + vec2(x, y) * (16.0 / 24.0 * size);
+    let line = |wide: f32| Stroke::new(wide * 16.0 / 24.0 * size, ink);
     match icon {
         icon::SQUARE => {
             let square = Rect::from_two_pos(at(-9.0, -9.0), at(9.0, 9.0));

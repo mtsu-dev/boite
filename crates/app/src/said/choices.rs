@@ -9,6 +9,7 @@ use crate::{
     store::Message,
     texts::Text,
     theme::{Face, TEXT_META, icon},
+    words::Words,
 };
 use api::messages::{Part, Role};
 use egui::{Align2, Color32, Pos2, Rect, pos2, vec2};
@@ -21,19 +22,43 @@ const OTHER: Text = Text("Take the other reading: {}", "Prends l'autre lecture :
 const MOST: usize = 3;
 const PILL: f32 = 28.0;
 
+/// The choices of an answer that is over, but for those of the parts that it leaves out.
+fn of(message: &Message, left: &[usize]) -> Vec<Choice> {
+    if message.streams() || message.head.role != Role::Assistant {
+        return Vec::new();
+    }
+    let parts = message.parts.iter().enumerate().filter(|(index, _)| !left.contains(index));
+    let texts = parts.filter_map(|(_, part)| if let Part::Text(text) = part { Some(&*text.text) } else { None });
+    texts.flat_map(|text| cut(text).1).take(MOST).collect()
+}
+
+fn count(words: &Words, choices: usize) -> Option<String> {
+    match choices {
+        0 => None,
+        1 => Some(words.say(ONE).into()),
+        count => Some(words.fill(MANY, count)),
+    }
+}
+
+/// All that the note of a message says once it is open, as it is read there: nothing when it has none.
+pub fn read(words: &Words, message: &Message) -> Option<String> {
+    let choices = of(message, &[]);
+    let said = choices.iter().flat_map(|choice| [Some(&choice.chosen), choice.other.as_ref()]).flatten();
+    let lines = count(words, choices.len()).into_iter().chain(said.map(|said| bare(said)));
+    Some(lines.collect::<Vec<_>>().join("\n")).filter(|said| !said.is_empty())
+}
+
+/// The part that has some of them, among those that a message leaves out.
+pub fn left_out(message: &Message, left: &[usize]) -> Option<usize> {
+    let has = |part: &usize| matches!(&message.parts[*part], Part::Text(text) if !cut(&text.text).1.is_empty());
+    left.iter().copied().find(has)
+}
+
 pub(super) fn note(scene: &Scene, message: &Message) -> Option<Sheet> {
     let Scene { set, width, .. } = *scene;
-    if message.streams() || message.head.role != Role::Assistant {
-        return None;
-    }
-    let texts =
-        message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(&*text.text) } else { None });
-    let choices: Vec<_> = texts.flat_map(|text| cut(text).1).take(MOST).collect();
-    let said = match choices.len() {
-        0 => return None,
-        1 => set.words.say(ONE).into(),
-        count => set.words.fill(MANY, count),
-    };
+    // Those of words that wait with the steps of the turn wait with them.
+    let choices = of(message, scene.shapes.left(message.head.id));
+    let said = count(set.words, choices.len())?;
     let (theme, fold) = (set.theme, Fold::Choices(message.head.id));
     let open = scene.folds.contains(&fold);
     let (ink, ground) = if open { (theme.foreground, theme.accent_soft) } else { (theme.muted, theme.surface_2) };
@@ -43,7 +68,7 @@ pub(super) fn note(scene: &Scene, message: &Message) -> Option<Sheet> {
     sheet.fill(pill, 14, ground, Color32::TRANSPARENT);
     sheet.press(pill, said, Look::Drawn, Order::Fold(fold));
     sheet.mark(Align2::CENTER_CENTER, pos2(17.0, PILL / 2.0), set.icon(icon::SPLIT, 14.0, ink));
-    sheet.mark(Align2::LEFT_CENTER, pos2(30.0, PILL / 2.0), name);
+    sheet.name(Align2::LEFT_CENTER, pos2(30.0, PILL / 2.0), name);
     let chevron = if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN };
     sheet.mark(Align2::CENTER_CENTER, pos2(pill.right() - 17.0, PILL / 2.0), set.icon(chevron, 14.0, ink));
     if open {

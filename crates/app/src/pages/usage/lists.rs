@@ -8,7 +8,6 @@ use crate::{
     app::{Order, Seat, Shown},
     form::Form,
     logo,
-    popover::tag,
     texts::{ARCHIVED, INPUT, MODEL, OUTPUT, PROJECTS, Text, UNTITLED},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme},
     times::local,
@@ -45,8 +44,12 @@ const SHIPPED: Text = Text(
 );
 const RANKED: usize = 10;
 const FEW: usize = 6;
-const LINE: f32 = 46.0;
-const FIRST: f32 = 76.0;
+/// The size of the highest value.
+const LARGE: f32 = 20.0;
+const LINE: f32 = 57.0;
+const FIRST: f32 = 98.0;
+/// Under the ground of the first one.
+const UNDER_FIRST: f32 = 8.0;
 
 /// What a project is called.
 pub fn project(form: &Form, seat: Seat, one: &Project) -> String {
@@ -97,7 +100,8 @@ fn spender(
     let ranked = Ranked {
         provider: &one.provider_id,
         title: &one.title,
-        under: if first { format!("{} · {turns}", words.say(BIGGEST)) } else { turns },
+        over: first.then(|| words.say(BIGGEST)),
+        under: turns,
         more: one.archived.then(|| words.say(ARCHIVED)),
         value: words.measured(measure, value),
         share: (value / peak) as f32,
@@ -120,6 +124,8 @@ pub fn on(form: &Form, said: String, seat: Option<Seat>) -> String {
 pub struct Ranked<'a> {
     pub provider: &'a str,
     pub title: &'a str,
+    /// Written over its name.
+    pub over: Option<&'a str>,
     pub under: String,
     pub more: Option<&'a str>,
     pub value: String,
@@ -143,9 +149,9 @@ impl Ranked<'_> {
         }
         let Some(fill) = self.ground else { return self.show(form, rect) };
         let edge = Theme::hairline(form.view.set.theme.border);
-        let place = rect.expand2(vec2(8.0, 0.0)).with_max_y(rect.bottom() - 6.0);
+        let place = rect.expand2(vec2(8.0, 0.0)).with_max_y(rect.bottom() - UNDER_FIRST);
         form.ui.painter().set(ground, RectShape::new(place, RADIUS_MD, fill, edge, StrokeKind::Inside));
-        self.show(form, rect.with_max_y(rect.bottom() - 6.0).shrink2(vec2(4.0, 0.0)));
+        self.show(form, rect.with_max_y(rect.bottom() - UNDER_FIRST).shrink2(vec2(4.0, 0.0)));
     }
 
     /// Anything else, on a line that only says it.
@@ -162,8 +168,17 @@ impl Ranked<'_> {
         form.ui.painter().rect_filled(tile, RADIUS_SM, ink.gamma_multiply(0.2));
         logo::show(form.ui, set, self.provider, form.view.machines.agent(self.provider), tile.center(), logo);
         let room = rect.with_min_x(tile.right() + 10.0);
+        let first = self.ground.is_some();
+        let room = if let Some(over) = self.over {
+            let over = set.line(over, Theme::text(Face::Text, TEXT_META, theme.muted), room.width() - 190.0);
+            let half = (over.size().y + 2.0) / 2.0;
+            form.read(pos2(room.left(), room.center().y - 20.0 - half), over, theme.muted);
+            room.translate(vec2(0.0, half))
+        } else {
+            room
+        };
         named(form, room, (self.title, theme.foreground), &self.under, self.more);
-        amount(form, rect, self.value, self.share, self.ink);
+        amount(form, rect, (self.value, first), self.share, self.ink);
     }
 }
 
@@ -178,19 +193,27 @@ fn named(form: &Form, room: Rect, (name, ink): (&str, Color32), under: &str, mor
     let middle = room.center().y + 1.0 + under.size().y / 2.0;
     form.read(pos2(room.left(), room.center().y + 1.0), under, theme.muted);
     if let Some(more) = more {
-        tag(form.ui, set, pos2(room.left() + after + 8.0, middle), more, theme.muted);
+        // Only a line around it: it says what became of the conversation, and is not to be pressed.
+        let more = set.line(more, Theme::text(Face::Text, TEXT_META, theme.muted), 220.0);
+        let frame = Rect::from_min_size(
+            pos2(room.left() + after + 6.0, middle - more.size().y / 2.0 - 1.0),
+            more.size() + vec2(12.0, 2.0),
+        );
+        form.ui.painter().rect_stroke(frame, RADIUS_SM, Theme::hairline(theme.border), StrokeKind::Inside);
+        form.read(frame.min + vec2(6.0, 1.0), more, theme.muted);
     }
 }
 
 /// A value over its part of the highest one.
-fn amount(form: &Form, rect: Rect, value: String, share: f32, ink: Color32) {
+fn amount(form: &Form, rect: Rect, (value, first): (String, bool), share: f32, ink: Color32) {
     let (set, theme) = (form.view.set, form.view.set.theme);
-    let value = set.line(value, Theme::text(Face::Title, TEXT_BODY, theme.foreground), 150.0);
+    let (size, thick) = if first { (LARGE, 6.0) } else { (TEXT_BODY, 4.0) };
+    let value = set.line(value, Theme::text(Face::Title, size, theme.foreground), 150.0);
     let at = pos2(rect.right() - value.size().x, rect.center().y - value.size().y + 2.0);
     form.read(at, value, theme.foreground);
-    let track = Rect::from_min_size(pos2(rect.right() - 150.0, rect.center().y + 7.0), vec2(150.0, 4.0));
-    form.ui.painter().rect_filled(track, 2.0, theme.surface_3);
-    form.ui.painter().rect_filled(track.with_max_x(track.left() + 150.0 * share.clamp(0.0, 1.0)), 2.0, ink);
+    let track = Rect::from_min_size(pos2(rect.right() - 150.0, rect.center().y + 7.0), vec2(150.0, thick));
+    form.ui.painter().rect_filled(track, thick / 2.0, theme.surface_3);
+    form.ui.painter().rect_filled(track.with_max_x(track.left() + 150.0 * share.clamp(0.0, 1.0)), thick / 2.0, ink);
 }
 
 fn projects(form: &mut Form, hand: &mut Hand, spent: &[(Seat, &Past)]) {
@@ -216,7 +239,7 @@ fn projects(form: &mut Form, hand: &mut Hand, spent: &[(Seat, &Past)]) {
             let under = on(form, words.turns(one.turns), tells.then_some(*seat));
             named(form, rect, (&name, ink), &under, one.removed.then(|| words.say(REMOVED)));
             let bar = theme.foreground.gamma_multiply(0.45);
-            amount(form, rect, words.measured(measure, value(one)), (value(one) / peak) as f32, bar);
+            amount(form, rect, (words.measured(measure, value(one)), false), (value(one) / peak) as f32, bar);
         }
         if all.len() > FEW {
             let name = if hand.unfolded { words.say(LESS).to_string() } else { words.fill(MORE, all.len()) };

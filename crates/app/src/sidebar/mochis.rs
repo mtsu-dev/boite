@@ -271,7 +271,7 @@ fn none(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
     let line = place.with_max_x(place.right() - 40.0);
     let name = set.words.say(MOCHIS);
     let pressed = press(ui, Id::unique("mochis"), line, name, Look::Bare, theme);
-    let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
+    let ink = crate::sheet::ink(ui, &pressed, theme);
     let sign = set.icon(icon::BOT, 14.0, theme.muted);
     ui.painter().galley(pos2(line.left() + 10.0, line.center().y - sign.size().y / 2.0), sign, theme.muted);
     let name = crate::sheet::meta(set, name, ink);

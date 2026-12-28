@@ -6,6 +6,7 @@ pub mod categories;
 mod chips;
 mod display;
 mod drag;
+mod flight;
 pub mod fold;
 mod ghost;
 mod landing;
@@ -13,12 +14,14 @@ mod line;
 pub mod machines;
 mod made;
 mod mochis;
+mod numbers;
 mod parts;
 mod pieces;
+pub mod prompt;
 pub mod rollup;
 mod shelf;
 mod side;
-mod sorted;
+mod slide;
 
 use crate::{
     app::{Order, Seat, View},
@@ -30,15 +33,18 @@ use crate::{
     order::{Card, Listing, Part, Row},
     phrases::Counted,
     pinned,
+    popover::list_ends,
 };
 use api::{ProjectId, ThreadId, projects::Project};
 use drag::Held;
 use egui::{Id, Rect, ScrollArea, Ui, UiBuilder, containers::scroll_area::ScrollBarVisibility};
+use flight::Flight;
 use line::Line;
 use made::Made;
 use mochis::Mochis;
 use pieces::{first, melts, unlisted};
-use sorted::Sorted;
+use prompt::{Prompt, Renamed};
+use slide::Slide;
 use std::{collections::HashSet, hash::Hash};
 
 /// How much of a card its head takes, with the air over it.
@@ -46,11 +52,16 @@ const HEAD: f32 = 42.0;
 const LINE: f32 = 38.0;
 /// Of a small line: one that opens a part of a card, or names it, and a subagent.
 const SMALL: f32 = 28.0;
+/// Between the end of the list and its foot.
+const OVER_FOOT: f32 = 8.0;
 
 #[derive(Default)]
 pub struct Sidebar {
     pub kept: Kept,
     pub naming: Option<Naming>,
+    /// Asks for the name of a category.
+    pub prompt: Option<Prompt>,
+    renamed: Option<Renamed>,
     /// Asks when a conversation comes back.
     pub later: Option<Later>,
     /// Asks what becomes of what runs in a conversation that goes to another project.
@@ -72,9 +83,17 @@ pub struct Sidebar {
     comes: landing::Comes,
     /// What a person drags to another place of the list.
     held: Option<Held>,
-    sorted: Sorted,
+    /// What was let go, on its way to its place, and until when the others may still move for it.
+    flight: Option<Flight>,
+    stirs: f64,
+    slide: Slide,
+    /// Where the list is, and how much of it is out of sight above and below.
+    place: Option<Rect>,
+    hidden: (f32, f32),
     /// The one machine that is listed. It is not kept: the next window would hide the others without a word.
     machine: Option<Seat>,
+    /// The first conversations as they were when Alt went down.
+    pub numbered: Vec<Option<(Seat, ThreadId)>>,
     mochis: Mochis,
     listing: Listing,
     /// The conversations that the foot counts: a filter hides none of them.
@@ -100,6 +119,20 @@ impl Sidebar {
         let cards = cards.chain(parts).chain(idle.filter(|_| self.open.contains(&Part::Idle)));
         let lines = cards.filter_map(|card| Some(self.lines(card, &view.at(card.seat)?))).flatten();
         lines.filter_map(|line| if let Line::Row(row) = line { Some((row.seat, row.thread)) } else { None }).collect()
+    }
+
+    /// Its projects from the top to the foot, those of a folded part too.
+    pub fn projects(&self) -> Vec<(Seat, ProjectId)> {
+        let cards = self.listing.cards.iter().chain(&self.listing.idle);
+        cards.filter_map(|card| Some((card.seat, card.project?))).collect()
+    }
+
+    /// The same without those that are not on screen.
+    pub fn drawn(&self) -> Vec<(Seat, ProjectId)> {
+        let hidden = |card: &&Card| self.is_shut(card) || self.is_busy(card) && !self.open.contains(&Part::Busy);
+        let idle = self.listing.idle.iter().filter(|_| self.open.contains(&Part::Idle));
+        let cards = self.listing.cards.iter().filter(|card| !hidden(card)).chain(idle);
+        cards.filter_map(|card| Some((card.seat, card.project?))).collect()
     }
 
     /// The projects of which what was put away is shown.
@@ -131,19 +164,24 @@ impl Sidebar {
     }
 
     pub fn show(&mut self, ui: &mut Ui, view: &View, area: Rect, orders: &mut Vec<Order>) {
+        self.settles(ui, view);
+        self.follows(view);
         self.refresh(ui, view, area);
         self.drags(ui);
         let cards = std::mem::take(&mut self.listing.cards);
         let idle = std::mem::take(&mut self.listing.idle);
         let parts = std::mem::take(&mut self.listing.parts);
         let known = std::mem::take(&mut self.known);
+        list_ends(ui, area.right());
         foot::show(ui, view, (area.with_min_y(area.bottom() - foot::TALL), self), &known, orders);
         self.known = known;
-        let mut area = area.with_max_y(area.bottom() - foot::TALL);
+        let mut area = area.with_max_y(area.bottom() - foot::TALL - OVER_FOOT);
         if view.store.pinned {
             area = pinned::show(ui, view, area, orders);
         }
         area = self.chips(ui, view, area);
+        self.place = Some(area);
+        let layout = self.layout(&cards, &idle);
         ui.scope_builder(UiBuilder::new().max_rect(area).id_salt("list"), |ui| {
             ui.set_clip_rect(area);
             // What the keyboard goes to is in view in the next frame, or it would lose it.
@@ -153,6 +191,7 @@ impl Sidebar {
                 .animated(false);
             let seen = scroll.show(ui, |ui| {
                 self.scrolls(ui, area);
+                self.slide.begin(ui.ctx(), (layout, ui.min_rect().top()));
                 let machines: Vec<_> = self.machines(view).into_iter().map(|(seat, _)| seat).collect();
                 for seat in &machines {
                     view.on(*seat, orders, |view, orders| {
@@ -176,7 +215,8 @@ impl Sidebar {
                 }
             });
             let above = seen.state.clamped_offset().y;
-            melts(ui, view.set.theme, area, (above, seen.content_size.y - above - area.height()));
+            self.hidden = (above, seen.content_size.y - above - area.height());
+            melts(ui, view.set.theme, area, self.hidden);
         });
         (self.listing.cards, self.listing.idle, self.listing.parts, self.goal) = (cards, idle, parts, None);
         self.drop_it(ui, view, orders);

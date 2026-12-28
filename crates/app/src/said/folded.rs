@@ -1,32 +1,36 @@
-//! What folds into one line of a conversation: attempts that failed one after the other, and the times an agent woke and
-//! had nothing for the person.
+//! How the messages of a conversation show: what folds into one line of it, what a turn leaves out until its steps are
+//! opened, and under which of its messages its own line stands.
 
-use super::Scene;
+mod failed;
+mod wakes;
+
+use super::{
+    checked::{Row, Summary, summary},
+    hidden::{Read, Reads, read},
+    placed::{Placing, is_made},
+};
 use crate::{
-    runs::{self, Fold},
-    sheet::{Setter, Sheet},
+    edits::Edits,
+    runs::Fold,
+    sheet::Sheet,
     store::{Conversation, Message},
-    texts::Text,
-    theme::icon,
-    times::local,
 };
 use api::{
-    messages::{MessageState, Part, Role, ToolStatus},
-    turns::{Operation, Turn, TurnStatus},
+    MessageId, Time, TurnId,
+    messages::{Part, Role},
+    mochis::Pass,
+    turns::{Operation, Turn, TurnStatus, work_before},
 };
-use egui::{Vec2, vec2};
 use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
+    cell::{OnceCell, RefCell},
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    rc::Rc,
 };
-
-const CHECKED: Text = Text("Checked: {}", "Vérifié\u{a0}: {}");
-const SUMMARIZED: Text = Text("older messages summarized", "anciens messages résumés");
-const SUMMARIZED_TO: Text = Text("summarized {} → {to}", "résumé {} → {to}");
-const CHECKED_TIMES: Text = Text("Checked {} times: {why}", "Vérifié {} fois\u{a0}: {why}");
+use wakes::Wake;
 
 /// How a message shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Shape {
     #[default]
     Whole,
@@ -36,339 +40,395 @@ pub enum Shape {
     Failed(usize),
     /// The last of the times in a row that its cache was kept warm, which stands for that many.
     Warm(usize),
-    /// The first of a time that the agent woke for nothing.
+    /// The first of a time that the agent woke for nothing, under a line that says so.
     Quiet {
-        /// How many of them say the same from this one on, and the first item of the last.
-        series: Option<(usize, usize)>,
-        /// It has its own line, under the one of the series when that is open.
-        own: bool,
         /// It shows under its line.
         open: bool,
     },
 }
 
-/// How each message shows.
-pub fn shapes(open: &Conversation, folds: &HashSet<Fold>) -> Vec<Shape> {
-    let mut shapes = vec![Shape::Whole; open.messages.len()];
-    let mut at = 0;
-    while at < shapes.len() {
-        match failures(open, at) {
-            Some(end) => {
-                shapes[at..end - 1].fill(Shape::Gone);
-                shapes[end - 1] = Shape::Failed(at);
-                at = end;
-            }
-            None => at += 1,
+/// How a person reads a conversation.
+pub struct How<'a> {
+    pub reads: Reads,
+    pub folds: &'a HashSet<Fold>,
+    /// The last look back of its mochi at what was said.
+    pub pass: Option<&'a Pass>,
+    /// What each turn did stands in its wave, which opens and folds by itself.
+    pub wave: bool,
+}
+
+/// How the messages of a conversation show.
+#[derive(Default)]
+pub struct Shapes {
+    shapes: Vec<Shape>,
+    /// The parts that a message leaves out, for as long as the steps of its turn are closed.
+    left: HashMap<MessageId, Vec<usize>>,
+    under: HashMap<TurnId, Under>,
+    /// The lines that stand for the times the agent woke for nothing, over the item that is the first of one.
+    rows: HashMap<usize, Vec<Row>>,
+    /// The turns of each series, by any of them.
+    series: HashMap<TurnId, Rc<[TurnId]>>,
+    /// What is to be opened for the messages of a wake to show.
+    closed: HashMap<TurnId, Vec<Fold>>,
+    /// The time of the newest message that shows before each one.
+    before: Vec<Option<Time>>,
+    /// The last item that shows.
+    last: Option<usize>,
+    /// The turn that a conversation at rest ends on.
+    rests: Option<TurnId>,
+    /// What each turn leaves out, and what that was read from.
+    read: HashMap<TurnId, (u64, Rc<Read>)>,
+    /// What each turn changed, once it was asked for.
+    edits: RefCell<HashMap<TurnId, Rc<Edits>>>,
+    /// The files that the turn at work changed, laid out: what follows the last message is laid out at each frame.
+    files: OnceCell<Rc<Sheet>>,
+    /// Where what each turn made stands, and what that was read from.
+    placing: RefCell<HashMap<TurnId, (u64, Rc<Placing>)>>,
+    /// For how long what a turn goes on with had been worked on before it, for those that go on with something.
+    before_turn: HashMap<TurnId, u64>,
+    /// They are those of the conversation of a mochi.
+    is_of_mochi: bool,
+}
+
+/// What the line of a turn says, and where it stands.
+#[derive(Default)]
+pub(super) struct Under {
+    /// The last of its messages that shows, if it is one that has a line under it.
+    pub at: Option<MessageId>,
+    /// The first answer that shows, which says who speaks.
+    pub named: Option<MessageId>,
+    /// All that shows of it yet is something that it made.
+    is_page: bool,
+    /// Whether its steps are open, when it has some to open.
+    pub steps: Option<bool>,
+    /// How much was summarized on the way, and after it.
+    pub summaries: Vec<Summary>,
+    /// Its mochi looked back at it.
+    pub pass: Option<Pass>,
+}
+
+impl Shapes {
+    pub fn of(open: &Conversation, how: &How, was: Self) -> Self {
+        let mut items: HashMap<TurnId, Vec<usize>> = HashMap::new();
+        for (item, message) in open.messages.iter().enumerate() {
+            items.entry(message.head.turn_id).or_default().push(item);
         }
+        let shapes = vec![Shape::Whole; open.messages.len()];
+        let before_turn = work_before(&open.turns);
+        let mut all = Self { shapes, before_turn, is_of_mochi: how.reads.mochi, ..Self::default() };
+        if !how.wave {
+            all.tidy(open, &items);
+            let wakes = all.steps(open, how, &items, &was);
+            all.checks(open, how.folds, &wakes);
+            all.failures(open);
+            all.warm(open);
+        }
+        all.place(open);
+        all.looked_back(open, how.pass);
+        all
     }
-    let quiet = quiet(open);
-    for same in quiet.chunk_by(|one, next| one.items.end == next.items.start && one.key == next.key) {
-        let first = &open.messages[same[0].items.start];
-        let last = same[same.len() - 1].items.start;
-        let series = (same.len() > 1).then_some((same.len(), last));
-        let unfolded = series.is_none() || folds.contains(&Fold::Series(first.head.turn_id));
-        for (nth, Wake { items, .. }) in same.iter().enumerate() {
-            let own = unfolded && folds.contains(&Fold::Quiet(open.messages[items.start].head.turn_id));
-            shapes[items.clone()].fill(if own { Shape::Whole } else { Shape::Gone });
-            if unfolded || nth == 0 {
-                let series = series.filter(|_| nth == 0);
-                shapes[items.start] = Shape::Quiet { series, own: unfolded, open: own };
-            }
-        }
+
+    pub fn shape(&self, item: usize) -> Shape {
+        self.shapes.get(item).copied().unwrap_or_default()
     }
-    warm(open, &mut shapes);
-    shapes
-}
 
-/// A turn that only keeps the cache warm is a line, and several in a row are one.
-fn warm(open: &Conversation, shapes: &mut [Shape]) {
-    let warms = open.turns.iter().filter(|turn| turn.execution.operation == Some(Operation::Keepalive));
-    let warms: HashSet<_> = warms.map(|turn| turn.id).collect();
-    let (mut times, mut stood, mut turn) = (0, None, None);
-    for (at, message) in open.messages.iter().enumerate() {
-        let id = message.head.turn_id;
-        if !warms.contains(&id) {
-            (times, stood) = (0, None);
-            continue;
-        }
-        shapes[at] = Shape::Gone;
-        if turn.replace(id) != Some(id) {
-            times += 1;
-            stood.replace(at).into_iter().for_each(|before| shapes[before] = Shape::Gone);
-            shapes[at] = Shape::Warm(times);
-        }
+    pub fn shows(&self, item: usize) -> bool {
+        self.shape(item) != Shape::Gone
     }
-}
 
-/// What is to be opened for a message to show.
-pub fn over(open: &Conversation, item: usize) -> Vec<Fold> {
-    let turn = open.messages[item].head.turn_id;
-    let shapes = shapes(open, &HashSet::new());
-    let before = shapes[..=item].iter().rposition(|shape| *shape != Shape::Gone).unwrap_or(item);
-    match shapes[before] {
-        Shape::Quiet { series: Some(_), .. } => {
-            vec![Fold::Series(open.messages[before].head.turn_id), Fold::Quiet(turn)]
-        }
-        Shape::Quiet { .. } => vec![Fold::Quiet(turn)],
-        _ => Vec::new(),
+    /// Whether no more than this many show before an item.
+    pub fn is_near(&self, item: usize, count: usize) -> bool {
+        let before = self.shapes.iter().take(item).rev().filter(|shape| **shape != Shape::Gone);
+        before.take(count).count() < count
     }
-}
 
-/// The end of the attempts that failed from an item on, when there are several: each may come after what woke the agent.
-fn failures(open: &Conversation, from: usize) -> Option<usize> {
-    let (mut attempts, mut at) = (0, from);
-    while let Some(first) = open.messages.get(at) {
-        let wakes = woke(first);
-        let Some(error) = open.messages.get(at + usize::from(wakes)) else { break };
-        let day = |message: &Message| local(message.head.created_at).date_naive();
-        // A new day is written over the first message of it.
-        let parted = at > from && day(first) != day(&open.messages[at - 1]) || day(first) != day(error);
-        if !failed(open, error) || wakes && first.head.turn_id != error.head.turn_id || parted {
-            break;
-        }
-        at += 1 + usize::from(wakes);
-        attempts += 1;
+    /// How many show from an item on.
+    pub fn count(&self, from: usize) -> usize {
+        self.shapes.iter().skip(from).filter(|shape| **shape != Shape::Gone).count()
     }
-    (attempts > 1).then_some(at)
-}
 
-/// A line of the core that says what woke the agent.
-fn woke(message: &Message) -> bool {
-    message.head.role == Role::System
-        && !message.parts.is_empty()
-        && message
-            .parts
-            .iter()
-            .all(|part| matches!(part, Part::Text(text) if !MOVES.iter().any(|key| text.more.contains_key(*key))))
-}
+    pub fn edits(&self, turn: TurnId, read: impl FnOnce() -> Edits) -> Rc<Edits> {
+        self.edits.borrow_mut().entry(turn).or_insert_with(|| Rc::new(read())).clone()
+    }
 
-/// What a text carries when it says where a conversation went or came from.
-const MOVES: [&str; 3] = ["moved", "newConversation", "started"];
+    pub(super) fn files(&self, lay: impl FnOnce() -> Sheet) -> Rc<Sheet> {
+        self.files.get_or_init(|| Rc::new(lay())).clone()
+    }
 
-/// An attempt that ended before the agent said or did anything.
-fn failed(open: &Conversation, message: &Message) -> bool {
-    let told = |part: &&Part| matches!(part, Part::Error { .. });
-    let empty = |part: &Part| matches!(part, Part::Text(text) if text.text.trim().is_empty());
-    message.head.role == Role::Assistant
-        && !message.streams()
-        && message.parts.iter().all(|part| told(&part) || empty(part))
-        && (message.parts.iter().any(|part| told(&part)) || cause(open, message).is_some())
-}
+    /// Where what a turn made stands. It is read again when something was said.
+    pub fn placing(&self, open: &Conversation, turn: TurnId) -> Rc<Placing> {
+        let mut from = DefaultHasher::new();
+        for message in open.messages.iter().filter(|message| message.head.turn_id == turn) {
+            (message.revision, message.streams()).hash(&mut from);
+        }
+        (open.before.is_some(), open.running().is_some_and(|running| running.id == turn)).hash(&mut from);
+        let from = from.finish();
+        let known = self.placing.borrow().get(&turn).filter(|(of, _)| *of == from).map(|(_, known)| known.clone());
+        known.unwrap_or_else(|| {
+            let placing = Rc::new(Placing::of(open, self, turn));
+            self.placing.borrow_mut().insert(turn, (from, placing.clone()));
+            placing
+        })
+    }
 
-/// Why the turn of a message failed.
-fn cause<'a>(open: &'a Conversation, message: &Message) -> Option<&'a str> {
-    let turn = open.turns.iter().find(|turn| turn.id == message.head.turn_id && turn.status == TurnStatus::Error)?;
-    turn.error.as_deref()
-}
+    pub const fn is_of_mochi(&self) -> bool {
+        self.is_of_mochi
+    }
 
-/// The attempts from one item to another, with what each was told.
-pub(super) fn attempts<'a>(open: &'a Conversation, items: Range<usize>) -> Vec<(&'a Message, String)> {
-    let assistant = open.messages[items].iter().filter(|message| message.head.role == Role::Assistant);
-    let told = |message: &'a Message| {
-        let errors = message.parts.iter().filter_map(|part| match part {
-            Part::Error { message } => Some(&**message),
-            _ => None,
+    /// The parts that a message leaves out.
+    pub fn left(&self, message: MessageId) -> &[usize] {
+        self.left.get(&message).map_or(&[], |left| left)
+    }
+
+    /// Whether a line stands for a message.
+    fn is_folded(&self, item: usize) -> bool {
+        matches!(self.shape(item), Shape::Gone | Shape::Quiet { open: false })
+    }
+
+    /// Whether a part of a message shows: a line may stand for it, or for the steps of its turn.
+    pub fn draws(&self, open: &Conversation, item: usize, part: usize) -> bool {
+        !self.is_folded(item) && !self.left(open.messages[item].head.id).contains(&part)
+    }
+
+    /// Whether a turn has steps that wait behind its line.
+    pub fn is_closed(&self, turn: TurnId) -> bool {
+        self.under(turn).is_some_and(|under| under.steps == Some(false))
+    }
+
+    pub(super) fn under(&self, turn: TurnId) -> Option<&Under> {
+        self.under.get(&turn)
+    }
+
+    pub(super) fn rows(&self, item: usize) -> &[Row] {
+        self.rows.get(&item).map_or(&[], |rows| rows)
+    }
+
+    pub(super) fn before(&self, item: usize) -> Option<Time> {
+        self.before.get(item).copied().flatten()
+    }
+
+    pub(super) fn before_turn(&self, turn: TurnId) -> u64 {
+        self.before_turn.get(&turn).copied().unwrap_or_default()
+    }
+
+    pub(super) fn is_last(&self, message: MessageId, open: &Conversation) -> bool {
+        self.last.is_some_and(|last| open.messages[last].head.id == message)
+    }
+
+    pub(super) fn rests(&self, turn: TurnId) -> bool {
+        self.rests == Some(turn)
+    }
+
+    /// The time that a message shows: a series that is folded has the one of its last.
+    pub(super) fn time(&self, open: &Conversation, item: usize) -> Time {
+        let folded = self.rows(item).first().filter(|row| !row.is_open);
+        folded.map_or(open.messages[item].head.created_at, |row| Time(row.at))
+    }
+
+    /// The turns that fold with this one in a series.
+    pub fn members(&self, turn: TurnId) -> &[TurnId] {
+        self.series.get(&turn).map_or(&[], |members| members)
+    }
+
+    /// What is to be opened for a message to show, or for this part of it to.
+    pub fn over(&self, open: &Conversation, item: usize, part: Option<usize>) -> Vec<Fold> {
+        let head = &open.messages[item].head;
+        let is_folded = self.is_folded(item);
+        if let Some(folds) = self.closed.get(&head.turn_id).filter(|_| is_folded) {
+            return folds.clone();
+        }
+        let left = self.left(head.id);
+        let is_out = !left.is_empty() && (is_folded || part.is_some_and(|part| left.contains(&part)));
+        if is_out { vec![Fold::Steps(head.turn_id)] } else { Vec::new() }
+    }
+
+    /// Where the line of what nobody read stands for this message: over it, or over the next of its turn that shows.
+    pub fn first(&self, open: &Conversation, unread: MessageId) -> Option<MessageId> {
+        let item = open.item(unread)?;
+        if self.shows(item) {
+            return Some(unread);
+        }
+        let turn = open.messages[item].head.turn_id;
+        let mut next = open.messages.iter().enumerate().skip(item + 1);
+        let found = next.find(|(item, message)| {
+            message.head.turn_id == turn && message.head.role != Role::User && self.shows(*item)
         });
-        let told = errors.collect::<Vec<_>>().join("\n");
-        (message, if told.is_empty() { cause(open, message).unwrap_or_default().into() } else { told })
-    };
-    assistant.map(told).collect()
-}
-
-/// A time that the agent woke and had nothing for the person: its messages, and what makes it the same as another.
-struct Wake<'a> {
-    items: Range<usize>,
-    key: (Operation, Option<&'a str>, &'a str),
-}
-
-fn quiet(open: &Conversation) -> Vec<Wake<'_>> {
-    if !open.turns.iter().any(|turn| turn.quiet == Some(true)) {
-        return Vec::new();
+        found.map(|(_, message)| message.head.id)
     }
-    let turns: HashMap<_, _> = open.turns.iter().map(|turn| (turn.id, turn)).collect();
-    let (mut wakes, mut start) = (Vec::new(), 0);
-    for said in open.messages.chunk_by(|one, next| one.head.turn_id == next.head.turn_id) {
-        let items = start..start + said.len();
-        start = items.end;
-        let wake =
-            turns.get(&said[0].head.turn_id).and_then(|turn| Some((turn.execution.operation?, reason(turn, said)?)));
-        if let Some((operation, reason)) = wake {
-            let opening = said.iter().find(|message| message.head.role != Role::Assistant);
-            wakes.push(Wake { items, key: (operation, opening.and_then(super::marker::label), reason) });
-        }
-    }
-    wakes
-}
 
-/// What it looked at, when that is all there is to say: nothing failed, nothing was found and nothing else was said.
-fn reason<'a>(turn: &Turn, said: &'a [Message]) -> Option<&'a str> {
-    let wakes = matches!(turn.execution.operation, Some(Operation::Routine | Operation::Event));
-    if !wakes || turn.quiet != Some(true) || turn.status != TurnStatus::Done {
-        return None;
-    }
-    let mut answer = None;
-    for message in said {
-        if message.head.state == MessageState::Error {
-            return None;
-        }
-        for part in &message.parts {
-            match part {
-                Part::Text(text) if text.more.contains_key("backgroundLost") => return None,
-                Part::Text(text) if message.head.role == Role::Assistant && !text.text.trim().is_empty() => {
-                    if answer.replace(text.text.trim()).is_some() {
-                        return None;
-                    }
-                }
-                Part::Tool(call) => {
-                    let done = call.status == ToolStatus::Done && call.exit_code.unwrap_or_default() == 0;
-                    if !done || call.user_run.is_some() {
-                        return None;
-                    }
-                }
-                Part::Text(_) | Part::Thinking(_) | Part::Compaction { .. } => {}
-                _ => return None,
+    /// Another number when a message shows otherwise.
+    pub fn key(&self, open: &Conversation, item: usize) -> u64 {
+        let Some(message) = open.messages.get(item) else { return 0 };
+        let (id, turn) = (message.head.id, message.head.turn_id);
+        let mut key = DefaultHasher::new();
+        (self.shape(item), self.left(id), self.before(item).map(|at| at.0), self.last == Some(item)).hash(&mut key);
+        self.rows(item).hash(&mut key);
+        self.placing(open, turn).hash(&mut key);
+        // Only the last turn can be asked again, and the news of another may come after its messages.
+        open.turns.last().is_some_and(|last| last.id == turn).hash(&mut key);
+        if let Some(under) = self.under(turn) {
+            (under.named == Some(id), under.at == Some(id), under.steps, self.rests(turn)).hash(&mut key);
+            if under.at == Some(id) {
+                let pass = under.pass.as_ref().map(|pass| (pass.at.0, std::mem::discriminant(&pass.status)));
+                (&under.summaries, pass, self.before_turn(turn)).hash(&mut key);
             }
         }
+        key.finish()
     }
-    let answer = answer?;
-    let marked = answer.get(..QUIET.len()).filter(|mark| mark.eq_ignore_ascii_case(QUIET))?;
-    let reason = answer[marked.len()..].strip_prefix([' ', '\t'])?.trim();
-    let small = reason.to_ascii_lowercase();
-    let single = !reason.is_empty() && !reason.contains('\n') && !small.contains(QUIET) && !small.contains("[spotted]");
-    single.then_some(reason)
+
+    /// The summaries that the core made by itself, which went well: the line of the turn before each says so.
+    fn tidy(&mut self, open: &Conversation, items: &HashMap<TurnId, Vec<usize>>) {
+        if !open.turns.iter().any(is_tidying) {
+            return;
+        }
+        let mut turns: Vec<_> = open.turns.iter().filter(|turn| items.contains_key(&turn.id)).collect();
+        turns.sort_by_key(|turn| (turn.queued_at.0, turn.id));
+        let mut before = None;
+        for turn in turns {
+            if !is_tidying(turn) {
+                before = if turn.execution.operation == Some(Operation::Keepalive) { before } else { Some(turn.id) };
+                continue;
+            }
+            // Nothing shows before it: it stays where it is.
+            let Some(before) = before else { continue };
+            let its = &items[&turn.id];
+            its.iter().for_each(|item| self.shapes[*item] = Shape::Gone);
+            let mut told: Vec<_> =
+                its.iter().flat_map(|item| &open.messages[*item].parts).filter_map(summary).collect();
+            if told.is_empty() {
+                told.push(Summary::default());
+            }
+            self.under.entry(before).or_default().summaries.append(&mut told);
+        }
+    }
+
+    /// Leaves the steps of each turn out unless they are open, and says which turns had nothing for the person.
+    fn steps(
+        &mut self,
+        open: &Conversation,
+        how: &How,
+        items: &HashMap<TurnId, Vec<usize>>,
+        was: &Self,
+    ) -> HashMap<TurnId, Wake> {
+        let mut wakes = HashMap::new();
+        for turn in &open.turns {
+            let is_apart = matches!(turn.execution.operation, Some(Operation::Compact | Operation::Keepalive));
+            let Some(items) = items.get(&turn.id).filter(|_| !is_apart && turn.status != TurnStatus::Queued) else {
+                continue;
+            };
+            let read = known(open, turn, items, how.reads, was);
+            let kept = self.read.entry(turn.id).insert_entry(read);
+            let read = kept.get().1.clone();
+            if let Some(reason) = &read.quiet {
+                let items = items.iter().enumerate().filter(|(nth, _)| !read.after.contains(nth));
+                let items: Vec<_> = items.map(|(_, item)| *item).collect();
+                if !items.is_empty() {
+                    wakes.insert(turn.id, Wake { turn: turn.id, items, reason: reason.clone() });
+                }
+            } else if read.left.iter().any(|left| !left.is_empty()) {
+                let is_open = how.folds.contains(&Fold::Steps(turn.id));
+                self.under.entry(turn.id).or_default().steps = Some(is_open);
+                if !is_open {
+                    self.leave(open, turn.id, items, &read.left);
+                }
+            }
+        }
+        wakes
+    }
+
+    /// Leaves these parts of a turn out.
+    fn leave(&mut self, open: &Conversation, turn: TurnId, items: &[usize], left: &[Vec<usize>]) {
+        let mut shows = false;
+        let mut summaries = Vec::new();
+        for (nth, (item, left)) in items.iter().zip(left).enumerate() {
+            let message = &open.messages[*item];
+            if left.is_empty() {
+                shows = true;
+                continue;
+            }
+            summaries.extend(left.iter().filter_map(|part| summary(&message.parts[*part])));
+            self.left.insert(message.head.id, left.clone());
+            // A turn that says nothing still has its line, which needs a message to stand under.
+            if left.len() == message.parts.len() && (shows || nth + 1 < items.len()) {
+                self.shapes[*item] = Shape::Gone;
+            } else {
+                shows = true;
+            }
+        }
+        self.under.entry(turn).or_default().summaries.splice(0..0, summaries);
+    }
+
+    /// Finds under which message the line of each turn stands, and what is around each.
+    fn place(&mut self, open: &Conversation) {
+        let of = |turn: &&Turn| turn.execution.operation == Some(Operation::Keepalive);
+        let warms: HashSet<_> = open.turns.iter().filter(of).map(|turn| turn.id).collect();
+        let (mut newest, mut lined) = (None, None);
+        for (item, message) in open.messages.iter().enumerate() {
+            self.before.push(newest);
+            if !self.shows(item) {
+                continue;
+            }
+            newest = newest.max(Some(self.time(open, item)));
+            self.last = Some(item);
+            let (id, turn) = (message.head.id, message.head.turn_id);
+            if warms.contains(&turn) || self.closed.contains_key(&turn) {
+                continue;
+            }
+            let under = self.under.entry(turn).or_default();
+            if !is_of_nobody(message) {
+                under.at = Some(id);
+                lined = Some(turn);
+            }
+            if message.head.role == Role::Assistant && (under.named.is_none() || under.is_page) {
+                (under.named, under.is_page) = (Some(id), is_made(message));
+            }
+        }
+        let goes = |turn: &Turn| matches!(turn.status, TurnStatus::Queued | TurnStatus::Running);
+        let is_done = |id: &TurnId| open.turns.iter().any(|turn| turn.id == *id && turn.status == TurnStatus::Done);
+        self.rests = lined.filter(|turn| is_done(turn) && !open.turns.iter().any(goes));
+    }
+
+    /// Its mochi looked back at the last turn that ended before that with something for the person.
+    fn looked_back(&mut self, open: &Conversation, pass: Option<&Pass>) {
+        let Some(pass) = pass else { return };
+        let followed = |turn: &&Turn| {
+            let is_apart = matches!(turn.execution.operation, Some(Operation::Compact | Operation::Keepalive));
+            let is_quiet =
+                turn.quiet == Some(true) || self.read.get(&turn.id).is_some_and(|(_, read)| read.quiet.is_some());
+            let is_over = matches!(turn.status, TurnStatus::Done | TurnStatus::Error);
+            is_over && !is_apart && !is_quiet && turn.finished_at.is_some_and(|end| end <= pass.at)
+        };
+        let last = open.turns.iter().filter(followed).max_by_key(|turn| turn.finished_at);
+        if let Some(under) = last.and_then(|turn| self.under.get_mut(&turn.id)) {
+            under.pass = Some(pass.clone());
+        }
+    }
 }
 
-/// What an agent begins with when there is nothing to read.
-const QUIET: &str = "[quiet]";
-
-/// The lines that stand for the times the agent woke for nothing: one for a series, and one of its own.
-pub(super) fn lines(scene: &Scene, item: usize, series: Option<(usize, usize)>, own: bool, opens: bool) -> Sheet {
-    let Scene { set, open, width, .. } = *scene;
-    let message = &open.messages[item];
-    let turn = message.head.turn_id;
-    let said = &open.messages[item..];
-    let said = &said[..said.iter().take_while(|other| other.head.turn_id == turn).count()];
-    let why = open.turns.iter().find(|known| known.id == turn).and_then(|turn| reason(turn, said)).unwrap_or_default();
-    let mut sheet = Sheet::default();
-    if let Some((count, last)) = series {
-        let name = set.words.fill(CHECKED_TIMES, count).replace("{why}", why);
-        let at = open.messages[last].head.created_at;
-        let row = row(set, &name, None, set.words.clock(at), (own, Fold::Series(turn)), width);
-        sheet.place(&row, Vec2::ZERO);
-    }
-    if own {
-        let mut name = set.words.fill(CHECKED, why);
-        let did = said.iter().filter_map(|message| runs::did(set.words, message));
-        did.for_each(|did| name.extend([" · ", &did]));
-        let time = set.words.clock(message.head.created_at);
-        let top = if sheet.size.y > 0.0 { sheet.size.y + super::GAP } else { 0.0 };
-        let made = said.iter().flat_map(|message| &message.parts).find_map(|part| summary(set, part));
-        sheet.place(&row(set, &name, made, time, (opens, Fold::Quiet(turn)), width), vec2(0.0, top));
-    }
-    sheet.size.x = width;
-    sheet
+/// A summary of the older messages that the core made by itself, and that went well.
+fn is_tidying(turn: &Turn) -> bool {
+    let on = &turn.execution;
+    on.operation == Some(Operation::Compact) && on.automatic == Some(true) && turn.status == TurnStatus::Done
 }
 
-/// What a summary of the older messages made of them.
-fn summary(set: &Setter, part: &Part) -> Option<String> {
-    let Part::Compaction { pre_tokens, post_tokens, .. } = part else { return None };
-    let (Some(pre), Some(post)) = (*pre_tokens, *post_tokens) else {
-        return Some(set.words.say(SUMMARIZED).into());
-    };
-    Some(set.words.fill(SUMMARIZED_TO, set.words.short(pre)).replace("{to}", &set.words.short(post)))
+/// A command that the person ran, or a new session: the line of a turn stands over it.
+fn is_of_nobody(message: &Message) -> bool {
+    message.parts.iter().any(|part| match part {
+        Part::Tool(call) => call.user_run.is_some(),
+        Part::Text(text) => text.more.contains_key("newConversation"),
+        _ => false,
+    })
 }
 
-fn row(set: &Setter, name: &str, made: Option<String>, time: String, opens: (bool, Fold), width: f32) -> Sheet {
-    let mut line = super::line::Line::new(set);
-    line.icon(0.0, icon::CIRCLE_CHECK, set.theme.subtle);
-    line.clip(6.0, name, set.theme.muted, width - if made.is_some() { 400.0 } else { 200.0 });
-    if let Some(made) = &made {
-        line.icon(8.0, icon::FOLD, set.theme.subtle);
-        line.words(4.0, made, set.theme.muted);
-    }
-    line.words(8.0, &time, set.theme.subtle);
-    let name = made.map_or_else(|| name.into(), |made| format!("{name} · {made}"));
-    line.ruled(width, &name, Some(opens))
+/// What a turn leaves out, read again only when something was done in it.
+fn known(open: &Conversation, turn: &Turn, items: &[usize], reads: Reads, was: &Shapes) -> (u64, Rc<Read>) {
+    let said: Vec<_> = items.iter().map(|item| &open.messages[*item]).collect();
+    let mut key = DefaultHasher::new();
+    (reads, said.len(), said.iter().map(|message| message.done).max()).hash(&mut key);
+    let key = key.finish();
+    let known = was.read.get(&turn.id).filter(|(of, _)| *of == key).cloned();
+    known.unwrap_or_else(|| (key, Rc::new(read(turn, &said, reads))))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use api::{AccountId, MessageId, ThreadId, TurnId};
-    use serde_json::{Value, json};
-
-    /// What a turn is for, how it ended, and who said what in it.
-    type Told<'a> = (Value, &'a str, &'a [(&'a str, Value)]);
-
-    fn open(turns: &[Told]) -> Conversation {
-        let thread = ThreadId::new();
-        let (mut messages, mut rows) = (Vec::new(), Vec::new());
-        for (operation, status, said) in turns {
-            let turn = TurnId::new();
-            let execution = json!({
-                "providerId": "echo", "accountId": AccountId::new(), "model": null, "effort": null, "speed": null,
-                "permissionMode": "default", "sessionId": null, "sessionGeneration": 0, "selectionVersion": 0,
-                "operation": operation,
-            });
-            let row = json!({
-                "id": turn, "threadId": thread, "status": status, "queuedAt": 0, "startedAt": 0, "finishedAt": 1,
-                "usage": null, "error": null, "execution": execution, "quiet": true,
-            });
-            rows.push(serde_json::from_value(row).unwrap());
-            for (role, part) in *said {
-                let message = json!({
-                    "id": MessageId::new(), "threadId": thread, "turnId": turn, "role": role, "state": "complete",
-                    "createdAt": 0, "parts": [part],
-                });
-                messages.push(serde_json::from_value::<api::messages::Message>(message).unwrap().into());
-            }
-        }
-        Conversation::holding(thread, messages, rows)
-    }
-
-    fn text(said: &str) -> Value {
-        json!({ "type": "text", "text": said })
-    }
-
-    #[test]
-    fn attempts_that_fail_in_a_row_are_one_card() {
-        let error = |why: &str| ("assistant", json!({ "type": "error", "message": why }));
-        let failed = |why: &str| [("system", text("Go on")), error(why)];
-        let (one, two) = (failed("Down"), failed("Still down"));
-        let done = [("system", text("Go on")), ("assistant", text("Done"))];
-        let turns = [
-            (json!("resume"), "error", &one[..]),
-            (json!("resume"), "error", &two[..]),
-            (json!("resume"), "done", &done[..]),
-            (json!("resume"), "error", &one[..]),
-        ];
-        let open = open(&turns);
-        let shapes = shapes(&open, &HashSet::new());
-        assert_eq!(shapes[..4], [Shape::Gone, Shape::Gone, Shape::Gone, Shape::Failed(0)]);
-        assert_eq!(shapes[4..], [Shape::Whole; 4], "one alone stays as it is");
-        let told: Vec<_> = attempts(&open, 0..4).into_iter().map(|(_, why)| why).collect();
-        assert_eq!(told, ["Down", "Still down"]);
-    }
-
-    #[test]
-    fn an_agent_that_wakes_for_nothing_leaves_a_line() {
-        let wake = |said: &str| [("system", text("Routine")), ("assistant", text(said))];
-        let (same, other) = (wake("[quiet] no news"), wake("[quiet] all is calm"));
-        let (two, found) = (wake("[quiet] one\ntwo"), wake("Eleven bikes came back"));
-        let turns = [&same, &same, &other, &two, &found].map(|said| (json!("routine"), "done", &said[..]));
-        let open = open(&turns);
-        let folded = shapes(&open, &HashSet::new());
-        let line = |series, own, open| Shape::Quiet { series, own, open };
-        let quiet = [line(Some((2, 2)), false, false), Shape::Gone, Shape::Gone, Shape::Gone];
-        assert_eq!(folded[..4], quiet);
-        assert_eq!(folded[4..6], [line(None, true, false), Shape::Gone]);
-        assert_eq!(folded[6..], [Shape::Whole; 4], "what says more than a line is read");
-
-        // What is searched for in the second one shows once both are open.
-        let folds = over(&open, 3).into_iter().collect();
-        let shown = shapes(&open, &folds);
-        assert_eq!(shown[..2], [line(Some((2, 2)), true, false), Shape::Gone]);
-        assert_eq!(shown[2..4], [line(None, true, true), Shape::Whole]);
-        assert!(over(&open, 9).is_empty());
-    }
-}
+mod tests;

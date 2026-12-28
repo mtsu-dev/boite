@@ -3,7 +3,10 @@
   import type { QuotaWindow } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import { exactTime, quotaResetTime, quotaWindowName, tenth } from '../lib/format';
-  import { quotaTone, remainingPercent } from '../lib/quota-reader.svelte';
+  import { minuteClock } from '../lib/clock.svelte';
+  import { paceLineSaid, paceSaid, quotaEnds, quotaPace } from '../lib/quota-pace';
+  import QuotaPaceLine from './QuotaPaceLine.svelte';
+  import { quotaSpent, quotaTone, remainingPercent } from '../lib/quota-reader.svelte';
 
   /**
    * One limit window as every quota view lists it: its translated name and
@@ -13,19 +16,23 @@
    * with an amount, for a credit counted in its own unit. `lead` is the
    * window an account is judged by, larger, and `mini` the one line of a
    * folded row: its name (a model's window by the model) and its bar, the rest on hover.
+   * A `credit` has no pace, and neither has a reading that is not a fresh one.
    */
-  let { limit, owner, busy = false, stale = false, lead = false, mini = false, detail }: { limit: QuotaWindow; owner: string; busy?: boolean; stale?: boolean; lead?: boolean; mini?: boolean; detail?: string } = $props();
+  let { limit, owner, busy = false, stale = false, lead = false, mini = false, credit = false, detail }: { limit: QuotaWindow; owner: string; busy?: boolean; stale?: boolean; lead?: boolean; mini?: boolean; credit?: boolean; detail?: string } = $props();
 
   let left = $derived(remainingPercent(limit.usedPercent));
   let name = $derived(quotaWindowName(limit.label));
   let said = $derived(detail ?? fill(strings.quotas.remaining, { percent: tenth(left) }));
+  let pace = $derived(credit || stale ? null : quotaPace(limit, minuteClock.now));
+  let paced = $derived(paceSaid(pace, minuteClock.now));
+  let ahead = $derived(pace?.verdict.kind === 'ahead');
 </script>
 
-<div class="window" class:lead class:mini data-tone={quotaTone(limit.usedPercent)} data-window-id={limit.id} title={mini ? `${name}: ${said}` : undefined}>
+<div class="window" class:lead class:mini data-tone={quotaTone(limit.usedPercent, quotaEnds(pace, minuteClock.now))} data-window-id={limit.id} title={mini ? [`${name}: ${said}`, paced].filter(Boolean).join(' · ') : undefined}>
   <span class="window-name ui-label">{mini ? name.split(' · ').slice(1).join(' · ') || name : name}</span>
   {#if !mini}<span class="window-left ui-label">{said}</span>{/if}
-  <span class="track" class:stale role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} aria-label="{owner} {name}: {said}" aria-busy={busy}><span class="fill" style:width="{left}%"></span></span>
-  {#if !mini && (lead || limit.resetsAt !== null)}<small class="reset" title={limit.resetsAt === null ? undefined : exactTime(limit.resetsAt)}><RotateCcw size={11} aria-hidden="true" /><span class="ui-label">{limit.resetsAt === null ? strings.quotas.noReset : fill(strings.quotas.resets, { time: quotaResetTime(limit.resetsAt) })}</span></small>{/if}
+  <span class="track" class:stale class:spent={quotaSpent(limit.usedPercent)} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} aria-valuetext={pace ? [said, paced, paceLineSaid(pace)].filter(Boolean).join(' · ') : undefined} aria-label="{owner} {name}: {said}" aria-busy={busy}><span class="fill" style:width="{left}%"></span>{#if pace}<QuotaPaceLine {pace} />{/if}</span>
+  {#if !mini && (lead || limit.resetsAt !== null)}<small class="reset"><span class="opens" title={limit.resetsAt === null ? undefined : exactTime(limit.resetsAt)}><RotateCcw size={11} aria-hidden="true" /><span class="ui-label">{limit.resetsAt === null ? strings.quotas.noReset : fill(strings.quotas.resets, { time: quotaResetTime(limit.resetsAt) })}</span></span>{#if paced}<span class="paced ui-label" class:ahead data-testid="quota-pace">{paced}</span>{/if}</small>{/if}
 </div>
 
 <style>
@@ -39,13 +46,19 @@
   .mini { --quota-bar: 7px; grid-template-columns: 4.5em minmax(0, 1fr); font-size: var(--text-xs); }
   .mini .track { grid-column: auto; }
   .mini:not(.lead) .window-name { color: var(--color-muted-foreground); font-weight: 400; }
-  .track { display: block; height: var(--quota-bar, 5px); border-radius: var(--radius-sm); background: var(--color-surface-3); overflow: hidden; filter: saturate(1); transition: filter var(--dur-3) var(--ease-out-quint); }
-  .fill { display: block; height: 100%; border-radius: var(--radius-sm); background: var(--color-success); transition: width var(--dur-3) var(--ease-out-quint), background-color var(--dur-3) var(--ease-out-quint); }
-  [data-tone='low'] .window-left { color: var(--color-caution); }
-  [data-tone='low'] .fill { background: var(--color-caution); }
-  [data-tone='out'] .window-left { color: var(--color-danger); }
-  [data-tone='out'] .track { background: color-mix(in srgb, var(--color-danger) 35%, var(--color-surface-3)); }
-  .reset { display: flex; align-items: center; gap: 5px; color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .track { display: block; height: var(--quota-bar, 5px); border-radius: var(--radius-sm); background: var(--color-surface-3); position: relative; isolation: isolate; filter: saturate(1); transition: filter var(--dur-3) var(--ease-out-quint); }
+  .fill { display: block; height: 100%; border-radius: var(--radius-sm); background: var(--limit-ok); transition: width var(--dur-3) var(--ease-out-quint), background-color var(--dur-3) var(--ease-out-quint); }
+  [data-tone='ok'] .window-left { color: var(--limit-ok-ink); }
+  [data-tone='low'] .window-left { color: var(--limit-low-ink); }
+  [data-tone='low'] .fill { background: var(--limit-low); }
+  [data-tone='end'] .window-left { color: var(--limit-end-ink); }
+  [data-tone='end'] .fill { background: var(--limit-end); }
+  .track.spent { background: color-mix(in srgb, var(--limit-end) 35%, var(--color-surface-3)); }
+  .reset { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .opens { display: flex; align-items: center; gap: 5px; }
+  .paced { font-variant-numeric: tabular-nums; }
+  [data-tone='low'] .ahead { color: var(--limit-low-ink); }
+  [data-tone='end'] .ahead { color: var(--limit-end-ink); }
   .reset :global(svg) { flex: none; opacity: 0.7; }
   /* The reading on screen is the previous one until the new one lands: grey, breathing. */
   .track[aria-busy='true'] { filter: saturate(0.15); }

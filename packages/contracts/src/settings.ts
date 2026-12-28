@@ -276,6 +276,13 @@ export interface Settings {
    */
   autoResumeLimitedThreads?: boolean;
   /**
+   * How long this machine may have been away for the conversations that cut to
+   * go on by themselves. After a longer absence they wait for the user, as
+   * after somebody closed Boite. Per machine, never synced. Behind
+   * `features.resumeAfterAbsence`; missing reads as `hour`.
+   */
+  resumeAfterAbsence?: Absence;
+  /**
    * The Device panel shows an Android device as live H.264 video and drives it
    * with real touches, Unicode text and the clipboard, through a scrcpy server
    * the core pushes to the device (docs/internals/devices.md, "Live stream"). Off, the
@@ -396,6 +403,10 @@ export interface Settings {
    */
   contacts?: boolean;
 }
+
+/** From the shortest to the longest. */
+export const ABSENCES = ['never', 'hour', 'six-hours', 'day', 'week', 'always'] as const;
+export type Absence = (typeof ABSENCES)[number];
 
 export const AGENT_BOT_CREATION = ['ask', 'free'] as const;
 export type AgentBotCreation = (typeof AGENT_BOT_CREATION)[number];

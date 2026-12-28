@@ -49,6 +49,11 @@ export const strings = {
     noReset: 'Reset time not reported',
     heading: 'Provider quotas',
     intro: 'Subscription limits reported by your providers. Separate from tokens used in Boite.',
+    paceAhead: '{percent}% ahead of pace',
+    paceAheadUntil: '{percent}% ahead of pace, runs out around {time}',
+    paceEven: 'On pace',
+    paceLine: 'An even use would leave {percent}%',
+    paceSpare: '{percent}% unused so far',
     remaining: '{percent}% left',
     resets: 'Resets {time}',
     /** The limit windows the core names in English: `5 hours`, `Weekly`, `Monthly`, `Credits`, alone or on one side of ` · `. */

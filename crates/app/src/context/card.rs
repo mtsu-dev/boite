@@ -11,7 +11,7 @@ use crate::{
     app::{Order, View},
     menu,
     sheet::{Look, Setter, press},
-    texts::{INPUT, OUTPUT, Text},
+    texts::{INPUT, OUTPUT, TOKENS, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -29,7 +29,6 @@ const CANNOT: Text =
     Text("This agent has not advertised context compaction", "Cet agent n'a pas annoncé de compactage du contexte");
 pub(super) const SEES: Text = Text("What the agent sees", "Ce que voit l'agent");
 const USED: Text = Text("{}% used", "{}\u{a0}% utilisé");
-const TOKENS: Text = Text("tokens", "jetons");
 const FREE: Text = Text("{} tokens available", "{} jetons disponibles");
 const OVER: Text = Text("{} tokens over the limit", "{} jetons au-delà de la limite");
 const BEFORE: Text = Text("{} tokens before auto-compaction", "{} jetons avant compaction automatique");

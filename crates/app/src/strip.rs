@@ -5,6 +5,7 @@ mod paint;
 
 use crate::{
     app::Order,
+    motion::takes,
     sheet::{Setter, Sheet},
     steps::List,
     store::Message,
@@ -160,7 +161,7 @@ impl Strip {
 
     /// How far it is from the turn at work to the turn that is over.
     fn settling(&self, ctx: &Context, turn: &Turn) -> f32 {
-        ctx.animate_bool_with_time(Id::unique(turn.id).with("over"), !self.work.live, SETTLE)
+        ctx.animate_bool_with_time(Id::unique(turn.id).with("over"), !self.work.live, takes(ctx, SETTLE))
     }
 
     pub fn height(&mut self, set: &Setter, turn: &Turn, width: f32) -> f32 {
@@ -192,7 +193,7 @@ impl Strip {
         }
         let Stage { ui, set, turn, at, width } = *on;
         let whole = turn.last || self.open != Open::Folded || self.work.live;
-        let time = if turn.last { 0.0 } else { UNFOLD };
+        let time = if turn.last { 0.0 } else { takes(set.ctx, UNFOLD) };
         let unfolded = eased(set.ctx.animate_bool_with_time(on.id().with("whole"), whole, time));
         let words = self.words(set, turn, width);
         let line = Rect::from_min_size(at, vec2(width, LINE));
@@ -208,7 +209,7 @@ impl Strip {
             pointed = self.hold(on, orders);
             self.paint(on, pointed, over, unfolded);
         } else {
-            let lit = set.ctx.animate_bool_with_time(on.id().with("lit"), over, LIT);
+            let lit = set.ctx.animate_bool_with_time(on.id().with("lit"), over, takes(set.ctx, LIT));
             let look = wave::Look { lit, step: None, still: true };
             wave::paint(ui.painter(), set.theme, line, &wave::sign(&self.work.marks), look);
         }

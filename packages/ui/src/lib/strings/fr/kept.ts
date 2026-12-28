@@ -2,6 +2,8 @@ import type { Translation } from '../../i18n.svelte';
 
 export const fr: Translation = {
   kept: {
+    memoryElsewhere: "{model} refuse d'écrire la mémoire de vos mochis sur le compte {label}. En attendant, chaque mochi écrit la sienne avec son propre modèle. Vérifiez ce compte dans Réglages, Fournisseurs. Sa réponse : {said}",
+    memoryWaits: "{model} refuse d'écrire la mémoire de vos mochis sur le compte {label}. Vos mochis n'apprennent rien de nouveau pour l'instant, et ce qui a été dit attend son retour. Vérifiez ce compte dans Réglages, Fournisseurs. Sa réponse : {said}",
     signedOut: "{name} est déconnecté. Reconnectez-vous, puis reprenez cette conversation.",
     douaneKey: "Douane demande une clé d'API client valide (HTTP 401). Indiquez-la dans les réglages du proxy d'abonnement. En mode local, retirez la clé enregistrée pour que Boite en crée une.",
     cliProxyKey: "CLIProxyAPI n'accepte pas la clé que Boite a pour lui (HTTP 401). Donnez-lui-en une autre dans Réglages > Fournisseurs.",

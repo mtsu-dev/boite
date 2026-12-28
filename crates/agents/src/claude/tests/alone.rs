@@ -139,23 +139,3 @@ fn its_own_timer_begins_a_turn_that_can_be_dropped() {
     let rest = [result(json!({})), state(&prompt, "started"), init(), result(json!({}))];
     assert_eq!(talk.reads(rest).pop(), Some(Event::Done(Outcome::Done)));
 }
-
-#[test]
-fn an_answer_with_a_picture_that_nobody_would_see_is_held_back_once() {
-    let session = Session { attaches: true, cwd: "/work".into(), ..Session::default() };
-    let ends = |talk: &mut Talk, more: Value| {
-        let mut stop = json!({ "hook_event_name": "Stop", "last_assistant_message": "![Done](/tmp/done.png)" });
-        stop.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        hook(talk, "Stop", stop).1["decision"] == "block"
-    };
-    let mut talk = Talk::new(&session);
-    talk.prompt("one");
-    assert!(!ends(&mut talk, json!({ "stop_hook_active": true })), "another hook held it back");
-    assert!(ends(&mut talk, json!({})) && !ends(&mut talk, json!({})));
-    let plan = Session { permission_mode: PermissionMode::Plan, ..session.clone() };
-    for session in [plan, Session { attaches: false, ..session }] {
-        let mut talk = Talk::new(&session);
-        talk.prompt("one");
-        assert!(!ends(&mut talk, json!({})));
-    }
-}

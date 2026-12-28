@@ -247,6 +247,7 @@ fn tab(ui: &Ui, view: &View, shows: &Shows, place: Rect, orders: &mut Vec<Order>
     if pressed.clicked() && !front {
         orders.push(Order::Show(Shown::Thread(thread.id)).on(seat));
     }
+    crate::pan::keeps(&pressed);
     if pressed.clicked_by(PointerButton::Middle) {
         orders.push(Order::Tab(Wish::Close(seat, thread.id)));
     }

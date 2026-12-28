@@ -37,7 +37,8 @@ test('inspect and stop a real delegated thread from the panel, which launches no
   await owner.call('delegation.spawn', { threadId, profileId: 'review', task: 'Review parser boundaries [sleep:20000]', requestId: 'first-agent' });
   // The conversation waits on it: one line above the composer, its name and Stop.
   await page.waitFor('document.querySelector("[data-testid=agent-dock]")?.dataset.count === "1"');
-  expect(await page.text('[data-testid="agent-dock-label"]')).toBe('Waiting on 1 subagent');
+  // A name too long beside the panel is drawn cut, over its whole text.
+  expect(await page.text('[data-testid="agent-dock-label"]')).toStartWith((await owner.call('delegation.get', { threadId })).agents[0]!.thread.title);
   await page.waitFor('document.querySelectorAll("[data-testid=delegation-member]").length === 1');
   const view = await owner.call('delegation.get', { threadId });
   expect(view.agents).toHaveLength(1);
@@ -110,8 +111,8 @@ test('a newly started workflow appears above the composer without reopening the 
     name: 'Check the workflow indicator', steps: [{ id: 'review', profile: 'review', task: 'Review the workflow indicator [sleep:20000]' }]
   } });
   await page.waitFor('document.querySelector("[data-testid=agent-dock]")?.dataset.runs === "1"');
-  expect(await page.text('[data-testid="agent-dock-label"]')).toBe('Waiting on 1 workflow');
-  expect(await page.text('[data-testid="agent-dock-names"]')).toContain('Check the workflow indicator');
+  // The only one is told by its name, its one step at work or not.
+  expect(await page.text('[data-testid="agent-dock-label"]')).toBe('Check the workflow indicator');
   expect(await page.evaluate('[...document.querySelectorAll("[data-testid=agent-dock] button")].map(button => button.dataset.testid)')).toEqual(['composer-foot-fold', 'agent-dock-panel', 'agent-dock-stop']);
   expect(await page.text('[data-testid="agent-dock-stop"]')).toBe('Stop workflows');
   await page.waitFor('document.getAnimations().every(a => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity || a.timeline !== document.timeline)');
@@ -164,7 +165,7 @@ test('desktop and phone rows show when a conversation waits on a subagent on ano
     await page.waitFor(hasWait(desktopRow));
     await page.click(desktopRow);
     await page.waitFor('document.querySelector("[data-testid=agent-dock]")?.dataset.count === "1"');
-    expect(await page.text('[data-testid="agent-dock-label"]')).toBe('Waiting on 1 subagent');
+    expect(await page.text('[data-testid="agent-dock-label"]')).toBe('Check spacing');
     await page.waitFor(`document.querySelector('${desktopRow} [data-testid="thread-elapsed"]')`);
     await page.settleAnimations();
     await page.screenshot(join(import.meta.dir, '.artifacts', 'remote-subagent-wait-desktop.png'));

@@ -4,7 +4,7 @@
 #[path = "people/costs.rs"]
 mod costs;
 
-use super::{Core, STUCK, Window, kept::Road};
+use super::{Core, STUCK, Window, kept::Road, settings::write};
 use api::{
     Empty, ProjectId, ThreadId,
     contacts::{self, Contact, Outcome},
@@ -12,7 +12,10 @@ use api::{
 };
 use app::App;
 use egui::{Event, Key, Modifiers, PointerButton, accesskit::Role};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{By, Queryable},
+};
 use serde_json::json;
 use std::{
     fs,
@@ -191,7 +194,7 @@ fn two_people_meet_write_share_and_part() {
     let mut window = ada.window();
     window.see("The shed");
     assert!(!window.has(Role::Button, "Contacts"), "they are off");
-    window.page("General");
+    window.page("Experiments");
     window.flip("Contacts");
     window.click("Back to conversations");
     window.click("Contacts");
@@ -422,4 +425,35 @@ fn nothing_is_there_with_contacts_off() {
     }
     pair.ada.call::<settings::Set>(json!({ "contacts": true }));
     window.see("May I see the shed?");
+}
+
+/// The people stand beside the conversations once the person wants them there, and a press goes to one.
+#[test]
+fn a_person_keeps_the_contacts_beside_the_conversations() {
+    let Some((pair, _)) = Pair::met("beside") else { return };
+    // The window opens where it was left.
+    write(
+        &pair.ada.folder.join("data/window.json"),
+        &json!({ "toured": 8, "last": { "machine": null, "on": "people" } }),
+    );
+    let mut window = pair.ada.window();
+    window.harness.set_size(egui::vec2(1700.0, 900.0));
+    let hide = "Hide contacts beside the conversations";
+    let bob = |window: &Harness<App>| {
+        let line = By::new().role(Role::Button).label_contains("Bob, ");
+        window.query_all(line).last().map(|line| line.rect())
+    };
+    window.click("Show contacts beside the conversations");
+    window.see(hide);
+    window.press("The shed");
+    // The page of a conversation has them at its right.
+    window.until("Bob beside the conversation", |window| {
+        let text = window.query_by_role(Role::MultilineTextInput);
+        text.zip(bob(window)).is_some_and(|(text, bob)| bob.left() > text.rect().right())
+    });
+    window.hit("Bob", bob);
+    window.see("Details");
+    window.press("The shed");
+    window.click(hide);
+    window.until("nobody beside it", |window| bob(window).is_none());
 }

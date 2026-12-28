@@ -27,14 +27,16 @@ struct Plays {
     trap: &'static str,
     /// What comes before it begins, once it has its prompt.
     first: &'static str,
+    /// What it does when it is asked to go on with another model, which it refuses then.
+    refuses: &'static str,
     /// What it does once nothing more comes.
     last: &'static str,
 }
 
-const PLAYS: Plays = Plays { hangs: "false", trap: ":", first: ":", last: ":" };
+const PLAYS: Plays = Plays { hangs: "false", trap: ":", first: ":", refuses: "false", last: ":" };
 const NEVER: &str = "while :; do sleep 0.05; done";
 
-const PLAYED: &str = r#"all="$*"
+const PLAYED: &str = r#"all="$*" left=
 case "$all" in *--max-turns*) exit 1;; *stream-json*) ;; *) exit 1;; esac
 [ -e "NOTES.pid" ] && kill -0 "$(cat "NOTES.pid")" 2> /dev/null && echo 'beside another' >> "NOTES"
 echo "$$" > "NOTES.pid"
@@ -62,15 +64,18 @@ while read -r line; do
     esac
     id=${line##*'"request_id":"'}
     said='{"models":[{"value":"claude-played-1","displayName":"Played 1","description":""}]}'
-    printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "${id%%'"'*}" "$said"
+    how=success
+    case "$line" in *'"set_model"'*) REFUSES && how=error;; esac
+    printf '{"type":"control_response","response":{"subtype":"%s","request_id":"%s","response":%s}}\n' "$how" "${id%%'"'*}" "$said"
 done
 LAST"#;
 
 async fn played(plays: Plays) -> (Folder, Core, ThreadId) {
     let folder = Folder::new();
     let notes = sh(&folder.path().join("notes"));
-    let Plays { hangs, trap, first, last } = plays;
-    let parts = [("HANGS", hangs), ("TRAP", trap), ("FIRST", first), ("LAST", last), ("NOTES", &notes)];
+    let Plays { hangs, trap, first, refuses, last } = plays;
+    let parts =
+        [("HANGS", hangs), ("TRAP", trap), ("FIRST", first), ("REFUSES", refuses), ("LAST", last), ("NOTES", &notes)];
     let text = parts.into_iter().fold(PLAYED.to_string(), |text, (name, part)| text.replace(name, part));
     let program = script(&folder.path().join("played"), &text);
     let file = [json!({ "kind": "file", "value": program })];
@@ -217,5 +222,59 @@ async fn an_agent_whose_work_is_over_has_a_while_to_say_so() {
     assert_eq!(count("SELECT count(*) FROM runs"), 1, "it is still there");
     soon("it ends", async || count("SELECT count(*) FROM runs") == 0).await;
     assert!(since.elapsed() >= Duration::from_millis(PATIENCE - 500), "{:?}", since.elapsed());
+    core.stop().await;
+}
+
+/// Something it leaves running, and the end of that.
+const BUILDS: &str = r#"says system '"subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"Build it"}]'; left=yes"#;
+const BUILT: &str = r#"says system '"subtype":"task_notification","task_id":"b1","status":"completed"'"#;
+
+/// The status of each turn, the first one first.
+fn turns(folder: &Folder) -> Vec<String> {
+    let journal = folder.journal();
+    let mut all = journal.prepare("SELECT data ->> 'status' FROM turns ORDER BY queued, rowid").unwrap();
+    all.query_map((), |row| row.get(0)).unwrap().map(Result::unwrap).collect()
+}
+
+/// Its input is closed, and it begins a turn about what it left running, which would end with it.
+async fn reads_late((first, refuses, last): (String, String, String), next: Option<&str>) {
+    let plays = Plays { first: first.leak(), refuses: refuses.leak(), last: last.leak(), ..PLAYS };
+    let (folder, mut core, thread) = played(plays).await;
+    is_done(&core.turn(thread, "The first question.").await);
+    if let Some(next) = next {
+        core.change(thread, json!({ "model": "claude-played-1" })).await;
+        is_done(&core.turn(thread, next).await);
+    }
+    soon("the next one hears of it", async || read(&folder, "notes.told").len() == 2).await;
+    core.rests(thread).await;
+    assert_eq!(turns(&folder), ["done", "done"]);
+    assert_eq!(read(&folder, "notes").iter().filter(|kind| *kind == "resumed").count(), 1);
+    let told = read(&folder, "notes.told");
+    assert_eq!(told[1].matches(r#"\"Build it\" (completed)"#).count(), 1, "{told:?}");
+    assert!(next.is_none_or(|next| told[1].contains(next)), "{told:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_ends_as_it_leaves_is_read_by_the_next_one() {
+    // Only the one that built it: another may be there for a moment, to list its models.
+    let late = |built: &str| format!(r#"[ -n "$left" ] && {{ {built}; begins; {NEVER}; }}"#);
+    let builds = |then: &str| format!(r#"[ "$kind" = new ] && {{ {BUILDS}; {then}; }}"#);
+    let asked = "The second question.";
+    tokio::join!(
+        // Before it is told to leave for another model, and after that.
+        reads_late((builds(":"), BUILT.into(), late(":")), Some(asked)),
+        reads_late((builds(":"), "true".into(), late(BUILT)), Some(asked)),
+        // Nobody asks for anything else.
+        reads_late((builds(BUILT), "false".into(), late(":")), None),
+    );
+}
+
+#[tokio::test]
+async fn one_that_ends_when_nobody_asked_it_to_fails_its_turn() {
+    let (_folder, mut core, thread) = played(Plays { first: "begins; exit 3", ..PLAYS }).await;
+    let turn = core.turn(thread, "hello").await;
+    let why = "the played agent exited with code 3";
+    assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Error, Some(why)));
     core.stop().await;
 }

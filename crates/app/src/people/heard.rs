@@ -35,6 +35,8 @@ pub struct People {
     pub came: u64,
     /// They were asked for since then.
     pub asked: bool,
+    /// They stand beside the conversations, as the window keeps it.
+    pub beside: bool,
 }
 
 /// What was written with one of them, the last at the end.
@@ -106,6 +108,8 @@ pub enum Wish {
     Before,
     /// Everything, once more.
     Again,
+    /// To have them beside the conversations, or there no more.
+    Beside,
     /// To see what one of them asks, which a notice told of.
     Review(String, String),
     /// To be told no more of something that waits.

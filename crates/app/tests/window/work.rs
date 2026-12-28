@@ -16,6 +16,7 @@ fn a_person_opens_what_an_agent_did() {
     window.click("Two commands");
     window.see("Worked for");
     assert!(window.harness.query_by_label_contains("echo one").is_none(), "nothing is open at first");
+    window.steps();
     window.press("Ran 2 commands");
     assert!(window.harness.query_by_label_contains("$ echo one").is_none(), "a step is only its line");
     window.click("echo one");
@@ -28,6 +29,7 @@ fn a_person_opens_what_an_agent_did() {
     window.see("It is done");
     window.see("Worked for");
     assert!(window.harness.query_by_label_contains("echo three").is_none(), "nothing is open at first");
+    window.steps();
     window.press("Ran 1 command");
     window.see("$ echo three");
 }
@@ -113,13 +115,12 @@ fn a_person_follows_a_team() {
     window.until("the end of both turns", |window| window.query_all_by_label_contains("Worked for").count() == 2);
     // What was said since then pushed the card up.
     window.key(Modifiers::NONE, Key::PageUp);
-    window.click("1 subagent");
-    window.click("Station");
+    window.press("Station: Done");
     window.gone("Received from Station");
     window.see("Count_the_station");
     window.key(Modifiers::ALT, Key::ArrowLeft);
     // The card of the team comes a moment after what was said, and moves what is under it.
-    window.see("1 subagent");
+    window.see("Station: Done");
     window.click("Received from Station");
     window.gone("Received from Station");
 }
@@ -130,10 +131,18 @@ fn a_person_reads_the_score_of_a_team() {
     core.conversation("Count the bikes", "/run boite delegate spawn /ask now? --title Station\nI wait for it");
     let mut window = core.window();
     window.click("Count the bikes");
-    window.see("1 subagent");
+    window.see("Station: Needs you");
+    // Its question comes as a letter that the agent answers, under the score, which goes up out of view.
+    window.see("in total");
     window.switch("Score");
+    // What came of the command takes more lines where the folders have longer names.
+    for _ in 0..3 {
+        window.key(Modifiers::NONE, Key::PageUp);
+        window.harness.run_steps(10);
+    }
     window.press("Open the score");
-    window.press("Station");
+    // The card and the line over the box name it too.
+    window.press("Station, ");
     window.see("Given by");
 }
 

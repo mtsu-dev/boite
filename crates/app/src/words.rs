@@ -1,6 +1,6 @@
 //! The language of the window, which its texts are said in.
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveTime};
 use serde::{Deserialize, Serialize};
 
 /// The language of the window.
@@ -46,14 +46,27 @@ impl Words {
         &(if self.french { &FRENCH } else { &ENGLISH })[hours as usize]
     }
 
-    /// The time of a day on the clock of the person.
+    /// The time of a day on the clock of the person, as what was said has it: always as wide.
     pub fn time(&self, at: &DateTime<Local>) -> String {
-        let twelve = match self.hours {
+        at.format(if self.is_twelve() { "%I:%M %p" } else { "%H:%M" }).to_string()
+    }
+
+    /// The same of what is to come, in a sentence: no zero before the hour, but for the 24 hours of an English clock.
+    pub fn hour(&self, at: NaiveTime) -> String {
+        let format = match (self.is_twelve(), self.french) {
+            (true, _) => "%-I:%M %p",
+            (false, true) => "%-H:%M",
+            (false, false) => "%H:%M",
+        };
+        at.format(format).to_string()
+    }
+
+    const fn is_twelve(&self) -> bool {
+        match self.hours {
             Hours::System => !self.french,
             Hours::Twelve => true,
             Hours::TwentyFour => false,
-        };
-        at.format(if twelve { "%-I:%M %p" } else { "%H:%M" }).to_string()
+        }
     }
 
     /// Its two letters.

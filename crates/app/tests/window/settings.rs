@@ -1,10 +1,10 @@
 //! The foot of the list and the settings.
 
 use super::{Core, Window};
-use api::{Empty, settings};
+use api::{Empty, questions, settings};
 use egui::accesskit::{Role, Toggled};
 use egui_kittest::kittest::{By, NodeT, Queryable};
-use serde_json::Value;
+use serde_json::{Value, from_value, json};
 use std::{fs, path::Path};
 
 pub(super) fn write(file: &Path, what: &Value) {
@@ -29,6 +29,8 @@ impl Window<'_> {
 fn a_person_answers_from_the_list_of_what_happened() {
     let Some(core) = Core::start("activity") else { return };
     core.conversation("Something else", "The one in view");
+    // Its agent puts this one in Done. The others only end, which their rows say.
+    core.rests(core.conversation("The garden", "[spawn:boite thread done 2>&1]\n"));
     core.conversation("Clean the cache", "/allow rm -rf target/tmp");
     let mut window = core.window();
     window.click("Activity, 1 needs you");
@@ -36,8 +38,34 @@ fn a_person_answers_from_the_list_of_what_happened() {
     window.until("what it asks", |window| window.query_all(asked()).next().is_some());
     window.click("Allow once");
     window.gone("Allow once");
-    window.press("Move to Done (2)");
-    window.gone("Move to Done (2)");
+    window.press("Move to Done (1)");
+    window.gone("Move to Done (1)");
+}
+
+#[test]
+fn a_person_reads_all_of_a_long_question_in_the_list_of_what_happened() {
+    let Some(core) = Core::start("activity-long") else { return };
+    let thread = core.conversation("The bikes", "Say something");
+    core.rests(thread);
+    let text = (1..=12).map(|nth| format!("Bike number {nth}.")).collect::<Vec<_>>().join("\n");
+    let asked = json!({ "threadId": thread, "text": text, "options": ["Yes", "No"] });
+    core.runtime.block_on(core.client.call::<questions::Ask>(&from_value(asked).unwrap())).unwrap();
+    let mut window = core.window();
+    window.click("Activity, 1 needs you");
+    // The list has its name too, on one line.
+    let tall = |window: &Window| {
+        let named = window.harness.query_all_by_role_and_label(Role::Button, "The bikes");
+        named.map(|one| one.rect().height()).fold(0.0, f32::max)
+    };
+    window.see("Show all");
+    let short = tall(&window);
+    window.click("Show all");
+    window.see("Show less");
+    // Six lines more, of which none is as low as this.
+    assert!(tall(&window) > short + 6.0 * 12.0);
+    window.click("Show less");
+    window.see("Show all");
+    assert_eq!(tall(&window), short);
 }
 
 #[test]
@@ -54,7 +82,7 @@ fn a_setting_is_kept_where_it_belongs() {
     window.wait();
     assert!(!window.is_on("Short answers") && !core.settings().short_answers);
     // What the core does not take is said, and the field shows what it was.
-    window.click("Memory and processes");
+    window.page("Memory and processes");
     let budget = "Memory budget for all agents";
     window.until(budget, |window| window.query_by_role_and_label(Role::TextInput, budget).is_some());
     let field = window.harness.get_by_role_and_label(Role::TextInput, budget);
@@ -65,7 +93,7 @@ fn a_setting_is_kept_where_it_belongs() {
     window.click("Close");
     assert_eq!(core.settings().agent_memory_budget_percent.0, 60);
     // This window keeps its own.
-    window.click("Appearance");
+    window.page("Appearance");
     window.take(Role::RadioButton, "Français");
     window.see("Apparence");
     let kept: Value = serde_json::from_slice(&fs::read(core.folder.join("data/window.json")).unwrap()).unwrap();
@@ -132,6 +160,20 @@ fn a_person_finds_a_setting() {
     window.until("how long", |window| window.query_by_role_and_label(Role::TextInput, "For at most").is_some());
     window.wait();
     assert_eq!(core.settings().cache_keepalive.map(|keep| keep.hours.0), Some(4));
+    // Enter is of what has the keyboard, and opens what was found only from the search.
+    window.harness.get_by_role_and_label(Role::TextInput, field).focus();
+    window.harness.get_by_role_and_label(Role::TextInput, field).type_text("prompt cache warm");
+    window.harness.step();
+    window.harness.step();
+    let back = "Back to conversations";
+    window.harness.get_by_role_and_label(Role::Button, back).focus();
+    window.harness.step();
+    window.harness.step();
+    let found = window.harness.query_by_role_and_label(Role::Button, "Keep the prompt cache warm");
+    assert!(found.is_some());
+    window.key(egui::Modifiers::NONE, egui::Key::Enter);
+    window.wait();
+    assert!(window.harness.query_by_label(back).is_none());
 }
 
 #[test]

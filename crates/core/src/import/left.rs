@@ -23,7 +23,7 @@ const NEWS: Duration = Duration::from_secs(60 * 60);
 /// What the old Boite would have gone on with by itself.
 #[derive(Default)]
 pub struct Left {
-    /// It ended less than a [`turns::ABSENCE`] ago.
+    /// It ended not longer ago than [the person allows](turns::since).
     pub is_recent: bool,
     is_closed: bool,
     /// Whoever has not heard of what was over by then never will.
@@ -95,7 +95,7 @@ impl Old {
     pub(super) fn was_left(&self) -> Result<Left> {
         let last = "SELECT ts FROM events ORDER BY id DESC LIMIT 1";
         let last = self.db.query_row(last, [], |row| row.get::<_, Time>(0)).optional()?;
-        let old = Time::now() - turns::ABSENCE;
+        let old = self.app.read(|view| turns::since(view, Time::now()))?;
         let is_recent = last.is_some_and(|last| last > old);
         let cut = self.beside::<(ThreadId, TurnId, TurnStatus, Option<Time>)>("what it cut", rows::CUT, [old])?;
         let at_work = cut.iter().filter(|(_, _, was, _)| *was == TurnStatus::Running);

@@ -211,8 +211,7 @@ fn a_person_chooses_what_they_are_told_of() {
     let mut window = core.window_of(|app| desk.put(app));
     core.rests(core.conversation("First", "Hello"));
     window.see("First");
-    window.click("Settings");
-    window.click("General");
+    window.page("General");
     window.flip("Finished");
     core.rests(core.conversation("Not told", "Hello"));
     core.conversation("Told", "/ask Which one?");

@@ -1,6 +1,6 @@
 //! What is drawn of a sound: its button, its line and where it is in it.
 
-use super::{HEAR, PLACE, shared};
+use super::{HEAR, PLACE, loud, shared};
 use crate::{
     app::Order,
     sheet::{Look, Setter, meta, press, ring},
@@ -9,11 +9,11 @@ use crate::{
     theme::icon,
     voice::{NOTE, length},
 };
-use egui::{Id, Key, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Color32, Id, Key, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use std::time::Duration;
 
 /// A second as a clock writes it.
-pub(super) fn clock(second: f64) -> String {
+pub fn clock(second: f64) -> String {
     let all = second as u64;
     if all >= 3600 {
         format!("{}:{:02}:{:02}", all / 3600, all % 3600 / 60, all % 60)
@@ -23,8 +23,8 @@ pub(super) fn clock(second: f64) -> String {
 }
 
 /// Draws the button, the line of its time and where it is in it.
-pub fn show(ui: &Ui, set: &Setter, rect: Rect, (of, name): (Which, &str), orders: &mut Vec<Order>) {
-    let (theme, words, id) = (set.theme, set.words, Id::unique(("sound", of)));
+pub fn show(ui: &Ui, set: &Setter, (id, rect): (Id, Rect), (of, name): (Which, &str), orders: &mut Vec<Order>) {
+    let (theme, words) = (set.theme, set.words);
     let mut now = Some(*shared(ui.ctx()).lock()).filter(|now| now.of == Some(of)).unwrap_or_default();
     let note = length(name);
     if let Some(lasts) = note.filter(|_| now.lasts == 0.0) {
@@ -51,32 +51,51 @@ pub fn show(ui: &Ui, set: &Setter, rect: Rect, (of, name): (Which, &str), orders
     }
     let time = if now.lasts > 0.0 { format!("{} / {}", clock(now.second), clock(now.lasts)) } else { String::new() };
     let time = meta(set, time, theme.muted);
-    let end = rect.right() - 6.0 - if time.size().x > 0.0 { time.size().x + 10.0 } else { 0.0 };
-    ui.painter().galley(pos2(rect.right() - 6.0 - time.size().x, middle - time.size().y / 2.0), time, theme.muted);
+    let volume = (pos2(rect.right() - 2.0, middle), rect.width());
+    let right = loud::show(ui, set, id.with("loud"), volume, theme.foreground, orders) - 4.0;
+    let end = right - if time.size().x > 0.0 { time.size().x + 10.0 } else { 0.0 };
+    ui.painter().galley(pos2(right - time.size().x, middle - time.size().y / 2.0), time, theme.muted);
     let line = Rect::from_min_max(pos2(button.right() + 10.0, middle - 2.0), pos2(end, middle + 2.0));
-    let part = if now.lasts > 0.0 { (now.second / now.lasts).clamp(0.0, 1.0) as f32 } else { 0.0 };
-    ui.painter().rect_filled(line, 2, theme.surface_3);
-    let knob = pos2(line.left() + line.width() * part, middle);
-    ui.painter().rect_filled(line.with_max_x(knob.x), 2, theme.accent);
-    if now.lasts > 0.0 {
-        ui.painter().circle_filled(knob, 5.0, theme.accent);
-        let said = ui.interact(line.expand2(vec2(4.0, 10.0)), id.with("at"), Sense::click_and_drag());
-        said.widget_info(|| WidgetInfo {
-            value: Some(now.second),
-            ..WidgetInfo::labeled(Role::Slider, true, words.fill(PLACE, name))
-        });
-        let pointed = said.interact_pointer_pos().filter(|_| said.drag_stopped() || said.clicked());
-        let mut goal = pointed.map(|at| f64::from((at.x - line.left()) / line.width()) * now.lasts);
-        if said.has_focus() {
-            ring(ui, line.expand(6.0), theme);
-            let by = ui.input(|input| {
-                f64::from(i8::from(input.key_pressed(Key::ArrowRight)) - i8::from(input.key_pressed(Key::ArrowLeft)))
-            });
-            goal = goal.or((by != 0.0).then_some(now.second + by * 5.0));
-        }
-        orders.extend(goal.map(|second| Order::File(of, Want::From(second.clamp(0.0, now.lasts)))));
-    }
+    let (goal, _) =
+        slide(ui, set, (id.with("at"), line), (now.second, now.lasts), (name, false), (theme.surface_3, theme.accent));
+    orders.extend(goal.map(|second| Order::File(of, Want::From(second))));
     if now.is_on {
         ui.ctx().request_repaint_after(Duration::from_millis(250));
     }
+}
+
+/// The line of what goes on, and where it is in it. Returns the second that the person goes to, and whether they hold
+/// it: it says each place on their way when that `shows` something.
+pub fn slide(
+    ui: &Ui,
+    set: &Setter,
+    (id, line): (Id, Rect),
+    (second, lasts): (f64, f64),
+    (name, shows): (&str, bool),
+    (ground, ink): (Color32, Color32),
+) -> (Option<f64>, bool) {
+    let part = if lasts > 0.0 { (second / lasts).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    ui.painter().rect_filled(line, 2, ground);
+    let knob = pos2(line.left() + line.width() * part, line.center().y);
+    ui.painter().rect_filled(line.with_max_x(knob.x), 2, ink);
+    if lasts <= 0.0 {
+        return (None, false);
+    }
+    ui.painter().circle_filled(knob, 5.0, ink);
+    let said = ui.interact(line.expand2(vec2(4.0, 10.0)), id, Sense::click_and_drag());
+    said.widget_info(|| WidgetInfo {
+        value: Some(second),
+        ..WidgetInfo::labeled(Role::Slider, true, set.words.fill(PLACE, name))
+    });
+    let goes = said.drag_stopped() || said.clicked() || shows && said.dragged();
+    let pointed = said.interact_pointer_pos().filter(|_| goes);
+    let mut goal = pointed.map(|at| f64::from((at.x - line.left()) / line.width()) * lasts);
+    if said.has_focus() {
+        ring(ui, line.expand(6.0), set.theme);
+        let by = ui.input(|input| {
+            f64::from(i8::from(input.key_pressed(Key::ArrowRight)) - i8::from(input.key_pressed(Key::ArrowLeft)))
+        });
+        goal = goal.or((by != 0.0).then_some(second + by * 5.0));
+    }
+    (goal.map(|second| second.clamp(0.0, lasts)), said.dragged())
 }

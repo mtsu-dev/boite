@@ -6,11 +6,11 @@ use super::{
     options,
 };
 use crate::{
-    sheet::{Setter, Sheet, extent},
+    sheet::{Lines, Setter, Sheet, extent},
     theme::{Face, LEADING_READING, RADIUS_SM, Theme},
 };
 use egui::{
-    Align, Color32, FontId, Galley, Margin, Rect, TextFormat, pos2,
+    Align, Color32, FontId, Margin, Rect, TextFormat, pos2,
     text::{CCursor, LayoutJob, TextWrapping},
     vec2,
 };
@@ -145,7 +145,8 @@ impl<'a> Line<'a> {
         }
         let galley = self.set.job(self.job);
         let mut sheet = Sheet::default();
-        for rect in self.codes.iter().flat_map(|letters| rects(&galley, letters)) {
+        let lines = Lines::of(&galley);
+        for rect in self.codes.iter().flat_map(|letters| lines.boxes(letters)) {
             // After its last letter, a line counts the room of the box already.
             let place = Rect::from_x_y_ranges(rect.left() - 6.0..=rect.right(), rect.y_range());
             let place = place.shrink2(vec2(0.0, (rect.height() - self.size * 1.375) / 2.0));
@@ -157,12 +158,15 @@ impl<'a> Line<'a> {
             sheet.place(&form.sheet, vec2(room.left(), room.center().y + sinks - form.height));
         }
         for (letters, why) in self.unread {
-            rects(&galley, &letters).into_iter().for_each(|rect| sheet.told(rect, &*why, true));
+            lines.boxes(&letters).into_iter().for_each(|rect| sheet.told(rect, &*why, true));
         }
         sheet.size = extent(&galley, self.width);
+        // Links are in the order of their letters: the text is gone through once for all of them.
+        let (mut rest, mut before) = (galley.text().chars(), 0);
         for (letters, target) in self.links {
-            let name: String = galley.text().chars().skip(letters.start).take(letters.len()).collect();
-            for rect in rects(&galley, &letters) {
+            let name: String = rest.by_ref().skip(letters.start - before).take(letters.len()).collect();
+            before = letters.end;
+            for rect in lines.boxes(&letters) {
                 sheet.link(self.set, rect, name.clone(), target.clone());
             }
         }
@@ -295,20 +299,6 @@ impl<'a, 'b, I: Iterator<Item = Event<'a>>> Reader<'a, 'b, I> {
     }
 }
 
-/// Where letters of a text are: a box for each line they are on.
-fn rects(galley: &Galley, letters: &Letters) -> Vec<Rect> {
-    let mut rects: Vec<Rect> = Vec::new();
-    for letter in letters.clone() {
-        let from = galley.pos_from_cursor(CCursor { index: letter.into(), prefer_next_row: true });
-        let to = galley.pos_from_cursor(CCursor { index: (letter + 1).into(), prefer_next_row: false });
-        match rects.last_mut() {
-            Some(line) if (line.top() - from.top()).abs() < 1.0 => line.max.x = line.max.x.max(to.right()),
-            _ => rects.push(Rect::from_min_max(from.min, pos2(to.right().max(from.left()), from.bottom()))),
-        }
-    }
-    rects
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,7 +311,7 @@ mod tests {
             let set = Setter { ctx: ui.ctx(), theme: &Theme::of(ui.ctx()), words: crate::words::Words::of("en") };
             let lay = |width| set.text("see src/map.ts", Theme::text(Face::Text, 16.0, Color32::WHITE), width);
             let laid = lay(lay(f32::INFINITY).size().x - 2.0);
-            let boxes = rects(&laid, &(4..14));
+            let boxes = Lines::of(&laid).boxes(&(4..14));
             assert_eq!((laid.rows.len(), boxes.len()), (2, 1), "{boxes:?}");
             assert!(boxes[0].left() < 1.0, "{boxes:?}");
         });

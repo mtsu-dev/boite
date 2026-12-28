@@ -3,23 +3,24 @@
 
 pub mod files;
 pub mod memory;
+pub mod nowhere;
 
 use crate::{
     app::{Order, Shown, View},
     form::{button, button_wide},
+    lit,
+    motion::{self, Comes},
     pages::Page,
     people,
-    sheet::{Look, Setter, icon_button},
+    sheet::{IS_COPIED, Look, Setter, icon_button},
     store::Store,
-    texts::{CLOSE, ERROR, FAILED, OPEN_CONVERSATION, SEE, Text},
+    texts::{CLOSE, COPY_PATH, ERROR, FAILED, OPEN_CONVERSATION, SEE, Text},
     theme::{CONTROL_HEAD, Face, RADIUS_LG, TEXT_META, TITLEBAR, Theme, icon},
     tip,
     undo::Offer,
 };
 use api::ThreadId;
-use egui::{
-    Area, Color32, Id, Label, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, accesskit::Live, pos2, vec2,
-};
+use egui::{Area, Color32, Id, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, accesskit::Live, pos2, vec2};
 
 const MEMORY: Text = Text("Memory settings", "Réglages mémoire");
 
@@ -96,7 +97,7 @@ fn who_asks(ui: &Ui, view: &View, top: &mut f32, orders: &mut Vec<Order>) {
     let card = Card {
         of: "contact",
         mark: (icon::HANDSHAKE, set.theme.live),
-        ground: set.theme.surface_2,
+        ground: set.theme.overlay(),
         title: Some(&waits.title),
         said: &waits.text,
         info: None,
@@ -128,6 +129,7 @@ pub struct Toasts {
     pub any: bool,
     pub memory: memory::Memory,
     pub files: Option<files::Told>,
+    pub nowhere: Option<nowhere::Nowhere>,
 }
 
 impl Toasts {
@@ -143,7 +145,7 @@ impl Toasts {
             let card = Card {
                 of: "problem",
                 mark: (icon::ALERT, set.theme.danger),
-                ground: set.theme.surface_2.lerp_to_gamma(set.theme.danger, 0.1),
+                ground: set.theme.overlay().lerp_to_gamma(set.theme.danger, 0.1),
                 title: Some(set.words.say(title)),
                 said: &problem.said,
                 info: None,
@@ -166,7 +168,7 @@ impl Toasts {
             let card = Card {
                 of: "offer",
                 mark: (icon::AGAIN, set.theme.muted),
-                ground: set.theme.surface_2,
+                ground: set.theme.overlay(),
                 title: None,
                 said: offer.said(),
                 info: None,
@@ -180,6 +182,7 @@ impl Toasts {
                 None => {}
             }
         }
+        self.of_path(ui, set, &mut top, orders);
         self.of_files(ui, set, &mut top);
         who_asks(ui, view, &mut top, orders);
         self.short_of_memory(ui, view, &mut top, orders);
@@ -206,13 +209,42 @@ impl Toasts {
         self.closes.take_if(|closes| *closes == of).map(|_| Pressed::Close).or(pressed)
     }
 
+    /// Where a path of an answer was looked for and is not.
+    fn of_path(&mut self, ui: &Ui, set: &Setter, top: &mut f32, orders: &mut Vec<Order>) {
+        let Some(mut told) = self.nowhere.take() else { return };
+        let now = ui.input(|input| input.time);
+        let left = *told.since.get_or_insert(now) + nowhere::LINGERS - now;
+        if left <= 0.0 {
+            return;
+        }
+        ui.ctx().request_repaint_after_secs(left as f32);
+        let act = set.words.say(if told.is_copied { IS_COPIED } else { COPY_PATH });
+        let card = Card {
+            of: "nowhere",
+            mark: (icon::WARNING, set.theme.low),
+            ground: set.theme.overlay().lerp_to_gamma(set.theme.low, 0.07),
+            title: Some(&told.title),
+            said: &told.path,
+            info: None,
+            act: Some((act, act)),
+            wide: WIDE,
+            short: false,
+        };
+        let pressed = self.shows(ui, set, &card, top);
+        if pressed == Some(Pressed::Act) {
+            orders.push(Order::Copy(told.path.clone()));
+            told.is_copied = true;
+        }
+        self.nowhere = (pressed != Some(Pressed::Close)).then_some(told);
+    }
+
     /// What became of the files when what was said was taken back.
     fn of_files(&mut self, ui: &Ui, set: &Setter, top: &mut f32) {
         let Some(told) = self.files.take() else { return };
         let card = Card {
             of: "files",
             mark: (told.mark, set.theme.muted),
-            ground: set.theme.surface_2,
+            ground: set.theme.overlay(),
             title: Some(told.title),
             said: &told.said,
             info: None,
@@ -232,7 +264,7 @@ impl Toasts {
         let card = Card {
             of: "memory",
             mark: (icon::ALERT, if told.title.is_some() { set.theme.danger } else { set.theme.muted }),
-            ground: set.theme.surface_2,
+            ground: set.theme.overlay(),
             title: told.title.as_deref(),
             said: &told.said,
             info: told.each.as_deref(),
@@ -299,6 +331,7 @@ impl Card<'_> {
         let size = vec2(wide, (head + shown + 23.0 + under).max(44.0));
         let place = Rect::from_min_size(pos2(window.right() - EDGE - wide, *top), size);
         *top = place.bottom() + GAP;
+        motion::comes(ui.ctx(), layer(self.of), Comes::Risen);
         let area = Area::new(layer(self.of)).order(egui::Order::Foreground).constrain(false);
         let pressed = area.fixed_pos(place.min).show(ui.ctx(), |ui| {
             ui.allocate_rect(place, Sense::hover());
@@ -321,7 +354,7 @@ impl Card<'_> {
             let words = Rect::from_min_size(first + vec2(0.0, head), vec2(room.min(wide - WORDS), shown));
             ui.scope_builder(UiBuilder::new().max_rect(words).id_salt("words"), |ui| {
                 ScrollArea::vertical().max_height(shown).show(ui, |ui| {
-                    let told = ui.add(Label::new(said).selectable(true));
+                    let told = lit::label(ui, said);
                     ui.ctx().accesskit_node_builder(told.id, |node| {
                         node.set_live(if self.title.is_some() { Live::Assertive } else { Live::Polite });
                     });

@@ -20,17 +20,25 @@ impl App {
     /// Asks which there are for the conversation on screen. Without the experiment they have no tab.
     pub(super) fn ask_apps(&mut self) {
         let Some(thread_id) = self.store.open.as_ref().map(|open| open.thread) else { return };
-        let project = self.store.thread(thread_id).and_then(|thread| thread.project_id);
+        let thread = self.store.thread(thread_id).filter(|thread| !thread.archived);
+        let project = thread.and_then(|thread| self.store.project(thread.project_id?));
+        // One that is over, or is in no project at work, has none, and the core refuses to look.
+        let project = project.filter(|project| project.archived != Some(true)).map(|project| project.id);
         // Those that are here stay under the pointer until the answer.
-        self.store.apps.retain(|app| app.thread_id == thread_id || app.pinned && Some(app.project_id) == project);
+        self.store.apps.retain(|app| Some(app.project_id) == project && (app.thread_id == thread_id || app.pinned));
         if is_on(&self.store) {
-            self.link.latest::<List>(thread_id.to_string(), Scope { thread_id }, move |answer| match answer {
-                Ok(apps) => News::Apps(thread_id, apps),
-                Err(problem) => News::Refused(problem.message),
+            if project.is_none() {
+                return;
+            }
+            self.link.latest::<List>(thread_id.to_string(), Scope { thread_id }, move |answer| {
+                News::Apps(thread_id, answer.ok())
             });
-        } else if !self.store.settings.is_empty() {
+        } else if self.store.has_settings() {
             self.store.apps.clear();
-            self.sidebar.kept.panel.close(|_, one| matches!(one, Surface::App(_)));
+            // Another machine may have them.
+            let store = &self.store;
+            let is_here = |of| of == thread_id || store.thread(of).is_some();
+            self.sidebar.kept.panel.close(|of, one| matches!(one, Surface::App(_)) && is_here(of));
         }
     }
 

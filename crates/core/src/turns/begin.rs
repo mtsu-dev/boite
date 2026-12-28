@@ -115,7 +115,7 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
 /// Puts what was lost of the work left running ahead of the prompt of a turn, if that is where it is said.
 pub fn says_loss(tx: &mut Tx, turn: &Turn, command: &mut Command) -> Result<bool> {
     if let Command::Prompt(prompt) = command
-        && hears_of_losses(tx, turn)?
+        && (hears_of_losses(tx, turn)? || background::is_told_in(tx, turn)?)
         && !messages::is_command(&prompt.text)
         && let Some(lost) = background::say_loss(tx, turn)?
     {

@@ -9,7 +9,7 @@ use crate::{
     app::Order,
     form::{Field, Form, button, button_wide},
     sheet::Look,
-    texts::{ADD_VARIABLE, ALL_PROJECTS, ARGS, ARGS_HINT, CANCEL, COMMAND, FILL_IN, SAVE, Text},
+    texts::{ADD_VARIABLE, ALL_PROJECTS, ARGS, ARGS_HINT, CANCEL, COMMAND, EDIT_ONE, FILL_IN, SAVE, Text},
     words::Words,
 };
 use api::{
@@ -18,7 +18,6 @@ use api::{
 };
 
 const ADD_ONE: Text = Text("Add {}", "Ajouter {}");
-const EDIT_ONE: Text = Text("Edit {}", "Modifier {}");
 const NAME: Text = Text("Server name", "Nom du serveur");
 const TRANSPORT: Text = Text("Transport", "Transport");
 const URL: Text = Text("Server URL", "URL du serveur");

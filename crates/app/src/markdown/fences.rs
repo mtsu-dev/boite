@@ -114,6 +114,8 @@ pub struct Told<'a> {
     pub from: Option<Source>,
     pub folds: &'a HashSet<Fold>,
     pub streams: bool,
+    /// Its first words are here for the first time.
+    pub begins: bool,
     pub tier: Tier,
     /// The name of a file leads to it.
     pub files: bool,

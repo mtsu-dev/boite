@@ -62,6 +62,9 @@ const HELD: [&str; 31] = [
 /// A line of an agent that is none of its protocol. Its message is theirs, not of the core.
 pub const PRINTED: &str = "provider.output";
 
+/// What the interface shows of its own among the lines.
+const MEMORY_REFUSED: &str = "memory.refused";
+
 /// The turns that run.
 static ATTEMPTS: Mutex<Option<HashMap<TurnId, Attempt>>> = Mutex::new(None);
 
@@ -206,7 +209,8 @@ pub fn attempt_ended(turn: &Turn, how: &End) {
     Said { took: Some(took), ..said }.write();
 }
 
-pub fn finished(turn: &Turn) {
+/// `is_news` is whether a person hears of it at once where it failed.
+pub fn finished(turn: &Turn, is_news: bool) {
     let attempt = ATTEMPTS.lock().as_mut().and_then(|attempts| attempts.remove(&turn.id));
     let status = json!(turn.status);
     let level = match turn.status {
@@ -228,16 +232,16 @@ pub fn finished(turn: &Turn) {
     let took = turn.finished_at.zip(turn.started_at).map(|(end, began)| end - began);
     Said { took, ..said }.write();
     if turn.status == TurnStatus::Error {
-        failed(turn, &attempt.unwrap_or_else(Attempt::new));
+        failed(turn, &attempt.unwrap_or_else(Attempt::new), is_news);
     }
 }
 
 /// The last words of its agent are often the only cause. They have a line of their own, for the owner.
-fn failed(turn: &Turn, attempt: &Attempt) {
+fn failed(turn: &Turn, attempt: &Attempt, is_news: bool) {
     let (id, agent) = (turn.id, &turn.execution.provider_id);
     let why = attempt.technical(turn.error.as_deref().unwrap_or("unknown error"));
     let said = Said::new(Level::Error, agent, "turn.failed", format!("turn {id} failed: {why}")).of(turn);
-    Said { is_news: true, ..said }.write();
+    Said { is_news, ..said }.write();
     if let Some(words) = tail(&attempt.complaint) {
         let message = format!(
             "The agent's last {} characters on stderr before turn {id} failed are in data.stderrTail and stay on this machine",
@@ -246,6 +250,11 @@ fn failed(turn: &Turn, attempt: &Attempt) {
         let data = json!({ "stderrTail": words });
         Said::new(Level::Warn, agent, "turn.failed.stderr", message).of(turn).with(data).write();
     }
+}
+
+/// A model refuses to write the memory of the mochis, for a reason that lasts. Their person reads it in these words.
+pub fn refused(said: String) {
+    Said { is_news: true, ..Said::new(Level::Error, "mochis", MEMORY_REFUSED, said) }.write();
 }
 
 /// No turn tells of an agent that ended between two of them, and that nobody ended.

@@ -23,6 +23,11 @@ impl Surface {
         })
     }
 
+    /// Whether the person can put it away.
+    pub(super) fn is_offered(&self) -> bool {
+        self.control().is_some()
+    }
+
     /// Puts it away, or offers it again.
     pub(super) fn turned(&self, store: &Store) -> Option<Order> {
         Some(store.hidden.turned(self.control()?))

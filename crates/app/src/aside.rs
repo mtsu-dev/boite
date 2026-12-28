@@ -77,8 +77,8 @@ impl Aside {
         ui.painter().rect(
             place,
             RADIUS_LG,
-            theme.surface_2,
-            Theme::hairline(theme.surface_2.blend(theme.edge)),
+            theme.overlay(),
+            Theme::hairline(theme.overlay().blend(theme.edge)),
             StrokeKind::Inside,
         );
         let title = set.line(words.say(TITLE), Theme::text(Face::Title, TEXT_BODY, theme.foreground), width);

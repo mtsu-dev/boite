@@ -4,6 +4,7 @@
 use crate::{
     app::Order,
     menu,
+    motion::takes,
     sheet::{Look, Setter, press},
     store::{Conversation, Message},
     texts::Text,
@@ -98,7 +99,8 @@ impl Rail {
             None => self.pan = None,
         }
         self.open = point.is_some();
-        let (around, anchor) = (ui.ctx().animate_bool_with_time(id, self.open, 0.2), self.anchor);
+        let time = takes(ui.ctx(), 0.2);
+        let (around, anchor) = (ui.ctx().animate_bool_with_time(id, self.open, time), self.anchor);
         let center = |slot: usize| {
             let still = (slot as f32 + 0.5) * CLOSED;
             top + still + (still - anchor) * (OPEN / CLOSED - 1.0) * around

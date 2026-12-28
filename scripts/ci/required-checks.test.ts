@@ -229,7 +229,9 @@ test('protection changes run the native fixtures in two jobs, one per helper, be
     expect(steps).toEqual(sdk.steps.filter((step) => matrices.includes(step.name!)));
   }
   // The diagnostics and the helper comparison need one run, with the SDK build.
-  expect(mingw.steps.filter((step) => step.name).map((step) => step.name)).toEqual(matrices);
+  const quiets = 'Stop the Windows Storage Service';
+  expect(mingw.steps.filter((step) => step.name).map((step) => step.name)).toEqual([quiets, ...matrices]);
+  expect(sdk.steps[0]).toEqual(mingw.steps[0]!);
   expect(sdk.steps.some((step) => step.name?.endsWith('(non-acceptance)'))).toBe(true);
   const helper = sdk.steps.find(step => step.name === 'Build userspace native helper')!;
   const native = sdk.steps.find(step => step.name === 'Native Windows protected tools')!;

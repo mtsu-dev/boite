@@ -33,6 +33,18 @@ pub struct Next {
 }
 
 impl Next {
+    /// This program, as it was started.
+    pub fn again() -> io::Result<Self> {
+        let program = match Package::of_this() {
+            #[cfg(target_os = "macos")]
+            Some(Package::Bundle(bundle)) => bundle,
+            #[cfg(target_os = "linux")]
+            Some(Package::Image(image)) => image,
+            _ => env::current_exe()?,
+        };
+        Ok(Self { program, alone: false })
+    }
+
     pub fn start(&self) -> io::Result<()> {
         let mut start = if cfg!(target_os = "macos") {
             // The system knows it as an application only when it starts it.

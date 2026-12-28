@@ -4,6 +4,8 @@ export const strings = {
    * message waits, what a plugin or a mochi lacks. Each is word for word the core's, which is how it is known.
    */
   kept: {
+    memoryElsewhere: "{model} refuses to write the memory of your mochis on the account {label}. Each mochi writes its memory with its own model meanwhile. Look at this account in Settings, Providers. It said: {said}",
+    memoryWaits: "{model} refuses to write the memory of your mochis on the account {label}. Your mochis learn nothing new for now, and what was said waits until it is back. Look at this account in Settings, Providers. It said: {said}",
     signedOut: '{name} is signed out. Sign in again, then resume this conversation.',
     douaneKey: 'Douane requires a valid client API key (HTTP 401). Set it in the subscription proxy settings. In local mode, remove the saved key to let Boite create one.',
     cliProxyKey: 'CLIProxyAPI does not accept the key Boite has for it (HTTP 401). Give it another one in Settings > Providers.',

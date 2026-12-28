@@ -9,7 +9,7 @@ use crate::{
     robots::Robot,
     sheet::Look,
     store::News,
-    texts::{ARCHIVED, MACHINE, MORE, NAME, RESTORE, Text},
+    texts::{ARCHIVED, CREATE, MACHINE, MORE, NAME, RESTORE, Text},
 };
 use api::{
     MochiId,
@@ -48,7 +48,6 @@ const NO_ACCOUNT: Text = Text(
     "Connect an agent in Settings, Providers before creating a mochi.",
     "Connectez un agent dans Réglages, Fournisseurs avant de créer un mochi.",
 );
-const CREATE: Text = Text("Create", "Créer");
 
 /// What a person wrote of the one they make, before it is.
 pub struct Made {

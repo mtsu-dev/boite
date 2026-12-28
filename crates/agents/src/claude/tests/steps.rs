@@ -324,14 +324,34 @@ fn it_waits_only_where_a_copy_could_take_over() {
     let lines = || [whole("call", Some("m1"), usage(), json!([tool("t1")])), gives("entry", "t1", "1")];
     let mut talk = begun();
     talk.reads(lines());
-    assert_eq!(batch(&mut talk, &["t1"]), Some(json!({})), "nobody wants copies");
+    assert_eq!((after(&mut talk, &["t1"]), talk.0.is_between()), (None, true), "only for what is added");
+    assert_eq!(answered(&talk.does(|codec, out| codec.goes_on(false, out)).1), Some(json!({})));
+    assert!(!talk.0.is_between());
     let mut talk = working();
-    assert_eq!(batch(&mut talk, &["t1"]), Some(json!({})), "nothing was counted");
+    assert_eq!(after(&mut talk, &["t1"]), None, "nothing was counted");
     talk.reads(lines());
     let helper = json!({ "agent_id": "a1", "tool_calls": [{ "tool_use_id": "t1" }] });
     assert_eq!(runs(&mut talk, "PostToolBatch", helper).1, Some(json!({})), "one of its own agents");
     talk.command(Command::Interrupt);
     assert_eq!(batch(&mut talk, &["t1"]), Some(json!({})), "it was stopped");
+}
+
+#[test]
+fn what_is_added_between_two_requests_is_taken_when_it_says_so() {
+    let mut talk = begun();
+    talk.reads([whole("call", Some("m1"), pass(100, 10), json!([tool("t1")])), gives("entry", "t1", "1")]);
+    assert_eq!(batch(&mut talk, &["t1"]), None, "it waits for what is added");
+    let more = Prompt { text: "Also this.".into(), added: Some(-7), ..Prompt::default() };
+    let (events, told) = talk.does(|codec, out| {
+        codec.command(Command::Steer(more), out);
+        codec.goes_on(false, out);
+    });
+    let added = told.iter().position(|told| told["type"] == "user").unwrap();
+    let goes = told.iter().position(|told| told["type"] == "control_response").unwrap();
+    assert!(events.is_empty() && added < goes, "it goes on once it has it: {told:?}");
+    let id = told[added]["uuid"].as_str().unwrap();
+    assert_eq!(talk.reads([state(id, "queued")]), [], "it only lies there");
+    assert_eq!(talk.reads([state(id, "started")]), [Event::Taken(-7)]);
 }
 
 #[test]

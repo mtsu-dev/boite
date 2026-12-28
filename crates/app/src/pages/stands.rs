@@ -1,7 +1,7 @@
 //! How a machine of the group stands, on its line of the page: whether it answers and since when it does not, its
 //! version, its updates, and what a person can do about each.
 
-use super::{OURS, machines::REMOVE, reach};
+use super::{machines::REMOVE, reach};
 use crate::{
     app::{HOME, Machines, Order, Reached, Shown},
     form::{CONTROL, Form, sure_sign, sure_sign_wide},
@@ -11,7 +11,7 @@ use crate::{
     theme::{Face, TEXT_META, Theme, icon},
     updates::each::{Stand, stand},
 };
-use api::group::{Machine, MachineParams, Remove};
+use api::group::{Get, Machine, MachineParams, Remove};
 use egui::{Rect, Role, Sense, WidgetInfo, pos2};
 
 const LAST_SEEN: Text = Text("Last seen {}", "Dernière connexion {}");
@@ -29,7 +29,10 @@ pub fn under(form: &Form, one: &Machine, is_own: bool, place: Rect) {
     let own = all.store(HOME).map_or("", |store| &*store.boite);
     let reached = if is_own { Reached::Ready } else { reached(all, one) };
     let said = if is_own {
-        vec![Some(words.say(OURS).to_string()), reach::own(form, one)]
+        // Where others reach it is of a group: alone, nobody does.
+        let is_grouped = form.view.store.facts.known::<Get>().is_some_and(Option::is_some);
+        let place = is_grouped.then(|| reach::own(form, one)).flatten();
+        vec![Some(words.say(reached.word()).to_string()), place]
     } else {
         let away = matches!(reached, Reached::Offline | Reached::Refused);
         let seen = one.last_seen_at.filter(|_| away).map(|at| words.fill(LAST_SEEN, words.moment(at)));
@@ -39,7 +42,11 @@ pub fn under(form: &Form, one: &Machine, is_own: bool, place: Rect) {
         vec![Some(words.say(reached.word()).into()), one.addresses.first().cloned(), seen, boite]
     };
     let said = said.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let ink = if reached == Reached::Refused { theme.live } else { theme.subtle };
+    let ink = match reached {
+        Reached::Refused => theme.live,
+        Reached::Ready => theme.success,
+        _ => theme.subtle,
+    };
     let line = set.line(&*said, Theme::text(Face::Text, TEXT_META, ink), place.width() - 16.0);
     let at = pos2(place.left() + 14.0, place.top() + 6.0);
     dot(form.ui, theme, pos2(place.left() + 4.0, at.y + line.size().y / 2.0), reached);

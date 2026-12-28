@@ -2,7 +2,7 @@
 
 use super::{CONTACTS, Hand, UNREAD, WAITING, Wish, asks, is_on, mail};
 use crate::{
-    app::{Machines, Order, Seat},
+    app::{Machines, Order, Seat, Shown},
     form::Form,
     sheet::{Look, Setter, icon_button, press},
     texts::Text,
@@ -12,6 +12,8 @@ use api::contacts::{Contact, Link};
 use egui::{Align2, Id, Pos2, Rect, Sense, Ui, pos2, vec2};
 
 pub const ADD: Text = Text("Add a contact", "Ajouter un contact");
+const SHOW: Text = Text("Show contacts beside the conversations", "Afficher les contacts à côté des conversations");
+const HIDE: Text = Text("Hide contacts beside the conversations", "Masquer les contacts à côté des conversations");
 const TALL: f32 = 54.0;
 
 /// The word for how a link stands.
@@ -56,7 +58,12 @@ pub fn show(form: &mut Form, hand: &mut Hand) {
     let title = set.line(words.say(CONTACTS), Theme::text(Face::Title, TEXT_TITLE, theme.foreground), head.width());
     form.read(pos2(head.left(), head.center().y - title.size().y / 2.0), title, theme.foreground);
     if icon_button(form.ui, set, head.right_center() - vec2(12.0, 0.0), icon::PLUS, 16.0, words.say(ADD), true) {
-        hand.meet(None);
+        goes(form, hand, form.view.seat, None);
+    }
+    let name = if form.view.store.people.beside { HIDE } else { SHOW };
+    if icon_button(form.ui, set, head.right_center() - vec2(44.0, 0.0), icon::PANEL_RIGHT, 16.0, words.say(name), true)
+    {
+        form.orders.push(Order::People(Wish::Beside));
     }
     form.ui.add_space(8.0);
     all(form, hand);
@@ -66,14 +73,19 @@ pub fn show(form: &mut Form, hand: &mut Hand) {
 pub fn all(form: &mut Form, hand: &mut Hand) {
     for line in lines(form.view.machines) {
         let who = Some(line.contact.core_id.clone());
-        if !shown(form, &line, hand.who == who) {
+        if !shown(form, &line, form.view.shown == Shown::People && hand.who == who) {
             continue;
         }
-        if line.seat == form.view.seat {
-            hand.meet(who);
-        } else {
-            form.orders.push(Order::People(Wish::Go(who)).on(line.seat));
-        }
+        goes(form, hand, line.seat, who);
+    }
+}
+
+/// To one of them, or to where one is added: their page may be another than the one in view.
+fn goes(form: &mut Form, hand: &mut Hand, seat: Seat, who: Option<String>) {
+    if seat == form.view.seat && form.view.shown == Shown::People {
+        hand.meet(who);
+    } else {
+        form.orders.push(Order::People(Wish::Go(who)).on(seat));
     }
 }
 

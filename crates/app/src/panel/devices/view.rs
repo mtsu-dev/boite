@@ -9,6 +9,7 @@ use crate::{
         browser::paused,
         cover::{COVERED, COVERS, cover, note},
     },
+    pictures,
     sheet::{Look, icon_button, press, spinner, taken},
     texts::{CLOSE_NAMED, PAUSE, PICTURE, RESUME, RETURN, SAVED_IN, TURNS, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
@@ -32,8 +33,8 @@ const LOCK: Text = Text("Power button", "Bouton d'alimentation");
 const SHOOT: Text = Text("Save a screenshot", "Enregistrer une capture d'écran");
 const OFF: Text = Text("Power off", "Éteindre");
 const HINT: Text = Text(
-    "Click the screen, then type. Drag to swipe, scroll with the wheel, Esc goes back.",
-    "Cliquez sur l'écran, puis écrivez. Glissez pour balayer, défilez à la molette, Échap revient en arrière.",
+    "Click the screen, then type. Drag to swipe, scroll with the wheel, Esc goes back. Paste types your clipboard, Ctrl+C copies what is selected on the device.",
+    "Cliquez sur l'écran, puis écrivez. Glissez pour balayer, défilez à la molette, Échap revient en arrière. Coller écrit votre presse-papiers, Ctrl+C copie ce qui est sélectionné sur l'appareil.",
 );
 
 const STRIP: f32 = 38.0;
@@ -154,7 +155,7 @@ impl Devices {
     fn picture(&mut self, ui: &Ui, view: &View, one: &Shown, room: Rect, orders: &mut Vec<Order>) {
         if let Some(image) = self.came.take() {
             match &mut self.shown {
-                Some(shown) => shown.set(image, TextureOptions::LINEAR),
+                Some(shown) => pictures::over(shown, image),
                 None => self.shown = Some(ui.ctx().load_texture("device", image, TextureOptions::LINEAR)),
             }
         }

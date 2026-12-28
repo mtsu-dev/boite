@@ -99,6 +99,19 @@ under Breakdown says whether Boite has fetched rates.
 Settings, Limits shows the windows each provider last reported for your
 signed-in accounts, such as 5 hours and Weekly, with their reset times.
 
+- Boite reads them again when the page or the popup opens. In the native window
+  it also does so while either stays open, when the window comes back in front,
+  after a turn and at the time a window resets. A bar is grey while its account
+  is asked, and takes its colour back once that account answered.
+- A bar is green, yellow from 30% left and red from 10% left. It turns sooner
+  when the account would run out before its reset: yellow, or red when that
+  comes within the hour.
+- The thin upright line on a bar shows what an even use would leave by now. A
+  bar that ends past the line has room; one that stops short of it goes too
+  fast. The words beside the reset time say by how much and when it would run
+  out: "12% ahead of pace, runs out around 16:40". It is an estimate from the
+  use since the window began. A window whose length or reset is unknown has no
+  line, and neither has a credit.
 - Tracked accounts sets which accounts Boite asks. An account whose provider
   reports no limit is not offered there.
 - Refresh quotas asks the providers again. A failed read keeps the last

@@ -145,7 +145,8 @@ pub fn show(form: &mut Form, plugin: &Plugin, acts: &mut Acts) {
             acts.ask::<Gateway>(form.orders, &plugin.id, ControlParams { id: id.clone(), action });
         }
         trouble(form, gateway.error.as_ref(), gateway.status == GatewayStatus::Crashed);
-        if gateway.status == GatewayStatus::Running {
+        // Its page answers on that machine alone.
+        if gateway.status == GatewayStatus::Running && !form.view.store.afar {
             let place = form.more(40.0);
             let opens = words.fill(OPEN_IT, &plugin.name);
             let what = (Some(icon::OUT), &*opens);
@@ -246,7 +247,9 @@ fn login(form: &mut Form, account: &PoolAccount, said: &mut HashSet<String>) -> 
         left += tip::ROOM;
     }
     form.inset(|form| {
-        form.ui.vertical(|ui| account.windows.iter().for_each(|window| limits::whole(ui, set, window, false)));
+        form.ui.vertical(|ui| {
+            account.windows.iter().for_each(|window| limits::whole(ui, set, window, false, limits::reads::State::Read))
+        });
     });
     action
 }

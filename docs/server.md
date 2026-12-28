@@ -52,7 +52,8 @@ docker compose pull
 docker compose up -d
 ```
 
-Running agents stop with the container. When it starts again within an hour,
+Running agents stop with the container. When it starts again within an hour, or
+the time chosen under Go on by itself after an outage in Settings, General,
 their turns go on from where they were.
 Pin a release with `BOITE_IMAGE=ghcr.io/mtsu-dev/boite/boite-server:v<version>`
 in `.env`. To roll back, restore the matching backup and set `BOITE_IMAGE` to
@@ -129,7 +130,8 @@ newest version of the server's channel, even one released after the version
 shown. Agents keep working meanwhile ([what happens to running
 agents](updates.md#what-happens-to-running-agents)), and while the server
 restarts. Stopping it (`systemctl --user stop boite`, or `boite-server stop` on
-a phone) ends them; when it starts again within an hour, their turns go on. The
+a phone) ends them; when it starts again within an hour, or [the time you
+chose](updates.md#during-an-app-update), their turns go on. The
 systemd server updates only when it runs from the folder laid out above, and
 only when its account can write that folder and the one around it. On the
 server: `boite server check`, `boite server update`, `boite server cancel`.

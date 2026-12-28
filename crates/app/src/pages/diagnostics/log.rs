@@ -122,7 +122,7 @@ pub fn show(form: &mut Form) {
     let words = form.view.set.words;
     form.about(words.say(LIVE));
     form.card(words.say(TITLE), |form| {
-        if !form.unfold(words.say(SHOW)) {
+        if !form.folds(words.say(SHOW), "") {
             return;
         }
         let id = Id::unique("log");

@@ -2,7 +2,7 @@
 //! needs is known.
 
 use super::{App, HOME, Seat, Shown};
-use crate::kept::{Carried, DISMISSED, FOLDS, Left, OLD_STARS, PRESENCE, STARS, is_local};
+use crate::kept::{Carried, DISMISSED, GLASS, Left, OLD_STARS, PRESENCE, STARS, is_local};
 use api::{
     Time,
     core::CoreInfo,
@@ -13,6 +13,14 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 impl App {
+    /// What the app had behind its window. It waits there for a person who opened this window before it could wear one.
+    /// Says whether it did.
+    pub(super) fn take_glass(&mut self) -> bool {
+        let Some(glass) = self.composer.drafts.carried.take(GLASS) else { return false };
+        self.sidebar.kept.put(&["look", "glass"], &glass.into());
+        true
+    }
+
     /// The app was on this computer, whatever machine is in front now.
     pub(super) fn settle_carried(&mut self, ctx: &egui::Context) {
         let nothing = |app: &mut Self| {
@@ -57,7 +65,8 @@ impl App {
         let Some(core) = self.store.info.clone() else { return };
         let threads: HashSet<_> = self.store.threads.iter().map(|thread| thread.id).collect();
         let has = |thread| threads.contains(&thread);
-        let who = carried.who(&core, &has);
+        let mut who = carried.who(&core, &has);
+        who.projects = self.store.projects.iter().map(|project| project.id).collect();
         let later = carried.later_there(&who);
         self.sidebar.kept.put_off.extend(later.into_iter().map(|release| format!("{}/{release}", core.core_id)));
         carried.show_there(&who, &mut self.sidebar.kept);
@@ -74,11 +83,8 @@ impl App {
             return;
         }
         self.put_off();
-        if !self.store.categories.is_empty() {
-            self.shut_categories();
-        }
         // Those of the core come beside that of the window.
-        if self.store.settings.len() > 1 && !self.store.accounts.is_empty() {
+        if self.store.has_settings() && !self.store.accounts.is_empty() {
             self.set_carried();
         }
         // Once, and not at each frame for what is of other machines and stays. A draft of a conversation that is not heard
@@ -119,14 +125,6 @@ impl App {
         let own = carried.take(DISMISSED).map(|version| format!("app@{version}"));
         let later = carried.later(is_local).into_iter();
         self.sidebar.kept.put_off.extend(own.into_iter().chain(later).map(|release| format!("{core}/{release}")));
-    }
-
-    /// The app knew the categories by their names.
-    fn shut_categories(&mut self) {
-        let Some(names) = self.composer.drafts.carried.take(FOLDS) else { return };
-        let names: Vec<String> = serde_json::from_str(&names).unwrap_or_default();
-        let shut = self.store.categories.iter().filter(|one| names.contains(&one.name.trim().to_lowercase()));
-        self.sidebar.kept.shut.extend(shut.map(|one| one.id.clone()));
     }
 
     /// What the app kept on the device and the core keeps now.

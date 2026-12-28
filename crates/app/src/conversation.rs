@@ -9,11 +9,14 @@ mod shown;
 mod unread;
 
 use crate::{
+    agents,
     app::Order,
-    edits,
+    edits, lit,
+    mochis::Here,
+    motion::{Arrival, arrive},
     rail::{Rail, WIDE},
     runs::Fold,
-    said::{self, Scene, Shape},
+    said::{self, How, Reads, Scene, Shapes},
     score::Score,
     sheet::{Setter, Sheet, ring},
     store::{Conversation, Store},
@@ -23,11 +26,14 @@ use crate::{
     tool,
 };
 use api::{MessageId, ThreadId, TurnId, threads::Phase};
-use egui::{EventFilter, Id, Key, Rect, Role::Label, Sense, Ui, WidgetInfo, pos2, vec2};
-use marks::Marks;
+use egui::{EventFilter, Id, Key, Pos2, Rect, Role::Label, Sense, Ui, WidgetInfo, pos2, vec2};
+use marks::{Marks, Spots};
 use place::{Place, arrange};
 use shown::{Shown, scored};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+};
 use unread::Unread;
 
 const LAST: Text = Text("Latest message", "Dernier message");
@@ -44,6 +50,11 @@ pub fn landing() -> Id {
     Id::unique("last message")
 }
 
+/// What a hand lights as one: all that is said in it.
+fn own(thread: ThreadId) -> Id {
+    Id::unique(("said", thread))
+}
+
 #[derive(Default)]
 pub struct Timeline {
     thread: Option<ThreadId>,
@@ -57,8 +68,10 @@ pub struct Timeline {
     pub wave: bool,
     pub score: Option<Score>,
     folds: HashSet<Fold>,
-    /// How each message folds with others, and what that was read from.
-    shapes: (u64, Vec<Shape>),
+    /// Another number each time one opens, or closes.
+    folded: u64,
+    /// How the messages show, and what that was read from.
+    shapes: (u64, Shapes),
     rail: Rail,
     /// The oldest message known when older ones were asked for.
     asked: Option<MessageId>,
@@ -66,13 +79,20 @@ pub struct Timeline {
     missed: bool,
     /// Whether what waits for the person is out of sight.
     pub away: bool,
+    /// Whether the cards of all those at work are in view.
+    pub crew: bool,
     /// How far a page in an answer was scrolled past its end: the pointer over it is not ours.
     pushed: f32,
+    /// How many older messages came since it was drawn.
+    older: usize,
     /// The words that a person looks for in it.
     marks: Marks,
     /// The conversation that was not there the last time, and since when.
     waits: Option<(ThreadId, f64)>,
     unread: Unread,
+    /// The last message of the frame before, and those that came since a moment ago, which rise into their place.
+    last: Option<MessageId>,
+    came: Vec<(MessageId, f64)>,
     /// The messages whose turn had all of its changes asked for, and what was done by then.
     whole: HashMap<MessageId, u64>,
     /// The message to show, once it is known.
@@ -90,12 +110,14 @@ struct Laid {
     lead: Sheet,
     /// Gone once it is far from the screen: the height stays.
     sheet: Option<Sheet>,
+    /// Where the words that are looked for are in it.
+    spots: Spots,
     parts: said::Laid,
 }
 
 /// What a message was laid out from: itself, what its turn did, how its team is, whether it is the last one, whether its
-/// conversation has a parent, how it folds with others, and whether nobody read from there on.
-type Known = (u64, u64, u64, bool, bool, Shape, bool);
+/// conversation has a parent, how it shows, and whether nobody read from there on.
+type Known = (u64, u64, u64, bool, bool, u64, bool);
 
 impl Timeline {
     /// Opens a turn, or folds it.
@@ -111,9 +133,17 @@ impl Timeline {
 
     /// Opens something, or closes it.
     pub fn fold(&mut self, fold: Fold) {
-        if !self.folds.remove(&fold) {
-            self.folds.insert(fold);
+        let is_open = self.folds.contains(&fold);
+        // Those of a series open and fold as one, by whichever comes first once older ones are there.
+        let all = if let Fold::Series(turn) = fold { self.shapes.1.members(turn) } else { &[] };
+        for fold in all.iter().map(|turn| Fold::Series(*turn)).chain([fold]) {
+            if is_open {
+                self.folds.remove(&fold)
+            } else {
+                self.folds.insert(fold)
+            };
         }
+        self.marks.leaves(fold);
         if let Fold::Output(step) = fold {
             self.strips.values_mut().for_each(|strip| strip.fold(step));
         }
@@ -123,6 +153,7 @@ impl Timeline {
 
     /// Lays everything out again: not what was said, but what was done.
     pub fn renew(&mut self) {
+        self.folded += 1;
         for laid in self.laid.values_mut() {
             laid.known = Known::default();
             laid.parts.refold();
@@ -137,7 +168,10 @@ impl Timeline {
     /// Lays everything out again for a person who reads it otherwise now.
     pub fn reread(&mut self) {
         self.folds.retain(|fold| !matches!(fold, Fold::Step(_) | Fold::Diff(_)));
-        self.laid.values_mut().for_each(|laid| (laid.known, laid.parts) = <_>::default());
+        self.laid.values_mut().for_each(|laid| {
+            laid.known = Known::default();
+            laid.parts.forget();
+        });
     }
 
     /// Asks for what the turns in view changed, which is open: a page may only have light copies of it.
@@ -165,8 +199,9 @@ impl Timeline {
         self.place = Place::At(self.first.0, self.first.1);
     }
 
+    /// Also in a conversation that did not come yet: it opens there then, not at what nobody read.
     pub fn go_to_end(&mut self) {
-        (self.place, self.unread.first) = (Place::End, None);
+        (self.place, self.unread.first, self.goal) = (Place::End, None, None);
     }
 
     /// Older messages came before the known ones: the person stays where they are.
@@ -174,6 +209,7 @@ impl Timeline {
         if let Place::At(item, _) = &mut self.place {
             *item += by;
         }
+        self.older += by;
         // What was the first message no longer is, and is laid out for it.
         self.laid.values_mut().for_each(|laid| laid.known = Known::default());
     }
@@ -187,16 +223,29 @@ impl Timeline {
             let score = self.score.as_ref().map(|_| Score::default());
             let (atlas, wave, goal) = (self.atlas, self.wave, self.goal);
             let unread = std::mem::take(&mut self.unread);
-            *self = Self { thread: Some(open.thread), atlas, wave, score, goal, unread, ..Self::default() };
+            // What a person opened of a turn is open when they come back.
+            let folds = std::mem::take(&mut self.folds).into_iter();
+            let folds =
+                folds.filter(|fold| matches!(fold, Fold::Steps(_) | Fold::Quiet(_) | Fold::Series(_))).collect();
+            *self = Self { thread: Some(open.thread), atlas, wave, score, goal, unread, folds, ..Self::default() };
         }
         let ground = (width.to_bits(), ui.pixels_per_point().to_bits(), set.number(), self.atlas);
         if self.ground != ground {
             self.ground = ground;
-            self.laid.values_mut().for_each(|laid| (laid.known, laid.parts) = <_>::default());
+            self.folded += 1;
+            self.laid.values_mut().for_each(|laid| {
+                laid.known = Known::default();
+                laid.parts.forget();
+            });
             self.strips.values_mut().for_each(Strip::forget);
         }
 
-        self.reach(open, orders);
+        self.shape(store, open);
+        self.reach(store, open, orders);
+        if self.uncover(open) {
+            self.shape(store, open);
+        }
+        self.count(store, open);
 
         let phase = store.thread(open.thread).and_then(|thread| thread.progress.as_ref());
         let phase = phase.and_then(|progress| match progress.phase {
@@ -206,19 +255,32 @@ impl Timeline {
         let parent = store.thread(open.thread).filter(|_| self.score.is_some());
         let parent = parent.and_then(|thread| store.thread(thread.parent_thread_id?));
         // They are lent for as long as it takes to draw.
-        let folds = std::mem::take(&mut self.folds);
-        self.shape(open, &folds);
+        let (folds, shapes) = (std::mem::take(&mut self.folds), std::mem::take(&mut self.shapes.1));
         let team = open.team.as_ref().filter(|team| !team.members.is_empty());
         let score = team.filter(|team| self.score.is_some() && scored(open, team));
-        let team = team.filter(|_| score.is_none());
-        let (folded, unread) = (&folds, self.unread.first);
-        let scene =
-            Scene { set, store, open, width, parent, folds: folded, wave: self.wave, team, failed: None, unread };
+        let cards = agents::cards(open, team.filter(|_| score.is_none()));
+        let unread = self.unread.first.and_then(|first| shapes.first(open, first));
+        let (wave, failed) = (self.wave, None);
+        let scene = Scene {
+            set,
+            store,
+            open,
+            width,
+            parent,
+            folds: &folds,
+            shapes: &shapes,
+            wave,
+            cards: &cards,
+            failed,
+            unread,
+        };
         let shown = Shown { scene, score, phase, tail: said::tail(&scene, phase) };
         let count = open.messages.len() + 1;
+        lit::shifted(ui.ctx(), own(open.thread), std::mem::take(&mut self.older));
         let moved = self.moved(ui, view);
         self.turn_to(&shown, view.height());
         let was = self.place;
+        self.meet(ui, open);
         let mut place = was;
         let seen = arrange(&mut place, moved, count, view.height(), |item| self.height(&shown, item));
         self.place = place;
@@ -233,11 +295,21 @@ impl Timeline {
         // It is under the last message.
         self.away = seen.last().is_none_or(|(item, top)| item + 1 < count || top + 40.0 > view.height());
 
+        self.crew = self.sees(&shown, &seen, view.height());
         let left = view.center().x - width / 2.0;
+        let page = |item, from| lit::Page { id: own(open.thread), shown: view, item: Some((item, from)) };
         for (item, top) in &seen {
-            self.draw(ui, &shown, *item, pos2(left, view.top() + top), orders);
+            let from = pos2(left, view.top() + top);
+            lit::page(ui.ctx(), page(*item, from), || self.draw(ui, &shown, *item, from, orders));
         }
-        self.folds = folds;
+        if let Some((first, last)) = lit::gathered(ui, own(open.thread)) {
+            let hidden = |item: &usize| !seen.iter().any(|(other, _)| other == item);
+            for item in (first..=last.min(count - 1)).filter(hidden) {
+                self.height(&shown, item);
+                lit::page(ui.ctx(), page(item, Pos2::ZERO), || self.tell(ui, open, item));
+            }
+        }
+        (self.folds, self.shapes.1) = (folds, shapes);
         self.held(ui, set, open, &seen, Rect::from_x_y_ranges(left..=left + width, view.y_range()));
         self.forget(open, &seen);
         self.bar(ui, view, open, &seen);
@@ -250,7 +322,7 @@ impl Timeline {
         if moved != 0.0 {
             self.retry();
         }
-        if seen.first().is_some_and(|(first, _)| *first < NEAR) {
+        if seen.first().is_some_and(|(first, _)| self.shapes.1.is_near(*first, NEAR)) || self.lacks(open) {
             self.further(open, orders);
         }
         // What is laid out points into the atlas of glyphs, which egui empties at the next frame once it is this full.
@@ -265,9 +337,11 @@ impl Timeline {
         if !ui.memory(|memory| memory.has_focus(id)) {
             return;
         }
-        let last = open.messages.len().saturating_sub(1);
+        // Its steps may be what a turn ends on: they are out of sight.
+        let last = (0..open.messages.len()).rfind(|item| self.shapes.1.shows(*item)).unwrap_or_default();
         let top = seen.iter().find(|(item, _)| *item == last).map(|(_, top)| view.top() + top);
-        let tall = open.messages.last().and_then(|last| self.laid.get(&last.head.id)).map_or(0.0, |laid| laid.height);
+        let tall =
+            open.messages.get(last).and_then(|last| self.laid.get(&last.head.id)).map_or(0.0, |laid| laid.height);
         // It keeps the keyboard when it is out of sight.
         let place = view.with_min_y(top.unwrap_or(view.bottom())).with_max_y(top.unwrap_or(view.bottom()) + tall);
         let held = ui.interact(place, id, Sense::focusable_noninteractive());
@@ -279,25 +353,45 @@ impl Timeline {
         }
     }
 
-    /// Reads how the messages fold, when more was said than words.
-    fn shape(&mut self, open: &Conversation, folds: &HashSet<Fold>) {
-        let done = open.messages.iter().map(|message| message.done).max().unwrap_or_default();
-        let ended = open.turns.iter().filter(|turn| turn.finished_at.is_some()).count() as u64;
-        let known = [open.messages.len() as u64, done, ended, folds.len() as u64].into_iter();
-        let known = known.fold(u64::from(self.wave), |all, one| all.wrapping_mul(0x0100_0000_01b3) ^ one);
-        if self.shapes.0 != known || self.shapes.1.len() != open.messages.len() {
-            self.shapes =
-                (known, if self.wave { vec![Shape::Whole; open.messages.len()] } else { said::shapes(open, folds) });
+    /// Whether an answer names something that stands before all that was read of its turn.
+    fn lacks(&self, open: &Conversation) -> bool {
+        let first = open.messages.first().filter(|_| open.before.is_some());
+        first.is_some_and(|first| self.shapes.1.placing(open, first.head.turn_id).lacks())
+    }
+
+    /// Reads how the messages show, when more was said than words.
+    fn shape(&mut self, store: &Store, open: &Conversation) {
+        let mochi = store.thread(open.thread).is_some_and(|thread| thread.agent_session_id.is_some());
+        let reads = Reads { mochi, grouped: store.reading.grouped };
+        let pass = Here::of(store, open.thread).and_then(|here| here.status?.memory.as_ref());
+        let ends = [open.messages.first(), open.messages.last()].map(|message| message.map(|message| message.head.id));
+        let made = open.messages.iter().map(|message| message.made).max();
+        // How long each worked, and how long the next goes on with, is known once it began and once it ended.
+        let turns = open.turns.iter().fold((0, 0), |(began, ended), turn| {
+            (began + usize::from(turn.started_at.is_some()), ended + usize::from(turn.finished_at.is_some()))
+        });
+        let mut known = DefaultHasher::new();
+        (self.wave, self.folded, reads, open.messages.len(), ends, made, open.turns.len(), turns).hash(&mut known);
+        pass.map(|pass| (pass.at.0, std::mem::discriminant(&pass.status))).hash(&mut known);
+        let known = known.finish();
+        if self.shapes.0 != known {
+            let how = How { reads, folds: &self.folds, pass, wave: self.wave };
+            let was = std::mem::take(&mut self.shapes.1);
+            self.shapes = (known, Shapes::of(open, &how, was));
         }
     }
 
     /// Goes to the message that is looked for, through the older ones when it is among them.
-    fn reach(&mut self, open: &Conversation, orders: &mut Vec<Order>) {
+    fn reach(&mut self, store: &Store, open: &Conversation, orders: &mut Vec<Order>) {
         let Some(goal) = self.goal else { return };
         if let Some(item) = open.item(goal) {
             (self.goal, self.place) = (None, Place::At(item, FRAME_GAP));
-            if !self.wave {
-                self.folds.extend(said::over(open, item));
+            // Who opens a conversation at what nobody read did not ask for more than what shows.
+            let folds = self.shapes.1.over(open, item, None);
+            if self.unread.first != Some(goal) && !folds.is_empty() {
+                self.folds.extend(folds);
+                self.renew();
+                self.shape(store, open);
             }
         } else if open.before.is_some() {
             self.retry();
@@ -307,7 +401,7 @@ impl Timeline {
         }
     }
 
-    fn draw(&mut self, ui: &Ui, shown: &Shown, item: usize, mut at: egui::Pos2, orders: &mut Vec<Order>) {
+    fn draw(&mut self, ui: &Ui, shown: &Shown, item: usize, mut at: Pos2, orders: &mut Vec<Order>) {
         let Shown { scene: Scene { set, open, width, .. }, tail, .. } = shown;
         let laid = open.messages.get(item).and_then(|message| Some((message, self.laid.get(&message.head.id)?)));
         if let Some((message, laid)) = laid {
@@ -316,8 +410,16 @@ impl Timeline {
             let over = shown.turn(item).and_then(|turn| self.strips.get(&turn.id));
             at.y += over.map_or(0.0, |strip| strip.tall);
             if let Some(sheet) = &laid.sheet {
-                sheet.draw(ui, Id::unique(message.head.id), at, orders);
-                self.mark(ui, set.theme, message.head.id, sheet, at);
+                let id = message.head.id;
+                let mut draw = || {
+                    sheet.draw(ui, Id::unique(id), at, orders);
+                    self.mark(ui, set.theme, id, (sheet, &laid.spots), at);
+                };
+                // What stands over it may have been there before it came: that stays.
+                match self.came.iter().find(|(came, _)| *came == id) {
+                    Some((_, since)) => arrive((ui.ctx(), ui.layer_id()), Arrival::SAID, *since, draw),
+                    None => draw(),
+                }
             }
             at.y -= over.map_or(0.0, |strip| strip.tall);
         }
@@ -335,22 +437,78 @@ impl Timeline {
         }
     }
 
+    /// Hands over what a message that is out of sight says, for a copy that goes over it.
+    fn tell(&self, ui: &Ui, open: &Conversation, item: usize) {
+        let laid =
+            open.messages.get(item).and_then(|message| Some((message.head.id, self.laid.get(&message.head.id)?)));
+        let Some((id, laid)) = laid else { return };
+        laid.lead.read(ui, Id::unique(id).with("lead"), Pos2::ZERO);
+        let under = pos2(0.0, laid.lead.size.y);
+        laid.sheet.iter().for_each(|sheet| sheet.read(ui, Id::unique(id), under));
+    }
+
+    /// What was said since the last frame rises, for a person who is at the end to see it come. What a page of history
+    /// brings, or a scroll, was there.
+    fn meet(&mut self, ui: &Ui, open: &Conversation) {
+        let last = open.messages.last().map(|last| last.head.id);
+        if self.last == last {
+            return;
+        }
+        let now = ui.input(|input| input.time);
+        let known = self.last.and_then(|known| open.messages.iter().rposition(|one| one.head.id == known));
+        self.last = last;
+        self.came.retain(|(_, since)| now - since < 1.0);
+        if let Some(known) = known.filter(|_| self.place == Place::End) {
+            self.came.extend(open.messages[known + 1..].iter().map(|one| (one.head.id, now)));
+        }
+    }
+
     /// The item a person reads: the one at the top, or the last one at the end.
     fn reads(&self, open: &Conversation) -> usize {
         if self.place == Place::End { open.messages.len() } else { self.first.0 }
     }
 
+    /// Whether the head of each card of those at work is in view: what is over the box does not say it again.
+    fn sees(&self, shown: &Shown, seen: &[(usize, f32)], tall: f32) -> bool {
+        let open = shown.scene.open;
+        let mut cards = shown.scene.cards.iter().filter(|card| card.goes_on()).peekable();
+        cards.peek().is_some()
+            && cards.all(|card| {
+                let top = seen.iter().find(|(item, _)| *item == card.item).map(|(_, top)| *top);
+                let lead = open.messages.get(card.item).and_then(|message| self.laid.get(&message.head.id));
+                // Over a message, the card ends what stands over it. After the last one, it begins it.
+                let place = lead.map_or(0.0, |laid| (laid.lead.size.y - agents::HEAD).max(0.0));
+                top.is_some_and(|top| top + place > 0.0 && top + place + agents::HEAD < tall)
+            })
+    }
+
     /// How far a person scrolled since the last frame.
     fn moved(&mut self, ui: &Ui, view: Rect) -> f32 {
-        let (page, pushed) = (view.height() - 60.0, std::mem::take(&mut self.pushed));
+        let pulled = self.thread.map_or(0.0, |thread| lit::pulls(ui, own(thread)));
+        let (page, pushed) = (view.height() - 60.0, std::mem::take(&mut self.pushed) + pulled);
         let held = if ui.memory(|memory| memory.has_focus(landing())) { STEP } else { 0.0 };
-        ui.input(|input| {
+        if held > 0.0 && ui.input(|input| input.key_pressed(Key::Home)) {
+            self.place = Place::At(0, 0.0);
+        }
+        if held > 0.0 && ui.input(|input| input.key_pressed(Key::End)) {
+            self.go_to_end();
+        }
+        let keyed = crate::wheel::keyed(ui.ctx());
+        let mut goes = false;
+        let moved = ui.input(|input| {
             let keys = input.num_presses(Key::PageUp) as f32 - input.num_presses(Key::PageDown) as f32;
             let lines = input.num_presses(Key::ArrowUp) as f32 - input.num_presses(Key::ArrowDown) as f32;
             let (over, by) = (input.pointer.hover_pos().filter(|at| view.contains(*at)), input.smooth_scroll_delta.y);
             let taken = over.is_some_and(|at| self.strips.values_mut().any(|strip| strip.scroll(at, by)));
-            pushed + keys * page + lines * held + if over.is_some() && !taken { by } else { 0.0 }
-        })
+            // The wheel took them where the pointer is over a page.
+            let own = if over.is_some() && keyed { 0.0 } else { keys * page + lines * held };
+            goes = over.is_some() && !taken && by != 0.0;
+            pushed + own + if over.is_some() && !taken { by } else { 0.0 }
+        });
+        if goes {
+            crate::pan::moved(ui);
+        }
+        moved
     }
 
     fn height(&mut self, shown: &Shown, item: usize) -> f32 {
@@ -374,14 +532,18 @@ impl Timeline {
         let laid = self.laid.entry(id).or_default();
         let of_turn = scene.open.messages.iter().filter(|other| other.head.turn_id == message.head.turn_id);
         let done = of_turn.map(|message| message.done).max().unwrap_or_default();
-        let team = scene.team.map_or(0, |team| team.revision + 1);
+        // Both are numbers of one series that only goes up: the higher one is another at each change of either.
+        let looks = || scene.open.team.as_ref().map_or(0, |team| team.looks).max(scene.open.flows);
+        let known = || looks() * 2 + u64::from(scene.store.connected);
+        let team = if scene.cards.iter().any(|card| card.item == item) { known() } else { 0 };
         let last = item + 1 == scene.open.messages.len();
-        let shape = self.shapes.1.get(item).copied().unwrap_or_default();
-        let known = (message.revision, done, team, last, scene.parent.is_some(), shape, scene.unread == Some(id));
+        let shows = scene.shapes.key(scene.open, item);
+        let known = (message.revision, done, team, last, scene.parent.is_some(), shows, scene.unread == Some(id));
         if laid.known != known || laid.sheet.is_none() {
             laid.lead = said::lead(scene, item);
-            laid.sheet = Some(said::lay(scene, item, shape, &mut laid.parts));
+            laid.sheet = Some(said::lay(scene, item, scene.shapes.shape(item), &mut laid.parts));
             laid.known = known;
+            laid.spots = <_>::default();
         }
         laid.height = height + laid.lead.size.y + laid.sheet.as_ref().map_or(0.0, |sheet| sheet.size.y);
         laid.height
@@ -395,7 +557,8 @@ impl Timeline {
         let near: HashSet<MessageId> =
             seen.iter().filter_map(|(item, _)| Some(open.messages.get(*item)?.head.id)).collect();
         for (_, laid) in self.laid.iter_mut().filter(|(id, _)| !near.contains(id)) {
-            (laid.sheet, laid.parts) = <_>::default();
+            (laid.sheet, laid.spots) = <_>::default();
+            laid.parts.forget();
         }
         let turns: HashSet<_> =
             seen.iter().filter_map(|(item, _)| Some(open.messages.get(*item)?.head.turn_id)).collect();

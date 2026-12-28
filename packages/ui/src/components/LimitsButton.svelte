@@ -4,7 +4,9 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { quotaLimitName, tenth } from '../lib/format';
-  import { currentQuotaAccount, gatewayReader, headlineCredits, quotaAccountName, quotaReader, remainingPercent, shownQuotas } from '../lib/quota-reader.svelte';
+  import { paceSaid, quotaEnds, quotaPace } from '../lib/quota-pace';
+  import { minuteClock } from '../lib/clock.svelte';
+  import { currentQuotaAccount, gatewayReader, headlineCredits, quotaAccountName, quotaReader, quotaTone, remainingPercent, shownQuotas } from '../lib/quota-reader.svelte';
   import { shownWindows } from '../lib/quota-display';
   import { outsideNotice } from '../lib/outside-usage';
   import { work } from '../lib/work-prefs.svelte';
@@ -29,8 +31,9 @@
     if (!account || account.status !== 'ready' || account.error || quotas.error || headlineCredits(account)) return null;
     const { primary } = shownWindows(account);
     if (!primary || !Number.isFinite(primary.usedPercent) || (primary.resetsAt !== null && primary.resetsAt <= now)) return null;
+    const pace = quotaPace(primary, minuteClock.now);
     return {
-      percent: tenth(remainingPercent(primary.usedPercent)), window: quotaLimitName(primary.label),
+      tone: quotaTone(primary.usedPercent, quotaEnds(pace, minuteClock.now)), ahead: pace?.verdict.kind === 'ahead' ? paceSaid(pace, minuteClock.now) ?? '' : '', percent: tenth(remainingPercent(primary.usedPercent)), window: quotaLimitName(primary.label),
       provider: account.providerName, account: quotaAccountName(account),
     };
   });
@@ -55,7 +58,7 @@
   });
 
   const title = $derived(reading ? fill(strings.quotas.lineLeftAccount, reading) : strings.quotas.glance);
-  const lines = $derived(leakText ? [leakText] : []);
+  const lines = $derived([reading?.ahead, leakText].filter((line) => !!line) as string[]);
   const label = $derived([title, ...lines].join(' · '));
 
   const gateway = $derived(gatewayReader(store.endpointUrl ?? 'here'));
@@ -91,11 +94,11 @@
     {#snippet panel(close, _rows, open)}
       <Deferred part={parts.LimitsGlance}>{#snippet children(Glance)}<Glance {store} {close} {open} />{/snippet}</Deferred>
     {/snippet}
-    <span class="glyph">
+    <span class="glyph" data-tone={reading?.tone}>
       <Gauge size={17} strokeWidth={1.75} aria-hidden="true" />
       {#if leak}<span class="dot" aria-hidden="true" data-testid="limits-leak"></span>{/if}
     </span>
-    {#if reading}<span class="percentage" aria-hidden="true" data-testid="limits-percentage">{percentage}</span>{/if}
+    {#if reading}<span class="percentage" data-tone={reading.tone} aria-hidden="true" data-testid="limits-percentage">{percentage}</span>{/if}
   </Menu>
   </div>
   {@render name?.(title, lines)}
@@ -106,4 +109,7 @@
   .glyph { position: relative; display: grid; place-items: center; }
   .dot { position: absolute; width: 7px; height: 7px; right: -3px; top: -2px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 2px var(--color-frame); }
   .percentage { font-size: var(--foot-figure, var(--text-xs)); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none; }
+  [data-tone='ok'] { color: var(--limit-ok-ink); }
+  [data-tone='low'] { color: var(--limit-low-ink); }
+  [data-tone='end'] { color: var(--limit-end-ink); }
 </style>

@@ -28,9 +28,9 @@ test('the chat card opens the run top to bottom, an arrow per dependency, in the
   await page.waitFor(`document.querySelector('${id('workflow-activity')}')`);
   expect(await page.text(id('workflow-activity'))).toContain('1 of 5 done');
   await page.waitFor(`document.querySelector('${id('agent-dock')}')?.dataset.runs === '1'`);
-  // The running subagent, the one at rest on its own background work and the run, on one waiting line.
-  expect(await page.evaluate(`document.querySelector('${id('agent-dock')}').dataset.count`)).toBe('2');
-  expect(await page.text(id('agent-dock-label'))).toBe('Waiting on 3 subagents and workflows');
+  // The running subagent, the one at rest on its own background work and the run's two at work: four subagents, the badge's number.
+  expect(await page.evaluate(`document.querySelector('${id('agent-dock')}').dataset.count`)).toBe('4');
+  expect(await page.text(id('agent-dock-label'))).toBe('Waiting on 4 subagents');
   await capture('workflow-card.png');
   await page.click(id('workflow-activity'));
   await page.waitFor(`document.querySelector('${id('workflow-graph')}')?.dataset.layout === 'rows'`);

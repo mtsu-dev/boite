@@ -171,6 +171,23 @@ fn a_call_grows_then_ends() {
 }
 
 #[test]
+fn a_provider_that_wants_money_asks_for_no_sign_in() {
+    // Some agents send every refusal of their provider with the code of a sign-in.
+    for (code, status, expected) in [
+        (-32000, 402, Failure::Unpaid),
+        (-32603, 402, Failure::Unpaid),
+        (-32000, 403, Failure::SignedOut),
+        (-32603, 401, Failure::SignedOut),
+        (-32603, 429, Failure::Busy),
+    ] {
+        let (mut talk, _) = Talk::answering(&session("opencode", &["acp"]), json!({}), json!({ "sessionId": "s" }));
+        let error = json!({ "code": code, "message": "it said no", "data": { "status": status } });
+        let (events, _) = talk.line(&json!({ "id": talk.last, "error": error }).to_string());
+        assert_eq!(failed(&events), (expected, "it said no"), "{code} {status}");
+    }
+}
+
+#[test]
 fn what_was_added_to_a_turn_that_fails_is_given_back() {
     let (mut talk, _) = Talk::answering(&session("opencode", &["acp"]), json!({}), json!({ "sessionId": "s" }));
     let more = Prompt { text: "more".into(), added: Some(7), ..Prompt::default() };

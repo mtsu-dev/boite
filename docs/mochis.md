@@ -353,7 +353,11 @@ You set its daily budget in the mochi's settings.
 Each mochi has a brain folder: `AGENTS.md` holds its ways of working,
 `MEMORY.md` its notes and `skills/` its procedures. After an answer you saw, a
 small helper rewrites its memory from what you asked and what it answered;
-turn off Update memory after each answer to stop it. The mochi also notes facts
+turn off Update memory after each answer to stop it. The helper runs on the
+small model of the mochi's own account, never on one that a gateway bills by
+the token. If that model refuses (a limit, a login that is over, a budget that
+is spent), the mochi's own model writes the memory, or what was said waits until
+one of them is back; Boite tells you once, with the account to look at. The mochi also notes facts
 as it learns them, under a heading of its memory or in place of the one line a
 newer fact replaces. When only its memory changed since its last answer, the
 mochi is told the lines added and removed rather than all it knows again. Its

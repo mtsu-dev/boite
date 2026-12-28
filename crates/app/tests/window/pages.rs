@@ -178,7 +178,7 @@ fn a_page_shows_what_the_administrator_decided() {
     });
     window.reach("About Managed by your organization");
     window.see("The key updates.agents in ");
-    window.click("MCP servers");
+    window.click("MCP Servers");
     window.reach("About Managed by your organization");
     window.see("The key mcp in ");
     window.click("Machines and updates");
@@ -212,16 +212,36 @@ fn a_person_keeps_their_browsing_apart() {
     window.press("Open new tabs here");
     window.wait();
     assert_eq!(core.settings().browser_default_profile.0, core.settings().browser_profiles.0[0].id.0);
+    let id = core.settings().browser_profiles.0[0].id.0.clone();
+    let kept = core.folder.join("data/webview/profiles").join(id);
+    fs::create_dir_all(kept.join("storage")).unwrap();
+    // This computer has what its pages kept.
+    window.press("Delete");
+    window.press("Delete");
+    window.gone("Rename");
+    window.until("no profile", |_| names().is_empty());
+    // Elsewhere the system keeps it, and `tests/page` erases it there.
     if cfg!(target_os = "linux") {
-        let id = core.settings().browser_profiles.0[0].id.0.clone();
-        let kept = core.folder.join("data/webview/profiles").join(id);
-        fs::create_dir_all(kept.join("storage")).unwrap();
-        window.press("Delete");
-        window.press("Delete");
-        window.gone("Rename");
-        assert!(names().is_empty());
         window.until("the end of what its pages kept", |_| !kept.exists());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn profiles_added_before_the_core_answers_are_all_kept() {
+    let Some(core) = Core::start("profiles-slow") else { return };
+    let mut window = core.window();
+    window.page("Browser");
+    window.see("Add profile");
+    core.stalled(|| {
+        for name in ["Work", "Studio"] {
+            window.fill("New profile name", name);
+            window.click("Add profile");
+            window.see(name);
+        }
+    });
+    let names = || core.settings().browser_profiles.0.iter().map(|one| one.name.0.clone()).collect::<Vec<_>>();
+    window.until("both", |_| names() == ["Work", "Studio"]);
 }
 
 #[test]

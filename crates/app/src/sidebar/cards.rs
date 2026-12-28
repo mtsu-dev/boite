@@ -62,15 +62,30 @@ impl Sidebar {
         }
         let salt = ("card", card.project, card.part);
         let tall = glide(ui.ctx(), Id::unique(salt), whole + PAD);
-        let place = ui.allocate_response(vec2(ui.available_width(), tall + FRAME_GAP), Sense::hover()).rect;
-        let place = place.with_max_y(place.top() + tall);
+        let what = card.project.map(What::Project);
+        // Beside it, the others make room for one that is dragged.
+        let [before, after] = [false, true].map(|after| what.map_or(0.0, |what| self.gap(ui, (what, after))));
+        let size = vec2(ui.available_width(), before + tall + FRAME_GAP + after);
+        let whole = ui.allocate_response(size, Sense::hover()).rect;
+        let place = Rect::from_min_size(whole.min + vec2(0.0, before), vec2(whole.width(), tall));
         self.reveal(ui, view, (card, place), lines.iter().zip(&places));
-        if !ui.is_rect_visible(place) {
-            return;
+        let room = what.and_then(|what| {
+            let under = whole.with_min_y(place.bottom() + FRAME_GAP).with_max_y(whole.bottom() - FRAME_GAP);
+            let over = self.room(ui, view, (what, false), whole.with_max_y(place.top() - FRAME_GAP));
+            over.or_else(|| self.room(ui, view, (what, true), under))
+        });
+        let still = place;
+        let slides = what.map_or_else(|| Id::unique(salt), What::slides);
+        let off = self.slide.off(slides, still.top());
+        let place = still.translate(vec2(0.0, off));
+        if !ui.is_rect_visible(place.union(whole)) {
+            drop(lines);
+            self.slide.drew(slides, still.top(), off);
+            return self.lands(room);
         }
         // Of its own, so that what it draws does not move the card that follows.
         let ui = &mut ui.new_child(UiBuilder::new().max_rect(place).id_salt(salt));
-        ui.set_opacity(self.shade(view, card));
+        ui.multiply_opacity(self.shade(view, card));
         // Conversations without their projects stand in the list itself.
         let pad = if card.project.is_some() { PAD } else { 0.0 };
         if card.project.is_some() {
@@ -79,7 +94,7 @@ impl Sidebar {
         let clip = ui.clip_rect().intersect(place);
         ui.set_clip_rect(clip);
         let inside = place.shrink2(vec2(pad, 0.0));
-        let (mut asked, mut lifted) = (Asked::default(), None);
+        let (mut asked, mut lifted, mut left) = (Asked::default(), None, None);
         let project = card.project.and_then(|id| view.store.project(id));
         let head = project.map(|project| {
             // It stays at the top of the list as long as something of the card is there.
@@ -113,12 +128,17 @@ impl Sidebar {
                     _ => {}
                 }
             }
-            self.slot(ui, view, line, place);
+            left = left.or_else(|| self.leaves(ui, view, line, place));
         }
         drop(lines);
-        lifted.into_iter().for_each(|what| self.lift(what));
+        self.slide.drew(slides, still.top(), off);
+        self.lands(room);
+        left.into_iter().for_each(|(what, at)| self.lies(what, at));
+        lifted.into_iter().for_each(|what| self.lift(what, ""));
         asked.crews.into_iter().for_each(|thread| toggle(&mut self.crews, thread));
         let Some((project, head, pressed)) = head else { return };
+        self.lies(What::Project(project.id), pos2(place.left(), head.top() - PAD));
+        self.lands_in(project.id, head.left_bottom());
         if head.top() > place.top() + PAD {
             let (under, ground) =
                 (Rect::from_min_size(head.left_bottom(), vec2(head.width(), MELT)), view.set.theme.card);
@@ -128,7 +148,7 @@ impl Sidebar {
         if asked.more {
             toggle(&mut self.whole, project.id);
         }
-        self.over(ui, view, card, place);
+        self.over(ui, view, card, (still, whole));
         self.offers(ui, view, card, place);
         if let Some(pressed) = asked.count.map(Pressed::Count).or(pressed) {
             self.press(view, card, project, pressed, orders);
@@ -189,7 +209,10 @@ impl Sidebar {
                 let open = self.crews.contains(&row.thread);
                 let own =
                     |view: &View, orders: &mut Vec<Order>| row::show(ui, view, (row, open), place, naming, orders);
-                return view.on(row.seat, orders, own).unwrap_or_default();
+                let asked = view.on(row.seat, orders, own).unwrap_or_default();
+                let tall = view.at(row.seat).is_some_and(|view| row.is_tall(&view));
+                self.number(ui, view, (row.seat, row.thread), place, tall);
+                return asked;
             }
             Line::Member(row) => {
                 // Its conversation can be under a mochi too.

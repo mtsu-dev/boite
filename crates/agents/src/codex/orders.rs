@@ -66,7 +66,11 @@ impl Codex {
                 }
                 (Command::Steer(prompt), State::Running(turn)) => {
                     let input = self.input(prompt.clone());
-                    let more = json!({ "threadId": thread, "expectedTurnId": turn, "input": input });
+                    let mut more = json!({ "threadId": thread, "expectedTurnId": turn, "input": input });
+                    if let Some(mark) = prompt.added {
+                        // It accepts this long before it reads it, and names it again then.
+                        more["clientUserMessageId"] = mark.to_string().into();
+                    }
                     self.rpc.ask(out, "turn/steer", more, Asked::Steer(prompt));
                 }
                 (Command::Interrupt, State::Running(turn)) => {

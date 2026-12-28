@@ -62,6 +62,32 @@ fn the_subagents_are_stopped_above_the_box() {
 }
 
 #[test]
+fn a_turn_and_its_subagents_are_stopped_together() {
+    let Some(core) = Core::paced("strip-all", 0) else { return };
+    let thread = core.conversation(
+        "Count the bikes",
+        "/run boite delegate spawn [sleep:60000] Counted. --title Station\n/hear\nI wait for it",
+    );
+    let mut window = core.window();
+    window.click("Count the bikes");
+    window.see("Stop subagents");
+    // The button of the box sends now.
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("And the red ones?");
+    window.harness.step();
+    window.see("Stop all");
+    for part in ["Stop agent", "Stop subagents"] {
+        assert!(window.harness.query_by_label(part).is_none(), "{part}");
+    }
+    window.click("Stop all");
+    window.see("Stop the agent and its subagent?");
+    super::crew::confirms(&mut window);
+    window.gone("Stop all");
+    let works = |one: &api::threads::Thread| one.status != api::threads::ThreadStatus::Idle;
+    window.until("the end of both", |_| !core.threads().iter().any(works));
+    assert!(core.threads().iter().any(|one| one.id == thread));
+}
+
+#[test]
 fn keys_put_a_message_aside_and_run_what_the_search_lists() {
     let Some(core) = Core::start("chords") else { return };
     core.conversation("The first one", "Hello");
@@ -132,4 +158,45 @@ fn a_new_conversation_begins_in_a_worktree() {
     window.write("Work apart");
     let apart = |thread: &api::threads::Thread| thread.branch.is_some() && thread.cwd.contains("worktree");
     window.until("the conversation in its worktree", |_| core.threads().iter().any(apart));
+}
+
+#[test]
+fn the_search_lists_what_there_is_to_do_and_knows_it_by_other_words() {
+    let Some(core) = Core::paced("search-commands", 0) else { return };
+    core.conversation("The first one", "Hello");
+    let mut window = core.window();
+    window.click("The first one");
+    window.see("Worked for");
+    window.key(Modifiers::COMMAND, Key::K);
+    // What Enter does with the first line, before a word is written.
+    window.see("Open conversation");
+    window.harness.get_by_role(Role::TextInput).type_text("git diff");
+    window.see("Show the changes");
+    window.see("Run command");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.see("Close Changes");
+    // One that is named so goes before a conversation that only has the word.
+    core.conversation("Open settings with care", "Hello");
+    window.see("Open settings with care");
+    window.key(Modifiers::COMMAND, Key::K);
+    window.until("the search", |window| window.query_by_role(Role::TextInput).is_some());
+    window.harness.step();
+    window.harness.get_by_role(Role::TextInput).type_text("open settings");
+    window.see("Run command");
+}
+
+#[test]
+fn the_search_says_how_many_it_leaves_out() {
+    let Some(core) = Core::paced("search-more", 0) else { return };
+    for nth in 1..=8 {
+        let thread = core.conversation(&format!("Paint shed {nth}"), "Hello");
+        core.rests(thread);
+    }
+    let mut window = core.window();
+    window.see("Paint shed 8");
+    window.key(Modifiers::COMMAND, Key::K);
+    window.see("2 more");
+    window.until("the search", |window| window.query_by_role(Role::TextInput).is_some());
+    window.harness.get_by_role(Role::TextInput).type_text("paint");
+    window.gone("2 more");
 }

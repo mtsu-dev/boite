@@ -56,12 +56,9 @@ export const strings = {
     /** The tooltip of the chip beside a subagent's model, so the two read apart. */
     effortTitle: 'Reasoning level: {level}',
     rowState: { working: 'Working', asking: 'Needs you', done: 'Done', failed: 'Failed', stopped: 'Stopped' },
-    /** The line above the composer while the thread waits on work it sent, before the names. */
-    waitingOne: 'Waiting on 1 subagent',
+    /** The line above the composer while the thread waits on work it sent; the only one is told by its name. */
     waiting: 'Waiting on {count} subagents',
-    waitingWorkflowOne: 'Waiting on 1 workflow',
     waitingWorkflows: 'Waiting on {count} workflows',
-    waitingMixed: 'Waiting on {count} subagents and workflows',
     showTeam: 'View subagents',
     stoppedStatus: 'Stopped',
     failedStatus: 'Failed',

@@ -172,6 +172,7 @@ impl Codec for Echo {
                     label: "5h".into(),
                     used_percent,
                     resets_at: None,
+                    duration_ms: None,
                     primary: None,
                     outside_percent: None,
                 };
@@ -204,6 +205,7 @@ impl Codec for Echo {
             Output::Over { id, state } => Event::Over { id, state },
             Output::Begin(text) => Event::Begin { text, label: None, is_wake: false },
             Output::Untold(message) => Event::Untold(message),
+            Output::Taken(message) => Event::Taken(message),
             Output::Spent(words) => self.usage(words),
             Output::Cost(usage) => {
                 self.counted = true;
@@ -299,6 +301,10 @@ impl Codec for Echo {
 
     fn steers(&self) -> bool {
         self.hears
+    }
+
+    fn says_taken(&self) -> bool {
+        true
     }
 
     fn save(&self) -> Box<RawValue> {

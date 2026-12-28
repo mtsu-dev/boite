@@ -5,20 +5,35 @@ mod carried;
 pub mod copy;
 mod place;
 
-pub use carried::{Carried, DISMISSED, FOLDS, Left, OLD_STARS, PRESENCE, STARS, is_local};
+pub use carried::{Carried, DISMISSED, GLASS, Left, OLD_STARS, PRESENCE, STARS, is_local};
 pub use place::{Known, On, Past, Spot};
 
 use crate::{
-    backdrop::Scenery, desk::opening::Place, experiments::Experiments, habits::Habits, order::Display, panel::Layout,
-    presence::Shares, tabs::Tabs, terminal::Decks, texts::Text, theme, theme::palettes::Colours, words::Hours,
+    backdrop::Scenery,
+    desk::{material::Material, opening::Place},
+    experiments::Experiments,
+    habits::Habits,
+    order::Display,
+    panel::Layout,
+    popover::Talls,
+    presence::Shares,
+    shown::sound::Loud,
+    tabs::Tabs,
+    terminal::Decks,
+    texts::Text,
+    theme,
+    theme::palettes::Colours,
+    words::Hours,
 };
-use api::{MessageId, ProjectId, push::Kind, threads::PermissionMode};
+use api::{MessageId, MochiId, ProjectId, push::Kind, threads::PermissionMode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs, io,
     path::Path,
+    thread::sleep,
+    time::{Duration, Instant},
 };
 
 const FILE: &str = "window.json";
@@ -29,6 +44,9 @@ pub const UNREADABLE: Text = Text(
     "Les réglages de cette fenêtre n'ont pas pu être lus : ce que vous y changez dure jusqu'à la fermeture de Boite. {}",
 );
 const NEW: &str = "window.new.json";
+/// How long another program may keep the file from this one, at a start, and between two looks at it.
+const HELD: Duration = Duration::from_secs(1);
+const EACH: Duration = Duration::from_millis(20);
 /// That of the desktop app that came before this window.
 const OLD: &str = "shell-settings.json";
 
@@ -51,12 +69,22 @@ pub struct Kept {
     pub folded: HashSet<ProjectId>,
     /// The projects as the person ordered them.
     pub order: Vec<ProjectId>,
-    /// The categories that are folded, and the empty name for the projects that are in none.
+    /// The categories that are folded, by their names as [`crate::order::key`] writes them, and the empty name for the
+    /// projects that are in none. A window before this one wrote the ids they have on their machine.
     pub shut: HashSet<String>,
+    /// The names of the categories as the person last ordered them here: where those of a machine stand among the others.
+    pub category_order: Vec<String>,
+    /// The machines in the order of the app before this window, this computer without a name. Those it does not have come
+    /// after. None until what that app left was looked at for it.
+    pub machine_order: Option<Vec<Past>>,
+    /// The contacts stand beside the conversations.
+    pub contacts: bool,
     /// The mochis are folded.
     pub mochis_shut: bool,
     /// The mochis as the person ordered them, each by the key of its core and its own.
     pub mochi_order: Vec<String>,
+    /// The mochis whose desk was opened once beside their conversation, the last one at the end.
+    pub desks: Vec<MochiId>,
     /// Those that are on.
     pub experiments: Experiments,
     /// The conversations that are open side by side.
@@ -65,8 +93,12 @@ pub struct Kept {
     pub shells: Decks,
     /// What is left of the model in use shows at the foot of the list.
     pub pinned: bool,
+    /// How tall a person made what the foot of the list opens.
+    pub talls: Talls,
     pub look: Looks,
     pub voice: Voice,
+    /// How loud what is heard here is.
+    pub loud: Loud,
     pub notices: Notices,
     /// The machines a person gave another name or sign than theirs, by the key of their core.
     pub machines: BTreeMap<String, Nickname>,
@@ -193,12 +225,17 @@ pub struct Looks {
     pub theme: Tone,
     /// Its place among the hues of the theme.
     pub accent: usize,
+    /// The very hue that was chosen in the app before, in degrees: it had more of them. It counts while the accent is
+    /// the one that is nearest to it, so that another choice takes its place.
+    pub hue: Option<u16>,
     /// The colours that a person chose, by night and by day, in the place of those of Boite.
     pub dark: Option<Colours>,
     pub light: Option<Colours>,
     pub hours: Hours,
     /// Of a conversation.
     pub width: Width,
+    /// Behind the window, where its system has something to put there.
+    pub glass: Material,
     /// In percent.
     pub zoom: u16,
     /// Of a terminal, unless its program asks for another.
@@ -218,10 +255,12 @@ impl Default for Looks {
             language: Language::System,
             theme: Tone::System,
             accent: theme::ACCENT,
+            hue: None,
             dark: None,
             light: None,
             hours: Hours::System,
             width: Width::Comfortable,
+            glass: Material::Acrylic,
             zoom: 100,
             cursor: Cursor::Bar,
             hides_bars: true,
@@ -229,6 +268,16 @@ impl Default for Looks {
             mono: None,
             backdrop: Scenery::Random,
         }
+    }
+}
+
+impl Looks {
+    /// The hue of the accent when it is none of those of the theme.
+    pub fn own_hue(&self) -> Option<u16> {
+        self.hue.filter(|hue| {
+            let hue = f32::from(*hue);
+            theme::nearest(hue) == self.accent && !theme::HUES.contains(&hue)
+        })
     }
 }
 
@@ -291,7 +340,7 @@ impl Kept {
     /// nothing may be written in its place.
     pub fn read(folder: &Path) -> (Self, Option<io::Error>) {
         let (mut wrong, mut first) = (None, false);
-        let read = |name| fs::read(folder.join(name));
+        let read = |name| patient(|| fs::read(folder.join(name)));
         let bytes = read(FILE).unwrap_or_else(|error| {
             first = error.kind() == io::ErrorKind::NotFound;
             wrong = (!first).then_some(error);
@@ -313,6 +362,14 @@ impl Kept {
         }
         if first {
             kept = carried::over(kept, folder);
+        } else {
+            if kept.machine_order.is_none() {
+                kept = carried::mend(kept, folder);
+            }
+            // A window that was opened before hues were carried over took the nearest accent alone.
+            if kept.look.hue.is_none() {
+                kept.look.hue = carried::hue(folder);
+            }
         }
         if kept.app.is_empty() {
             kept.app = MessageId::new().to_string();
@@ -335,10 +392,29 @@ impl Kept {
     }
 }
 
+/// Reads a file that another program may hold for a moment, as an antivirus does with one that just changed.
+fn patient<T>(read: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    let began = Instant::now();
+    loop {
+        match read() {
+            Err(error) if error.kind() != io::ErrorKind::NotFound && began.elapsed() < HELD => sleep(EACH),
+            read => return read,
+        }
+    }
+}
+
+/// A named part of a setting. What another version kept there may be no list of names: it makes room for one.
+pub fn part_of<'a>(whole: &'a mut Value, name: &str) -> &'a mut Value {
+    if !whole.is_object() {
+        *whole = Value::Object(serde_json::Map::new());
+    }
+    &mut whole[name]
+}
+
 /// Puts a part in its place, or what can be read of it.
 fn take(whole: &mut Value, at: &[&str], part: &Value) {
     let before = whole.clone();
-    let place = at.iter().fold(&mut *whole, |place, name| &mut place[*name]);
+    let place = at.iter().fold(&mut *whole, |place, name| part_of(place, name));
     let inside = place.is_object();
     *place = part.clone();
     if Kept::deserialize(&*whole).is_ok() {
@@ -354,6 +430,31 @@ fn take(whole: &mut Value, at: &[&str], part: &Value) {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_file_that_is_held_for_a_moment_is_read_after_it() {
+        let looks = Cell::new(0);
+        let read = |why: io::ErrorKind| {
+            looks.set(0);
+            patient(|| {
+                looks.set(looks.get() + 1);
+                if looks.get() < 3 { Err(io::Error::from(why)) } else { Ok("whole") }
+            })
+        };
+        assert_eq!(read(io::ErrorKind::PermissionDenied).unwrap(), "whole");
+        assert_eq!(read(io::ErrorKind::NotFound).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(looks.get(), 1, "the first start waits for nothing");
+    }
+
+    #[test]
+    fn a_setting_that_was_something_else_makes_room_for_its_parts() {
+        for old in [json!(true), json!("some"), json!([1]), json!(null), json!({ "tokens": 1 })] {
+            let mut whole = old;
+            *["tokens"].into_iter().fold(&mut whole, part_of) = json!(2);
+            assert_eq!(whole, json!({ "tokens": 2 }));
+        }
+    }
 
     #[test]
     fn a_part_that_nobody_reads_takes_nothing_else_away() {

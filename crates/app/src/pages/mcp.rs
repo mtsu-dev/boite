@@ -10,10 +10,10 @@ use super::policy;
 use crate::{
     app::Order,
     facts::Mark,
-    form::{Form, TEXT_HEAD, button_wide, switch},
+    form::{Form, PAD, TEXT_HEAD, button_wide, switch},
     sheet::{Look, icon_button},
     texts::{ADD, ALL_PROJECTS, CANCEL, EDIT, REMOVE, TEST, Text},
-    theme::{Face, RADIUS_SM, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
     ById,
@@ -84,16 +84,22 @@ impl Servers {
             Some(Err(reason)) => return form.card("", |form| form.note(reason, theme.danger)),
             Some(Ok(all)) => all,
         };
-        form.remark(words.say(INTRO), theme.subtle);
+        // From the edge of the cards, as wide as they are.
+        let intro = Theme::text(Face::Text, TEXT_META, theme.subtle);
+        let intro = form.view.set.text(words.say(INTRO), intro, form.ui.available_width());
+        let rect = form.more(intro.size().y + 14.0);
+        form.read(rect.min - vec2(PAD, 0.0), intro, theme.subtle);
         if policy::forbids(form.view.store, Rule::Mcp) {
             form.card("", blocked);
         }
-        let head = form.head(words.say(INSTALLED));
-        let mut right = head.right();
-        if form.end(&mut right, head.center().y, (Some(icon::PLUS), words.say(ADD_CUSTOM)), Look::Bare).clicked() {
-            self.write(form, Edit::default());
-        }
+        let goal = form.goal.take();
         form.card("", |form| {
+            form.goal = goal;
+            let head = form.heading(words.say(INSTALLED));
+            let (mut right, middle) = (head.right() + 10.0, head.center().y);
+            if form.end(&mut right, middle, (Some(icon::PLUS), words.say(ADD_CUSTOM)), Look::Bare).clicked() {
+                self.write(form, Edit::default());
+            }
             if all.servers.is_empty() {
                 form.note(words.say(EMPTY), theme.muted);
             }
@@ -106,8 +112,16 @@ impl Servers {
         {
             self.shut(form);
         }
-        form.head(words.say(CATALOG));
-        form.cells(all.presets.len(), (NARROWEST, 3, false), |form, nth| self.preset(form, all, &all.presets[nth]));
+        form.card("", |form| {
+            form.goal = goal;
+            form.heading(words.say(CATALOG));
+            form.nearer(12.0, |form| {
+                form.framed();
+                form.cells(all.presets.len(), (NARROWEST, 3, false), |form, nth| {
+                    self.preset(form, all, &all.presets[nth]);
+                });
+            });
+        });
     }
 
     /// What was typed in one form is not to be in another: it may be a key.
@@ -207,14 +221,14 @@ impl Servers {
         let (set, theme, words) = (form.view.set, form.view.set.theme, form.view.set.words);
         let small = |text: &str, wide| set.text(text, Theme::text(Face::Text, TEXT_META, theme.subtle), wide);
         let button_wide = button_wide(set, words.say(ADD));
-        let wide = form.wide() - 28.0 - button_wide - 8.0;
-        let name = set.line(&preset.name, Theme::text(Face::Medium, TEXT_HEAD, theme.foreground), wide);
+        let wide = form.wide() + 20.0 - 28.0 - button_wide - 8.0;
+        let name = set.line(&preset.name, Theme::text(Face::Title, TEXT_BODY, theme.foreground), wide);
         let about = small(told::about(words, preset), wide);
         let needs = told::needs(words, preset).map(|needs| small(&needs, wide));
         let tall = name.size().y + about.size().y + needs.as_ref().map_or(0.0, |needs| needs.size().y + 4.0);
-        let rect = form.room((tall + 28.0).max(96.0));
+        let rect = form.room((tall + 22.0).max(80.0)).expand2(vec2(10.0, 0.0));
         let sign = set.icon(sign(&preset.id), 18.0, theme.subtle);
-        let mut at = rect.min + vec2(0.0, 14.0);
+        let mut at = rect.min + vec2(0.0, 11.0);
         form.ui.painter().galley(at + vec2(0.0, 1.0), sign, theme.subtle);
         at.x += 28.0;
         for (text, ink, after) in
@@ -225,11 +239,11 @@ impl Servers {
             form.read(at, text, ink);
             at.y += below;
         }
-        let (mut right, middle) = (rect.right() + 10.0, rect.top() + 26.0);
+        let (mut right, middle) = (rect.right() + 4.0, rect.top() + 24.0);
         if form.end(&mut right, middle, (Some(icon::PLUS), words.say(ADD)), Look::Bare).clicked() {
             self.write(form, Edit::from(preset, all));
         }
-        let docs = pos2(rect.right() - 4.0, middle + 36.0);
+        let docs = pos2(rect.right() - 8.0, middle + 32.0);
         let name = format!("{} {}", words.say(DOCS), preset.name);
         if icon_button(form.ui, set, docs, icon::OUT, 14.0, &name, true) {
             form.orders.push(Order::Visit(preset.docs_url.clone()));

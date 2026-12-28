@@ -76,7 +76,7 @@ pub(super) fn first(ui: &mut Ui, set: &Setter, connected: bool, orders: &mut Vec
     let wide = name(theme.muted).size().x + 22.0;
     let button = Rect::from_min_size(pos2(middle - wide / 2.0 - 12.0, top + 28.0), vec2(wide + 24.0, 32.0));
     let pressed = press(ui, Id::unique("first project"), button, words.say(ADD_PROJECT), Look::Bare, theme);
-    let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
+    let ink = crate::sheet::ink(ui, &pressed, theme);
     let (mark, name, left) = (set.icon(icon::FOLDER_PLUS, 16.0, ink), name(ink), button.left() + 12.0);
     ui.painter().galley(pos2(left, button.center().y - mark.size().y / 2.0), mark, ink);
     ui.painter().galley(pos2(left + 22.0, button.center().y - name.size().y / 2.0), name, ink);

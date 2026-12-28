@@ -4,6 +4,7 @@
 use super::Wish;
 use crate::{
     app::Order,
+    motion::{self, Comes},
     sheet::{Look, Setter, press},
     texts::{CLOSE, RESTORE, Text},
     theme::{CAPTION_CLOSE, CAPTION_INK, TITLEBAR, Theme},
@@ -55,6 +56,14 @@ pub fn room(ctx: &Context) -> [f32; 2] {
     }
 }
 
+/// The window under its bar. What covers the page keeps its own buttons there: those of the window stay over it. All of
+/// it where the system draws the bar, or there is none.
+pub fn below(ctx: &Context) -> Rect {
+    let window = ctx.content_rect();
+    let top = if room(ctx) == [0.0; 2] { 0.0 } else { TITLEBAR };
+    window.with_min_y(window.top() + top)
+}
+
 /// The ground of the bar, under all that is on it.
 pub fn ground(ui: &Ui, frame: Frame, orders: &mut Vec<Order>) {
     ui.ctx().data_mut(|data| data.insert_temp(id(), frame));
@@ -103,6 +112,7 @@ fn buttons(set: &Setter, all: Rect, maximized: bool, orders: &mut Vec<Order>) {
     let (theme, words) = (set.theme, set.words);
     let place = Rect::from_min_max(pos2(all.right() - 3.0 * WIDE, all.top()), pos2(all.right(), TITLEBAR));
     let area = Area::new(id().with("buttons")).order(Layer::Tooltip).fixed_pos(place.min).constrain(false);
+    motion::comes(set.ctx, id().with("buttons"), Comes::AtOnce);
     area.show(set.ctx, |ui| {
         ui.allocate_rect(place, Sense::hover());
         let middle = if maximized { RESTORE } else { MAXIMIZE };

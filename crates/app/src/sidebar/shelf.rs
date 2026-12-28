@@ -8,6 +8,7 @@ use crate::{
         signs::{gone, is_renamed, rename, signs},
     },
     menu,
+    motion::light,
     naming::Naming,
     phrases::Counted,
     sheet::{Look, meta, press},
@@ -53,8 +54,9 @@ pub(super) fn head(
         return None;
     }
     let near = is_near(ui, id, place, ["away", "more"]);
-    if near {
-        ui.painter().rect_filled(place, RADIUS_SM, set.theme.hover);
+    let lit = light(ui.ctx(), id.with("near"), near);
+    if lit > 0.0 {
+        ui.painter().rect_filled(place, RADIUS_SM, set.theme.hover.gamma_multiply(lit));
     }
     let pressed = press(ui, id, place, &project.name, Look::Drawn, set.theme);
     menu::beside(ui, &pressed, |ui| actions(ui, view, (project, open), orders));
@@ -121,8 +123,9 @@ pub(super) fn archived(ui: &mut Ui, view: &View, (seat, project): (Seat, Project
 fn shelved(ui: &mut Ui, view: &View, project: &Project, place: Rect, orders: &mut Vec<Order>) {
     let (set, words, id) = (view.set, view.set.words, Id::unique(("shelf", project.id)));
     let near = is_near(ui, id, place, ["back", "more"]);
-    if near {
-        ui.painter().rect_filled(place, RADIUS_SM, set.theme.hover);
+    let lit = light(ui.ctx(), id.with("near"), near);
+    if lit > 0.0 {
+        ui.painter().rect_filled(place, RADIUS_SM, set.theme.hover.gamma_multiply(lit));
     }
     let pressed = press(ui, id, place, &project.name, Look::Drawn, set.theme);
     menu::beside(ui, &pressed, |ui| choices(ui, view, project, orders));
@@ -132,9 +135,9 @@ fn shelved(ui: &mut Ui, view: &View, project: &Project, place: Rect, orders: &mu
             orders.push(Order::Show(Shown::Draft(project.id)));
         }
     }
-    let ink = if near { set.theme.foreground } else { set.theme.muted };
+    let ink = set.theme.muted.lerp_to_gamma(set.theme.foreground, lit);
     let open = Open::default();
-    ui.set_opacity(if near { 1.0 } else { 0.55 });
+    ui.set_opacity(egui::lerp(0.55..=1.0, lit));
     let left = signs(ui, view, (project, open, Room(place.width() + 8.0)), pos2(place.left() + 5.0, place.center().y));
     ui.set_opacity(1.0);
     title(ui, view, project, (place.with_max_x(place.right() - BUTTONS), left, open), ink);

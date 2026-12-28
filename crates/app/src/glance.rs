@@ -6,7 +6,6 @@ use crate::{
     desk::Wish,
     limits,
 };
-use api::accounts::{Quotas, QuotasParams};
 use egui::{
     Context, Key, StrokeKind, Ui, Vec2, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId, pos2, vec2,
 };
@@ -17,8 +16,6 @@ const SIZE: Vec2 = vec2(380.0, 460.0);
 const OPENS: Duration = Duration::from_millis(100);
 /// How long it can be away from both, which is what it takes to go from one to the other.
 const CLOSES: Duration = Duration::from_millis(300);
-/// How old what it says may get while it stays open.
-const FRESH: Duration = Duration::from_secs(60);
 /// How far it is from the icon, and from the edges of the screen.
 const ABOVE: f64 = 12.0;
 const BELOW: f64 = 24.0;
@@ -36,8 +33,6 @@ pub struct Glance {
     /// Since it came or left.
     since: Option<Instant>,
     open: bool,
-    /// When what it says was asked for.
-    read: Option<Instant>,
     /// The pixels of a point on the screen it is on, once it is there.
     points: Option<f32>,
 }
@@ -50,22 +45,19 @@ impl Glance {
         self.since = Some(Instant::now());
     }
 
-    /// Opens it or closes it when that is due, whether the window shows or not. What it says is read when it opens.
-    pub fn tend(&mut self, ctx: &Context) -> Option<Order> {
-        let left = self.due()?;
+    /// Opens it or closes it when that is due, whether the window shows or not.
+    pub fn tend(&mut self, ctx: &Context) {
+        let Some(left) = self.due() else { return };
         if !left.is_zero() {
-            ctx.request_repaint_after(left);
-            return None;
+            return ctx.request_repaint_after(left);
         }
         if self.open {
-            self.close(ctx);
-            return None;
+            return self.close(ctx);
         }
-        (self.open, self.read) = (true, Some(Instant::now()));
+        self.open = true;
         ctx.request_repaint();
         // A window that hides draws nothing, and this one is drawn by it.
         ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
-        Some(asks())
     }
 
     /// How long until it opens or closes, when it is to.
@@ -93,12 +85,6 @@ impl Glance {
             return;
         }
         let ctx = view.set.ctx;
-        let age = self.read.map_or(FRESH, |read| read.elapsed());
-        if age >= FRESH {
-            self.read = Some(Instant::now());
-            orders.push(asks());
-        }
-        ctx.request_repaint_after(FRESH.saturating_sub(age).max(OPENS));
         let mut builder = ViewportBuilder::default()
             .with_title(view.set.words.say(limits::TITLE))
             .with_inner_size(SIZE)
@@ -106,6 +92,8 @@ impl Glance {
             .with_decorations(false)
             .with_taskbar(false)
             .with_always_on_top()
+            // It paints all of its ground. The window lets what is behind it through, and hands that on.
+            .with_transparent(false)
             .with_active(false);
         if let Some((at, points)) = self.place(ctx.zoom_factor(), native) {
             builder = builder.with_position(pos2(at[0] as f32 / points, at[1] as f32 / points));
@@ -150,10 +138,6 @@ impl Glance {
         let size = [f64::from(SIZE.x * zoom) * scale, f64::from(SIZE.y * zoom) * scale];
         Some((corner(middle, [icon[1], icon[3]], size, screen), self.points.unwrap_or(scale as f32 * zoom)))
     }
-}
-
-fn asks() -> Order {
-    Order::learn::<Quotas>(QuotasParams { refresh: false, request_id: None })
 }
 
 /// Over the icon, or under it where there is no room, and never off the screen.

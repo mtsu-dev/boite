@@ -90,6 +90,11 @@ export interface TranscriptPreview {
    * agents' own folders are among them once `TranscriptStorage.unlinked` is on.
    */
   unlinked: { sessions: number; bytes: number };
+  /**
+   * What the daily pass would compact today with `TranscriptStorage.unlinked` on, the agents' own folders included:
+   * known before a person turns it on. `freedBytes` is an estimate. Missing from a core without `features.unlinkedSessions`.
+   */
+  automatic?: { sessions: number; freedBytes: number };
 }
 
 /** The pass that applies the policy: what it did since the core started. */

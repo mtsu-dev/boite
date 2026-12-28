@@ -4,7 +4,7 @@ resolver = "3"
 members = ["crates/*"]
 # The window compiles a graphics library: `cargo test` leaves it out, `cargo test -p boite-app` is for it.
 default-members = ["crates/agents", "crates/api", "crates/browser", "crates/cli", "crates/client", "crates/core", "crates/host"]
-exclude = ["apps"]
+exclude = ["apps", "vendor"]
 
 [workspace.package]
 version = "3.0.0-dev"
@@ -58,6 +58,10 @@ yawc = { version = "0.5", default-features = false, features = ["zlib"] }
 zeroize = "1"
 # Without the formats from before its first version, which nothing here ever wrote.
 zstd = { version = "0.14", default-features = false, features = ["arrays"] }
+
+# What the window draws its text with, so that on Windows the letters are those of the system (vendor/epaint/Cargo.toml).
+[patch.crates-io]
+epaint = { path = "vendor/epaint" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

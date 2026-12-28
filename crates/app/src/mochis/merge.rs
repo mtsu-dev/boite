@@ -158,7 +158,7 @@ impl Merging {
             return self.waits(ui, view);
         }
         let theme = view.set.theme;
-        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.surface_2);
+        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
         let size = (ui.ctx().content_rect().size() - vec2(72.0, 72.0)).min(vec2(WIDE, TALL));
         let shown = Modal::new(Id::unique("merge")).frame(frame).show(ui.ctx(), |ui| {
             let place = ui.allocate_response(size, Sense::hover()).rect;

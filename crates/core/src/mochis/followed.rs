@@ -4,8 +4,9 @@
 
 use super::{
     Mochi,
-    open::{List, bounded, parsed},
+    open::{List, bounded, parsed, written},
     quotes::Checked,
+    schedule::today,
     words::start,
 };
 use crate::{error::Result, order};
@@ -70,8 +71,8 @@ pub struct Settled {
     pub done: Vec<String>,
 }
 
-/// Does what a pass asks for, and marks what nobody touched for long if it `tidies`. One that cannot be added refuses
-/// all of it: its line may be gone from the memory.
+/// Does what a pass asks for, and marks what nobody touched for long if it `tidies`. What a full list has no room for
+/// goes to the archive, for its line may be gone from the memory, and the rest is done.
 pub fn settle(mochi: &Mochi, mut changes: Vec<Change>, words: &mut Checked, tidies: bool) -> Result<Settled> {
     let (mut list, mut settled) = (List::of(mochi)?, Settled::default());
     // A list that is full first loses what is closed.
@@ -81,7 +82,17 @@ pub fn settle(mochi: &Mochi, mut changes: Vec<Change>, words: &mut Checked, tidi
         Change::Add(_) => 2,
     });
     for change in changes {
+        let before = list.clone();
         match apply(&mut list, change, words, &mut settled)? {
+            Some((_, item)) if list.is_too_full() => {
+                list = before;
+                settled.archived.push(format!(
+                    "- {} not in the open list, which was full: {}",
+                    today(),
+                    &written(&item)[2..]
+                ));
+                settled.done.push(format!("no room for {}", start(&item.text, 80)));
+            }
             Some((what, item)) => settled.done.push(format!("{what} [{}] {}", item.id, start(&item.text, 80))),
             None => words.skipped += 1,
         }
@@ -106,10 +117,12 @@ fn apply(
     match change {
         Change::Add(item) => {
             let text = words.text(&item.text, "");
-            if text.trim().is_empty() {
+            let item = bounded(Item { text, ..item });
+            // What was said may be read twice.
+            if item.text.is_empty() || list.says(&item.text) {
                 return Ok(None);
             }
-            let item = list.add(bounded(Item { text, ..item }))?;
+            let item = list.add(item)?;
             settled.added += item.text.chars().count();
             Ok(Some(("added", item)))
         }
@@ -138,7 +151,7 @@ fn apply(
 
 #[cfg(test)]
 mod tests {
-    use super::{super::open::written, *};
+    use super::*;
 
     #[test]
     fn a_pass_asks_for_changes_line_by_line() {

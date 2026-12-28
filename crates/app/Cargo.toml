@@ -28,7 +28,7 @@ client.workspace = true
 cpal = "0.18"
 egui = { version = "0.38", default-features = false }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "links", "system_fonts", "wayland", "x11"] }
-# The fonts of the computer, in `src/theme/own.rs` alone. eframe has it already, for the letters that ours lack.
+# The fonts of the computer, in `src/theme/own.rs` and for the words of a picture in `src/pictures/shapes/letters.rs`. eframe has it already, for the letters that ours lack.
 fontique = { version = "0.13", default-features = false, features = ["fontconfig-dlopen", "system"] }
 iana-time-zone = "0.1"
 image.workspace = true
@@ -41,6 +41,8 @@ ratex-layout = { version = "0.1.16", default-features = false }
 ratex-parser = { version = "0.1.16", default-features = false }
 ratex-types = "0.1.16"
 regex.workspace = true
+# The pictures that are written as shapes, in `src/pictures/shapes.rs` alone. It finds no font and opens no file by itself.
+resvg = { version = "0.50", default-features = false, features = ["raster-images", "text"] }
 rfd = "0.18"
 ring.workspace = true
 # What an update is read from the internet with, like `ureq`.
@@ -57,6 +59,8 @@ tokio.workspace = true
 # The icon beside the clock. On Linux it speaks to the desktop itself, without GTK.
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 unicode-normalization.workspace = true
+# Which script a letter is of, to find a font that has it. `resvg` has it already.
+unicode-script = "0.5"
 ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider", "win-system-proxy"] }
 # What egui draws its letters with.
 vello_cpu = { version = "0.4", default-features = false, features = ["std", "u8_pipeline"] }
@@ -66,7 +70,8 @@ zeroize = { workspace = true, features = ["serde"] }
 
 # The notifications of each system, in `src/notices/system` alone. On Linux, also whether the desktop shows the icon.
 [target.'cfg(target_os = "linux")'.dependencies]
-# What names the keys, from the package when the system has none, in `src/desk/keyboard.rs` alone.
+# What names the keys, from the package when the system has none (`src/desk/keyboard.rs`), and what reads a film
+# (`src/shown/film/reel/linux.rs`).
 libloading = "0.8"
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
@@ -74,8 +79,10 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 # Direct3D, for a computer without an OpenGL to draw with: `src/main.rs` turns to it.
 eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features"] }
 wgpu = { version = "30", default-features = false, features = ["dx12"] }
-windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Graphics_Gdi", "Win32_System_Com"] }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.6"
+# What erases a profile of the browser, in `src/web/native.rs` alone.
+webview2-com = "0.39"
 
 # The spelling: the checker of the system, or the dictionaries that Linux has in files, which `spellbook` reads.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
@@ -85,8 +92,17 @@ wry = { version = "0.58.2", default-features = false }
 
 # The name that a store of cookies has there, in `src/web/native.rs` alone.
 [target.'cfg(target_os = "macos")'.dependencies]
+# What reads a film, in `src/shown/film/reel/mac.rs` alone.
+objc2 = "0.6"
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVMediaFormat", "objc2-core-foundation", "objc2-core-media"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMSampleBuffer", "CMTime", "CMTimeRange", "objc2", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn", "objc2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDate", "NSDictionary", "NSError", "NSObject", "NSString", "NSURL", "NSUUID", "NSValue", "objc2-core-foundation"] }
 # What its bars leave of a screen, in `src/desk/area.rs` alone.
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSScreen"] }
+# What erases a profile of the browser, in `src/web/native.rs` alone.
+block2 = "0.6"
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebsiteDataStore", "block2"] }
 sha2.workspace = true
 
 [target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
@@ -102,6 +118,8 @@ winresource = "0.1"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }
+# Keeps the core from writing for a while, in `tests/window/stable.rs` alone.
+rusqlite.workspace = true
 
 [lints]
 workspace = true

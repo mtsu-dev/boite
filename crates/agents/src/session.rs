@@ -84,8 +84,6 @@ pub struct Session {
     pub title: String,
     /// The instruction files that it would read twice, being in a copy of the folder that they are in.
     pub repeated: Vec<String>,
-    /// It can have Boite show a picture that is outside of its folder, and is told of one that nobody would see.
-    pub attaches: bool,
     /// It was asked to say little while it works.
     pub is_brief: bool,
     /// Why the model that was [wanted first](crate::Protocol::lacks_model) did not answer. The one it runs in its place

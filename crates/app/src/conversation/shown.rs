@@ -40,7 +40,7 @@ impl<'a> Shown<'a> {
         }
         let course = match open.turns.iter().find(|turn| turn.id == id) {
             Some(turn) => Course::of(turn.status, turn.started_at.unwrap_or(turn.queued_at), turn.finished_at),
-            // A page of older messages comes without its turns.
+            // A turn may be known by its messages alone.
             None => Course::of_messages(&messages)?,
         };
         let last = open.messages.last().is_none_or(|last| last.head.turn_id == id) || course.to.is_none();

@@ -7,16 +7,17 @@ use crate::{
     sheet::Setter,
     store::{Conversation, Request},
     texts::Text,
-    theme::{Face, LEADING_READING, TEXT_READING, Theme},
+    theme::{Face, LEADING_READING, SPACING, TEXT_READING, Theme},
     web::points::{self, Points},
 };
-use api::{composer::Choice, questions::Question};
+use api::composer::Choice;
 use egui::{
     Color32, Context, Event, FontId, Frame, Id, InputState, Key, KeyboardShortcut, Margin, Modifiers, Popup, Rect,
     RichText, ScrollArea, TextBuffer, TextEdit, Ui, UiBuilder,
     text::{CCursor, CCursorRange},
     text_edit::{TextEditOutput, TextEditState},
 };
+use std::ops::Range;
 
 const DECLINE: Text = Text("Or decline, tell {} what to do", "Ou refusez, dites à {} quoi faire");
 
@@ -75,9 +76,8 @@ pub(super) fn hint(view: &View, asked: Option<&Request>, chosen: Option<&Choice>
         Some(Request::Question(_)) => words.say(OR_TYPE_ANSWER).into(),
         Some(Request::Permission(_)) => words.fill(DECLINE, agent),
         _ if shown.is_some() && store.open.as_ref().and_then(Conversation::running).is_some() => {
-            let holds = |asked: &Question| asked.r#async != Some(true) && Some(asked.thread_id) == shown;
-            let aside = shown.and_then(|id| store.request(id)).and_then(Request::question);
-            if aside.is_some_and(holds) { words.say(AFTER_ANSWER).into() } else { words.fill(REPLY_TO, agent) }
+            let holds = |asked: &Request| asked.holds() && Some(asked.thread()) == shown;
+            if store.requests.iter().any(holds) { words.say(AFTER_ANSWER).into() } else { words.fill(REPLY_TO, agent) }
         }
         _ => words.fill(MESSAGE_TO, agent),
     }
@@ -101,10 +101,38 @@ pub(super) fn caret(ctx: &Context) -> usize {
     state.and_then(|state| state.cursor.char_range()).map_or(0, |range| range.primary.index.0)
 }
 
+/// The letters that are selected, or none where the caret is.
+pub(super) fn selection(ctx: &Context) -> Option<Range<usize>> {
+    let range = TextEditState::load(ctx, field())?.cursor.char_range()?;
+    let [from, to] = [range.primary.index.0, range.secondary.index.0];
+    Some(from.min(to)..from.max(to))
+}
+
 pub fn put_caret(ctx: &Context, at: usize) {
     let mut state = TextEditState::load(ctx, field()).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
     state.store(ctx, field());
+}
+
+/// Has an undo go back to this text, with the caret at this letter. Without one, nothing is left to go back to.
+pub(super) fn undo_to(ctx: &Context, before: Option<(usize, String)>) {
+    let Some(mut state) = TextEditState::load(ctx, field()) else { return };
+    let mut undoer = state.undoer();
+    match before {
+        Some((caret, text)) => undoer.add_undo(&(CCursorRange::one(CCursor::new(caret)), text)),
+        None => undoer = Default::default(),
+    }
+    state.set_undoer(undoer);
+    state.store(ctx, field());
+}
+
+/// Whether what was undone, or done again, came in this frame.
+pub(super) fn is_undoing(ctx: &Context) -> bool {
+    let is_it = |event: &Event| match event {
+        Event::Key { key: Key::Z | Key::Y, pressed: true, modifiers, .. } => modifiers.command,
+        _ => false,
+    };
+    ctx.input(|input| input.events.iter().any(is_it))
 }
 
 /// Whether Enter came, which the text does not get.
@@ -149,7 +177,7 @@ pub(super) fn write(
                         .color(set.theme.suggestion)
                         .size(TEXT_READING)
                         .line_height(Some(LEADING_READING))
-                        .extra_letter_spacing(TEXT_READING * -0.006),
+                        .extra_letter_spacing(SPACING),
                 )
                 .frame(Frame::NONE)
                 .margin(Margin::ZERO)

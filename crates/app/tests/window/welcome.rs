@@ -97,9 +97,8 @@ fn a_first_time_begins_calm_and_takes_the_tour_once() {
     window.key(Modifiers::NONE, Key::Escape);
     window.gone(SHUT);
     window.at_the_box();
-    window.click("Settings");
-    window.click("General");
-    window.click("Replay the tour");
+    window.page("General");
+    window.reach("Replay the tour");
     window.see(FIRST);
     window.gone("Back to conversations");
 }

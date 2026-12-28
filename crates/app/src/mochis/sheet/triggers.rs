@@ -7,10 +7,11 @@ mod mail;
 
 use super::Here;
 use crate::{
-    app::Order,
+    app::{Order, View},
     facts::{Fact, Facts},
     form::{Form, switch},
     sheet::Look,
+    store::Store,
     texts::{COPY, EDIT, REMOVE, TEST, TOGGLE, Text},
     theme::icon,
     words::Words,
@@ -26,9 +27,9 @@ use kind::Kind;
 use mail::Going;
 
 const MOST: usize = 50;
-const TITLE: Text = Text("Triggers", "Déclencheurs");
-const ADD: Text = Text("Add trigger", "Ajouter un déclencheur");
-const NONE: Text = Text("No event triggers yet.", "Aucun déclencheur pour le moment.");
+pub const TITLE: Text = Text("Triggers", "Déclencheurs");
+pub const ADD: Text = Text("Add trigger", "Ajouter un déclencheur");
+pub const NONE: Text = Text("No event triggers yet.", "Aucun déclencheur pour le moment.");
 const ENDPOINT: Text = Text("Webhook URL", "URL du webhook");
 const PATH: Text = Text("Webhook path on this mochi's machine", "Chemin du webhook sur la machine de ce mochi");
 const LOCAL: Text = Text(
@@ -62,6 +63,7 @@ const NO_PROJECT: Text = Text(
     "Ce projet est archivé, supprimé ou hors de portée de ce mochi.",
 );
 
+pub const TEST_IT: Text = Text("Test {}", "Tester {}");
 pub const DISCARD: Text = Text("Discard", "Abandonner");
 pub const DISCARDS: Text = Text(
     "Discard this trigger? What you typed in this form is lost.",
@@ -80,6 +82,12 @@ pub struct Wakes {
 }
 
 impl Wakes {
+    /// Has the form of this one there, or of a new one.
+    pub fn begin(&mut self, here: &Here, of: Option<TriggerId>) {
+        let trigger = here.known.triggers.iter().find(|trigger| Some(trigger.id) == of);
+        self.drafts.push(trigger.map_or_else(|| Plan::new(here), |trigger| Plan::from(trigger, here)));
+    }
+
     /// Whether something would be lost with the page.
     pub fn is_written(&self) -> bool {
         self.drafts.iter().any(Plan::is_written)
@@ -146,11 +154,15 @@ fn reaches(here: &Here, project: &api::projects::Project) -> bool {
     here.profile.builtin.is_none() && project.kind != Some(ProjectKind::Drafts) && project.archived != Some(true)
 }
 
-fn one(form: &mut Form, here: &Here, trigger: &Trigger, wakes: &mut Wakes) {
-    let (set, words, theme) = (form.view.set, form.view.set.words, form.view.set.theme);
-    let own = &trigger.own;
+pub fn sign(trigger: &Trigger) -> char {
+    Kind::of(&trigger.own.source).sign()
+}
+
+/// What it listens to.
+pub fn about(view: &View, here: &Here, trigger: &Trigger) -> String {
+    let (words, own) = (view.set.words, &trigger.own);
     let kind = Kind::of(&own.source);
-    let project = own.source.project().and_then(|id| form.view.store.project(id));
+    let project = own.source.project().and_then(|id| view.store.project(id));
     let mailbox = mail::of(here, &own.source);
     let about = [
         Some(words.say(kind.name()).to_string()),
@@ -158,28 +170,61 @@ fn one(form: &mut Form, here: &Here, trigger: &Trigger, wakes: &mut Wakes) {
         (kind == Kind::Mail).then(|| mail::label(words, mailbox)),
         mail::sorter(&own.source).map(|sorter| words.fill(mail::SORTED_BY, &sorter.model)),
     ];
-    let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    form.sign(kind.sign());
-    let rect = form.told(&own.name, "", &about, 48.0);
+    about.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// Whether its mails are not read, though it listens to them.
+fn is_down(here: &Here, trigger: &Trigger) -> bool {
+    let source = &trigger.own.source;
+    trigger.own.enabled && Kind::of(source) == Kind::Mail && mail::is_down(mail::of(here, source))
+}
+
+/// Why nothing of what it listens to comes.
+pub fn faults(view: &View, here: &Here, trigger: &Trigger) -> Vec<Text> {
+    let own = &trigger.own;
+    let project = own.source.project().and_then(|id| view.store.project(id));
+    let is_limit = trigger.watch_unavailable_reason == Some(Unwatched::Limit);
+    let lost =
+        own.enabled && Kind::of(&own.source).is_placed() && !project.is_some_and(|project| reaches(here, project));
+    let all = [
+        trigger.watch_unavailable.then_some(if is_limit { TOO_MANY } else { UNWATCHED }),
+        lost.then_some(NO_PROJECT),
+        is_down(here, trigger).then(|| mail::why(mail::of(here, &own.source))),
+    ];
+    all.into_iter().flatten().collect()
+}
+
+/// It listens again, or no more.
+pub fn flips(trigger: &Trigger) -> Order {
+    Order::tell::<Save>(SaveParams {
+        id: Some(trigger.id),
+        expected_revision: Some(trigger.revision),
+        value: Draft { enabled: !trigger.own.enabled, ..trigger.own.clone() },
+        thread_id: None,
+    })
+}
+
+pub fn tests(trigger: &Trigger) -> Order {
+    let request_id = MochiId::new().to_string();
+    Order::tell::<Test>(TestParams { trigger_id: trigger.id, request_id, thread_id: None })
+}
+
+pub fn removes(trigger: &Trigger) -> Order {
+    Order::tell::<Remove>(TriggerParams { trigger_id: trigger.id, thread_id: None })
+}
+
+fn one(form: &mut Form, here: &Here, trigger: &Trigger, wakes: &mut Wakes) {
+    let (set, words, theme) = (form.view.set, form.view.set.words, form.view.set.theme);
+    let own = &trigger.own;
+    form.sign(sign(trigger));
+    let rect = form.told(&own.name, "", &about(&form.view, here, trigger), 48.0);
     if switch(form.ui, set, rect.center(), &words.fill(TOGGLE, &own.name), own.enabled) {
-        form.orders.push(Order::tell::<Save>(SaveParams {
-            id: Some(trigger.id),
-            expected_revision: Some(trigger.revision),
-            value: Draft { enabled: !own.enabled, ..own.clone() },
-            thread_id: None,
-        }));
+        form.orders.push(flips(trigger));
     }
-    if trigger.watch_unavailable {
-        let is_limit = trigger.watch_unavailable_reason == Some(Unwatched::Limit);
-        form.remark(words.say(if is_limit { TOO_MANY } else { UNWATCHED }), theme.danger);
+    for why in faults(&form.view, here, trigger) {
+        form.remark(words.say(why), theme.danger);
     }
-    if own.enabled && kind.is_placed() && !project.is_some_and(|project| reaches(here, project)) {
-        form.remark(words.say(NO_PROJECT), theme.danger);
-    }
-    let down = own.enabled && kind == Kind::Mail && mail::is_down(mailbox);
-    if down {
-        form.remark(words.say(mail::why(mailbox)), theme.danger);
-    }
+    let mailbox = mail::of(here, &own.source);
     if let Some((_, why)) = wakes.refused.as_ref().filter(|(of, _)| *of == Some(trigger.id)) {
         form.remark(&words.kept(why), theme.danger);
     }
@@ -195,12 +240,12 @@ fn one(form: &mut Form, here: &Here, trigger: &Trigger, wakes: &mut Wakes) {
     if let Some(mailbox) = mailbox {
         mail::kept(form, trigger, mailbox);
     }
-    acts(form, (here, trigger), down.then_some(mailbox), wakes);
+    acts(form, (here, trigger), is_down(here, trigger).then_some(mailbox), wakes);
     form.more(4.0);
 }
 
 /// What came of the last event, and whether it is a failure.
-fn last(words: &Words, trigger: &Trigger) -> Option<(String, bool)> {
+pub fn last(words: &Words, trigger: &Trigger) -> Option<(String, bool)> {
     let (outcome, at) = (trigger.last_outcome?, trigger.last_outcome_at.or(trigger.last_fired_at)?);
     let said = words.say(match outcome {
         Outcome::Fired => Text("Mochi woken", "Mochi réveillé"),
@@ -208,20 +253,29 @@ fn last(words: &Words, trigger: &Trigger) -> Option<(String, bool)> {
         Outcome::Skipped => Text("Skipped", "Ignoré"),
         Outcome::Error => Text("Could not wake the mochi", "Impossible de réveiller le mochi"),
     });
-    Some((format!("{said} · {}", words.moment(at)), outcome == Outcome::Error))
+    Some((format!("{said} · {}", words.due(at)), outcome == Outcome::Error))
 }
 
-/// Where the outside calls: at the address that the person gave this machine, or else at its own.
-fn webhook(form: &mut Form, path: &str) {
-    let (words, store) = (form.view.set.words, form.view.store);
+/// The address that the person gave this machine, or else its own.
+fn base(store: &Store) -> Option<String> {
     let public = store.settings.get("publicUrl").and_then(|url| url.as_str()).filter(|url| !url.is_empty());
     let own = store.endpoint.as_ref().map(|end| format!("http://{}:{}", end.host, end.port));
-    let base = public.map(|url| url.trim_end_matches('/').to_string()).or(own);
+    public.map(|url| url.trim_end_matches('/').to_string()).or(own)
+}
+
+/// Where the outside calls.
+pub fn address(store: &Store, path: &str) -> String {
+    format!("{}{path}", base(store).as_deref().unwrap_or_default())
+}
+
+fn webhook(form: &mut Form, path: &str) {
+    let (words, store) = (form.view.set.words, form.view.store);
+    let base = base(store);
     let is_local = |base: &String| {
         let host = base.split("//").nth(1).unwrap_or_default();
         ["127.0.0.1", "localhost", "[::1]"].iter().any(|local| host.starts_with(local))
     };
-    let address = format!("{}{path}", base.as_deref().unwrap_or_default());
+    let address = address(store, path);
     form.about(words.say(AUTH));
     if form.does(words.say(if base.is_some() { ENDPOINT } else { PATH }), &address, words.say(COPY)) {
         form.orders.push(Order::Copy(address));
@@ -274,8 +328,7 @@ fn acts(
         mail::button(form, (&mut left, middle), mailbox, trigger, &mut wakes.going);
     }
     if trigger.own.enabled && form.start(&mut left, middle, (Some(icon::PLAY), words.say(TEST)), Look::Bare).clicked() {
-        let request_id = MochiId::new().to_string();
-        form.orders.push(Order::tell::<Test>(TestParams { trigger_id: trigger.id, request_id, thread_id: None }));
+        form.orders.push(tests(trigger));
     }
     if form.start(&mut left, middle, (Some(icon::PENCIL), words.say(EDIT)), Look::Bare).clicked() {
         wakes.drafts.push(Plan::from(trigger, here));
@@ -284,7 +337,7 @@ fn acts(
         form.orders.push(Order::learn::<Rotate>(params));
     }
     if form.start_sure(&mut left, middle, icon::TRASH, (name, words.say(REMOVE))) {
-        form.orders.push(Order::tell::<Remove>(params));
+        form.orders.push(removes(trigger));
     }
 }
 

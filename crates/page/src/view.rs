@@ -3,17 +3,19 @@
 use crate::{around::Around, asks, copies::Copies, hands, picture::Picture, say};
 use gtk::{
     gdk::{self, Cursor, CursorType},
-    glib::{Propagation, WeakRef, prelude::*},
+    glib::{self, Propagation, WeakRef, prelude::*},
     prelude::*,
 };
 use page::{Act, Ask, Jar, Line, Said, Source, allows};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    fs,
+    env, fs,
     io::Read,
     path::Path,
+    process,
     rc::Rc,
+    time::Duration,
 };
 use webkit2gtk::{HitTestResultExt, OptionMenu, OptionMenuExt, UserContentManagerExt, WebViewExt};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
@@ -21,6 +23,14 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtUnix, 
 const BLANK: &str = "about:blank";
 /// What the script of a page says before what it says of what is under the pointer. WebKit keeps that for itself.
 const TIP: &str = "tip:";
+/// What it says once it drew two frames, where the card draws (`web/linux/card.rs` in the window). With its memory full,
+/// or without what WebKit wants of it, the first page stays empty for ever, and nothing else says so.
+const DREW: &str = "drew:";
+const DRAWS: &str = "
+    const frame = requestAnimationFrame.bind(window);
+    addEventListener('load', () => frame(() => frame(() => say(WORD))));";
+/// How long the first page has for that, once it is there.
+const SLOWEST: Duration = Duration::from_secs(5);
 /// A drag would take the pointer of the whole screen, for a window that is on none.
 const NO_DRAG: &str = "addEventListener('dragstart', (event) => {
     event.preventDefault();
@@ -68,6 +78,24 @@ thread_local! {
     static JARS: RefCell<HashMap<String, WebContext>> = RefCell::default();
     /// The private pages, which have one jar together for as long as one of them is there.
     static PRIVATE: RefCell<Vec<WeakRef<webkit2gtk::WebView>>> = RefCell::default();
+    /// The card drew a page of this program.
+    static HAS_DRAWN: Cell<bool> = const { Cell::new(false) };
+}
+
+fn by_card() -> bool {
+    env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_some()
+}
+
+/// Ends the program if this page, which is there and is seen, never draws. The window then has the processor do it.
+fn watch(own: &webkit2gtk::WebView) {
+    if by_card() && !HAS_DRAWN.get() {
+        let own = own.downgrade();
+        glib::timeout_add_local_once(SLOWEST, move || {
+            if !HAS_DRAWN.get() && own.upgrade().is_some_and(|own| own.is_mapped()) {
+                process::exit(page::STUCK);
+            }
+        });
+    }
 }
 
 /// The same for all pages, before the first one.
@@ -255,7 +283,10 @@ impl Held {
             ways(page, own);
             match when {
                 webkit2gtk::LoadEvent::Committed => say(page, &Said::Began(url)),
-                webkit2gtk::LoadEvent::Finished => say(page, &Said::Done(url)),
+                webkit2gtk::LoadEvent::Finished => {
+                    watch(own);
+                    say(page, &Said::Done(url));
+                }
                 _ => {}
             }
         });
@@ -311,6 +342,7 @@ fn word() -> Option<String> {
 }
 
 fn speaks(word: &str) -> String {
+    let draws = if by_card() { DRAWS.replace("WORD", &format!("'{word}{DREW}'")) } else { String::new() };
     format!(
         "(() => {{
     const door = window.webkit.messageHandlers.boite;
@@ -322,6 +354,7 @@ fn speaks(word: &str) -> String {
         const next = target?.closest?.('[title]')?.title ?? '';
         if (next !== tip) say('{word}{TIP}' + (tip = next));
     }}, true);
+    {draws}
 }})();"
     )
 }
@@ -331,6 +364,9 @@ fn hears(page: u32, own: &webkit2gtk::WebView, word: String) {
     door.connect_script_message_received(Some("boite"), move |_, said| {
         let said = said.js_value().map(|said| said.to_string()).unwrap_or_default();
         let Some(said) = said.strip_prefix(&word) else { return };
+        if said == DREW {
+            return HAS_DRAWN.set(true);
+        }
         say(
             page,
             &match said.strip_prefix(TIP) {

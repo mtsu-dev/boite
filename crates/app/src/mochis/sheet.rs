@@ -10,7 +10,7 @@ mod remote;
 pub mod routines;
 pub mod rules;
 pub mod runs;
-mod triggers;
+pub mod triggers;
 
 use dress::Dress;
 pub use engine::ENGINE;
@@ -24,11 +24,11 @@ use crate::{
     form::{self, Form, Written},
     models::Picker,
     sheet::{Look, icon_button},
-    texts::{ACTIVE, CANCEL, PAUSED, SETTINGS_OF, STATUS, Text},
+    texts::{ACTIVE, ARCHIVED, CANCEL, PAUSED, SETTINGS_OF, STATUS, Text},
     theme::{Face, Theme, icon},
 };
 use api::{
-    Empty, MochiId, RoutineId, group,
+    Empty, MochiId, RoutineId, TriggerId, group,
     mcp::{Connectors, ConnectorsParams},
     mochis::{Get, GetBrain, GetConfig, MochiParams, Standing, Who},
     notebooks::{List, ListItems, ListItemsParams, ListTidies},
@@ -44,6 +44,8 @@ const KEPT: Text = Text(
     "Changer de modèle conserve son identité et sa mémoire.",
 );
 /// How tall the bar over the page is.
+/// What is left of its column.
+const LEFT: f32 = 48.0;
 const BAR: f32 = 56.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -52,6 +54,8 @@ pub enum What {
     Brain(MochiId),
     /// Only its routines, with the form of one of them or of a new one.
     Routine(MochiId, Option<RoutineId>),
+    /// Only what it listens to, in the same way.
+    Trigger(MochiId, Option<TriggerId>),
     New,
     /// What holds for them all.
     Engine,
@@ -62,7 +66,7 @@ pub struct Sheet {
     written: Written,
     /// Of its own model, of one more that it may use, and of one for those that work for it.
     pickers: [Picker; 3],
-    /// The mochi one of whose routines is to be written, until its form is there.
+    /// The mochi one of whose routines or triggers is to be written, until its form is there.
     first: Option<MochiId>,
     /// The routine that is being written.
     plan: Option<routines::Plan>,
@@ -79,7 +83,7 @@ pub struct Sheet {
 
 impl Sheet {
     pub fn of(what: What) -> Self {
-        let first = if let What::Routine(id, _) = what { Some(id) } else { None };
+        let first = if let What::Routine(id, _) | What::Trigger(id, _) = what { Some(id) } else { None };
         Self {
             what,
             first,
@@ -99,7 +103,7 @@ impl Sheet {
     /// The mochi it says something of.
     pub const fn about(&self) -> Option<MochiId> {
         match self.what {
-            What::Settings(id) | What::Brain(id) | What::Routine(id, _) => Some(id),
+            What::Settings(id) | What::Brain(id) | What::Routine(id, _) | What::Trigger(id, _) => Some(id),
             What::New | What::Engine => None,
         }
     }
@@ -107,7 +111,7 @@ impl Sheet {
     pub fn asks(&self) -> Vec<Ask> {
         match self.what {
             What::New | What::Engine | What::Routine(..) => Vec::new(),
-            What::Settings(id) => vec![
+            What::Settings(id) | What::Trigger(id, _) => vec![
                 Ask::about::<GetConfig>(id, MochiParams { agent_id: id }),
                 domains::asks(id),
                 Ask::about::<Connectors>(id, ConnectorsParams { agent_id: id.to_string() }),
@@ -132,7 +136,7 @@ impl Sheet {
         let known = view.store.facts.known::<Get>();
         let is_gone = |id| known.is_some_and(|known| known.profiles.iter().all(|profile| profile.id != id));
         let gone = match *what {
-            What::Settings(id) | What::Brain(id) | What::Routine(id, _) => is_gone(id),
+            What::Settings(id) | What::Brain(id) | What::Routine(id, _) | What::Trigger(id, _) => is_gone(id),
             What::New | What::Engine => false,
         };
         orders.extend(gone.then_some(Order::Mochi(None)));
@@ -141,7 +145,7 @@ impl Sheet {
             What::New => words.say(NEW).into(),
             What::Engine => words.say(ENGINE).into(),
             What::Brain(_) => words.fill(BRAIN_OF, name),
-            What::Routine(..) => name,
+            What::Routine(..) | What::Trigger(..) => name,
             What::Settings(_) => words.fill(SETTINGS_OF, name),
         };
         let (top, place) = place.split_top_bottom_at_y(place.top() + BAR);
@@ -153,42 +157,58 @@ impl Sheet {
             orders.extend(closes.then_some(Order::Mochi(None)));
             *leaves = !closes && !*leaves;
         }
-        form::page(ui, *view, (place, form::WIDE, ("mochi", *what)), (written, orders), |form| match *what {
-            What::New => made.show(form, &mut pickers[0], dress),
-            What::Engine => engine::show(form),
-            What::Brain(_) => {
-                let Some(here) = view.mochi() else {
-                    return form.wait();
-                };
-                brain::show(form, &here, shelf);
-            }
-            What::Routine(_, one) => {
-                let Some(here) = view.mochi() else {
-                    return form.wait();
-                };
-                if let Some(first) = first.take() {
-                    let routine = here.known.routines.iter().find(|routine| Some(routine.id) == one);
-                    *plan = Some(routine.map_or_else(|| routines::Plan::new(first), routines::Plan::of));
+        form::page_from(
+            ui,
+            *view,
+            (place, form::WIDE, ("mochi", *what)),
+            LEFT,
+            (written, orders),
+            |form| match *what {
+                What::New => made.show(form, &mut pickers[0], dress),
+                What::Engine => engine::show(form),
+                What::Brain(_) => {
+                    let Some(here) = view.mochi() else {
+                        return form.wait();
+                    };
+                    brain::show(form, &here, shelf);
                 }
-                routines::show(form, &here, plan);
-            }
-            What::Settings(_) => {
-                let Some(here) = view.mochi() else {
-                    return form.wait();
-                };
-                identity(form, &here, dress);
-                domains::show(form, &here, cards);
-                if here.profile.builtin.is_none() {
-                    rules::rights(form, &here);
+                What::Routine(_, one) => {
+                    let Some(here) = view.mochi() else {
+                        return form.wait();
+                    };
+                    if let Some(first) = first.take() {
+                        let routine = here.known.routines.iter().find(|routine| Some(routine.id) == one);
+                        *plan = Some(routine.map_or_else(|| routines::Plan::new(first), routines::Plan::of));
+                    }
+                    routines::show(form, &here, plan);
                 }
-                rules::writes(form, &here);
-                routines::show(form, &here, plan);
-                triggers::show(form, &here, wakes);
-                connectors::show(form, &here, uses);
-                runs::show(form, &here, pickers);
-                remote::show(form, &here);
-            }
-        });
+                What::Trigger(_, one) => {
+                    let Some(here) = view.mochi() else {
+                        return form.wait();
+                    };
+                    if first.take().is_some() {
+                        wakes.begin(&here, one);
+                    }
+                    triggers::show(form, &here, wakes);
+                }
+                What::Settings(_) => {
+                    let Some(here) = view.mochi() else {
+                        return form.wait();
+                    };
+                    identity(form, &here, dress);
+                    domains::show(form, &here, cards);
+                    if here.profile.builtin.is_none() {
+                        rules::rights(form, &here);
+                    }
+                    rules::writes(form, &here);
+                    routines::show(form, &here, plan);
+                    triggers::show(form, &here, wakes);
+                    connectors::show(form, &here, uses);
+                    runs::show(form, &here, pickers);
+                    remote::show(form, &here);
+                }
+            },
+        );
     }
 }
 
@@ -231,10 +251,15 @@ fn identity(form: &mut Form, here: &Here, dress: &mut Dress) {
         for (field, value) in shuffled.map(|avatar| ("avatar", avatar)).into_iter().chain(written) {
             form.orders.push(head::put(here, json!({ field: value })));
         }
-        let all = [(Standing::Active, words.say(ACTIVE)), (Standing::Paused, words.say(PAUSED))];
-        let all = all.map(|(standing, name)| (standing, name.to_string()));
+        let mut all = vec![(Standing::Active, ACTIVE), (Standing::Paused, PAUSED)];
+        // One that Boite made stays in the list.
+        all.extend(here.profile.builtin.is_none().then_some((Standing::Archived, ARCHIVED)));
+        let all: Vec<_> = all.into_iter().map(|(standing, name)| (standing, words.say(name).to_string())).collect();
         if let Some(standing) = form.pick(words.say(STATUS), "", &all, own.status) {
-            form.orders.push(head::put(here, json!({ "status": standing })));
+            form.orders.push(match standing {
+                Standing::Archived => head::archives(words, here.profile),
+                standing => head::put(here, json!({ "status": standing })),
+            });
         }
         moves::row(form, here);
         builtin::row(form, here);

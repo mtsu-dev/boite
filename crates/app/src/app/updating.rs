@@ -8,7 +8,7 @@ use super::{
 use crate::{
     desk::{
         Wish, diary,
-        update::{Heard, Step},
+        update::{Heard, Phase, Step, Why},
     },
     texts::Text,
 };
@@ -28,10 +28,11 @@ impl App {
 
     fn update_own(&mut self, ctx: &Context, step: Step) {
         let alone = self.is_away(ctx);
-        if let Some(updater) = &mut self.updater {
-            updater.take(step, alone, &self.link);
-        }
-        self.show_update();
+        let Some(updater) = &mut self.updater else { return };
+        let before = updater.state.why.clone();
+        updater.take(step, alone, &self.link);
+        let failed = updater.state.why.clone().filter(|why| before.as_ref() != Some(why));
+        self.show_update(failed);
     }
 
     pub(super) fn updated(&mut self, ctx: &Context, heard: Heard) {
@@ -53,23 +54,28 @@ impl App {
             // Whoever is here did not ask for it.
             self.store.problems.say(self.words.fill(REQUESTED, version));
         }
+        let failed = heard.failed().cloned();
         updater.hear(heard, &self.link);
-        self.show_update();
+        self.show_update(failed);
     }
 
-    fn show_update(&mut self) {
-        let now = self.updater.as_ref().map(|updater| updater.state.clone());
-        let before = std::mem::replace(&mut self.store.update, now);
-        if let (Some(before), Some(now)) = (before, &self.store.update)
-            && before.phase != now.phase
-        {
-            let [from, to] = [before.phase, now.phase].map(|phase| format!("{phase:?}").to_lowercase());
-            diary::note(
-                &self.desk.folder,
-                ("updater", "shell.update.phase"),
-                &format!("the update went from {from} to {to}"),
-                json!({ "phase": to, "from": from, "version": now.version, "currentVersion": now.current }),
-            );
+    /// Has the views see how far it is, and writes that down, with why it `failed`.
+    fn show_update(&mut self, failed: Option<Why>) {
+        let Some(now) = self.updater.as_ref().map(|updater| updater.state.clone()) else { return };
+        let before = self.store.update.replace(now.clone()).map(|before| before.phase);
+        let name = |phase: Phase| format!("{phase:?}").to_lowercase();
+        // What went wrong before this start is that the installer did not do its work.
+        let (from, failed) = before.map_or((name(Phase::Installing), now.why), |from| (name(from), failed));
+        let (version, current) = (&now.version, &now.current);
+        let about = |phase| json!({ "phase": phase, "from": from, "version": version, "currentVersion": current });
+        if let Some(why) = failed {
+            let message = format!("the app update failed while {from}: {why}");
+            diary::fault(&self.desk.folder, ("updater", "shell.update.failed"), &message, about(&from));
+        }
+        if before.is_some_and(|before| before != now.phase) && now.phase != Phase::Failed {
+            let to = name(now.phase);
+            let message = format!("the update went from {from} to {to}");
+            diary::note(&self.desk.folder, ("updater", "shell.update.phase"), &message, about(&to));
         }
     }
 
@@ -86,7 +92,7 @@ impl App {
 
     fn tend_own(&mut self, ctx: &Context) {
         if self.store.update.is_none() {
-            self.show_update();
+            self.show_update(None);
         }
         let Some(updater) = &mut self.updater else { return };
         if self.store.connected {

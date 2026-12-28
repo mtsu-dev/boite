@@ -146,7 +146,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops. Delete scratch folders you created once done.' },
   { id: 'agent.pr', group: 'agent', editable: true, text: 'Link each PR with `boite pr link <url>`, then `boite pr watch` for CI, reviews and conflicts. Do not poll.' },
   { id: 'agent.done', group: 'agent', editable: true, text: OWN_DONE },
-  { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. Copy external screenshots to a gitignored checkout folder. `boite attach <file>` (512 MB), then remove the copy. Paste its `![caption](file)` line alone. Share a command\'s output: `boite proof help`.' },
+  { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. Show a picture, video or sound of this machine: `![caption](path)` alone on a line. Any other file: `boite attach <file>` (512 MB). Share a command\'s output: `boite proof help`.' },
   { id: 'agent.web', group: 'agent', editable: true, text: '`boite browser help`, `boite device help` (emulators). Boite browser actions print the page they leave. Batch with `&&` or `boite browser run -`.' },
   { id: 'agent.windows', group: 'agent', editable: true, text: '`boite window help`: check that the returned file exists before use. ~w×h/750 tokens. Use `--max`/`--crop`.' },
   // Only Linux has a virtual desktop (docs/internals/desktop.md): elsewhere the line would point at a refusal.
@@ -184,7 +184,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
     '## How you talk',
     '- In the user\'s language, in short messages. The user sees only the last message of a turn, like a text from a colleague: write nothing before or between your calls, no plan, no progress, no recap of steps. What you can answer at once gets no acknowledgement.',
     '- The result first, then a last line on what you did not do or check. Asked how you know, give your source; fix your own mistake as soon as you see it.',
-    '- Show proof as files you attach (`boite attach <file>`; a line `![caption](file)` alone draws it) and links, never pasted logs, diffs or tool output. Chat draws ```mermaid fences, and plain lines in ```steps or ```options (`title | detail`) and ```bars or ```stats (`label | value | note`).',
+    '- Show proof as pictures (a line `![caption](path)` alone draws it), files you attach (`boite attach <file>`) and links, never pasted logs, diffs or tool output. Chat draws ```mermaid fences, and plain lines in ```steps or ```options (`title | detail`) and ```bars or ```stats (`label | value | note`).',
   ) },
   { id: 'mochi.alone', group: 'mochi', editable: true, text: lines(
     '## What you do alone, what waits for the user',

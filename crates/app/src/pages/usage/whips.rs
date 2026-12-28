@@ -88,11 +88,11 @@ pub fn show(form: &mut Form, all: &[(Seat, &Tally)]) {
             let model = model_name(form, &one.provider_id, one.model.as_deref());
             let machine = form.view.machines.is_several().then_some(seats[nth]);
             let last = on(form, words.cracked(one.last_at), machine);
-            let first = if nth == 0 { format!("{} · ", words.say(FIRST)) } else { String::new() };
             let ranked = Ranked {
                 provider: &one.provider_id,
                 title: &one.title,
-                under: format!("{first}{model} · {last}"),
+                over: (nth == 0).then(|| words.say(FIRST)),
+                under: format!("{model} · {last}"),
                 more: None,
                 value: words.cracks(one.count),
                 share: one.count as f32 / peak,
@@ -117,6 +117,7 @@ pub fn show(form: &mut Form, all: &[(Seat, &Tally)]) {
             let ranked = Ranked {
                 provider: &one.provider_id,
                 title: model_name(form, &one.provider_id, one.model.as_deref()),
+                over: None,
                 under: form.view.machines.agent(&one.provider_id).into(),
                 more: None,
                 value: words.cracks(one.count),

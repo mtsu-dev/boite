@@ -123,6 +123,12 @@
     catch (error) { store.error = errorText(error); }
   }
 
+  /** With what it would free, until it is on. */
+  const automaticHint = $derived.by(() => {
+    const now = saved?.unlinked === true ? undefined : preview?.automatic;
+    return now && now.sessions > 0 ? `${words.unlinkedAutoHint} ${fill(words.unlinkedAutoFrees, { size: bytes(now.freedBytes), count: String(now.sessions) })}` : words.unlinkedAutoHint;
+  });
+
   const days = (count: number): string => fill(count === 1 ? words.day : words.days, { count: String(count) });
   const cell = (value: number | null): string => value === null ? words.never : value === 0 ? words.atOnce : days(value);
 
@@ -238,7 +244,7 @@
       </div>
     {/if}
     {#if saved !== undefined && store.core?.features?.unlinkedSessions}
-      <SettingField class="always-unlinked" title={words.unlinkedAuto} hint={words.unlinkedAutoHint}>
+      <SettingField class="always-unlinked" title={words.unlinkedAuto} hint={automaticHint}>
         {#snippet control(attributes)}
           <SettingSwitch {...attributes} data-testid="transcript-unlinked-auto" checked={saved.unlinked === true}
             disabled={store.connection !== 'ready'} onchange={event => void compactAlways(event.currentTarget)} />

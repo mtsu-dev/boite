@@ -26,7 +26,7 @@ use egui::{Rect, Sense, Ui, pos2, vec2};
 const EACH: Text = Text("On each machine", "Sur chaque machine");
 const UPDATE_FAILED: Text = Text("Update failed", "Mise à jour échouée");
 const AVAILABLE: Text = Text("Update available", "Mise à jour disponible");
-const CHECKING: Text = Text("Checking", "Vérification");
+pub const CHECKING: Text = Text("Checking", "Vérification");
 const WHEN_FREE: Text = Text(
     "Installs automatically when conversations are free",
     "Installation automatique dès que les conversations se libèrent",

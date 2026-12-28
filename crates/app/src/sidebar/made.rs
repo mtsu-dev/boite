@@ -4,11 +4,11 @@ use super::{Sidebar, parts};
 use crate::{
     app::{Seat, View},
     mochis::hand,
-    order::{Card, Display, Listing, Part, Row, categories},
+    order::{Card, Display, Listing, Part, Row, categories, key, slots},
     store::Store,
 };
 use api::ProjectId;
-use egui::{Rect, Ui};
+use egui::{InputState, Popup, Rect, Ui, Vec2};
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -44,10 +44,21 @@ impl Sidebar {
         if let Some(own) = own { vec![all[own]] } else { all }
     }
 
+    /// Whether everything keeps its place: the pointer is over the list, or over a menu that was opened from it. When
+    /// that menu closed, the pointer has to move away first.
+    fn holds(&self, ui: &Ui, area: Rect) -> bool {
+        let was = self.made.is_some_and(|made| made.4);
+        let rests = || {
+            let away = |input: &InputState| !input.focused || !input.pointer.has_pointer();
+            ui.input(|input| !away(input) && input.pointer.delta() == Vec2::ZERO)
+        };
+        ui.rect_contains_pointer(area) || was && (Popup::is_any_open(ui.ctx()) || rests())
+    }
+
     /// Makes the listing again when it can have changed, or when a minute went by: ages and what was put off.
     pub(super) fn refresh<'a>(&mut self, ui: &Ui, view: &View<'a>, area: Rect) {
         let minute = ui.input(|input| (input.time / 60.0) as u64);
-        let held = ui.rect_contains_pointer(area);
+        let held = self.holds(ui, area);
         // Which projects are folded also goes with what is on screen, and with what is written and not sent.
         let parts =
             |store: &Store| (store.version, store.is_told(), store.here, store.unsent.len(), store.drafts.len());
@@ -61,12 +72,21 @@ impl Sidebar {
         if !is_same {
             let still = held && self.made.is_some_and(|made| (made.1, made.2) == (from.1, from.2));
             let machines = self.machines(view);
+            // What an earlier window folded went by the id that a category has on its machine.
+            for one in view.machines.stores().flat_map(|(_, store)| &store.categories) {
+                if self.kept.shut.remove(&one.id) {
+                    self.kept.shut.insert(key(&one.name));
+                }
+            }
             let told = |all: &[(Seat, &'a Store)]| {
                 all.iter().filter(|(_, store)| store.is_told()).copied().collect::<Vec<_>>()
             };
             let mut listing = Listing::of_all(&told(&machines), from.1);
             if from.1.own_order {
-                listing.sort(&self.kept.order, &categories(machines.iter().map(|(_, store)| *store)));
+                listing.sort(
+                    &self.kept.order,
+                    &categories(machines.iter().map(|(_, store)| *store), view.machines.categories),
+                );
             }
             self.mochis.read(view, &machines, &listing.crews);
             self.listing = if still { listing.held(&self.listing) } else { listing };
@@ -136,6 +156,7 @@ impl Sidebar {
             return;
         }
         order.swap(from, to);
+        let order = slots(&self.kept.order, &order);
         (self.kept.order, self.kept.display.own_order, self.made) = (order, true, None);
     }
 

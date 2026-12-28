@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import { workingChildren } from '@boite/contracts';
+import { workingChildren, type DelegatedAgent } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import AgentDock from './AgentDock.svelte';
@@ -21,8 +21,9 @@ afterEach(async () => {
 
 const line = () => document.querySelector<HTMLElement>('[data-testid=agent-dock]');
 const label = () => document.querySelector('[data-testid=agent-dock-label]')?.textContent;
-/** The names the line lists, in muted ink after the counts (whole here: tests have no ResizeObserver, so word-fit never cuts). */
-const names = () => (document.querySelector('[data-testid=agent-dock-names]')?.textContent ?? '').split(', ').filter(Boolean);
+/** The names of those the line counts, in the tooltip of its marks. */
+const names = () => (document.querySelector<HTMLElement>('[data-testid=agent-dock-names]')?.title ?? '').split(', ').filter(Boolean);
+const marks = () => document.querySelectorAll('[data-testid=agent-dock-mark]').length;
 const stop = () => document.querySelector<HTMLButtonElement>('[data-testid=agent-dock-stop]');
 
 test('a subagent between turns stays visible through PR checks and the merge queue, then leaves', async () => {
@@ -32,7 +33,8 @@ test('a subagent between turns stays visible through PR checks and the merge que
   await store.connect();
   await store.open('t-trace');
   component = mount(AgentDock, { target: document.body, props: { store, threadId: 't-trace' } });
-  await vi.waitFor(() => expect(line()?.dataset.count).toBe('2'));
+  // Two subagents, and the two steps at work of its workflow.
+  await vi.waitFor(() => expect(line()?.dataset.count).toBe('4'));
   const child = store.delegation!.agents.find(agent => agent.thread.id === 't-team-done')!;
   const counted = () => workingChildren([child.thread]).get('t-trace');
   child.thread.requestSince = Date.now() - 10_000;
@@ -79,7 +81,8 @@ test('a running workflow puts the waiting line up by name, and Stop stops it', a
   store.workflows = [{ ...run!, rootThreadId: 't-native', status: 'running', createdAt: Date.now() - 62_000, nodes: [] }];
   await tick();
   expect(line()?.dataset.runs).toBe('1');
-  expect(label()).toBe('Waiting on 1 workflow');
+  // The only one is told by its name.
+  expect(label()).toBe(run!.name);
   expect(names()).toEqual([run!.name]);
   const control = vi.spyOn(store, 'controlWorkflow').mockResolvedValue(true);
   // Stopping a run asks first, as the run's own Stop does: Cancel stops nothing.
@@ -110,8 +113,8 @@ test('a memory pass another machine names leaves this machine\'s subagent of the
   await store.open(child.parentThreadId!);
   component = mount(AgentDock, { target: document.body, props: { store, threadId: child.parentThreadId! } });
   const count = () => line()?.dataset.count;
-  // The running child and the one waiting on its background run, each counted.
-  await vi.waitFor(() => expect(count()).toBe('2'));
+  // The running child, the one waiting on its background run and the two steps of its workflow, each counted.
+  await vi.waitFor(() => expect(count()).toBe('4'));
   // Another machine's snapshot: its agent's memory pass happens to carry the same thread id.
   const snapshot = new FakeAgents(() => {}).snapshot();
   const other = { client: { call: vi.fn().mockResolvedValue({ ...snapshot, status: [{ agentId: 'agt-elsewhere', threadId: 'elsewhere', state: 'idle', memory: { threadId: child.id, status: 'running', summary: null, at: 1 } }] }), on: () => () => {} } } as unknown as Store;
@@ -119,9 +122,9 @@ test('a memory pass another machine names leaves this machine\'s subagent of the
   try {
     await view.refresh();
     await tick();
-    expect(count()).toBe('2');
-    // Its two subagents, then its running workflow.
-    expect(names()).toHaveLength(3);
+    expect(count()).toBe('4');
+    // Its running workflow is no fifth one.
+    expect(names()).toHaveLength(4);
   } finally { view.close(); }
 });
 
@@ -134,18 +137,17 @@ test('the work a thread waits on reads "Waiting on N" with its names, and Stop s
   await store.open(parent);
   const props = $state({ store, threadId: parent, open: false });
   component = mount(AgentDock, { target: document.body, props });
-  await vi.waitFor(() => expect(line()?.dataset.count).toBe('2'));
-  // Two subagents and the workflow it started.
+  await vi.waitFor(() => expect(line()?.dataset.count).toBe('4'));
+  // Two subagents and the two steps at work of the workflow it started.
   expect(line()?.dataset.runs).toBe('1');
-  expect(label()).toBe('Waiting on 3 subagents and workflows');
+  expect(label()).toBe('Waiting on 4 subagents');
   // Stop names its reach, and its tooltip that the agent itself goes on.
   expect(stop()?.textContent?.trim()).toBe('Stop all');
   expect(stop()?.title).toBe('Stops the subagents and workflows this conversation waits on. The agent itself is not stopped.');
-  const titles = [...store.delegation!.agents.map(agent => agent.thread.title), ...store.workflowsOf(parent).map(run => run.name)];
-  // Every one of them by name, never a count alone; its tooltip holds them whole.
-  expect(names()).toHaveLength(3);
-  for (const name of names()) expect(titles).toContain(name);
-  expect(document.querySelector<HTMLElement>('[data-testid=agent-dock-names]')?.title).toBe(names().join(', '));
+  const titles = [...store.delegation!.agents.map(agent => agent.thread.title), ...store.workflowsOf(parent).flatMap(run => run.nodes.map(node => node.title))];
+  // Every one of them by name in the tooltip, never a count alone.
+  expect(names()).toHaveLength(4);
+  for (const name of names()) expect(titles).toContain(name.split(' · ')[0]);
   // Without a strip to fold into, the line still offers the panel and Stop.
   expect(document.querySelector('[data-testid=agent-dock] [aria-expanded]')).toBeNull();
   expect([...document.querySelectorAll<HTMLButtonElement>('[data-testid=agent-dock] button')].map(button => button.dataset.testid)).toEqual(['agent-dock-panel', 'agent-dock-stop']);
@@ -157,9 +159,12 @@ test('the work a thread waits on reads "Waiting on N" with its names, and Stop s
   waiting.thread.effort = null;
   props.open = true;
   await tick();
-  expect([...document.querySelectorAll('[data-testid=agent-dock-model]')].map(node => node.textContent)).toEqual(['Opus 5.5']);
-  expect([...document.querySelectorAll('[data-testid=agent-dock-effort]')].map(node => node.textContent)).toEqual(['Medium']);
-  expect([...document.querySelectorAll<HTMLElement>('[data-testid=agent-dock-effort]')].map(node => node.title)).toEqual(['Reasoning level: Medium']);
+  // The workflow's steps have their own rows.
+  const told = (what: string) => [...document.querySelectorAll('[data-testid=agent-dock-row]')].filter(row => [running, waiting].some(agent => agent.thread.title === row.getAttribute('title')))
+    .flatMap(row => [...row.querySelectorAll<HTMLElement>(`[data-testid=agent-dock-${what}]`)]);
+  expect(told('model').map(node => node.textContent)).toEqual(['Opus 5.5']);
+  expect(told('effort').map(node => node.textContent)).toEqual(['Medium']);
+  expect(told('effort').map(node => node.title)).toEqual(['Reasoning level: Medium']);
 
   // At the root, one call stops every subagent of the team.
   const stopAll = vi.spyOn(store, 'stopDelegatedAgent').mockResolvedValue();
@@ -188,14 +193,17 @@ test('the line names its count and View in words, unfolds its rows over itself, 
   await store.open(parent);
   const props = $state({ store, threadId: parent, open: false, ontoggle: () => { props.open = !props.open; } });
   component = mount(AgentDock, { target: document.body, props });
-  await vi.waitFor(() => expect(line()?.dataset.count).toBe('2'));
+  await vi.waitFor(() => expect(line()?.dataset.count).toBe('4'));
   const fold = document.querySelector<HTMLButtonElement>('[data-testid=composer-foot-fold]')!;
   // Cut short on a narrow line, the count keeps its whole words in the tooltip.
-  expect(fold.title).toBe('Waiting on 3 subagents and workflows · Show each one');
+  expect(fold.title).toBe('Waiting on 4 subagents · Show each one');
   const view = document.querySelector<HTMLButtonElement>('[data-testid=agent-dock-panel]')!;
   expect(view.textContent?.trim()).toBe('View subagents');
   store.delegation!.agents.find(agent => agent.thread.id === 't-team-waiting')!.needsInput = [{} as never];
 
+  await tick();
+  // Folded, the line says that one of them asks.
+  expect(line()!.querySelector('[data-testid=agent-dock-asks]')!.getAttribute('aria-label')).toBe('Needs you');
   fold.click();
   await tick();
   const rows = document.querySelector<HTMLElement>('[data-testid=agent-dock-rows]')!;
@@ -219,7 +227,7 @@ test('a command\'s own agent keeps the line up without a Stop that could never r
   await vi.waitFor(() => expect(store.delegation?.nativeAgents.length).toBeGreaterThan(0));
   store.delegation!.nativeAgents = [{ id: 'cli-1', toolId: 'cli-1', name: 'Count the parser lines', status: 'running', startedAt: Date.now(), source: 'process' }];
   await tick();
-  expect(label()).toBe('Waiting on 1 subagent');
+  expect(label()).toBe('Count the parser lines');
   expect(names()).toEqual(['Count the parser lines']);
   expect(stop()).toBeNull();
   // A provider's own subagent runs inside the turn: Stop ends that turn.
@@ -231,4 +239,61 @@ test('a command\'s own agent keeps the line up without a Stop that could never r
   stop()!.click();
   await tick();
   expect(turn).toHaveBeenCalledTimes(1);
+});
+
+test('a workflow\'s steps count as subagents, the workflow does not, and the number is the badge\'s as they end one by one', async () => {
+  client = new FakeClient({ delayMs: 0, delegationDemo: true });
+  store = new Store();
+  store.attach(client);
+  await store.connect();
+  const parent = store.threads.find(thread => thread.id === 't-team-running')!.parentThreadId!;
+  await store.open(parent);
+  const props = $state({ store, threadId: parent, open: false, ontoggle: () => { props.open = !props.open; } });
+  component = mount(AgentDock, { target: document.body, props });
+  await vi.waitFor(() => expect(store.workflowsOf(parent).length).toBeGreaterThan(0));
+  const [sample] = store.delegation!.agents.filter(agent => agent.thread.id === 't-team-running');
+  const child = (id: string, title: string) => ({ ...structuredClone($state.snapshot(sample!.thread)), id, title, parentThreadId: parent, status: 'running' as const, backgroundWait: null, openQuestions: 0, pullRequestWatches: [] });
+  const loose = ['a', 'b', 'c', 'd'].map(id => child(`t-loose-${id}`, `Loose ${id}`));
+  // Its turn ended on a command that will wake it: still at work, in a word of its own.
+  const waits = { ...child('t-waits', 'Waits for the build'), status: 'idle' as const, backgroundWait: { state: 'waiting' as const, for: 'the build', since: Date.now() } };
+  const stepRows = Array.from({ length: 7 }, (_, index) => child(`t-step-${index}`, `Step ${index}`));
+  const run = structuredClone($state.snapshot(store.workflowsOf(parent)[0]!));
+  const node = run.nodes[0]!;
+  const instance = { ...node.instances[0]!, label: '', providerId: sample!.thread.providerId, status: 'running' as const, startedAt: Date.now(), finishedAt: null };
+  store.workflows = [{
+    ...run, name: 'Port the screens', status: 'running',
+    nodes: stepRows.map((row, index) => ({ ...node, id: `n${index}`, title: row.title, after: [], status: 'running' as const, finishedAt: null, instances: [{ ...instance, key: `n${index}`, threadId: row.id }] }))
+  }];
+  store.delegation!.nativeAgents = [];
+  store.delegation!.agents = [...loose, waits].map(thread => ({ ...structuredClone($state.snapshot(sample!)) as DelegatedAgent, thread: thread as DelegatedAgent['thread'], needsInput: [] }));
+  const rows = new Map(stepRows.map(row => [row.id as string, row]));
+  const rowOf = store.rowOf.bind(store);
+  const state = $state({ at: 0 });
+  vi.spyOn(store, 'rowOf').mockImplementation(id => (void state.at, rows.get(id)) ?? rowOf(id));
+  state.at += 1;
+  await tick();
+  const badge = () => workingChildren([...store.delegation!.agents.map(agent => agent.thread), ...rows.values()]).get(parent)?.count;
+  const same = (count: number) => { expect(badge()).toBe(count); expect(label()).toBe(`Waiting on ${count} subagents`); expect(line()?.dataset.count).toBe(String(count)); };
+  same(12);
+  // Twelve of one provider: one mark, never twelve.
+  expect(marks()).toBe(1);
+
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-foot-fold]')!.click();
+  await tick();
+  const shown = [...document.querySelectorAll<HTMLElement>('[data-testid=agent-dock-row]')];
+  expect(shown.map(row => row.title)).toEqual(['Port the screens', ...stepRows.map(row => row.title), ...loose.map(row => row.title), 'Waits for the build']);
+  const state0 = (row: HTMLElement) => row.querySelector('[data-testid=agent-dock-state]')?.textContent;
+  expect(state0(shown[0]!)).toBe('0 of 7 done');
+  expect(state0(shown.at(-1)!)).toBe('Waiting');
+
+  const end = async (index: number) => {
+    rows.set(`t-step-${index}`, { ...rows.get(`t-step-${index}`)!, status: 'idle' as never });
+    Object.assign(store.workflows[0]!.nodes[index]!, { status: 'done' });
+    state.at += 1;
+    await tick();
+  };
+  await end(0);
+  same(11);
+  expect(state0(document.querySelector('[data-testid=agent-dock-row]')!)).toBe('1 of 7 done');
+  for (let index = 1; index < 7; index += 1) { await end(index); same(11 - index); }
 });

@@ -19,7 +19,7 @@ use crate::{
     form,
     habits::Control,
     pages::Page,
-    sheet::{Look, Setter, press},
+    sheet::{Look, Setter, ink, press},
     texts::{CUSTOMIZE, HIDE_BUTTON, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon, raised},
 };
@@ -269,7 +269,7 @@ pub fn turned(ui: &mut Ui, set: &Setter, on: bool, (mark, name): (char, &str), a
     let line = lines(ui, set, (Some(mark), None, set.theme.foreground), name, None, SWITCH.x);
     line.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name));
     let place = Rect::from_center_size(line.rect.right_center() - vec2(END + SWITCH.x / 2.0, 0.0), SWITCH);
-    let way = ui.ctx().animate_bool_with_time(line.id, on, 0.15);
+    let way = crate::motion::turn(ui.ctx(), line.id, on);
     form::track(ui.painter(), set.theme, place, way);
     line.on_hover_text(about).clicked()
 }
@@ -288,7 +288,7 @@ pub fn small(ui: &Ui, set: &Setter, id: Id, center: egui::Pos2, mark: char, name
 pub fn bare(ui: &Ui, set: &Setter, id: Id, center: egui::Pos2, mark: char, name: &str) -> Response {
     let place = Rect::from_center_size(center, vec2(30.0, 30.0));
     let pressed = press(ui, id, place, name, Look::Bare, set.theme);
-    let ink = if pressed.hovered() { set.theme.foreground } else { set.theme.muted };
+    let ink = ink(ui, &pressed, set.theme);
     let mark = set.icon(mark, 16.0, ink);
     ui.painter().galley(center - mark.size() / 2.0, mark, ink);
     pressed
@@ -302,7 +302,7 @@ pub fn slight(ui: &Ui, set: &Setter, id: Id, center: egui::Pos2, mark: (char, f3
 /// The same for one that says more than its name under the pointer.
 pub fn faint(ui: &Ui, set: &Setter, id: Id, center: egui::Pos2, (mark, size): (char, f32), name: &str) -> Response {
     let pressed = press(ui, id, Rect::from_center_size(center, vec2(30.0, 30.0)), name, Look::Bare, set.theme);
-    let ink = if pressed.hovered() { set.theme.foreground } else { set.theme.muted };
+    let ink = ink(ui, &pressed, set.theme);
     let mark = set.icon(mark, size, ink);
     ui.painter().galley(center - mark.size() / 2.0, mark, ink);
     pressed

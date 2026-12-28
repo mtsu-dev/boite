@@ -1,30 +1,37 @@
 //! The list of the subagents and of the workflows: those at work, then those that ended, then the agents that run inside
 //! the one of the conversation.
 
-use super::{Agents, RUN, WAKE, run::control, said};
+use super::{
+    Agents, RUN, WAKE,
+    looks::{self, Drawn, Looks, Span},
+    run::control,
+    said::{self, Worked},
+};
 use crate::{
     app::{Order, Shown, View},
+    crew::{self, Tone},
     desk::sure::Sure,
     order::{self, State},
     panel::{
         Wish,
-        page::{Mark, Row, Rows},
+        page::{Row, Rows},
     },
-    row,
     sheet::{Act, Sign},
-    team::{self, STOP_ONE},
-    texts::{AT_WORK, NO_LONGER, PAUSE, RESULT, RESUME, RETRY, STOP, Text},
+    team::{self, Doing, STOP_ONE},
+    texts::{PAUSE, RESULT, RESUME, RETRY, STOP, Text},
     theme::icon,
     words::Words,
 };
 use api::{
     ThreadId, Time,
+    context::ContextMode,
     messages::NativeStatus,
     team::{Child, Native, NativeSource, Need},
     threads::{BackgroundWait, Interruption, Thread},
-    turns::Turn,
+    turns::TurnStatus,
     workflows::{Action, Run, RunStatus, StepStatus},
 };
+use egui::Color32;
 
 const ANSWER_IN: Text = Text("Open {} to answer", "Ouvrir {} pour répondre");
 const NONE_YET: Text = Text(
@@ -37,7 +44,13 @@ pub const MAY_START: Text = Text(
 );
 const NO_MATCH: Text =
     Text("No subagent or run matches the filter.", "Aucun sous-agent ni aucune exécution ne correspond au filtre.");
-pub const PAUSED_ONES: Text = Text("{} paused", "{} en pause");
+const AT_WORK: Text = Text("{} at work", "{} au travail");
+const PAUSED_ONES: Text = Text("{} paused", "{} en pause");
+const ACTIVE: Text = Text("Active", "En cours");
+const ENDED: Text = Text("Ended", "Plus en cours");
+const WAITING: Text = Text("Waiting", "En attente");
+const WAITS_ON: Text = Text("Waiting on {}", "Attend\u{a0}: {}");
+const INTERRUPTED: Text = Text("Interrupted", "Interrompu");
 const LOSES_RUN: Text = Text(
     "Running steps are stopped and the rest never starts. Finished steps keep their results.",
     "Les étapes en cours s'arrêtent et les suivantes ne démarrent pas. Les étapes finies gardent leurs résultats.",
@@ -60,9 +73,6 @@ const SAYS_WAKE: Text = Text(
     "Your background work ({what}) ended without waking you: {}. Check how it ended, then finish your task.",
     "Ton travail en arrière-plan ({what}) s'est arrêté sans te réveiller\u{a0}: {}. Vérifie comment il s'est terminé, puis finis ta tâche.",
 );
-const CUT_SHORT: Text =
-    Text("{what} ended without reporting back: {}", "{what} s'est terminé sans rendre de résultat\u{a0}: {}");
-const RUN_LINE: Text = Text("{steps} · started {}", "{steps} · lancé {}");
 const RUN_TIP: Text = Text("{name} · started {} · ID {id}", "{name} · lancé le {} · ID {id}");
 const ONE_DONE: Text = Text("{done} of {total} done", "{done} sur {total} faite");
 const MANY_DONE: Text = Text("{done} of {total} done", "{done} sur {total} faites");
@@ -72,20 +82,9 @@ const AWAY: Text = Text(
     "{} n'est pas connectée ici. Connectez-la dans Réglages, Machines et mises à jour pour ouvrir ce sous-agent.",
 );
 
-/// Why the work of a subagent ended without waking it.
-const fn why(reason: Interruption) -> Text {
-    match reason {
-        Interruption::Error => Text("the task failed", "la tâche a échoué"),
-        Interruption::Cancelled => Text("the task was cancelled", "la tâche a été annulée"),
-        Interruption::NoLongerReported => Text("its process ended", "son processus s'est arrêté"),
-        Interruption::SessionEnded => Text("the agent was stopped", "l'agent a été arrêté"),
-        Interruption::CoreRestarted => Text("Boite or the PC restarted", "Boite ou le PC a redémarré"),
-    }
-}
-
 /// What a subagent is told for it to go on after such an end.
 pub fn wakes(words: &Words, what: &str, reason: Interruption) -> String {
-    words.fill(SAYS_WAKE, words.say(why(reason))).replace("{what}", what)
+    words.fill(SAYS_WAKE, words.say(team::why(reason))).replace("{what}", what)
 }
 
 /// One subagent as it is in the list, or what is known here of one on another machine.
@@ -101,6 +100,8 @@ pub struct Listing<'a> {
     over: Vec<One<'a>>,
     live: Vec<&'a Run>,
     ended: Vec<&'a Run>,
+    /// How the steps of the workflows stand: each is a subagent as well, and has its place in the workflow.
+    steps: Vec<State>,
     is_filtered: bool,
 }
 
@@ -123,35 +124,59 @@ impl<'a> Listing<'a> {
             (thread, child, order::Row::one(view.store, thread))
         });
         let known = known.filter(|(thread, ..)| is_sought(&thread.title));
-        let (busy, mut over): (Vec<_>, Vec<_>) =
-            known.partition(|(.., row)| row.state.is_busy() || row.state == State::Waits);
+        let (busy, mut over): (Vec<_>, Vec<_>) = known.partition(|(.., row)| row.state.goes_on());
         over.sort_by_key(|(thread, child, _)| std::cmp::Reverse(ended(thread, child).0));
         let (live, ended) = runs.iter().filter(|run| is_sought(&run.name)).partition(|run| is_live(run));
         let (here, words) = (view.shown.thread(), view.set.words);
-        Self { root, here, words, busy, over, live, ended, is_filtered: !sought.is_empty() }
+        let is_step = |thread: &&Thread| {
+            root.is_some_and(|root| here == Some(root) && thread.parent_thread_id == Some(root))
+                && !thread.archived
+                && children.iter().all(|(known, _)| known.id != thread.id)
+        };
+        let steps = view.store.threads.iter().filter(is_step);
+        let steps = steps.map(|thread| order::Row::of(thread, &[]).state).collect();
+        Self { root, here, words, busy, over, live, ended, steps, is_filtered: !sought.is_empty() }
     }
 
-    pub fn count(&self, state: team::State) -> usize {
-        let runs = |status| self.live.iter().chain(&self.ended).filter(|run| run.status == status).count();
-        let over = |is: fn(&State) -> bool| self.over.iter().filter(|(.., row)| is(&row.state)).count();
-        let waits = self.busy.iter().filter(|(.., row)| row.state == State::Waits).count();
-        match state {
-            team::State::Works => self.busy.len() - waits + runs(RunStatus::Running),
-            team::State::Waits => waits,
-            team::State::Failed => over(|state| *state == State::Failed) + runs(RunStatus::Failed),
-            team::State::Stopped => over(|state| *state == State::Stopped) + runs(RunStatus::Stopped),
-            team::State::Done => over(|state| !matches!(state, State::Failed | State::Stopped)) + runs(RunStatus::Done),
+    /// How many go on, the steps of the workflows with them: the row of the conversation counts the same.
+    fn working(&self) -> usize {
+        self.busy.len() + self.steps.iter().filter(|state| state.goes_on()).count()
+    }
+
+    /// How many there are of each kind, in words: those at work, then how the others ended.
+    pub fn counts(&self) -> Vec<String> {
+        let words = self.words;
+        let ended = self.over.iter().map(|(thread, child, row)| Ending::of(thread, child, row.state));
+        let runs = self.ended.iter().map(|run| match run.status {
+            RunStatus::Failed => Ending::Failed,
+            RunStatus::Stopped => Ending::Stopped,
+            RunStatus::Running | RunStatus::Paused | RunStatus::Done => Ending::Done,
+        });
+        let (mut done, mut failed, mut stopped) = (0, 0, 0);
+        for ending in ended.chain(runs) {
+            *match ending {
+                Ending::Done => &mut done,
+                Ending::Failed => &mut failed,
+                Ending::Stopped | Ending::Interrupted => &mut stopped,
+            } += 1;
         }
+        let paused = self.live.iter().filter(|run| run.status == RunStatus::Paused).count();
+        let mut said: Vec<_> = [(AT_WORK, self.working()), (PAUSED_ONES, paused)]
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(text, count)| words.fill(text, count))
+            .collect();
+        let ends = [(team::State::Done, done), (team::State::Failed, failed), (team::State::Stopped, stopped)];
+        said.extend(ends.into_iter().filter(|(_, count)| *count > 0).map(|(state, count)| words.count(state, count)));
+        said
     }
 
-    pub fn paused(&self) -> usize {
-        self.live.iter().filter(|run| run.status == RunStatus::Paused).count()
-    }
-
-    /// Asks before it stops all of them, when there are any.
+    /// Asks before it stops all of them, when there are any. Their workflows are held until they are resumed.
     pub fn stop(&self) -> Option<Order> {
         let busy: Vec<_> = self.busy.iter().map(|(thread, ..)| (thread.id, &*thread.title)).collect();
-        (!busy.is_empty()).then(|| team::stop(self.words, self.root?, &busy, true).into())?
+        let runs = self.live.iter().any(|run| run.status == RunStatus::Running);
+        let root = self.root.filter(|_| runs || !busy.is_empty())?;
+        Some(team::stop(self.words, root, &busy, true))
     }
 
     pub fn show(self, rows: &mut Rows, view: &View, all: &Agents) {
@@ -160,6 +185,9 @@ impl<'a> Listing<'a> {
             rows.words(refused, view.set.theme.danger);
         }
         let (busy, over) = (self.busy.len() + self.live.len(), self.over.len() + self.ended.len());
+        // The rows of the first part are those at work and their workflows: its number is that of those at work.
+        let works = self.working();
+        let at_work = if self.is_filtered || works == 0 { busy } else { works };
         if busy + over == 0 && all.natives.is_empty() {
             let is_on = all.config.as_ref().is_none_or(|config| config.enabled);
             let none = if self.is_filtered {
@@ -171,12 +199,16 @@ impl<'a> Listing<'a> {
             };
             return rows.blank(words.say(none));
         }
-        for (name, count, runs, members) in
-            [(AT_WORK, busy, self.live, self.busy), (NO_LONGER, over, self.ended, self.over)]
-        {
-            if count > 0 && rows.section(words.say(name), count) {
+        let parts = [(ACTIVE, at_work, self.live, self.busy), (ENDED, over, self.ended, self.over)];
+        let mut is_first = true;
+        for (name, count, runs, members) in parts {
+            if runs.len() + members.len() == 0 {
+                continue;
+            }
+            if looks::part(rows, words.say(name), count, std::mem::take(&mut is_first)) {
                 for thread in self.here.iter().flat_map(|here| runs.iter().map(move |run| (*here, *run))) {
-                    rows.row(workflow(view, thread));
+                    let row = workflow(rows, view, thread);
+                    rows.row(row);
                 }
                 for (thread, child, row) in &members {
                     let stop = self.root.map(|root| team::stop(words, root, &[(thread.id, &thread.title)], false));
@@ -187,8 +219,8 @@ impl<'a> Listing<'a> {
         if !self.is_filtered {
             let is_process = |native: &&Native| native.source == Some(NativeSource::Process);
             let (commands, inside): (Vec<_>, Vec<_>) = all.natives.iter().partition(is_process);
-            natives(rows, view, (OF_PROVIDER, NO_RESULT), &inside);
-            natives(rows, view, (OF_COMMAND, IN_OUTPUT), &commands);
+            natives(rows, view, (OF_PROVIDER, NO_RESULT), &inside, is_first);
+            natives(rows, view, (OF_COMMAND, IN_OUTPUT), &commands, is_first && inside.is_empty());
         }
     }
 }
@@ -212,15 +244,49 @@ pub fn span(words: &Words, from: Time, to: Time) -> String {
     words.lasted((to.0 - from.0).max(0) as f32 / 1000.0)
 }
 
-/// How long a turn took and what it used.
-fn took(view: &View, turn: &Turn) -> String {
-    let words = view.set.words;
-    let time = turn.started_at.zip(turn.finished_at).map(|(from, to)| span(words, from, to));
-    let used = turn
-        .usage
-        .as_ref()
-        .map(|usage| words.fill(said::TOKENS, words.short(usage.input_tokens + usage.output_tokens)));
-    [time, used].into_iter().flatten().collect::<Vec<_>>().join(", ")
+/// How one that is not at work ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Done,
+    Failed,
+    Stopped,
+    /// What it waited for ended without waking it.
+    Interrupted,
+}
+
+impl Ending {
+    fn of(thread: &Thread, child: &Child, state: State) -> Self {
+        let last = child.last_turn.as_ref().map(|turn| turn.status);
+        match (&thread.background_wait, last) {
+            (Some(BackgroundWait::Interrupted { .. }), _) => Self::Interrupted,
+            (_, Some(TurnStatus::Error)) => Self::Failed,
+            (_, Some(TurnStatus::Stopped)) => Self::Stopped,
+            _ if state == State::Failed => Self::Failed,
+            _ if state == State::Stopped => Self::Stopped,
+            _ => Self::Done,
+        }
+    }
+
+    /// What its row says of it, and whether that is bad news. Under the ones that ended, done goes without saying.
+    fn says(self, words: &Words) -> Option<(&'static str, bool)> {
+        Some(match self {
+            Self::Done => return None,
+            Self::Failed => (words.stands(team::State::Failed), true),
+            Self::Stopped => (words.stands(team::State::Stopped), false),
+            Self::Interrupted => (words.say(INTERRUPTED), true),
+        })
+    }
+}
+
+/// What a subagent started without, in the badge beside its model.
+fn context(words: &Words, mode: &ContextMode) -> String {
+    let label = words.say(match &*mode.label {
+        "light" => Text("Light", "Léger"),
+        "neutral" => Text("Neutral", "Neutre"),
+        _ => Text("Custom", "Sur mesure"),
+    });
+    let has_rules = mode.rules.as_ref().is_some_and(|rules| !rules.is_empty());
+    if has_rules { format!("{label} + {}", words.say(Text("rules", "règles"))) } else { label.into() }
 }
 
 fn member(
@@ -236,95 +302,163 @@ fn member(
         Need::Permission { tool_name, description, .. } => description.as_ref().unwrap_or(tool_name).clone(),
     });
     let there = child.machine.as_ref().map(|machine| machine.name.as_str());
-    let runs = [Some(row::model(view.store, thread)), thread.effort.as_deref()];
-    let stands = words.state(row.state).filter(|_| row.since.is_none()).map(str::to_string);
-    let worked = child.last_turn.as_ref().map(|turn| took(view, turn)).filter(|took| !took.is_empty());
-    let end = [stands, worked].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let chosen = (thread.model.as_deref(), thread.effort.as_deref());
+    let (model, effort) = crew::runs_on(view.store, words, &thread.provider_id, chosen);
+    let model = model.unwrap_or_else(|| view.store.agent(&thread.provider_id).into());
+    let context = thread.context_mode.as_ref().map(|mode| context(words, mode));
+
+    let is_active = row.state.goes_on();
+    let ending = Ending::of(thread, child, row.state);
+    let outcome = match row.state {
+        State::Awaits(_) => Some((words.say(WAITING), false)),
+        _ if is_active => None,
+        _ => ending.says(words),
+    };
+    let last = child.last_turn.as_ref();
+    let from = last.map_or(thread.created_at, |turn| turn.started_at.unwrap_or(turn.queued_at));
+    let time = if is_active {
+        Some(Span::Since(from))
+    } else {
+        let to = match &thread.background_wait {
+            Some(BackgroundWait::Interrupted { at, .. }) => Some(*at),
+            _ => last.and_then(|turn| turn.finished_at),
+        };
+        to.map(|to| Span::Lasted(span(words, from, to)))
+    };
+    let tokens = last.and_then(|turn| turn.usage.as_ref()).map(|usage| usage.tokens()).filter(|used| *used > 0);
+    let tokens = tokens.map(|used| words.fill(said::TOKENS, words.short(used)));
+
+    // The rest of what it says is told with its name, for who cannot see it.
+    let stands = outcome.map(|(said, _)| said).or(words.state(row.state).filter(|_| is_active));
+    let lasted = match &time {
+        Some(Span::Lasted(time)) => Some(time.clone()),
+        Some(Span::Since(_)) | None => None,
+    };
+    let end = [stands.map(str::to_string), lasted, tokens.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let on = there.map(|name| words.fill(RUNS_ON, name));
-    let task: String = child.task.chars().take(600).collect();
+    let under = [Some(model.clone()), effort.clone(), context.clone(), on].into_iter().flatten();
+    let under = under.collect::<Vec<_>>().join(", ");
+
+    let quiet = Color32::TRANSPARENT;
+    let chips = [
+        effort.map(|effort| (effort, theme.surface_3, quiet)),
+        context.map(|context| (context, theme.accent_soft, theme.edge)),
+        there.map(|name| (name.to_owned(), quiet, theme.border)),
+    ];
+    let tone = match row.state {
+        State::Queued => Tone::Queued,
+        State::Waits => Tone::Waits,
+        _ => Tone::Works,
+    };
+    let provider = &thread.provider_id;
+    let looks = Looks {
+        sign: Some(Sign::Framed(provider.clone(), view.store.agent(provider).into())),
+        tone: is_active.then_some(tone),
+        title: &thread.title,
+        under: model,
+        chips: chips.into_iter().flatten().collect(),
+        outcome,
+        time,
+        tokens,
+    };
     // It opens where it works, which this window does not show.
     let open = there.is_none().then_some(Order::Show(Shown::Thread(thread.id)));
+    let mut drawn = Drawn::new(view.set, rows.wide, looks);
+    let mut after = Vec::new();
+    match (&thread.background_wait, row.state) {
+        (Some(BackgroundWait::Waiting { r#for, since, .. }), State::Awaits(_)) => {
+            let what = words.fill(WAITS_ON, r#for);
+            drawn.waits(&what, *since);
+            after.push(what);
+        }
+        // What it left running has no name.
+        (_, State::Awaits(what)) => after.push(words.doing(Some(&Doing::Awaits(what)))),
+        (Some(BackgroundWait::Interrupted { r#for, reason, .. }), _) => {
+            let why = team::cut_short(words, r#for, *reason);
+            drawn.note(&why, theme.danger);
+            after.push(why);
+        }
+        _ => {}
+    }
+    if let Some(name) = there {
+        drawn.note(&words.fill(AWAY, name), theme.muted);
+    }
+    if let Some(need) = &need {
+        drawn.asks(need, &words.fill(ANSWER_IN, &thread.title), open.clone());
+    }
+    let error = last.and_then(|turn| turn.error.as_ref()).filter(|_| row.state == State::Failed);
+    if let Some(error) = error {
+        drawn.gave(rows, &format!("why {}", thread.id), words.say(FAILING), &words.kept(error));
+    } else if let Some(result) = child.result.as_ref().filter(|result| !result.trim().is_empty()) {
+        let key = child.result_ref.map_or_else(|| format!("result {}", thread.id), |of| of.turn_id.to_string());
+        let whole = all.whole.get(&key).filter(|whole| !whole.is_empty()).unwrap_or(result);
+        drawn.gave(rows, &key, words.say(RESULT), whole);
+    }
+    let task: String = child.task.chars().take(600).collect();
     rows.row(Row {
-        mark: Some(Mark::Sign(Sign::Agent(thread.provider_id.clone(), view.store.agent(&thread.provider_id).into()))),
         title: thread.title.clone(),
-        under: runs.into_iter().flatten().chain(on.as_deref()).collect::<Vec<_>>().join(", "),
+        under,
+        after: after.join(", "),
         end,
-        ink: matches!(row.state, State::Failed | State::Waits).then(|| crate::state::color(theme, row.state)),
-        state: Some(row.state),
-        since: row.since,
-        order: open.clone(),
-        tools: (row.state.is_busy() || row.state == State::Waits)
+        order: open,
+        tools: is_active
             .then_some(stop)
             .flatten()
             .map(|stop| (icon::SQUARE, named(words, STOP, &thread.title), Act::Does(stop)))
             .into_iter()
             .collect(),
         tip: there.map_or(task, |name| words.fill(AWAY, name)),
+        own: Some(drawn.done()),
         ..Row::default()
     });
-    if let Some(need) = need {
-        rows.row(Row {
-            mark: Some(Mark::Sign(Sign::State(State::Waits))),
-            title: need,
-            order: open,
-            tip: words.fill(ANSWER_IN, &thread.title),
-            ..Row::default()
-        });
-    }
     if let Some(BackgroundWait::Interrupted { r#for, reason, .. }) = &thread.background_wait {
-        let cut = words.fill(CUT_SHORT, words.say(why(*reason))).replace("{what}", r#for);
+        let cut = team::cut_short(words, r#for, *reason);
         let is_woken = all.woken.contains(&thread.id);
+        let ink = if is_woken { theme.faint } else { theme.muted };
         rows.row(Row {
             key: format!("{WAKE}{}", thread.id),
-            mark: Some(Mark::Icon(icon::AGAIN, if is_woken { theme.faint } else { theme.muted })),
             title: words.say(RESUME).into(),
             tip: format!("{}\n{cut}", words.say(WAKES)),
             after: cut,
             order: (!is_woken).then(|| Order::Panel(Wish::Flip(format!("{WAKE}{}", thread.id)))),
-            quiet: is_woken,
+            own: Some(looks::button(view.set, rows.wide, icon::AGAIN, words.say(RESUME), ink)),
             ..Row::default()
         });
-    }
-    let error = child.last_turn.as_ref().and_then(|turn| turn.error.as_ref()).filter(|_| row.state == State::Failed);
-    if let Some(error) = error {
-        rows.quote(&format!("why {}", thread.id), words.say(FAILING), &words.kept(error));
-    } else if let (Some(result), Some(of)) = (&child.result, child.result_ref) {
-        let key = of.turn_id.to_string();
-        let whole = all.whole.get(&key).filter(|whole| !whole.is_empty()).unwrap_or(result);
-        rows.quote(&key, words.say(RESULT), whole);
     }
 }
 
 /// Those that no conversation of Boite is of: each opens on what it was asked and what it gave.
-fn natives(rows: &mut Rows, view: &View, (name, none): (Text, Text), all: &[&Native]) {
+fn natives(rows: &mut Rows, view: &View, (name, none): (Text, Text), all: &[&Native], is_first: bool) {
     let (words, theme) = (view.set.words, view.set.theme);
-    if all.is_empty() || !rows.section(words.say(name), all.len()) {
+    if all.is_empty() || !looks::part(rows, words.say(name), all.len(), is_first) {
         return;
     }
     for (nth, native) in all.iter().enumerate() {
         let (told, key) = (&native.told, format!("native {}", native.told.id));
         let is_open = rows.is_flipped(&key);
         let title = told.name.clone().or_else(|| told.task.clone());
+        let title = title.unwrap_or_else(|| words.fill(MODEL_NUMBER, nth + 1));
         let runs: Vec<_> = [told.model.as_deref(), native.effort.as_deref()].into_iter().flatten().collect();
-        let (state, said) = match told.status {
-            NativeStatus::Running => (State::Works, None),
-            NativeStatus::Done => (State::Rests, words.state(State::New)),
-            NativeStatus::Error => (State::Failed, words.state(State::Failed)),
-            NativeStatus::Stopped => (State::Stopped, words.state(State::Stopped)),
-            NativeStatus::Unknown => (State::Rests, Some(words.say(UNKNOWN))),
+        let (said, ink) = match told.status {
+            NativeStatus::Running => (words.stands(team::State::Works), theme.muted),
+            NativeStatus::Done => (words.stands(team::State::Done), theme.muted),
+            NativeStatus::Error => (words.stands(team::State::Failed), theme.danger),
+            NativeStatus::Stopped => (words.stands(team::State::Stopped), theme.muted),
+            NativeStatus::Unknown => (words.say(UNKNOWN), theme.muted),
         };
-        let time = native.finished_at.map(|to| span(words, native.started_at, to));
+        let works = told.status == NativeStatus::Running;
+        let lasted = native.finished_at.map(|to| span(words, native.started_at, to));
+        let end = [Some(said.to_string()), lasted.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
+        let time = if works { Some(Span::Since(native.started_at)) } else { lasted.map(Span::Lasted) };
+        let own = looks::Native { title: &title, runs: runs.join(" · "), status: (said, ink), works, time, is_open };
+        let own = looks::native(view.set, rows.wide, own);
         rows.row(Row {
             key: key.clone(),
-            heads: Some(is_open),
-            mark: Some(Mark::Icon(icon::BOT, theme.muted)),
-            title: title.unwrap_or_else(|| words.fill(MODEL_NUMBER, nth + 1)),
+            title,
             under: runs.join(", "),
-            end: [said.map(str::to_string), time].into_iter().flatten().collect::<Vec<_>>().join(", "),
-            ink: (state == State::Failed).then_some(theme.danger),
-            state: Some(state),
-            since: (state == State::Works).then_some(native.started_at),
+            end,
             order: Some(Order::Panel(Wish::Flip(key.clone()))),
+            own: Some(own),
             ..Row::default()
         });
         if is_open {
@@ -363,30 +497,43 @@ fn tools(words: &Words, thread: ThreadId, run: &Run) -> Vec<(char, String, Act)>
 }
 
 /// One run: how far it is, since when, and what a person does to it.
-fn workflow(view: &View, (thread, run): (ThreadId, &Run)) -> Row {
-    let (words, theme) = (view.set.words, view.set.theme);
-    let started = words.clock(run.created_at);
-    let state = match run.status {
-        RunStatus::Running => State::Works,
-        RunStatus::Paused => State::Queued,
-        RunStatus::Done => State::Rests,
-        RunStatus::Failed => State::Failed,
-        RunStatus::Stopped => State::Stopped,
+fn workflow(rows: &Rows, view: &View, (thread, run): (ThreadId, &Run)) -> Row {
+    let words = view.set.words;
+    let under = words.run_line(&progress(words, run), run.created_at);
+    let outcome = (!is_live(run)).then(|| (words.goes(run.status), run.status == RunStatus::Failed));
+    let executions = run.nodes.iter().flat_map(|node| node.instances.iter().chain(node.previous.iter().flatten()));
+    let time = match said::worked(executions, Time::now()) {
+        Worked::Since(since) => Some(Span::Since(since)),
+        Worked::For(from, to) => Some(Span::Lasted(span(words, from, to))),
+        Worked::Never => None,
+    };
+    let lasted = match &time {
+        Some(Span::Lasted(time)) => Some(&**time),
+        Some(Span::Since(_)) | None => None,
+    };
+    let end = [Some(words.goes(run.status)), lasted].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let looks = Looks {
+        sign: None,
+        tone: Some(Tone::of(run.status)),
+        title: &run.name,
+        under: under.clone(),
+        chips: Vec::new(),
+        outcome,
+        time,
+        tokens: None,
     };
     Row {
         key: format!("run {}", run.id),
-        mark: Some(Mark::Icon(icon::CREW, theme.muted)),
         title: run.name.clone(),
-        under: words.fill(RUN_LINE, started).replace("{steps}", &progress(words, run)),
-        end: run.finished_at.map(|to| span(words, run.created_at, to)).unwrap_or_default(),
-        ink: (state == State::Failed).then_some(theme.danger),
-        state: Some(state),
+        under,
+        end,
         order: Some(Order::Panel(Wish::Flip(format!("{RUN}{}", run.id)))),
         tools: tools(words, thread, run),
         tip: words
             .fill(RUN_TIP, words.moment(run.created_at))
             .replace("{name}", &run.name)
             .replace("{id}", &run.id.to_string()),
+        own: Some(Drawn::new(view.set, rows.wide, looks).done()),
         ..Row::default()
     }
 }

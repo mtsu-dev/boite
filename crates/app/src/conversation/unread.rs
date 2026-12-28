@@ -49,7 +49,8 @@ impl Timeline {
 
     /// How many came that nobody read.
     pub(super) fn news(&self, set: &Setter, open: &Conversation) -> Option<String> {
-        match open.messages.len() - open.item(self.unread.first?)? {
+        match self.shapes.1.count(open.item(self.unread.first?)?) {
+            0 => None,
             1 => Some(set.words.say(ONE).into()),
             count => Some(set.words.fill(SEVERAL, count)),
         }

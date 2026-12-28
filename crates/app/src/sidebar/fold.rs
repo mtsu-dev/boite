@@ -37,7 +37,7 @@ impl Fold<'_> {
         let (theme, middle) = (set.theme, place.center().y);
         let pressed = press(ui, self.id, place, self.said, Look::Bare, theme);
         ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_expanded(open));
-        let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
+        let ink = crate::sheet::ink(ui, &pressed, theme);
         caret(ui, set, (self.id, 12.0), pos2(place.left() + INSET + 6.0, middle), (open, ink));
         let mut left = place.left() + INDENT;
         if let Some((sign, ink)) = self.sign {

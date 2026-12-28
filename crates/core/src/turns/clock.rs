@@ -12,20 +12,12 @@ use api::{
     Time,
     letters::Origin,
     threads::{Thread, ThreadStatus},
-    turns::{Operation, Turn},
+    turns::{Turn, carries_on},
 };
 
 /// Turns that go on with a request, and are none themselves.
 const CARRIES_ON: &str = "coalesce(data ->> '$.execution.operation', '')
     IN ('background', 'delegation', 'coordination', 'resume', 'pull-request') OR data ->> '$.execution.automatic' IS 1";
-
-/// Whether a turn carries on what was asked before it.
-fn carries_on(turn: &Turn) -> bool {
-    use Operation::{Background, Coordination, Delegation, PullRequest, Resume};
-    let on = &turn.execution;
-    let is_ours = matches!(on.operation, Some(Background | Coordination | Delegation | PullRequest | Resume));
-    (is_ours || on.automatic == Some(true)) && on.opens_request.is_none()
-}
 
 /// When the request that a turn is about began. The turn begins now.
 pub fn asked_at(db: &Db, turn: &Turn, now: Time) -> Result<Time> {

@@ -193,6 +193,25 @@ fn an_extension_can_take_the_prompt_and_then_there_is_no_run() {
 }
 
 #[test]
+fn what_pi_accepts_waits_until_it_reads_it() {
+    let mut talk = Talk::running(&session());
+    let more = |mark, text: &str| Command::Steer(Prompt { text: text.into(), added: Some(mark), ..Prompt::default() });
+    let reads = |text: &str| {
+        let content = json!([{ "type": "text", "text": text }]);
+        json!({ "type": "message_start", "message": { "role": "user", "content": content } })
+    };
+    talk.tell(more(-7, "/look"));
+    talk.tell(more(-8, "and there"));
+    assert_eq!(talk.does("steer", json!({ "disposition": "queued" })).0, []);
+    assert_eq!(talk.hear(reads("go")).0, [], "that is the prompt of the turn");
+    assert_eq!(talk.hear(reads("Look at all of it")).0, [Event::Taken(-7)], "pi knows what the command stands for");
+    assert_eq!(talk.refuses("steer", "no").0, [Event::Untold(-8)]);
+    assert_eq!(talk.hear(reads("of an extension")).0, []);
+    talk.tell(more(-9, "/ext"));
+    assert_eq!(talk.does("steer", json!({ "disposition": "handled" })).0, [Event::Taken(-9)]);
+}
+
+#[test]
 fn a_stop_waits_until_pi_has_left_the_run() {
     let mut talk = Talk::running(&session());
     assert_eq!(talk.tell(Command::Interrupt).1, ["abort"]);

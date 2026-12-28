@@ -81,6 +81,7 @@ fn events() -> Events {
     events.store(|gone: accounts::Removed| Change::AccountGone(gone.account_id));
     events.store(|login: accounts::Login| Change::Login(login));
     events.window(|accounts::QuotasUpdated(quotas)| News::Learned(Fact::of::<accounts::Quotas>(Ok(quotas))));
+    events.window(|one: accounts::QuotaProgress| News::Limits(crate::limits::reads::Heard::One(Box::new(one))));
     events.window(|alert: accounts::QuotaAlert| News::Notice(notices::Heard::Limit(Box::new(alert))));
     events.window(|gateway::PoolsUpdated(pools)| News::Learned(Fact::of::<gateway::Quotas>(Ok(pools))));
     events.store(|providers::Updated(all)| Change::Providers(readable(&all.loaded)));

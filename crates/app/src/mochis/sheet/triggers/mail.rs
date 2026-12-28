@@ -154,7 +154,7 @@ pub fn kept(form: &mut Form, trigger: &Trigger, mailbox: &Mailbox) {
 fn aside(form: &mut Form, mail: &SetAside) {
     let words = form.view.set.words;
     let subject = if mail.subject.is_empty() { words.say(NO_SUBJECT) } else { &mail.subject };
-    let date = DateTime::parse_from_rfc3339(&mail.date).map(|date| words.moment(Time(date.timestamp_millis())));
+    let date = DateTime::parse_from_rfc3339(&mail.date).map(|date| words.due(Time(date.timestamp_millis())));
     let from = [mail.from.clone(), date.unwrap_or_else(|_| mail.date.clone())].join(" · ");
     form.told(subject, &from, &mail.reason, 0.0);
 }

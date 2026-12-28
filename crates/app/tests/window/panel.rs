@@ -240,6 +240,21 @@ fn a_person_finds_a_surface_and_closes_those_around_it() {
 }
 
 #[test]
+fn a_person_finds_who_a_conversation_is_linked_with() {
+    let Some(core) = Core::paced("switcher-links", 0) else { return };
+    core.conversation("Pick one", "Here");
+    let mut window = core.window();
+    window.click("Pick one");
+    window.see("Worked for");
+    window.click("Panel");
+    window.key(Modifiers::NONE, Key::F);
+    window.see("Filter the folders you opened");
+    window.finds("other agents find");
+    window.see("Close Messages");
+    window.see("Other agents here and on linked machines can find this conversation, read it and message it.");
+}
+
+#[test]
 fn a_person_looks_closely_at_a_picture() {
     let Some(core) = Core::paced("picture", 0) else { return };
     let (wide, tall) = (1600_u32, 1000_u32);
@@ -319,4 +334,28 @@ fn a_person_finds_a_file_in_a_closed_folder_and_tells_the_agent() {
     window.harness.event(press(to, false));
     window.harness.step();
     window.until("both", |window| written(window) == "@shed/tools/oil.txt @shed/tools ");
+}
+
+/// The window has a panel of the usual width where the one from before took more than the conversation.
+#[test]
+fn a_panel_from_before_leaves_the_conversation_its_room() {
+    let Some(core) = Core::start("panel-wide") else { return };
+    core.conversation("Look beside", "Hello");
+    let path = core.folder.join("data/window.json");
+    fs::write(
+        &path,
+        json!({ "toured": 8, "habits": { "settled": true }, "wide": 440.0, "panel": { "wide": 1033.0 } }).to_string(),
+    )
+    .unwrap();
+    let mut window = core.window();
+    window.click("Look beside");
+    window.see("Hello");
+    window.harness.set_size(vec2(2388.0, 1347.0));
+    window.wait();
+    window.click("Panel");
+    window.see("Open a panel");
+    window.wait();
+    const EDGE: &str = "Resize the panel. Double-click for the default width";
+    let edge = |window: &Window| 2388.0 - window.harness.get_by_role_and_label(Role::Splitter, EDGE).rect().right();
+    assert!((edge(&window) - 428.0).abs() < 2.0, "{}", edge(&window));
 }

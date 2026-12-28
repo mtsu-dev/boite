@@ -1,19 +1,24 @@
 //! What the "+" of the panel opens: every surface under its group, those used in this conversation first, with a field to
 //! find one, and which of them a person wants there.
 
-use super::{Surface, Tabs, Wish, page};
+use super::{
+    Linked, Surface, Tabs, Wish,
+    apps::{HEADING, opens},
+    coordination::LINKED,
+    page,
+};
 use crate::{
     app::{Order, View},
+    habits::Control,
     menu,
     sheet::{Look, Setter, press},
     spelling::plain,
-    store::Store,
     terminal,
     texts::{CUSTOMIZE, HIDE_BUTTON, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
     web,
-    words::Words,
 };
+use api::panel_apps::Summary as AppSummary;
 use egui::{
     Frame, Id, Key, Modifiers, Popup, PopupCloseBehavior, RectAlign, Response, ScrollArea, Sense, Ui, pos2, vec2,
 };
@@ -35,6 +40,10 @@ const GROUPS: [(Text, &[Surface]); 3] = [
 ];
 const TERMINAL: Text =
     Text("A command line in the project's folder", "Une ligne de commande dans le dossier du projet");
+const LINKS: Text = Text(
+    "Let other agents find and message this conversation",
+    "Laisser d'autres agents trouver cette conversation et lui écrire",
+);
 /// A new page of the person's own browser.
 const OWN: Surface = Surface::Site(String::new());
 /// How many of those used lead the list.
@@ -57,9 +66,29 @@ struct Line {
     group: &'static str,
     mark: char,
     name: String,
-    about: &'static str,
+    about: String,
     surface: Option<Surface>,
-    order: Option<Order>,
+    /// What it had for a name before: said under the pointer, for who looks for that one.
+    once: Option<Text>,
+    does: Does,
+}
+
+enum Does {
+    Order(Order),
+    /// The letters, with who the conversation is linked with open.
+    Links,
+    /// Which surfaces are offered.
+    Picks,
+}
+
+/// The names that some had for long.
+const fn once(surface: &Surface) -> Option<Text> {
+    match surface {
+        Surface::Trace => Some(Text("{}, formerly Trace", "{}, anciennement Trace")),
+        Surface::Tasks => Some(Text("{}, formerly Task manager", "{}, anciennement Gestionnaire de tâches")),
+        Surface::Messages => Some(Text("{}, formerly Discussions", "{}, anciennement Discussions")),
+        _ => None,
+    }
 }
 
 /// What a surface holds.
@@ -107,13 +136,15 @@ fn role(surface: &Surface) -> Text {
     }
 }
 
-/// The lines there are: those used first, newest first, then the others by group.
-fn lines(store: &Store, tabs: &Tabs, words: &Words) -> Vec<Line> {
+/// The lines there are: those used first, newest first, then the others by group, the apps that the agents keep, and
+/// what opens no surface.
+fn lines(view: &View, tabs: &Tabs) -> Vec<Line> {
+    let (store, words) = (view.store, view.set.words);
     let line = |group: Text, surface: &Surface| {
         let (mark, name, _) = surface.card(words);
         let order = Order::Panel(Wish::Show(surface.clone()));
-        let (group, about) = (words.say(group), words.say(role(surface)));
-        Line { group, mark, name, about, surface: Some(surface.clone()), order: Some(order) }
+        let (group, about) = (words.say(group), words.say(role(surface)).into());
+        Line { group, mark, name, about, surface: Some(surface.clone()), once: once(surface), does: Does::Order(order) }
     };
     let front = tabs.front().map(Surface::listed);
     let used = tabs.used.iter().rev().chain(front.as_ref().filter(|_| tabs.used.is_empty()));
@@ -128,11 +159,32 @@ fn lines(store: &Store, tabs: &Tabs, words: &Words) -> Vec<Line> {
         let rest = surfaces.iter().filter(|one| !used.contains(one) && is_there(one));
         lines.extend(rest.map(|surface| line(group, surface)));
     }
-    let shell = Order::Terminal(terminal::Wish::Toggle);
-    let (mark, about) = (icon::TERMINAL, words.say(TERMINAL));
-    lines.push(Line { group: "", mark, name: "Terminal".into(), about, surface: None, order: Some(shell) });
-    let (mark, name) = (icon::SLIDERS, words.say(CUSTOMIZE).into());
-    lines.push(Line { group: "", mark, name, about: words.say(CHOOSE), surface: None, order: None });
+    let thread = view.shown.thread();
+    let app = |app: &AppSummary| Line {
+        group: words.say(HEADING),
+        mark: if app.pinned { icon::PIN } else { icon::BLOCKS },
+        name: app.name.clone(),
+        about: app.mission.clone(),
+        surface: Some(Surface::App(app.id)),
+        once: None,
+        does: thread.map_or(Does::Picks, |thread| Does::Order(opens(thread, app.id))),
+    };
+    lines.extend(store.apps.iter().filter(|_| thread.is_some()).map(app));
+    let apart = |mark, name: &str, about: Text, once, does| {
+        let (name, about) = (name.into(), words.say(about).into());
+        Line { group: "", mark, name, about, surface: None, once, does }
+    };
+    if store.shows(Control::Terminal) {
+        let shell = Does::Order(Order::Terminal(terminal::Wish::Toggle));
+        lines.push(apart(icon::TERMINAL, "Terminal", TERMINAL, None, shell));
+    }
+    // The letters of a person who put them away are not in the list, and this opens them all the same.
+    if thread.is_some() {
+        let before = Text("{}, formerly Linked threads", "{}, anciennement Fils liés");
+        lines.push(apart(icon::LINK, words.say(LINKED), LINKS, Some(before), Does::Links));
+    }
+    let before = Text("{}, formerly Choose the buttons", "{}, anciennement Choisir les boutons");
+    lines.push(apart(icon::SLIDERS, words.say(CUSTOMIZE), CHOOSE, Some(before), Does::Picks));
     lines
 }
 
@@ -169,14 +221,14 @@ impl Switcher {
             ui.memory_mut(|memory| memory.request_focus(page::field_id(words.say(FIND))));
         }
         let wanted = plain(self.sought.trim());
-        let mut lines = lines(store, tabs, words);
+        let mut lines = lines(view, tabs);
         let last = lines.len() - 1;
         lines.retain(|line| plain(&format!("{} {}", line.name, line.about)).contains(&wanted));
         let mut hidden = Surface::there(store).filter(|one| !one.is_shown(store));
         let away = lines.is_empty().then(|| hidden.find(|one| plain(&one.card(words).1).contains(&wanted)));
         if let Some(away) = away {
             note(ui, set, &away.map_or(words.say(NONE).into(), |away| words.fill(HIDDEN, away.card(words).1)));
-            lines = self::lines(store, tabs, words).into_iter().skip(last).filter(|_| away.is_some()).collect();
+            lines = self::lines(view, tabs).into_iter().skip(last).filter(|_| away.is_some()).collect();
         }
         if before != self.sought || !self.open {
             // One that is named so goes before one that only speaks of it.
@@ -193,7 +245,13 @@ impl Switcher {
                     if group.is_empty() { menu::rule(ui, set) } else { menu::head(ui, set, group) }
                 }
                 let front = line.surface.is_some() && tabs.front().map(Surface::listed) == line.surface;
-                let row = row(ui, set, line, (nth == self.at, front));
+                let mut row = row(ui, set, (nth, line), (nth == self.at, front));
+                if let Some(once) = line.once {
+                    row = row.on_hover_text(words.fill(once, &line.name));
+                }
+                if line.mark == icon::TERMINAL {
+                    row = row.on_hover_text(store.chords.hint(&line.about, "terminal", words.french));
+                }
                 if row.clicked() {
                     taken = Some(nth);
                 }
@@ -203,16 +261,25 @@ impl Switcher {
                 if row.hovered() && ui.input(|input| input.pointer.is_moving()) {
                     self.at = nth;
                 }
-                self.picks |= row.secondary_clicked() && line.surface.is_some();
+                self.picks |= row.secondary_clicked() && line.surface.as_ref().is_some_and(|one| one.is_offered());
             }
         });
         self.open = true;
-        match taken.filter(|at| *at < lines.len()).map(|at| lines.swap_remove(at).order) {
-            Some(Some(order)) => {
+        match taken.filter(|at| *at < lines.len()).map(|at| lines.swap_remove(at).does) {
+            Some(Does::Order(order)) => {
                 orders.push(order);
                 ui.close();
             }
-            Some(None) => self.picks = true,
+            Some(Does::Links) => {
+                if let Some(thread) = view.shown.thread() {
+                    let mut linked = Linked::of(ui.ctx(), thread);
+                    linked.is_open = true;
+                    linked.stay(ui.ctx(), thread);
+                }
+                orders.push(Order::Panel(Wish::Show(Surface::Messages)));
+                ui.close();
+            }
+            Some(Does::Picks) => self.picks = true,
             None => {}
         }
     }
@@ -272,15 +339,15 @@ fn note(ui: &mut Ui, set: &Setter, text: &str) {
 }
 
 /// The name of a surface over what it holds. The one that Enter takes is lit, the one in front is ticked.
-fn row(ui: &mut Ui, set: &Setter, line: &Line, (lit, front): (bool, bool)) -> Response {
+fn row(ui: &mut Ui, set: &Setter, (nth, line): (usize, &Line), (lit, front): (bool, bool)) -> Response {
     let theme = set.theme;
     let room = WIDE - 44.0 - if front { 34.0 } else { 10.0 };
     let name = set.line(&*line.name, Theme::text(Face::Medium, TEXT_BODY, theme.foreground), room);
-    let about = set.text(line.about, Theme::text(Face::Text, TEXT_META, theme.muted), room);
+    let about = set.text(&*line.about, Theme::text(Face::Text, TEXT_META, theme.muted), room);
     let tall = name.size().y + 2.0 + about.size().y;
     let place = ui.allocate_exact_size(vec2(WIDE, tall + 12.0), Sense::hover()).0;
-    let pressed = press(ui, ui.scope_id().with((line.group, &line.name)), place, &line.name, Look::Drawn, theme);
-    ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(line.about));
+    let pressed = press(ui, ui.scope_id().with((nth, line.group, &line.name)), place, &line.name, Look::Drawn, theme);
+    ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(&*line.about));
     if lit {
         ui.painter().rect_filled(place, crate::theme::RADIUS_MD, theme.hover);
     }

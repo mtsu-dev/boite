@@ -1,6 +1,6 @@
 //! A call that an agent waits to make: what it does and why, on a card with every way to answer it.
 
-use super::{ASKED_BY, answers, call, card, well};
+use super::{ASKED_BY, call, card, well};
 use crate::{
     app::{Order, Shown},
     decision, diff,
@@ -76,8 +76,8 @@ pub fn permission(set: &Setter, asked: &Permission, of: Option<&Thread>, width: 
     let raw = serde_json::to_string_pretty(&asked.input).unwrap_or_default();
     let sign = sign(asked);
     let title = decision::title(words, asked);
-    let mut sheet = card(set, (sign, &title), Some(format!("{}\n{raw}", asked.tool_name)), &body, width);
-    answers(set, &mut sheet, width, Verdict::all(asked).map(|verdict| verdict.choice(words, asked)));
+    let choices = Verdict::all(asked).map(|verdict| verdict.choice(words, asked)).collect();
+    let mut sheet = card(set, (sign, &title), Some(format!("{}\n{raw}", asked.tool_name)), &body, choices, width);
     sheet.about(Id::unique(asked.id));
     sheet
 }
@@ -121,8 +121,9 @@ fn sign(asked: &Permission) -> char {
     }
 }
 
-/// A button that answers: what it says, all of it when that is cut, what it does in a sentence, and its look.
+/// A button that answers: its sign, what it says, all of it when that is cut, what it does in a sentence, and its look.
 pub struct Choice {
+    pub sign: Option<char>,
     pub name: String,
     pub whole: String,
     pub hint: String,
@@ -132,7 +133,7 @@ pub struct Choice {
 
 impl Choice {
     pub fn plain(name: &str, look: Look, order: Order) -> Self {
-        Self { name: name.into(), whole: name.into(), hint: String::new(), look, order }
+        Self { sign: None, name: name.into(), whole: name.into(), hint: String::new(), look, order }
     }
 }
 
@@ -185,6 +186,7 @@ impl Verdict {
             Self::Deny => (DENY, DENY_KEY),
         };
         Choice {
+            sign: None,
             name: words.fill(name, last),
             whole: words.fill(name, folder),
             hint: words.say(hint).replace("{tool}", &asked.tool_name).replace("{path}", folder),

@@ -329,6 +329,11 @@ impl Pane for Browser {
     }
 
     fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
+        // That of a mochi is only watched: it opens the pages itself.
+        let is_ready = matches!(&self.tabs, Some(Ok(tabs)) if tabs.available);
+        if is_ready && view.mochi().is_some() && self.live().is_empty() {
+            return over::dark(ui, view.set);
+        }
         self.widen(ui);
         let lifted = lifted(ui.ctx(), Id::unique("browser seen").with(self.thread), self.seen);
         if self.seen.is_none() {

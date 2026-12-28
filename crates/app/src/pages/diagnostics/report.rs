@@ -5,7 +5,7 @@ use crate::{
     ask::Ask,
     facts::Mark,
     form::{CONTROL, Field, Form},
-    outside,
+    lit, outside,
     pages::policy,
     sheet::Look,
     texts::{CANCEL, OPEN, PREVIEW, SHOW_IN_FOLDER, Text},
@@ -67,13 +67,28 @@ struct Hand {
     created: Option<String>,
 }
 
-pub fn show(form: &mut Form) {
-    // The core refuses it too.
+/// Whether the person is at it, until the window is shut.
+fn is_open(form: &Form) -> bool {
+    form.ui.data(|data| data.get_temp(Id::unique("problem report is open"))).unwrap_or_default()
+}
+
+/// The button that opens it, unless this machine sends none: the core refuses it too.
+pub fn button(form: &mut Form, left: &mut f32, middle: f32) {
     if policy::lock(&form.view, &[Rule::IssueReports]).is_some() {
         return;
     }
-    let (words, id) = (form.view.set.words, Id::unique("problem report"));
-    if form.unfold_sign((icon::BUG, form.view.set.theme.muted), words.say(TITLE), words.say(HINT)) {
+    let (words, open) = (form.view.set.words, is_open(form));
+    let pressed = form.start(left, middle, (Some(icon::BUG), words.say(TITLE)), Look::Primary);
+    form.ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_expanded(open));
+    if pressed.on_hover_text(words.say(HINT)).clicked() {
+        form.ui.data_mut(|data| data.insert_temp(Id::unique("problem report is open"), !open));
+    }
+    *left += 4.0;
+}
+
+pub fn show(form: &mut Form) {
+    let id = Id::unique("problem report");
+    if is_open(form) && policy::lock(&form.view, &[Rule::IssueReports]).is_none() {
         // It outlives the page: what was written and not sent is there when the person comes back.
         let mut hand: Hand = form.ui.data(|data| data.get_temp(id)).unwrap_or_default();
         let answer = |asked: &Asked| form.view.store.facts.to::<Issue>(asked.mark).is_some();
@@ -150,7 +165,7 @@ fn preview(form: &mut Form, words: &'static Words, draft: &Drafted) {
     let place = form.more(text.size().y.min(240.0) + 12.0);
     let id = form.ui.scope_id().with("preview");
     form.ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
-        let read = |ui: &mut egui::Ui| ui.add(egui::Label::new(text).selectable(true));
+        let read = |ui: &mut egui::Ui| lit::label(ui, text);
         egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, read);
     });
     if let Some(why) = &draft.error {
@@ -158,7 +173,8 @@ fn preview(form: &mut Form, words: &'static Words, draft: &Drafted) {
     }
     if draft.gh != Login::Ready {
         form.remark(words.say(NO_LOGIN), theme.muted);
-        if let Some(path) = &draft.export_path {
+        // It is on the disk of the machine that made it.
+        if let Some(path) = draft.export_path.as_ref().filter(|_| !form.view.store.afar) {
             let path = PathBuf::from(path);
             let name = path.file_name().unwrap_or_default().display().to_string();
             if form.button(&words.fill(DRAG, name), "", words.say(SHOW_IN_FOLDER), Look::Bare) {

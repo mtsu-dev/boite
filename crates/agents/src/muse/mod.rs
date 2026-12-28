@@ -324,6 +324,10 @@ impl Codec for Muse {
         self.state != State::Opening
     }
 
+    fn says_taken(&self) -> bool {
+        true
+    }
+
     fn steers(&self) -> bool {
         self.state != State::Compacting
     }

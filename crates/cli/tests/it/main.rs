@@ -5,6 +5,7 @@
     allow(unused_imports, dead_code, reason = "a test that only runs on Linux leaves the names it uses behind")
 )]
 
+mod absence;
 mod accounts;
 mod acp;
 mod activity;

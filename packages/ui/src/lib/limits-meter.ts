@@ -1,5 +1,5 @@
 import type { AccountQuota } from '@boite/contracts';
-import { quotaAccountName, quotaCredits, quotaTone, remainingPercent } from './quota-reader.svelte';
+import { quotaAccountName, quotaCredits, quotaSpent, quotaTone, remainingPercent } from './quota-reader.svelte';
 
 /**
  * What the list's limits line has to say, when it has anything to say: a
@@ -82,7 +82,7 @@ function groups(rows: readonly AccountQuota[]): AccountQuota[][] {
  * - a provider no account can serve (each one spent in some account-wide
  *   window), until the first of them resets;
  * - one model's window spent on every account that has it, the others too;
- * - the best account of a provider below the low mark (`quotaTone`).
+ * - the best account of a provider that is not green any more (`quotaTone`).
  * One account at 0 % says nothing while another of the same provider has
  * room: a gateway switches by itself, so nothing is blocked. Out comes before
  * low, the whole provider before one model, then the least left. `now` drops
@@ -102,13 +102,13 @@ export function limitsNotice(rows: readonly AccountQuota[], now = Date.now()): L
       // A model's window says nothing more once the whole provider is out.
       if (scope !== null && (wholeOut || !known.some((entry) => entry.scoped))) continue;
       const best = known.reduce((a, b) => (b.left > a.left ? b : a));
-      const tone = quotaTone(100 - best.left);
-      if (tone === 'ok') continue;
+      const kind = quotaSpent(100 - best.left) ? 'out' : 'low';
+      if (quotaTone(100 - best.left) === 'ok') continue;
       const timed = known.every((entry) => entry.resetsAt !== null);
-      const first = tone === 'out' && timed ? known.reduce((a, b) => (b.resetsAt! < a.resetsAt! ? b : a)) : null;
-      if (tone === 'out' && scope === null) wholeOut = true;
+      const first = kind === 'out' && timed ? known.reduce((a, b) => (b.resetsAt! < a.resetsAt! ? b : a)) : null;
+      if (kind === 'out' && scope === null) wholeOut = true;
       notices.push({
-        kind: tone, provider: best.row.providerName, window: best.window, scoped: scope !== null, left: Math.floor(best.left),
+        kind, provider: best.row.providerName, window: best.window, scoped: scope !== null, left: Math.floor(best.left),
         untilAccount: first ? quotaAccountName(first.row) : null,
         until: first?.resetsAt ?? null, untilWindow: first?.window ?? null,
         account: quotaAccountName(best.row), accounts: known.length,

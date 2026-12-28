@@ -19,7 +19,6 @@ mod message;
 mod models;
 mod notices;
 mod past;
-mod pictures;
 pub mod protected;
 mod size;
 mod splice;
@@ -75,8 +74,6 @@ pub struct Claude {
     focus: Option<String>,
     /// Copies of its conversation are compacted while it works, and take the place of it.
     has_copies: bool,
-    /// The folder that its answers may show pictures from.
-    pictures_from: Option<String>,
     /// What it asked to be woken with, which the core knows too.
     wakes: Vec<String>,
     jobs: jobs::Jobs,
@@ -102,7 +99,6 @@ struct Turn {
     /// It is answering one.
     busy: bool,
     interrupted: bool,
-    missed_a_picture: bool,
     calls: BTreeMap<String, Tool>,
     usage: Usage,
     progress: Option<(Phase, Option<String>)>,
@@ -172,7 +168,6 @@ impl Claude {
             is_cut: session.resume_at.is_some(),
             focus: session.focus().map(String::from),
             has_copies: session.has_copies(),
-            pictures_from: session.attaches.then(|| session.cwd.clone()),
             ..Self::default()
         }
     }
@@ -316,6 +311,18 @@ impl Codec for Claude {
         self.hears() && self.is_fit().is_some() && self.gives_up_mode(out)
     }
 
+    fn says_taken(&self) -> bool {
+        true
+    }
+
+    fn lets_in(&self) -> bool {
+        true
+    }
+
+    fn is_between(&self) -> bool {
+        self.turn.as_ref().is_some_and(|turn| turn.held.as_ref().is_some_and(steps::Held::is_between))
+    }
+
     fn stands(&self) -> Option<Stand> {
         self.stand()
     }
@@ -326,7 +333,7 @@ impl Codec for Claude {
 
     /// Of its calls that just ended, the results may still come.
     fn waits(&self) -> Option<Duration> {
-        let is_held = self.turn.as_ref().is_some_and(|turn| turn.held.is_some());
+        let is_held = self.turn.as_ref().is_some_and(|turn| turn.held.as_ref().is_some_and(steps::Held::is_for_copy));
         (is_held && self.stand().is_none()).then_some(steps::COMES)
     }
 

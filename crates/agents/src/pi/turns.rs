@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Attachment, Command, Event, Failure, Out, Outcome, Prompt,
-    read::{string, words},
+    read::{string, text, words},
 };
 use api::{messages::Part, threads::Phase};
 use serde_json::{Value, json};
@@ -39,7 +39,9 @@ impl Pi {
                 }
                 Command::Steer(prompt) if self.takes(&prompt) => {
                     let kept = Prompt { added: prompt.added, ..Prompt::default() };
-                    self.order("steer", said(prompt), Asked::Steer(kept), out);
+                    let more = said(prompt);
+                    self.turn.added.extend(kept.added.map(|mark| (mark, text(&more["message"]))));
+                    self.order("steer", more, Asked::Steer(kept), out);
                     self.turn.is_steered = true;
                 }
                 Command::Steer(prompt) => out.untold(&prompt),

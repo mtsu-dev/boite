@@ -7,15 +7,15 @@ use super::{
     words::{self, Marks},
 };
 use crate::{
+    lit::{self, Ends},
     sheet::{Setter, part},
     texts::Text,
     theme::{Face, TEXT_META, Theme},
     tint,
 };
 use egui::{
-    Align2, Color32, FontId, Galley, Id, Pos2, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2,
+    Align2, Color32, FontId, Galley, Id, Pos2, Rect, Role, Sense, Ui, WidgetInfo, pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
-    text_selection::LabelSelectionState,
     vec2,
 };
 use std::{collections::HashMap, sync::Arc};
@@ -128,6 +128,10 @@ impl Laid {
             let place = Rect::from_x_y_ranges(column(nth)..=column(nth) + room + END, seen.y_range());
             part(ui, id.with(nth), place)
         });
+        let half_of = |nth: usize| {
+            let left = from.x + nth as f32 * half;
+            Rect::from_x_y_ranges(left..=left + half, seen.y_range())
+        };
         let mut known = std::mem::take(&mut self.galleys);
         for row in first..self.rows.len() {
             let top = from.y + self.tops[row] as f32 * LEADING;
@@ -164,12 +168,45 @@ impl Laid {
                         let galley = galley.unwrap_or_else(|| self.lay(set, line, text));
                         rows = rows.max(galley.rows.len() as u32);
                         let at = pos2(column(nth) - self.across, top);
-                        say(&texts[nth], id.with((line, nth)), at, &galley, side);
+                        // Beside each other they are two texts: a hand that goes down one lights nothing of the other.
+                        let mut own = lit::here(ui);
+                        if self.ways.split {
+                            (own.id, own.shown) = (own.id.with(nth), own.shown.intersect(half_of(nth)));
+                        }
+                        lit::page(ui.ctx(), own, || say(&texts[nth], id.with((line, nth)), at, &galley, side));
                         self.galleys.insert(line, galley);
                     }
                 }
             }
             self.settle(ui, row, rows);
+        }
+        self.read(ui, set, (id, from), first);
+    }
+
+    /// Hands over the lines that are out of sight, for a copy that goes over them. Those from `first` on are read up to
+    /// the last one in view already.
+    pub fn read(&self, ui: &Ui, set: &Setter, (id, from): (Id, Pos2), first: usize) {
+        let columns = if self.ways.split { 2 } else { 1 };
+        for nth in 0..columns {
+            let mut own = lit::here(ui);
+            if self.ways.split {
+                own.id = own.id.with(nth);
+            }
+            lit::page(ui.ctx(), own, || {
+                if !lit::gathers(ui) {
+                    return;
+                }
+                for (row, sides) in self.rows.iter().enumerate() {
+                    let top = from.y + self.tops[row] as f32 * LEADING;
+                    let Some(line) = sides[nth].filter(|line| row < first || !self.galleys.contains_key(line)) else {
+                        continue;
+                    };
+                    let Line::Code { side, old, new } = self.lines()[line as usize] else { continue };
+                    let galley = self.lay(set, line, self.change.read(side, (old, new)).0);
+                    let left = from.x + nth as f32 * self.half() + self.numbers + SIGN - self.across;
+                    lit::read(ui, id.with((line, nth)), pos2(left, top), galley, Ends::Line);
+                }
+            });
         }
     }
 
@@ -295,13 +332,11 @@ fn cut(text: &str) -> Option<usize> {
 /// Words that a person can select.
 fn say(ui: &Ui, id: Id, at: Pos2, galley: &Arc<Galley>, side: Option<Side>) {
     let rect = Rect::from_min_size(at, galley.size().max(vec2(4.0, LEADING)));
-    let said = ui.interact(rect, id, Sense::click_and_drag() - Sense::FOCUSABLE);
+    let said = ui.interact(rect, id, Sense::hover());
     let sign = side.map_or("", |side| if side == Side::Gone { "- " } else { "+ " });
     said.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{sign}{}", galley.text())));
-    if said.hovered() {
-        ui.set_cursor_icon(egui::CursorIcon::Text);
-    }
-    LabelSelectionState::label_text_selection(ui, &said, at, galley.clone(), Color32::PLACEHOLDER, Stroke::NONE);
+    let right = ui.max_rect().right();
+    lit::lines(ui, id, at, (galley.clone(), Ends::Line), right, Color32::PLACEHOLDER);
 }
 
 fn hidden(ui: &Ui, set: &Setter, place: Rect, count: u32, numbers: f32) {

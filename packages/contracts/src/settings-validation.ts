@@ -3,7 +3,7 @@ import { BROWSER_ENGINES, BROWSER_PROFILE_NAME_MAX, BROWSER_PROFILES_MAX, browse
 import { checkBoiteInstructions } from './boite-instructions-check';
 import { SYNC_KEY_PATTERN, SYNC_OVERRIDES_MAX } from './settings-sync';
 import { TRANSCRIPT_DAYS_MAX, TRANSCRIPT_MODES, TRANSCRIPT_POLICY_FIELDS, transcriptPolicyValid } from './transcripts';
-import { AGENT_BOT_CREATION, COORDINATION_REACH, STORAGE_CLEANUP_LIMITS, WORKTREE_KEEP_WHEN, type AgentBotCreation, type CoordinationReach, type StorageCleanup } from './settings';
+import { ABSENCES, AGENT_BOT_CREATION, COORDINATION_REACH, STORAGE_CLEANUP_LIMITS, WORKTREE_KEEP_WHEN, type Absence, type AgentBotCreation, type CoordinationReach, type StorageCleanup } from './settings';
 
 // Both supported hosts expose URL; contracts otherwise need no DOM or Node types.
 declare const URL: new (value: string) => {
@@ -399,6 +399,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   windowCaptureExclusions: list(100, app => app.trim().length > 0 && app.length <= 300 && !/\p{Cc}/u.test(app), 'windowCaptureExclusions must list at most 100 executable names or paths of 1 to 300 characters', app => app.trim()),
   agentBotCreation: value => (AGENT_BOT_CREATION as readonly unknown[]).includes(value) ? value as AgentBotCreation : refuse(`agentBotCreation must be one of ${AGENT_BOT_CREATION.join(', ')}`),
   coordinationReach: value => (COORDINATION_REACH as readonly unknown[]).includes(value) ? value as CoordinationReach : refuse(`coordinationReach must be one of ${COORDINATION_REACH.join(', ')}`),
+  resumeAfterAbsence: value => (ABSENCES as readonly unknown[]).includes(value) ? value as Absence : refuse(`resumeAfterAbsence must be one of ${ABSENCES.join(', ')}`),
   worktreeStorage: worktreeStorageRule,
   storageCleanup: storageCleanupRule,
   transcriptStorage: transcriptStorageRule,

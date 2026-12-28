@@ -69,7 +69,7 @@ impl Afresh {
         let (name, works) = (&*mochi.name, mochi.thread.is_some_and(|thread| works(view, thread)));
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20));
         let shown = Modal::new(Id::unique("afresh"))
-            .frame(frame.fill(view.set.theme.surface_2))
+            .frame(frame.fill(view.set.theme.overlay()))
             .show(ui.ctx(), |ui| self.inside(ui, view, (name, works), orders));
         !(shown.inner || shown.should_close())
     }

@@ -319,8 +319,7 @@ fn two_settings_changed_before_an_answer_both_stay() {
     let Some(core) = Core::start("both") else { return };
     let listener = Listener::of(&core);
     let mut window = core.window();
-    window.click("Settings");
-    window.click("Voice");
+    window.page("Voice");
     window.see("Dictation is not set up");
     window.reach("Advanced");
     window.see("Whisper executable");
@@ -347,8 +346,7 @@ fn a_person_brings_a_model_and_takes_it_away() {
     let Some(core) = started else { return };
     Listener::ready(&core);
     let mut window = core.window();
-    window.click("Settings");
-    window.click("Voice");
+    window.page("Voice");
     window.see("Ready, large-v3.bin on this machine");
     let link = "Add from a link";
     window.fill(link, "http://models.test/ggml-tiny.bin");

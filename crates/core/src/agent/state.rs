@@ -13,6 +13,7 @@ use api::{
         Version, Way, Window,
     },
     installs::UpdateState,
+    pulls::PullRequestWatch,
     settings::ProxyMode,
     threads::{Thread, ThreadStatus},
     update::{Mode, Phase},
@@ -176,7 +177,9 @@ fn inbox(view: &View) -> Result<Vec<InboxRow>> {
     // What it still watches or runs has more for it to say.
     let rests = |thread: &Thread| match thread.status {
         ThreadStatus::Error => true,
-        ThreadStatus::Idle => thread.background_work.is_none() && thread.pull_request_watches.is_empty(),
+        ThreadStatus::Idle => {
+            thread.background_work.is_none() && !thread.pull_request_watches.iter().any(PullRequestWatch::waits)
+        }
         ThreadStatus::Queued | ThreadStatus::Running | ThreadStatus::Waiting => false,
     };
     let news = |thread: &Thread| match asked.get(&thread.id) {

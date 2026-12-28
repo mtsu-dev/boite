@@ -4,7 +4,10 @@
   import { Gauge, PinOff, RefreshCw } from '@lucide/svelte';
   import { chipChoice } from '../lib/composer-choice';
   import { startPointerDrag } from '../lib/pointer-drag';
-  import { quotaReader, shownQuotas, quotaAccountName, quotaCredits, remainingPercent, quotaTone } from '../lib/quota-reader.svelte';
+  import { paceLineSaid, paceSaid, quotaEnds, quotaPace } from '../lib/quota-pace';
+  import { minuteClock } from '../lib/clock.svelte';
+  import QuotaPaceLine from './QuotaPaceLine.svelte';
+  import { quotaReader, shownQuotas, quotaAccountName, quotaCredits, remainingPercent, quotaSpent, quotaTone } from '../lib/quota-reader.svelte';
   import { pinnedQuotaRows } from '../lib/pinned-quota-target';
   import { pinnedQuotas, PINNED_QUOTA_WIDTH, type QuotaPosition } from '../lib/pinned-quotas.svelte';
   import { saidText } from '../lib/errors';
@@ -142,10 +145,13 @@
           <div class="account"><span class="ui-label" title={quotaAccountName(row)}><PrivateText text={quotaAccountName(row)} /></span></div>
           {#each row.windows as window (window.id)}
             {@const left = remainingPercent(window.usedPercent)}
-            <div class="window" title={window.resetsAt === null ? strings.quotas.noReset : fill(strings.quotas.resets, { time: quotaResetTime(window.resetsAt) })}>
+            {@const pace = row.status === 'unavailable' || row.error !== null ? null : quotaPace(window, minuteClock.now)}
+            {@const paced = paceSaid(pace, minuteClock.now)}
+            {@const tone = quotaTone(window.usedPercent, quotaEnds(pace, minuteClock.now))}
+            <div class="window" title={[window.resetsAt === null ? strings.quotas.noReset : fill(strings.quotas.resets, { time: quotaResetTime(window.resetsAt) }), paced].filter(Boolean).join(' · ')}>
               <span class="name ui-label" title={quotaWindowName(window.label)}>{quotaWindowName(window.label)}</span>
-              <span class="track" role="meter" aria-label={`${quotaAccountName(row)} ${quotaWindowName(window.label)}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} aria-busy={reader.busy && !reader.landed.includes(row.accountId)} data-tone={quotaTone(window.usedPercent)}><span class="fill" style:width={`${left}%`}></span></span>
-              <span class="amount" data-tone={quotaTone(window.usedPercent)}>{percent(left, true)}</span>
+              <span class="track" class:spent={quotaSpent(window.usedPercent)} role="meter" aria-label={`${quotaAccountName(row)} ${quotaWindowName(window.label)}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} aria-valuetext={pace ? [percent(left, true), paced, paceLineSaid(pace)].filter(Boolean).join(' · ') : undefined} aria-busy={reader.busy && !reader.landed.includes(row.accountId)} data-tone={tone}><span class="fill" style:width={`${left}%`}></span>{#if pace}<QuotaPaceLine {pace} />{/if}</span>
+              <span class="amount" data-tone={tone}>{percent(left, true)}</span>
             </div>
           {/each}
           <QuotaExtras {row} compact />
@@ -200,12 +206,14 @@
   .window { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr) 3.3em; align-items: center; gap: 8px; font-size: var(--text-xs); }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-foreground); }
   .amount { text-align: right; font-variant-numeric: tabular-nums; }
-  .amount[data-tone='low'] { color: var(--color-caution); }
-  .amount[data-tone='out'] { color: var(--color-danger); }
-  .track { height: 4px; overflow: hidden; background: var(--color-surface-3); border-radius: var(--radius-sm); }
-  .fill { display: block; height: 100%; background: var(--color-success); border-radius: inherit; transition: width var(--dur-3); }
-  .track[data-tone='low'] .fill { background: var(--color-caution); }
-  .track[data-tone='out'] { background: color-mix(in srgb, var(--color-danger) 35%, var(--color-surface-3)); }
+  .amount[data-tone='ok'] { color: var(--limit-ok-ink); }
+  .amount[data-tone='low'] { color: var(--limit-low-ink); }
+  .amount[data-tone='end'] { color: var(--limit-end-ink); }
+  .track { height: 4px; position: relative; isolation: isolate; background: var(--color-surface-3); border-radius: var(--radius-sm); }
+  .fill { display: block; height: 100%; background: var(--limit-ok); border-radius: inherit; transition: width var(--dur-3), background-color var(--dur-3); }
+  .track[data-tone='low'] .fill { background: var(--limit-low); }
+  .track[data-tone='end'] .fill { background: var(--limit-end); }
+  .track.spent { background: color-mix(in srgb, var(--limit-end) 35%, var(--color-surface-3)); }
   .track[aria-busy='true'] { filter: saturate(0.15); }
   .stale .track { opacity: 0.45; }
   p { margin: 4px 0; font-size: var(--text-xs); color: var(--color-muted-foreground); overflow-wrap: anywhere; }

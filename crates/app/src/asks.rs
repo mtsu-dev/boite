@@ -5,6 +5,7 @@ pub mod decision;
 mod permission;
 pub mod pill;
 mod plan;
+pub mod rows;
 
 pub use permission::{Verdict, command, permission};
 
@@ -12,7 +13,7 @@ use crate::{
     app::{Order, Shown},
     sheet::{Act, Look, Setter, Sheet, meta},
     store::Request,
-    texts::{OPEN, SKIP, Text},
+    texts::{ANSWER, OPEN, SKIP, Text},
     theme::{Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
     tool,
     words::Words,
@@ -27,9 +28,12 @@ use api::{
 };
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Vec2, pos2, vec2};
 use permission::Choice;
+use rows::Rows;
 
 const ALLOW_WHAT: Text = Text("Allow or deny: {}", "Autoriser ou refuser : {}");
 const ANSWER_WHAT: Text = Text("Answer: {}", "Répondre : {}");
+const IN_WRITING: Text = Text("Answer in writing", "Répondre par écrit");
+const PICK_FIRST: Text = Text("Pick an option first", "Choisissez d'abord une option");
 /// The room of the buttons at the foot of a card.
 const FOOT: f32 = 47.0;
 const OPEN_PAGE: Text = Text("Open the page", "Ouvrir la page");
@@ -59,9 +63,9 @@ pub fn window(set: &Setter, agent: &str, thread: ThreadId, asked: &Ask, width: f
     };
     let waits = set.words.fill(WAITS, set.words.moment(asked.expires_at));
     let said = format!("{}\n{}\n{waits}", set.words.say(kind), asked.path);
-    let mut sheet = card(set, (icon::MONITOR, &title), None, &well(set, &said, width - 26.0), width);
     let choices = looks(thread, asked).map(|(name, look, order)| Choice::plain(set.words.say(name), look, order));
-    answers(set, &mut sheet, width, choices);
+    let body = well(set, &said, width - 26.0);
+    let mut sheet = card(set, (icon::MONITOR, &title), None, &body, choices.into(), width);
     sheet.about(Id::unique(asked.request_id));
     sheet
 }
@@ -101,12 +105,20 @@ fn well(set: &Setter, about: &str, width: f32) -> Sheet {
     sheet
 }
 
-/// A card on which a person answers: its sign and its title, what is behind its `i`, what it is about, and the foot
-/// where the [`answers`] go.
-fn card(set: &Setter, (sign, title): (char, &str), raw: Option<String>, body: &Sheet, width: f32) -> Sheet {
+/// A card on which a person answers: its sign and its title, what is behind its `i`, what it is about, and the `choices`
+/// in its foot, from the right.
+fn card(
+    set: &Setter,
+    (sign, title): (char, &str),
+    raw: Option<String>,
+    body: &Sheet,
+    choices: Vec<Choice>,
+    width: f32,
+) -> Sheet {
     let theme = set.theme;
+    let rows = Rows::of(set, choices.into_iter().rev(), width - 26.0);
     let foot = 40.5 + body.size.y + 12.0;
-    let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, foot + FOOT));
+    let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, foot + FOOT + rows.more()));
 
     let mut sheet = Sheet::default();
     sheet.shape(theme.rest(ground, RADIUS_LG.into()));
@@ -133,39 +145,48 @@ fn card(set: &Setter, (sign, title): (char, &str), raw: Option<String>, body: &S
     let title = set.line(title, Theme::text(Face::Title, TEXT_BODY, theme.foreground), dot.x - 60.0);
     sheet.text(pos2(47.0, 20.5 - title.size().y / 2.0), title);
     sheet.place(body, vec2(13.0, 40.5));
+    rows.put(&mut sheet, width - 13.0, foot + 24.0);
     sheet.size = ground.size();
     sheet
 }
 
-/// The buttons in the foot of a card, from the right.
-fn answers(set: &Setter, sheet: &mut Sheet, width: f32, choices: impl IntoIterator<Item = Choice>) {
-    let (mut right, middle) = (width - 13.0, sheet.size.y - FOOT + 24.0);
-    for Choice { name, whole, hint, look, order } in choices {
-        right = sheet.answer(set, right, middle, (&name, &whole, &hint), look, order) - 8.0;
-    }
-}
+/// How high the line is that says which subagent asks, over its question.
+pub const BY: f32 = 30.0;
 
-/// The question at the top of the box, with what can be picked. `picked` are the options chosen so far.
-/// One of a subagent is `of` it.
-pub fn question(set: &Setter, asked: &Question, of: Option<&Thread>, picked: &[String], width: f32) -> Sheet {
+/// The question at the top of the box, with what can be picked. `picked` are the options chosen so far. One of a subagent
+/// is `of` it. When the box does not answer it, the card sends what is picked by itself.
+pub fn question(
+    set: &Setter,
+    asked: &Question,
+    of: Option<&Thread>,
+    (picked, in_box): (&[String], bool),
+    width: f32,
+) -> Sheet {
     let theme = set.theme;
     let title = set.text(&asked.text, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), width - 80.0);
     let mut sheet = Sheet::default();
     let mut top = 0.0;
     if let Some(of) = of {
-        top = 26.0;
-        sheet.mark(Align2::CENTER_CENTER, pos2(22.0, 20.0), set.icon(icon::BOT, 14.0, theme.muted));
+        top = BY;
+        let middle = 17.0;
+        sheet.mark(Align2::CENTER_CENTER, pos2(22.0, middle), set.icon(icon::BOT, 14.0, theme.muted));
         let by = Theme::text(Face::Text, TEXT_META, theme.muted);
         let by = set.line(set.words.fill(ASKED_BY, &of.title), by, width - 160.0);
-        sheet.text(pos2(38.0, 20.0 - by.size().y / 2.0), by);
-        sheet.button(set, width - 8.0, 20.0, set.words.say(OPEN), Look::Bare, Order::Show(Shown::Thread(of.id)));
+        sheet.text(pos2(38.0, middle - by.size().y / 2.0), by);
+        let open = Theme::text(Face::Text, TEXT_META, theme.accent_text);
+        let open = set.line(set.words.say(OPEN), open, f32::INFINITY);
+        let size = vec2(open.size().x + 22.0, 26.0);
+        let place = Rect::from_min_size(pos2(width - 4.0 - size.x, middle - 13.0), size);
+        sheet.press(place, set.words.say(OPEN), Look::Bare, Order::Show(Shown::Thread(of.id)));
+        sheet.mark(Align2::CENTER_CENTER, place.center(), open);
     }
     let dot = Rect::from_center_size(pos2(22.0, top + 26.0), Vec2::splat(6.0));
     sheet.fill(dot, 3, theme.live, Color32::TRANSPARENT);
     top += 12.0;
     let below = top + title.size().y;
     sheet.text(pos2(38.0, top), title);
-    top = below + 10.0;
+    // The buttons alone stand closer to it than choices do.
+    top = below + if asked.options.is_empty() { 6.0 } else { 10.0 };
     for (number, option) in asked.options.iter().enumerate() {
         let on = picked.contains(&option.id);
         let label = set.line(&option.label, Theme::text(Face::Title, TEXT_BODY, theme.foreground), width - 80.0);
@@ -193,15 +214,25 @@ pub fn question(set: &Setter, asked: &Question, of: Option<&Thread>, picked: &[S
         top = row.bottom();
     }
     let this = SkipParams { thread_id: asked.thread_id, question_id: asked.id };
-    let skip = Order::tell::<Skip>(this);
-    let left = sheet.button(set, width - 14.0, top + 24.0, set.words.say(SKIP), Look::Outline, skip);
+    let plain = |name, look, order| Choice::plain(set.words.say(name), look, order);
     // What the person has to do there comes before their answer.
-    if let Some(page) = &asked.open {
-        let show = Order::tell::<OpenPage>(this);
-        sheet.button(set, left - 8.0, top + 24.0, set.words.say(OPEN_PAGE), Look::Outline, show);
-        sheet.hint(&page.url);
-    }
-    let line = Rect::from_min_size(pos2(14.0, top + 55.0), vec2(width - 28.0, 1.0));
+    let page = asked.open.as_ref().map(|page| Choice {
+        sign: Some(icon::GLOBE),
+        hint: page.url.clone(),
+        ..plain(OPEN_PAGE, Look::Outline, Order::tell::<OpenPage>(this))
+    });
+    let writes = !in_box && asked.allow_text && of.is_none();
+    let writes = writes.then(|| plain(IN_WRITING, Look::Bare, Order::InWriting(asked.id)));
+    let skip = plain(SKIP, Look::Outline, Order::tell::<Skip>(this));
+    let answers = !in_box && !asked.options.is_empty();
+    let answers = answers.then(|| match picked {
+        [] => Choice { hint: set.words.say(PICK_FIRST).into(), ..plain(ANSWER, Look::Outline, Order::Say(PICK_FIRST)) },
+        picked => plain(ANSWER, Look::Primary, answers::options(asked, picked.to_vec())),
+    });
+    let rows = Rows::of(set, page.into_iter().chain(writes).chain([skip]).chain(answers), width - 28.0);
+    let foot = top + 55.0 + rows.more();
+    rows.put(&mut sheet, width - 14.0, top + 24.0);
+    let line = Rect::from_min_size(pos2(14.0, foot), vec2(width - 28.0, 1.0));
     sheet.fill(line, 0, theme.border, Color32::TRANSPARENT);
     sheet.about(Id::unique(asked.id));
     sheet

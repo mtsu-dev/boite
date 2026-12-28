@@ -62,9 +62,8 @@ export interface PullRequestWatch {
  * A watch its agent still waits on: GitHub not read yet, checks still
  * running, or the pull request in the merge queue, whose checks run on its
  * own merge group. Once they settle the agent has its answer to those checks:
- * the request stops counting time and another agent's message may start one.
- * The row still reads as watching, never done, until the watch ends on merge
- * or close (`threadState`).
+ * the request stops counting time, another agent's message may start one, and
+ * the row reads as done (`threadState`) while the watch goes on until the merge.
  */
 export function pullRequestWatchWaits(watch: PullRequestWatch): boolean {
   return watch.seen === null || watch.seen.checks.running > 0 || Boolean(watch.seen.queue);

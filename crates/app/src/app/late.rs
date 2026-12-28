@@ -35,6 +35,8 @@ pub struct Late {
     had: Option<Had>,
     /// The keyboard is elsewhere than in the box, or was until this frame.
     pub elsewhere: bool,
+    /// And letters are written there.
+    pub writes: bool,
     /// When the person last did what can send the keyboard elsewhere, and how many frames ago.
     did: Option<(f64, u8)>,
     /// When the last of the keys that are late came.
@@ -50,6 +52,23 @@ pub fn hides(ctx: &Context, id: Id, keeps_enter: bool) {
 /// Says that the keyboard goes where the person expects it, after what they asked for was done.
 pub fn expected(ctx: &Context) {
     ctx.data_mut(|data| data.insert_temp(Id::unique("keyboard expected"), true));
+}
+
+/// Where it was said last that something is there for Escape.
+fn closed_by_escape() -> Id {
+    Id::unique("closed by escape")
+}
+
+/// Says that Escape closes what is drawn here, and does nothing else then.
+pub fn closes(ctx: &Context) {
+    let now = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(closed_by_escape(), now));
+}
+
+/// Whether the pass before this one drew such a thing.
+pub fn is_to_close(ctx: &Context) -> bool {
+    let last = ctx.data(|data| data.get_temp::<u64>(closed_by_escape()));
+    last.is_some_and(|last| last + 1 >= ctx.cumulative_pass_nr())
 }
 
 /// Whether this writes, or changes what is written.
@@ -103,6 +122,7 @@ impl Late {
         let (ctx, now) = (ui.ctx(), Had::now(ui.ctx()));
         let had = mem::replace(&mut self.had, now);
         self.elsewhere = had.is_some() || now.is_some();
+        self.writes = [had, now].into_iter().flatten().any(|had| had.writes);
         let time = ui.input(|input| input.time);
         self.follow(ui, had, now, time);
         let Some(last) = self.since else { return };

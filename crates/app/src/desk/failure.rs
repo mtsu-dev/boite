@@ -19,6 +19,11 @@ use std::{
 const LOG: &str = "shell-error.log";
 /// There when the last window broke, until the next one said so.
 const MARK: &str = "shell-broke";
+/// When it came back by itself, in seconds, one on each line.
+const BACK: &str = "shell-back";
+/// So many times in this long, and it stays closed: what it opens breaks it each time.
+const TIMES: usize = 3;
+const LATELY: u64 = 300;
 /// Beyond this the window does not answer.
 const FROZEN: Duration = Duration::from_secs(5);
 /// Between two looks at a frame that is being made.
@@ -72,6 +77,21 @@ pub fn write(folder: &Path, what: &str) {
 /// The next window has something to say.
 pub fn mark(folder: &Path) {
     let _ = fs::write(folder.join(MARK), "");
+}
+
+/// Whether a window that broke may open again by itself, which is then counted.
+pub fn may_come_back(folder: &Path) -> bool {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let before = fs::read_to_string(folder.join(BACK)).unwrap_or_default();
+    let lately = |at: &u64| now.checked_sub(*at).is_some_and(|since| since < LATELY);
+    let mut times: Vec<u64> = before.lines().filter_map(|at| at.parse().ok()).filter(lately).collect();
+    if times.len() >= TIMES {
+        return false;
+    }
+    times.push(now);
+    let times: String = times.iter().map(|at| format!("{at}\n")).collect();
+    // One that cannot be counted could go on without end.
+    fs::write(folder.join(BACK), times).is_ok()
 }
 
 /// Where it is written why the last window broke, once.
@@ -213,6 +233,18 @@ mod tests {
             assert!(said.contains(starts), "{said}");
         }
         assert_eq!(why(&|| panic!("on purpose: it's \"whole\"")), "on purpose: it's \"whole\"");
+    }
+
+    #[test]
+    fn a_window_that_breaks_each_time_stays_closed() {
+        let folder = std::env::temp_dir().join(format!("boite-back-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let tries: Vec<_> = (0..5).map(|_| may_come_back(&folder)).collect();
+        assert_eq!(tries, [true, true, true, false, false]);
+        // An hour later it may again.
+        fs::write(folder.join(BACK), "1\n2\n3\n").unwrap();
+        assert!(may_come_back(&folder));
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -12,7 +12,7 @@ use super::{
 use crate::{
     App, accounts,
     agent::{self, door},
-    attachments, background,
+    attachments, background, drafts,
     error::Result,
     logs::{pace, story},
     moves, plugins, processes,
@@ -254,6 +254,12 @@ impl Agent {
                     app.ahead.lock().ask(run.thread);
                 }
             }
+            if let Some(turn) = run.turn.filter(|_| codec.is_between() && !full && !run.is_deaf)
+                && !run.interrupted
+                && !run.swaps
+            {
+                drafts::join(tx, turn, codec.says_taken())?;
+            }
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
@@ -314,6 +320,10 @@ impl Agent {
             if !full {
                 live::follow(run, codec, tx, &mut out)?;
                 step(run, codec, tx, &mut out)?;
+            }
+            if codec.is_between() && codec.stands().is_none() && codec.waits().is_none() {
+                // It has all that was added.
+                codec.goes_on(false, &mut out);
             }
             // Somebody has the conversation on a screen, and chose something else for it.
             if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {

@@ -26,8 +26,8 @@ pub use awake::Awake;
 pub use changes::Changes;
 pub use drive::drive;
 pub use files::{
-    documents, hold, identity, identity_of, is_at, is_held, is_only_name, is_worked_in, new_file, open_file, open_up,
-    real, stamp,
+    documents, hold, identity, identity_of, is_at, is_held, is_only_name, is_open, is_worked_in, new_file, open_file,
+    open_up, real, stamp,
 };
 pub use firewall::{Firewall, adapters};
 pub use git::git;

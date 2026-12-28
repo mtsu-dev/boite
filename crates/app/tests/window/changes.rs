@@ -10,7 +10,7 @@ use std::{fmt::Write, fs, process::Command, time::Duration};
 
 impl Core {
     /// Makes a repository of the folder of the project, with all it has.
-    fn commits(&self) {
+    pub(super) fn commits(&self) {
         let own = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.autocrlf=false"];
         for args in [&["init", "-q"][..], &["add", "."], &["commit", "-qm", "first"]] {
             let done = Command::new("git").arg("-C").arg(self.folder.join("site")).args(own).args(args).output();
@@ -18,7 +18,7 @@ impl Core {
         }
     }
 
-    fn write(&self, name: &str, text: &str) {
+    pub(super) fn write(&self, name: &str, text: &str) {
         fs::write(self.folder.join("site").join(name), text).unwrap();
     }
 }
@@ -100,6 +100,28 @@ fn a_person_reads_every_change_in_one_document() {
 }
 
 #[test]
+fn many_files_are_closed_until_one_is_wanted() {
+    let Some(core) = Core::paced("changes-many", 0) else { return };
+    core.write("stations.txt", "a station\n");
+    core.commits();
+    (10..=41).for_each(|nth| core.write(&format!("bike-{nth}.txt"), &format!("racks of {nth}\n")));
+    core.conversation("What changed", "Look at it");
+    let mut window = core.window();
+    window.click("What changed");
+    window.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C);
+    window.see("bike-12.txt");
+    window.wait();
+    assert!(window.harness.query_by_label("+ racks of 10").is_none(), "their names alone are there");
+    window.click("bike-11.txt");
+    window.see("+ racks of 11");
+    window.click("bike-11.txt");
+    window.gone("+ racks of 11");
+    // One that is taken from the list of them opens where it is.
+    window.goes("bike-12.txt");
+    window.see("+ racks of 12");
+}
+
+#[test]
 fn a_file_that_did_not_change_takes_nobody_to_it_later() {
     let Some(core) = Core::paced("aimed", 0) else { return };
     core.write("bikes.txt", "bike 1\n");
@@ -127,7 +149,7 @@ fn a_file_that_did_not_change_takes_nobody_to_it_later() {
     assert!(seen("+ a bike") && !seen("+ something"), "the page moved while the person read");
 }
 
-/// Two hundred files and fifty thousand lines, scrolled from the first to the last.
+/// As many files as start open, scrolled from the first to the last.
 #[test]
 #[ignore = "a measure, not a check"]
 fn speed_of_the_changes() {
@@ -139,14 +161,14 @@ fn speed_of_the_changes() {
             text
         })
     };
-    (0..200).for_each(|nth| core.write(&format!("file-{nth:03}.rs"), &text("one")));
+    (0..30).for_each(|nth| core.write(&format!("file-{nth:03}.rs"), &text("one")));
     core.commits();
     let (mut changed, new) = (String::new(), text("two"));
     // Half of the lines of the first files changed, and the others are new.
     for (nth, (old, new)) in text("one").lines().zip(new.lines()).enumerate() {
         writeln!(changed, "{}", if nth % 2 == 0 { old } else { new }).unwrap();
     }
-    (0..200).for_each(|nth| core.write(&format!("file-{nth:03}.rs"), if nth < 100 { &changed } else { &new }));
+    (0..30).for_each(|nth| core.write(&format!("file-{nth:03}.rs"), if nth < 15 { &changed } else { &new }));
     core.conversation("What changed", "Look at it");
     let mut window = core.window();
     window.harness.set_size(vec2(1440.0, 900.0));
@@ -168,7 +190,7 @@ fn speed_of_the_changes() {
             frame(&mut window, &mut taken);
         }
         told(way, taken);
-        assert!(window.harness.query_all_by_label_contains("file-199.rs").next().is_some(), "it came to the end");
+        assert!(window.harness.query_all_by_label_contains("file-029.rs").next().is_some(), "it came to the end");
     }
     left_alone(&mut window, Duration::from_secs(20));
 }

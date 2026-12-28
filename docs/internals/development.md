@@ -1691,6 +1691,20 @@ file panel) keeps every wheel whatever the chord, and the edge scrollbars
 leave alone a wheel the zoom takes. The panel browser has separate zoom; plain
 browsers keep their native shortcut behavior.
 
+The native window (`crates/app`) shows the same text at the same size. It
+lays letters out as Blink does: advances to a fraction of a pixel, the optical
+size, and `tnum` for a text that is only an amount (`theme/letters.rs`, called
+by `Setter`). On Windows DirectWrite draws each letter in grey, to a quarter of
+a pixel, and Skia's table for its colour sets its weight
+(`theme/letters/directwrite.rs`, `curve.rs`); elsewhere egui draws it. That,
+`tnum` and exact line distances are not in egui: `vendor/epaint` is its text
+crate with these changes, marked "Boite", and a new version of egui needs them
+again. `theme/own.rs` holds the font stacks of `tokens.css` for the System
+choice and the terminal. `zoom.rs` is the zoom: the same steps, keys and wheel
+chord, taken before anything else in the window sees them and kept as
+`look.zoom` in `window.json`. A picture and the bar of a web page keep the
+wheel or the keys for themselves (`zoom::Own`).
+
 ### Slow computers
 
 There is no motion setting. `watchPace` (`lib/pace.ts`, started by

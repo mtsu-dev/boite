@@ -2,10 +2,11 @@
 //! taken with the arrows and Enter, or with a press.
 
 use crate::{
-    app::Order,
+    app::{Order, Seat},
     card::tile,
     cut,
     order::State,
+    portraits::Portrait,
     search::Sought,
     sheet::{Look, Setter, press},
     spelling, state,
@@ -26,11 +27,15 @@ const ENTER: Text = Text("Enter", "Entrée");
 const ESCAPE: Text = Text("Esc", "Échap");
 const RESULTS: Text = Text("Back to results", "Retour aux résultats");
 const NOTHING: Text = Text("Nothing matches.", "Rien ne correspond.");
+const MORE: [Text; 2] = [Text("1 more", "1 de plus"), Text("{} more", "{} de plus")];
+const TYPE: Text = Text("Type a name to find the others", "Tapez un nom pour trouver les autres");
 const WIDE: f32 = 558.0;
 const HEAD: f32 = 52.0;
 const TALL: f32 = 428.0;
 const FOOT: f32 = 38.0;
 const GROUP: f32 = 32.0;
+/// How many lines a page goes over.
+const PAGE: usize = 8;
 
 #[derive(Default)]
 pub struct Palette {
@@ -44,17 +49,27 @@ pub struct Palette {
     /// The line that is taken with Enter, and which it is once the person moved: others may come before it meanwhile.
     at: usize,
     chosen: Option<Id>,
+    /// Nothing answers to what is written.
+    none: bool,
+    /// The pictures of mochis that are still to be asked for.
+    asks: Vec<(Seat, String)>,
 }
 
 /// One thing to take, and what it gives.
 pub struct Line<'a> {
     /// What it is one of. Lines of the same group follow each other under its name.
     pub group: &'a str,
+    /// How many of its group are left out, said by its first line.
+    pub more: usize,
+    /// What Enter does with it.
+    pub goes: Text,
     /// The project whose tile it has, or none for what has a mark.
     pub project: Option<&'a Project>,
     pub mark: char,
     /// The ground and the accent of a palette, in the place of a mark.
     pub sample: Option<[Color32; 2]>,
+    /// The mochi that it is, in the same place.
+    pub face: Option<(Seat, &'a Portrait)>,
     pub title: &'a str,
     /// After the title, as long as there is room.
     pub beside: &'a str,
@@ -65,9 +80,13 @@ pub struct Line<'a> {
     pub machine: Option<(char, &'a str)>,
     /// When it was last spoken in, or the keys that do the same.
     pub last: String,
+    /// It is the keys.
+    pub keys: bool,
     pub state: State,
     /// It is what the person has now.
     pub on: bool,
+    /// It is always there, whatever is written, and answers nothing.
+    pub apart: bool,
     pub order: Order,
 }
 
@@ -75,17 +94,22 @@ impl Default for Line<'_> {
     fn default() -> Self {
         Self {
             group: "",
+            more: 0,
+            goes: OPEN,
             project: None,
             mark: icon::FOLDER_PLUS,
             sample: None,
+            face: None,
             title: "",
             beside: "",
             about: String::new(),
             end: "",
             machine: None,
             last: String::new(),
+            keys: false,
             state: State::Rests,
             on: false,
+            apart: false,
             order: Order::Back,
         }
     }
@@ -123,25 +147,37 @@ impl Palette {
         let shown = Modal::new(id).area(area).frame(frame).show(ui.ctx(), |ui| {
             let key = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
             let (up, down, enter) = (key(Key::ArrowUp), key(Key::ArrowDown), key(Key::Enter));
+            let (over, under) = (key(Key::PageUp), key(Key::PageDown));
+            let (first, last) = (key(Key::Home), key(Key::End));
             self.field(ui, set, hint, orders);
             let mut lines = find(self.written.trim());
             // What the person has now is where they begin.
             let now = lines.iter().find(|line| line.on).filter(|_| self.chosen.is_none() && self.written.is_empty());
             let begins = now.map(|line| self.chosen = Some(line.id())).is_some();
             self.at = self.place(&lines);
-            if up || down {
+            // With no answer there is nothing to go to, nor for Enter to take.
+            self.none = lines.iter().all(|line| line.apart) && !self.written.trim().is_empty();
+            let moved = up || down || over || under || first || last;
+            if moved {
                 let count = lines.len().max(1);
-                self.at = (self.at + if up { count - 1 } else { 1 }) % count;
+                self.at = if up || down {
+                    (self.at + if up { count - 1 } else { 1 }) % count
+                } else if over || first {
+                    self.at.saturating_sub(if over { PAGE } else { count })
+                } else {
+                    (self.at + if under { PAGE } else { count }).min(count - 1)
+                };
                 self.chosen = lines.get(self.at).map(Line::id);
             }
-            let pressed = self.list(ui, set, &lines, up || down || begins);
+            let pressed = self.list(ui, set, &lines, moved || begins);
             if let Some((said, again)) = &self.missed {
                 self.again = missed(ui, set, said, *again);
             }
-            foot(ui, set);
-            let taken = pressed.or(enter.then_some(self.at)).filter(|at| *at < lines.len());
+            foot(ui, set, lines.get(self.at).filter(|_| !self.none).map_or(OPEN, |line| line.goes));
+            let taken = pressed.or((enter && !self.none).then_some(self.at)).filter(|at| *at < lines.len());
             taken.map(|at| orders.push(lines.swap_remove(at).order)).is_some()
         });
+        orders.extend(self.asks.drain(..).map(|(seat, name)| Order::Portrait(name).on(seat)));
         !(shown.inner || shown.should_close())
     }
 
@@ -190,7 +226,7 @@ impl Palette {
         let mut pressed = None;
         ScrollArea::vertical().max_height(TALL).show(ui, |ui| {
             Frame::NONE.inner_margin(Margin::symmetric(6, 4)).show(ui, |ui| {
-                if lines.is_empty() && !self.written.trim().is_empty() {
+                if self.none {
                     let place = ui.allocate_response(vec2(WIDE - 12.0, 48.0), Sense::hover()).rect;
                     let said = Theme::text(Face::Text, TEXT_BODY, set.theme.muted);
                     let said = set.line(set.words.say(NOTHING), said, place.width());
@@ -209,10 +245,12 @@ impl Palette {
                         let said = Theme::text(Face::Title, TEXT_META, set.theme.muted);
                         let said = set.line(group, said, place.width());
                         let corner = pos2(place.left() + 12.0, place.center().y - said.size().y / 2.0);
+                        let right = corner.x + said.size().x;
                         ui.painter().galley(corner, said, set.theme.muted);
+                        self.beside(ui, set, place.with_min_x(right + 8.0), line);
                     }
                     let place = ui.allocate_response(vec2(WIDE - 12.0, line.height()), Sense::hover()).rect;
-                    if number == self.at && moved {
+                    if number == self.at && moved && !self.none {
                         ui.scroll_to_rect(place, None);
                     }
                     if ui.is_rect_visible(place) && self.line(ui, set, place, (number, line)) {
@@ -222,6 +260,30 @@ impl Palette {
             });
         });
         pressed
+    }
+
+    /// Beside the name of a group: how many are left out, and what comes of taking one once something is written. A line
+    /// that opens another list than this one says so by itself.
+    fn beside(&self, ui: &Ui, set: &Setter, place: Rect, line: &Line) {
+        let ink = set.theme.muted;
+        let format = Theme::text(Face::Text, TEXT_META, ink);
+        if line.more > 0 {
+            let more = set.words.fill(MORE[usize::from(line.more > 1)], line.more);
+            let said = set.line(&*more, format.clone(), place.width());
+            let at = Rect::from_min_size(pos2(place.left(), place.center().y - said.size().y / 2.0), said.size());
+            let held = ui.interact(at, Id::unique(("palette more", line.group)), Sense::hover());
+            held.widget_info(|| WidgetInfo::labeled(Role::Label, true, &more));
+            held.on_hover_text(set.words.say(TYPE));
+            ui.painter().galley(at.min, said, ink);
+        }
+        if !self.written.trim().is_empty() && !line.group.is_empty() {
+            let said = set.line(set.words.say(line.goes), format, place.width());
+            ui.painter().galley(
+                pos2(place.right() - 12.0, place.center().y) - vec2(said.size().x, said.size().y / 2.0),
+                said,
+                ink,
+            );
+        }
     }
 
     fn line(&mut self, ui: &Ui, set: &Setter, place: Rect, (number, line): (usize, &Line)) -> bool {
@@ -235,11 +297,15 @@ impl Palette {
         if pressed.hovered() && ui.input(|input| input.pointer.is_moving()) {
             (self.at, self.chosen) = (number, Some(pressed.id));
         }
-        let ground = if number == self.at { theme.surface_2.blend(theme.accent_soft) } else { theme.surface_2 };
+        let ground =
+            if number == self.at && !self.none { theme.overlay().blend(theme.accent_soft) } else { theme.overlay() };
         ui.painter().rect_filled(place, RADIUS_SM, ground);
         let (left, middle) = (place.left(), place.center().y);
         let sign = pos2(left + 20.0, middle);
         match (line.project, line.sample) {
+            _ if let Some((seat, face)) = line.face => {
+                self.asks.extend(face.sized(ui, sign, 9.0, true).map(|name| (seat, name)));
+            }
             (Some(project), _) => tile(ui, set, project, sign),
             (None, Some([ground, accent])) => {
                 ui.painter().circle(sign, 8.0, ground, Theme::hairline(theme.edge));
@@ -263,6 +329,12 @@ impl Palette {
         let last = last.map(|last| set.line(last, format.clone(), 160.0));
         let looked = (&*self.written, theme.accent_soft);
         let end = Some(line.end).filter(|end| !end.is_empty()).map(|end| found(set, end, looked, format, 160.0));
+        if let Some(said) = last.as_ref().filter(|_| line.keys) {
+            let cap =
+                Rect::from_center_size(pos2(right - said.size().x / 2.0 - 5.0, middle), said.size() + vec2(10.0, 3.0));
+            ui.painter().rect_stroke(cap, 5, Theme::hairline(theme.edge), StrokeKind::Inside);
+            right -= 5.0;
+        }
         for said in last.into_iter().chain(end) {
             right -= said.size().x;
             ui.painter().galley(pos2(right, middle - said.size().y / 2.0), said, theme.muted);
@@ -337,7 +409,7 @@ fn missed(ui: &mut Ui, set: &Setter, said: &str, again: bool) -> bool {
 }
 
 /// The keys that work here.
-fn foot(ui: &mut Ui, set: &Setter) {
+fn foot(ui: &mut Ui, set: &Setter, goes: Text) {
     let (theme, words) = (set.theme, set.words);
     let place = ui.allocate_response(vec2(WIDE, FOOT), Sense::hover()).rect;
     ui.painter().hline(place.x_range(), place.top(), Theme::hairline(theme.border));
@@ -346,7 +418,7 @@ fn foot(ui: &mut Ui, set: &Setter) {
     let down = icon::ARROW_DOWN.to_string();
     for (keys, does) in [
         (&[&*up, &*down][..], words.say(MOVE_ON)),
-        (&[words.say(ENTER)][..], words.say(OPEN)),
+        (&[words.say(ENTER)][..], words.say(goes)),
         (&[words.say(ESCAPE)][..], words.say(CLOSE)),
     ] {
         for key in keys {
@@ -360,6 +432,9 @@ fn foot(ui: &mut Ui, set: &Setter) {
         }
         let said = set.line(does, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
         let width = said.size().x;
+        let read = Rect::from_min_size(pos2(left, place.center().y - said.size().y / 2.0), said.size());
+        let read = ui.interact(read, Id::unique(("palette foot", does)), Sense::hover());
+        read.widget_info(|| WidgetInfo::labeled(Role::Label, true, does));
         ui.painter().galley(pos2(left, place.center().y - said.size().y / 2.0), said, theme.muted);
         left += width + 16.0;
     }

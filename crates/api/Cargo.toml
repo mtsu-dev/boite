@@ -15,6 +15,8 @@ sql = ["dep:rusqlite"]
 
 [dependencies]
 getrandom.workspace = true
+percent-encoding.workspace = true
+pulldown-cmark.workspace = true
 rusqlite = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

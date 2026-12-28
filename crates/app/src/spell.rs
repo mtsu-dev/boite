@@ -6,13 +6,11 @@ mod reader;
 use crate::{
     app::{Order, View},
     menu,
-    sheet::Setter,
+    sheet::{Lines, Setter},
     texts::Text,
     theme::{TEXT_READING, icon},
 };
-use egui::{
-    Context, Galley, Key, Modifiers, Pos2, Rect, Shape, Stroke, Ui, pos2, text::CCursor, text_edit::TextEditOutput,
-};
+use egui::{Context, Key, Modifiers, Pos2, Rect, Shape, Stroke, Ui, pos2, text_edit::TextEditOutput};
 use reader::{Ask, Reader, Said};
 use serde_json::Value;
 use std::{
@@ -62,8 +60,9 @@ impl Spell {
         let wrong = self.wrong(ui.ctx(), view.set.words.french, (text, caret), learned);
         let painter = ui.painter().with_clip_rect(drawn.text_clip_rect);
         let stroke = Stroke::new(1.0, view.set.theme.danger);
+        let lines = Lines::of(&drawn.galley);
         for word in &wrong {
-            for [from, to] in under(&drawn.galley, word) {
+            for [from, to] in under(&lines, word) {
                 let place = Rect::from_two_pos(from, to).translate(drawn.galley_pos.to_vec2());
                 if painter.clip_rect().intersects(place.expand(2.0)) {
                     painter.add(wave(place, stroke));
@@ -180,20 +179,12 @@ impl Spell {
 }
 
 /// Where a word is, once for each row it is on.
-fn under(galley: &Galley, word: &Range<usize>) -> Vec<[Pos2; 2]> {
-    let at = |letter| galley.pos_from_cursor(CCursor::new(letter));
-    let foot = |place: Rect| pos2(place.left(), place.center().y + TEXT_READING * 0.5 + 1.0);
-    let mut lines = Vec::new();
-    let (mut from, mut last) = (at(word.start), at(word.start));
-    for here in (word.start + 1..=word.end).map(at) {
-        if here.top() != last.top() {
-            lines.push([foot(from), foot(last)]);
-            from = here;
-        }
-        last = here;
-    }
-    lines.push([foot(from), foot(last)]);
-    lines
+fn under(lines: &Lines, word: &Range<usize>) -> Vec<[Pos2; 2]> {
+    let foot = |place: Rect| {
+        let foot = place.center().y + TEXT_READING * 0.5 + 1.0;
+        [pos2(place.left(), foot), pos2(place.right(), foot)]
+    };
+    lines.boxes(word).into_iter().map(foot).collect()
 }
 
 fn wave(place: Rect, stroke: Stroke) -> Shape {

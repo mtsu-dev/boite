@@ -26,6 +26,7 @@ impl Screen<'_, '_> {
         self.wheel(cell, told, place);
         self.links(point, with);
         if told {
+            crate::pan::keep(ctx);
             return self.tell(mode, with, place);
         }
         let side = if by.x.fract() < 0.5 { Side::Left } else { Side::Right };

@@ -2,10 +2,12 @@
 //! drawn only looks at where it is.
 
 mod line;
+pub mod loud;
 #[cfg(test)]
 mod tests;
 
-pub use line::show;
+pub use line::{clock, show, slide};
+pub use loud::{Loud, wear};
 
 use super::saved::Which;
 use crate::texts::Text;
@@ -16,12 +18,13 @@ use cpal::{
 use egui::{Context, Id, mutex::Mutex};
 use std::{
     collections::VecDeque,
-    env,
+    env, fs,
     io::Cursor,
     panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -31,12 +34,12 @@ use symphonia::core::{
     codecs::audio::AudioDecoder,
     errors::Error,
     formats::{FormatReader, SeekMode, SeekTo, TrackType, probe::Hint},
-    io::MediaSourceStream,
+    io::{MediaSource, MediaSourceStream},
     units::Time,
 };
 
 pub const HEAR: Text = Text("Play", "Écouter");
-const PLACE: Text = Text("Position in {}", "Position dans {}");
+pub(super) const PLACE: Text = Text("Position in {}", "Position dans {}");
 const UNREAD: Text = Text(
     "This sound cannot be played here. Open it to hear it in another program.",
     "Impossible de lire ce son ici. Ouvrez-le pour l'écouter dans un autre programme.",
@@ -52,6 +55,8 @@ const AHEAD: f64 = 0.4;
 const PACE: Duration = Duration::from_millis(60);
 /// A way out that goes sooner than this did not work at all.
 const BRIEF: Duration = Duration::from_secs(1);
+/// How much the loudness of one sample may differ from that of the one before.
+const STEP: f32 = 0.002;
 /// The rates of a sound, in samples a second. A file can say any other, down to none.
 const RATES: std::ops::RangeInclusive<u32> = 1_000..=1_000_000;
 
@@ -59,7 +64,11 @@ const RATES: std::ops::RangeInclusive<u32> = 1_000..=1_000_000;
 #[derive(Clone, Copy, Default)]
 struct At {
     of: Option<Which>,
+    /// Which player that is: the same thing can be heard again.
+    number: u64,
     second: f64,
+    /// When that was told, once the speakers took something.
+    told: Option<Instant>,
     lasts: f64,
     is_on: bool,
     trouble: Option<Text>,
@@ -70,6 +79,7 @@ type Shared = Arc<Mutex<At>>;
 /// The one sound of the window. It is over when this goes.
 pub struct Player {
     pub of: Which,
+    number: u64,
     asks: Sender<Ask>,
     at: Shared,
 }
@@ -83,24 +93,52 @@ fn shared(ctx: &Context) -> Shared {
     ctx.data_mut(|data| data.get_temp_mut_or_default::<Shared>(Id::unique("the sound that is heard")).clone())
 }
 
+/// Where the sound of a film is.
+#[derive(Clone, Copy, Debug)]
+pub enum Heard {
+    /// At this second, or about to begin.
+    Here(Option<f64>),
+    /// It is over, or there is none to hear. It `is_none` when the film has none that can be read.
+    Over { is_none: bool },
+    /// Something else is heard now.
+    Other,
+}
+
 impl Player {
     /// Has it heard from this second on.
     pub fn new(ctx: &Context, of: Which, bytes: Vec<u8>, from: f64) -> Self {
+        Self::begin(ctx, of, move || Some(Box::new(Cursor::new(bytes))), from)
+    }
+
+    /// The same for the sound of a film.
+    pub fn film(ctx: &Context, of: Which, path: PathBuf, from: f64) -> Self {
+        Self::begin(ctx, of, move || Some(Box::new(fs::File::open(path).ok()?)), from)
+    }
+
+    fn begin(
+        ctx: &Context,
+        of: Which,
+        source: impl FnOnce() -> Option<Box<dyn MediaSource>> + Send + 'static,
+        from: f64,
+    ) -> Self {
+        static NUMBER: AtomicU64 = AtomicU64::new(1);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let (asks, asked) = channel();
-        let (at, ctx) = (shared(ctx), ctx.clone());
+        let (at, volume, ctx) = (shared(ctx), loud::volume(ctx), ctx.clone());
         let here = at.clone();
-        *at.lock() = At { of: Some(of), second: from, is_on: true, ..At::default() };
+        *at.lock() = At { of: Some(of), number, second: from, is_on: true, ..At::default() };
         thread::spawn(move || {
-            let told = whole(|| hear(bytes, from, &asked, &at, &mut Out::open));
+            let mut open = || Out::open().inspect(|out| out.ahead.lock().volume = volume.clone());
+            let told = whole(|| hear(source().ok_or(UNREAD)?, from, &asked, &at, &mut open));
             let mut now = at.lock();
             // Another one may have begun.
-            if now.of == Some(of) {
+            if now.number == number {
                 (now.is_on, now.trouble) = (false, told.err());
             }
             drop(now);
             ctx.request_repaint();
         });
-        Self { of, asks, at: here }
+        Self { of, number, asks, at: here }
     }
 
     /// Whether it still listens: it does not once its sound could not be read, or another one began.
@@ -113,7 +151,19 @@ impl Player {
     }
 
     fn asks(&self, ask: Ask) -> bool {
-        self.at.lock().of == Some(self.of) && self.asks.send(ask).is_ok()
+        self.at.lock().number == self.number && self.asks.send(ask).is_ok()
+    }
+
+    /// Where it is now. The speakers say so some times a second, and time goes on between two.
+    pub fn heard(&self) -> Heard {
+        let now = *self.at.lock();
+        if now.number != self.number {
+            Heard::Other
+        } else if now.is_on {
+            Heard::Here(now.told.map(|told| now.second + told.elapsed().min(PACE * 2).as_secs_f64()))
+        } else {
+            Heard::Over { is_none: now.trouble.is_some_and(|trouble| trouble.0 == UNREAD.0) }
+        }
     }
 }
 
@@ -132,7 +182,11 @@ pub struct Reading {
 
 impl Reading {
     pub fn of(bytes: Vec<u8>) -> Option<Self> {
-        let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+        Self::from(Box::new(Cursor::new(bytes)))
+    }
+
+    fn from(source: Box<dyn MediaSource>) -> Option<Self> {
+        let source = MediaSourceStream::new(source, Default::default());
         let probe = symphonia::default::get_probe();
         let format = probe.probe(&Hint::new(), source, Default::default(), Default::default()).ok()?;
         let track = format.default_track(TrackType::Audio)?;
@@ -183,6 +237,9 @@ impl Reading {
 pub struct Ahead {
     samples: VecDeque<[f32; 2]>,
     taken: u64,
+    volume: Arc<loud::Volume>,
+    /// What the last sample was multiplied by.
+    gain: Option<f32>,
 }
 
 /// The way out: a device, or nothing at all for a test.
@@ -256,6 +313,15 @@ impl Ahead {
         self.samples.drain(..count);
         self.taken += count as u64;
     }
+
+    /// The next sample as loud as the person wants it. It gets there little by little: a step in it is heard as a click.
+    fn next(&mut self, wanted: f32) -> [f32; 2] {
+        let Some(sample) = self.samples.pop_front() else { return [0.0; 2] };
+        self.taken += 1;
+        let gain = self.gain.map_or(wanted, |gain| gain + (wanted - gain).clamp(-STEP, STEP));
+        self.gain = Some(gain);
+        sample.map(|side| side * gain)
+    }
 }
 
 type Writes = fn(&mut Data, usize, &mut Ahead);
@@ -276,8 +342,9 @@ fn writer(format: SampleFormat) -> Option<Writes> {
 
 /// Two channels go to the first two of the device, or to its only one together.
 fn write<T: SizedSample + FromSample<f32>>(data: &mut Data, channels: usize, ahead: &mut Ahead) {
+    let wanted = ahead.volume.gain();
     for frame in data.as_slice_mut::<T>().unwrap_or_default().chunks_mut(channels) {
-        let [left, right] = ahead.samples.pop_front().inspect(|_| ahead.taken += 1).unwrap_or_default();
+        let [left, right] = ahead.next(wanted);
         for (nth, sample) in frame.iter_mut().enumerate() {
             let value = match nth {
                 0 if channels == 1 => (left + right) / 2.0,
@@ -292,24 +359,24 @@ fn write<T: SizedSample + FromSample<f32>>(data: &mut Data, channels: usize, ahe
 
 /// Plays it until its player goes, or says why it does not.
 fn hear(
-    bytes: Vec<u8>,
+    source: Box<dyn MediaSource>,
     from: f64,
     asked: &Receiver<Ask>,
     at: &Shared,
     open: &mut dyn FnMut() -> Option<Out>,
 ) -> Result<(), Text> {
-    let mut reading = Reading::of(bytes).ok_or(UNREAD)?;
+    let mut reading = Reading::from(source).ok_or(UNREAD)?;
     at.lock().lasts = reading.lasts;
     if from > 0.0 {
         reading.to(from);
     }
     let mut out = Some(open().ok_or(SILENT)?);
-    let of = at.lock().of;
+    let number = at.lock().number;
     // Where the sound was when the speakers had taken nothing yet.
     let (mut start, mut over, mut step) = (from, false, 0.0);
     loop {
         // One is heard at a time.
-        if at.lock().of != of {
+        if at.lock().number != number {
             return Ok(());
         }
         if let Some(out) = &mut out {
@@ -323,6 +390,7 @@ fn hear(
             }
             let mut now = at.lock();
             now.second = start + ahead.taken as f64 / out.rate;
+            now.told = (ahead.taken > 0).then(Instant::now);
             now.lasts = now.lasts.max(now.second);
             if over && ahead.samples.is_empty() {
                 (now.is_on, now.second) = (false, 0.0);

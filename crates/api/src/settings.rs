@@ -67,6 +67,8 @@ settings! {
     auto_update_harnesses: bool = false;
     auto_install_updates: bool = false;
     auto_resume_limited_threads: bool = true;
+    /// How long Boite may have been away for what that cut to go on by itself.
+    resume_after_absence: Absence = Absence::Hour;
     agent_log_access: bool = true;
     agent_bot_creation: BotCreation = BotCreation::Ask;
     coordination_reach: Reach = Reach::Project;
@@ -139,6 +141,18 @@ settings! {
 pub enum BotCreation {
     Ask,
     Free,
+}
+
+/// From the shortest to the longest. After a longer one, what was cut waits for a person.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Absence {
+    Never,
+    Hour,
+    SixHours,
+    Day,
+    Week,
+    Always,
 }
 
 /// From the narrowest to the widest.

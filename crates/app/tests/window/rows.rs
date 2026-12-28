@@ -22,14 +22,14 @@ impl Core {
         all.into_iter().find(|thread| thread.title == title).unwrap()
     }
 
-    fn project(&self, name: &str) -> projects::Project {
+    pub(super) fn project(&self, name: &str) -> projects::Project {
         self.call::<projects::List>(json!({})).into_iter().find(|project| project.name == name).unwrap()
     }
 }
 
 impl Window<'_> {
     /// Lets the window live until the core has it so.
-    fn holds(&mut self, what: &str, done: impl Fn() -> bool) {
+    pub(super) fn holds(&mut self, what: &str, done: impl Fn() -> bool) {
         for _ in 0..20 {
             if done() {
                 return;
@@ -39,12 +39,12 @@ impl Window<'_> {
         panic!("the core never had {what}, in {:#?}", self.harness.root());
     }
 
-    fn middle(&self, name: &str) -> Pos2 {
+    pub(super) fn middle(&self, name: &str) -> Pos2 {
         self.harness.get_by_role_and_label(Role::Button, name).rect().center()
     }
 
     /// Takes one of them over another, and lets it go there.
-    fn drag(&mut self, from: Pos2, to: Pos2) {
+    pub(super) fn drag(&mut self, from: Pos2, to: Pos2) {
         let button = |pos, pressed| {
             let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
             Event::PointerButton { pos, button, pressed, modifiers }
@@ -283,7 +283,11 @@ fn what_was_archived_or_deleted_comes_back_from_the_settings() {
     window.harness.get_by_role_and_label(Role::TextInput, "Search settings").focus();
     window.harness.get_by_role_and_label(Role::TextInput, "Search settings").type_text("CONVERSÁTIONS archived");
     window.harness.step();
-    window.click("Archived conversations");
+    // It is in the list of the pages and in what is found on them.
+    let page = |window: &Harness<App>| {
+        window.query_all_by_role_and_label(Role::Button, "Archived conversations").next().map(|one| one.rect())
+    };
+    window.hit("Archived conversations", page);
     window.until("both", |window| window.query_by_role_and_label(Role::Tab, "Archived · 2").is_some());
     let says = |title: &'static str, said: &'static str| {
         move |window: &Harness<App>| {

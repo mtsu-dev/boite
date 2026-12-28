@@ -8,19 +8,46 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-/// The categories of these machines, one for each name: that of the first machine that has it.
-pub fn categories<'a>(stores: impl Iterator<Item = &'a Store>) -> Vec<&'a Category> {
+/// The categories of these machines, one for each name: that of the first machine that has it. The first one says their
+/// order, and `order` where those of the others stand among them. One that is not in it comes last.
+pub fn categories<'a>(stores: impl Iterator<Item = &'a Store>, order: &[String]) -> Vec<&'a Category> {
     let mut all = Vec::<&Category>::new();
     for store in stores {
-        let new: Vec<_> = store.categories.iter().filter(|one| !all.iter().any(|other| is_same(other, one))).collect();
-        all.extend(new);
+        let is_first = all.is_empty();
+        for one in &store.categories {
+            if !all.iter().any(|other| is_same(other, one)) {
+                let at = if is_first { None } else { place(&all, order, one) };
+                all.insert(at.unwrap_or(all.len()), one);
+            }
+        }
     }
     all
 }
 
+/// After the last of those that it comes after, or else before the first of the others.
+fn place(all: &[&Category], order: &[String], one: &Category) -> Option<usize> {
+    let nth = |one: &Category| order.iter().position(|name| *name == key(&one.name));
+    let own = nth(one)?;
+    let before = all.iter().rposition(|other| nth(other).is_some_and(|other| other < own));
+    before.map(|at| at + 1).or_else(|| all.iter().position(|other| nth(other).is_some()))
+}
+
+/// The whole of an order once those that are shown changed places: the others keep theirs, and new ones come last.
+pub fn slots<T: Clone + PartialEq>(whole: &[T], shown: &[T]) -> Vec<T> {
+    let new = shown.iter().filter(|one| !whole.contains(one));
+    let mut next = shown.iter();
+    let all = whole.iter().chain(new);
+    all.filter_map(|one| if shown.contains(one) { next.next() } else { Some(one) }).cloned().collect()
+}
+
+/// The name of a category as it is compared, on whatever machine it is.
+pub fn key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
 /// Whether two machines mean the same one.
 pub fn is_same(one: &Category, other: &Category) -> bool {
-    one.id == other.id || one.name.trim().to_lowercase() == other.name.trim().to_lowercase()
+    key(&one.name) == key(&other.name)
 }
 
 impl Row {
@@ -100,13 +127,6 @@ impl Listing {
             Reverse(store(*seat).and_then(|store| store.project(*project)).map_or(Time::default(), shelved))
         });
         self.twins(|card| Some(&*store(card.seat)?.project(card.project?)?.name));
-        let known = categories(machines.iter().map(|(_, store)| *store));
-        for card in self.cards.iter_mut().filter(|card| card.category.is_some()) {
-            let own = store(card.seat).into_iter().flat_map(|store| &store.categories);
-            let own = own.into_iter().find(|own| Some(&own.id) == card.category.as_ref());
-            let first = own.and_then(|own| known.iter().find(|one| is_same(one, own)));
-            card.category = first.map(|first| first.id.clone());
-        }
     }
 
     /// Marks the projects of different machines that have the same name.
@@ -120,5 +140,33 @@ impl Listing {
         }
         let marked = self.cards.iter_mut().chain(&mut self.idle);
         marked.for_each(|card| card.twin = name(card).is_some_and(|name| twins.contains(name)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store(names: &[&str]) -> Store {
+        let named = |name: &&str| Category { id: format!("{name} of {}", names.len()), name: (*name).into() };
+        Store { categories: names.iter().map(named).collect(), ..Store::default() }
+    }
+
+    #[test]
+    fn the_categories_of_several_machines_hold_the_order_a_person_gave() {
+        let stores = [store(&["Work", "Play"]), store(&["Errands", "play ", "Later"])];
+        let named = |order: &[&str]| {
+            let order: Vec<_> = order.iter().map(|name| (*name).to_string()).collect();
+            categories(stores.iter(), &order).into_iter().map(|one| one.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(named(&[]), ["Work", "Play", "Errands", "Later"], "the first machine leads");
+        assert_eq!(named(&["errands", "work", "later", "play"]), ["Errands", "Work", "Later", "Play"]);
+        assert_eq!(named(&["work", "errands"]), ["Work", "Errands", "Play", "Later"], "a new one comes last");
+    }
+
+    #[test]
+    fn what_does_not_show_keeps_its_place_in_an_order() {
+        assert_eq!(slots(&["a", "gone", "b", "c"], &["c", "a", "b", "new"]), ["c", "gone", "a", "b", "new"]);
+        assert_eq!(slots(&[], &["b", "a"]), ["b", "a"]);
     }
 }
