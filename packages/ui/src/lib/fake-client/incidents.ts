@@ -135,10 +135,13 @@ export function incidentMethods(ctx: FakeContext): Methods {
       const at = ctx.now();
       const by = actorOf(ctx, threadId, far);
       // Nothing is ever merged here.
+      const known = incident.fix?.url === params.url;
       incident.fix = { url: params.url, by, at };
-      incident.updatedAt = at;
-      incident.history.push({ at, actor: by, action: 'note', note: `Fixed by ${params.url}: its merge into main closes this.` });
-      emit(ctx, incident, 'note');
+      if (!known) {
+        incident.updatedAt = at;
+        incident.history.push({ at, actor: by, action: 'note', note: `Fixed by ${params.url}: its merge into main closes this.` });
+        emit(ctx, incident, 'note');
+      }
       return { incidentId: incident.id, url: params.url, base: 'main', closed: false };
     },
     'incidents.update': async (params) => {

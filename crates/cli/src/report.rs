@@ -125,12 +125,7 @@ pub async fn fix(boite: Boite) -> Result<Said> {
             Err(why) => refused.push(why),
         }
     }
-    // What was done for the others is said all the same.
-    if fixing.is_empty()
-        && let Some(why) = refused.pop()
-    {
-        return Err(why);
-    }
+    // What was done for some is said, whatever is wrong with the others.
     let lines = fixing.iter().map(|it| match it.closed {
         true => format!("!{} is closed: {} is merged into {}", it.incident_id, it.url, it.base),
         false => format!("!{} closes once {} is merged into {}", it.incident_id, it.url, it.base),

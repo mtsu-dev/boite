@@ -93,9 +93,10 @@ resolution and the declaring agent as its author.
 
 | The pull request | The incident |
 | --- | --- |
-| Open, or closed without merging | Keeps waiting: a closed one can be reopened |
+| Open, or closed without merging once declared | Keeps waiting: a closed one can be reopened |
 | Merged into the default branch | Resolved |
-| Merged into another branch | Stays open with a note, and waits no more |
+| Merged into another branch once declared | Stays open with a note, and waits no more |
+| Already closed, or merged into another branch, when it is declared | `incidents.fix` is refused |
 | Merged before the incident was last reopened, or before it was reported when it is in another project | `incidents.fix` is refused |
 
 A resolution, by hand or by a merge, removes `fix`, so a reopened incident

@@ -190,6 +190,8 @@ async fn a_merge_that_its_conversation_sees_closes_it_then() {
     // What can be said of one is, whatever is wrong with another.
     let told = scene.run(&author, &format!("incidents fix {id} 99 --pr {}", url(1))).await;
     assert!(told.contains(&format!("!{id} closes once")) && told.contains("no incident !99"), "{told}");
+    let told = scene.run(&author, &format!("incidents fix 98 99 --pr {}", url(1))).await;
+    assert!(told.contains("no incident !98") && told.contains("no incident !99"), "{told}");
     scene.github.show(&pull(1, merged("main")));
     scene.core.ask::<pulls::Linked>(json!({ "threadId": author.id, "refresh": true })).await;
     scene.is_closed(author.project_id, id).await;
