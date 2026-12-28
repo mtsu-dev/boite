@@ -23,7 +23,7 @@ type Begun = Result<(Head, Sender<Ask>, Receiver<Told>), String>;
 
 pub struct Apart<R> {
     open: Arc<Open<R>>,
-    /// How long the first one may say nothing, and the one after it.
+    /// How long the one that reads may say nothing, and the one after it.
     patience: [Duration; 2],
     asks: Sender<Ask>,
     told: Receiver<Told>,
@@ -100,6 +100,7 @@ impl<R: Reel + 'static> Apart<R> {
     fn again(&mut self, ask: Ask) -> Told {
         let patience = self.patience[1];
         (_, self.asks, self.told) = begins(&self.open, patience).unwrap_or_else(slow)?;
+        self.patience[0] = patience;
         let (at, is_given) = self.at;
         if matches!(ask, Ask::Next) {
             self.told(Ask::To(at), patience).unwrap_or_else(slow)?;
@@ -199,6 +200,30 @@ mod tests {
             film.to(6.5).unwrap();
             assert_eq!(rest(&mut film), [6, 7, 8, 9], "after {answers} answers");
         }
+    }
+
+    #[test]
+    fn the_reader_that_goes_on_may_be_slower_than_the_first_one() {
+        struct Late(Counts);
+        impl Reel for Late {
+            fn next(&mut self) -> Told {
+                thread::sleep(Duration::from_millis(80));
+                self.0.next()
+            }
+
+            fn to(&mut self, second: f64) -> Result<(), String> {
+                self.0.to(second)
+            }
+        }
+        let opened = Arc::new(AtomicUsize::new(0));
+        let counted = opened.clone();
+        let open = move || {
+            counted.fetch_add(1, Relaxed);
+            Ok((Head { size: [1, 1], seconds: 10.0 }, Late(Counts { next: 0, answers: None })))
+        };
+        let mut film = Apart::open(open, [Duration::from_millis(50), Duration::from_secs(5)]).unwrap().1;
+        while film.next().unwrap().is_some() {}
+        assert_eq!(opened.load(Relaxed), 2);
     }
 
     #[test]

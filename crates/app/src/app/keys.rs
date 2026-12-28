@@ -250,10 +250,15 @@ impl App {
 
     /// The same for what changes the conversation on screen.
     fn of_thread(&self, view: &View, id: &str) -> Option<Order> {
+        // A page can cover one of another machine.
+        let on = |order: Order| if view.seat == self.hub.seat { order } else { order.on(view.seat) };
+        // What was said can be there before the list has its conversation.
+        if id == "find" {
+            return view.shown.thread().map(|_| on(Order::FindHere));
+        }
         let thread = view.thread()?;
         let thread_id = thread.id;
         let order = match id {
-            "find" => Order::FindHere,
             "pin" => Order::tell::<Pin>(PinParams { thread_id, pinned: Some(!thread.pinned) }),
             "rename" => Order::Name(Named::Title(thread_id), thread.title.clone()),
             "retitle" => Order::tell::<Retitle>(ThreadParams { thread_id }),
@@ -261,8 +266,7 @@ impl App {
             "copy-answer" => Order::Copy(self.store.open.as_ref()?.answer(thread.agent_session_id.is_some())?),
             _ => return None,
         };
-        // A page can cover one of another machine.
-        Some(if view.seat == self.hub.seat { order } else { order.on(view.seat) })
+        Some(on(order))
     }
 
     /// Sends what is written, and begins another conversation in the same project.

@@ -24,6 +24,8 @@ const BACK: &str = "shell-back";
 /// So many times in this long, and it stays closed: what it opens breaks it each time.
 const TIMES: usize = 3;
 const LATELY: u64 = 300;
+/// For so long after it, the window is drawn another way.
+const WARY: u64 = 3600;
 /// Beyond this the window does not answer.
 const FROZEN: Duration = Duration::from_secs(5);
 /// Between two looks at a frame that is being made.
@@ -79,12 +81,22 @@ pub fn mark(folder: &Path) {
     let _ = fs::write(folder.join(MARK), "");
 }
 
+/// When a window that broke came back in the last `within` seconds, and what time it is.
+fn came_back(folder: &Path, within: u64) -> (Vec<u64>, u64) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let all = fs::read_to_string(folder.join(BACK)).unwrap_or_default();
+    let is_late = |at: &u64| now.checked_sub(*at).is_some_and(|since| since < within);
+    (all.lines().filter_map(|at| at.parse().ok()).filter(is_late).collect(), now)
+}
+
+/// Whether this window stands in for one that just broke.
+pub fn is_back(folder: &Path) -> bool {
+    !came_back(folder, WARY).0.is_empty()
+}
+
 /// Whether a window that broke may open again by itself, which is then counted.
 pub fn may_come_back(folder: &Path) -> bool {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let before = fs::read_to_string(folder.join(BACK)).unwrap_or_default();
-    let lately = |at: &u64| now.checked_sub(*at).is_some_and(|since| since < LATELY);
-    let mut times: Vec<u64> = before.lines().filter_map(|at| at.parse().ok()).filter(lately).collect();
+    let (mut times, now) = came_back(folder, LATELY);
     if times.len() >= TIMES {
         return false;
     }
@@ -239,11 +251,16 @@ mod tests {
     fn a_window_that_breaks_each_time_stays_closed() {
         let folder = std::env::temp_dir().join(format!("boite-back-{}", std::process::id()));
         fs::create_dir(&folder).unwrap();
+        assert!(!is_back(&folder));
         let tries: Vec<_> = (0..5).map(|_| may_come_back(&folder)).collect();
         assert_eq!(tries, [true, true, true, false, false]);
-        // An hour later it may again.
-        fs::write(folder.join(BACK), "1\n2\n3\n").unwrap();
-        assert!(may_come_back(&folder));
+        // A few minutes later it may again, still drawn another way. An hour later nothing is left of it.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        for (ago, is_wary) in [(LATELY + 10, true), (WARY + 10, false)] {
+            fs::write(folder.join(BACK), format!("{0}\n{0}\n{0}\n", now - ago)).unwrap();
+            assert_eq!(is_back(&folder), is_wary);
+            assert!(may_come_back(&folder));
+        }
         fs::remove_dir_all(folder).unwrap();
     }
 

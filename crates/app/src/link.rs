@@ -22,6 +22,7 @@ use client::{Client, Events, Told};
 use std::{
     cell::RefCell,
     collections::HashMap,
+    mem::take,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -277,9 +278,9 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
             news.tell(Change::Away(away).into());
         }
     };
+    // What a page asks meanwhile waits for the core that is being found.
+    let mut early = Vec::new();
     loop {
-        // What a page asks meanwhile waits for the core that is being found.
-        let mut early = Vec::new();
         let found = tokio::select! {
             found = finder.find(&say) => found,
             () = gather(&mut asks, &mut early) => return,
@@ -288,17 +289,18 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
             Ok((client, welcome, events)) => {
                 said.take();
                 news.tell(News::Connected(Box::new(welcome.core), welcome.principal));
-                if talk(&client, events, (early, &mut asks), &news, &shells, &mut finder).await.is_none() {
+                let asked = (take(&mut early), &mut asks);
+                if talk(&client, events, asked, &news, &shells, &mut finder).await.is_none() {
                     return;
                 }
                 news.tell(Change::Lost.into());
                 tokio::select! {
-                    () = refuse(&mut asks, &news) => return,
+                    () = gather(&mut asks, &mut early) => return,
                     () = sleep(SOON) => wait = SOON,
                 }
             }
             Err(away) => {
-                early.into_iter().for_each(|ask| ask.refuse(&news));
+                early.drain(..).for_each(|ask| ask.refuse(&news));
                 if matches!(away, Away::Failed(_) | Away::Refused) {
                     wait = wait.max(FAILS);
                 }
@@ -335,12 +337,7 @@ async fn gather(asks: &mut UnboundedReceiver<Asked>, early: &mut Vec<Ask>) {
     }
 }
 
-/// Refuses what is asked while there is no core, until the window goes.
-async fn refuse(asks: &mut UnboundedReceiver<Asked>, news: &Teller) {
-    while until_restart(asks, news).await {}
-}
-
-/// The same until a person asks for another core, or `false` when the window goes.
+/// Refuses what is asked while there is no core until a person asks for another one, or `false` when the window goes.
 async fn until_restart(asks: &mut UnboundedReceiver<Asked>, news: &Teller) -> bool {
     loop {
         match asks.recv().await {
@@ -389,7 +386,7 @@ async fn talk(
             told = events.next() => {
                 let Some(told) = told else { break };
                 looks = Instant::now() + SILENT;
-                if std::mem::take(&mut silent) {
+                if take(&mut silent) {
                     news.tell(Change::Away(Away::Looking).into());
                 }
                 match told.answers {

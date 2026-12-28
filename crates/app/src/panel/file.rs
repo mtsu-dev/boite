@@ -212,8 +212,11 @@ impl File {
                 });
             }
             // A copy that goes over more than what is in view.
-            if let Some(from) = from.filter(|_| lit::gathers(ui)) {
-                for number in (0..self.lines.len()).filter(|number| !seen.contains(number)) {
+            if let Some((from, ends)) = from.zip(lit::reaches(ui)) {
+                let all = 0..self.lines.len();
+                let [first, last] = ends.map(|end| all.clone().find(|number| own.with(*number) == end));
+                let over = first.unwrap_or(all.start)..last.map_or(all.end, |last| last + 1);
+                for number in over.filter(|number| !seen.contains(number)) {
                     let at = from + vec2(0.0, number as f32 * LINE);
                     lit::read(ui, own.with(number), at, said(ui, number), Ends::Line);
                 }

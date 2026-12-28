@@ -138,18 +138,20 @@ pub fn rested(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     if goal == Time(0) || !is_on(mochi) || !wakes::is_awake(tx, mochi)? {
         return Ok(());
     }
+    // Looked at again once it rests, or once the pass that runs is over. One that is moving takes its files along.
+    // So is one that no model would do for now. What was said takes the longest to read: only for one that begins.
+    let another = "SELECT 1 FROM passes WHERE data ->> '$.purpose.Tidy' IS NOT NULL";
+    if tx.one::<i64>(another, [])?.is_some()
+        || is_held(tx, mochi)?
+        || moves::leaving(tx, mochi.thread())?.is_some()
+        || matches!(pass::choice(tx, mochi), Ok(None))
+    {
+        return Ok(());
+    }
     let said = said(tx, mochi, &nights, goal)?;
     if !said.iter().any(|one| one.by_user) {
         let until = nights.until.max(goal);
         return Nights { until, in_parts: true, tried: due, goal: Time(0), ..nights }.put(tx, id);
-    }
-    // Looked at again once it rests, or once the pass that runs is over. One that is moving takes its files along.
-    // So is one that no model would do for now.
-    let is_let_be = matches!(pass::choice(tx, mochi), Ok(None));
-    let another = "SELECT 1 FROM passes WHERE data ->> '$.purpose.Tidy' IS NOT NULL";
-    let is_leaving = moves::leaving(tx, mochi.thread())?.is_some();
-    if is_leaving || is_let_be || is_held(tx, mochi)? || tx.one::<i64>(another, [])?.is_some() {
-        return Ok(());
     }
     let nights = Nights { tried: due, goal, ..nights };
     nights.put(tx, id)?;

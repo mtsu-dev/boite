@@ -134,6 +134,8 @@ impl App {
                 return Some(());
             }
             With::CopiesWithin => {
+                // The folder itself has no path from there.
+                let within = within.filter(|path| !path.is_empty());
                 let within = within.map(|path| if folder.contains('\\') { path.replace('/', "\\") } else { path });
                 ctx.copy_text(within.unwrap_or(whole));
                 return Some(());

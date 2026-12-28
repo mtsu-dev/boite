@@ -7,9 +7,9 @@ use app::{
     folder,
     notices::system,
 };
-#[cfg(windows)]
-use eframe::Error;
-use eframe::{NativeOptions, Renderer};
+use eframe::NativeOptions;
+#[cfg(not(windows))]
+use eframe::Renderer;
 use std::{
     cell::Cell,
     env,
@@ -25,14 +25,19 @@ fn main() -> anyhow::Result<()> {
     let last = opening::Place::last(&desk.folder);
     // Whether a window was there, whichever of the two drew it: that one comes back, and has what was being written.
     let is_there = Cell::new(false);
-    let opens = |renderer| {
+    let opens = |renderer, tuned: fn(NativeOptions) -> NativeOptions| {
         let viewport = opening::window(last).with_active(!alone);
-        let options = material::opens(NativeOptions { viewport, renderer, ..NativeOptions::default() });
+        let options = tuned(material::opens(NativeOptions { viewport, renderer, ..NativeOptions::default() }));
         let (mut own, is_there) = (desk.clone(), &is_there);
         eframe::run_native(
             "boite",
             options,
             Box::new(move |cc| {
+                #[cfg(windows)]
+                {
+                    app::desk::rows::keep();
+                    app::desk::card::note(&own.folder, cc);
+                }
                 if let Some(window) = cc.winit_window() {
                     opening::fit(window, last);
                     own.glass = material::Glass::of(window, renderer);
@@ -51,14 +56,10 @@ fn main() -> anyhow::Result<()> {
     };
     // What breaks in a frame leaves the loop of the window, which cannot begin a second time here.
     let shown = catch_unwind(AssertUnwindSafe(|| {
-        let shown = opens(Renderer::Glow);
-        // Windows alone has an OpenGL too old to draw with: the driver of a graphics card brings another, which a virtual
-        // machine and many remote sessions lack. Its Direct3D draws anywhere, by the processor if it has to.
         #[cfg(windows)]
-        let shown = shown.or_else(|error| match error {
-            Error::Glutin(_) | Error::NoGlutinConfigs(..) | Error::OpenGL(_) => opens(Renderer::Wgpu),
-            error => Err(error),
-        });
+        let shown = app::desk::card::draws(&desk.folder, &is_there, opens);
+        #[cfg(not(windows))]
+        let shown = opens(Renderer::Glow, std::convert::identity);
         shown
     }));
     let Ok(shown) = shown else {

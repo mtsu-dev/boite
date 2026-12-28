@@ -152,8 +152,13 @@ pub fn command(text: &str) -> Option<&str> {
 pub fn renumber(all: &mut [PreviewReference], text: &str, count: usize, to: impl Fn(usize) -> Option<usize>) -> String {
     let mut whole = text.to_string();
     for numbered::Token { at, number } in numbered::tokens(text, count).into_iter().rev() {
+        let (start, end) = (long(&text[..at.start]) as u32, long(&text[..at.end]) as u32);
+        // What a page says is not the name of a picture.
+        if all.iter().filter_map(|one| one.mention).any(|place| place.start < end && start < place.end) {
+            continue;
+        }
         let now = to(number).map(numbered::name).unwrap_or_default();
-        let (end, new, old) = (long(&text[..at.end]) as u32, now.len() as u32, at.len() as u32);
+        let (new, old) = (now.len() as u32, at.len() as u32);
         for place in all.iter_mut().filter_map(|one| one.mention.as_mut()).filter(|place| place.start >= end) {
             *place = Mention { start: place.start + new - old, end: place.end + new - old };
         }
@@ -346,6 +351,11 @@ mod tests {
         assert_eq!((&*now, named(&points, &now)), ("[Image 10] @Buy and", vec!["@Buy".into()]));
         let now = points.renumbered(&now, 10, |_| None);
         assert_eq!((&*now, named(&points, &now)), (" @Buy and", vec!["@Buy".into()]));
+        // What is written on a page may look like the name of a picture.
+        let (mut points, mut text) = (Points::default(), String::from("[Image 9] and"));
+        points.put(&mut text, 10, one("a", "[Image 9]")).unwrap();
+        let now = points.renumbered(&text, 9, |number| Some(number + 1));
+        assert_eq!((&*now, named(&points, &now)), ("[Image 10] @[Image 9] and", vec!["@[Image 9]".into()]));
     }
 
     #[test]

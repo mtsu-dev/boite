@@ -223,7 +223,9 @@ impl Composer {
         let deck = card.map(|(thread, over, question)| {
             let mut sheet = asked::pager(set, store, (thread, over), area.width());
             pager = sheet.size.y;
-            let state = deck::State { picked: self.asked.picked(question.id), folded: self.is_folded(thread), answers };
+            let replaces = self.drafts.get(shown).is_some_and(|written| written.instead.is_some());
+            let picked = self.asked.picked(question.id);
+            let state = deck::State { picked, folded: self.is_folded(thread), answers, replaces };
             sheet.place(&deck::card(view, question, &state, area.width()), vec2(0.0, pager));
             sheet
         });

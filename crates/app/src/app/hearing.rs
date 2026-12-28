@@ -369,6 +369,7 @@ impl App {
         let fact = match heard {
             Heard::One(one) => self.store.limits.one(known, *one),
             Heard::All(id, answer) => self.store.limits.all(known.is_some(), &id, answer),
+            Heard::Changed(all) => Some(self.store.limits.changed(all)),
         };
         fact.into_iter().for_each(|fact| self.learned(fact));
     }

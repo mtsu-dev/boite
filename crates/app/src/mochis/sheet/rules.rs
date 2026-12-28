@@ -139,7 +139,8 @@ pub fn lists(form: &mut Form, rights: &Rights) -> (Option<Rights>, bool) {
         let named = [ALONE, ASKS, NEVER].map(|name| words.say(name));
         let own = [&rights.alone, &rights.ask, &rights.never]
             .map(|list| list.iter().map(|rule| turned(words, rule, true)).collect::<Vec<_>>().join("\n"));
-        for (nth, (name, written)) in named.into_iter().zip(boxes(form, named, &own)).enumerate() {
+        boxes(form, named, &own, |form, nth, written| {
+            let name = named[nth];
             let lines = written.as_deref().map(|written| read(words, written));
             let problem = lines.as_deref().and_then(|lines| wrong(words, lines));
             // The person mends them where they wrote them.
@@ -151,17 +152,24 @@ pub fn lists(form: &mut Form, rights: &Rights) -> (Option<Rights>, bool) {
                 is_wrong = true;
                 form.remark(&problem, form.view.set.theme.danger);
             }
-            let Some(lines) = lines.filter(|_| problem.is_none()) else { continue };
-            let mut all = rights.clone();
-            *[&mut all.alone, &mut all.ask, &mut all.never][nth] = lines;
-            changed = Some(all);
-        }
+            if let Some(lines) = lines.filter(|_| problem.is_none()) {
+                let mut all = rights.clone();
+                *[&mut all.alone, &mut all.ask, &mut all.never][nth] = lines;
+                changed = Some(all);
+            }
+        });
     });
     (changed, is_wrong)
 }
 
-/// The three lists: the first two beside each other with room for that, and what it never does under them, apart.
-fn boxes(form: &mut Form, named: [&'static str; 3], own: &[String; 3]) -> [Option<String>; 3] {
+/// The three lists: the first two beside each other with room for that, and what it never does under them, apart. `then`
+/// has what was written in each one, under its row.
+fn boxes(
+    form: &mut Form,
+    named: [&'static str; 3],
+    own: &[String; 3],
+    mut then: impl FnMut(&mut Form, usize, Option<String>),
+) {
     const HEAD: f32 = 30.0;
     const BETWEEN: f32 = 8.0;
     let (set, wide) = (form.view.set, form.wide());
@@ -191,8 +199,8 @@ fn boxes(form: &mut Form, named: [&'static str; 3], own: &[String; 3]) -> [Optio
             let look = Field { hint: set.words.say(A_LINE), tall: true, bare: true, ..Field::default() };
             written[nth] = form.write(place.with_min_y(place.top() + HEAD - 6.0), named[nth], &own[nth], look);
         }
+        row.iter().for_each(|nth| then(form, *nth, written[*nth].take()));
     }
-    written
 }
 
 pub fn rights(form: &mut Form, here: &Here) {

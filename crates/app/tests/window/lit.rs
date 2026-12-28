@@ -256,6 +256,46 @@ fn a_drag_past_the_edge_scrolls_and_keeps_what_left_the_view() {
 }
 
 #[test]
+fn a_file_that_is_only_read_gives_the_lines_that_left_the_view() {
+    let Some(core) = Core::paced("lit-file", 0) else { return };
+    core.conversation("Words", "Read [the count](count.txt:300)");
+    // It is not in UTF-8, and is not changed here.
+    let rows: Vec<_> = (1..=400).map(|nth| format!("Bike {nth} \u{e9}")).collect();
+    let bytes: Vec<_> = rows.join("\n").chars().map(|sign| sign as u8).collect();
+    std::fs::write(core.folder.join("site/count.txt"), bytes).unwrap();
+    let mut window = core.window();
+    // No font of the tests has the sign that stands for what is not UTF-8.
+    window.harness.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    window.click("Words");
+    window.follow("the count");
+    window.see("Bike 300 \u{fffd}");
+    window.wait();
+    let last = window.words("Bike 300 ");
+    window.moves(last.right_center() + vec2(8.0, 0.0));
+    window.button(PointerButton::Primary, last.right_center() + vec2(8.0, 0.0), true);
+    let over = pos2(last.left() - 4.0, 20.0);
+    let is_there = |window: &Window| window.harness.query_all_by_label_contains("Bike 300 ").next().is_some();
+    for _ in 0..400 {
+        if !is_there(&window) {
+            break;
+        }
+        window.moves(over);
+    }
+    assert!(!is_there(&window), "the file stayed where it was");
+    window.button(PointerButton::Primary, over, false);
+    let read = window.takes_away();
+    let first: usize = read.split(' ').nth(1).and_then(|nth| nth.parse().ok()).expect("a line begins it");
+    let rows: Vec<_> = rows[first - 1..300].iter().map(|row| row.replace('\u{e9}', "\u{fffd}")).collect();
+    assert_eq!(read, rows.join("\n"));
+    // Both chords may come in one frame.
+    let all =
+        Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    window.harness.input_mut().events.extend([all, Event::Copy]);
+    let all = window.copied();
+    assert!(all.starts_with("Bike 1 ") && all.lines().count() == 400, "{} lines", all.lines().count());
+}
+
+#[test]
 fn everything_said_is_lit_with_a_chord_and_copied_from_a_menu() {
     let Some(core) = Core::paced("lit-all", 0) else { return };
     let thread = core.conversation("Words", "The oldest\n\nof them");

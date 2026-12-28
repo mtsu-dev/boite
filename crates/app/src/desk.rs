@@ -6,6 +6,8 @@ pub mod away;
 pub mod bar;
 pub mod brand;
 pub mod calm;
+#[cfg(windows)]
+pub mod card;
 pub mod diary;
 pub mod dropping;
 pub mod failure;
@@ -22,6 +24,8 @@ pub mod opening;
 mod parts;
 mod program;
 pub mod record;
+#[cfg(windows)]
+pub mod rows;
 #[cfg(unix)]
 mod session;
 pub mod setting;

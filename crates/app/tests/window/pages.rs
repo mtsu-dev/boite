@@ -179,6 +179,8 @@ fn a_page_shows_what_the_administrator_decided() {
     window.reach("About Managed by your organization");
     window.see("The key updates.agents in ");
     window.click("MCP Servers");
+    // The page that closes has a button of the same name.
+    window.until("its end", |window| window.query_by_role_and_label(Role::Switch, updates).is_none());
     window.reach("About Managed by your organization");
     window.see("The key mcp in ");
     window.click("Machines and updates");
