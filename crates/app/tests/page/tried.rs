@@ -118,7 +118,7 @@ impl Tried {
         let events = if presses { press.to_vec() } else { Vec::new() };
         let screen = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0)));
         let input = RawInput { screen_rect: screen, events, ..RawInput::default() };
-        let html = "<!doctype html><title>held</title><input autofocus>".into();
+        let html = "<!doctype html><title>held</title><input>".into();
         let source = Source::Ours { html, state: "{}".into(), ground: [9; 3] };
         let what = Opening { source, profile: Profile::Private };
         let mut output = self.ctx.run_ui(input, |ui| {

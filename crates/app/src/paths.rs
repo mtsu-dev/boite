@@ -35,7 +35,9 @@ fn root(path: &str) -> usize {
 pub fn whole(path: &str, folder: Option<&str>) -> String {
     let is_rooted = is_drive(path) || path.starts_with(['/', '\\']);
     let folder = folder.filter(|folder| !is_rooted && !folder.is_empty());
-    let text = folder.map_or_else(|| path.into(), |folder| format!("{folder}/{path}")).replace('\\', "/");
+    let text = folder
+        .map_or_else(|| path.into(), |folder| format!("{}/{path}", folder.trim_end_matches('/')))
+        .replace('\\', "/");
     let (root, rest) = text.split_at(root(&text));
     let mut parts = Vec::new();
     for part in rest.split('/') {
@@ -59,9 +61,10 @@ pub fn whole(path: &str, folder: Option<&str>) -> String {
 pub fn within(folder: &str, path: &str) -> Option<String> {
     let plain = |path: &str| whole(path, None).replace('\\', "/").trim_end_matches('/').to_string();
     let (folder, path) = (plain(folder), plain(path));
-    // There a name is the same whatever its case.
     let (start, rest) = path.split_at_checked(folder.len())?;
-    let is_same = if is_drive(&folder) { start.to_lowercase() == folder.to_lowercase() } else { start == folder };
+    // There a name is the same whatever its case. A disk alone has lost what ends it.
+    let is_windows = is_drive(&format!("{folder}/")) || folder.starts_with("//");
+    let is_same = if is_windows { start.to_lowercase() == folder.to_lowercase() } else { start == folder };
     (is_same && (rest.is_empty() || rest.starts_with('/'))).then(|| rest.trim_start_matches('/').into())
 }
 
@@ -87,6 +90,8 @@ mod tests {
             ("C:/../../a", "/a/b", r"C:\a"),
             ("//nas/dev/../a", "/a/b", r"\\nas\dev\a"),
             ("/../a", "/a/b", "/a"),
+            ("src/a.rs", "/", "/src/a.rs"),
+            ("src/a.rs", "C:/", r"C:\src\a.rs"),
         ] {
             assert_eq!(whole(path, Some(folder)), expected, "{path} from {folder}");
         }
@@ -101,6 +106,9 @@ mod tests {
             ("/a/b", "/a/bc/d.rs", None),
             ("/a/b", "/A/b/c", None),
             (r"C:\Site", "c:/site/src/a.rs", Some("src/a.rs")),
+            (r"C:\", "c:/a/b", Some("a/b")),
+            (r"\\NAS\dev", "//nas/dev/a", Some("a")),
+            ("/", "/a/b", Some("a/b")),
             ("/a/b", r"N:\dev", None),
             ("/a/é", "/a/èb", None),
         ] {

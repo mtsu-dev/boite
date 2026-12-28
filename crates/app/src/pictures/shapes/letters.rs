@@ -49,9 +49,9 @@ pub fn ready(shapes: &[u8]) {
 pub fn resolver(until: Instant) -> FontResolver<'static> {
     let goes = move || Instant::now() < until;
     FontResolver {
-        select_font: Box::new(move |font, brought| fonts().named(font, brought).filter(|_| goes())),
+        select_font: Box::new(move |font, brought| goes().then(|| fonts().named(font, brought)).flatten()),
         select_fallback: Box::new(move |letter, used, brought| {
-            fonts().having(letter, used, brought).filter(|_| goes())
+            goes().then(|| fonts().having(letter, used, brought)).flatten()
         }),
     }
 }

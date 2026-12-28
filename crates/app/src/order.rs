@@ -391,6 +391,36 @@ mod tests {
     }
 
     #[test]
+    fn a_subagent_without_a_row_that_asks_is_counted_beside_the_others() {
+        let thread = |more: serde_json::Value| -> Thread {
+            let mut thread = json!({
+                "id": ThreadId::new(), "title": "One", "titleSource": "user", "providerId": "echo",
+                "accountId": AccountId::new(), "permissionMode": "default", "cwd": "/", "status": "idle", "unread": false,
+                "archived": false, "pinned": false, "createdAt": 0, "updatedAt": 0,
+            });
+            thread.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            serde_json::from_value(thread).unwrap()
+        };
+        let counts = |crew: &[Row], asking: &[ThreadId]| {
+            let asking: Vec<_> = asking.iter().map(|id| json!({ "threadId": id, "title": "One" })).collect();
+            let row = Row::of(&thread(json!({ "subagentQuestions": asking })), crew);
+            (row.crew, row.asking)
+        };
+        let works = Row::of(&thread(json!({ "status": "running" })), &[]);
+        assert!(works.state.is_busy());
+        let asks = Row { thread: ThreadId::new(), state: State::Waits, ..works };
+        let elsewhere = ThreadId::new();
+        assert_eq!(counts(&[works, asks], &[asks.thread]), (2, 1), "the one that asks has a row");
+        assert_eq!(counts(&[works], &[elsewhere]), (2, 1));
+        assert_eq!(counts(&[works, asks], &[asks.thread, elsewhere]), (3, 2));
+        assert_eq!(
+            counts(&[works], &[works.thread]),
+            (1, 0),
+            "it was answered, and its parent hears of it a little later"
+        );
+    }
+
+    #[test]
     fn a_project_stays_where_it_was_when_a_conversation_of_it_is_put_away() {
         let (garden, shop) = (ProjectId::new(), ProjectId::new());
         let project = |id: ProjectId, name: &str| -> Project {

@@ -60,9 +60,7 @@ impl Near {
         if let Some((part, texture)) = self.shown.as_ref().filter(|(part, _)| part.whole == wanted.whole) {
             let from = place.min + part.from / scale;
             let at = Rect::from_min_size(from, part.size / scale);
-            let is_whole = part.size == part.whole;
-            let corners = if is_whole { corners } else { CornerRadius::ZERO };
-            painter.add(RectShape::filled(at, corners, Color32::WHITE).with_texture(texture.id(), all));
+            painter.add(RectShape::filled(at, part.rounded(corners), Color32::WHITE).with_texture(texture.id(), all));
             if *part == wanted {
                 return;
             }
@@ -85,6 +83,22 @@ impl Near {
                 *came.lock() = Some((wanted, image));
                 ctx.request_repaint();
             });
+        }
+    }
+}
+
+impl Part {
+    /// The corners of the whole one that are its own too. Where it was cut it is square.
+    fn rounded(&self, all: CornerRadius) -> CornerRadius {
+        let (left, top) = (self.from.x <= 0.0, self.from.y <= 0.0);
+        let end = self.from + self.size;
+        let (right, bottom) = (end.x >= self.whole.x, end.y >= self.whole.y);
+        let own = |is_own: bool, corner: u8| if is_own { corner } else { 0 };
+        CornerRadius {
+            nw: own(left && top, all.nw),
+            ne: own(right && top, all.ne),
+            sw: own(left && bottom, all.sw),
+            se: own(right && bottom, all.se),
         }
     }
 }
@@ -114,5 +128,18 @@ mod tests {
         let drawn = Part { whole: vec2(8000.0, 4000.0), from: vec2(1800.0, 0.0), size: vec2(1600.0, 1000.0) };
         assert_eq!(part(place, view, 2.0), Some(drawn));
         assert_eq!(part(place.translate(vec2(5000.0, 0.0)), view, 2.0), None);
+    }
+
+    #[test]
+    fn a_part_is_round_where_the_whole_one_is() {
+        let (view, size) = (Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)), vec2(800.0, 2000.0));
+        let round = |down: f32, tall: f32| {
+            let place = Rect::from_min_size(pos2(0.0, down), vec2(size.x, tall));
+            let CornerRadius { nw, ne, sw, se } = part(place, view, 1.5).unwrap().rounded(CornerRadius::same(8));
+            [nw, ne, sw, se]
+        };
+        assert_eq!(round(0.0, 2000.0), [8, 8, 0, 0], "its top is in view");
+        assert_eq!(round(-1400.0, 2000.0), [0, 0, 8, 8], "its foot is");
+        assert_eq!((round(-700.0, 2000.0), round(0.0, 600.0)), ([0; 4], [8; 4]));
     }
 }

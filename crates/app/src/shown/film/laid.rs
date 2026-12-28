@@ -1,5 +1,5 @@
-//! The points of a picture as a system gives them, put as they are drawn: no larger than they show, and in the order
-//! of the colours that the window has.
+//! The points of a picture as a system gives them, put as they are drawn: in the order of the colours that the window has,
+//! and never more than twice as large as they show, since one made smaller than it shows would be blurred.
 #![cfg_attr(not(windows), allow(dead_code, reason = "the other systems give them so by themselves"))]
 
 /// Lays the lines of a picture in blue, green, red and nothing: `line` gives each, from the top. One that is still more

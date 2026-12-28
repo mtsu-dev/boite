@@ -126,13 +126,14 @@ pub fn next_reset(said: &Value) -> Option<&Value> {
 
 fn window(id: &str, usual: u64, seen: &Value) -> Option<Window> {
     let used_percent = seen["usedPercent"].as_f64()?.clamp(0.0, 100.0);
-    let label = match seen["windowDurationMins"].as_u64().unwrap_or(usual) {
+    let minutes = seen["windowDurationMins"].as_u64().unwrap_or(usual);
+    let label = match minutes {
         43_200.. => "Monthly".into(),
         10_080.. => "Weekly".into(),
         minutes => format!("{} hours", minutes as f64 / 60.0),
     };
     let resets_at = seen["resetsAt"].as_i64().map(|seconds| Time(seconds * 1000));
-    let duration_ms = seen["windowDurationMins"].as_i64().map(|minutes| minutes * 60_000);
+    let duration_ms = minutes.checked_mul(60_000).and_then(|length| length.try_into().ok());
     Some(Window { id: id.into(), label, used_percent, resets_at, duration_ms, primary: None, outside_percent: None })
 }
 
@@ -180,6 +181,7 @@ mod tests {
         let other = json!({ "limitId": "spark", "primary": { "usedPercent": 99 } });
         let free = json!({ "planType": "free", "primary": { "usedPercent": 31, "resetsAt": 1_900_000_000 }, "secondary": null });
         let both = json!({ "rateLimits": other, "rateLimitsByLimitId": { "codex": free } });
+        assert_eq!(limits(&both).windows[0].duration_ms, Some(30 * 86_400_000), "as long as its name says");
         assert_eq!(used(both), [("Monthly".into(), 31.0, Some(1_900_000_000_000))]);
         assert!(used(json!({ "rateLimits": other })).is_empty(), "the limits of something else");
 

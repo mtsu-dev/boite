@@ -6,9 +6,9 @@ use std::{
     time::Duration,
 };
 
-/// A film that gives nothing for this long gives nothing at all.
-pub const PATIENCE: Duration = Duration::from_secs(5);
-pub const SLOW: &str = "This film gave no picture for 5 seconds.";
+/// A film that gives nothing for this long gives nothing at all. A computer that is busy elsewhere takes over 5 seconds.
+pub const PATIENCE: Duration = Duration::from_secs(20);
+pub const SLOW: &str = "This film gave no picture for 20 seconds.";
 /// Two times that are nearer than this are the same: each system rounds them its own way.
 const NEAR: f64 = 0.0005;
 /// How far before a second it is read from. A picture may stay for long, and past the last one nothing begins.

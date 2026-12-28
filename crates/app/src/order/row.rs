@@ -38,7 +38,10 @@ impl Row {
     /// How a conversation stands, with what its subagents make of it.
     pub fn of(thread: &Thread, crew: &[Self]) -> Self {
         let at_work: Vec<_> = crew.iter().filter(|row| row.state.is_busy()).collect();
-        let asking = crew.iter().filter(|row| row.state == State::Waits).count().max(thread.subagent_questions.len());
+        // One that asks may have no row here: a subagent of a subagent, or one on another machine.
+        let has_row = |id| crew.iter().any(|row| row.thread == id);
+        let apart = thread.subagent_questions.iter().filter(|asked| !has_row(asked.thread_id)).count();
+        let asking = crew.iter().filter(|row| row.state == State::Waits).count() + apart;
         let (state, since) = match state(thread) {
             _ if thread.archived => (State::Rests, None),
             (state, _) if asking > 0 && state != State::Failed => (State::Waits, None),
@@ -52,8 +55,7 @@ impl Row {
             state,
             unread: thread.unread,
             since,
-            // A subagent of a subagent that asks is told of here, and has no row.
-            crew: crew.iter().filter(|row| row.state.goes_on()).count().max(asking),
+            crew: crew.iter().filter(|row| row.state.goes_on()).count() + apart,
             asking,
             seat: Seat::default(),
             mixed: false,

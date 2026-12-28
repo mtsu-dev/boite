@@ -17,6 +17,8 @@ const CONFLICT: Text = Text("Conflicts with {}", "En conflit avec {}");
 const STOP_WATCH: Text = Text("Stop watching", "Arrêter la surveillance");
 const NOT_READ: Text = Text("Not read yet", "Pas encore lue");
 const NO_CHECKS: Text = Text("No checks", "Aucun check");
+const ONE_CHECK: Text = Text("1 check", "1 check");
+const CHECKS: Text = Text("{} checks", "{} checks");
 const FAILED: Text = Text("{} failed", "{} en échec");
 const QUEUED: Text = Text("Merge queue, position {}", "File de merge, position {}");
 const LIMITED: Text = Text("GitHub rate limit · retry {}", "Limite GitHub · reprise {}");
@@ -56,8 +58,11 @@ fn said(words: &Words, watch: &PullRequestWatch) -> String {
     }
     let Some(seen) = &watch.seen else { return words.say(NOT_READ).into() };
     let checks = seen.checks;
-    let mut said =
-        vec![if checks.total == 0 { words.say(NO_CHECKS).into() } else { format!("{} checks", checks.total) }];
+    let mut said = vec![match checks.total {
+        0 => words.say(NO_CHECKS).into(),
+        1 => words.say(ONE_CHECK).into(),
+        many => words.fill(CHECKS, many),
+    }];
     if checks.running > 0 {
         said.push(format!("{} {}", checks.running, words.say(RUNNING)));
     }
@@ -91,6 +96,7 @@ mod tests {
         };
         assert_eq!(of(Value::Null, Value::Null), "Not read yet");
         assert_eq!(of(seen(0, 0, 0, false, Value::Null), Value::Null), "No checks");
+        assert_eq!(of(seen(1, 1, 0, false, Value::Null), Value::Null), "1 check · 1 running");
         assert_eq!(
             of(seen(9, 2, 1, true, json!({ "position": 3 })), Value::Null),
             "9 checks · 2 running · 1 failed · Conflicts with main · Merge queue, position 3"

@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     messages::{Part, Role},
-    turns::{Operation, TurnStatus},
+    turns::{Operation, Turn, TurnStatus},
 };
 use std::{collections::HashSet, ops::Range};
 
@@ -47,7 +47,8 @@ impl Shapes {
         (attempts > 1).then_some(at)
     }
 
-    /// An attempt of which nothing shows but why it ended: the agent said and did nothing, or its steps are closed.
+    /// An attempt of which nothing shows but why it ended: the agent said and did nothing, or its steps are closed. A turn
+    /// that keeps the cache warm tries nothing.
     fn failed(&self, open: &Conversation, message: &Message) -> bool {
         let left = self.left(message.head.id);
         let shown = || message.parts.iter().enumerate().filter(|(at, _)| !left.contains(at)).map(|(_, part)| part);
@@ -57,6 +58,7 @@ impl Shapes {
             && !message.streams()
             && shown().all(|part| told(part) || empty(part))
             && (shown().any(told) || cause(open, message).is_some())
+            && !open.turns.iter().any(|turn| turn.id == message.head.turn_id && warms(turn))
     }
 
     /// The attempts from one item to another, with what each was told.
@@ -83,7 +85,7 @@ impl Shapes {
 
     /// A turn that only keeps the cache warm is a line, and several in a row are one.
     pub(super) fn warm(&mut self, open: &Conversation) {
-        let warms = open.turns.iter().filter(|turn| turn.execution.operation == Some(Operation::Keepalive));
+        let warms = open.turns.iter().filter(|turn| warms(turn));
         let warms: HashSet<_> = warms.map(|turn| turn.id).collect();
         let (mut times, mut stood, mut turn) = (0, None, None);
         for (at, message) in open.messages.iter().enumerate() {
@@ -102,6 +104,10 @@ impl Shapes {
             }
         }
     }
+}
+
+fn warms(turn: &Turn) -> bool {
+    turn.execution.operation == Some(Operation::Keepalive)
 }
 
 /// A line of the core that says what woke the agent.

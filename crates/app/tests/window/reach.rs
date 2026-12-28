@@ -224,8 +224,19 @@ fn a_locked_network_is_not_offered() {
     window.until("HTTPS, held", |window| held(window, "Enable HTTPS via Tailscale"));
     window.click("Machines and updates");
     window.reach("Add a device");
-    window.see("This link only works on this computer");
-    window.until("the network, held", |window| held(window, "Make it reachable on the local network"));
+    let near = "This link only works on this computer";
+    let is_near = |window: &Harness<App>| window.query_all_by_label_contains(near).next().is_some();
+    let code = "The link that adds a device, as a QR code";
+    window.until("a link", |window| is_near(window) || window.query_by_role_and_label(Role::Image, code).is_some());
+    if is_near(&window.harness) {
+        window.until("the network, held", |window| held(window, "Make it reachable on the local network"));
+        return;
+    }
+    // A machine that has a Tailscale of its own is still reached by it, and by nothing else.
+    let group = core.runtime.block_on(core.client.call::<group::Get>(&Empty {})).unwrap().unwrap();
+    let own = group.cores.into_iter().find(|one| one.core_id == group.own).unwrap();
+    let is_tailnet = |address: &String| ["//100.", ".ts.net", "//127."].iter().any(|part| address.contains(part));
+    assert!(own.addresses.iter().all(is_tailnet), "{:?}", own.addresses);
 }
 
 #[test]

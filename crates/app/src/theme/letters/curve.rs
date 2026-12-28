@@ -18,7 +18,8 @@ fn whole(bits: u32) -> u32 {
     bits << 5 | bits << 2 | bits >> 1
 }
 
-/// Which table a colour takes, whatever shows through it: `SkMaskGamma::CanonicalColor`, then `SkComputeLuminance`.
+/// Which table a colour takes, whatever shows through it. Each part is cut to three bits before the brightness is
+/// taken, as in Skia: `setLuminanceColor` keeps `SkMaskGamma::CanonicalColor`, and `PreprocessRec` reads it from there.
 pub fn class(ink: Color32) -> u8 {
     let alpha = u32::from(ink.a());
     if alpha == 0 {

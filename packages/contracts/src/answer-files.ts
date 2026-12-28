@@ -90,7 +90,7 @@ function slashes(path: string): string {
 /**
  * The paths a line names: with `%XX` read first, since the CLI prints `%`,
  * `<`, `>`, `:`, line breaks and edge spaces encoded (`placeLine`), then as
- * written. A URL names no file here.
+ * written. Of the URLs, only `file:///` and `file://localhost/` name a file.
  */
 export function wantedPaths(written: string): string[] {
   // `file:///tmp/a.png` and `file:///C:/a.png` are files of the conversation's machine.

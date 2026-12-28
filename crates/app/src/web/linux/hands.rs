@@ -18,6 +18,8 @@ pub struct Hands {
     at: [f32; 2],
     /// The buttons that went down in it.
     down: Vec<PointerButton>,
+    /// The button that led it back or forth, until it comes up.
+    stepped: Option<PointerButton>,
     /// The keys that went down in it: where they are, and what they were.
     keys: Vec<(u16, u32)>,
     held: Modifiers,
@@ -61,17 +63,14 @@ impl Hands {
                 }
                 Event::PointerButton { pos, button, pressed: true, modifiers } => {
                     takes = Some(is_in(*pos));
+                    self.stepped = self.stepped.filter(|one| one != button);
                     if is_in(*pos) {
                         self.press(*pos, place, scale, (*button, *modifiers), &tell);
                     }
                 }
-                // Those that lead back and forth do it in the page, and not in our window, which hears them once released.
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Extra1 | PointerButton::Extra2,
-                    pressed: false,
-                    ..
-                } if is_in(*pos) => {
+                // It did it in the page, and not in our window as well, which hears it once it is released, wherever that is.
+                Event::PointerButton { button, pressed: false, .. } if self.stepped == Some(*button) => {
+                    self.stepped = None;
                     ctx.input_mut(|input| input.events.retain(|other| other != event));
                 }
                 Event::PointerButton { pos, button, pressed: false, modifiers } if self.down.contains(button) => {
@@ -106,8 +105,10 @@ impl Hands {
     ) {
         (self.at, self.pressed) = (spot(at, place, scale), Some(at));
         match button {
-            PointerButton::Extra1 => tell(Ask::Step(false)),
-            PointerButton::Extra2 => tell(Ask::Step(true)),
+            PointerButton::Extra1 | PointerButton::Extra2 => {
+                self.stepped = Some(button);
+                tell(Ask::Step(button == PointerButton::Extra2));
+            }
             _ => {
                 tell(Ask::Move(self.at, self.mask(held)));
                 // It has the keyboard before it hears of the press.
@@ -242,5 +243,44 @@ pub fn stroke(key: Key, tell: &impl Fn(Ask)) {
     let (place, name) = (keys::place(key, None), keys::name(key, Modifiers::CTRL).unwrap_or_default());
     for down in [true, false] {
         tell(Ask::Key(name, place, down, keys::held(Modifiers::CTRL)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{RawInput, Sense};
+
+    #[test]
+    fn a_button_that_leads_back_does_it_once_wherever_it_comes_up() {
+        let (ctx, id) = (Context::default(), Id::unique("page"));
+        let place = Rect::from_min_size(pos2(100.0, 0.0), vec2(100.0, 100.0));
+        let (inside, beside) = (pos2(150.0, 50.0), pos2(20.0, 50.0));
+        let mut hands = Hands::default();
+        // How often the page is led back, and how often our window hears the button come up.
+        let mut frame = |at: Pos2, pressed: Option<bool>| {
+            let button = PointerButton::Extra1;
+            let press =
+                pressed.map(|pressed| Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE });
+            let events = [Event::PointerMoved(at)].into_iter().chain(press).collect();
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
+            let (led, mut heard) = (std::cell::Cell::new(0), 0);
+            let mut frame = ctx.run_ui(RawInput { events, screen_rect, ..RawInput::default() }, |ui| {
+                ui.interact(place, id, Sense::click_and_drag());
+                hands.over(ui.ctx(), id, place, false, |ask| {
+                    led.set(led.get() + usize::from(matches!(ask, Ask::Step(_))))
+                });
+                let is_up = |event: &&Event| matches!(event, Event::PointerButton { pressed: false, .. });
+                heard = ui.input(|input| input.events.iter().filter(is_up).count());
+            });
+            frame.textures_delta.clear();
+            (led.get(), heard)
+        };
+        for (down, up, wanted) in [(inside, inside, (1, 0)), (inside, beside, (1, 0)), (beside, inside, (0, 1))] {
+            frame(down, None);
+            let parts = [frame(down, Some(true)), frame(up, None), frame(up, Some(false))];
+            let all = parts.into_iter().fold((0, 0), |all, part| (all.0 + part.0, all.1 + part.1));
+            assert_eq!(all, wanted, "from {down:?} to {up:?}");
+        }
     }
 }

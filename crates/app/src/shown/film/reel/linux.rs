@@ -19,7 +19,7 @@ use std::{
     mem,
     os::unix::ffi::OsStrExt,
     path::Path,
-    ptr::null_mut,
+    ptr::{NonNull, null_mut},
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -69,6 +69,9 @@ struct Fault {
     message: *const c_char,
 }
 
+/// One that is ours, or none: it writes the first over the second.
+type Given = Option<NonNull<Fault>>;
+
 /// `GstMiniObject`, which a message and a buffer begin with.
 #[repr(C)]
 struct Mini {
@@ -115,7 +118,7 @@ macro_rules! calls {
 }
 
 calls! { Calls:
-    g_clear_error(*mut *mut Fault);
+    g_clear_error(*mut Given);
     g_free(Any);
     gst_app_sink_is_eos(Any) -> c_int;
     gst_app_sink_try_pull_sample(Any, u64) -> Any;
@@ -127,12 +130,12 @@ calls! { Calls:
     gst_element_query_duration(Any, c_int, *mut i64) -> c_int;
     gst_element_seek_simple(Any, c_int, c_int, i64) -> c_int;
     gst_element_set_state(Any, c_int) -> c_int;
-    gst_filename_to_uri(*const c_char, *mut *mut Fault) -> *mut c_char;
-    gst_init_check(*mut c_int, Any, *mut *mut Fault) -> c_int;
-    gst_message_parse_error(*mut Message, *mut *mut Fault, *mut *mut c_char);
+    gst_filename_to_uri(*const c_char, *mut Given) -> *mut c_char;
+    gst_init_check(*mut c_int, Any, *mut Given) -> c_int;
+    gst_message_parse_error(*mut Message, *mut Given, *mut *mut c_char);
     gst_mini_object_unref(Any);
     gst_object_unref(Any);
-    gst_parse_launch(*const c_char, *mut *mut Fault) -> Any;
+    gst_parse_launch(*const c_char, *mut Given) -> Any;
     gst_sample_get_buffer(Any) -> *mut Buffer;
     gst_sample_get_caps(Any) -> Any;
     gst_sample_get_segment(Any) -> Any;
@@ -160,7 +163,7 @@ impl Gst {
         }
         let missing = || format!("Films are played with GStreamer, and this computer lacks it ({LIBRARY}).");
         let calls = Calls::load(LIBRARY).ok_or_else(missing)?;
-        let mut fault = null_mut();
+        let mut fault = None;
         // SAFETY: it may be begun without the words of a command, and as often as one likes.
         if unsafe { (calls.gst_init_check)(null_mut(), null_mut(), &raw mut fault) } == 0 {
             return Err(format!("GStreamer does not start. {}", calls.said(fault)));
@@ -171,13 +174,11 @@ impl Gst {
 
 impl Calls {
     /// What an error says, which is let go of.
-    fn said(&self, mut fault: *mut Fault) -> String {
-        if fault.is_null() {
-            return String::new();
-        }
+    fn said(&self, mut fault: Given) -> String {
+        let Some(told) = fault else { return String::new() };
         // SAFETY: it is an error that was given to us, with a text that ends.
         unsafe {
-            let said = CStr::from_ptr((*fault).message).to_string_lossy().into_owned();
+            let said = CStr::from_ptr(told.as_ref().message).to_string_lossy().into_owned();
             (self.g_clear_error)(&raw mut fault);
             said
         }
@@ -320,13 +321,13 @@ impl Film {
         let path = whole(path)?;
         let path = CString::new(path.as_os_str().as_bytes()).map_err(unnamed)?;
         let line = CString::new(LINE.replace("{soft}", &soft.to_string())).map_err(unnamed)?;
-        let mut fault = null_mut();
+        let mut fault = None;
         // SAFETY: both texts end, and what comes back is ours.
         let (line, uri) = unsafe {
             let line = (calls.gst_parse_launch)(line.as_ptr(), &raw mut fault);
             (line, calls.text((calls.gst_filename_to_uri)(path.as_ptr(), null_mut())))
         };
-        if !fault.is_null() || line.is_null() {
+        if fault.is_some() || line.is_null() {
             if !line.is_null() {
                 // SAFETY: it is ours, and nothing else has it.
                 unsafe { (calls.gst_object_unref)(line) };
@@ -377,7 +378,7 @@ impl Film {
                 }
                 let mut said = None;
                 if (*message).kind == ERROR {
-                    let mut fault = null_mut();
+                    let mut fault = None;
                     (calls.gst_message_parse_error)(message, &raw mut fault, null_mut());
                     said = Some(calls.said(fault));
                 } else if let Some(names) = &self.gst.names

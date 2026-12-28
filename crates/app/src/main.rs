@@ -23,6 +23,7 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     app::desk::keyboard::bring();
     let last = opening::Place::last(&desk.folder);
+    // Whether a window was there, whichever of the two drew it: that one comes back, and has what was being written.
     let is_there = Cell::new(false);
     let opens = |renderer| {
         let viewport = opening::window(last).with_active(!alone);

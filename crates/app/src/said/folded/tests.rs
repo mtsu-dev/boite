@@ -33,11 +33,20 @@ fn attempts_that_fail_in_a_row_are_one_card() {
     let open = fails(fails(Talk::default(), "a", "Down"), "b", "Still down").turn("c", Some("resume"), &json!({}));
     let open = open.says("c", "system", 0, &[text("Go on")]).says("c", "assistant", 0, &[text("Done")]);
     let open = fails(open, "d", "Down").open();
-    let shapes = shapes(&open, AGENT, &[]);
-    assert_eq!(all(&shapes, 4), [Shape::Gone, Shape::Gone, Shape::Gone, Shape::Failed(0)]);
-    assert_eq!(all(&shapes, 8)[4..], [Shape::Whole; 4], "one alone stays as it is");
-    let told: Vec<_> = shapes.attempts(&open, 0..4).into_iter().map(|(_, why)| why).collect();
+    let folded = shapes(&open, AGENT, &[]);
+    assert_eq!(all(&folded, 4), [Shape::Gone, Shape::Gone, Shape::Gone, Shape::Failed(0)]);
+    assert_eq!(all(&folded, 8)[4..], [Shape::Whole; 4], "one alone stays as it is");
+    let told: Vec<_> = folded.attempts(&open, 0..4).into_iter().map(|(_, why)| why).collect();
     assert_eq!(told, ["Down", "Still down"]);
+
+    // One that only kept the cache warm failed as well: it is its own line, and hides none of them.
+    let warm = |talk: Talk| {
+        let talk = talk.turn("warm", Some("keepalive"), &json!({ "status": "error" }));
+        talk.says("warm", "assistant", 0, &[json!({ "type": "error", "message": "Down" })])
+    };
+    let open = warm(fails(fails(Talk::default(), "a", "Down"), "b", "Still down")).open();
+    let folded = all(&shapes(&open, AGENT, &[]), 5);
+    assert_eq!(folded, [Shape::Gone, Shape::Gone, Shape::Gone, Shape::Failed(0), Shape::Warm(1)]);
 }
 
 #[test]

@@ -1,7 +1,10 @@
 //! The list slides to a new order: what changed places goes from where it was to where it is, all at the same pace.
 
 use super::Sidebar;
-use crate::{motion::since, order::Card};
+use crate::{
+    motion::{is_still, since},
+    order::Card,
+};
 use egui::{Context, Id};
 use std::{
     collections::HashMap,
@@ -33,7 +36,8 @@ impl Slide {
         self.top = top;
         self.turns = self.layout.replace(layout).is_some_and(|known| known != layout);
         if self.turns {
-            (self.began, self.left) = (ctx.input(|input| input.time), 1.0);
+            // For who asked for no motion it is in its new order at once.
+            (self.began, self.left) = (ctx.input(|input| input.time), if is_still(ctx) { 0.0 } else { 1.0 });
             self.from.clear();
             ctx.request_repaint();
         } else if self.left > 0.0 {
@@ -116,5 +120,9 @@ mod tests {
         let half = frame(2.1, 2, [60.0, 0.0]);
         assert!(half[0] > -60.0 && half[0] < 0.0 && half[0] == -half[1], "{half:?}");
         assert_eq!(frame(2.5, 2, [60.0, 0.0]), [0.0; 2]);
+        crate::motion::hold(&ctx, true);
+        for time in [3.0, 3.1] {
+            assert_eq!(frame(time, 3, [0.0, 50.0]), [0.0; 2], "nothing moves for who asked for that");
+        }
     }
 }

@@ -87,14 +87,14 @@ fn a_film_that_is_broken_says_so() {
     let path = std::env::temp_dir().join(format!("boite-app-broken-{}.mp4", std::process::id()));
     std::fs::write(&path, &std::fs::read(film("clip.mp4")).unwrap()[..900]).unwrap();
     let mut told = open(&path, 640).map(|(_, reel)| reel);
+    // What has a head and no pictures may open: it ends, or says why.
+    let mut given = 0;
     if let Ok(reel) = &mut told {
-        // What has a head and no pictures may open: it ends, or says why.
-        for _ in 0..40 {
-            if !matches!(reel.next(), Ok(Some(_))) {
-                break;
-            }
+        while given < 40 && matches!(reel.next(), Ok(Some(_))) {
+            given += 1;
         }
     }
     drop(told);
     std::fs::remove_file(&path).unwrap();
+    assert!(given < 40, "it goes on without its pictures");
 }

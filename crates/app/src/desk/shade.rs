@@ -1,4 +1,5 @@
-//! Whether a Linux desktop is dark. No window hears it there, so the desktop is asked, and says when it changes.
+//! Whether a Linux desktop is dark, and whether things move there. No window hears it, so the desktop is asked, and says
+//! when it changes.
 
 use crate::motion;
 use egui::{Context, Theme};
@@ -29,7 +30,7 @@ pub fn follow(ctx: &Context, bus: Result<Builder<'static>>) {
     let listen = move || -> Result<()> {
         let bus = bus?.build()?;
         let desk = Proxy::new(&bus, NAME, PATH, SETTINGS)?;
-        let changes = desk.receive_signal_with_args("SettingChanged", &[(0, SHADE.0), (1, SHADE.1)])?;
+        let changes = desk.receive_signal("SettingChanged")?;
         // `ReadOne` is younger than many desktops.
         let now: OwnedValue = desk.call("Read", &SHADE)?;
         wear(shade(&now));
@@ -39,8 +40,12 @@ pub fn follow(ctx: &Context, bus: Result<Builder<'static>>) {
             motion::hold(&calm, is_off(&moves));
         }
         for change in changes {
-            let (_, _, now): (String, String, OwnedValue) = change.body().deserialize()?;
-            wear(shade(&now));
+            let (group, name, now): (String, String, OwnedValue) = change.body().deserialize()?;
+            match (&*group, &*name) {
+                SHADE => wear(shade(&now)),
+                MOVES => motion::hold(&calm, is_off(&now)),
+                _ => {}
+            }
         }
         Ok(())
     };

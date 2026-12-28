@@ -59,6 +59,18 @@ impl Window<'_> {
         }
     }
 
+    /// Lets the window live until it asks for no more frames. A computer that is busy draws few of them in a second.
+    #[track_caller]
+    pub(super) fn lies_still(&mut self) {
+        let start = Instant::now();
+        while let Ok(after) = self.woken.recv_timeout(Duration::from_millis(500)) {
+            assert!(start.elapsed() < STUCK, "it never lies still: {:?}", self.harness.ctx.repaint_causes());
+            if after.as_secs() == 0 {
+                self.harness.step();
+            }
+        }
+    }
+
     #[track_caller]
     pub(super) fn see(&mut self, text: &str) {
         self.until(text, |window| window.query_all_by_label_contains(text).next().is_some());

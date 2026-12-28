@@ -306,8 +306,7 @@ fn a_project_is_dragged_from_a_category_to_another() {
     window.lets_go(to);
     window.holds("it in the other category", || core.sorted("Garden").as_deref() == Some("Play"));
     sorts(&mut window, &["Work", "Play", "Garden", "Kitchen", "Pantry"]);
-    window.wait();
-    assert!(window.woken.try_iter().all(|after| after.as_secs() > 0), "it lies still");
+    window.lies_still();
     // The last place of a category.
     let (from, to) = (window.middle("Garden"), window.middle("Pantry 0"));
     window.holds_over(from, &[to]);
