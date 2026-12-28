@@ -64,5 +64,5 @@ export function dshModels(): ModelInfo[] {
 
 /** The Douane pools a selection draws from, as `/v1/quotas` names them. `sources` are those its row lists (`ModelInfo.sources`). */
 export function dshPools(model: string | null, sources?: readonly string[]): readonly string[] {
-  return isDshAuto(model) ? sources ?? DSH_AUTO_POOLS : [(model ?? DSH_GATEWAY_ROUTE).split('/', 1)[0]!.toLowerCase()];
+  return isDshAuto(model) ? (sources?.length ? sources : DSH_AUTO_POOLS) : [(model ?? DSH_GATEWAY_ROUTE).split('/', 1)[0]!.toLowerCase()];
 }

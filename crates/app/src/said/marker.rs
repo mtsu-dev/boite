@@ -270,7 +270,8 @@ fn bare(id: &str, name: &str) -> bool {
         text.split(|sign: char| !sign.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(word))
     };
     let route = id.split(['[', '(', '/']).next().unwrap_or_default();
-    !id.starts_with("auto/deepseek-") && ["default", "auto"].iter().any(|word| has(name, word) || has(route, word))
+    let named = id.to_ascii_lowercase().starts_with("auto/deepseek-");
+    !named && ["default", "auto"].iter().any(|word| has(name, word) || has(route, word))
 }
 
 /// What of the conversation was told to the new session.
@@ -296,7 +297,7 @@ mod tests {
     #[test]
     fn an_auto_of_deepseek_is_told_from_its_other_versions() {
         assert!(!bare("auto/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214 · Auto"));
-        assert!(!bare("auto/deepseek-flash", "DeepSeek Flash · Auto"));
+        assert!(!bare("Auto/DeepSeek-Flash", "DeepSeek Flash · Auto"));
         assert!(bare("auto", "Auto") && bare("default", "Default (recommended)") && bare("openrouter/auto", "Auto"));
     }
 }

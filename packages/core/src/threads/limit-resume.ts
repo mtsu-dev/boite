@@ -14,7 +14,7 @@ import { activeSubscriptionProxy, proxyKeyRevision, proxyRouteOf } from '../subs
 import { accountLoginRevision } from '../account-login-revision.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { RESUME_TIMING, userPausedTeam, type ResumePlanner } from './resume.ts';
-import { defaultModel, knownModels } from './selection.ts';
+import { defaultModel } from './selection.ts';
 
 /** Mutable so a test can shorten them (`threads/resume.ts`). */
 export const LIMIT_RESUME = RESUME_TIMING.limit;
@@ -207,12 +207,12 @@ export class LimitResumes {
     const provider = this.core.providers.get(execution?.providerId ?? thread.providerId);
     if (!provider) return false;
     const model = execution?.effectiveModel ?? execution?.model ?? thread.model ?? defaultModel(provider);
-    const accountId = execution?.accountId ?? thread.accountId;
     const route = this.#route(provider, model);
     if (route?.kind === 'gateway') {
       const gateway = this.core.quotas.gateway.state();
-      return gateway.status === 'ready' && gatewayPoolSpent(matchGatewayProvider(gateway.providers, provider, model, this.#sources(provider, accountId, model)), route);
+      return gateway.status === 'ready' && gatewayPoolSpent(matchGatewayProvider(gateway.providers, provider, model), route);
     }
+    const accountId = execution?.accountId ?? thread.accountId;
     const known = route ? this.core.quotas.cached().find(row => row.accountId === accountId) : undefined;
     return known?.status === 'ready' && limitWindowsSpent(route!.windows(known));
   }
@@ -441,17 +441,12 @@ export class LimitResumes {
     return account === null ? undefined : await codexOwnModel(this.core, account, thread.cwd) ?? undefined;
   }
 
-  /** The gateway pools an Auto draws from, as the account's list says. */
-  #sources(provider: ProviderDescriptor, accountId: string, model: string | null): string[] | undefined {
-    return knownModels(this.core, provider, accountId)?.find(entry => entry.id === model)?.sources;
-  }
-
   /** `refreshed`: the gateway read this check just made, or null when it failed. */
   async #routeHasRoom(thread: ThreadSummary, provider: ProviderDescriptor, model: string | null, refreshed?: SubscriptionProxyQuotas | null): Promise<boolean> {
     const route = this.#route(provider, model);
     if (route?.kind === 'gateway') {
       const gateway = refreshed === undefined ? await this.core.quotas.gateway.read(true) : refreshed;
-      return gatewayPoolHasRoom(gateway?.status === 'ready' ? matchGatewayProvider(gateway.providers, provider, model, this.#sources(provider, thread.accountId, model)) : null, route);
+      return gatewayPoolHasRoom(gateway?.status === 'ready' ? matchGatewayProvider(gateway.providers, provider, model) : null, route);
     }
     if (!route) return false;
     const quota = await this.core.quotas.readCurrent(thread.accountId);
@@ -564,7 +559,7 @@ export class LimitResumes {
     if (route.kind === 'gateway') {
       const gateway = await this.core.quotas.gateway.read(true).catch(() => null);
       if (gateway && gateway.providers.length > 0) {
-        const matched = matchGatewayProvider(gateway.providers, provider, selected, this.#sources(provider, accountId, selected));
+        const matched = matchGatewayProvider(gateway.providers, provider, selected);
         if (matched !== null) return gatewayPoolReset(matched, failedAt, route.windows);
       }
       return null;

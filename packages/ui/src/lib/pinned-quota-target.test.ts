@@ -141,6 +141,7 @@ test('DeepSeek Harness reads the pool of its source, every subscription for Auto
     expect(pinnedQuotaRows(all, { providerId: 'dsh', model }, dsh, null)).toEqual([]);
   }
   expect(pinnedQuotaRows(all, { providerId: 'dsh', model: 'auto/deepseek-v4.1-flash-1017' }, dsh, proxy, ['mistral'])).toEqual([mistral]);
+  expect(pinnedQuotaRows(all, { providerId: 'dsh', model: 'auto/deepseek-v4.1-flash-1017' }, dsh, proxy, [])).toEqual(pinnedQuotaRows(all, { providerId: 'dsh', model: 'auto/deepseek-flash' }, dsh, proxy));
   const cliproxy: Pick<Settings, 'subscriptionProxy'> = { subscriptionProxy: { ...proxy.subscriptionProxy!, kind: 'cliproxyapi' } };
   expect(pinnedQuotaRows(all, { providerId: 'dsh', model: null }, dsh, cliproxy)).toEqual([]);
 });
