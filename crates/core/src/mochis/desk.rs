@@ -272,10 +272,13 @@ fn watch_here(tx: &mut Tx, asked: WatchParams) -> Result<Option<Watch>> {
 pub fn shown(db: &Db, agent_id: MochiId, followed: Followed) -> Result<Watch> {
     let Followed { thread, origin, since } = followed;
     let asked = asks::questions(db, Some(thread.id))?.into_iter().next();
-    let question = asked.map(|Question { id, text, options, .. }| {
-        let options = options.into_iter().map(|option| option.label).collect();
-        WatchedQuestion { id, text, options }
-    });
+    let question =
+        asked.map(|Question { id, text, options, multiple, setting, agent_setting, mail_access, .. }| {
+            // One that takes more than one of its words, or that lets something change or be read, is answered where all of it is seen.
+            let is_card = multiple || setting.is_some() || agent_setting.is_some() || mail_access.is_some();
+            let options = options.into_iter().filter(|_| !is_card).map(|option| option.label).collect();
+            WatchedQuestion { id, text, options }
+        });
     let stalled_since = stalled(db, &thread, Time::now())?;
     Ok(Watch {
         agent_id,

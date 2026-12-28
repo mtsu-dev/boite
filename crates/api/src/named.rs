@@ -182,11 +182,13 @@ pub fn paths(path: &str) -> Vec<String> {
         let Some(path) = path.filter(|path| path.starts_with('/') && !path.starts_with("//")) else {
             return Vec::new();
         };
-        // `file:///C:/a.png`
-        path.strip_prefix('/').filter(|path| path.as_bytes().get(1) == Some(&b':')).unwrap_or(path)
+        path
     } else {
         path
     };
+    // `file:///C:/a.png`, or `/C:/a.png` as some write it without its scheme.
+    let is_disk = |path: &&str| matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+    let path = path.strip_prefix('/').filter(is_disk).unwrap_or(path);
     // `12:30.png` is a file, and `C:/` a disk.
     let is_scheme = |scheme: &str| {
         let mut signs = scheme.chars();
@@ -292,6 +294,7 @@ mod tests {
             ("![Two](my shots/é a.png)", vec![vec!["my shots/é a.png"]]),
             ("![](file:///tmp/a.png)", vec![vec!["/tmp/a.png"]]),
             ("![](file:///C:/me/a.png)", vec![vec!["C:/me/a.png"]]),
+            ("![](/C:/me/a.png)", vec![vec!["C:/me/a.png"]]),
             (r"![](C:\me\a.png)", vec![vec!["C:/me/a.png"]]),
             ("![](file://host/a.png)", vec![vec![]]),
             ("![](~/a.svg)\n![](b.mp4)", vec![vec!["~/a.svg"], vec!["b.mp4"]]),

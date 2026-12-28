@@ -248,11 +248,15 @@ pub fn gathers(ui: &Ui) -> bool {
     with(ui.ctx(), |lit| lit.gathers && lit.held.as_ref().is_some_and(|held| held.page == page)).unwrap_or_default()
 }
 
+/// The words that a copy begins and ends with in this pass, in a page without items. An end of the page is no word.
+pub fn reaches(ui: &Ui) -> Option<[Id; 2]> {
+    let page = here(ui).id;
+    with(ui.ctx(), |lit| lit.goes_over(page)).flatten().map(|ends| ends.map(|spot| spot.id))
+}
+
 /// The items that a copy goes over in this pass, the first and the last.
 pub fn gathered(ui: &Ui, page: Id) -> Option<(usize, usize)> {
-    let items = |held: &Held| held.range().map(|spot| spot.item);
-    let held = with(ui.ctx(), |lit| lit.held.as_ref().filter(|held| lit.gathers && held.page == page).map(items));
-    held.flatten().map(|[first, last]| (first, last))
+    with(ui.ctx(), |lit| lit.goes_over(page)).flatten().map(|[first, last]| (first.item, last.item))
 }
 
 /// How far the page is to scroll for the pointer that drags past its edge: up is more than nothing.
@@ -380,6 +384,12 @@ impl Plugin for Lit {
 }
 
 impl Lit {
+    /// What a copy goes over in this pass, of this page: all of it, where the chord for that came just before.
+    fn goes_over(&self, page: Id) -> Option<[Spot; 2]> {
+        let held = self.held.as_ref().filter(|held| self.gathers && held.page == page)?;
+        Some(if self.all { Spot::ENDS } else { held.range() })
+    }
+
     /// Follows what moved in the page since the last pass. What is lit goes with its page.
     fn keep(&mut self) {
         let Some(held) = &mut self.held else { return };

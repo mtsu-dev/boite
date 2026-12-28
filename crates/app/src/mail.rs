@@ -117,9 +117,11 @@ fn writer(store: &Store, to: ThreadId, letter: &Letter) -> Writer {
 /// Whether a conversation is called by the first words of the letter, which are then read once.
 fn repeats(letter: &Letter) -> bool {
     let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    let name = plain(&letter.name);
-    let name = name.trim_end_matches(['.', '\u{2026}']).trim_end();
-    name.chars().count() >= 12 && plain(&letter.text).starts_with(name)
+    let whole = plain(&letter.name);
+    let name = whole.trim_end_matches(['.', '\u{2026}']).trim_end();
+    // Only a name that was cut ends within a word.
+    let goes_on = |after: &str| name.len() < whole.len() || !after.starts_with(char::is_alphanumeric);
+    name.chars().count() >= 12 && plain(&letter.text).strip_prefix(name).is_some_and(goes_on)
 }
 
 /// Who wrote, what they are to who reads and where they work, and the first two lines of what they say.

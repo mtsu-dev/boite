@@ -65,7 +65,7 @@ pub struct Hand {
 
 /// The answers that are the whole list.
 fn told(quotas: Vec<Quota>) -> News {
-    News::Learned(crate::facts::Fact::of::<Quotas>(Ok(quotas)))
+    News::Limits(reads::Heard::Changed(quotas))
 }
 
 pub fn show(form: &mut Form) {

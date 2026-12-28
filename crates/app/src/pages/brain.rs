@@ -363,7 +363,9 @@ fn pulls(form: &mut Form, mine: &mut Hand, now: &Config) {
             let written = form.field(words.say(EVERY), "", &pull.interval_minutes.to_string(), look);
             if let Some(written) = written {
                 match written.trim().parse().ok().filter(|minutes| (1..=1440).contains(minutes)) {
-                    Some(minutes) => next.interval_minutes = minutes,
+                    // The press that left the field may have been on the switch over it.
+                    Some(minutes) if next.interval_minutes == pull.interval_minutes => next.interval_minutes = minutes,
+                    Some(_) => {}
                     None => mine.refused = Some(words.say(EVERY_HINT).into()),
                 }
             }

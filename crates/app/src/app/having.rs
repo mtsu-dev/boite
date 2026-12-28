@@ -14,8 +14,6 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use egui::{ColorImage, Context};
 use std::path::PathBuf;
 
-const PAGE: &str = "text/html";
-
 impl App {
     /// Does what a person wants of a file of the conversation in view.
     pub(super) fn have(&mut self, ctx: &Context, which: Which, want: Want) -> Option<()> {
@@ -32,8 +30,6 @@ impl App {
         let open = self.store.open.as_ref()?;
         let (thread, held) = (open.thread, open.files.get(&which));
         let (part, message) = (open.part(which.0, which.1)?, which.0);
-        // A page is read in a browser, from the core itself: from the disk it would have the rights of a file there.
-        let view = matches!(part, Part::Artifact(file) if want == Want::Open && file.mime_type == PAGE);
         if want == Want::Film
             && let Some(path) = film::there(&self.folder, which, kind(part).unwrap_or_default())
         {
@@ -43,13 +39,12 @@ impl App {
         match held {
             // A film that is being saved is fetched for itself.
             Some(Held::Coming(_)) if want != Want::Film => return None,
-            Some(Held::There(path)) if want != Want::Keep && !view && path.exists() => {
+            Some(Held::There(path)) if want != Want::Keep && path.exists() => {
                 let path = path.clone();
                 return self.had(ctx, thread, which, want, Step::There(path));
             }
             _ => {}
         }
-        let stays = view && matches!(held, Some(Held::There(_)));
         let then = move |answer: Result<Source, api::Problem>| {
             News::Fetched(thread, which, want, answer.map(Step::Given).map_err(|problem| problem.message))
         };
@@ -70,10 +65,16 @@ impl App {
         match part {
             Part::Artifact(file) => {
                 let (thread_id, artifact_id) = (thread, file.id.clone());
-                let asked =
-                    artifacts::ReadParams { thread_id, message_id: message, artifact_id, view, renew: None, copy };
+                let asked = artifacts::ReadParams {
+                    thread_id,
+                    message_id: message,
+                    artifact_id,
+                    view: false,
+                    renew: None,
+                    copy,
+                };
                 self.link.try_ask::<artifacts::Read>(asked, move |answer| {
-                    then(answer.map(|file| if view { Source::Page(file.url) } else { Source::Address(file.url) }))
+                    then(answer.map(|file| Source::Address(file.url)))
                 });
             }
             Part::File(_) | Part::Image(_) => {
@@ -85,7 +86,7 @@ impl App {
             }
             _ => return None,
         }
-        if !stays && want != Want::Film {
+        if want != Want::Film {
             self.store.said(thread, Said::File(which, Some(Held::Coming(0))));
         }
         Some(())
@@ -99,10 +100,6 @@ impl App {
         }
         let saved = open.and_then(|open| open.files.get(&which)).filter(|held| matches!(held, Held::There(_))).cloned();
         let held = match step {
-            Step::Given(Source::Page(address)) => {
-                self.browse(ctx, &address);
-                saved
-            }
             Step::Given(source) => {
                 let source = source.by(&self.link);
                 let (folder, name) = (self.folder.clone(), name(self.store.open.as_ref()?.part(which.0, which.1)?));

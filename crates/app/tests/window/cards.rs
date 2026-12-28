@@ -1,7 +1,10 @@
 //! What the card of a project says and folds, and how its list follows the conversation on screen.
 
 use super::{Core, Window};
-use api::projects::{AddCategory, Categories};
+use api::{
+    projects::{AddCategory, Categories},
+    threads,
+};
 use app::App;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, accesskit::Role, pos2, vec2};
 use egui_kittest::{
@@ -125,6 +128,34 @@ fn projects_at_work_are_a_part_of_their_own() {
     window.lets("the part folded", |window| !window.lists("site") && window.lists("Garden"));
     window.click("Working · 1");
     window.lets("its card again", |window| window.lists("site"));
+}
+
+#[test]
+fn a_conversation_that_goes_to_work_stays_in_the_list() {
+    let kept = r#"{ "display": { "group_working": true } }"#;
+    let Some(core) = keeps("card-works", kept) else { return };
+    core.quiet("Garden", 2);
+    // A name that a person gave, which the agent leaves.
+    let named = core.titled("Garden 0").id;
+    core.call::<threads::Update>(json!({ "threadId": named, "title": "Garden 0" }));
+    let mut window = core.window();
+    window.click("Garden 0");
+    window.write("/slow 60000\nThis takes an hour");
+    window.see("Stop");
+    window.wait();
+    assert!(window.lists("Garden 0"), "the one on screen went into the part of those at work");
+    window.click("Garden 1");
+    window.lets("the other one folded", |window| !window.lists("Garden 0"));
+    // What a person opens stays so, in the next window too.
+    window.click("Garden: 1 working");
+    window.lets("the part of those at work", |window| window.lists("Garden 0"));
+    window.wait();
+    drop(window);
+    let mut window = core.window();
+    window.see("Garden 1");
+    window.lets("the same part", |window| window.lists("Garden 0"));
+    window.click("Garden: 1 working");
+    window.lets("the part folded", |window| !window.lists("Garden 0"));
 }
 
 #[test]

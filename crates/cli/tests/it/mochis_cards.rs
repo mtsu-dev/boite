@@ -195,6 +195,22 @@ async fn it_does_in_the_projects_what_its_person_would() {
 }
 
 #[tokio::test]
+async fn a_desk_offers_the_words_of_a_question_of_one_choice() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    for (how, offered) in [("", &["Red", "Blue"][..]), (" --multiple", &[])] {
+        let other = core.thread(&folder).await.id;
+        core.subscribe(other).await;
+        raised(&mut core, other, &format!("ask Which? Red Blue{how}")).await;
+        let watch = json!({ "agentId": id, "watchThreadId": other, "watched": true });
+        let asked = core.ask::<PutOnDesk>(watch).await.unwrap().question.unwrap();
+        assert_eq!((&*asked.text, asked.options), ("Which?", offered.iter().map(ToString::to_string).collect()));
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn it_hears_of_a_turn_that_says_nothing_and_not_of_everything() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;

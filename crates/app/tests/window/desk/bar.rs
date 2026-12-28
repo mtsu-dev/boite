@@ -77,6 +77,8 @@ fn a_person_moves_the_window_by_its_bar_and_has_its_buttons() {
         window.click(name);
         assert!(asked(&window.harness, &command), "{name}");
     }
+    // Long enough after the click on the button, which would make it a third one.
+    window.harness.run_steps(5);
     point(&mut window, EMPTY);
     for pressed in [true, false, true, false] {
         pointer(&mut window, EMPTY, pressed);

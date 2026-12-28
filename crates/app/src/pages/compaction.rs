@@ -181,7 +181,8 @@ fn change(form: &mut Form, draw: impl FnOnce(&mut Form, &mut CompactionPolicy, &
         let was = own.unwrap_or_else(|| hand.common(form.view.store));
         let mut now = was.clone();
         draw(form, &mut now, hand);
-        if now != was {
+        // One that is not changed there is drawn as it reads, which may not be how it is written.
+        if now != was && form.ui.is_enabled() {
             hand.write(form, (&was, now));
         }
     });

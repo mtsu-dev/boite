@@ -22,6 +22,8 @@ pub mod opening;
 mod parts;
 mod program;
 pub mod record;
+#[cfg(windows)]
+pub mod rows;
 #[cfg(unix)]
 mod session;
 pub mod setting;

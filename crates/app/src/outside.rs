@@ -10,12 +10,12 @@ use std::{
 const NOT_OPENED: Text = Text("This could not be opened. {}", "Impossible de l'ouvrir. {}");
 
 /// What the program of the system only reads. An agent can have made the file: whatever is not among these could run, and
-/// so could a document with macros.
-const READ: [&str; 57] = [
-    "7z", "aac", "avi", "avif", "bmp", "bz2", "conf", "csv", "diff", "docx", "flac", "gif", "gz", "heic", "ico", "ini",
-    "jpeg", "jpg", "json", "jsonl", "lock", "log", "m4a", "m4v", "markdown", "md", "mkv", "mov", "mp3", "mp4", "oga",
-    "ogg", "opus", "patch", "pdf", "png", "pptx", "rar", "rst", "srt", "tar", "tgz", "tif", "tiff", "toml", "tsv",
-    "txt", "vtt", "wav", "webm", "webp", "xlsx", "xz", "yaml", "yml", "zip", "zst",
+/// so could a document with macros. What a page runs stays in the browser, which keeps it from the files of the disk.
+const READ: [&str; 60] = [
+    "7z", "aac", "avi", "avif", "bmp", "bz2", "conf", "csv", "diff", "docx", "flac", "gif", "gz", "heic", "htm",
+    "html", "ico", "ini", "jpeg", "jpg", "json", "jsonl", "lock", "log", "m4a", "m4v", "markdown", "md", "mkv", "mov",
+    "mp3", "mp4", "oga", "ogg", "opus", "patch", "pdf", "png", "pptx", "rar", "rst", "srt", "svg", "tar", "tgz", "tif",
+    "tiff", "toml", "tsv", "txt", "vtt", "wav", "webm", "webp", "xlsx", "xz", "yaml", "yml", "zip", "zst",
 ];
 
 /// What there is at a path of this computer.
@@ -171,8 +171,9 @@ mod tests {
             ("Bikes.PDF", true),
             ("bikes.tar.gz", true),
             ("bikes", false),
-            ("bikes.html", false),
-            ("bikes.svg", false),
+            ("bikes.html", true),
+            ("bikes.svg", true),
+            ("bikes.hta", false),
             ("bikes.docm", false),
             ("bikes.msc", false),
             ("bikes.pdf.exe", false),

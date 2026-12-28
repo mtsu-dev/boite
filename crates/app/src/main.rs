@@ -33,6 +33,8 @@ fn main() -> anyhow::Result<()> {
             "boite",
             options,
             Box::new(move |cc| {
+                #[cfg(windows)]
+                app::desk::rows::keep();
                 if let Some(window) = cc.winit_window() {
                     opening::fit(window, last);
                     own.glass = material::Glass::of(window, renderer);

@@ -43,12 +43,17 @@ pub enum State {
 pub enum Heard {
     One(Box<QuotaProgress>),
     All(String, Result<Vec<Quota>, Problem>),
+    /// The core took what a person changed of them, and says them all as they are since.
+    Changed(Vec<Quota>),
 }
 
 /// The reading that is awaited.
 struct Read {
     id: String,
     landed: HashSet<String>,
+    /// A person changed something since it was asked. Its answers may be of before that, and all that it finds comes as an
+    /// event too.
+    is_past: bool,
 }
 
 #[derive(Default)]
@@ -123,7 +128,7 @@ impl Reads {
         static LAST: AtomicU64 = AtomicU64::new(0);
         let id = format!("window-{}", LAST.fetch_add(1, Relaxed));
         self.again = self.wants && self.asked.is_some_and(|(at, _)| at.elapsed() < EVERY);
-        self.now = Some(Read { id: id.clone(), landed: HashSet::new() });
+        self.now = Some(Read { id: id.clone(), landed: HashSet::new(), is_past: false });
         self.asked = Some((Instant::now(), Time::now()));
         self.wants = false;
         if by_hand {
@@ -179,6 +184,9 @@ impl Reads {
     pub fn one(&mut self, known: Option<&Vec<Quota>>, one: QuotaProgress) -> Option<Fact> {
         let read = self.now.as_mut().filter(|read| read.id == one.request_id)?;
         read.landed.insert(one.quota.account_id.clone());
+        if read.is_past {
+            return None;
+        }
         let mut all = known.cloned().unwrap_or_default();
         match all.iter_mut().find(|quota| quota.account_id == one.quota.account_id) {
             Some(quota) => *quota = one.quota,
@@ -189,12 +197,18 @@ impl Reads {
 
     /// All of them did, or the core says why not. What was known stays when there is nothing better.
     pub fn all(&mut self, is_known: bool, id: &str, answer: Result<Vec<Quota>, Problem>) -> Option<Fact> {
-        self.now.take_if(|read| read.id == id)?;
+        let read = self.now.take_if(|read| read.id == id)?;
         if let Some((over, _)) = &mut self.asked {
             *over = Instant::now();
         }
         self.failed = answer.as_ref().err().map(|problem| problem.message.clone()).filter(|_| is_known);
-        self.failed.is_none().then(|| Fact::of::<Quotas>(answer))
+        (self.failed.is_none() && !read.is_past).then(|| Fact::of::<Quotas>(answer))
+    }
+
+    /// A person changed something of them.
+    pub fn changed(&mut self, all: Vec<Quota>) -> Fact {
+        self.now.iter_mut().for_each(|read| read.is_past = true);
+        Fact::of::<Quotas>(Ok(all))
     }
 }
 
@@ -248,6 +262,24 @@ mod tests {
         let problem = Problem { code: 1, message: "Busy".into(), data: None };
         assert!(reads.all(true, &third, Err(problem)).is_none());
         assert_eq!((reads.failed.as_deref(), reads.is_busy()), (Some("Busy"), false));
+    }
+
+    #[test]
+    fn a_reading_from_before_a_change_of_a_person_does_not_undo_it() {
+        let mut reads = Reads::default();
+        let mut ask = || {
+            reads.ask(false, false);
+            reads.now.as_ref().unwrap().id.clone()
+        };
+        let (_, id) = (ask(), ask());
+        let all = known(Some(reads.changed(vec![quota("a", 10.0, None)])));
+        let one = QuotaProgress { request_id: id.clone(), quota: quota("a", 20.0, None) };
+        assert!(reads.one(Some(&all), one).is_none() && !reads.waits("a"));
+        assert!(reads.all(true, &id, Ok(Vec::new())).is_none() && !reads.is_busy());
+        // The next one is asked after it.
+        reads.ask(false, false);
+        let next = reads.now.as_ref().unwrap().id.clone();
+        assert_eq!(known(reads.all(true, &next, Ok(all))).len(), 1);
     }
 
     #[test]

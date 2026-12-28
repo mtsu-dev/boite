@@ -34,7 +34,7 @@ fn a_sound_without_a_rate_is_not_heard() {
     for rate in [0, 1, 4_000_000_000] {
         // It ends by itself: who asked is still there.
         let (_asks, asked) = channel();
-        let told = whole(|| hear(silence(rate), 0.0, &asked, &at, &mut || Some(Out::nowhere())));
+        let told = whole(|| hear(silence(rate), 0.0, &asked, (&at, 0), &mut || Some(Out::nowhere())));
         assert_eq!(told.unwrap_err().0, UNREAD.0, "{rate}");
     }
 }
@@ -60,7 +60,7 @@ fn a_sound_goes_on_where_it_was_when_its_speaker_goes() {
             out.lost.store(asks.is_some(), Ordering::Relaxed);
             Some(out)
         };
-        hear(silence(8_000), 12.0, &asked, &at, &mut open)
+        hear(silence(8_000), 12.0, &asked, (&at, 0), &mut open)
     };
     assert!(told.is_ok());
     assert!(seconds.len() == 2 && (12.0..13.0).contains(&seconds[1]), "{seconds:?}");
@@ -71,7 +71,20 @@ fn a_sound_goes_on_where_it_was_when_its_speaker_goes() {
         out.lost.store(true, Ordering::Relaxed);
         Some(out)
     };
-    assert_eq!(hear(silence(8_000), 0.0, &asked, &at, &mut broken).unwrap_err().0, SILENT.0);
+    assert_eq!(hear(silence(8_000), 0.0, &asked, (&at, 0), &mut broken).unwrap_err().0, SILENT.0);
+}
+
+#[test]
+fn a_sound_that_took_long_to_open_leaves_the_one_that_began_since() {
+    let (_asks, asked) = channel();
+    let at = Shared::default();
+    let mut open = || {
+        *at.lock() = At { number: 2, second: 7.0, lasts: 9.0, is_on: true, ..At::default() };
+        Some(Out::nowhere())
+    };
+    hear(silence(8_000), 0.0, &asked, (&at, 1), &mut open).unwrap();
+    let now = *at.lock();
+    assert!(now.is_on && (now.second, now.lasts) == (7.0, 9.0));
 }
 
 #[test]

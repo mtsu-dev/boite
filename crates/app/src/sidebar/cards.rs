@@ -176,17 +176,20 @@ impl Sidebar {
         let Pressed::Count(part) = pressed else {
             // One that has only folded ones at work opens them too: it never opens on nothing.
             if folded && self.is_at_work(view, card) && drafts::of(view, id).next().is_none() {
-                self.parts.insert((id, Counted::Working));
+                self.kept.working.insert(id);
             }
             return toggle(&mut self.kept.folded, id);
         };
         // In a card that was folded, the count opens its part, whatever it was.
-        let shown = self.parts.contains(&(id, part));
+        let shown = self.has_open(id, part);
         if folded {
             self.kept.folded.remove(&id);
         }
         if !(folded && shown) {
-            toggle(&mut self.parts, (id, part));
+            match part {
+                Counted::Working => toggle(&mut self.kept.working, id),
+                _ => toggle(&mut self.parts, (id, part)),
+            }
         }
         if part != Counted::Working && self.parts.contains(&(id, part)) {
             orders.push(Order::PutAway(Some(id)));
@@ -225,7 +228,7 @@ impl Sidebar {
             Line::Shared(shared) => people::line(ui, view, shared, place),
             Line::Count(what, count) => {
                 let project = card.project.and_then(|id| view.store.project(id));
-                let on = card.project.is_some_and(|id| self.parts.contains(&(id, *what)));
+                let on = card.project.is_some_and(|id| self.has_open(id, *what));
                 return project.is_some_and(|project| signs::under(ui, view, project, place, (*what, *count, on)));
             }
             Line::More(count, open) => {

@@ -57,8 +57,6 @@ impl Want {
 /// What the core gives to have a file: its address there, or all of it in base64.
 pub enum Source {
     Address(String),
-    /// The one where a browser reads it as a page.
-    Page(String),
     Whole(String),
 }
 
@@ -67,7 +65,6 @@ impl Source {
     pub fn by(self, link: &Link) -> Self {
         match self {
             Self::Address(path) => Self::Address(link.path(&path)),
-            Self::Page(path) => Self::Page(link.path(&path)),
             Self::Whole(data) => Self::Whole(data),
         }
     }
@@ -100,7 +97,7 @@ pub fn fetched(core: &str, source: &Source, name: &str, want: Want, told: &dyn F
 /// Writes all of it there, and says how much of it came.
 pub fn fill(core: &str, source: &Source, to: &mut dyn Write, told: &dyn Fn(u64)) -> io::Result<()> {
     match source {
-        Source::Address(address) | Source::Page(address) => fetch(core, address, to, told),
+        Source::Address(address) => fetch(core, address, to, told),
         Source::Whole(data) => {
             let data = data.rsplit(',').next().unwrap_or_default();
             to.write_all(&BASE64_STANDARD.decode(data).map_err(io::Error::other)?)

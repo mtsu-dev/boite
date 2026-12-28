@@ -188,13 +188,14 @@ async fn an_edit_shows_its_diff_and_a_refused_call_does_not_run() {
     core.stop().await;
 }
 
-/// The processes of the agent, without the programs it runs for a moment.
-async fn processes(core: &Core) -> Vec<u32> {
+/// The processes of the agent, without the programs it runs for a moment. Windows may give the number of one that ended
+/// to the next.
+async fn processes(core: &Core) -> Vec<(u32, api::Time)> {
     let all = core.call::<resources::List>(Empty {}).await;
     let is_agent = |one: &&resources::ProcessRecord| {
         one.command_line.as_ref().is_some_and(|line| line.contains(" acp") || line.contains(" serve"))
     };
-    all.iter().flat_map(|row| &row.live).filter(is_agent).map(|one| one.pid).collect()
+    all.iter().flat_map(|row| &row.live).filter(is_agent).map(|one| (one.pid, one.started_at)).collect()
 }
 
 async fn stops(program: &str) {
