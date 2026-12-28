@@ -146,13 +146,16 @@ impl App {
     }
 }
 
+/// Writes a row, new or not.
+pub(super) fn upsert<R: Row>() -> String {
+    format!("INSERT INTO {} (id, data) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET data = ?2", R::TABLE)
+}
+
 impl Tx<'_> {
     /// Writes a row, new or not, and tells the clients.
     pub fn put<R: Row>(&mut self, row: &R) -> Result<()> {
-        let json = serde_json::to_string(row)?;
-        let sql =
-            format!("INSERT INTO {} (id, data) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET data = ?2", R::TABLE);
-        self.execute(&sql, (row.id().to_string(), &json))?;
+        let json = row.json()?;
+        self.execute(&upsert::<R>(), (row.id().to_string(), &json))?;
         row.written(json, self);
         Ok(())
     }
