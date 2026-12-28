@@ -261,12 +261,16 @@ fn called(store: &Store, side: &Side) -> String {
     let agent = || store.agent(&side.provider_id).to_string();
     let Some(id) = &side.model else { return agent() };
     let name = known(store, side).map_or(id, |model| &model.name);
-    let bare = ["default", "auto"].iter().any(|word| {
-        let is =
-            |text: &str| text.split(|sign: char| !sign.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(word));
-        is(name) || is(id.split(['[', '(', '/']).next().unwrap_or_default())
-    });
-    if bare { agent() } else { name.clone() }
+    if bare(id, name) { agent() } else { name.clone() }
+}
+
+/// Whether a model is only what its agent picks by itself. An Auto of DeepSeek has a name of its own, and versions to tell apart.
+fn bare(id: &str, name: &str) -> bool {
+    let has = |text: &str, word: &str| {
+        text.split(|sign: char| !sign.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(word))
+    };
+    let route = id.split(['[', '(', '/']).next().unwrap_or_default();
+    !id.starts_with("auto/deepseek-") && ["default", "auto"].iter().any(|word| has(name, word) || has(route, word))
 }
 
 /// What of the conversation was told to the new session.
@@ -283,4 +287,16 @@ fn counts(words: &Words, given: Handover) -> String {
     let signs = count(given.chars, Text("{} character", "{} caractère"), Text("{} characters", "{} caractères"));
     let said = [Some(whole), (given.cut > 0).then_some(cut), (given.omitted > 0).then_some(left), Some(signs)];
     said.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bare;
+
+    #[test]
+    fn an_auto_of_deepseek_is_told_from_its_other_versions() {
+        assert!(!bare("auto/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214 · Auto"));
+        assert!(!bare("auto/deepseek-flash", "DeepSeek Flash · Auto"));
+        assert!(bare("auto", "Auto") && bare("default", "Default (recommended)") && bare("openrouter/auto", "Auto"));
+    }
 }

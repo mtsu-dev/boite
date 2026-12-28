@@ -147,16 +147,17 @@ test('Auto keeps the Go billing guard when Go is the source that answered', asyn
 });
 
 test('a refusal reaches the agent with its status and source, and a Douane without Auto says what to do', async () => {
-  const douane = sources(route => new Response('private detail', { status: route === DSH_AUTO_MODEL ? 503 : 429 }));
-  const named = douane.open('mistral/deepseek-v4-1-flash-1017'), auto = douane.open(DSH_AUTO_MODEL);
+  const douane = sources(route => new Response('private detail', { status: route.startsWith('auto/') ? 503 : 429 }));
+  const named = douane.open('mistral/deepseek-v4-1-flash-1017'), auto = douane.open(DSH_AUTO_MODEL), dated = douane.open('auto/deepseek-v4.1-flash-1214');
   try {
     const refused = await named.post();
     expect([refused.status, await refused.text()]).toEqual([429, 'Douane refused the DeepSeek request (Mistral 429)']);
     const missing = await auto.post();
     expect(missing.status).toBe(503);
-    expect(await missing.text()).toContain('[auto_models.deepseek-flash]');
-    expect(douane.routes()).toEqual(['mistral/deepseek-v4-1-flash-1017', DSH_AUTO_MODEL]);
-  } finally { await named.close(); await auto.close(); await douane.stop(); }
+    expect(await missing.text()).toContain('check deepseek-flash under [auto_models]');
+    expect(await (await dated.post()).text()).toContain('check deepseek-v4.1-flash-1214 under [auto_models]');
+    expect(douane.routes()).toEqual(['mistral/deepseek-v4-1-flash-1017', DSH_AUTO_MODEL, 'auto/deepseek-v4.1-flash-1214']);
+  } finally { await named.close(); await auto.close(); await dated.close(); await douane.stop(); }
 });
 
 test('each source gets a body it accepts, whatever dialect the SDK writes', async () => {

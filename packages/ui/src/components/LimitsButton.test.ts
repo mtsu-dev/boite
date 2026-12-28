@@ -15,7 +15,7 @@ type Listener = (rows: AccountQuota[]) => void;
 function storeOf(rows: () => AccountQuota[], endpointUrl: string, ids: string[]) {
   let update: Listener = () => {};
   const store = { client: { call: vi.fn(async () => rows()), on: (event: string, listener: Listener) => { if (event === 'quotas.updated') update = listener; return () => {}; } },
-    providerOf: () => ({ id: 'claude', protocol: 'claude-sdk' }), composerChoice: (choice: typeof thread) => choice,
+    providerOf: () => ({ id: 'claude', protocol: 'claude-sdk' }), composerChoice: (choice: typeof thread) => choice, modelOf: () => null,
     connection: 'ready', owner: true, endpointUrl, accounts: ids.map(id => ({ id, status: 'ok' })) } as unknown as Store;
   return { store, update: (next: AccountQuota[]) => update(next) };
 }
@@ -93,6 +93,19 @@ test('the default model uses the same gateway subscription as the composer', asy
   const { store } = storeOf(() => [account], 'limits-button-default', []);
   Object.assign(store, { openThread: { ...thread, model: 'default' },
     composerChoice: () => ({ ...thread, model: 'antigravity/gemini-3-pro' }),
+    settings: { subscriptionProxy: { enabled: true, kind: 'douane' } } });
+  mounted = mount(LimitsButton, { target: document.body, props: { store } });
+  await settle();
+  expect(button().textContent?.trim()).toBe('12%');
+});
+
+test('an Auto kept to one version reads the only subscription that serves it', async () => {
+  const row = (providerId: string, usedPercent: number): AccountQuota => ({ ...quota, providerId, accountId: `proxy:${providerId}:a`,
+    windows: [{ id: 'week', label: 'Weekly', usedPercent, resetsAt: null }],
+    gateway: { kind: 'douane', entryId: 'a', display: 'accounts', accounts: 1, plan: null, status: 'ready', credits: [] } });
+  const { store } = storeOf(() => [row('opencode_go', 5), row('mistral', 88)], 'limits-button-dated-auto', []);
+  Object.assign(store, { openThread: { ...thread, providerId: 'dsh', model: 'auto/deepseek-v4.1-flash-1017' },
+    providerOf: () => ({ id: 'dsh', protocol: 'acp' }), modelOf: () => ({ sources: ['mistral'] }),
     settings: { subscriptionProxy: { enabled: true, kind: 'douane' } } });
   mounted = mount(LimitsButton, { target: document.body, props: { store } });
   await settle();

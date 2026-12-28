@@ -15,9 +15,15 @@ export const DSH_GATEWAY_ROUTE = 'opencode_go/deepseek-v4.1-flash';
 /** Douane's own Auto model (`[auto_models.deepseek-flash]`): it sends each request to a subscription that still has quota. */
 export const DSH_AUTO_MODEL = 'auto/deepseek-flash';
 
+/** Any Auto of Douane: the one above, or one kept to a version, such as `auto/deepseek-v4.1-flash-1214`. */
+export function isDshAuto(model: string | null | undefined): boolean {
+  return /^auto\/deepseek-/i.test(model ?? '');
+}
+
 /**
  * The DeepSeek subscriptions of Douane, in the order Auto tries them, for the
- * quota rows of Auto and the order of the list. Douane alone routes.
+ * order of the list and the quota rows of an Auto whose own sources are not
+ * known. Douane alone routes.
  */
 export const DSH_AUTO_POOLS: readonly string[] = ['opendesign', 'nexus', 'opencode_go', 'mistral'];
 
@@ -56,7 +62,7 @@ export function dshModels(): ModelInfo[] {
   return [{ ...dshModel(DSH_GATEWAY_ROUTE, 'DeepSeek V4.1 Flash 1214'), default: true }];
 }
 
-/** The Douane pools a selection draws from, as `/v1/quotas` names them. */
-export function dshPools(model: string | null): readonly string[] {
-  return model === DSH_AUTO_MODEL ? DSH_AUTO_POOLS : [(model ?? DSH_GATEWAY_ROUTE).split('/', 1)[0]!.toLowerCase()];
+/** The Douane pools a selection draws from, as `/v1/quotas` names them. `sources` are those its row lists (`ModelInfo.sources`). */
+export function dshPools(model: string | null, sources?: readonly string[]): readonly string[] {
+  return isDshAuto(model) ? sources ?? DSH_AUTO_POOLS : [(model ?? DSH_GATEWAY_ROUTE).split('/', 1)[0]!.toLowerCase()];
 }

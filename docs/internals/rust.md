@@ -1102,7 +1102,9 @@ merges.
   conversation goes on when that changes. The gateway's list says who can
   (`gateway/dsh/sources.rs`). `auto/deepseek-flash` is a model of Douane, and is
   in that list only where Douane has it: Douane gives each request to a plan that
-  takes it, and says which one in `x-douane-source`. The log has it for each
+  takes it, and says which one in `x-douane-source`. An Auto with a version in its
+  name, as `auto/deepseek-v4.1-flash-1214`, is listed after it, and counts the room
+  of the plans in the `sources` of its row alone. The log has it for each
   request. A conversation that names no model starts on the first of that list, or
   on OpenCode Go before anybody read it.
   An answer of OpenCode Go that its plan did not pay for ends the process. It

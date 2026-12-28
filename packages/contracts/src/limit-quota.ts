@@ -125,11 +125,14 @@ function gatewayCandidates(provider: RouteProvider, model: string | null): strin
   return out;
 }
 
-/** The Douane pool a selection draws from: the model's vendor prefix first, then the provider. */
-export function matchGatewayProvider(providers: GatewayQuotaProvider[], provider: RouteProvider, model: string | null): GatewayQuotaProvider | null {
+/**
+ * The Douane pool a selection draws from: the model's vendor prefix first, then the provider.
+ * `sources` are the pools the model's own row lists (`ModelInfo.sources`).
+ */
+export function matchGatewayProvider(providers: GatewayQuotaProvider[], provider: RouteProvider, model: string | null, sources?: readonly string[]): GatewayQuotaProvider | null {
   if (provider.id === DSH_PROVIDER_ID) {
     // Auto moves between several pools, so their entries count as one: room in any is room.
-    const pools = dshPools(model).flatMap(id => providers.filter(entry => entry.providerId.toLowerCase() === id));
+    const pools = dshPools(model, sources).flatMap(id => providers.filter(entry => entry.providerId.toLowerCase() === id));
     return pools.length ? { ...pools[0]!, entries: pools.flatMap(pool => pool.entries) } : null;
   }
   for (const candidate of gatewayCandidates(provider, model)) {

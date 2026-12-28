@@ -42,8 +42,8 @@ impl Set {
 /// What Auto says where Douane has nobody for it.
 fn not_ready(status: u16) -> String {
     format!(
-        "Douane has no DeepSeek source ready for Auto ({status}): check [auto_models.deepseek-flash] in its \
-         configuration, or pick a source by name"
+        "Douane has no DeepSeek source ready for Auto ({status}): check deepseek-flash under [auto_models] in \
+         its configuration, or pick a source by name"
     )
 }
 

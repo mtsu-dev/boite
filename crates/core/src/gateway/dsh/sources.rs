@@ -6,8 +6,10 @@
 use crate::{gateway::offer::Offer, order};
 use agents::dsh::{EFFORTS, ROUTE};
 use api::providers::{Choice, Efforts, Model};
+use std::cmp::Ordering;
 
-/// A model of Douane itself, which gives each request to a plan that still has room.
+/// A model of Douane itself, which gives each request to a plan that still has room. Others of it keep to one version,
+/// as `auto/deepseek-v4.1-flash-1214`.
 pub const AUTO: &str = "auto/deepseek-flash";
 /// Whose plans that goes to, for what is left of them and for the order of the list. None is paid by the token, which
 /// only the person decides to spend.
@@ -20,12 +22,18 @@ pub fn plan(route: &str) -> String {
     route.split('/').next().unwrap_or_default().to_lowercase()
 }
 
-/// The plans that a conversation on a model can use.
-pub fn plans(model: &str) -> Vec<String> {
-    match model {
-        AUTO => PLANS.map(String::from).into(),
-        model => vec![plan(model)],
+/// Whether Douane itself picks who answers for a model.
+pub fn is_auto(model: &str) -> bool {
+    plan(model) == "auto" && is_deepseek(model)
+}
+
+/// The plans that a conversation on a model can use, where the list of an account may say those of an Auto.
+pub fn plans(model: &str, listed: &[Model]) -> Vec<String> {
+    if !is_auto(model) {
+        return vec![plan(model)];
     }
+    let told = listed.iter().find(|one| one.id == model).map(|one| one.sources.clone());
+    told.filter(|told| !told.is_empty()).unwrap_or_else(|| PLANS.map(String::from).into())
 }
 
 /// How a person knows who serves a model.
@@ -58,33 +66,41 @@ pub fn is_one(offer: &Offer) -> bool {
     offer.model.id == AUTO || Served::of(offer).is_some()
 }
 
-/// The list of the agent. It starts with Auto where the gateway has it, and else with a Flash of the first plan that
-/// serves one. Where only the token pays, nothing is picked for the person.
+/// The list of the agent. It starts with each Auto that the gateway has, that of any version first, and else with a Flash
+/// of the first plan that serves one. Where only the token pays, nothing is picked for the person.
 pub fn catalog(offers: &[Offer]) -> Vec<Model> {
     let served = newest(offers);
-    let has_auto = offers.iter().any(|offer| offer.model.id == AUTO);
-    let auto = has_auto.then(|| Model { default: true, ..shown(AUTO, "DeepSeek Flash", None) });
-    let first = flash(&served).filter(|_| !has_auto);
+    let auto = offers.iter().find(|offer| offer.model.id == AUTO).map(|offer| {
+        let sources = offer.model.sources.clone();
+        Model { default: true, sources, ..shown(AUTO, "DeepSeek Flash", None) }
+    });
+    let first = flash(&served).filter(|_| auto.is_none());
     let served = served.iter().map(|one| {
-        let Model { id, effort, .. } = &one.offer.model;
-        Model { default: first == Some(&**id), ..shown(id, &one.label(), effort.as_ref()) }
+        let Model { id, effort, sources, .. } = &one.offer.model;
+        let sources = if is_auto(id) { sources.clone() } else { Vec::new() };
+        Model { default: first == Some(&**id), sources, ..shown(id, &one.label(), effort.as_ref()) }
     });
     auto.into_iter().chain(served).collect()
 }
 
-/// The plain Flash of the first plan that has any, or what it has of it.
+/// The newest Auto that is a Flash, or the plain one of the first plan that has any, or what it has of it.
 fn flash<'a>(served: &[Served<'a>]) -> Option<&'a str> {
-    let mut all = served.iter().filter(|one| PLANS.contains(&&*one.plan) && one.line.starts_with("flash"));
+    let mut all = served.iter().filter(|one| is_free(&one.plan) && one.line.starts_with("flash"));
     let first = all.clone().next()?;
     let plain = all.find(|one| one.plan == first.plan && one.line == "flash");
     Some(&plain.unwrap_or(first).offer.model.id)
+}
+
+/// Whether nothing of it is paid by the token.
+fn is_free(plan: &str) -> bool {
+    plan == "auto" || PLANS.contains(&plan)
 }
 
 /// The one that does small things for the core: Auto, or else a Flash that a plan pays for.
 pub fn small(listed: &[Model]) -> String {
     let is_flash = |id: &str| {
         let words = id.rsplit('/').next().and_then(parts).map(|(_, _, words)| words.to_lowercase());
-        PLANS.contains(&&*plan(id)) && words.is_some_and(|words| words.contains("-flash"))
+        is_free(&plan(id)) && words.is_some_and(|words| words.contains("-flash"))
     };
     let first = listed.iter().filter(|model| model.default);
     let mut ids = first.chain(listed).map(|model| &*model.id);
@@ -161,18 +177,27 @@ fn parts(name: &str) -> Option<(&str, Option<&str>, &str)> {
     is_it.then_some((big, small, words))
 }
 
-/// The newest of each line that a source serves: the plans in their order, then the others.
+/// The newest of each line that a source serves: each Auto, the plans in their order, then the others. An Auto is there
+/// to choose its version, so every one stays.
 fn newest(offers: &[Offer]) -> Vec<Served<'_>> {
     let mut newest = Vec::<Served>::new();
     for one in offers.iter().filter_map(Served::of) {
-        match newest.iter_mut().find(|known| (&known.plan, &known.line) == (&one.plan, &one.line)) {
+        let is_same = |known: &Served| (&known.plan, &known.line) == (&one.plan, &one.line) && one.plan != "auto";
+        match newest.iter_mut().find(|known| is_same(known)) {
             Some(known) if one.version > known.version => *known = one,
             Some(_) => {}
             None => newest.push(one),
         }
     }
-    let rank = |plan: &str| PLANS.iter().position(|known| *known == plan).unwrap_or(PLANS.len());
-    order::by(&mut newest, |one, other| (rank(&one.plan), &one.plan).cmp(&(rank(&other.plan), &other.plan)));
+    let rank = |plan: &str| match PLANS.iter().position(|known| *known == plan) {
+        Some(at) => at + 1,
+        None if plan == "auto" => 0,
+        None => PLANS.len() + 1,
+    };
+    order::by(&mut newest, |one, other| {
+        let by_plan = (rank(&one.plan), &one.plan).cmp(&(rank(&other.plan), &other.plan));
+        by_plan.then_with(|| if one.plan == "auto" { other.version.cmp(&one.version) } else { Ordering::Equal })
+    });
     newest
 }
 
@@ -221,7 +246,9 @@ mod tests {
                 json!({ "id": "opendesign/deepseek-v4.1-flash-eco" }),
                 json!({ "id": "opendesign/kimi-k3" }),
                 json!({ "id": "deepseek-v4.1-flash" }),
-                row(AUTO, "DeepSeek Flash"),
+                row("auto/deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017"),
+                json!({ "id": AUTO, "name": "DeepSeek Flash", "sources": ["opendesign/a", "nexus/a/b", "nexus/a/c"] }),
+                json!({ "id": "auto/deepseek-v4.1-flash-1214", "name": "DeepSeek V4.1 Flash 1214", "sources": ["Mistral/a"] }),
             ],
         ];
         let offers = offers(&rows.concat());
@@ -231,6 +258,8 @@ mod tests {
             names,
             [
                 "DeepSeek Flash · Auto",
+                "DeepSeek V4.1 Flash 1214 · Auto",
+                "DeepSeek V4.1 Flash 1017 · Auto",
                 "DeepSeek V4.1 Flash Eco · OpenDesign",
                 "DeepSeek V4.1 Flash 1214 · Fireworks Nexus",
                 "DeepSeek V4.1 Flash 1214 Ultra-fast · Fireworks Nexus",
@@ -246,9 +275,13 @@ mod tests {
             let levels: Vec<_> = effort.levels.iter().map(|level| &*level.id).collect();
             (levels.join(" "), effort.default.clone().unwrap())
         };
-        assert_eq!([levels(4), levels(1)], ["off high max", "off low high max"].map(|all| (all.into(), "max".into())));
+        assert_eq!([levels(6), levels(3)], ["off high max", "off low high max"].map(|all| (all.into(), "max".into())));
         assert_eq!(models.iter().map(|model| model.default).collect::<Vec<_>>()[..2], [true, false]);
         assert_eq!(small(&models), AUTO);
+        assert_eq!(plans(AUTO, &models), ["opendesign", "nexus"]);
+        assert_eq!(plans(&models[1].id, &models), ["mistral"]);
+        assert_eq!(plans(&models[2].id, &models), PLANS, "the gateway did not say");
+        assert_eq!(plans(&models[3].id, &models), ["opendesign"]);
     }
 
     #[test]
@@ -281,6 +314,8 @@ mod tests {
         assert_eq!(start(&ids(&[ROUTE, pro, fast])), is(fast, fast));
         assert_eq!(start(&ids(&[pro])), is("", ROUTE));
         assert_eq!(start(&ids(&[AUTO])), is(AUTO, AUTO));
+        let (old, new) = ("auto/deepseek-v4.1-flash-1214", "auto/deepseek-v4.1-flash-1228");
+        assert_eq!(start(&ids(&[plain, old, new])), is(new, new));
         assert_eq!(start(&router()), is("", ROUTE));
         assert!(catalog(&offers(&router()[..1])).is_empty(), "nothing of the version it needs");
     }

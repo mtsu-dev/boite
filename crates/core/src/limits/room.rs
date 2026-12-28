@@ -5,7 +5,7 @@ use crate::{
     App,
     error::Result,
     gateway::{self, dsh::sources, quotas},
-    providers::Provider,
+    providers::{Provider, models},
     store::{Db, Document},
     turns,
 };
@@ -65,7 +65,10 @@ pub fn known(db: &Db, app: &App, thread: &Thread) -> Result<Room> {
     let model = &*model(db, thread, &provider)?;
     if is_pooled(db, app, thread)? {
         let pools = quotas::kept(db)?.providers;
-        let Some(pool) = pool_of(&pools, &provider.id, &provider.speaks, model) else { return Ok(Room::Unknown) };
+        let plans = plans(db, &provider, thread, model)?;
+        let Some(pool) = pool_of(&pools, &provider.id, &provider.speaks, model, &plans) else {
+            return Ok(Room::Unknown);
+        };
         return Ok(pool_room(&pool, model, Time::now()).0);
     }
     let reading = Reading::of(db, thread.account_id)?;
@@ -97,7 +100,9 @@ pub fn first_back(db: &Db, app: &App, thread: &Thread) -> Result<Option<Time>> {
     let provider = app.providers.get(&thread.provider_id)?;
     let model = &*model(db, thread, &provider)?;
     let pools = quotas::kept(db)?.providers;
-    Ok(pool_of(&pools, &provider.id, &provider.speaks, model).and_then(|pool| pool_room(&pool, model, Time::now()).1))
+    let plans = plans(db, &provider, thread, model)?;
+    Ok(pool_of(&pools, &provider.id, &provider.speaks, model, &plans)
+        .and_then(|pool| pool_room(&pool, model, Time::now()).1))
 }
 
 fn windows_room<'a>(windows: impl Iterator<Item = &'a Window>, now: Time) -> Room {
@@ -111,10 +116,24 @@ fn windows_room<'a>(windows: impl Iterator<Item = &'a Window>, now: Time) -> Roo
     }
 }
 
+/// The plans that DeepSeek Harness can use, as the list of the account says. No other agent has more than one.
+fn plans(db: &Db, provider: &Provider, thread: &Thread, model: &str) -> Result<Vec<String>> {
+    if provider.speaks != "dsh" {
+        return Ok(Vec::new());
+    }
+    Ok(sources::plans(model, &models::known(db, provider, thread.account_id)?))
+}
+
 /// The vendor whose accounts serve a model is the one its name says, or else the one of the agent.
-fn pool_of<'a>(pools: &'a [Pool], provider: &str, speaks: &str, model: &str) -> Option<Cow<'a, Pool>> {
+fn pool_of<'a>(
+    pools: &'a [Pool],
+    provider: &str,
+    speaks: &str,
+    model: &str,
+    plans: &[String],
+) -> Option<Cow<'a, Pool>> {
     if speaks == "dsh" {
-        return pool_of_dsh(pools, model).map(Cow::Owned);
+        return pool_of_dsh(pools, plans).map(Cow::Owned);
     }
     let model = model.strip_prefix("douane/").unwrap_or(model);
     let agent = match speaks {
@@ -129,8 +148,7 @@ fn pool_of<'a>(pools: &'a [Pool], provider: &str, speaks: &str, model: &str) -> 
 
 /// DeepSeek Harness works with the accounts of the source it is on alone. Where it takes whichever has room, all of
 /// theirs count as those of one.
-fn pool_of_dsh(pools: &[Pool], model: &str) -> Option<Pool> {
-    let plans = sources::plans(model);
+fn pool_of_dsh(pools: &[Pool], plans: &[String]) -> Option<Pool> {
     let mut own = pools.iter().filter(|pool| plans.contains(&pool.provider_id.to_lowercase()));
     let mut all = own.next()?.clone();
     all.entries.extend(own.flat_map(|pool| pool.entries.clone()));
@@ -204,7 +222,10 @@ fn applies(window: &str, model: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::gateway::{Display, PoolEntry};
+    use api::{
+        gateway::{Display, PoolEntry},
+        providers::Model,
+    };
 
     const NOW: Time = Time(100);
 
@@ -297,8 +318,11 @@ mod tests {
         let claude = of("claude", vec![entry("a", 1, spent(300)), entry("b", 1, vec![window("w", 4.0, 300)])]);
         let mean = of("xai", vec![entry("a", 3, vec![window("w", 4.0, 300)])]);
         let spark = of("codex", vec![entry("a", 1, vec![window("w", 100.0, 300), window("spark-w", 1.0, 300)])]);
+        let dated = "auto/deepseek-v4.1-flash-1017";
+        let listed = [Model { id: dated.into(), sources: vec!["opencode_go".into()], ..Model::default() }];
         let read = |pools: &[Pool], provider: &str, speaks: &str, model: &str| {
-            pool_of(pools, provider, speaks, model).map(|pool| pool_room(&pool, model, NOW))
+            pool_of(pools, provider, speaks, model, &sources::plans(model, &listed))
+                .map(|pool| pool_room(&pool, model, NOW))
         };
         let is = |reset| Some((Room::Spent(Some(Time(reset))), Some(Time(reset))));
         let pools = [codex, claude, mean];
@@ -330,6 +354,7 @@ mod tests {
         assert_eq!(room(&pools, "nexus/deepseek-v4p1-flash"), Some(Room::Open));
         assert_eq!(room(&pools, "opendesign/deepseek-v4.1-flash"), None, "nobody said a word of it");
         assert_eq!(room(&pools, sources::AUTO), Some(Room::Open));
+        assert_eq!(room(&pools, dated), Some(spent), "nobody else has that version");
         let pools = [used("opencode_go", 100.0), used("nexus", 100.0), used("openrouter", 0.0)];
         assert_eq!(room(&pools, sources::AUTO), Some(spent), "what is paid by the token is no way out");
     }

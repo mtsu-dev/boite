@@ -155,6 +155,11 @@ test('behind Douane it lists the DeepSeek sources, whatever else the gateway and
     expect([gatewayPoolHasRoom(auto(100, 40), all), gatewayPoolSpent(auto(100, 40), all)]).toEqual([true, false]);
     expect([gatewayPoolHasRoom(auto(100, 100), all), gatewayPoolSpent(auto(100, 100), all)]).toEqual([false, true]);
 
+    // One kept to a version has room only where that version is served.
+    const mistral = [pool('opendesign', 0), pool('mistral', 100)];
+    expect(gatewayPoolSpent(matchGatewayProvider(mistral, provider, 'auto/deepseek-v4.1-flash-1017', ['mistral']), all)).toBe(true);
+    expect(gatewayPoolSpent(matchGatewayProvider(mistral, provider, 'auto/deepseek-v4.1-flash-1017'), all)).toBe(false);
+
     // After a restart nothing has read the list yet: a source named outside the picker asks for it.
     expect(needsModelDiscovery(provider, 'unread', 'mistral/deepseek-v4-1-flash-1017', null, null)).toBe(true);
     expect(needsModelDiscovery(provider, 'unread', DSH_AUTO_MODEL, 'max', null)).toBe(true);
@@ -174,23 +179,31 @@ test('the catalog names each source, keeps its newest checkpoint, and has Auto o
     row('openrouter/deepseek/deepseek-v4.1-flash-1214', 'DeepSeek: DeepSeek V4.1 Flash 1214'),
     row('openrouter/deepseek/deepseek-v4.1-flash', 'DeepSeek: DeepSeek V4.1 Flash'),
     row('openrouter/deepseek/deepseek-v4.1-flash-1214:tee'), row('openrouter/~deepseek/deepseek-flash-latest')];
-  const rows = [row(DSH_AUTO_MODEL, 'DeepSeek Flash'), ...router, row('mistral/deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'),
+  const auto = (id: string, name: string, sources: unknown) => ({ id, name, raw: { id, sources } });
+  const rows = [auto('auto/deepseek-v4.1-flash-1017', 'DeepSeek V4.1 Flash 1017', ['mistral/deepseek-v4-1-flash-1017']),
+    auto(DSH_AUTO_MODEL, 'DeepSeek Flash', ['opendesign/a', 'nexus/a/b', 'nexus/a/c', 'mistral/a']),
+    auto('auto/deepseek-v4.1-flash-1214', 'DeepSeek V4.1 Flash 1214', 'unreadable'), ...router, row('mistral/deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'),
     row('opencode_go/deepseek-v4-pro', 'DeepSeek V4 Pro', ['max', 'high']), row('opencode_go/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214'),
     row('nexus/accounts/fireworks/models/deepseek-v4p1-flash-1214', 'DeepSeek V4.1 Flash 1214'),
     row('nexus/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast', 'DeepSeek V4.1 Flash 1214 Ultra-fast'),
     row('opendesign/deepseek-v4.1-flash-eco'), row('opendesign/kimi-k3')];
   const models = dshCatalog(rows);
   expect(models.map(model => model.name)).toEqual([
-    'DeepSeek Flash · Auto', 'DeepSeek V4.1 Flash Eco · OpenDesign', 'DeepSeek V4.1 Flash 1214 · Fireworks Nexus',
+    'DeepSeek Flash · Auto', 'DeepSeek V4.1 Flash 1214 · Auto', 'DeepSeek V4.1 Flash 1017 · Auto', 'DeepSeek V4.1 Flash Eco · OpenDesign', 'DeepSeek V4.1 Flash 1214 · Fireworks Nexus',
     'DeepSeek V4.1 Flash 1214 Ultra-fast · Fireworks Nexus', 'DeepSeek V4 Pro · OpenCode Go', 'DeepSeek V4.1 Flash 1214 · OpenCode Go',
     'DeepSeek V4.1 Flash 1017 · Mistral', 'DeepSeek V4 Pro 0813 · OpenRouter', 'DeepSeek V4.1 Flash 1214 · OpenRouter',
   ]);
-  expect(models[4]!.effort).toMatchObject({ levels: [{ id: 'off' }, { id: 'high' }, { id: 'max' }], default: 'max' });
-  expect(models[1]!.effort?.levels).toHaveLength(4);
+  expect(models.slice(0, 3).map(model => model.sources)).toEqual([['opendesign', 'nexus', 'mistral'], undefined, ['mistral']]);
+  expect(models[6]!.effort).toMatchObject({ levels: [{ id: 'off' }, { id: 'high' }, { id: 'max' }], default: 'max' });
+  expect(models[3]!.effort?.levels).toHaveLength(4);
   expect(models.filter(model => model.default).map(model => model.id)).toEqual([DSH_AUTO_MODEL]);
   expect(dshCatalog([row('constructor/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash')])[0]!.name).toBe('DeepSeek V4.1 Flash · Constructor');
   expect(dshCatalog(router).map(model => [model.id, model.default])).toEqual([
     ['openrouter/deepseek/deepseek-v4-pro-0813', false], ['openrouter/deepseek/deepseek-v4.1-flash-1214', true]]);
+  // A Douane with dated Autos alone starts on the newest, titles too.
+  const dated = dshCatalog([...router, row('auto/deepseek-v4.1-flash-1214'), row('auto/deepseek-v4.1-flash-1228'), row(DSH_GATEWAY_ROUTE)]);
+  expect(dated.slice(0, 2).map(model => [model.name, model.default])).toEqual([['DeepSeek V4.1 Flash 1228 · Auto', true], ['DeepSeek V4.1 Flash 1214 · Auto', false]]);
+  expect(defaultTitleModel({ id: 'dsh', protocol: 'dsh' }, dated)).toBe('auto/deepseek-v4.1-flash-1228');
   // Without Auto, the default is a Flash of the first source that has one, its plain one if listed, and never a Pro.
   const start = (...ids: string[]) => dshCatalog([...router, ...ids.map(id => row(id))]).find(model => model.default)?.id;
   expect(start('nexus/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast')).toBe('nexus/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast');

@@ -369,6 +369,8 @@ export interface ModelInfo {
   media?: MediaInput[];
   /** A pi router that answers through other models, which a session resumes on while it is registered. */
   virtual?: true;
+  /** The gateway pools an Auto of DeepSeek Harness draws from, first choice first, when the gateway lists them. */
+  sources?: string[];
   /**
    * Reasoning effort this model offers. A model without it has no effort control.
    * `default` is the level the agent runs this model on when none is picked;

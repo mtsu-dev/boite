@@ -2396,18 +2396,24 @@ checkpoint of each line per route, `:tee` twins and `-latest` aliases left
 out. A row's name ends with who serves it (`dshSourceName`). Its levels are the
 row's own among off, low, high and max, or all four when the row lists no way
 to think that the agent knows; the highest is the default. The quota rows are
-those of the route's pool (`dshPools`); for Auto, room in any of its pools
-counts as room.
+those of the route's pool (`dshPools`); for an Auto, room in any of its pools
+counts as room. Those pools come from the `sources` of its row in
+`GET /v1/models` (`ModelInfo.sources`), or are all of `DSH_AUTO_POOLS` when the
+row lists none.
 
 `auto/deepseek-flash` is a model of Douane, set there as
 `[auto_models.deepseek-flash]` with the sources to try in order. Boite lists
-Auto only when `GET /v1/models` has that row, and otherwise makes the first
-Flash of the list the default. Before that list is read, the default is
+Auto only when `GET /v1/models` has that row. Every other `auto/deepseek-v*`
+row is an Auto kept to one version, such as `auto/deepseek-v4.1-flash-1214`:
+Boite lists them all after Auto, newest first, so a new version needs only an
+`[auto_models]` entry in Douane. `auto/deepseek-flash` is the default, else the
+newest Flash Auto, else a Flash of the first subscription that has one. Before that list is read, the default is
 OpenCode Go. Douane moves a refused request to the next
 source and keeps a conversation on the one that answered. The relay sends one
 request, reads the source from the `x-douane-source` response header and logs
 it as `dsh: source=<source>`. `DSH_AUTO_POOLS` names the pools of
-the quota rows of Auto and sorts the list. It does not route anything.
+the quota rows of an Auto without listed sources and sorts the list. It does
+not route anything.
 
 The built-in DeepSeek adapters, DeepSeek session logging and telemetry are
 disabled. The core runs a private loopback relay per process. It accepts POST

@@ -54,8 +54,8 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-async function mountAt(open: 'landing' | 'recent'): Promise<FakeClient> {
-  window.history.replaceState(null, '', `/?fake=1&open=${open}`);
+async function mountAt(open: 'landing' | 'recent', query = ''): Promise<FakeClient> {
+  window.history.replaceState(null, '', `/?fake=1&open=${open}${query}`);
   const target = document.createElement('div');
   document.body.appendChild(target);
   store.booted = false;
@@ -414,6 +414,18 @@ test('a short gateway catalog identifies each upstream provider, including after
     const favorite = document.querySelector<HTMLButtonElement>(`[data-testid=favorite-model][title="${models[index]!.id}"]`)!;
     expect(favorite.querySelector('.account-label')?.textContent).toBe(source);
   }
+});
+
+test("DeepSeek's Auto leads its group, beside the versions it can be kept to", async () => {
+  await mountAt('landing', '&gateway=douane&gatewayOn=1');
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu] [data-provider]') !== null);
+  if (!document.querySelector('[data-provider=dsh]')) document.querySelector<HTMLButtonElement>('[data-provider=more]')!.click();
+  await waitFor(() => document.querySelector('[data-provider=dsh]') !== null);
+  document.querySelector<HTMLButtonElement>('[data-provider=dsh]')!.click();
+  await waitFor(() => document.querySelector('[data-group=auto]') !== null);
+  const listed = [...document.querySelectorAll<HTMLElement>('.model-list [data-group], .model-list [data-model]')].map(el => el.dataset.group ?? el.dataset.model);
+  expect(listed.slice(0, 4)).toEqual(['auto', 'auto/deepseek-flash', 'auto/deepseek-v4.1-flash-1214', 'auto/deepseek-v4.1-flash-1017']);
 });
 
 test('searching an old model ID shows its canonical model once', async () => {

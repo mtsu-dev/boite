@@ -110,7 +110,7 @@ function confirmedRoom(ctx: FakeContext, thread: Thread): boolean {
   const model = thread.model ?? provider.models.find(entry => entry.default === true)?.id ?? provider.models[0]?.id ?? null;
   const gateway = gatewayQuotas(ctx);
   const route = limitQuotaRoute(provider, model, subscriptionProxyOf(ctx.settings, provider, gateway), isOpenCodeProvider(provider.id));
-  if (route?.kind === 'gateway') return gatewayPoolHasRoom(gateway.status === 'ready' ? matchGatewayProvider(gateway.providers, provider, model) : null, route);
+  if (route?.kind === 'gateway') return gatewayPoolHasRoom(gateway.status === 'ready' ? matchGatewayProvider(gateway.providers, provider, model, provider.models.find(entry => entry.id === model)?.sources) : null, route);
   const quota = route && quotas(ctx).find(row => row.accountId === thread.accountId);
   return route?.kind === 'account' && quota?.status === 'ready' && limitWindowsHaveRoom(route.windows(quota));
 }

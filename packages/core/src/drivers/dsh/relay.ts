@@ -1,4 +1,4 @@
-import { DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE, dshSourceName } from '@boite/contracts';
+import { DSH_GATEWAY_ROUTE, dshSourceName, isDshAuto } from '@boite/contracts';
 import { PROXY_KEY_ENV, PROXY_URL_ENV } from '../../subscription-proxy/config.ts';
 import { isRecord } from '../stdio.ts';
 
@@ -84,8 +84,8 @@ export function relay(env: Record<string, string>, session: string, model: strin
         if (!response.ok || !response.body) {
           await response.body?.cancel();
           // Douane answers these when it has no Auto model as well as when none of its sources can answer.
-          if (model === DSH_AUTO_MODEL && (response.status === 404 || response.status === 503)) {
-            return new Response('Douane has no DeepSeek source ready for Auto (' + response.status + '): check [auto_models.deepseek-flash] in its configuration, or pick a source by name', { status: response.status });
+          if (isDshAuto(model) && (response.status === 404 || response.status === 503)) {
+            return new Response('Douane has no DeepSeek source ready for Auto (' + response.status + '): check ' + model.slice(model.indexOf('/') + 1) + ' under [auto_models] in its configuration, or pick a source by name', { status: response.status });
           }
           return new Response('Douane refused the DeepSeek request (' + dshSourceName(model) + ' ' + response.status + ')', { status: response.status });
         }

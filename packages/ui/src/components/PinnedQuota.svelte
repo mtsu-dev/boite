@@ -73,7 +73,7 @@
   let choice = $derived(chipChoice(store, store.openThread));
   let provider = $derived(choice ? store.providerOf(choice.providerId) : null);
   let reader = $derived(quotaReader(store.endpointUrl ?? 'here', store.core));
-  let rows = $derived(pinnedQuotaRows(shownQuotas(reader.rows ?? [], store.accounts, store.providers), choice, provider, store.settings));
+  let rows = $derived(pinnedQuotaRows(shownQuotas(reader.rows ?? [], store.accounts, store.providers), choice, provider, store.settings, choice ? store.modelOf(choice)?.sources : undefined));
   let ordered = $derived.by(() => {
     const priority = new Map((store.settings?.quotaOrder ?? []).map((id, index) => [id, index]));
     return [...rows].sort((a, b) => (priority.get(a.accountId) ?? Infinity) - (priority.get(b.accountId) ?? Infinity));

@@ -1,10 +1,10 @@
-import { DSH_AUTO_MODEL, type ModelInfo } from '@boite/contracts';
+import { isDshAuto, type ModelInfo } from '@boite/contracts';
 
 export interface FavoriteModel { providerId: string; accountId: string; model: ModelInfo }
 export const FAVORITES_KEY = 'boite.model-favorites.v1';
-/** DeepSeek Harness's Auto is a model of Douane with named sources, not an agent's unnamed default. */
+/** An Auto of DeepSeek Harness is a model of Douane with named sources, not an agent's unnamed default. */
 export function isNamedModel(model: ModelInfo): boolean {
-  return model.id === DSH_AUTO_MODEL ||
+  return isDshAuto(model.id) ||
     !/^(default|auto)(?:\b|[[(/])/i.test(model.id) && !/\b(default|auto)(?:\b|$)/i.test(model.name);
 }
 /** Quality tiers, then numeric generation. Unknown families retain provider order. */
