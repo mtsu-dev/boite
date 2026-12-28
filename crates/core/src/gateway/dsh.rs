@@ -33,7 +33,7 @@ use hyper::{
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
 use serde_json::{Value, json};
-use sources::{AUTO, name};
+use sources::name;
 use std::{io, time::Duration};
 use tokio::time::timeout;
 
@@ -136,23 +136,14 @@ async fn send(
     if status.is_success() {
         let told = answer.headers().get(SOURCE).and_then(|told| told.to_str().ok());
         let route = told.unwrap_or(model).to_string();
-        if model == AUTO {
+        if route != model {
             log!(Info, "dsh: source={route}");
         }
         return Ok((route, answer));
     }
     Err(match status {
         _ if status.is_redirection() => failed(),
-        // Douane answers the same without an Auto as when no source of it can answer. The number has a turn wait and ask
-        // again where that can pass.
-        StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE if model == AUTO => {
-            let words = format!(
-                "Douane has no DeepSeek source ready for Auto ({}): check [auto_models.deepseek-flash] in its \
-                 configuration, or pick a source by name",
-                status.as_u16()
-            );
-            (status, words)
-        }
+        // The number has a turn wait and ask again where that can pass.
         _ => (status, format!("Douane refused the DeepSeek request ({} {})", name(model), status.as_u16())),
     })
 }

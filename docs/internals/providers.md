@@ -2390,24 +2390,22 @@ the current agent and a deadline closes an unresponsive process. A change of
 permission or account starts a new process. [Context](context.md) covers
 checkpoints and the compaction engine.
 
-Only Douane can supply this agent. `subscription-proxy/dsh-sources.ts` builds
-its list from `GET /v1/models`: the DeepSeek models from V4 on, the newest
+Only Douane can supply this agent. `crates/core/src/gateway/dsh/sources.rs`
+builds its list from `GET /v1/models`: the DeepSeek models from V4 on, the newest
 checkpoint of each line per route, `:tee` twins and `-latest` aliases left
 out. A row's name ends with who serves it (`dshSourceName`). Its levels are the
 row's own among off, low, high and max, or all four when the row lists no way
 to think that the agent knows; the highest is the default. The quota rows are
-those of the route's pool (`dshPools`); for Auto, room in any of its pools
-counts as room.
+those of the route's pool (`dshPool`).
 
-`auto/deepseek-flash` is a model of Douane, set there as
-`[auto_models.deepseek-flash]` with the sources to try in order. Boite lists
-Auto only when `GET /v1/models` has that row, and otherwise makes the first
-Flash of the list the default. Before that list is read, the default is
+An `auto/*` row is a model that Douane makes, from sources, an order
+and a version that only Douane knows. Boite lists each as Douane names it, and
+has no quota for it. `auto/deepseek-flash` is the default where it is listed,
+and otherwise the first Flash of the list. Before that list is read, the default is
 OpenCode Go. Douane moves a refused request to the next
 source and keeps a conversation on the one that answered. The relay sends one
 request, reads the source from the `x-douane-source` response header and logs
-it as `dsh: source=<source>`. `DSH_AUTO_POOLS` names the pools of
-the quota rows of Auto and sorts the list. It does not route anything.
+it as `dsh: source=<source>`.
 
 The built-in DeepSeek adapters, DeepSeek session logging and telemetry are
 disabled. The core runs a private loopback relay per process. It accepts POST

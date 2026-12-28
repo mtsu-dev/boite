@@ -308,12 +308,12 @@ fn a_picture_that_an_answer_names_is_seen_there() {
     for picture in ["street.png", "a far one.png"] {
         window.until(picture, |window| window.query_all_by_role_and_label(Role::Button, picture).next().is_some());
     }
-    let top = |window: &Window, label: &str| {
-        let all = window.harness.query_all_by_label(label).map(|one| one.rect().top());
-        all.fold(f32::MAX, f32::min)
-    };
-    let tops = ["street.png", "a far one.png", "Open Perdue"].map(|label| top(&window, label));
-    assert!(tops.is_sorted() && tops[0] < tops[1], "each where the answer names it: {tops:?}");
+    // Its card under the answer is there before the picture has its place in it.
+    window.until("each where the answer names it", |window| {
+        let tops = ["street.png", "a far one.png", "Open Perdue"]
+            .map(|label| window.query_all_by_label(label).map(|one| one.rect().top()).fold(f32::MAX, f32::min));
+        tops[0] < tops[1] && tops[1] <= tops[2] && tops[2] < f32::MAX
+    });
     assert!(window.harness.query_all_by_role(Role::Link).next().is_none(), "no link stands for a picture");
 }
 

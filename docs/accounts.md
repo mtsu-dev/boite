@@ -211,10 +211,11 @@ path. Only the images of the current request are sent.
 The picker lists the DeepSeek models from V4 on that Douane serves, the newest
 version of each, under the name of the subscription or service behind it:
 
-- **Auto** uses a subscription that still has quota. When one is out of quota
-  or down, the same request goes to the next. You choose the subscriptions
-  and their order in Douane, under `[auto_models.deepseek-flash]` in its
-  configuration. The row is missing when your Douane has no such model.
+- **Auto** has the models you make in Douane, on its Models page. Douane picks
+  the subscription for each request, in the order you gave there. A new one
+  appears here by itself, under the name you gave it, even if it uses
+  another model than DeepSeek. The limits of an Auto are in Douane: Boite does
+  not know which subscription answers.
 - Any other row stays on its own source, and stops when that source has no
   quota left.
 
