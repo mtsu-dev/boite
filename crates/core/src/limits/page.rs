@@ -78,5 +78,5 @@ pub fn window(id: &str, label: &str, used: f64, end: &Value) -> Window {
     };
     let used_percent = used.clamp(0.0, 100.0);
     let (id, label, resets_at) = (id.into(), label.into(), resets_at.map(Time));
-    Window { id, label, used_percent, resets_at, primary: None, outside_percent: None }
+    Window { id, label, used_percent, resets_at, duration_ms: None, primary: None, outside_percent: None }
 }

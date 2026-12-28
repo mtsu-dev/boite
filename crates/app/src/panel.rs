@@ -30,11 +30,13 @@ mod trace;
 mod unsent;
 mod window;
 
+pub use agents::{is_live, progress, said::run_error};
 pub use aim::{Brought, brings};
 use browser::Film;
 pub use coordination::{Linked, is_cut};
 pub use design::{DESIGN, page as design_page, state as design_state};
 pub use file::{SAVE, Saving, Typed, bring, is_in_file, saves};
+pub use graph::{Goes, ink, phases};
 use layout::Tabs;
 pub use layout::{Layout, Wish};
 pub use page::dropped;
@@ -128,10 +130,7 @@ impl Surface {
             Self::Incidents => (icon::SIREN, words.say(INCIDENTS), Key::I),
             Self::Trace => (icon::CPU, words.say(TRACE), Key::T),
             Self::Devices => (icon::PHONE, words.say(Text("Device", "Appareil")), Key::D),
-            Self::Desk | Self::Card => {
-                let (icon, name) = self.door(words);
-                return (icon, name, None);
-            }
+            Self::Desk | Self::Card => return (icon::LAMP, words.say(Text("Desk", "Bureau")).into(), None),
             Self::App(_) => return (icon::BLOCKS, words.say(apps::APP).into(), None),
             Self::Design => return (icon::PALETTE, words.say(DESIGN).into(), None),
             Self::Site(page) => {
@@ -155,9 +154,15 @@ impl Surface {
         }
     }
 
+    /// Whether it is what a mochi does, or what it is.
+    fn is_desk(&self) -> bool {
+        matches!(self, Self::Desk | Self::Card)
+    }
+
     /// The one of the list it belongs to: a file is one of the files.
     fn listed(&self) -> Self {
         match self {
+            Self::Card => Self::Desk,
             Self::File(_) => Self::Files,
             Self::Site(_) => Self::Site(String::new()),
             _ => self.clone(),
@@ -306,7 +311,12 @@ pub struct Panel {
     panes: Vec<(Surface, Box<dyn Pane>)>,
     /// The surface in front that asked for its data.
     asked: Option<Surface>,
+    turned: Option<frame::Turned>,
     grown: bool,
+    /// The width it showed when the room beside it last grew: the conversation has what the window gained.
+    hold: Option<f32>,
+    /// The most it could be in the last frame it stood beside the page.
+    room: Option<f32>,
     float: float::Float,
     /// The launcher was asked for, so it takes the keyboard: its letters are not for the box.
     called: bool,
@@ -332,7 +342,14 @@ impl Panel {
         let held = layout.tabs(thread).and_then(|tabs| tabs.holds(&wish, on.1, thread));
         layout.go(thread, held.map_or(wish, Wish::Show), line);
         let tabs = layout.tabs(thread).map(|tabs| &*tabs.surfaces).unwrap_or_default();
-        self.panes.retain(|(surface, _)| tabs.contains(surface));
+        // The other side of the tab of a mochi is as it was when a person comes back to it.
+        let has_desk = tabs.iter().any(Surface::is_desk);
+        self.panes.retain(|(surface, _)| tabs.contains(surface) || has_desk && surface.is_desk());
+    }
+
+    /// What brings the box in view when the panel lies over it.
+    pub fn steps_aside(&self) -> Option<Wish> {
+        if self.over { Some(Wish::Toggle) } else { self.grown.then_some(Wish::Grow) }
     }
 
     /// Has what is in front ask for its data again.

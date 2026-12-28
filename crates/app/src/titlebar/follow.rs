@@ -83,7 +83,16 @@ pub(super) fn show(ui: &Ui, view: &View, thread: &Thread, at: Pos2, orders: &mut
         let most = (ui.ctx().content_rect().height() - 160.0).min(580.0);
         let words = view.set.words;
         let title = words.say(WORK_DETAILS);
-        let head = Popover { mark: icon::ACTIVITY, title, wide: WIDE, end: None, foot: None };
+        let head = Popover {
+            mark: icon::ACTIVITY,
+            title,
+            wide: WIDE,
+            end: None,
+            near: None,
+            busy: false,
+            foot: None,
+            pulled: None,
+        };
         let top = ui.next_widget_position();
         // A popup is 400 high at first, and would stay so.
         ui.set_max_height(most + 60.0);

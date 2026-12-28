@@ -110,7 +110,7 @@
           {#if bar}
             <!-- A credit with a known share is a bar like any window: a percentage reads as what is left, an amount keeps its unit. -->
             <div class="credit-bar" data-testid="usage-limit-credit" data-bar>
-              <QuotaWindow limit={bar} owner={name} busy={pending} {stale} detail={credit.unit === '%' ? undefined : credit.remaining !== null ? fill(strings.subscriptionProxy.creditLeft, { amount }) : amount} />
+              <QuotaWindow credit limit={bar} owner={name} busy={pending} {stale} detail={credit.unit === '%' ? undefined : credit.remaining !== null ? fill(strings.subscriptionProxy.creditLeft, { amount }) : amount} />
             </div>
           {:else}
             <div class="credit" data-testid="usage-limit-credit">

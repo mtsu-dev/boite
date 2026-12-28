@@ -102,7 +102,7 @@ fn one(
     let room = rows.wide - chip.right() - 16.0 - 30.0 * controls(words, open, kind).len() as f32;
     let count = next.unwrap_or_else(|| words.iterations(course.iterations));
     let count = set.line(count, Theme::text(Face::Text, TEXT_META, theme.muted), room);
-    sheet.text(pos2(chip.right() + 6.0, middle - count.size().y / 2.0), count);
+    sheet.note(pos2(chip.right() + 6.0, middle - count.size().y / 2.0), count);
     sheet.size.y = middle + 24.0;
     let mut tools = Sheet::default();
     for (nth, (mark, name, act)) in controls(words, open, kind).into_iter().rev().enumerate() {

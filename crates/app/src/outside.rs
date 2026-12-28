@@ -18,9 +18,40 @@ const READ: [&str; 57] = [
     "txt", "vtt", "wav", "webm", "webp", "xlsx", "xz", "yaml", "yml", "zip", "zst",
 ];
 
+/// What there is at a path of this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Nothing, or nothing that answers.
+    Missing,
+    /// A folder, or a file that is only read.
+    Read,
+    /// What could run, which a person is asked about first.
+    Runs,
+}
+
+/// The folders that are programs on macOS.
+const BUNDLES: [&str; 10] =
+    ["action", "app", "appex", "bundle", "framework", "kext", "plugin", "prefpane", "workflow", "xpc"];
+
+/// Looks at what is there, which can take seconds on a network drive. A path from no root would be read from wherever
+/// the window was started, and one of a share would have this computer say who it is to another, unless the core of this
+/// computer `found` it there.
+pub fn kind(path: &Path, found: bool) -> Kind {
+    let shares = !found && path.to_string_lossy().replace('\\', "/").starts_with("//");
+    let known = Some(path).filter(|path| path.is_absolute() && !shares).and_then(|path| path.metadata().ok());
+    let Some(known) = known else { return Kind::Missing };
+    let is_folder = known.is_dir() && !(cfg!(target_os = "macos") && BUNDLES.contains(&&*ending(path)));
+    if is_folder || reads(path) { Kind::Read } else { Kind::Runs }
+}
+
 /// Opens a folder, or a file that is only read. Any other is shown where it is: the person does the rest.
 pub fn open(link: &Link, words: &'static Words, path: PathBuf) {
     away(link, words, move || if reads(&path) { opened(&path) } else { shown(&path) });
+}
+
+/// Opens it whatever it is: only once a person said so.
+pub fn launch(link: &Link, words: &'static Words, path: PathBuf) {
+    away(link, words, move || opened(&path));
 }
 
 /// The same for an address of another kind than a page.
@@ -71,11 +102,20 @@ const OPENER: &str = if cfg!(windows) {
     "xdg-open"
 };
 
+/// A path as that of Windows reads it. A `\` before the last quote would take it in the name: only the root of a disk
+/// keeps its own, and needs no quotes.
+#[cfg(windows)]
+fn quoted(path: &Path) -> String {
+    let text = path.display().to_string();
+    let bare = text.trim_end_matches(['\\', '/']);
+    if bare.ends_with(':') { format!("{bare}\\") } else { format!("\"{bare}\"") }
+}
+
 #[cfg(windows)]
 fn opened(path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
     // A comma outside of the quotes begins an order.
-    run(Command::new(OPENER).raw_arg(format!("\"{}\"", path.display()))).map(drop)
+    run(Command::new(OPENER).raw_arg(quoted(path))).map(drop)
 }
 
 #[cfg(not(windows))]
@@ -86,7 +126,7 @@ fn opened(path: &Path) -> io::Result<()> {
 #[cfg(windows)]
 fn shown(path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
-    run(Command::new(OPENER).raw_arg(format!("/select,\"{}\"", path.display()))).map(drop)
+    run(Command::new(OPENER).raw_arg(format!("/select,{}", quoted(path)))).map(drop)
 }
 
 #[cfg(target_os = "macos")]
@@ -158,6 +198,29 @@ mod tests {
         }
         fs::remove_dir_all(&folder).unwrap();
         assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
+    fn what_is_there_is_known_before_it_is_opened() {
+        let folder = env::temp_dir().join(format!("boite-app-kind-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        for name in ["bikes.csv", "bikes.exe"] {
+            fs::write(folder.join(name), "bikes").unwrap();
+        }
+        let kinds = ["", "bikes.csv", "bikes.exe", "gone.csv"].map(|name| kind(&folder.join(name), false));
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(kinds, [Kind::Read, Kind::Read, Kind::Runs, Kind::Missing]);
+        // From no root, or of a share.
+        assert_eq!(["src", "//tmp", r"\\localhost\c$"].map(|path| kind(Path::new(path), false)), [Kind::Missing; 3]);
+        // The drive of another system.
+        assert_eq!(kind(Path::new(if cfg!(windows) { "/home" } else { "C:/" }), false), Kind::Missing);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_is_named_without_its_last_sign() {
+        let said = [r"N:\dev\pulls\", r"N:\", r"N:\a, b.txt"].map(|path| quoted(Path::new(path)));
+        assert_eq!(said, [r#""N:\dev\pulls""#, r"N:\", r#""N:\a, b.txt""#]);
     }
 
     #[test]

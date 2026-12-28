@@ -20,6 +20,10 @@ const ENABLED_ABOUT: Text = Text(
     "Show the voice button beside Send on this device.",
     "Afficher le bouton vocal à côté du bouton Envoyer sur cet appareil.",
 );
+const ENABLED_UNDER: Text = Text(
+    "Record a note or dictate text beside Send",
+    "Enregistrez une note ou dictez du texte à côté du bouton Envoyer",
+);
 const RAW_ABOUT: Text = Text(
     "Attach a recording instead of transcribing it when the model supports audio. The model hears your tone as well as your words.",
     "Joindre l'enregistrement au lieu de le transcrire quand le modèle accepte le son. Le modèle entend votre ton en plus de vos mots.",
@@ -79,7 +83,7 @@ impl Input {
         let kept = form.view.store.settings.get("window").and_then(|window| window.get("voice"));
         let on = kept.and_then(|voice| voice["enabled"].as_bool()).unwrap_or(true);
         form.about(words.say(ENABLED_ABOUT));
-        if form.switch(words.say(ENABLED), "", on) {
+        if form.switch(words.say(ENABLED), words.say(ENABLED_UNDER), on) {
             form.orders.push(Order::Set("window.voice.enabled", json!(!on)));
         }
         if !on {

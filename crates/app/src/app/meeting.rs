@@ -53,6 +53,7 @@ impl App {
                 self.visit(Shown::People);
             }
             Wish::Told(id) => people::told(ctx, id),
+            Wish::Beside => self.sidebar.kept.contacts ^= true,
             Wish::Opens(of) => {
                 self.store.people.opens(of);
                 self.store.people.read(Which::Last, &self.link);

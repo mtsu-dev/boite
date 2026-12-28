@@ -19,12 +19,21 @@ const MOST: u64 = 1 << 20;
 const FILES: usize = 4;
 
 /// Writes one down. A folder that takes nothing keeps nobody from working.
-pub fn note(folder: &Path, (source, event): (&str, &str), message: &str, data: Value) {
+pub fn note(folder: &Path, what: (&str, &str), message: &str, data: Value) {
+    write(folder, "info", what, message, data);
+}
+
+/// The same for what went wrong.
+pub fn fault(folder: &Path, what: (&str, &str), message: &str, data: Value) {
+    write(folder, "error", what, message, data);
+}
+
+fn write(folder: &Path, level: &str, (source, event): (&str, &str), message: &str, data: Value) {
     static RUN: OnceLock<String> = OnceLock::new();
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let run = RUN.get_or_init(|| format!("{:x}-{:x}", Time::now().0, process::id()));
     let line = json!({
-        "id": format!("{run}:{}", NEXT.fetch_add(1, Relaxed)), "runId": run, "at": Time::now(), "level": "info",
+        "id": format!("{run}:{}", NEXT.fetch_add(1, Relaxed)), "runId": run, "at": Time::now(), "level": level,
         "origin": "shell", "source": source, "event": event, "message": message, "data": data,
     });
     let _ = add(&folder.join("logs"), &format!("{line}\n"));

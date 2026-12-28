@@ -11,15 +11,18 @@ use crate::{
     row,
     spelling::{has, plain},
     store::Store,
-    texts::{ARCHIVED_ONES, DONE_ONES, MODEL, NEEDS_YOU, RECENT, Text, WORKING_WORD},
+    texts::{ARCHIVED_ONES, DONE_ONES, MODEL, NEEDS_YOU, OPEN_CONVERSATION, RECENT, Text, WORKING_WORD},
     theme::icon,
 };
 use api::{ProjectId, ThreadId, threads::Thread};
 use std::cmp::Reverse;
 
 const PULL: Text = Text("Pull request", "Pull request");
-/// How many of a group are shown, and how many inside one project.
-const MOST: usize = 8;
+const OF_ANOTHER: Text = Text("in {}", "dans {}");
+/// How many of each group are shown before anything is written, how many that answer, and how many inside one project.
+/// Those that need the person and those at work are never left out.
+const RESTS: [usize; 5] = [usize::MAX, usize::MAX, 6, 3, 0];
+const ANSWERS: [usize; 5] = [usize::MAX, usize::MAX, 8, 6, 6];
 const WITHIN: usize = 40;
 
 /// What is known of a conversation besides its title, in the order of what it is worth.
@@ -29,6 +32,7 @@ enum Why {
     Model,
     Branch,
     Pull,
+    Parent,
     Machine,
 }
 
@@ -39,6 +43,8 @@ struct Hit {
     state: State,
     /// What answers when the title does not. The project and the machine are at the end of the line already.
     why: Option<Why>,
+    /// How many of its group were left out, said by the first.
+    more: usize,
 }
 
 /// A project, and the machine it is on.
@@ -69,24 +75,26 @@ impl Names {
 }
 
 fn find(machines: Machines, written: &str, within: Option<Within>) -> Vec<Hit> {
-    let known = |seat, thread: &Thread| {
-        thread.parent_thread_id.is_none()
-            && thread.agent_session_id.is_none()
+    let known = |(seat, store): (Seat, &Store), thread: &Thread| {
+        // A subagent is found by its words, and does not take the place of what a person began. What it was for is over
+        // with it.
+        (thread.parent_thread_id.is_none() || !written.is_empty() && !thread.archived)
+            && !is_of_mochi(store, thread)
             && !thread.incognito
-            && (!written.is_empty() || !thread.archived)
+            && (!written.is_empty() || !thread.archived || thread.done_at.is_some())
             && within.is_none_or(|within| thread.project_id.map(|project| (seat, project)) == Some(within))
     };
     let mut found = Vec::new();
     for (seat, store) in machines.stores() {
         let machine = if machines.is_several() { plain(machines.name(seat)) } else { String::new() };
-        let answers = store.threads.iter().filter(|thread| known(seat, thread));
+        let answers = store.threads.iter().filter(|thread| known((seat, store), thread));
         let close = |thread| closeness(store, thread, &machine, written).map(|close| ((seat, store), thread, close));
         found.extend(answers.filter_map(close));
     }
-    found.sort_by_key(|(_, thread, (far, _))| (*far, Reverse(spoken(thread))));
+    found.sort_by_key(|(_, thread, (far, _))| (*far, thread.parent_thread_id.is_some(), Reverse(spoken(thread))));
     let groups = [NEEDS_YOU, WORKING_WORD, RECENT, DONE_ONES, ARCHIVED_ONES];
     let mut hits = groups.map(|group| (group, Vec::new()));
-    let most = if within.is_some() { WITHIN } else { MOST };
+    let most = if written.is_empty() { RESTS } else { ANSWERS };
     for ((seat, store), thread, (_, why)) in found {
         let asks = store.request(thread.id).is_some();
         let state = if asks { State::Waits } else { state(thread).0 };
@@ -96,9 +104,13 @@ fn find(machines: Machines, written: &str, within: Option<Within>) -> Vec<Hit> {
             state if state.is_busy() => (1, state),
             state => (2, state),
         };
-        let (group, list) = &mut hits[group];
-        if list.len() < most || matches!(*group, NEEDS_YOU | WORKING_WORD) {
-            list.push(Hit { seat, thread: thread.id, group: *group, state, why });
+        // Those put away answer inside a project only once something is written.
+        let most = if within.is_some() && most[group] > 0 { WITHIN.max(most[group]) } else { most[group] };
+        let (group, list): &mut (Text, Vec<Hit>) = &mut hits[group];
+        if list.len() < most {
+            list.push(Hit { seat, thread: thread.id, group: *group, state, why, more: 0 });
+        } else if let Some(first) = list.first_mut() {
+            first.more += 1;
         }
     }
     hits.into_iter().flat_map(|(_, list)| list).collect()
@@ -119,6 +131,7 @@ fn closeness(store: &Store, thread: &Thread, machine: &str, written: &str) -> Op
         (Why::Model, plain(row::model(store, thread))),
         (Why::Branch, plain(thread.branch.as_deref().unwrap_or_default())),
         (Why::Pull, number.unwrap_or_default()),
+        (Why::Parent, plain(parent(store, thread))),
         (Why::Machine, machine.into()),
     ];
     let (mut far, mut why) = (0, None);
@@ -134,6 +147,17 @@ fn closeness(store: &Store, thread: &Thread, machine: &str, written: &str) -> Op
     Some((far, why))
 }
 
+/// Whether it is that of a mochi, which has a line of its own, or one where the mochi looks after its memory.
+fn is_of_mochi(store: &Store, thread: &Thread) -> bool {
+    let parent = thread.parent_thread_id.filter(|_| thread.project_id.is_none()).and_then(|id| store.thread(id));
+    thread.agent_session_id.is_some() || parent.is_some_and(|parent| parent.agent_session_id.is_some())
+}
+
+/// The title of the conversation that a subagent works for.
+fn parent<'a>(store: &'a Store, thread: &Thread) -> &'a str {
+    thread.parent_thread_id.and_then(|parent| store.thread(parent)).map_or("", |parent| &parent.title)
+}
+
 impl Hit {
     fn line<'a>(&self, view: &View<'a>) -> Option<Line<'a>> {
         let view = &view.at(self.seat)?;
@@ -141,15 +165,18 @@ impl Hit {
         let line = line(view, thread, view.set.words.say(self.group), self.state);
         let said = |what: Text, text: &str| view.set.words.named(what, text);
         let about = match self.why {
-            None | Some(Why::Project | Why::Machine) if self.group == NEEDS_YOU => {
+            None | Some(Why::Project | Why::Machine | Why::Parent) if thread.parent_thread_id.is_some() => {
+                view.set.words.fill(OF_ANOTHER, parent(view.store, thread))
+            }
+            None | Some(Why::Project | Why::Machine | Why::Parent) if self.group == NEEDS_YOU => {
                 view.store.request(thread.id).map(|asked| asks::about(view.set.words, asked)).unwrap_or_default()
             }
-            None | Some(Why::Project | Why::Machine) => String::new(),
+            None | Some(Why::Project | Why::Machine | Why::Parent) => String::new(),
             Some(Why::Model) => said(MODEL, row::model(view.store, thread)),
             Some(Why::Branch) => said(BRANCH, thread.branch.as_deref()?),
             Some(Why::Pull) => said(PULL, &format!("#{}", view.store.pull(thread.id)?.number)),
         };
-        Some(Line { about, ..line })
+        Some(Line { about, more: self.more, ..line })
     }
 }
 
@@ -159,6 +186,7 @@ pub fn line<'a>(view: &View<'a>, thread: &'a Thread, group: &'a str, state: Stat
     let line = Line {
         group,
         project,
+        goes: OPEN_CONVERSATION,
         mark: icon::FOLDER,
         title: &thread.title,
         end: project.map_or("", |project| &project.name),

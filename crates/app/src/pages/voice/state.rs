@@ -157,7 +157,9 @@ fn speaking(config: &Config, status: &Status) -> Service {
 
 fn line(form: &mut Form, State { text, under, dot, does }: State, status: &Status) -> bool {
     let (set, theme, words) = (form.view.set, form.view.set.theme, form.view.set.words);
-    let end = does.as_ref().map_or(0.0, |(name, ..)| button_wide(set, words.say(*name)) + 16.0);
+    let brings = does.as_ref().is_some_and(|(name, ..)| *name == SET_UP);
+    let sign = if brings { 20.0 } else { 0.0 };
+    let end = does.as_ref().map_or(0.0, |(name, ..)| button_wide(set, words.say(*name)) + sign + 16.0);
     let wide = form.ui.available_width() - 60.0 - end;
     let text = set.text(text, Theme::text(Face::Text, TEXT_BODY, theme.foreground), wide);
     let under = set.text(under, Theme::text(Face::Text, TEXT_META, theme.muted), wide);
@@ -188,7 +190,13 @@ fn line(form: &mut Form, State { text, under, dot, does }: State, status: &Statu
     form.ui.painter().galley(at, text, theme.foreground);
     let Some((name, look, does)) = does else { return false };
     let place = line.with_min_x(line.right() - end + 16.0);
-    if !button(form.ui, set, place, ("state", words.say(name)), look) {
+    let pressed = if brings {
+        let what = (Some(icon::DOWNLOAD), words.say(name));
+        form.end(&mut place.right(), place.center().y, what, look).clicked()
+    } else {
+        button(form.ui, set, place, ("state", words.say(name)), look)
+    };
+    if !pressed {
         return false;
     }
     match does {

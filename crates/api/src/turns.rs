@@ -1,5 +1,11 @@
 //! Turns: one prompt, and the work it starts.
 
+mod quiet;
+mod request;
+
+pub use quiet::*;
+pub use request::*;
+
 use crate::{
     AccountId,
     Audience::Everyone,
@@ -149,6 +155,9 @@ pub struct Execution {
     /// `true` when it was stopped for such a message and did not say that it had been.
     #[serde(default, skip_serializing_if = "none")]
     pub queued_input_interrupted: Option<bool>,
+    /// `true` when the check of a routine failed before it: that is told, whatever its answer says.
+    #[serde(default, skip_serializing_if = "none")]
+    pub check_failed: Option<bool>,
     /// The effort and the speed it began with, once others reached it on the way.
     #[serde(default, skip_serializing_if = "none")]
     pub started_on: Option<StartedOn>,

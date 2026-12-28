@@ -12,8 +12,7 @@ impl Window<'_> {
     /// Switches an experiment on, or off.
     #[track_caller]
     pub(super) fn switch(&mut self, name: &str) {
-        self.click("Settings");
-        self.reach("Experiments");
+        self.page("Experiments");
         self.flip(name);
         self.click("Back to conversations");
         self.gone("Back to conversations");

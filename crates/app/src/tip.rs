@@ -10,7 +10,7 @@ use egui::{Label, Popup, Pos2, Rect, Role, Sense, Ui, WidgetInfo, vec2};
 
 const ABOUT: Text = Text("About {}", "À propos\u{a0}: {}");
 /// The room of the mark and of the air before it.
-pub const ROOM: f32 = 26.0;
+pub const ROOM: f32 = 34.0;
 const WIDE: f32 = 320.0;
 
 /// What is said of something. In the tip of a card, a line says of which of its settings.
@@ -27,7 +27,7 @@ pub fn lock(ui: &Ui, set: &Setter, left: Pos2, why: &str) {
 }
 
 fn mark(ui: &Ui, set: &Setter, left: Pos2, (sign, topic): (char, &str), said: &Said) {
-    let place = Rect::from_center_size(left + vec2(ROOM - 12.0, 0.0), vec2(24.0, 24.0));
+    let place = Rect::from_center_size(left + vec2(ROOM - 15.0, 0.0), vec2(24.0, 24.0));
     let button = ui.interact(place, ui.scope_id().with(("about", topic)), Sense::click());
     let name = set.words.fill(ABOUT, topic);
     button.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
@@ -41,7 +41,7 @@ fn mark(ui: &Ui, set: &Setter, left: Pos2, (sign, topic): (char, &str), said: &S
         ui.painter().circle_filled(place.center(), 12.0, set.theme.surface_3);
     }
     let ink = if is_open || button.hovered() { set.theme.foreground } else { set.theme.muted };
-    let mark = set.icon(sign, 14.0, ink);
+    let mark = set.icon(sign, 16.0, ink);
     ui.painter().galley(place.center() - mark.size() / 2.0, mark, ink);
     let bubble = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.y = 8.0;

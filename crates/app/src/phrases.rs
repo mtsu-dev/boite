@@ -1,5 +1,6 @@
 //! The sentences of the window that have a name, a number or a time in them.
 
+mod crew;
 mod deeds;
 
 use crate::{
@@ -60,6 +61,14 @@ impl Words {
         }
     }
 
+    /// Both, where they stand under one number.
+    pub fn crews(&self, all: usize, asking: usize) -> String {
+        if asking == 0 || asking == all {
+            return self.crew(all, asking > 0);
+        }
+        format!("{}, {}", self.crew(all, false), self.count(team::State::Waits, asking))
+    }
+
     /// What a count beside the name of a project says to who cannot see its mark.
     pub fn counted(&self, project: &str, count: usize, what: Counted) -> String {
         let (english, french) = match what {
@@ -86,8 +95,8 @@ impl Words {
     pub fn next_wake(&self, at: api::Time, what: &str) -> String {
         // The brief of the morning keeps the name that the core gave it.
         let what = if what == MORNING.0 { self.say(MORNING) } else { what };
-        let (when, what) = (self.due(at), what.trim_end_matches(['.', ' ']));
-        self.either(format!("Next: {when}, {what}"), format!("Prochain réveil : {when}, {what}"))
+        let (when, what) = (self.wakes(at), what.trim_end_matches(['.', ' ']));
+        self.either(format!("Next: {when}, {what}"), format!("Réveil {when}, {what}"))
     }
 
     pub fn new_replies(&self, count: u32) -> String {
@@ -188,7 +197,7 @@ impl Words {
             team::State::Waits if count == 1 => ("needs you", "vous attend".into()),
             team::State::Waits => ("need you", "vous attendent".into()),
             team::State::Done => ("done", format!("terminé{s}")),
-            team::State::Failed => ("failed", "en erreur".into()),
+            team::State::Failed => ("failed", "en échec".into()),
             team::State::Stopped => ("stopped", format!("arrêté{s}")),
         };
         self.either(format!("{count} {english}"), format!("{count} {french}"))
@@ -222,6 +231,7 @@ impl Words {
             Deed::Command => (format!("Ran {count} command{s}"), format!("{count} commande{s} exécutée{s}")),
             Deed::Read => (format!("Read {count} file{s}"), format!("{count} fichier{s} lu{s}")),
             Deed::Edit => (format!("Changed {count} file{s}"), format!("{count} fichier{s} modifié{s}")),
+            Deed::Search if count == 1 => ("Searched the code once".into(), "Une recherche dans le code".into()),
             Deed::Search => {
                 (format!("Searched the code {count} time{s}"), format!("{count} recherche{s} dans le code"))
             }
@@ -230,6 +240,13 @@ impl Words {
             Deed::Other => (format!("Used {count} tool{s}"), format!("{count} outil{s} utilisé{s}")),
         };
         self.either(english, french)
+    }
+
+    pub fn web_searches(&self, count: usize) -> String {
+        match count {
+            1 => self.either("Searched the web once".into(), "Une recherche sur le web".into()),
+            _ => self.either(format!("Searched the web {count} times"), format!("{count} recherches sur le web")),
+        }
     }
 
     /// Several things that were done, in one sentence.
@@ -344,6 +361,14 @@ fn plural(count: usize) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_wake_of_a_mochi_is_said_with_what_it_does() {
+        let at = api::Time(api::Time::now().0 + 86_400_000 * 40);
+        let said = |words: &str| Words::of(words).next_wake(at, "Morning brief.");
+        assert!(said("en").starts_with("Next: "), "{}", said("en"));
+        assert!(said("fr").starts_with("Réveil ") && !said("fr").ends_with('.'), "{}", said("fr"));
+    }
 
     #[test]
     fn what_was_done_is_counted() {

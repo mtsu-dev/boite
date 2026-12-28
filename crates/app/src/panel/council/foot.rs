@@ -319,8 +319,8 @@ impl Foot {
         ui.painter().rect(
             card,
             RADIUS_LG,
-            theme.surface_2,
-            Theme::hairline(theme.surface_2.blend(theme.edge)),
+            theme.overlay(),
+            Theme::hairline(theme.overlay().blend(theme.edge)),
             StrokeKind::Inside,
         );
         ui.interact(card, Id::unique("members to name"), Sense::click_and_drag());

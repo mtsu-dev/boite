@@ -165,7 +165,16 @@ meanwhile shows once Boite is back.
   closing Boite: the conversation shows a reason and a Resume button.
 
 After a crash or a power cut, what was under way goes on as soon as Boite is
-back. After more than an hour it waits for you.
+back. When many conversations come back, their agents start one second after
+the other. After more than an hour all of it waits for you, and each
+conversation has a Resume button.
+
+Go on by itself after an outage, in Settings, General, under What agents may do
+alone, changes that hour: Never, up to 1 hour, 6 hours, a day or a week, or
+Always. It counts the same after an update, a restart, a crash and a power cut,
+and each machine has its own. A longer time means that paid work starts alone on
+a machine that was off. A conversation you stopped, and what you ended by
+closing Boite, wait for you whatever it says.
 
 An update that keeps conversations in another form brings yours into it once,
 after it starts. When that lasts, Activity shows Bringing your conversations

@@ -899,8 +899,9 @@ for it. In the 207 Windows core shards of 2026-12-23 and 24 that ran with it, 28
 tests took over 12 s more than usual between second 540 and 660 of the job, and
 9 in all the rest. It is not always the same test, and some passed their time
 limit: `terminals.run > Stop ends the command` took 30.3 s instead of 0.3 s (run
-51621426855, attempt 2). The Windows core shards, those of the Rust core and the
-Windows installer job therefore stop the service in their first step.
+51621426855, attempt 2). The Windows core shards, those of the Rust core, the
+native protection jobs and the Windows installer job therefore stop the service
+in their first step.
 
 Six fresh runners kept starting pwsh, gcc and Chrome, each emptied from memory
 first (run 51635983095, 2026-12-24). With the service left alone, the slowest
@@ -922,6 +923,11 @@ Another stall of the installer job is not this service. The first install of
 while the next ones run at their usual speed. It failed runs 50890178840,
 51636563916 and 51658530264, the last one with the service stopped. Its cause is
 not known.
+
+A native protection job held the first start of pi for over 19 s in one read of
+its program, which had been installed the second before (run 52245171068): its
+session may take 20 s to open. `prepare-native-providers.ts` therefore starts pi
+once before the tests, with no limit.
 
 ### Bundle growth
 

@@ -197,7 +197,14 @@ fn own(set: &Setter, council: &Council, text: &str, width: f32) -> Sheet {
 
 /// As in an answer, at the size of the panel.
 fn prose(set: &Setter, text: &str, width: f32) -> Sheet {
-    let told = markdown::Told { from: None, folds: &HashSet::new(), streams: false, tier: Tier::Plan, files: true };
+    let told = markdown::Told {
+        from: None,
+        folds: &HashSet::new(),
+        streams: false,
+        begins: false,
+        tier: Tier::Plan,
+        files: true,
+    };
     markdown::answer(set, text, width, set.theme.foreground, &mut Vec::new(), Some(&told))
 }
 

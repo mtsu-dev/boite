@@ -42,7 +42,31 @@ test('the reach is three steps with the selected one explained, mochi creation a
 
   at<HTMLInputElement>('setting-agent-bot-creation').click();
   await expect.poll(async () => (await client.call('settings.get', {})).agentBotCreation).toBe('free');
+});
 
+test('how long an outage may last is chosen in a list, and a core that lacks the setting shows no row', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  mounted = mount(AgentsAloneCard, { target: document.body, props: { store } });
+  flushSync();
+  const words = strings.agentsAlone;
+  const chosen = () => at('setting-resume-after-absence').textContent;
+  expect(chosen()).toContain(words.absences.hour);
+  expect(at('resume-after-absence-effect').textContent).toBe(words.outageEffect);
+
+  at<HTMLButtonElement>('setting-resume-after-absence').click();
+  flushSync();
+  at<HTMLButtonElement>('resume-after-absence-six-hours').click();
+  await expect.poll(async () => (await client.call('settings.get', {})).resumeAfterAbsence).toBe('six-hours');
+  flushSync();
+  expect(chosen()).toContain(words.absences['six-hours']);
+  await expect(client.call('settings.set', { resumeAfterAbsence: 'month' as never })).rejects.toThrow('resumeAfterAbsence must be one of never, hour, six-hours, day, week, always');
+
+  store.core = { ...store.core!, features: { ...store.core!.features, resumeAfterAbsence: undefined } };
+  flushSync();
+  expect(at('setting-resume-after-absence')).toBeNull();
 });
 
 test('the mochi card names the mochi, its role and model, says it has full access, and Approve creates it', async ({ createClient }) => {

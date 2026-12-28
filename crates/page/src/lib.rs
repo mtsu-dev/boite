@@ -57,6 +57,9 @@ pub enum Ask {
     Choose(Option<u32>),
 }
 
+/// How the program ends when the graphics card gives no picture of a page.
+pub const STUCK: i32 = 3;
+
 /// What a page did.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Said {

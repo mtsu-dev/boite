@@ -169,6 +169,6 @@ fn a_model_that_hears_gets_the_sound_itself() {
     // The same model is given words once the person prefers that.
     window.page("Voice");
     window.flip("Raw audio");
-    window.key(Modifiers::ALT, Key::ArrowLeft);
+    window.click("Back to conversations");
     window.see("Dictate");
 }

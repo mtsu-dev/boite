@@ -3,6 +3,7 @@
 
 mod edit;
 mod picture;
+mod refused;
 mod saving;
 mod typed;
 
@@ -15,8 +16,10 @@ use super::{Asks, Pane, files::split};
 use crate::{
     app::{Order, View},
     diff::CODE,
+    lit::{self, Ends},
     markdown,
     sheet::{Sheet, icon_button, meta},
+    shown::{Source, brought},
     texts::{COPY_PATH, MENTION, OPEN, SAVE as SAVE_IT, Text},
     theme::{Face, Theme, icon},
 };
@@ -25,10 +28,13 @@ use api::{
     files::{Content, FileContent, FileParams, Read},
 };
 use egui::{
-    Align2, Color32, FontId, Galley, Label, Rect, RichText, Role, ScrollArea, Sense, TextWrapMode, Ui, UiBuilder,
-    WidgetInfo, pos2, vec2,
+    Color32, FontId, Galley, Label, Rect, RichText, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
-use std::sync::Arc;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 const CUT_FILE: Text = Text(
     "This file was cut at its size limit: what follows is not the whole file.",
@@ -39,9 +45,30 @@ const NOT_UTF_8: Text = Text(
     "Ce fichier n'est pas en UTF-8 : il ne peut être que lu ici.",
 );
 const NOT_TEXT: Text = Text("Nothing here reads as text.", "Rien ici ne se lit comme du texte.");
+const ARCHIVE: Text = Text(
+    "A compressed file: save a copy to unpack it.",
+    "Un fichier compressé : enregistrez-en une copie pour le décompresser.",
+);
 const SOURCE: Text = Text("Show the Markdown", "Afficher le Markdown");
 const RENDERED: Text = Text("Show the rendered page", "Afficher le rendu");
 const LINE: f32 = 20.0;
+/// A head has no room for the name of a picture under this.
+const NARROW: f32 = 464.0;
+
+/// Where the bytes of a file are: on this disk when its machine is this computer, or else at an address of its core.
+enum Origin {
+    Disk(PathBuf),
+    Core(String, Source),
+}
+
+impl Origin {
+    fn read(&self) -> io::Result<Vec<u8>> {
+        match self {
+            Self::Disk(path) => std::fs::read(path),
+            Self::Core(core, source) => brought(core, source),
+        }
+    }
+}
 
 pub struct File {
     path: String,
@@ -161,7 +188,13 @@ impl File {
             None => area,
         };
         area.show_rows(ui, LINE, self.lines.len(), |ui, seen| {
-            for number in seen {
+            let own = ui.scope_id().with("line");
+            let said = |ui: &Ui, number: usize| {
+                let line = &text[self.lines[number].clone()];
+                ui.painter().layout_no_wrap(line.into(), FontId::monospace(CODE), theme.foreground)
+            };
+            let mut from = None;
+            for number in seen.clone() {
                 let lit = self.lit.is_some_and(|(line, _)| line == number + 1);
                 ui.horizontal(|ui| {
                     ui.set_height(LINE);
@@ -172,11 +205,35 @@ impl File {
                     let sign = RichText::new(format!(" {:>digits$} ", number + 1)).monospace().size(CODE);
                     let ink = if lit { theme.foreground } else { theme.faint };
                     ui.add(Label::new(sign.color(ink)).selectable(false));
-                    let line = RichText::new(&text[self.lines[number].clone()]).monospace().size(CODE);
-                    ui.add(Label::new(line.color(theme.foreground)).wrap_mode(TextWrapMode::Extend));
+                    let line = said(ui, number);
+                    let at = ui.allocate_exact_size(line.size(), Sense::hover()).0.min;
+                    from.get_or_insert(at - vec2(0.0, number as f32 * LINE));
+                    lit::text(ui, own.with(number), at, (line, Ends::Line), ui.clip_rect().right());
                 });
             }
+            // A copy that goes over more than what is in view.
+            if let Some(from) = from.filter(|_| lit::gathers(ui)) {
+                for number in (0..self.lines.len()).filter(|number| !seen.contains(number)) {
+                    let at = from + vec2(0.0, number as f32 * LINE);
+                    lit::read(ui, own.with(number), at, said(ui, number), Ends::Line);
+                }
+            }
         });
+    }
+
+    fn origin(&self, asks: &Asks) -> Option<Origin> {
+        if !asks.store.afar {
+            return Some(Origin::Disk(Path::new(&asks.store.thread(asks.thread)?.cwd).join(&self.path)));
+        }
+        let url = match &self.content.as_ref()?.as_ref().ok()?.content {
+            Content::Text { url, .. } => url.clone()?,
+            Content::Image(file) | Content::Video(file) | Content::Audio(file) | Content::Binary(file) => {
+                file.url.clone()
+            }
+        };
+        let end = asks.store.endpoint.as_ref()?;
+        let host = if end.host.contains(':') { format!("[{}]", end.host) } else { end.host.clone() };
+        Some(Origin::Core(format!("{host}:{}", end.port), Source::Address(url).by(asks.link)))
     }
 
     fn top(&mut self, ui: &mut Ui, view: &View, head: Rect, orders: &mut Vec<Order>) {
@@ -187,12 +244,14 @@ impl File {
         let outside = Order::Visit(format!("file://{slash}{folder}/{}", self.path));
         let flip = |key: &str| Order::Panel(super::Wish::Flip(key.into()));
         let dirty = self.edit.as_ref().is_some_and(|edit| edit.lock().is_dirty());
-        let mut acts = vec![
-            (icon::OUT, words.say(OPEN), outside, true),
+        // One of another machine is not on this disk, whatever is at the same place here.
+        let outside = (!view.store.afar).then(|| (icon::OUT, words.say(OPEN), outside, true));
+        let mut acts: Vec<_> = outside.into_iter().collect();
+        acts.extend([
             (icon::COPY, words.say(COPY_PATH), Order::Copy(self.path.clone()), true),
             (icon::AT, words.say(MENTION), Order::Mention(self.path.clone()), true),
             (icon::TAKE, words.say(edit::TAKEN), flip(edit::TAKE), true),
-        ];
+        ]);
         if self.edit.is_some() {
             acts.push((icon::SAVE, words.say(SAVE_IT), flip(SAVE), dirty));
         }
@@ -214,10 +273,19 @@ impl File {
             self.picture.acts(ui, view, right, middle);
             right -= picture::ACTS;
         }
-        let (name, folder) = split(&self.path);
-        let name = set.line(name, Theme::text(Face::Title, CODE, theme.foreground), right - head.left() - 24.0);
         let weight = self.content.as_ref().and_then(|content| Some(words.weight(content.as_ref().ok()?.bytes)));
         let pixels = self.picture.size.map(|size| format!("{} x {}", size.x, size.y));
+        // The tab says its name already: in a narrow panel only the rest is here, in two lines.
+        if let Some(pixels) = pixels.as_ref().filter(|_| head.width() < NARROW) {
+            let painter = ui.painter().with_clip_rect(head.with_max_x(right - 16.0));
+            for (line, by) in [(pixels, -9.0), (&weight.unwrap_or_default(), 9.0)] {
+                let line = meta(set, line, theme.muted);
+                painter.galley(pos2(head.left(), middle + by - line.size().y / 2.0), line, theme.muted);
+            }
+            return;
+        }
+        let (name, folder) = split(&self.path);
+        let name = set.line(name, Theme::text(Face::Title, CODE, theme.foreground), right - head.left() - 24.0);
         let folder = [pixels.unwrap_or_default(), weight.unwrap_or_default(), folder.into()]
             .into_iter()
             .filter(|part| !part.is_empty());
@@ -257,13 +325,13 @@ impl Pane for File {
                 let place = |line: &str| line.as_ptr() as usize - start;
                 pane.lines = text.lines().map(|line| place(line)..place(line) + line.len()).collect();
             }
-            // The picture is on this machine, as its core is.
-            let folder = asks.store.thread(asks.thread).map(|thread| thread.cwd.clone());
-            if let (Ok(FileContent { content: Content::Image(_), .. }), Some(folder)) = (&content, folder) {
-                let path = std::path::Path::new(&folder).join(&pane.path);
-                asks.aside::<Self, _>(move || picture::read(&path), |pane, found, _| pane.picture.came(found));
-            }
             pane.content = Some(content.map_err(|problem| problem.message));
+            if let Some(Ok(FileContent { content: Content::Image(_), .. })) = &pane.content
+                && let Some(from) = pane.origin(asks)
+            {
+                let read = move || picture::read(from.read().ok()?);
+                asks.aside::<Self, _>(read, |pane, found, _| pane.picture.came(found));
+            }
         });
         asks.link.try_ask::<Read>(params, heard);
     }
@@ -301,16 +369,21 @@ impl Pane for File {
         ui.scope_builder(UiBuilder::new().max_rect(body).id_salt(&self.path), |ui| match (&content, edit) {
             (_, Some(edit)) => self.typed(ui, view, &edit, orders),
             (None, None) => crate::sheet::spinner(ui, body.center_top() + vec2(0.0, 40.0), 5.0, theme.accent_text),
-            (Some(Err(problem)), None) => say(ui, problem, theme.muted),
+            (Some(Err(problem)), None) => {
+                let folder = view.shown.thread().and_then(|thread| view.store.thread(thread));
+                let folder = folder.map_or("", |thread| &*thread.cwd);
+                say(ui, &refused::plain(words, problem, &self.path, folder), theme.muted);
+            }
             (Some(Ok(file)), None) => {
                 self.notices(ui, view.set, None, orders);
                 match &file.content {
                     Content::Text { text, lossy, .. } => {
-                        say(ui, words.say(if *lossy { NOT_UTF_8 } else { CUT_FILE }), theme.live);
-                        ui.add_space(34.0);
+                        let tall = lines(ui, words.say(if *lossy { NOT_UTF_8 } else { CUT_FILE }), theme.live);
+                        ui.add_space(tall + 18.0);
                         self.cut(ui, theme, text);
                     }
                     Content::Image(_) => self.picture.show(ui, view),
+                    Content::Binary(_) if is_archive(&self.path) => say(ui, words.say(ARCHIVE), theme.muted),
                     Content::Video(_) | Content::Audio(_) | Content::Binary(_) => {
                         say(ui, words.say(NOT_TEXT), theme.muted);
                     }
@@ -321,9 +394,23 @@ impl Pane for File {
     }
 }
 
+fn is_archive(path: &str) -> bool {
+    let end = path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+    ["zip", "gz", "tgz", "bz2", "xz", "zst", "tar", "7z", "rar"].contains(&&*end)
+}
+
 fn say(ui: &Ui, text: &str, ink: Color32) {
+    lines(ui, text, ink);
+}
+
+/// The same, and how tall it is.
+fn lines(ui: &Ui, text: &str, ink: Color32) -> f32 {
     let at = ui.max_rect().min + vec2(16.0, 10.0);
-    let place = ui.painter().text(at, Align2::LEFT_TOP, text, FontId::proportional(CODE + 1.0), ink);
+    let wide = (ui.max_rect().width() - 32.0).max(0.0);
+    let said = ui.painter().layout(text.into(), FontId::proportional(CODE + 1.0), ink, wide);
+    let place = Rect::from_min_size(at, said.size());
+    ui.painter().galley(at, said, ink);
     let said = ui.interact(place, ui.scope_id().with("said"), Sense::hover());
     said.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    place.height()
 }

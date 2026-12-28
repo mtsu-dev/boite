@@ -1,8 +1,8 @@
 //! How it looked.
 
-use super::Old;
+use super::{GLASS, Old};
 use crate::theme::{
-    HUES,
+    SYSTEM, nearest,
     palettes::{Colours, Role},
 };
 use serde_json::{Value, json};
@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 /// Those that the app offered.
 const ZOOMS: [f64; 10] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 /// The purple of Boite.
-const HUE: f32 = 295.0;
+const HUE: u16 = 295;
+pub(super) const ACCENT: &str = "boite.accent-hue";
 /// In the order of the window.
 const DETAILS: [&str; 16] = [
     "surfaceLow",
@@ -45,9 +46,10 @@ fn tone(old: &mut Old) {
 }
 
 fn colours(old: &mut Old) {
-    let hue = old.text("boite.accent-hue").and_then(|hue| hue.parse().ok());
-    let accent = nearest(hue.filter(|hue| (0.0..=360.0).contains(hue)).unwrap_or(HUE));
+    let hue = old.text(ACCENT).and_then(hue).unwrap_or(HUE);
+    let accent = nearest(f32::from(hue));
     old.put(&["look", "accent"], accent);
+    old.put(&["look", "hue"], hue);
     let saved = old.json("boite.theme-colors.v1");
     if saved["version"] == 1 {
         for (name, dark) in [("dark", true), ("light", false)] {
@@ -58,13 +60,10 @@ fn colours(old: &mut Old) {
     }
 }
 
-/// The hue of the window that looks the most like this one.
-fn nearest(hue: f32) -> usize {
-    let far = |at: &usize| {
-        let far = (HUES[*at] - hue).abs();
-        far.min(360.0 - far)
-    };
-    (0..HUES.len()).min_by(|one, other| far(one).total_cmp(&far(other))).unwrap_or_default()
+/// Whole degrees: nobody sees less.
+pub(super) fn hue(text: &str) -> Option<u16> {
+    let hue = text.parse::<f32>().ok().filter(|hue| (0.0..=360.0).contains(hue))?;
+    Some(hue.round() as u16)
 }
 
 /// A palette with a colour that is none is not one. A detail that is none follows the others.
@@ -88,9 +87,15 @@ fn fonts(old: &mut Old) {
         Some("atkinson") => "Atkinson Hyperlegible Next",
         Some("source") => "Source Sans 3",
         Some("plex") => "IBM Plex Sans",
+        Some("system") => SYSTEM[0],
+        // One that the app no longer had was read as the first.
         _ => "",
     };
-    let mono = if old.text("boite.font-mono") == Some("jetbrains") { "JetBrains Mono" } else { "" };
+    let mono = match old.text("boite.font-mono") {
+        Some("jetbrains") => "JetBrains Mono",
+        Some("system") => SYSTEM[1],
+        _ => "",
+    };
     for (name, face) in [("font", font), ("mono", mono)] {
         if !face.is_empty() {
             old.put(&["look", name], face);
@@ -118,9 +123,12 @@ fn sizes(old: &mut Old) {
     if let Some(zoom) = zoom.filter(|zoom| ZOOMS.contains(zoom)) {
         old.put(&["look", "zoom"], (zoom * 100.0).round() as u16);
     }
-    for (key, name) in
-        [("boite.chatWidth", "width"), ("boite.terminalCursor", "cursor"), ("boite.backdrop", "backdrop")]
-    {
+    for (key, name) in [
+        ("boite.chatWidth", "width"),
+        ("boite.terminalCursor", "cursor"),
+        ("boite.backdrop", "backdrop"),
+        (GLASS, "glass"),
+    ] {
         if let Some(chosen) = old.text(key).map(str::to_string) {
             old.put(&["look", name], chosen);
         }

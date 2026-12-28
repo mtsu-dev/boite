@@ -82,7 +82,7 @@ docker compose stop
 ```
 
 The core ends within Docker's ten seconds. Its agents end with the container.
-The core that starts within an hour takes their turns up again
+The core that starts within an hour (`resumeAfterAbsence`) takes their turns up again
 ([closing and restart](architecture.md#closing-and-restart)). The TypeScript core
 waits up to 30 seconds for tool calls first, so give it `-t 60`
 ([restart handoff](restart-handoff.md)).

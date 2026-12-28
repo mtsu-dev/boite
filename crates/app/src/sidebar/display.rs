@@ -274,7 +274,7 @@ fn room(ui: &mut Ui, tall: f32) -> Rect {
 
 /// How a line stands: its knob goes to the other side.
 fn switch(ui: &Ui, theme: &Theme, id: Id, center: egui::Pos2, on: bool) {
-    let way = ui.ctx().animate_bool_with_time(id, on, 0.15);
+    let way = crate::motion::turn(ui.ctx(), id, on);
     let place = Rect::from_center_size(center, vec2(28.0, 16.0));
     let rim = Stroke::new(1.0, theme.switch_rim.lerp_to_gamma(theme.foreground, way));
     let fill = theme.foreground.gamma_multiply(way);

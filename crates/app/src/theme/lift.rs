@@ -1,6 +1,10 @@
 //! What lies over the page: the shade it casts, and the veil on what it leaves behind.
 
-use super::{Theme, veil};
+use super::{
+    ACCENT, ACCENTED, HUES, Theme,
+    mix::{blend, number},
+    oklch, veil,
+};
 use egui::{Color32, CornerRadius, Frame, Painter, Rect, Shadow, Shape, Style};
 
 /// The ground of a menu, which egui sets apart from the page as little as a tip.
@@ -9,14 +13,27 @@ pub fn raised(style: &Style) -> Frame {
 }
 
 impl Theme {
+    /// The ground of what lies over the page. It hides all of it, and is a step darker beside a frame that something
+    /// shows through: on its own raised fill it would read lighter than what the material darkens around it.
+    pub fn overlay(&self) -> Color32 {
+        if self.glass { blend(number(self.background), number(self.surface_2), 0.55) } else { self.surface_2 }
+    }
+
     /// Over what a panel without room beside it leaves behind.
     pub fn scrim(&self) -> Color32 {
         if self.dark { veil(6, 6, 8, 140) } else { veil(20, 20, 24, 89) }
     }
 
+    /// What a mochi has of its own beside the accent, from the other side of the wheel.
+    pub fn resident(&self) -> Color32 {
+        let is_own = |(_, both): &(&f32, &(Self, Self))| self.accent == both.0.accent || self.accent == both.1.accent;
+        let hue = HUES.iter().zip(ACCENTED.iter()).find(is_own).map_or(HUES[ACCENT], |(hue, _)| *hue);
+        oklch(0.66, 0.15, hue + 115.0)
+    }
+
     /// The edge of what is over the page, on its own ground: a stroke of egui lies on what is behind instead.
     pub fn over_edge(&self) -> Color32 {
-        self.surface_2.blend(self.edge).lerp_to_gamma(self.foreground, 0.06)
+        self.overlay().blend(self.edge).lerp_to_gamma(self.foreground, 0.06)
     }
 
     /// A box to tick that is only read: its ground, its edge, and the ground of a ticked one.

@@ -39,7 +39,7 @@ fn pixel(place: Rect, size: Vec2, at: Pos2) -> Point {
 
 /// What the wheel turned is a finger that goes the other way from there.
 fn slide(place: Rect, size: Vec2, (by, at): (f32, Pos2)) -> Act {
-    let most = place.height() * REACH;
+    let most = place.height().max(0.0) * REACH;
     let by = by.clamp(-most, most);
     // From where it can go all the way.
     let from = at.y.clamp(place.top() + (-by).max(0.0), place.bottom() - by.max(0.0));
@@ -77,7 +77,10 @@ impl Hand {
         if let Some((by, at, last)) = self.wheel {
             if now - last >= RESTS {
                 self.wheel = None;
-                done.push(Todo::Act(slide(place, size, (by, at))));
+                // A panel that closes has no room left to slide in.
+                if place.is_positive() {
+                    done.push(Todo::Act(slide(place, size, (by, at))));
+                }
             } else {
                 ui.ctx().request_repaint_after_secs((RESTS - (now - last)) as f32 + 0.005);
             }

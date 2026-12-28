@@ -7,7 +7,7 @@ mod plan;
 #[cfg(test)]
 mod speed;
 
-pub use card::{HELD, PER_ITEM, runs_on};
+pub use card::{Goes, HELD, PER_ITEM, ink, runs_on};
 pub use plan::Plan;
 
 use crate::{
@@ -16,8 +16,12 @@ use crate::{
     texts::{Text, ZOOM_IN, ZOOM_OUT},
     theme::{Face, TEXT_META, Theme, icon},
 };
-use api::{Time, team::Profile, workflows::Run};
-use card::{Card, Goes};
+use api::{
+    Time,
+    team::Profile,
+    workflows::{Run, StepStatus},
+};
+use card::Card;
 use egui::{
     Align2, Color32, EventFilter, Galley, Id, Key, Modifiers, Pos2, Rangef, Rect, ScrollArea, Shape, Stroke,
     StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
@@ -35,6 +39,23 @@ const NEAR: f32 = 160.0;
 
 /// The revision of the run, that of what the window knows, the palette with the language, and the width.
 type Known = (u64, u64, (u64, usize), u32);
+
+/// How each phase of a workflow stands, from the first to the last.
+pub fn phases(run: &Run) -> Vec<Goes> {
+    let stands = |phase: &Vec<usize>| {
+        let has = |all: &[StepStatus]| phase.iter().any(|step| all.contains(&run.nodes[*step].status));
+        if has(&[StepStatus::Failed, StepStatus::Stopped]) {
+            Goes::Failed
+        } else if has(&[StepStatus::Running]) {
+            Goes::Live
+        } else if has(&[StepStatus::Waiting]) {
+            Goes::Idle
+        } else {
+            Goes::Over
+        }
+    };
+    Plan::new(run).phases.iter().map(stands).collect()
+}
 
 pub struct Graph {
     pub plan: Plan,
@@ -156,7 +177,7 @@ impl Graph {
         }
         let turns = self.laid.turns.iter().map(|turn| {
             let goes = self.cards[self.plan.loops[turn.of].to].0.goes();
-            let stroke = Stroke::new(1.5, faded(card::ink(set.theme, goes), goes == Goes::Idle));
+            let stroke = Stroke::new(1.5, faded(ink(set.theme, goes), goes == Goes::Idle));
             (goes, Shape::Vec(Shape::dashed_line(&turn.points, stroke, 4.0, 3.0)))
         });
         self.turns = turns.collect();
@@ -174,7 +195,7 @@ impl Graph {
         let theme = set.theme;
         let seen = Rangef::new(self.seen.min - self.over, self.seen.max - self.over);
         for line in self.laid.lines.iter().filter(|line| line.seen.intersects(seen)) {
-            let is_live = self.cards[line.to].0.status == api::workflows::StepStatus::Running;
+            let is_live = self.cards[line.to].0.status == StepStatus::Running;
             let ink = faded(if is_live { theme.accent_text } else { theme.muted }, !is_live);
             let points: Vec<Pos2> = line.points.iter().map(|point| *point + from.to_vec2()).collect();
             if let Some(end) = points.last() {
@@ -232,7 +253,7 @@ impl Graph {
         let mut shape = shape.clone();
         shape.translate(by);
         ui.painter().add(shape);
-        let ink = card::ink(theme, goes);
+        let ink = ink(theme, goes);
         if let Some(end) = turn.points.last() {
             ui.painter().add(tip(*end + by - vec2(1.0, 0.0), vec2(-1.0, 0.0), 3.0, faded(ink, goes == Goes::Idle)));
         }

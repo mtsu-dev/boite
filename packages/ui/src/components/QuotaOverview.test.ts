@@ -103,7 +103,8 @@ test('the headline and reset come from the primary window, weekly first unless D
   const article = () => document.querySelector<HTMLElement>('[data-testid="quota-provider"]')!;
   expect(article().querySelector('.amount')!.textContent).toBe('69% left');
   expect(article().querySelector('.meters .window.lead')!.getAttribute('title')).toContain('69%');
-  expect(article().querySelector('.caption.reset')!.textContent).toBe(quotaResetTime(later));
+  expect(article().querySelector('.caption.reset .ui-label')!.textContent).toBe(quotaResetTime(later));
+  expect(article().querySelector('[data-testid="quota-pace"]')!.textContent).toBe('12% unused so far');
   unmount(component);
   document.body.innerHTML = '';
   const flagged: AccountQuota = { ...row, windows: [{ ...windows[0]!, primary: true }, windows[1]!] };
@@ -111,7 +112,7 @@ test('the headline and reset come from the primary window, weekly first unless D
   flushSync();
   expect(article().querySelector('.amount')!.textContent).toBe('49% left');
   expect(article().querySelectorAll('.meters .window')).toHaveLength(2);
-  expect(article().querySelector('.caption.reset')!.textContent).toBe(quotaResetTime(soon));
+  expect(article().querySelector('.caption.reset .ui-label')!.textContent).toBe(quotaResetTime(soon));
   unmount(component);
   document.body.innerHTML = '';
   // A primary without a reset shows none rather than another window's.

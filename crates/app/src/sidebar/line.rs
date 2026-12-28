@@ -125,7 +125,7 @@ impl Sidebar {
 
     /// A conversation, and its subagents once they were asked for, as long as it has the chip that folds them.
     pub(super) fn with_crew<'a>(&'a self, row: &'a Row) -> impl Iterator<Item = Line<'a>> {
-        let open = row.crew + row.asking > 0 && self.crews.contains(&row.thread);
+        let open = row.crew > 0 && self.crews.contains(&row.thread);
         let crew = self.listing.crews.get(&row.thread).filter(|_| open);
         [Line::Row(row)].into_iter().chain(crew.into_iter().flatten().map(Line::Member))
     }

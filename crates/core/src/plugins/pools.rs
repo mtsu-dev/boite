@@ -93,6 +93,7 @@ fn pool(provider: &str, said: &str) -> anyhow::Result<Pool> {
                 label: label.into(),
                 used_percent,
                 resets_at: None,
+                duration_ms: None,
                 outside_percent: None,
                 primary: None,
             })

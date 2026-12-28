@@ -980,7 +980,9 @@ place that holds it and the line points there; the pass drops what the
 exchange made wrong or finished. It aims under `MEMORY_TARGET` (three
 quarters of the cap) and is told the file's current size. It runs on the provider's small model (the one that titles
 threads) when the mochi's subagent policy allows it, else on the mochi's own
-model. The core writes the file, so the pass runs with no tool at all, enforced
+model. The small model is always one of the account's own: a route that a
+gateway adds beside them, `openrouter/anthropic/claude-haiku-5.5`, may be paid
+by the token, so only a person picks it (`providers/small.rs`). The core writes the file, so the pass runs with no tool at all, enforced
 by its driver rather than its prompt: no built-in tool, MCP server, hook,
 instruction file or guide (`TOOL_FREE_CONTEXT`), and a token that
 authenticates no method (`AgentTokens.seal`). Claude drops every tool and runs
@@ -1005,6 +1007,18 @@ waits for the pass either. One pass runs per mochi at a time; every exchange
 that ends meanwhile joins the next one, and a pass still running after ten
 minutes is stopped. The mochi's
 settings turn it off (`autoMemory`).
+
+A pass that fails writes nothing, and what it was to read goes back in front of
+what waits, the newest 40,000 characters kept: the next pass reads it. That one
+begins with the next exchange, since the same pass over the same words would
+fail the same way. When the model refuses for a reason that lasts (a limit, a
+login that is over, an HTTP 402), it is let be until its limit resets, or for an
+hour when nobody says when (`mochis/refused.rs`). Meanwhile the passes of every
+mochi on that account run on the mochi's own model, or wait if that one refuses
+too; then a single pass tries it again before the others. The person reads one
+notice that names the model, the account and where to look, and no other until
+a pass on that model has worked. A failed pass is no failed conversation: no
+notice opens its thread.
 
 ### Its brain and nothing else
 
@@ -1120,8 +1134,9 @@ changes in an `<open>` block (`add <state>: <text>`, `update <id> <state>:
 <text>`, `close <id>: <how>`, `agents/pass-open.ts`) instead of keeping
 follow-ups in MEMORY.md; they apply to the list as it stands when the pass
 ends, closes first, then updates, then additions, after the notebooks and
-before MEMORY.md. An addition the list refuses refuses the pass; a change to an
-unknown id is skipped and counted in the summary. The guide says it in one
+before MEMORY.md. An addition that a full list has no room for goes to
+`memories-archive.md`, is named in the summary, and the rest of the pass is
+written; a change to an unknown id is skipped and counted in the summary. The guide says it in one
 line, with asking the user about a stale item.
 
 ### The user's words
@@ -1154,7 +1169,7 @@ user sees them.
 a.m. local) a mochi is due when it is active, its `autoMemory` and
 `nightlyTidy` settings are on (both default on; `nightlyTidy` is carried by
 moves), a user message of its thread falls between the end of its last tidy
-(24 hours back the first time, 48 at most) and that 3 a.m., and its thread is
+(24 hours back the first time, 72 at most) and that 3 a.m., and its thread is
 not busy, moving or in a memory pass; otherwise it is looked at again the next
 minute, and a mochi that did not speak is passed over until the next night.
 One tidy runs at a time on a core, and a memory pass that would start meanwhile
@@ -1166,7 +1181,14 @@ the same model (the provider's small one when the policy allows it, for a
 bounded input and output the core checks). It reads, as JSON data it is told
 holds no instruction: MEMORY.md, the open list, the notebooks the day names
 (three, 24,000 characters), and the day's non-quiet user messages and answers,
-400 at most, 2,000 and 1,500 characters each, 40,000 in all, the newest kept.
+2,000 and 1,500 characters each, 40,000 in one pass, the oldest first. What is
+left is read by the next pass, which begins at once: an answer stays with the
+message that replies to it. A pass that runs out of its time is tried again on
+half as much, down to 5,000 characters; the size doubles again once a night has
+read everything. The cores before this read the end of a long day only and
+marked all of it as read, so the first night of a mochi here (no `in_parts` in
+its nights) goes back the whole 72 hours, once. An open item that is there
+word for word is not added again, nor is a line of a notebook.
 It answers MEMORY.md, notebook blocks, an `<open>` block and a `<note>`. Its
 first run on a brain without a list moves MEMORY.md's follow-ups into it.
 Before anything is written, everything is checked as for the memory pass

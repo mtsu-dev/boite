@@ -113,6 +113,13 @@ The page also stills its animations by itself when frames come too slowly
 ([development](development.md#slow-computers)) and loops the tour only while
 visible ([onboarding](onboarding.md#the-screens)).
 
+The native window draws itself with the card through wgpu and has none of this. Its pages come
+from `boite-page`, a window that is on no screen: WebKitGTK's own way to the card ends that
+program there (`GDK is not able to create a GL context`), so it is given
+`WEBKIT_FORCE_DMABUF_RENDERER=1` and `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` where the card draws,
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` elsewhere. A person's variables say which of the two and are
+never passed as they are. On X11 the card gives no picture in that mode, so the processor draws.
+
 ## Remaining gaps
 
 | Area | Current behavior and consequence |

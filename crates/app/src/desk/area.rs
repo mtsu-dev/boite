@@ -12,8 +12,21 @@ pub struct Area {
 impl Area {
     /// The whole screen where the system tells nothing of its bars.
     pub fn of(window: &Window, screen: &MonitorHandle) -> Self {
-        let whole = Self { at: screen.position().into(), size: screen.size().into() };
+        let whole = Self::whole(screen);
         left(window, screen).and_then(|left| whole.within(left)).unwrap_or(whole)
+    }
+
+    pub fn whole(screen: &MonitorHandle) -> Self {
+        Self { at: screen.position().into(), size: screen.size().into() }
+    }
+
+    pub fn has(self, point: [i32; 2]) -> bool {
+        [0, 1].iter().all(|side| (self.at[*side]..self.end()[*side]).contains(&point[*side]))
+    }
+
+    /// The middle of the bar at the top of a window that is there: a person takes it by that.
+    pub const fn bar(self) -> [i32; 2] {
+        [self.at[0].saturating_add_unsigned(self.size[0] / 2), self.at[1].saturating_add(20)]
     }
 
     fn end(self) -> [i32; 2] {

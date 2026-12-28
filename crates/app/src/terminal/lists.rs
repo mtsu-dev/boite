@@ -56,7 +56,7 @@ fn card(ui: &mut Ui, set: &Setter, place: Rect, size: egui::Vec2, inside: impl F
     let corner = pos2(place.right() - 18.0 - size.x, place.top() + 6.0);
     let card = Rect::from_min_size(corner, size);
     let _ = ui.interact(card, Id::unique("shell card"), egui::Sense::click());
-    ui.painter().rect(card, RADIUS_MD, set.theme.surface_2, Theme::hairline(set.theme.edge), StrokeKind::Inside);
+    ui.painter().rect(card, RADIUS_MD, set.theme.overlay(), Theme::hairline(set.theme.edge), StrokeKind::Inside);
     ui.scope_builder(UiBuilder::new().max_rect(card.shrink(4.0)).layout(Layout::top_down(Align::Min)), inside);
 }
 

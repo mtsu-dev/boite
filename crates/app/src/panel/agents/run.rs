@@ -7,7 +7,7 @@ use super::{
     step::Details,
 };
 use crate::{
-    app::{Order, View},
+    app::{Order, View, late},
     order::State,
     panel::{Wish, graph::Graph},
     sheet::{Act, Look, Setter, Sheet, Sign, press},
@@ -107,6 +107,9 @@ impl Followed {
         let leaves = Order::Panel(Wish::Flip(LEAVE.into()));
         if std::mem::take(&mut self.arrives) && is_held(ui, room) {
             ui.memory_mut(|memory| memory.request_focus(back()));
+        }
+        if self.is_held {
+            late::closes(ui.ctx());
         }
         // Escape took the keyboard off before anything is drawn.
         let escapes = self.is_held

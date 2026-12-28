@@ -1,6 +1,6 @@
 //! What a person does with the subagents and the workflows of a conversation, in the panel beside it.
 
-use super::{Core, Window, program, speed::left_alone};
+use super::{Core, Window, counts::draws, program, speed::left_alone};
 use api::{
     council,
     letters::Mode,
@@ -61,15 +61,52 @@ fn a_person_is_asked_before_work_stops() {
         json!({ "threadId": thread, "plan": { "name": "Tour", "steps": steps }, "requestId": "1" }),
     );
     let mut window = beside(&core, "Count the bikes");
+    // A row that comes takes the pointer from the one under it, and its tools go with it.
+    window.see("Waiting on 2 subagents, 2 need you");
     tool(&mut window, "Station", "Stop: Station");
     window.see("What it is doing now is lost.");
     // A key pressed too soon loses nothing.
     window.key(Modifiers::NONE, Key::Enter);
     window.gone("Stop \"Station\"?");
-    assert!(window.harness.query_by_label("No longer running").is_none(), "it goes on");
+    assert!(window.harness.query_by_label("Ended").is_none(), "it goes on");
     tool(&mut window, "Station", "Stop: Station");
     confirms(&mut window);
-    window.see("No longer running");
+    window.see("Ended");
+}
+
+#[test]
+fn the_row_of_a_subagent_says_what_it_used_and_what_it_gave() {
+    let Some(core) = Core::paced("gave", 0) else { return };
+    let spawn = "/run boite delegate spawn Forty bikes --title Station\nI wait for it";
+    core.rests(core.conversation("Count the bikes", spawn));
+    let mut window = beside(&core, "Count the bikes");
+    window.see("Ended");
+    tells(&mut window, "Station", " tokens");
+    window.until("what it used", |window| draws(window, " tokens"));
+    window.until("what it gave", |window| draws(window, "Result "));
+}
+
+#[test]
+fn a_workflow_alone_is_told_by_its_name_and_when_it_began() {
+    let Some(core) = Core::paced("alone", 0) else { return };
+    let thread = core.conversation("Plan the tour", "Now");
+    core.rests(thread);
+    let plan = json!({ "name": "Tour", "steps": [{ "id": "count", "task": "[sleep:600000] Counted." }] });
+    core.does::<workflows::Start>(json!({ "threadId": thread, "plan": plan, "requestId": "1" }));
+    let mut window = core.window();
+    window.click("Plan the tour");
+    window.see("Tour: Running · 0 of 1 done · started ");
+    window.see("Stop workflows");
+    assert!(!draws(&window.harness, "Waiting on 1"), "its name says it");
+    window.click("View subagents");
+    tells(&mut window, "Tour", "0 of 1 done · started ");
+    window.until("how many are at work", |window| draws(window, "1 at work"));
+    window.click("Stop subagents");
+    window.see("Stop the subagents?");
+    confirms(&mut window);
+    // It goes on once they are resumed.
+    window.until("that it is held", |window| draws(window, "1 paused"));
+    tells(&mut window, "Tour", "Paused");
 }
 
 #[test]
@@ -219,7 +256,8 @@ fn a_person_writes_to_the_members_of_a_council() {
     window.see("Round 1 is done.");
     window.see("Council review");
     // The last answer cannot come to the top of the room, which is no reason to draw it for ever.
-    assert!(left_alone(&mut window, Duration::from_secs(1)) < 5);
+    // The limits may be read in one of these seconds, which a turn that ended asks for.
+    assert!((0..3).any(|_| left_alone(&mut window, Duration::from_secs(1)) < 5));
 
     // It ends while something is being written, which stays to be read and copied.
     says(&window, "One more thing");

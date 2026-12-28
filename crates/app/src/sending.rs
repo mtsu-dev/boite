@@ -12,12 +12,13 @@ use api::{
     attachments::{Append, AppendParams, Appended, Begin, BeginParams, PIECE},
     code,
     composer::{Asset, AssetPut, AssetPutParams, Get, Named, Put, PutAnswer, Record},
-    messages::Attachment,
+    messages::{Attachment, Kind},
     projects::{Files, FilesParams, ListFiles},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use egui::Context;
 use rfd::AsyncFileDialog;
+use std::time::Instant;
 use tokio::runtime::Runtime;
 
 /// How many files are asked for at once.
@@ -31,6 +32,8 @@ pub enum Heard {
     Kept(Record),
     /// The files a person chose.
     Given(Shown, Vec<Given>),
+    /// Those of a folder.
+    Inside(Shown, Vec<Given>),
     /// What became of a box that was written down, or why the core did not take it.
     Put(Shown, Result<PutAnswer, Problem>),
     Read(Place, Box<Read>),
@@ -101,12 +104,20 @@ impl Composer {
     pub fn hear(&mut self, ctx: &Context, link: &Link, heard: Heard) -> Option<String> {
         match heard {
             Heard::Kept(record) => self.drafts.hear(record),
-            Heard::Given(shown, given) => self.attach(link, shown, given),
+            Heard::Given(shown, given) => self.attach(ctx, link, shown, given),
+            Heard::Inside(shown, given) => {
+                self.folders -= 1;
+                self.attach(ctx, link, shown, given);
+            }
             Heard::Put(shown, answer) => return self.drafts.kept(shown, answer),
             Heard::Read(place, mut read) => {
                 let private = self.drafts.holding(place.1).is_some_and(|written| written.private);
+                self.learns(ctx, place, read.file.kind == Kind::Image);
                 if let Some(file) = self.file(place) {
                     file.show(ctx, &mut read);
+                    if private && file.is_picture && read.bytes.is_none() {
+                        file.hold(&read.file);
+                    }
                     match read.bytes {
                         Some(bytes) => Upload::begin(link, place, read.file, bytes),
                         None => put(link, place, read.file, private),
@@ -126,14 +137,20 @@ impl Composer {
                 // It may have gone to another draft with the rest.
                 self.drafts.holding(place.1).into_iter().for_each(|written| written.typed(0.0));
             }
-            Heard::NoFile((_, number), why) => {
-                let holds = self.drafts.holding(number);
-                holds.into_iter().for_each(|written| written.files.retain(|file| file.number != number));
+            Heard::NoFile(place, why) => {
+                self.drops(ctx, place);
                 return Some(why);
             }
             Heard::Found(project, query, found) => self.suggest.found(project, &query, found),
         }
         None
+    }
+
+    /// Gives the core again a file that it forgot.
+    pub fn resend(&mut self, link: &Link, place: Place, file: Attachment) {
+        if let Some(written) = self.drafts.holding(place.1) {
+            put(link, place, file, written.private);
+        }
     }
 
     fn file(&mut self, (_, number): Place) -> Option<&mut File> {
@@ -142,26 +159,36 @@ impl Composer {
 
     /// Has room in a box for a file that comes from elsewhere.
     pub fn expect(&mut self, shown: Shown, file: &Named) -> Place {
-        let file = File::coming(file.name.clone().unwrap_or_else(|| file.mime_type.clone()));
+        let file = File::coming(file.name.clone().unwrap_or_else(|| file.mime_type.clone()), file.kind == Kind::Image);
         let place = (shown, file.number);
         self.drafts.of(shown).files.push(file);
         place
     }
 
     /// Puts files in the box, each read away from the window.
-    pub fn attach(&mut self, link: &Link, shown: Shown, given: Vec<Given>) {
+    pub fn attach(&mut self, ctx: &Context, link: &Link, shown: Shown, given: Vec<Given>) {
+        let mut at = self.selected(ctx, shown);
         for given in given {
             if let Given::Path(folder) = &given
                 && folder.is_dir()
             {
                 let folder = folder.clone();
                 let files = move || files::inside(folder).into_iter().map(Given::Path).collect();
-                link.aside(move || Heard::Given(shown, files()).into());
+                self.folders += 1;
+                link.aside(move || Heard::Inside(shown, files()).into());
                 continue;
             }
-            let file = File::coming(given.name());
+            let file = File::coming(given.name(), given.is_picture());
             let place = (shown, file.number);
-            self.drafts.of(shown).files.push(file);
+            let written = self.drafts.of(shown);
+            written.files.push(file);
+            // What comes back is named already in the text that it comes with.
+            if !matches!(given, Given::Sent(_)) && given.is_picture() {
+                let caret = written.name(place.1, at);
+                written.typed(ctx.input(|input| input.time));
+                self.puts(ctx, shown, caret);
+                at = caret..caret;
+            }
             link.aside(move || match given.read() {
                 Ok(read) => Heard::Read(place, Box::new(read)).into(),
                 Err(error) => Heard::NoFile(place, error.to_string()).into(),
@@ -207,9 +234,52 @@ impl Composer {
         }
     }
 
+    /// Has the core keep now all that is written here with its files, and waits until it does: the window goes.
+    pub fn leave_written(&mut self, link: &Link, until: Instant) {
+        self.drafts.leave();
+        // Nothing of it is seen any more, and what is seen may be what broke.
+        let ctx = Context::default();
+        loop {
+            // One that another device changed meanwhile is written down a second time.
+            for (shown, params) in self.drafts.due(f64::MAX).0 {
+                link.try_ask::<Put>(params, move |answer| Heard::Put(shown, answer).into());
+            }
+            if self.folders == 0 && !self.drafts.waits() && !self.drafts.is_coming() {
+                return;
+            }
+            let Ok(news) = link.news.recv_timeout(until.saturating_duration_since(Instant::now())) else { return };
+            if let News::Box(heard) = news {
+                drop(self.hear(&ctx, link, *heard));
+            }
+        }
+    }
+
     /// The files of a project whose name is like what is written after `@`.
     pub fn find(link: &Link, project_id: ProjectId, query: String) {
         let params = FilesParams { project_id, query: query.clone(), limit: Some(FILES) };
         link.ask::<ListFiles>(params, move |found| Heard::Found(project_id, query, found).into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::Desk;
+    use std::{fs, time::Duration};
+
+    #[test]
+    fn a_window_that_closes_waits_for_the_files_of_a_folder() {
+        let folder = std::env::temp_dir().join(format!("boite-given-folder-{}", std::process::id()));
+        fs::create_dir_all(folder.join("doors")).unwrap();
+        fs::write(folder.join("doors/sizes.txt"), "80 by 200").unwrap();
+        // No core answers there: the file is found, and goes no further.
+        let link = Link::new(&Desk::plain(folder.clone()), || {}).unwrap();
+        let mut composer = Composer::default();
+        composer.attach(&Context::default(), &link, Shown::Nothing, vec![Given::Path(folder.join("doors"))]);
+        assert_eq!(composer.folders, 1);
+        composer.leave_written(&link, Instant::now() + Duration::from_secs(5));
+        assert_eq!(composer.folders, 0);
+        drop(link);
+        let _ = fs::remove_dir_all(folder);
     }
 }

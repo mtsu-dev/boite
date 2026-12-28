@@ -80,6 +80,7 @@ impl Pi {
             }
             "tool_execution_start" => self.calls(told, out),
             "tool_execution_end" => self.called(told, out),
+            "message_start" if told["message"]["role"] == "user" => self.reads(&told["message"]["content"], out),
             "message_end" if told["message"]["role"] == "assistant" => self.answered(&told["message"], out),
             "auto_retry_start" => {
                 let count = |value: &Value| value.as_u64().map_or("?".into(), |count| count.to_string());
@@ -111,6 +112,17 @@ impl Pi {
             }
             _ => {}
         }
+    }
+
+    /// pi reads the prompt first, then what was added, one at a time and in its order. It may have made other words of
+    /// one, which is the oldest then.
+    fn reads(&mut self, content: &Value, out: &mut Out) {
+        if !std::mem::replace(&mut self.turn.is_read, true) {
+            return;
+        }
+        let said = content.as_str().or_else(|| content[0]["text"].as_str()).unwrap_or_default();
+        let at = self.turn.added.iter().position(|(_, words)| words == said).unwrap_or(0);
+        self.turn.added.remove(at).into_iter().for_each(|(mark, _)| out.event(Event::Taken(mark)));
     }
 
     fn is_busy(&self) -> bool {

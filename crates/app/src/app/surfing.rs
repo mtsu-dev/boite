@@ -14,17 +14,23 @@ use api::references::PreviewReference;
 use egui::{Context, FocusDirection};
 use std::sync::Arc;
 
+const KEPT: Text = Text(
+    "What this browser profile kept could not be erased: {}",
+    "Ce que ce profil de navigateur gardait n'a pas pu être effacé\u{a0}: {}",
+);
 const ADDED: Text = Text("Element added to your message.", "Élément ajouté à votre message.");
 
 impl App {
     /// Has the system draw the pages of this frame, over the rest.
     pub(super) fn surfs(&mut self, ctx: &Context, native: &eframe::Frame) {
         self.tidy();
-        let layout = &mut self.sidebar.kept.panel;
         let is_named = |page: &str| !matches!(web::profile(page), FIRST | PRIVATE);
-        // Until the settings are there, nobody knows which profiles are gone.
-        if !self.store.settings.is_empty() && layout.sites.iter().any(|site| is_named(&site.id)) {
-            let all = profiles(&self.store);
+        let has_named = self.sidebar.kept.panel.sites.iter().any(|site| is_named(&site.id));
+        // The pages are of this computer, and so are their profiles, whichever machine is in front. Until its settings are
+        // there, nobody knows which are gone.
+        let own = Some(self.own()).filter(|own| has_named && own.has_settings()).map(profiles);
+        let layout = &mut self.sidebar.kept.panel;
+        if let Some(all) = own {
             layout.leave(|page| is_named(page) && !all.iter().any(|one| one.id.0 == web::profile(page)));
         }
         self.webs.lists(ctx, &Setter { ctx, theme: &Theme::of(ctx), words: self.words });
@@ -36,7 +42,7 @@ impl App {
     pub(super) fn brought(&mut self, mut brought: Brought) -> Brought {
         let shows = web::draws() && brought.surface == Surface::Browser;
         if let Some(url) = brought.at.take_if(|_| shows) {
-            let site = Site::new(usual(&self.store), url);
+            let site = Site::new(usual(self.own()), url);
             brought.surface = site.surface();
             self.sidebar.kept.panel.sites.push(site);
         }
@@ -61,6 +67,11 @@ impl App {
 
     /// Hears what a page did.
     pub(super) fn surfed(&mut self, ctx: &Context, page: &str, event: &Event) -> Option<()> {
+        if let Event::Erased(why) = event {
+            let why = self.webs.erased(page, why.as_deref())?;
+            self.store.problems.say(self.words.fill(KEPT, why));
+            return Some(());
+        }
         if page.starts_with(web::OURS) {
             return self.lives(ctx, page, event);
         }
@@ -110,7 +121,7 @@ impl App {
     pub(super) fn anew(&mut self, wish: Wish) -> Wish {
         match wish {
             Wish::Show(Surface::Site(page)) | Wish::Key(Surface::Site(page)) if page.is_empty() => {
-                let site = Site::new(usual(&self.store), String::new());
+                let site = Site::new(usual(self.own()), String::new());
                 let surface = site.surface();
                 self.sidebar.kept.panel.sites.push(site);
                 Wish::Show(surface)

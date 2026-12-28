@@ -66,6 +66,7 @@
   import WindowCard from './WindowCardLoader.svelte';
   import { keepaliveRun } from '../lib/message-order';
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
+  import { lateAnswer } from '../lib/agent-turns';
   import AgentAvatar from './agents/AgentAvatar.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
   import { asksDocked, cardResume, cardedCall, failedCall, questionDocked } from '../lib/one-status';
@@ -149,6 +150,8 @@
   const caretAt = $derived(message.state === 'streaming' ? lastText.of(message) : -1);
   /** Until the message ends, even a closed text part can still be followed by a call. */
   const lastStepAt = $derived(message.role === 'assistant' ? lastStep.of(message) : -1);
+  /** An answer to what was asked before the user wrote again keeps its bubble, whatever the agent did next for them. */
+  const late = $derived(message.role === 'assistant' && (lastStepAt >= 0 || message.state === 'streaming') ? lateAnswer(store.openThread?.messages ?? [], message) : null);
   /** Whether a page of the turn stands at a cut, on either side of it: the bubbles there do not join. */
   const placesPage = (paths: readonly string[] | undefined) => !!views?.length && !!paths?.some(path => viewAt(views, path));
   /** A slice's bubble continues the slice above and below it, unless a page stands at the cut (`TextSlice.pages`). */
@@ -253,8 +256,9 @@
     {@const whole = part.type === 'text' ? shownTextOf(message, part) : ''}
     {@const shownText = sliced ? whole.slice(sliced.start, sliced.end) : whole}
     {@const open = !sliced || sliced.end === undefined}
-    {@const narrated = part.type === 'text' && index < lastStepAt}
-    {@const plain = narrated || (part.type === 'text' && message.role === 'assistant' && message.state === 'streaming')}
+    {@const answers = part.type === 'text' && part.text === late && index !== caretAt}
+    {@const narrated = part.type === 'text' && index < lastStepAt && !answers}
+    {@const plain = narrated || (part.type === 'text' && message.role === 'assistant' && message.state === 'streaming' && !answers)}
     {#if (part.type !== 'text' || shownText.trim().length > 0) && !(asking && part.type === 'question' && questionDocked(store, part))}
     <!-- A later step confirms narration without replacing the paragraphs already on screen. -->
     <div class="part" class:plain data-kind={part.type} data-testid={narrated ? 'narration' : undefined}>

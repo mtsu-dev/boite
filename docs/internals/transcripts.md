@@ -162,7 +162,16 @@ machine (`Whose::Theirs`), and so do the preview and `transcripts.compactUnlinke
 It is off by default because a session begun in a terminal is one that no
 conversation names, and its program no longer resumes it from a pack. An id that a
 conversation names under any account stays, and so does a Codex rollout begun by
-the agent of one (`parent_thread_id`).
+the agent of one (`parent_thread_id`). `Forecast.automatic` says what that pass
+would take today, whether it is on or not.
+
+Such a session is asked about once more just before it is packed and again
+before its files go (`used.rs`): it stays when a file of it changed, when a
+program has one open (`host::is_open`: `/proc` on Linux, `proc_listpidspath` on
+macOS, an exclusive open on Windows), when a conversation names it by now, or
+when `sessions/*.json` beside a Claude login says that a Claude Code is in it. A
+session that comes back under a name already packed gets a pack of its own
+(`session-<id>-2`), so no pack replaces another.
 
 ## Limits
 

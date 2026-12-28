@@ -58,6 +58,8 @@ const WAITING: Text = Text("{} waiting", "{} en attente");
 /// The page is as wide as this to have the people beside the one that is open.
 const TWO: f32 = 720.0;
 const PEOPLE: f32 = 248.0;
+/// How wide they are beside the conversations.
+pub const BESIDE: f32 = 240.0;
 
 /// What a person has open on the page, and what they began to write there. It stays while they are elsewhere.
 #[derive(Clone, Default)]
@@ -204,6 +206,10 @@ fn with(ctx: &Context, draw: impl FnOnce(&mut Hand)) {
 }
 
 pub fn show(ui: &mut Ui, view: &View, place: Rect, orders: &mut Vec<Order>) {
+    // A window that opens here has not heard yet whether they are on.
+    if !view.store.has_settings() {
+        return;
+    }
     if !is_on(view.store) {
         // They were turned off since the person was here.
         return orders.extend(view.next().map(Order::Show));
@@ -240,6 +246,23 @@ pub fn show(ui: &mut Ui, view: &View, place: Rect, orders: &mut Vec<Order>) {
         if linked != people.shares.page {
             orders.push(Order::People(Wish::Page(linked)));
         }
+    });
+}
+
+/// Whether they stand beside a page as wide as this: on their own page they are there already, and that of the incidents
+/// is as wide as it can be.
+pub fn is_beside(view: &View, wide: f32) -> bool {
+    let is_elsewhere = !matches!(view.shown, Shown::People | Shown::Incidents | Shown::Settings(_));
+    is_elsewhere && view.store.people.beside && is_on(view.store) && wide > TWO + BESIDE
+}
+
+/// The people at the right edge of the window. A press on one goes to them.
+pub fn beside(ui: &mut Ui, view: &View, place: Rect, orders: &mut Vec<Order>) {
+    let ctx = ui.ctx().clone();
+    with(&ctx, |held| {
+        let mut written = mem::take(&mut held.written);
+        page(ui, *view, (place, f32::INFINITY, "people beside"), (&mut written, orders), |form| rows::show(form, held));
+        held.written = written;
     });
 }
 

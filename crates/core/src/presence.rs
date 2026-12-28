@@ -54,6 +54,8 @@ pub struct Presence {
     wanted: watch::Sender<Option<(ClientId, Value)>>,
     /// Those that were found, with what the person sees of each that shows it.
     found: Mutex<BTreeMap<PathBuf, Option<Target>>>,
+    /// Only one looks for them: what is shown can go and come back before the last look saw that it went.
+    looks: tokio::sync::Mutex<()>,
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -131,6 +133,7 @@ impl Presence {
 
 /// Finds those that listen, for as long as there is something to show.
 async fn look(app: &'static App) {
+    let _alone = app.presence.looks.lock().await;
     let mut wanted = app.presence.wanted.subscribe();
     while wanted.borrow_and_update().is_some() {
         for path in host::chat_apps() {

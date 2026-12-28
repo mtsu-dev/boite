@@ -1,6 +1,9 @@
 //! What a person wrote is never lost without a word, whatever the core answers and whenever it does.
 
-use super::{Core, STUCK, Window, commands, composer::give};
+use super::{
+    Core, STUCK, Window, commands,
+    composer::{give, throw},
+};
 use api::{
     branches::Fork,
     composer::{List, Put, Record},
@@ -155,6 +158,24 @@ fn a_text_that_is_set_aside_replaces_nothing_and_outlives_the_window() {
 }
 
 #[test]
+fn a_picture_that_was_just_given_is_there_after_the_window_closes() {
+    let Some(core) = Core::start("unlost-picture") else { return };
+    core.conversation("Pictured", "Ready");
+    image::RgbImage::from_pixel(900, 900, image::Rgb([90; 3])).save(core.folder.join("site/hinge.png")).unwrap();
+    let mut window = core.window();
+    window.click("Pictured");
+    window.see("Ready");
+    window.gone("Stop");
+    types(&mut window, "Look at ");
+    window.wait();
+    throw(&mut window, &core, "hinge.png");
+    window.leaves();
+    let mut window = core.window();
+    window.see("Remove hinge.png");
+    holds(&mut window, "Look at [Image 1] ");
+}
+
+#[test]
 fn a_box_that_the_core_refuses_says_so() {
     let Some(core) = Core::start("unlost-refused") else { return };
     core.conversation("Heavy", "Ready");
@@ -172,7 +193,8 @@ fn a_box_that_the_core_refuses_says_so() {
     names.into_iter().for_each(|name| give(&mut window, &core, name));
     types(&mut window, "Read them");
     window.see("the attachments weigh");
-    holds(&mut window, "Read them");
+    // Each picture came with its name.
+    holds(&mut window, "[Image 1] [Image 2] [Image 3] Read them");
 }
 
 #[test]

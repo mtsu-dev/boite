@@ -9,17 +9,45 @@ use api::ThreadId;
 use serde_json::{Value, json};
 
 const LAST: &str = "boite.core";
+/// The one that a person said it opens on.
+const MAIN: &str = "boite.main";
 pub(super) const ALL: &str = "boite.envs";
 
 /// Its page of the machines names those that the group does not have.
 pub(super) fn take(old: &mut Old) {
-    let text = |one: &Value| one.as_str().unwrap_or_default().trim().to_string();
-    let all = old.json(ALL);
-    let all = all.as_array().into_iter().flatten().filter(|one| !is_local(&one["url"]) && one["url"].is_string());
-    let all = all.map(|one| Past { core: text(&one["coreId"]), name: text(&one["label"]), address: text(&one["url"]) });
-    let all: Vec<_> = all.collect();
+    let all = machines(old);
+    order(old);
     tabs(old, &all);
     old.put(&["unlisted"], json!(all));
+}
+
+fn machines(old: &Old) -> Vec<Past> {
+    let all = old.json(ALL);
+    let all = all.as_array().into_iter().flatten().filter(|one| !is_local(&one["url"]) && one["url"].is_string());
+    all.map(past).collect()
+}
+
+fn past(one: &Value) -> Past {
+    let text = |name: &str| one[name].as_str().unwrap_or_default().trim().to_string();
+    Past { core: text("coreId"), name: text("label"), address: text("url") }
+}
+
+/// The app began with the machine it opened on, then had this computer, then the others as it came to know them. The
+/// categories and what is listed by machine went by that.
+pub(super) fn order(old: &mut Old) {
+    let others = machines(old);
+    let (main, last) = (old.json(MAIN), old.json(LAST));
+    let first = if main.is_object() { main } else { last };
+    let mut all = Vec::new();
+    if first["url"].is_string() && !is_local(&first["url"]) {
+        let first = past(&first);
+        let known = others.iter().find(|one| one.is(&first.core) || one.address == first.address);
+        all.push(known.cloned().unwrap_or(first));
+    }
+    all.push(Past::default());
+    let more: Vec<_> = others.into_iter().filter(|one| !all.contains(one)).collect();
+    all.extend(more);
+    old.put(&["machine_order"], json!(all));
 }
 
 /// The conversations that were open side by side. The app named the machine of each by its address.

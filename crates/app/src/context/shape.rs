@@ -68,7 +68,7 @@ impl Seen {
     /// Draws it over the window. Says whether it stays.
     pub fn show(&mut self, ui: &Ui, view: &View) -> bool {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.surface_2);
+        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
         let size = SIZE.min(ui.ctx().content_rect().size() - vec2(72.0, 72.0));
         let shown = Modal::new(Id::unique("agent shape")).frame(frame).show(ui.ctx(), |ui| {
             ui.set_width(size.x);

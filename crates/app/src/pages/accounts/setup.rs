@@ -45,7 +45,6 @@ impl Step {
     }
 
     pub fn of(store: &Store, hand: &Hand, agent: &Provider) -> Self {
-        let mut own = own(store, agent);
         match &agent.install {
             Some(
                 InstallState::Downloading { .. } | InstallState::Verifying { .. } | InstallState::Extracting { .. },
@@ -53,16 +52,23 @@ impl Step {
             None if !agent.available => Self::Manual,
             Some(InstallState::Installed { .. }) if !agent.available => Self::Repair,
             _ if !agent.available => Self::Install,
-            _ if own.clone().any(|account| hand.terminals.contains(&account.id) || signs_in(store, account)) => {
+            _ if own(store, agent).any(|account| hand.terminals.contains(&account.id) || signs_in(store, account)) => {
                 Self::SigningIn
             }
-            _ if through(store, agent).is_some() && own.clone().next().is_some() => Self::Ready,
-            _ if own.any(|account| account.status == AccountStatus::Ok) || is_free(store, agent) => Self::Ready,
+            _ if answers(store, agent) => Self::Ready,
             _ if agent.id == "dsh" => Self::Gateway,
             _ if agent.login == SignsIn::Never(false) => Self::External,
             _ => Self::SignIn,
         }
     }
+}
+
+/// Whether something pays for its work: an account, a gateway in its place, or nothing where its models are free.
+pub fn answers(store: &Store, agent: &Provider) -> bool {
+    let mut own = own(store, agent);
+    through(store, agent).is_some() && own.clone().next().is_some()
+        || own.any(|account| account.status == AccountStatus::Ok)
+        || is_free(store, agent)
 }
 
 pub fn own<'a>(store: &'a Store, agent: &'a Provider) -> impl Iterator<Item = &'a Account> + Clone {

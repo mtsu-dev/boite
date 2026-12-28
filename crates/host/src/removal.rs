@@ -45,6 +45,20 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_open_for_as_long_as_a_program_has_it() {
+        let path = env::temp_dir().join(format!("boite-open-{}", process::id()));
+        let file = fs::File::create(&path).unwrap();
+        assert!(crate::is_open(&path));
+        drop(file);
+        // A child that another test starts has all that is open here until it is its own program.
+        while crate::is_open(&path) {
+            std::thread::yield_now();
+        }
+        fs::remove_file(&path).unwrap();
+        assert!(!crate::is_open(&path), "nobody has one that is gone");
+    }
+
+    #[test]
     fn a_folder_goes_once_its_last_process_has_left() {
         let folder = folder("held");
         let mut held = Command::new(env::current_exe().unwrap());

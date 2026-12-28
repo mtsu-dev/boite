@@ -21,6 +21,44 @@ pub fn has(text: &str, written: &str) -> bool {
     written.split_whitespace().all(|word| text.contains(word))
 }
 
+/// How well a text answers to what is written, both [`plain`], or nothing when it does not. The beginning of the text is
+/// better than that of a word, which is better than the middle of one, and the first letters of its words come last.
+fn worth(text: &str, written: &str) -> Option<i32> {
+    if text.starts_with(written) {
+        return Some(100);
+    }
+    if written.contains(char::is_whitespace) {
+        // Each word has its place, and the worst of them counts.
+        return written.split_whitespace().map(|word| worth(text, word)).min_by_key(|worth| worth.unwrap_or(-1))?;
+    }
+    let text: Vec<char> = text.chars().collect();
+    let begins = |at: usize| at == 0 || text[at - 1].is_whitespace() || "-_/\\.:".contains(text[at - 1]);
+    let word: Vec<char> = written.chars().collect();
+    if let Some(at) = text.windows(word.len()).position(|part| part == word) {
+        return Some(if begins(at) { 80 } else { 60 } - at.min(20) as i32);
+    }
+    let (mut gaps, mut last) = (0, None);
+    for sign in word {
+        let after = last.map_or(0, |last| last + 1);
+        let follows = last.is_some() && text.get(after) == Some(&sign);
+        let next = || (after..text.len()).find(|at| text[*at] == sign && begins(*at));
+        gaps += i32::from(last.is_some() && !follows);
+        last = Some(if follows { after } else { next()? });
+    }
+    Some((30 - gaps * 3 - last.unwrap_or(0).min(10) as i32).max(1))
+}
+
+/// The same of a line known by several texts, each with what it loses against its name: all that is written is in one of
+/// them, or each word in its own. Nothing when it does not answer.
+pub fn rank(texts: &[(&str, i32)], written: &str) -> Option<i32> {
+    let texts: Vec<_> = texts.iter().map(|(text, less)| (plain(text), less)).collect();
+    let best = |word: &str| texts.iter().filter_map(|(text, less)| Some(worth(text, word)? - *less)).max();
+    let written = plain(written.trim());
+    let whole = best(&written);
+    let apart = written.split_whitespace().map(best).min_by_key(|worth| worth.unwrap_or(i32::MIN)).flatten();
+    whole.max(apart).filter(|worth| *worth >= 0)
+}
+
 /// Where the written words are in a text, from its start to its end.
 pub fn places(text: &str, written: &str) -> Vec<Range<usize>> {
     let (mut low, mut from) = (String::with_capacity(text.len()), Vec::with_capacity(text.len() + 1));
@@ -52,6 +90,19 @@ pub fn places(text: &str, written: &str) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_that_begins_so_is_the_best_answer() {
+        let of = |name, written| rank(&[(name, 0), ("Attic", 5), ("/home/ada/notes", 15)], written);
+        let names = ["Garden", "The garden", "Kindergarden", "Great yard"];
+        let worths = names.map(|name| rank(&[(name, 0)], "gard"));
+        assert!(worths.is_sorted_by(|one, next| one > next), "{worths:?}");
+        assert_eq!(worths[3], None, "letters found here and there are no answer");
+        assert!(of("Port the scheduler", "pts").is_some(), "the first letters of its words are one");
+        assert!(of("Évier", "evi attic").is_some(), "each word has its own place");
+        assert!(of("Garden", "attic") > of("Garden", "notes"), "the machine comes before the folder");
+        assert_eq!(of("Garden", "garden cellar"), None);
+    }
 
     #[test]
     fn words_are_found_without_their_accents_and_in_any_order() {

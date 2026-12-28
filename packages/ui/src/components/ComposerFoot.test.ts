@@ -149,12 +149,12 @@ for (const phone of [false, true]) {
     expect(document.querySelector('[data-testid=composer-strip-lines] [data-testid=agent-dock]')).not.toBeNull();
     const toggle = document.querySelector<HTMLButtonElement>('[data-testid=composer-foot-fold]')!;
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(document.querySelector<HTMLElement>('[data-testid=agent-dock-label]')!.textContent).toBe('Waiting on 1 workflow');
+    expect(document.querySelector<HTMLElement>('[data-testid=agent-dock-label]')!.textContent).toBe(run!.name);
     // The held prompt is no count on the line: it stands above it as its own dashed bubble, folded or not.
     expect(document.querySelector('[data-testid=agent-dock-queued]')).toBeNull();
     expect(document.querySelector<HTMLElement>('[data-testid=composer-held]')!.hidden).toBe(false);
-    // The marks carry the names on both screens (their tooltip, their hidden words): no rule drops them on a phone.
-    expect(document.querySelector('[data-testid=agent-dock-names]')?.textContent).toContain(run!.name);
+    // The marks carry the names on both screens (their tooltip): no rule drops them on a phone.
+    expect(document.querySelector<HTMLElement>('[data-testid=agent-dock-names]')?.title).toBe(run!.name);
     const { compile } = await import('svelte/compiler');
     const { readFileSync } = await import('node:fs');
     const dock = readFileSync(`${import.meta.dirname}/AgentDock.svelte`, 'utf8').replace(/<script lang="ts">[\s\S]*?<\/script>/, '<script lang="ts"></script>');
@@ -166,7 +166,7 @@ for (const phone of [false, true]) {
     flushSync();
     // Unfolded: the same words, then one row per run; the queued bubble keeps its place with its Delete.
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(document.querySelector<HTMLElement>('[data-testid=agent-dock-label]')!.textContent).toBe('Waiting on 1 workflow');
+    expect(document.querySelector<HTMLElement>('[data-testid=agent-dock-label]')!.textContent).toBe(run!.name);
     expect([...document.querySelectorAll('[data-testid=agent-dock-row] .words')].map(row => row.textContent)).toEqual([run!.name]);
     expect(document.querySelector<HTMLElement>('[data-testid=composer-held]')!.hidden).toBe(false);
     expect(document.querySelector('[data-testid=composer-queued-item] [data-testid=composer-queued-remove]')).not.toBeNull();

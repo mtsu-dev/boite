@@ -2,7 +2,7 @@
 
 use super::{
     GAP, IN, Laid, PAD, Scene,
-    placed::{made, pages, places, told},
+    placed::{stand, told},
 };
 use crate::{
     app::Order,
@@ -41,10 +41,10 @@ pub(super) fn words(scene: &Scene, message: &Message, index: usize, text: &str, 
     if settled && plan::written(text).is_some() {
         return plan(scene, message, index, text, laid);
     }
-    let (said, of) = (told(message, text), (message.head.id, index));
-    let pages = pages(scene.open, message.head.turn_id);
-    let places = places(scene.open, message.head.turn_id, &pages);
+    let (said, of) = (told(scene.shapes, message, text), (message.head.id, index));
+    let placing = scene.shapes.placing(scene.open, message.head.turn_id);
     let streams = message.streams() && index + 1 == message.parts.len();
+    let said = if streams { begun(&said) } else { &said[..] };
     let (mut sheet, mut from, mut last) = (Sheet::default(), 0, 0);
     let mut add = |part: Sheet| {
         if part.size.y > 0.0 {
@@ -52,15 +52,21 @@ pub(super) fn words(scene: &Scene, message: &Message, index: usize, text: &str, 
             sheet.place(&part, vec2(0.0, top));
         }
     };
-    for (nth, place) in places.into_iter().filter(|place| place.of == of).enumerate() {
-        add(bubble(scene, (of.0, index + nth * BITS), &said[from..place.line.start], bare, false, laid));
-        let page = scene.open.part(place.page.0, place.page.1);
-        page.and_then(|part| made(scene, place.page, part)).into_iter().for_each(&mut add);
-        from = place.line.end;
+    for (nth, place) in placing.places.iter().filter(|place| place.of == of).enumerate() {
+        // Two pictures of one link have the same line.
+        add(bubble(scene, (of.0, index + nth * BITS), &said[from..place.line.start.max(from)], bare, false, laid));
+        stand(scene, place, placing.waits()).into_iter().for_each(&mut add);
+        from = place.line.end.max(from);
         last = nth + 1;
     }
     add(bubble(scene, (of.0, index + last * BITS), &said[from..], bare, streams, laid));
     sheet
+}
+
+/// What is drawn of words that still come: the line that is to be a picture is no link until it is one.
+fn begun(said: &str) -> &str {
+    let last = said.rfind('\n').map_or(0, |end| end + 1);
+    if said[last..].trim_start().starts_with("![") { &said[..last] } else { said }
 }
 
 /// Words with no page among them.
@@ -70,8 +76,9 @@ fn bubble(scene: &Scene, from: Which, said: &str, bare: bool, streams: bool, lai
         return Sheet::default();
     }
     let ink = if bare { set.theme.muted } else { set.theme.foreground };
+    let begins = streams && !laid.prose.contains_key(&from.1);
     let known = laid.prose.entry(from.1).or_default();
-    let told = Told { from: Some(from), folds: scene.folds, streams, tier: Tier::Answer, files: names(scene) };
+    let told = Told { from: Some(from), folds: scene.folds, streams, begins, tier: Tier::Answer, files: names(scene) };
     let words = markdown::answer(set, said, scene.width - IN - PAD.x * 2.0, ink, known, Some(&told));
     let mut sheet = Sheet::default();
     let bubble = Rect::from_min_size(Pos2::ZERO, words.size + PAD * 2.0);
@@ -101,7 +108,14 @@ fn writing(set: &Setter, sheet: &mut Sheet, left: f32, top: f32) {
 pub(super) fn plan(scene: &Scene, message: &Message, index: usize, text: &str, laid: &mut Laid) -> Sheet {
     let (set, width, from) = (scene.set, scene.width - IN, (message.head.id, index));
     let (theme, middle) = (set.theme, HEAD / 2.0 + 2.0);
-    let told = Told { from: Some(from), folds: scene.folds, streams: false, tier: Tier::Plan, files: names(scene) };
+    let told = Told {
+        from: Some(from),
+        folds: scene.folds,
+        streams: false,
+        begins: false,
+        tier: Tier::Plan,
+        files: names(scene),
+    };
     let known = laid.prose.entry(index).or_default();
     let body = plan::written(text).unwrap_or(text);
     let body = markdown::answer(set, body, width - 4.0, theme.muted, known, Some(&told));
@@ -122,7 +136,7 @@ pub(super) fn plan(scene: &Scene, message: &Message, index: usize, text: &str, l
         let ink = if matches!(held, Some(Held::Failed(..))) { theme.danger } else { theme.muted };
         let said = set.line(said, Theme::text(Face::Text, TEXT_META, ink), width - left - TOOLS);
         let right = left + said.size().x + 10.0;
-        sheet.text(pos2(left, middle - said.size().y / 2.0), said);
+        sheet.note(pos2(left, middle - said.size().y / 2.0), said);
         left = right;
     }
     sheet.place(&body, vec2(0.0, HEAD + 6.0));

@@ -5,12 +5,13 @@ pub mod approval;
 mod builtin;
 pub mod card;
 pub mod face;
+pub mod first;
 pub mod hand;
 pub mod head;
 pub mod merge;
 pub mod moves;
 pub mod sheet;
-mod step;
+pub mod step;
 
 pub use sheet::{Sheet, What, runs};
 
@@ -72,6 +73,12 @@ impl<'a> Here<'a> {
         let profile = known.profiles.iter().find(|profile| profile.id == session.agent_id)?;
         let status = known.status.iter().find(|status| status.agent_id == profile.id);
         Some(Self { known, profile, status, thread })
+    }
+
+    /// The step that its turn is on, in a few words.
+    pub fn step(&self, view: &View) -> Option<String> {
+        let progress = view.store.thread(self.thread).and_then(|thread| thread.progress.as_ref());
+        step::said(view.set.words, progress, self.status.and_then(|status| status.activity.as_deref()))
     }
 
     /// It wakes by itself.

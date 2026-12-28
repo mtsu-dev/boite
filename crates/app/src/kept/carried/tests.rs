@@ -4,6 +4,7 @@
 use super::*;
 use crate::{
     backdrop::Scenery,
+    desk::material::Material,
     experiments::Experiment,
     habits::{Control, Side, Start},
     kept::{Cold, Cursor, Language, Tone, Width},
@@ -92,7 +93,7 @@ fn everything_is_where_the_window_keeps_it() {
     assert_eq!((&details[4], &details[5]), (&json!(0x30_30_30), &Value::Null), "a colour that is none costs itself");
     assert!(look.light.is_none());
     assert_eq!((look.font.as_deref(), look.mono.as_deref()), (Some("IBM Plex Sans"), Some("JetBrains Mono")));
-    assert!(look.backdrop == Scenery::Silk && kept.presence.projects);
+    assert!(look.backdrop == Scenery::Silk && look.glass == Material::Mica && kept.presence.projects);
 
     assert_eq!((kept.wide, kept.hidden, kept.pinned), (Some(352.0), true, true));
     let display = kept.display;
@@ -162,7 +163,7 @@ fn what_waits_for_the_core_is_there_until_it_is_placed() {
     let mut after = Carried::read(&left.0);
     assert!(after.boxes().is_empty() && after.archives().is_empty() && after.named(&core).is_none());
     assert!(after.latest().is_none());
-    for key in ["boite.envs", "boite.core", "boite.glass", "boite.categoryFolds.v1"] {
+    for key in ["boite.envs", "boite.core"] {
         assert!(after.take(key).is_some(), "{key}");
     }
     let attic = after.rest.values().filter(|text| text.contains("attic") || text.contains("Of the")).count();
@@ -253,6 +254,59 @@ fn a_copy_that_is_cut_gives_what_is_whole() {
         // The name of the window is made on the spot.
         assert!(kept == Kept { app: kept.app.clone(), ..Kept::default() }, "{copy}");
     }
+}
+
+/// The app before had every hue; the window has seven, and shows the very one that was chosen until another is.
+#[test]
+fn the_accent_keeps_its_very_hue() {
+    let copy = |hue: &str| json!({ "version": 1, "choices": { "boite.accent-hue": hue } }).to_string();
+    let left = Left::new("hue").with(&copy("300"));
+    let mut kept = left.read();
+    assert_eq!((kept.look.accent, kept.look.own_hue()), (crate::theme::ACCENT, Some(300)));
+    let accent = crate::theme::Theme::hued(true, 300).accent;
+    assert_eq!(accent.to_array(), [190, 154, 251, 255], "what a browser makes of oklch(75.5% 0.141 300)");
+    // A window that was opened before took the nearest alone.
+    fs::write(left.0.join(super::super::FILE), r#"{"look":{"accent":1}}"#).unwrap();
+    assert_eq!(left.read().look.own_hue(), Some(300));
+    kept.look.accent = 3;
+    assert_eq!(kept.look.own_hue(), None, "another choice takes its place");
+    let ours = Left::new("our hue").with(&copy("295"));
+    assert_eq!(ours.read().look.own_hue(), None);
+}
+
+#[test]
+fn the_machine_the_app_opened_on_comes_first_and_the_categories_are_folded_by_their_names() {
+    let left = Left::new("order");
+    let copy = left.whole().to_string();
+    let left = left.with(&copy);
+    let is_so = |kept: &Kept| {
+        let order: Vec<_> = kept.machine_order.as_ref().unwrap().iter().map(|one| &*one.core).collect();
+        assert_eq!(order, ["core-attic", ""], "then this computer");
+        assert!(["", "garden"].iter().all(|name| kept.shut.contains(*name)), "{:?}", kept.shut);
+    };
+    is_so(&left.read());
+    // A window before this one took neither with it: what it wrote is made whole once.
+    fs::write(left.0.join("window.json"), r#"{ "shut": ["cat_1"] }"#).unwrap();
+    let mut kept = left.read();
+    is_so(&kept);
+    assert!(kept.shut.remove("cat_1") && kept.shut.remove("garden"));
+    kept.write(&left.0).unwrap();
+    assert!(!left.read().shut.contains("garden"), "it was opened since");
+}
+
+#[test]
+fn what_was_folded_and_ordered_is_kept_where_a_machine_has_another_name_since() {
+    let left = Left::new("renamed");
+    let copy = left.whole().to_string();
+    let left = left.with(&copy);
+    let mut kept = left.read();
+    let mut carried = Carried::read(&left.0);
+    let renamed = core("another", "cave", "/srv/other");
+    let mut who = carried.who(&renamed, &|_| false);
+    who.projects = [project("c")].into();
+    carried.show_there(&who, &mut kept);
+    assert!(kept.folded.contains(&project("c")));
+    assert_eq!(kept.order, ["b", "c", "a"].map(project));
 }
 
 #[test]

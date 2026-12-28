@@ -2,7 +2,13 @@
 //! core began to count, and those that did not pass. `HooksCard.svelte` shows the same.
 
 use super::others::learned;
-use crate::{app::Order, form::Form, texts::Text, theme::Theme, words::Words};
+use crate::{
+    app::Order,
+    form::Form,
+    texts::{ATTACH_MORE, Text},
+    theme::Theme,
+    words::Words,
+};
 use api::{
     Empty,
     hooks::{Format, Outcome, Provider, Read, Run, Source, Status},
@@ -42,7 +48,6 @@ const WITHOUT: [Text; 2] = [
 const RECENT: Text = Text("Recent", "Récemment");
 const SINCE: Text = Text("Since {}", "Depuis {}");
 const QUIET: Text = Text("Nothing blocked or failed.", "Rien de bloqué ni en échec.");
-const MORE: Text = Text("Show {} more", "Afficher {} de plus");
 /// How many of the last runs are shown at once. The others are under a fold.
 const SHOWN: usize = 5;
 
@@ -67,7 +72,7 @@ fn card(form: &mut Form, status: &Status) {
     }
     let (first, rest) = status.recent.split_at(status.recent.len().min(SHOWN));
     first.iter().for_each(|run| ran(form, status, run));
-    if !rest.is_empty() && form.unfold(&words.fill(MORE, rest.len())) {
+    if !rest.is_empty() && form.unfold(&words.fill(ATTACH_MORE, rest.len())) {
         rest.iter().for_each(|run| ran(form, status, run));
     }
 }

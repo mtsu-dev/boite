@@ -53,6 +53,13 @@ pub fn goes_with_its_window() {
     let family = below(window.id());
     println!("a window with a page has {family:?}");
     assert!(family.len() > 2, "the program and what WebKit starts");
+    // One of WebKit that hangs would else keep the window from hearing that the program ended.
+    let open = |id: u32| fs::read_dir(format!("/proc/{id}/fd")).unwrap().flatten();
+    let ways: Vec<_> = open(window.id()).filter_map(|entry| fs::read_link(entry.path()).ok()).collect();
+    for (id, name) in family.iter().filter(|(_, name)| name != "boite-page") {
+        let says = fs::read_link(format!("/proc/{id}/fd/1")).unwrap();
+        assert!(!ways.contains(&says), "{name} has the way of the program to the window, {says:?}");
+    }
     window.kill().unwrap();
     window.wait().unwrap();
     let since = Instant::now();

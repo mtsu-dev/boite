@@ -1,6 +1,6 @@
 //! How a child ends, and how its parent hears of it: once, whatever happens to the core in between.
 
-use super::{Given, Left, Parent, awaits_its_work, is_held, paused, post, view};
+use super::{Given, Left, Parent, awaits_its_work, changed, is_held, paused, post, view};
 use crate::{
     App, asks, background, contacts, council, drafts,
     error::{Result, log},
@@ -73,6 +73,8 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let is_followed = gave_way(turn) && (drafts::waits(tx, thread.id)? || !turns::is_free(tx, thread.id)?);
     let again = thread.retry.is_some() || is_followed;
     match how(turn.execution.operation, turn.status, again, !left.is_empty()) {
+        // Upkeep says nothing of the task. What the child waits for may have ended under it, when nobody looks at that.
+        How::Aside if left.is_empty() && awaits_its_work(&thread) => background::rested(tx, thread.id, false)?,
         How::Aside => {}
         // It has nothing to say soon, if its plan is used up: what the others said waits for it no more.
         How::Again => parent.reads(tx)?,
@@ -80,8 +82,18 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
             let wait = BackgroundWait::Waiting { r#for: left.join(", "), since: tx.now, until: None };
             let thread = tx.edit(thread.id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
             tell(tx, turn, &thread)?;
+            // Its next turn began before this was told, and says at its own end what is left to wait for.
+            if turns::running(tx, thread.id)?.is_some_and(|next| !turns::is_upkeep(&next)) {
+                tx.edit(thread.id, |thread: &mut Thread| thread.background_wait = None)?;
+            }
         }
         How::Final => {
+            // Nothing is left to wait for, whatever an earlier turn had left.
+            let thread = if awaits_its_work(&thread) {
+                tx.edit(thread.id, |thread: &mut Thread| thread.background_wait = None)?
+            } else {
+                thread
+            };
             asks::close_all(tx, thread.id)?;
             // Its worktree is looked at first, and the parent told what became of it.
             if Given::of(tx, thread.id)?.apart && thread.worktree_removed.is_none() {
@@ -92,7 +104,7 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
             }
         }
     }
-    parent.hears(tx, thread.id)
+    parent.hears(tx, turn.thread_id)
 }
 
 /// Whether a turn stopped for what a person wrote to a child.
@@ -146,7 +158,28 @@ async fn look(app: &'static App, turn: TurnId) -> Result<()> {
 
 /// The last core left before some parents heard: they do now.
 pub fn recover(app: &'static App) -> Result<()> {
-    app.write(|tx| tx.execute("UPDATE timers SET at = 0 WHERE what LIKE '{\"Result\"%'", []).map(drop))
+    app.write(|tx| {
+        tx.execute("UPDATE timers SET at = 0 WHERE what LIKE '{\"Result\"%'", [])?;
+        let waiting = "SELECT id FROM threads WHERE NOT archived AND data ->> '$.backgroundWait.state' = 'waiting'";
+        tx.all(waiting, [], |row| row.get(0))?.into_iter().try_for_each(|child| waits_still(tx, child))
+    })
+}
+
+/// A child that waits as the core starts may do so for work that is over, whatever the last core missed of that end. It
+/// is asked for its result then, unless it has given one since.
+fn waits_still(tx: &mut Tx, id: ThreadId) -> Result<()> {
+    let child = tx.get::<Thread>(id)?;
+    let Some(BackgroundWait::Waiting { since, .. }) = child.background_wait else { return Ok(()) };
+    if turns::has_running(tx, id)? || timers::is_set(tx, &Timer::Woken(id))? {
+        return Ok(());
+    }
+    if turns::last_work(tx, id)?.is_none_or(|last| last.status != TurnStatus::Done || last.started_at >= Some(since)) {
+        tx.edit(id, |thread: &mut Thread| thread.background_wait = None)?;
+        changed(tx, id);
+        return Ok(());
+    }
+    let is_gone = tx.find::<turns::Run>(id)?.is_none();
+    background::rested(tx, id, is_gone)
 }
 
 /// Writes to the parent of a child how a turn of it ended.

@@ -55,6 +55,10 @@ pub struct Forecast {
     pub kept_ratio: Option<f64>,
     /// What no conversation names.
     pub unlinked: Unlinked,
+    /// What of it would be packed now if that were done by itself, the folders of the person's own logins included. An older core
+    /// does not say.
+    #[serde(default)]
+    pub automatic: Automatic,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -73,6 +77,14 @@ pub struct Images {
 pub struct Unlinked {
     pub sessions: u32,
     pub bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Automatic {
+    pub sessions: u32,
+    /// A guess, as every weight of a pack.
+    pub freed_bytes: u64,
 }
 
 /// The work under way, or the last there was since the core started.

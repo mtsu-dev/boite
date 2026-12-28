@@ -45,10 +45,11 @@ fn find<'a>(known: &'a Models, route: &str) -> Option<&'a ModelChoice> {
 }
 
 /// The model that sits for a default one: itself, else the newest of its line, else the one its agent starts on, else
-/// the first. `None` when the agent names none, as `default` says nothing of what would sit.
+/// the first. `None` when the agent names none, as `default` says nothing of what would sit, or has only what a gateway
+/// serves from elsewhere, which may be paid by the token and which nobody asked for.
 fn taker<'a>(model: &str, listed: &'a [Model]) -> Option<&'a str> {
     let is_named = |known: &&Model| !["default", "auto"].iter().any(|bare| known.id.eq_ignore_ascii_case(bare));
-    let named: Vec<_> = listed.iter().filter(is_named).collect();
+    let named: Vec<_> = listed.iter().filter(is_named).filter(|known| !small::is_routed(&known.id)).collect();
     let current: Vec<_> = named.iter().copied().filter(|known| !known.legacy).collect();
     let of = |models: &[&'a Model]| {
         let same = models.iter().find(|known| known.id.eq_ignore_ascii_case(model)).map(|known| &*known.id);
@@ -298,6 +299,8 @@ mod tests {
             ("claude-haiku-9 *claude-sonnet-9", Some("claude-sonnet-9")),
             ("-claude-haiku-4 claude-sonnet-9", Some("claude-sonnet-9")),
             ("*default auto", None),
+            ("openrouter/anthropic/claude-opus-5.6 claude-sonnet-9", Some("claude-sonnet-9")),
+            ("*openrouter/anthropic/claude-opus-5.6", None),
             ("", None),
         ] {
             let model = |word: &str| Model {

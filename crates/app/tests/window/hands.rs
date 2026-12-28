@@ -1,5 +1,7 @@
 //! What a person does with the window: looks, waits, points and types.
 
+#[cfg(unix)]
+use super::Core;
 use super::{STUCK, Window};
 use app::App;
 use egui::{Event, Key, Modifiers, PointerButton, Rect, accesskit::Role};
@@ -8,6 +10,29 @@ use egui_kittest::{
     kittest::{self, Queryable},
 };
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+impl Core {
+    /// Has it answer nobody while a person does this, as when it has much to do.
+    pub(super) fn stalled(&self, does: impl FnOnce()) {
+        /// Goes on whatever happened, or the end of the test would wait for it.
+        struct Still(u32);
+        impl Still {
+            fn has(&self, signal: &str) -> bool {
+                let told = std::process::Command::new("kill").args([signal, &self.0.to_string()]).status();
+                told.is_ok_and(|status| status.success())
+            }
+        }
+        impl Drop for Still {
+            fn drop(&mut self) {
+                self.has("-CONT");
+            }
+        }
+        let still = Still(self.child.id());
+        assert!(still.has("-STOP"));
+        does();
+    }
+}
 
 impl Window<'_> {
     /// Lets the window live until `done`, a frame each time it asks for one. What `done` asks the core is looked at in
@@ -31,6 +56,18 @@ impl Window<'_> {
         while start.elapsed() < Duration::from_secs(1) {
             let _ = self.woken.recv_timeout(Duration::from_millis(50));
             self.harness.step();
+        }
+    }
+
+    /// Lets the window live until it asks for no more frames. A computer that is busy draws few of them in a second.
+    #[track_caller]
+    pub(super) fn lies_still(&mut self) {
+        let start = Instant::now();
+        while let Ok(after) = self.woken.recv_timeout(Duration::from_millis(500)) {
+            assert!(start.elapsed() < STUCK, "it never lies still: {:?}", self.harness.ctx.repaint_causes());
+            if after.as_secs() == 0 {
+                self.harness.step();
+            }
         }
     }
 

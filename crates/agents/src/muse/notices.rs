@@ -80,7 +80,8 @@ impl Muse {
         }
         if goes_on {
             // It has all that Muse took until then.
-            self.turn.added.retain(|added| !added.is_taken && added.order != turn);
+            let has = self.turn.added.extract_if(.., |added| added.is_taken || added.order == turn);
+            out.events.extend(has.filter_map(|added| added.prompt.added).map(Event::Taken));
         }
         (self.state, self.turn.end) = (State::Running(turn), None);
     }

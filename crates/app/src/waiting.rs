@@ -5,13 +5,20 @@ use crate::{
     app::{Order, View},
     drafts::{Written, failure},
     menu,
+    motion::{Arrival, arrive, entered},
+    pictures::kept::{Stored, TILE},
     sheet::{Look, press},
     texts::Text,
-    theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
-    web::points,
+    theme::{Face, LEADING_READING, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_META, TEXT_READING, Theme, icon},
+    web::points::{self, Points},
+};
+use api::{
+    composer::{Named, Queued},
+    messages::Kind,
 };
 use egui::{
-    CornerRadius, Galley, Id, Pos2, Rect, Shape, Stroke, Ui,
+    CornerRadius, Galley, Id, Pos2, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextFormat, Ui,
+    UiBuilder, Vec2, WidgetInfo,
     epaint::{RoundedRect, tessellator::path::rounded_rectangle},
     pos2, vec2,
 };
@@ -42,6 +49,13 @@ const STATE: f32 = 26.0;
 const FOOT: f32 = 30.0;
 const GAP: f32 = 6.0;
 const ROWS: usize = 3;
+/// How wide one is at most by what is below, and how much of the window they all take before they scroll.
+const SHARE: f32 = 0.75;
+const MOST: f32 = 0.35;
+const PAD: Vec2 = vec2(14.0, 10.0);
+/// The room of a count with its sign, and of how many more pictures there are.
+const COUNT: f32 = 32.0;
+const MORE: f32 = 28.0;
 
 /// What a person wants of one that waits.
 #[derive(Clone, Debug)]
@@ -56,59 +70,185 @@ pub enum Wish {
     Now,
 }
 
+/// One as it is laid out: its words, and what goes with it.
+struct Bubble<'a> {
+    item: &'a Queued,
+    text: String,
+    name: String,
+    said: Option<Arc<Galley>>,
+    pictures: Vec<&'a Named>,
+    /// How many files are no picture, and how many pins of designs.
+    files: usize,
+    pins: usize,
+    size: Vec2,
+}
+
+impl<'a> Bubble<'a> {
+    fn of(view: &View, item: &'a Queued, width: f32) -> Self {
+        let words = view.set.words;
+        let references = points::read(&item.more);
+        let pins = references.iter().filter(|one| points::is_pin(one)).count();
+        let pictures: Vec<_> = item.attachments.iter().filter(|file| file.kind == Kind::Image).collect();
+        let files = item.attachments.len() - pictures.len();
+        let text = match &*item.text {
+            "" if pins > 0 => words.fill(PINS, pins),
+            "" => words.say(A_FILE).into(),
+            text => text.to_string(),
+        };
+        // The pictures say it themselves.
+        let is_said = !item.text.is_empty() || pictures.is_empty();
+        let room = width - PAD.x * 2.0;
+        let said = is_said.then(|| clamped(view, &text, pictures.len(), room));
+        let mut size = said.as_ref().map_or(Vec2::ZERO, |said| said.size());
+        let mut add = |row: Vec2| {
+            let gap = if size.y > 0.0 { GAP } else { 0.0 };
+            size = vec2(size.x.max(row.x), size.y + gap + row.y);
+        };
+        if !pictures.is_empty() {
+            let shown = shown(pictures.len(), room);
+            let more = if shown < pictures.len() { MORE } else { 0.0 };
+            add(vec2(shown as f32 * (TILE.x + GAP) - GAP + more, TILE.y));
+        }
+        if files + pins > 0 {
+            add(vec2(COUNT * (usize::from(files > 0) + usize::from(pins > 0)) as f32, 20.0));
+        }
+        let name = format!("{}: {text}", words.say(CHANGE));
+        Self { item, text, name, said, pictures, files, pins, size: size + PAD * 2.0 }
+    }
+
+    fn draw(&self, ui: &Ui, view: &View, place: Rect, is_heard: bool, orders: &mut Vec<Order>) {
+        let (set, theme) = (view.set, view.set.theme);
+        let pressed = if is_heard {
+            press(ui, Id::unique(("waits", &self.item.id)), place, &self.name, Look::Drawn, theme)
+        } else {
+            let told = ui.interact(place, Id::unique(("leaves", &self.item.id)), Sense::hover());
+            told.widget_info(|| WidgetInfo::labeled(Role::Label, true, &self.text));
+            told
+        };
+        let edge = if failure(self.item).is_some() { theme.danger } else { theme.accent.gamma_multiply(0.6) };
+        dashed(ui, place, if is_heard && pressed.hovered() { theme.accent } else { edge });
+        let mut at = place.min + PAD;
+        if let Some(said) = &self.said {
+            ui.painter().galley(at, said.clone(), theme.foreground);
+            at.y += said.size().y + GAP;
+        }
+        if !self.pictures.is_empty() {
+            self.pictures(ui, view, at, place.right() - PAD.x, orders);
+            at.y += TILE.y + GAP;
+        }
+        let quiet = |text: String| set.line(text, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
+        for (count, mark) in [(self.files, icon::PAPERCLIP), (self.pins, icon::PIN)] {
+            if count > 0 {
+                let said = quiet(count.to_string());
+                let mark = set.icon(mark, 12.0, theme.muted);
+                let after = at.x + said.size().x + 4.0;
+                ui.painter().galley(pos2(after, at.y + 10.0 - mark.size().y / 2.0), mark, theme.muted);
+                ui.painter().galley(pos2(at.x, at.y + 10.0 - said.size().y / 2.0), said, theme.muted);
+                at.x += COUNT;
+            }
+        }
+        if is_heard && pressed.on_hover_text(set.words.say(CHANGE)).clicked() {
+            orders.push(Order::Waiting(Wish::Change(self.item.id.clone())));
+        }
+    }
+
+    /// Its pictures on a line, and how many more there are.
+    fn pictures(&self, ui: &Ui, view: &View, from: Pos2, right: f32, orders: &mut Vec<Order>) {
+        let theme = view.set.theme;
+        let shown = shown(self.pictures.len(), right - from.x);
+        for (nth, file) in self.pictures[..shown].iter().enumerate() {
+            let place = Rect::from_min_size(from + vec2(nth as f32 * (TILE.x + GAP), 0.0), TILE);
+            let kept = Stored { asset: file.asset_id.clone(), whole: false };
+            if ui.is_rect_visible(place) && kept.paint(ui, place, RADIUS_MD) {
+                orders.push(Order::FetchKept(kept));
+            }
+            ui.painter().rect_stroke(place, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
+        }
+        let hidden = self.pictures.len() - shown;
+        if hidden > 0 {
+            let format = Theme::text(Face::Text, TEXT_META, theme.muted);
+            let said = view.set.line(format!("+{hidden}"), format, f32::INFINITY);
+            let at = from + vec2(shown as f32 * (TILE.x + GAP), (TILE.y - said.size().y) / 2.0);
+            ui.painter().galley(at, said, theme.muted);
+        }
+    }
+}
+
+/// How many of so many pictures a line has room for, with what is said of the others.
+fn shown(count: usize, room: f32) -> usize {
+    let fits = |room: f32| ((room + GAP) / (TILE.x + GAP)) as usize;
+    if fits(room) >= count { count } else { fits(room - MORE).max(1) }
+}
+
 /// Draws them on what is below. Says how much room they take.
-pub fn show(ui: &Ui, view: &View, written: &Written, below: Rect, orders: &mut Vec<Order>) -> f32 {
-    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    if written.queued.is_empty() {
+pub fn show(ui: &mut Ui, view: &View, written: &Written, below: Rect, orders: &mut Vec<Order>) -> f32 {
+    let waits = written.waits(view.store.open.as_ref().is_some_and(|open| open.running().is_some()));
+    if waits.is_empty() {
         return 0.0;
     }
-    let mut bottom = below.top() - 8.0;
+    let bottom = below.top() - 8.0;
+    let last = Rect::from_min_max(pos2(below.left(), bottom - FOOT), pos2(below.right(), bottom));
+    foot(ui, view, written, last, orders);
+    let bubbles: Vec<_> = waits.into_iter().map(|item| Bubble::of(view, item, below.width() * SHARE)).collect();
+    let whole = bubbles.iter().map(|bubble| bubble.size.y + STATE + GAP).sum::<f32>();
+    // Past its share of the window the list scrolls: the conversation still shows over it.
+    let tall = whole.min(ui.ctx().content_rect().height() * MOST);
+    let bottom = bottom - FOOT;
+    let room = Rect::from_min_max(pos2(below.left(), bottom - tall), pos2(below.right(), bottom));
+    ui.scope_builder(UiBuilder::new().max_rect(room).id_salt("waits"), |ui| {
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let mut at = ui.allocate_exact_size(vec2(below.width(), whole), Sense::hover()).0.min;
+            for (number, bubble) in bubbles.iter().enumerate() {
+                let corner = pos2(below.right() - bubble.size.x, at.y);
+                // Nothing can be done yet with what the core has not heard of.
+                let is_heard = number < written.queued.len();
+                let since = entered(ui.ctx(), Id::unique(("since", &bubble.item.id)));
+                arrive((ui.ctx(), ui.layer_id()), Arrival::SAID, since, || {
+                    bubble.draw(ui, view, Rect::from_min_size(corner, bubble.size), is_heard, orders);
+                });
+                at.y += bubble.size.y;
+                let state = Rect::from_min_size(pos2(below.left(), at.y), vec2(below.width(), STATE));
+                if is_heard {
+                    under(ui, view, (bubble.item, number), state, orders);
+                }
+                at.y += STATE + GAP;
+            }
+        });
+    });
+    below.top() - room.top()
+}
+
+/// When they go, and what has them go now.
+fn foot(ui: &Ui, view: &View, written: &Written, place: Rect, orders: &mut Vec<Order>) {
+    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let failed = written.queued.iter().any(|item| failure(item).is_some());
     let (name, hint, wish) =
         if failed { (SEND_AGAIN, AGAIN_HINT, Wish::Again) } else { (SEND_NOW, NOW_HINT, Wish::Now) };
     let name = (words.say(name), words.say(hint));
-    let left = word(ui, view, pos2(below.right(), bottom - FOOT / 2.0), name, || orders.push(Order::Waiting(wish)));
+    let left = if written.queued.is_empty() {
+        place.right() - 8.0
+    } else {
+        word(ui, view, place.right_center(), name, || orders.push(Order::Waiting(wish)))
+    };
     let said = if failed { words.say(HELD_BACK) } else { words.say(SENT_AFTER) };
-    let said = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), below.width());
-    ui.painter().galley(pos2(left - 4.0 - said.size().x, bottom - FOOT / 2.0 - said.size().y / 2.0), said, theme.muted);
-    bottom -= FOOT;
-    for (number, item) in written.queued.iter().enumerate().rev() {
-        let pins = points::read(&item.more).iter().filter(|one| points::is_pin(one)).count();
-        let text = match &*item.text {
-            "" if pins > 0 => &words.fill(PINS, pins),
-            "" => words.say(A_FILE),
-            text => text,
-        };
-        let said = clamped(view, text, below.width() * 0.75 - 28.0);
-        let state = Rect::from_min_max(pos2(below.left(), bottom - STATE), pos2(below.right(), bottom));
-        under(ui, view, written, number, state, orders);
-        let size = said.size() + vec2(28.0, 20.0);
-        let bubble = Rect::from_min_size(pos2(below.right() - size.x, state.top() - size.y), size);
-        let name = format!("{}: {text}", words.say(CHANGE));
-        let pressed = press(ui, Id::unique(("waits", &item.id)), bubble, &name, Look::Drawn, theme);
-        let edge = if failure(item).is_some() { theme.danger } else { theme.accent.gamma_multiply(0.6) };
-        dashed(ui, bubble, if pressed.hovered() { theme.accent } else { edge });
-        ui.painter().galley(bubble.min + vec2(14.0, 10.0), said, theme.foreground);
-        if pressed.on_hover_text(words.say(CHANGE)).clicked() {
-            orders.push(Order::Waiting(Wish::Change(item.id.clone())));
-        }
-        bottom = bubble.top() - GAP;
-    }
-    below.top() - bottom - GAP
+    let said = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), place.width());
+    ui.painter().galley(pos2(left - 4.0 - said.size().x, place.center().y - said.size().y / 2.0), said, theme.muted);
 }
 
-fn clamped(view: &View, text: &str, width: f32) -> Arc<Galley> {
-    let format = Theme::text(Face::Text, TEXT_BODY, view.set.theme.foreground);
-    let mut job = egui::text::LayoutJob::single_section(text.into(), format);
-    job.wrap.max_width = width;
+/// Its words, as large as those of a message that was sent: the first lines of them.
+fn clamped(view: &View, text: &str, pictures: usize, width: f32) -> Arc<Galley> {
+    let theme = view.set.theme;
+    let format =
+        TextFormat { line_height: Some(LEADING_READING), ..Theme::text(Face::Text, TEXT_READING, theme.foreground) };
+    let named = Points::default().with(pictures);
+    let mut job = points::paint(text, &named, &format, theme.accent_text, width);
     job.wrap.max_rows = ROWS;
     view.set.job(job)
 }
 
 /// How one stands, and what can be done with it: the buttons are on the right, under its bubble.
-fn under(ui: &Ui, view: &View, written: &Written, number: usize, place: Rect, orders: &mut Vec<Order>) {
+fn under(ui: &Ui, view: &View, (item, number): (&Queued, usize), place: Rect, orders: &mut Vec<Order>) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    let item = &written.queued[number];
     let mut right = place.right() - 13.0;
     let mut small = |mark, name| {
         let id = Id::unique(("waits", &item.id, name));
@@ -124,8 +264,7 @@ fn under(ui: &Ui, view: &View, written: &Written, number: usize, place: Rect, or
     }
     let (said, ink) = match failure(item) {
         Some(why) => (words.fill(NOT_SENT, words.kept(why)), theme.danger),
-        None if item.attachments.is_empty() => return,
-        None => (words.files(item.attachments.len()), theme.muted),
+        None => return,
     };
     let said = set.line(said, Theme::text(Face::Text, TEXT_META, ink), place.width() * 0.7);
     ui.painter().galley(pos2(right + 9.0 - said.size().x, place.center().y - said.size().y / 2.0), said, ink);
@@ -152,4 +291,17 @@ fn dashed(ui: &Ui, bubble: Rect, ink: egui::Color32) {
     rounded_rectangle(&mut path, RoundedRect::new(bubble.shrink(0.5), corners));
     path.extend(path.first().copied());
     ui.painter().extend(Shape::dashed_line(&path, Stroke::new(1.0, ink), 3.0, 3.0));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_of_pictures_has_room_for_how_many_more_there_are() {
+        assert_eq!(
+            [(1, 40.0), (4, 242.0), (4, 241.0), (20, 400.0)].map(|(count, room)| shown(count, room)),
+            [1, 4, 3, 6]
+        );
+    }
 }

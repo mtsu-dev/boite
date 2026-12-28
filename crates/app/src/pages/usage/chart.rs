@@ -74,7 +74,7 @@ pub fn show(form: &mut Form, of: &Of) {
     for nth in (0..summary.days.len()).rev().step_by(every) {
         let name = set.line(words.short_day(summary.days[nth].0, summary.days.len() <= 7), meta.clone(), 90.0);
         let middle = plot.band(nth).center().x;
-        let left = (middle - name.size().x / 2.0).clamp(inside.left(), inside.right() - name.size().x);
+        let left = (middle - name.size().x / 2.0).min(inside.right() - name.size().x).max(inside.left());
         form.ui.painter().galley(pos2(left, place.bottom() - name.size().y), name, theme.muted);
     }
     if let Some(day) = day {

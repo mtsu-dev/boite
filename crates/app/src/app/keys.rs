@@ -1,6 +1,6 @@
 //! What the keyboard does in the window, besides writing.
 
-use super::{App, HOME, Machines, Order, Seat, Shown, View};
+use super::{App, HOME, Machines, Order, Shown, View, late};
 use crate::{
     asks::Verdict,
     chip,
@@ -10,32 +10,38 @@ use crate::{
     },
     desk::sure::Sure,
     export::To,
-    incidents,
+    find, incidents,
     naming::Named,
-    order::needs,
-    pages::{Page, keyboard},
+    pages::{self, Page, keyboard},
     panel::{self, Surface, Wish},
     search::Sought,
     sheet::Setter,
-    store::Request,
+    store::{Conversation, Request},
     terminal::{self, Drawer},
-    texts::{CONNECT, EFFORT, MODEL, PERMISSION},
+    texts::{CONNECT, EFFORT, MODEL, PERMISSION, Text},
     theme::Theme,
     undo, voice,
     welcome::Welcome,
+    zoom::{self, Zoom},
 };
-use api::{
-    ThreadId,
-    threads::{Pin, PinParams, Retitle, ThreadParams},
-};
+use api::threads::{Pin, PinParams, Retitle, ThreadParams};
 use egui::{Context, Event, Key, Modifiers, Popup, Ui};
-use std::collections::HashSet;
+
+const NEEDS_THREAD: Text =
+    Text("Open a conversation to use the terminal.", "Ouvrez une conversation pour utiliser le terminal.");
 
 impl App {
     pub(super) fn keys(&mut self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) {
         self.whip.keys(ui);
+        let records = self.shown == Shown::Settings(Page::Keyboard);
+        let now = self.sidebar.kept.look.zoom;
+        let to = ui.ctx().with_plugin(|zoom: &mut Zoom| {
+            (zoom.records, zoom.wheel) = (records, self.store.chords.wheel());
+            zoom.walk(now)
+        });
+        orders.extend(to.filter(|to| *to != now).map(|to| Order::Set(zoom::KEY, to.into())));
         // A line of the settings that listens has every key, until the page is left.
-        if self.shown == Shown::Settings(Page::Keyboard) && keyboard::listens(ui.ctx()) {
+        if records && keyboard::listens(ui.ctx()).is_some() {
             return;
         }
         // While someone speaks, Escape is about nothing else, wherever the keyboard is.
@@ -66,6 +72,8 @@ impl App {
                 orders.push(Order::TakeBack);
             }
         }
+        let numbered = self.sidebar.numbers(ui.ctx(), &self.view(set));
+        self.sidebar.numbered = numbered;
         let held = terminal::held(ui.ctx());
         if let Some(shell) = held {
             Drawer::keys(ui, &self.view(set), shell, orders);
@@ -77,7 +85,7 @@ impl App {
             orders.push(Order::Panel(Wish::Flip(panel::SAVE.into())));
         }
         // The one of a shell that has the keyboard comes before those of the window.
-        if let Some(id) = self.store.chords.pressed(ui, held.is_some()) {
+        if let Some(id) = self.store.chords.pressed(ui, held.is_some(), self.may(ui.ctx())) {
             orders.push(Order::Run(id.into()));
         }
         if held.is_some() {
@@ -92,22 +100,29 @@ impl App {
         if let Some(tour) = &mut self.welcome {
             tour.keys(ui);
         }
-        // What is written elsewhere has its own keys. Escape takes the focus off before anything is drawn.
-        if self.late.elsewhere {
+        // What is written elsewhere has its own keys. Escape takes the focus off before anything is drawn. A button has
+        // no use for it.
+        let elsewhere = self.late.elsewhere;
+        if elsewhere && (self.late.writes || !escapes || self.find.as_ref().is_some_and(find::Bar::holds)) {
             return;
         }
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
         let covered = self.is_covered(ui.ctx()) || self.sheet.is_some() || Popup::is_any_open(ui.ctx());
-        if !self.late.is_on() {
+        // What it closes comes before the page, or the turn, that is behind.
+        let covered = covered || late::is_to_close(ui.ctx());
+        if !self.late.is_on() && !elsewhere {
             let covered = covered || self.panel.over;
             self.digit(ui, covered, orders);
             self.verdict(ui, covered, orders);
         }
-        let running = self.store.open.as_ref().is_some_and(|open| open.running().is_some());
         if self.panel.over && !covered && pressed(Modifiers::NONE, Key::Escape) {
             orders.push(Order::Panel(Wish::Toggle));
         }
         let page = matches!(self.shown, Shown::Settings(_) | Shown::Activity | Shown::Incidents | Shown::People);
+        // What a page asks goes first, and the page itself takes it away.
+        if page && !covered && pages::is_asked(ui.ctx()) {
+            return;
+        }
         if page && !covered && pressed(Modifiers::NONE, Key::Escape) {
             let stays = match self.shown {
                 Shown::Incidents => incidents::back(ui.ctx()),
@@ -115,32 +130,52 @@ impl App {
                 Shown::Activity => crate::people::folds(ui.ctx()),
                 _ => false,
             };
-            orders.extend((!stays).then_some(Order::Back));
+            let leaves = if matches!(self.shown, Shown::Settings(_)) { Order::Leave } else { Order::Back };
+            orders.extend((!stays).then_some(leaves));
         }
-        let kept = self.composer.keeps_escape(self.shown);
-        if running && !covered && !kept && pressed(Modifiers::NONE, Key::Escape) {
+        // What is asked is not thrown away with the turn by a habit, and a machine that is away would hear of it too late.
+        let answers = self.shown.thread().and_then(|thread| self.composer.asked(&self.store, thread));
+        let kept = self.composer.keeps_escape(self.shown)
+            || !self.store.connected
+            || answers.is_some_and(|asked| asked.question().is_some());
+        let works = self.store.open.as_ref().is_some_and(Conversation::is_going);
+        if works && !covered && !kept && pressed(Modifiers::NONE, Key::Escape) {
             orders.push(Order::Stop);
         }
     }
 
     /// Does what one of the commands is for, by its name.
     pub(super) fn run(&mut self, ctx: &Context, id: &str) -> Option<()> {
+        if self.uncovers(ctx, id) { Some(()) } else { self.does(ctx, id, false) }
+    }
+
+    /// The same, where the conversation that it is about is on screen. One that just came there has its panel opened,
+    /// and never closed.
+    pub(super) fn does(&mut self, ctx: &Context, id: &str, came: bool) -> Option<()> {
         let set = Setter { ctx, theme: &Theme::of(ctx), words: self.words };
         let view = self.view(&set);
-        let panel = |surface| Order::Panel(Wish::Key(surface));
+        let panel = |surface| Order::Panel(if came { Wish::Show(surface) } else { Wish::Key(surface) });
+        let under = self.beneath(&view);
         let theme = |name: &str| Order::Set("window.look.theme", name.into());
         let order = match id {
-            "new-thread" => Order::Show(view.next()?),
+            "new-thread" => Order::Show(under.next()?).on(under.seat),
+            // The keys that opened it close it.
+            "palette" if self.search.as_ref().is_some_and(|search| !search.is_of_homes()) => {
+                self.search = None;
+                return Some(());
+            }
             "palette" => Order::Seek(Sought::Conversation),
             "add-project" => Order::Browse(None),
+            // Asked for again, the page the person is on stays.
+            "settings" if matches!(self.shown, Shown::Settings(_)) => return None,
             "settings" => Order::Setting(Page::Home, None),
             "appearance" => Order::Setting(Page::Appearance, None),
             "archived" => Order::Setting(Page::Archived, None),
             "keyboard" => Order::Setting(Page::Keyboard, None),
             "task-manager" => Order::Setting(Page::Tasks, None),
             "pair" => Order::Setting(Page::Machines, Some(CONNECT.0)),
-            "import-session" => Order::Import(view.project()?),
-            "export-thread" => Order::Export(self.shown.thread()?, To::File),
+            "import-session" => Order::Import(under.project()?).on(under.seat),
+            "export-thread" => Order::Export(under.shown.thread()?, To::File).on(under.seat),
             "providers" => Order::Setting(Page::Accounts, None),
             "theme-dark" => theme("dark"),
             "theme-light" => theme("light"),
@@ -150,7 +185,7 @@ impl App {
                 self.welcome = Some(Welcome::called(ctx.memory(|memory| memory.focused())));
                 // It stands beside a conversation, and not beside the page that has the button.
                 if matches!(self.shown, Shown::Settings(_)) {
-                    self.back();
+                    self.leave_pages();
                 }
                 return Some(());
             }
@@ -171,21 +206,28 @@ impl App {
             "region-next" | "region-previous" => return self.leap(ctx, id == "region-next"),
             _ if id.ends_with("-previous") || id.ends_with("-next") => return self.step(ctx, id),
             _ if id.starts_with("thread-") => {
-                let nth = id.strip_prefix("thread-")?.parse::<usize>().ok()?;
-                let (seat, thread) = *self.sidebar.rows(&view).get(nth.checked_sub(1)?)?;
+                let (seat, thread) = self.sidebar.at(&view, id.strip_prefix("thread-")?.parse().ok()?)?;
                 Order::Show(Shown::Thread(thread)).on(seat)
             }
             "changes" => panel(Surface::Changes),
             "files" => panel(Surface::Files),
-            "browser" => panel(Surface::Browser),
+            // It is only ever opened: a page is closed as a tab is.
+            "browser" => Order::Panel(Wish::Show(Surface::Browser)),
             "tasks" => panel(Surface::Tasks),
             "subagents" => panel(Surface::Agents),
             "trace" => panel(Surface::Trace),
             "panel" => Order::Panel(Wish::Toggle),
             "close-surface" => Order::Panel(Wish::Shut),
+            // The key would do nothing at all: it says what it needs.
+            "terminal" if self.shown.thread().is_none() => {
+                self.store.problems.say(self.words.say(NEEDS_THREAD));
+                return Some(());
+            }
             "terminal" => Order::Terminal(terminal::Wish::Toggle),
+            // A new conversation has nothing to find in yet: there the same keys choose its project.
+            "find" if self.shown.draft().is_some() => Order::Seek(Sought::Project),
             "rename" if let Some(order) = self.sidebar.names(ctx, &view) => order,
-            id => self.of_thread(&view, id)?,
+            id => self.of_thread(&under, id)?,
         };
         // The settings open on this computer, whichever machine is in front.
         let opens = matches!(order, Order::Setting(..)) && !matches!(self.shown, Shown::Settings(_));
@@ -208,17 +250,19 @@ impl App {
 
     /// The same for what changes the conversation on screen.
     fn of_thread(&self, view: &View, id: &str) -> Option<Order> {
-        let thread = self.store.thread(self.shown.thread()?)?;
+        let thread = view.thread()?;
         let thread_id = thread.id;
-        Some(match id {
+        let order = match id {
             "find" => Order::FindHere,
             "pin" => Order::tell::<Pin>(PinParams { thread_id, pinned: Some(!thread.pinned) }),
             "rename" => Order::Name(Named::Title(thread_id), thread.title.clone()),
             "retitle" => Order::tell::<Retitle>(ThreadParams { thread_id }),
             "archive" => undo::put_away(view, thread, false),
-            "copy-answer" => Order::Copy(self.store.open.as_ref()?.answer()?),
+            "copy-answer" => Order::Copy(self.store.open.as_ref()?.answer(thread.agent_session_id.is_some())?),
             _ => return None,
-        })
+        };
+        // A page can cover one of another machine.
+        Some(if view.seat == self.hub.seat { order } else { order.on(view.seat) })
     }
 
     /// Sends what is written, and begins another conversation in the same project.
@@ -261,7 +305,11 @@ impl App {
         let Some(typed) = ui.input(|input| input.events.iter().find_map(digit)) else {
             return;
         };
-        let asked = self.question().filter(|asked| !self.composer.is_folded(asked));
+        // One of a subagent has them while the keyboard is nowhere: the box is not to answer it.
+        let writes = ui.memory(|memory| memory.has_focus(composer::field()));
+        let thread = self.shown.thread().filter(|thread| !self.composer.is_folded(*thread));
+        let asked = self.question().filter(|asked| thread == Some(asked.thread_id) || (thread.is_some() && !writes));
+        let asked = asked.filter(|asked| composer::is_plain(asked));
         let option = asked.and_then(|asked| asked.options.get(typed - 1));
         let Some(option) = option.filter(|_| !covered && self.composer.is_blank(self.shown)) else {
             return;
@@ -273,7 +321,7 @@ impl App {
     /// The box lends its keys to the call that waits, as long as nothing is written. One that is held down says nothing:
     /// it was pressed for something else.
     fn verdict(&self, ui: &Ui, covered: bool, orders: &mut Vec<Order>) {
-        let asked = self.shown.thread().and_then(|thread| self.store.request(thread));
+        let asked = self.shown.thread().and_then(|thread| self.composer.asked(&self.store, thread));
         let Some(Request::Permission(asked)) = asked else {
             return;
         };
@@ -289,36 +337,5 @@ impl App {
         };
         ui.input_mut(|input| input.events.retain(|event| said(event).is_none()));
         orders.push(verdict.on(asked));
-    }
-
-    /// The conversation before this one or after it: in the list, among those that wait for the person, or that of
-    /// another project.
-    fn step(&mut self, ctx: &Context, id: &str) -> Option<()> {
-        let (among, way) = id.rsplit_once('-')?;
-        let set = &Setter { ctx, theme: &Theme::of(ctx), words: self.words };
-        let view = self.view(set);
-        let mut threads = self.sidebar.rows(&view);
-        let from = self.shown.thread().map(|thread| (self.hub.seat, thread));
-        let of = |(seat, id): (Seat, ThreadId)| view.machines.store(seat)?.thread(id)?.project_id;
-        let waits = |(seat, id): (Seat, ThreadId)| {
-            let store = view.machines.store(seat);
-            store.is_some_and(|store| store.thread(id).is_some_and(needs) || store.request(id).is_some())
-        };
-        let mut seen = HashSet::new();
-        match among {
-            "waiting" => threads.retain(|id| Some(*id) == from || waits(*id)),
-            // The one on screen stands for its project, the first of the list for each of the others.
-            "project" => threads.retain(|id| match from.map(of) {
-                Some(here) if here == of(*id) => Some(*id) == from,
-                _ => seen.insert(of(*id)),
-            }),
-            _ => {}
-        }
-        let by = if way == "next" { 1 } else { -1 };
-        let here = threads.iter().position(|thread| Some(*thread) == from);
-        let to = here.map_or(0, |here| (here as isize + by).rem_euclid(threads.len() as isize) as usize);
-        let (seat, thread) = *threads.get(to)?;
-        self.head(seat, Shown::Thread(thread));
-        Some(())
     }
 }

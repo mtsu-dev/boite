@@ -24,13 +24,17 @@ pub struct Field<'a> {
     pub secret: bool,
     /// It has several lines.
     pub tall: bool,
+    /// It has no ground of its own: it is on one already.
+    pub bare: bool,
     /// Only Enter takes what is written, or a button that reads it with [`Form::held`]. Leaving the field keeps it there.
     pub stays: bool,
+    /// Drawn before what is written.
+    pub sign: Option<char>,
 }
 
 impl Default for Field<'_> {
     fn default() -> Self {
-        Self { wide: 280.0, hint: "", unit: "", secret: false, tall: false, stays: false }
+        Self { wide: 280.0, hint: "", unit: "", secret: false, tall: false, bare: false, stays: false, sign: None }
     }
 }
 
@@ -50,8 +54,17 @@ impl Form<'_> {
     /// A field as wide as the page, with its name over it.
     fn under(&mut self, name: &str, about: &str, value: &str, look: Field) -> Option<String> {
         self.line(name, about, 0.0);
-        let place = self.more(16.0 + if look.tall { 96.0 } else { CONTROL });
+        // It has room for all that is in it: what does not fit would go on over the lines under it.
+        let tall = if look.tall { self.tall(self.held(name).unwrap_or(value), self.wide()).max(96.0) } else { CONTROL };
+        let place = self.more(16.0 + tall);
         self.write(place.with_max_y(place.bottom() - 16.0), name, value, look)
+    }
+
+    /// How tall a field this wide is with this in it.
+    pub fn tall(&self, text: &str, wide: f32) -> f32 {
+        let font = Theme::text(Face::Text, TEXT_BODY, self.view.set.theme.foreground).font_id;
+        let said = self.ui.painter().layout(text.into(), font, self.view.set.theme.foreground, wide - 24.0);
+        said.size().y + 20.0
     }
 
     /// A field at the end of a line. Gives what was written once the person is done with it: by Enter, or by leaving
@@ -81,13 +94,15 @@ impl Form<'_> {
         }
         let mut text = self.written.get(&id).cloned().unwrap_or_else(|| value.into());
         let edge = if held { theme.composer_focus } else { theme.edge };
-        self.ui.painter().rect(
-            place,
-            RADIUS_MD,
-            theme.surface_2,
-            Theme::hairline(theme.surface_2.blend(edge)),
-            StrokeKind::Inside,
-        );
+        if !look.bare {
+            self.ui.painter().rect(
+                place,
+                RADIUS_MD,
+                theme.surface_2,
+                Theme::hairline(theme.surface_2.blend(edge)),
+                StrokeKind::Inside,
+            );
+        }
         let middle = Theme::text(Face::Text, TEXT_BODY, theme.foreground);
         let edit = if look.tall { TextEdit::multiline(&mut text) } else { TextEdit::singleline(&mut text) };
         let edit = edit
@@ -98,10 +113,16 @@ impl Form<'_> {
             .password(look.secret)
             .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 8)));
         let inside = if look.tall { place.shrink2(vec2(0.0, 2.0)) } else { place };
+        let inside = inside.with_min_x(inside.left() + if look.sign.is_some() { 22.0 } else { 0.0 });
+        if let Some(sign) = look.sign {
+            let sign = self.view.set.icon(sign, 15.0, theme.muted);
+            let at = pos2(place.left() + 11.0, place.center().y - sign.size().y / 2.0);
+            self.ui.painter().galley(at, sign, theme.muted);
+        }
         let said = {
             let align = if look.tall { egui::Align2::LEFT_TOP } else { egui::Align2::LEFT_CENTER };
             // The page goes on under the line, not under the field.
-            self.ui.place(inside, edit.desired_width(place.width()).min_size(inside.size()).align(align))
+            self.ui.place(inside, edit.desired_width(inside.width()).min_size(inside.size()).align(align))
         };
         said.widget_info(|| match look {
             Field { secret: true, .. } => WidgetInfo { role: Role::PasswordInput, ..named(name, "") },
@@ -115,8 +136,9 @@ impl Form<'_> {
             return None;
         }
         let [enter, escape] = [Key::Enter, Key::Escape].map(|key| self.ui.input(|input| input.key_pressed(key)));
-        let written = match look.stays && !escape {
-            // It is there until the core took it: what is refused can be written again.
+        let written = match look.stays && (look.tall || !escape) {
+            // It is there until the core took it: what is refused can be written again. A long one is given up by its own
+            // button, and not by Escape.
             true => self.written.get(&id).filter(|_| enter).cloned(),
             false => self.written.remove(&id),
         };

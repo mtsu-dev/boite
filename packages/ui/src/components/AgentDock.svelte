@@ -12,6 +12,7 @@
   import { inStrip } from '../lib/one-status';
   import { openAgent } from '../lib/open-agent';
   import { wordFit } from '../lib/word-fit';
+  import { isLive, runProgress, stepsLabel, workflowSteps } from '../lib/workflow-view';
 
   let { store, threadId, turn = false, open = false, ontoggle }: {
     store: Store;
@@ -24,19 +25,25 @@
   } = $props();
   /**
    * The strip's line above the composer while this thread waits on work it
-   * sent (`ComposerFoot`): one framed pill, a spinner, the model mark of each
-   * subagent (their names in its tooltip), "Waiting on 4 subagents", how long
-   * the oldest has run, a shortcut to the Subagents tab and a Stop that names
-   * what it stops. The same on a desktop and a phone. A tap unfolds one row per run,
-   * with its mark, title, model, effort and time. A persistent agent's
-   * memory pass is the core's upkeep, not work it sent.
+   * sent (`ComposerFoot`): one framed pill, a spinner, one mark for each
+   * provider at work (the names in its tooltip), "Waiting on 4 subagents", or
+   * the name of the only one, how long the oldest has run, a shortcut to the
+   * Subagents tab and a Stop that names what it stops. The same on a desktop
+   * and a phone. A tap unfolds one row per run, with its mark, title, model,
+   * effort and time, a workflow's steps under its own row. The number is the
+   * badge's (`workingChildren`): a workflow's steps count, the workflow does
+   * not. A persistent agent's memory pass is the core's upkeep, not work it sent.
    */
   // The team and the runs are the root conversation's: a subagent's own line counts only the ones it sent, never itself, its siblings or the root's runs.
   let root = $derived((store.delegation?.rootThreadId ?? threadId) === threadId);
   let active = $derived((store.delegation?.agents ?? []).filter(agent => inStrip(store, agent) && (root || agent.thread.parentThreadId === threadId)));
   // A provider's own subagents and a command's agents: they are waited on too.
   let native = $derived(root ? (store.delegation?.nativeAgents ?? []).filter(agent => agent.status === 'running') : []);
-  let runs = $derived(store.workflowsOf(threadId).filter(run => run.status === 'running' && run.rootThreadId === threadId));
+  /** The steps at work of each workflow, by run: subagents like the others, which the core leaves out of the team's list. */
+  let steps = $derived(new Map(store.workflowsOf(threadId).filter(run => run.rootThreadId === threadId).map(run => [run.id, workflowSteps(store, run)])));
+  /** The running workflows, and one paused or ended whose step still works: that step is waited on too. */
+  let runs = $derived(store.workflowsOf(threadId).filter(run => run.rootThreadId === threadId && (run.status === 'running' || !!steps.get(run.id)?.length)));
+  let live = $derived(runs.filter(isLive));
 
   // Once this conversation is the open one, and again when the machine is back; the full
   // conversation replacing the row a click drew is no reason to ask.
@@ -53,43 +60,47 @@
     });
   });
 
-  let agents = $derived(active.length + native.length);
+  let agents = $derived(active.length + native.length + [...steps.values()].reduce((sum, of) => sum + of.length, 0));
   let count = $derived(agents + runs.length);
-  let working = $derived(count === 0 ? strings.chat.working : !runs.length
-    ? (agents === 1 ? strings.delegation.waitingOne : fill(strings.delegation.waiting, { count: String(agents) }))
-    : !agents ? (runs.length === 1 ? strings.delegation.waitingWorkflowOne : fill(strings.delegation.waitingWorkflows, { count: String(runs.length) }))
-    : fill(strings.delegation.waitingMixed, { count: String(count) }));
-  /** Each run once, the way to its own view when it has one. */
   // A provider's own subagent runs on the thread's provider; a workflow has no model of its own (`provider: null`, its glyph).
   let own = $derived(store.rowOf(threadId)?.providerId ?? store.openThread?.providerId ?? null);
-  /** A child waiting on the user stands out in its row, as on the chat's card and in the panel. */
+  /** A child waiting on the user stands out in its row, as on the chat's card and in the panel, and comes first. */
   let asking = $derived(askingAgents(store, active));
-  let items = $derived([
-    ...active.map(agent => {
-      const { thread } = agent;
+  type Item = { id: string; name: string; provider: string | null; model: string | null; effort: string | null; asking: boolean; since: number; open: (() => void) | null; state?: string; run?: boolean; of?: string };
+  const first = (a: Item, b: Item): number => Number(b.asking) - Number(a.asking);
+  /** Each workflow with its steps under it, then the loose ones: each once, the way to its own view when it has one. */
+  let items = $derived<Item[]>([
+    ...runs.flatMap((run): Item[] => [
+      { id: run.id, name: run.name, provider: null, model: null, effort: null, asking: false, since: run.createdAt, run: true, state: stepsLabel(runProgress(run)), open: () => { store.panel.openWorkflow(run.id); } },
+      ...(steps.get(run.id) ?? []).map((step): Item => ({ ...step, of: run.name, open: () => { store.panel.openWorkflow(run.id); } })).sort(first)
+    ]),
+    ...active.map((agent): Item => {
+      const { thread } = agent, progress = agentProgress(agent);
       return {
         id: thread.id, name: thread.title, ...agentModel(store, agent), asking: asking.has(thread.id),
-        since: agentProgress(agent).startedAt,
+        since: progress.startedAt, state: progress.status === 'background' ? strings.delegation.waitingStatus : undefined,
         open: () => openAgent(store, agent)
       };
-    }),
-    ...native.map(agent => ({ id: agent.id, name: agent.name ?? agent.task ?? agent.id, provider: own, model: agent.model, effort: agent.effort, asking: false, since: agent.startedAt, open: null })),
-    ...runs.map(run => ({ id: run.id, name: run.name, provider: null, model: null, effort: null, asking: false, since: run.createdAt, open: () => { store.panel.openWorkflow(run.id); } }))
+    }).sort(first),
+    ...native.map((agent): Item => ({ id: agent.id, name: agent.name ?? agent.task ?? agent.id, provider: own, model: agent.model ?? null, effort: agent.effort ?? null, asking: false, since: agent.startedAt, open: null }))
   ]);
-  let names = $derived(items.map(item => item.name).join(', '));
-  /** The marks the pill holds before "+N". */
-  const MARKS = 5;
-  let marks = $derived(items.slice(0, MARKS));
+  /** Those the words count: every subagent, or the workflows that have none at work yet. */
+  let counted = $derived(items.filter(item => !agents || !item.run));
+  let names = $derived(counted.map(item => item.name).join(', '));
+  let working = $derived(count === 0 ? strings.chat.working : counted.length === 1 ? counted[0]!.of ?? counted[0]!.name
+    : fill(agents ? strings.delegation.waiting : strings.delegation.waitingWorkflows, { count: String(counted.length) }));
+  /** One mark for each provider: four marks of the same one say no more than the number beside them. */
+  let marks = $derived([...new Set(counted.map(item => item.provider))]);
   let since = $derived(items.length ? Math.min(...items.map(item => item.since)) : null);
 
   // A provider's subagent ends with the turn that runs it; a command's agent follows its own process, which Stop never kills.
   let inTurn = $derived((turn || native.some(agent => agent.source !== 'process')) && store.openThread?.id === threadId);
   /** The machine is out of reach: the line is what it last ran, still, and nothing here can stop it. */
   let away = $derived(machineAway(store));
-  let stoppable = $derived(!away && (active.length + runs.length > 0 || inTurn));
+  let stoppable = $derived(!away && (active.length + live.length > 0 || inTurn));
   /** Stop's words say its reach, its tooltip the rest: the turn alone, the turn and what it waits on, or only the work it sent. */
   let stopKey = $derived<'stopAgent' | 'stopAll' | 'stopSent' | 'stopSubagents' | 'stopWorkflows'>(inTurn ? (count ? 'stopAll' : 'stopAgent')
-    : active.length && runs.length ? 'stopSent' : active.length ? 'stopSubagents' : 'stopWorkflows');
+    : active.length && live.length ? 'stopSent' : active.length ? 'stopSubagents' : 'stopWorkflows');
 
   let drawn = $derived(count > 0 || (turn && !away));
   /** Something to unfold: the runs one per row. */
@@ -101,16 +112,16 @@
     if (stopping) return;
     // A run's Stop asks first in its header: stopping every run from here is no easier. Focused first, the button gets
     // the focus back when the dialog closes (a click does not focus it in WebKit), not the composer and its Escape.
-    if (runs.length) {
+    if (live.length) {
       (event.currentTarget as HTMLButtonElement).focus();
-      const title = runs.length === 1 ? fill(strings.workflow.stopTitle, { name: runs[0]!.name }) : fill(strings.workflow.stopTitleMany, { count: String(runs.length) });
+      const title = live.length === 1 ? fill(strings.workflow.stopTitle, { name: live[0]!.name }) : fill(strings.workflow.stopTitleMany, { count: String(live.length) });
       if (!await confirm.ask({ title, body: strings.workflow.stopBody, confirmLabel: strings.composer[stopKey], cancelLabel: strings.common.cancel, danger: true })) return;
     }
     stopping = true;
     try {
       await Promise.all([
         ...(root ? (active.length ? [store.stopDelegatedAgent()] : []) : active.map(agent => store.stopDelegatedAgent(agent.thread.id))),
-        ...runs.map(run => store.controlWorkflow(run, 'stop')),
+        ...live.map(run => store.controlWorkflow(run, 'stop')),
         ...(inTurn ? [store.stop()] : [])
       ]);
     } finally { stopping = false; }
@@ -120,9 +131,10 @@
 {#snippet words()}
   <span class="spin"><Spinner size={12} stale={away} /></span>
   {#if !open && marks.length}
-    <span class="marks" data-testid="agent-dock-names" title={names}>{#each marks as item (item.id)}<span class="logo" aria-hidden="true">{#if item.provider}<ProviderLogo providerId={item.provider} size={13} />{:else}<Workflow size={12} strokeWidth={1.75} />{/if}</span>{/each}{#if items.length > marks.length}<span class="more ui-label" aria-hidden="true">+{items.length - marks.length}</span>{/if}<span class="visually-hidden">{names}</span></span>
+    <span class="marks" data-testid="agent-dock-names" title={names}>{#each marks as provider (provider)}<span class="logo" data-testid="agent-dock-mark" aria-hidden="true">{#if provider}<ProviderLogo providerId={provider} size={13} />{:else}<Workflow size={12} strokeWidth={1.75} />{/if}</span>{/each}{#if counted.length > 1}<span class="visually-hidden">{names}</span>{/if}</span>
   {/if}
   <span class="label ui-label" data-testid="agent-dock-label" use:wordFit={working}></span>
+  {#if !open && counted.some(item => item.asking)}<span class="asking" data-testid="agent-dock-asks" role="img" aria-label={strings.delegation.rowState.asking} title={strings.delegation.rowState.asking}></span>{/if}
   {#if since !== null && !away}<span class="since" aria-hidden="true">·</span><span class="since"><Elapsed startedAt={since} finishedAt={null} active /></span>{/if}
 {/snippet}
 
@@ -130,6 +142,7 @@
   <span class="logo" aria-hidden="true">{#if item.provider}<ProviderLogo providerId={item.provider} size={13} />{:else}<Workflow size={12} strokeWidth={1.75} />{/if}</span>
   <span class="details">
     <span class="words" data-text={item.name} use:wordFit={item.name}></span>
+    {#if item.state}<span class="model ui-label" data-testid="agent-dock-state">{item.state}</span>{/if}
     {#if item.model}<span class="model ui-label" data-testid="agent-dock-model">{item.model}</span>{/if}
     {#if item.effort}<span class="effort ui-label" data-testid="agent-dock-effort" title={fill(strings.delegation.effortTitle, { level: item.effort })}>{item.effort}</span>{/if}
   </span>
@@ -142,7 +155,7 @@
   {#if open && items.length}
     <ul class="runs" data-testid="agent-dock-rows">
       {#each items as item (item.id)}
-        <li class="foot-row run">
+        <li class="foot-row run" class:step={item.of}>
           {#if item.open}
             <button type="button" class="ghost open" data-testid="agent-dock-row" title={item.name} onclick={item.open}>{@render runRow(item)}</button>
           {:else}<span class="open" data-testid="agent-dock-row" title={item.name}>{@render runRow(item)}</span>{/if}
@@ -189,7 +202,6 @@
   .marks { display: inline-flex; align-items: center; flex: none; }
   .logo { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: var(--radius-full); background: var(--color-surface-3); box-shadow: 0 0 0 1.5px var(--color-surface); color: var(--color-muted-foreground); }
   .marks .logo + .logo { margin-left: -5px; }
-  .more { margin-left: 4px; color: var(--color-subtle); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   /* Stop always fits: on a narrow row the label gives way first, cut between words on the line it stood on
      (lib/word-fit.ts keeps its whole text in the box). A block: a flex box takes no `text-box`, and its cut stood 5 px too high. */
   .label { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; font-weight: 500; }
@@ -202,6 +214,9 @@
   @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) { @container dock (max-width: 700px) { :global(html:lang(fr)) .view .ui-label { display: none; } } }
   /* On a phone's line of their own the two do not fit the narrowest screens in French: View gives up its words there too. */
   @container dock (max-width: 330px) { :global(html:lang(fr)) .view .ui-label { display: none; } }
+  /* The time gives way before the count is cut: it is on each row once unfolded. */
+  @container dock (max-width: 500px) { .pill > .since { display: none; } }
+  @container dock (max-width: 600px) { :global(html:lang(fr)) .pill > .since { display: none; } }
   .pill > :global(svg.chevron) { flex: none; color: var(--color-subtle); transition: transform var(--motion-duration) var(--motion-curve); }
   .pill > :global(svg.turned) { transform: rotate(180deg); }
   @media (prefers-reduced-motion: reduce) { button.pill, .pill > :global(svg.chevron) { transition: none; } }
@@ -212,6 +227,8 @@
      window, so the message box stays in view; the half row says the list scrolls. */
   .runs { display: flex; flex-direction: column; max-height: min(calc(var(--control) * 4.5 + 4px), 25cqh); margin: 0; padding: 4px 0 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: var(--color-background); list-style: none; }
   li.foot-row.run { flex: none; height: auto; padding-left: 4px; }
+  /* A workflow's step stands under its name. */
+  li.foot-row.run.step { padding-left: 24px; }
   .open { display: flex; flex: 1 1 auto; gap: 8px; min-width: 0; height: var(--control); padding: 0 8px; align-items: center; justify-content: flex-start; border: none; border-radius: var(--radius-sm); color: var(--color-muted-foreground); font: inherit; }
   .open .logo { box-shadow: none; }
   @media (hover: hover) { button.open:hover { background: var(--color-surface-2); color: var(--color-foreground); } }

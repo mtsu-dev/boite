@@ -13,7 +13,7 @@ mod texts;
 mod theirs;
 
 pub use boxes::Left;
-pub use rest::{Carried, DISMISSED, FOLDS, OLD_STARS, PRESENCE, STARS};
+pub use rest::{Carried, DISMISSED, GLASS, OLD_STARS, PRESENCE, STARS};
 
 use super::{Kept, take};
 use api::ThreadId;
@@ -59,6 +59,23 @@ pub(super) fn over(kept: Kept, folder: &Path) -> Kept {
         part(&mut old);
     }
     Carried::leave(folder, old.rest);
+    serde_json::from_value(old.whole).unwrap_or(kept)
+}
+
+/// The hue of the accent that was chosen before, in degrees.
+pub(super) fn hue(folder: &Path) -> Option<u16> {
+    looks::hue(choices(&folder.join(FILE))?.get(looks::ACCENT)?)
+}
+
+/// What an earlier window left where it was: the order of the machines, and the folds of categories by their names.
+pub(super) fn mend(kept: Kept, folder: &Path) -> Kept {
+    let Some(choices) = choices(&folder.join(FILE)) else {
+        return kept;
+    };
+    let whole = serde_json::to_value(&kept).unwrap_or_default();
+    let mut old = Old { folder: folder.into(), choices, whole, rest: BTreeMap::new() };
+    before::order(&mut old);
+    list::shut(&mut old);
     serde_json::from_value(old.whole).unwrap_or(kept)
 }
 

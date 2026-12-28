@@ -1,5 +1,6 @@
-//! The theme Grain: the dark one over a fade from light to black, with the grain of a film above it all. The values are
-//! those of `packages/ui/src/styles/grain.css`, and of its noise in `grain/noise.rs`.
+//! What the window is laid on. Most themes have a plain colour there. Grain is the dark one over a fade from light to
+//! black, with the grain of a film above it all: `packages/ui/src/styles/grain.css`, and its noise in `grain/noise.rs`.
+//! Where the system puts a material behind the window, each ground lets some of it through: `styles/window.css`.
 
 mod noise;
 
@@ -10,9 +11,12 @@ use std::f32::consts::FRAC_PI_2;
 /// `--grain-fade`: where each colour stands on the way from the first corner of the window to the last.
 const FADE: [(f32, Color32); 4] =
     [(0.0, hex(0xd8_d8_de)), (0.28, hex(0x7a_7a_84)), (0.62, hex(0x2a_2a_31)), (1.0, hex(0x05_05_07))];
-/// How much of its own colour each ground has, over the one below.
-const FRAME: f32 = 0.7;
-const CARD: f32 = 0.62;
+/// How much of the fade there is at each of these, over a material.
+const VEIL: [f32; 4] = [0.88, 0.79, 0.67, 0.55];
+/// How much of its own colour each ground has over the one below: the frame, a page and the box.
+const GRAIN: [f32; 3] = [0.7, 0.62, 0.62];
+/// The same over a material, whatever the theme.
+const GLASS: [f32; 3] = [0.8, 0.9, 0.7];
 
 /// What the window is made of: its floor, the pages laid on it, and the box a person writes in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,11 +31,12 @@ fn way(all: Rect, at: Pos2) -> f32 {
     ((at.x - all.left() + at.y - all.top()) / (all.width() + all.height()).max(1.0)).clamp(0.0, 1.0)
 }
 
-/// The colour of the fade there.
-fn fade(way: f32) -> Color32 {
+/// The colour of the fade there, and how much of it there is over a material.
+fn fade(way: f32) -> (Color32, f32) {
     let next = FADE.iter().position(|(stop, _)| *stop >= way).unwrap_or(FADE.len() - 1).max(1);
     let [(from, one), (to, other)] = [FADE[next - 1], FADE[next]];
-    one.lerp_to_gamma(other, (way - from) / (to - from))
+    let part = (way - from) / (to - from);
+    (one.lerp_to_gamma(other, part), VEIL[next - 1] + (VEIL[next] - VEIL[next - 1]) * part)
 }
 
 impl Theme {
@@ -44,25 +49,60 @@ impl Theme {
         }
     }
 
-    /// The colour that a ground shows at this point.
+    /// The colour that a ground shows at this point, but for what comes from behind the window.
     pub fn seen(&self, ctx: &Context, ground: Ground, at: Pos2) -> Color32 {
-        if self.grain { self.over(ground, way(ctx.content_rect(), at)) } else { self.made(ground) }
+        self.over(ground, way(ctx.content_rect(), at))
     }
 
     fn over(&self, ground: Ground, way: f32) -> Color32 {
-        let mut seen = fade(way).lerp_to_gamma(self.frame, FRAME);
-        for above in [Ground::Page, Ground::Box] {
+        let shares = match (self.glass, self.grain) {
+            (true, _) => GLASS,
+            (_, true) => GRAIN,
+            _ => return self.made(ground),
+        };
+        let floor = match (fade(way), self.glass) {
+            _ if !self.grain => self.frame,
+            ((ink, _), false) => ink,
+            ((ink, share), true) => self.frame.lerp_to_gamma(ink, share),
+        };
+        let mut seen = floor.lerp_to_gamma(self.frame, shares[0]);
+        for (above, share) in [(Ground::Page, shares[1]), (Ground::Box, shares[2])] {
             if above == ground || ground == Ground::Box {
-                seen = seen.lerp_to_gamma(self.made(above), CARD);
+                seen = seen.lerp_to_gamma(self.made(above), share);
             }
         }
         seen
     }
 
-    /// Paints a ground. It hides what is under it, in this theme as in the others.
-    pub fn ground(&self, ctx: &Context, ground: Ground, rect: Rect, round: u8) -> Shape {
+    /// What the frame paints over a material: a veil of its own, with the fade below.
+    fn veil(&self, way: f32) -> Color32 {
+        let own = self.frame.gamma_multiply(GLASS[0]);
         if !self.grain {
-            return Shape::rect_filled(rect, round, self.made(ground));
+            return own;
+        }
+        let (ink, share) = fade(way);
+        ink.gamma_multiply(share).blend(own)
+    }
+
+    /// Paints a ground where nothing was drawn yet but the one below. The frame and a page let a material through them;
+    /// the box a person writes in hides what is behind it, or a scene would be read between their words.
+    pub fn ground(&self, ctx: &Context, ground: Ground, rect: Rect, round: u8) -> Shape {
+        match ground {
+            Ground::Frame if self.glass => self.laid(ctx, rect, round, |way| self.veil(way)),
+            Ground::Page if self.glass => Shape::rect_filled(rect, round, self.background.gamma_multiply(GLASS[1])),
+            _ => self.cover(ctx, ground, rect, round),
+        }
+    }
+
+    /// The same over what it has to hide.
+    pub fn cover(&self, ctx: &Context, ground: Ground, rect: Rect, round: u8) -> Shape {
+        self.laid(ctx, rect, round, |way| self.over(ground, way))
+    }
+
+    /// A rectangle in the ink that each point has on the way of the fade, or in one ink without it.
+    fn laid(&self, ctx: &Context, rect: Rect, round: u8, ink: impl Fn(f32) -> Color32) -> Shape {
+        if !self.grain {
+            return Shape::rect_filled(rect, round, ink(0.0));
         }
         let all = ctx.content_rect();
         let line = cut(&outline(rect, f32::from(round)), all);
@@ -71,15 +111,14 @@ impl Theme {
         for stops in FADE.windows(2) {
             let first = mesh.vertices.len() as u32;
             let between = line.iter().filter(|(_, _, way)| (stops[0].0..=stops[1].0).contains(way));
-            between.for_each(|(at, _, way)| mesh.colored_vertex(*at, self.over(ground, *way)));
+            between.for_each(|(at, _, way)| mesh.colored_vertex(*at, ink(*way)));
             let last = mesh.vertices.len() as u32;
             (first + 2..last).for_each(|next| mesh.add_triangle(first, next - 1, next));
         }
         // Its edge is as soft as that of a drawn one.
         let first = mesh.vertices.len() as u32;
         for (at, out, way) in &line {
-            let color = self.over(ground, *way);
-            mesh.colored_vertex(*at, color);
+            mesh.colored_vertex(*at, ink(*way));
             mesh.colored_vertex(*at + *out / ctx.pixels_per_point(), Color32::TRANSPARENT);
         }
         let around = line.len() as u32 * 2;
@@ -154,13 +193,41 @@ mod tests {
 
     #[test]
     fn the_fade_has_its_colours_where_the_style_sheet_puts_them() {
-        assert_eq!(FADE.map(|(stop, _)| fade(stop)), FADE.map(|(_, color)| color));
+        assert_eq!(FADE.map(|(stop, _)| fade(stop).0), FADE.map(|(_, color)| color));
         let all = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
         assert_eq!([all.min, all.max, all.center()].map(|at| way(all, at)), [0.0, 1.0, 0.5]);
         // The light corner of the window, under the frame that has 70 % of its own colour.
         let theme = Theme { grain: true, ..*Theme::plain(true, super::super::ACCENT) };
         assert_eq!(theme.over(Ground::Frame, 0.0), Color32::from_rgb(67, 67, 71));
         assert_eq!(theme.over(Ground::Page, 1.0), Color32::from_rgb(12, 12, 15));
+    }
+
+    /// `color-mix(in oklab, …, transparent)` of `window.css` and the fade of `grain.css`, as a browser makes them.
+    #[test]
+    fn the_frame_and_the_pages_let_a_material_through_them() {
+        let ctx = Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(80.0, 40.0));
+        let ink = |theme: &Theme, ground| match theme.ground(&ctx, ground, rect, 0) {
+            Shape::Rect(rect) => rect.fill,
+            Shape::Mesh(mesh) => mesh.vertices[0].color,
+            other => panic!("{other:?}"),
+        };
+        for dark in [true, false] {
+            let plain = *Theme::plain(dark, super::super::ACCENT);
+            let glass = Theme { glass: true, ..plain };
+            assert_eq!([Ground::Frame, Ground::Page].map(|one| ink(&plain, one)), [plain.frame, plain.background]);
+            assert_eq!(ink(&glass, Ground::Frame), plain.frame.gamma_multiply(0.8));
+            assert_eq!(ink(&glass, Ground::Page), plain.background.gamma_multiply(0.9));
+            // What a person writes in, and what covers something, hides it.
+            assert_eq!(ink(&glass, Ground::Box).a(), 255);
+            let Shape::Rect(cover) = glass.cover(&ctx, Ground::Page, rect, 0) else { panic!("no rectangle") };
+            assert_eq!(cover.fill.a(), 255);
+        }
+        // Under the light corner of the fade less of the desktop is left: 80 % of the frame, over 88 % of the fade.
+        let grain = Theme { grain: true, glass: true, ..*Theme::plain(true, super::super::ACCENT) };
+        let [light, dark] = [0.0, 1.0].map(|way| grain.veil(way));
+        assert!((248..=250).contains(&light.a()) && (231..=233).contains(&dark.a()), "{light:?} {dark:?}");
+        assert!(light.r() > dark.r());
     }
 
     #[test]

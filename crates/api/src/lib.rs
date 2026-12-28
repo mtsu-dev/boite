@@ -64,6 +64,7 @@ pub mod mobiles;
 pub mod mochi_settings;
 pub mod mochis;
 pub mod moves;
+pub mod named;
 pub mod notebooks;
 pub mod panel;
 pub mod panel_apps;

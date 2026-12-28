@@ -76,6 +76,17 @@ describe.each([
     expect(ratio(token(scope, ink!), token(scope, '--color-live'))).toBeGreaterThanOrEqual(4.5);
   });
 
+  test('the figure of a limit clears 4.5:1 on every ground, green, yellow and red', () => {
+    const mixed = (one: string, other: string, share: number) => '#' + [1, 3, 5].map((at) =>
+      Math.round(parseInt(one.slice(at, at + 2), 16) * share + parseInt(other.slice(at, at + 2), 16) * (1 - share)).toString(16).padStart(2, '0')).join('');
+    const kept = [...block(':root').matchAll(/--limit-\w+-ink: color-mix\(in srgb, var\(--limit-\w+\) (\d+)%, var\(--color-foreground\)\)/g)];
+    expect(kept).toHaveLength(3);
+    for (const [at, colour] of ['--color-success', '--limit-low', '--color-danger'].entries()) {
+      const ink = mixed(token(scope, colour), token(scope, '--color-foreground'), Number(kept[at]![1]) / 100);
+      for (const ground of GROUNDS) expect(ratio(ink, token(scope, ground)), `${colour} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   test('secondary and tertiary text read at a glance on every ground', () => {
     for (const ground of GROUNDS) {
       expect(ratio(token(scope, '--color-muted-foreground'), token(scope, ground)), `muted on ${ground}`).toBeGreaterThanOrEqual(FLOORS[theme].muted);
@@ -363,6 +374,8 @@ describe('text in the components stays at or above the subtle tier', () => {
     '--color-accent-ink', '--color-on-danger', '--color-on-foreground', '--primary-ink', '--color-background', '--color-surface',
     // Code's inks and the warning that asks nothing, each set in app.css at reading contrast.
     '--syntax-keyword', '--syntax-string', '--syntax-comment', '--color-caution',
+    // How near its end a limit is, for figures.
+    '--limit-ok-ink', '--limit-low-ink', '--limit-end-ink',
     // The instrumental tier of a thread (app.css): the secondary and subtle inks under other names.
     '--instrument-ink', '--instrument-meta',
     // Set by a component to one of the above.

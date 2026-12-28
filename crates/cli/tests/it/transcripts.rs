@@ -190,6 +190,71 @@ async fn what_no_conversation_uses_is_packed_by_itself_if_the_person_says_so() {
     core.stop().await;
 }
 
+/// Nobody but the person knows what they still do in a terminal, so what a program has open stays, and what one waits in.
+#[tokio::test]
+async fn what_somebody_uses_is_never_packed() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let usual = json!({ "providerId": "claude", "label": "usual", "useDefaultLocation": true });
+    core.ask::<accounts::Add>(usual).await;
+    let path = folder.path().join("project");
+    let home = folder.home().join(".claude");
+    let [open, waits, left] = ["open", "waits", "left"].map(|name| {
+        let file = project_home(&home, &path).join(format!("{name}.jsonl"));
+        write(&file, &claude(&path.to_string_lossy()));
+        let long_ago = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+        fs::File::options().append(true).open(&file).unwrap().set_modified(long_ago).unwrap();
+        file
+    });
+    let program = home.join("sessions/4321.json");
+    write(&program, &[json!({ "pid": 4321, "sessionId": "waits" })]);
+    let held = fs::File::open(&open).unwrap();
+
+    choose(&mut core, json!({ "mode": "classic" })).await;
+    let forecast = core.ask::<Preview>(json!({ "policy": settings::TranscriptPolicy::default() })).await;
+    assert_eq!((forecast.unlinked.sessions, forecast.automatic.sessions), (0, 3), "it says what it would take");
+    assert!(forecast.automatic.freed_bytes > 0);
+    let done = choose(&mut core, json!({ "mode": "classic", "unlinked": true })).await;
+    assert_eq!(done.compacted, 1);
+    assert_eq!([&open, &waits, &left].map(|file| file.exists()), [true, true, false]);
+
+    // A program that opens it for each line, as Claude Code does, and never makes it anew.
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let written = open.clone();
+    let writer = std::thread::spawn(move || {
+        use std::io::Write;
+        let mut lines = String::new();
+        while stopped.try_recv().is_err() {
+            let line = format!("{{\"line\":{}}}\n", lines.len());
+            match fs::File::options().append(true).open(&written) {
+                Ok(mut file) => file.write_all(line.as_bytes()).unwrap(),
+                // Windows gives it to nobody else in the moment in which the core asks whether it is open.
+                Err(_) if written.exists() => continue,
+                Err(gone) => panic!("{gone}"),
+            }
+            lines += &line;
+        }
+        lines
+    });
+    drop(held);
+    core.ask::<CompactUnlinked>(json!({ "days": 0 })).await;
+    let done = over(&mut core).await;
+    stop.send(()).unwrap();
+    let lines = writer.join().unwrap();
+    assert_eq!(done.compacted, 0);
+    assert!(!lines.is_empty() && fs::read_to_string(&open).unwrap().ends_with(&lines), "all of it is there");
+
+    fs::remove_file(program).unwrap();
+    // Nobody uses them any more, but for a child of another test that has all that is open here until it is a program.
+    let mut packed = 0;
+    while packed < 2 {
+        core.ask::<CompactUnlinked>(json!({ "days": 0 })).await;
+        packed += over(&mut core).await.compacted;
+    }
+    assert!(unpacked(&folder.data().join("packed/session-open/open/open.jsonl.zst")).ends_with(&lines));
+    core.stop().await;
+}
+
 /// How a Codex says that another began it.
 fn spawned(parent: &str) -> Value {
     json!({ "subagent": { "thread_spawn": { "parent_thread_id": parent, "depth": 1 } } })

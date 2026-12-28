@@ -2,23 +2,26 @@
 //! drawing. A sheet is made by a [`Setter`] and placed in others.
 
 mod draw;
+mod lines;
 mod press;
 
 pub use draw::{COPIED, IS_COPIED, meta, spinner};
-pub use press::{extent, icon_button, part, press, ring, taken};
+pub use lines::Lines;
+pub use press::{extent, icon_button, ink, part, press, ring, taken, told_button, turning};
 
 use crate::{
     app::Order,
+    lit::Ends,
     markdown::Target,
     order::State,
     pictures::Picture,
     portraits::Portrait,
-    shown::{Which, live::Live},
-    theme::{Face, Theme},
+    shown::{Which, film::Told, live::Live},
+    theme::{Face, Theme, figures},
     tint::{self, Code, Language, Marked},
     words::Words,
 };
-use api::Time;
+use api::{Time, projects::Project};
 use egui::{
     Align2, Color32, Context, CornerRadius, Galley, Id, Pos2, Rect, Shape, Vec2, pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
@@ -44,14 +47,21 @@ enum Piece {
     Text {
         at: Pos2,
         galley: Arc<Galley>,
+        ends: Ends,
     },
     /// The same, for a code.
     Code {
         at: Pos2,
         code: Rc<Code>,
+        ends: Ends,
     },
     /// An icon, or the name of a button.
     Mark {
+        at: Pos2,
+        galley: Arc<Galley>,
+    },
+    /// The name of a button that says something, which is found as what is said is.
+    Name {
         at: Pos2,
         galley: Arc<Galley>,
     },
@@ -80,6 +90,7 @@ enum Piece {
         name: String,
         act: Act,
         words: &'static Words,
+        about: Option<Id>,
     },
     /// Who speaks: an agent by its mark, a mochi by its face.
     Sign {
@@ -109,6 +120,13 @@ enum Piece {
         name: String,
         words: &'static Words,
     },
+    /// A film that plays here.
+    Film {
+        rect: Rect,
+        film: Arc<Told>,
+        corners: CornerRadius,
+        words: &'static Words,
+    },
     /// A page that an agent published.
     Live {
         rect: Rect,
@@ -126,6 +144,10 @@ enum Piece {
     Spin {
         at: Pos2,
     },
+    /// The same, as a thin line in which a shorter one goes by.
+    Sweep {
+        rect: Rect,
+    },
     /// What shows only while the pointer is over a place, or the keyboard in it.
     Aside {
         over: Rect,
@@ -135,6 +157,10 @@ enum Piece {
     Part {
         at: Pos2,
         sheet: Rc<Sheet>,
+        /// Whether its texts are among those of the whole.
+        is_read: bool,
+        /// When it came, for one that came while a person looked.
+        begun: Option<f64>,
     },
 }
 
@@ -152,9 +178,13 @@ pub enum Act {
 pub enum Sign {
     /// What identifies the agent, then its name.
     Agent(String, String),
+    /// The same in a frame of its own, where it is larger.
+    Framed(String, String),
     Mochi(Portrait),
     /// How a conversation stands.
     State(State),
+    /// The logo of a project, or its letter.
+    Project(Rc<Project>),
 }
 
 /// How a thing that is pressed looks.
@@ -167,6 +197,8 @@ pub enum Look {
     /// A link: only the pointer's shape tells.
     Link,
     Outline,
+    /// A framed line over the page, round as a card.
+    Pill,
     Primary,
 }
 
@@ -189,14 +221,14 @@ impl Setter<'_> {
     }
 
     pub fn text(&self, text: impl Into<String>, format: TextFormat, width: f32) -> Arc<Galley> {
-        let mut job = LayoutJob::single_section(text.into(), format);
+        let mut job = one(text.into(), format);
         job.wrap = TextWrapping::wrap_at_width(width);
         self.job(job)
     }
 
     /// One line, cut where the room ends.
     pub fn line(&self, text: impl Into<String>, format: TextFormat, width: f32) -> Arc<Galley> {
-        let mut job = LayoutJob::single_section(text.into(), format);
+        let mut job = one(text.into(), format);
         job.wrap = TextWrapping::truncate_at_width(width);
         self.job(job)
     }
@@ -204,6 +236,11 @@ impl Setter<'_> {
     pub fn icon(&self, icon: char, size: f32, color: Color32) -> Arc<Galley> {
         self.text(icon, Theme::text(Face::Icon, size, color), f32::INFINITY)
     }
+}
+
+fn one(text: String, mut format: TextFormat) -> LayoutJob {
+    figures(&text, &mut format);
+    LayoutJob::single_section(text, format)
 }
 
 impl Sheet {
@@ -214,7 +251,13 @@ impl Sheet {
 
     pub fn text(&mut self, at: Pos2, galley: Arc<Galley>) {
         self.reach(at + galley.size());
-        self.pieces.push(Piece::Text { at, galley });
+        self.pieces.push(Piece::Text { at, galley, ends: Ends::Line });
+    }
+
+    /// The same for a time or a count, that a copy of what is around it leaves out.
+    pub fn note(&mut self, at: Pos2, galley: Arc<Galley>) {
+        self.text(at, galley);
+        self.ends(Ends::Never);
     }
 
     /// A code, with the language it is in if that is known. Returns its size.
@@ -235,7 +278,7 @@ impl Sheet {
         let code = Code::new(set, text, marked, language, of);
         let size = code.plain.size();
         self.reach(at + size);
-        self.pieces.push(Piece::Code { at, code: Rc::new(code) });
+        self.pieces.push(Piece::Code { at, code: Rc::new(code), ends: Ends::Line });
         size
     }
 
@@ -243,6 +286,13 @@ impl Sheet {
         let rect = anchor.anchor_size(at, galley.size());
         self.reach(rect.max);
         self.pieces.push(Piece::Mark { at: rect.min, galley });
+    }
+
+    /// The name of a button that says something of the conversation.
+    pub fn name(&mut self, anchor: Align2, at: Pos2, galley: Arc<Galley>) {
+        let rect = anchor.anchor_size(at, galley.size());
+        self.reach(rect.max);
+        self.pieces.push(Piece::Name { at: rect.min, galley });
     }
 
     pub fn press(&mut self, rect: Rect, name: impl Into<String>, look: Look, order: Order) {
@@ -275,11 +325,18 @@ impl Sheet {
         last.into_iter().for_each(|hint| *hint = says.into());
     }
 
-    /// What its buttons are about. One that takes the place of another while it is pressed is not pressed.
+    /// What its buttons are about, but for those that were told already. Each is known by that and by what it does: one
+    /// that takes the place of another while it is pressed is not pressed, and one that moves still is.
     pub fn about(&mut self, what: Id) {
+        let mut names = Vec::new();
         for piece in &mut self.pieces {
-            if let Piece::Press { about, .. } = piece {
-                *about = Some(what);
+            if let Piece::Press { about: about @ None, name, .. } | Piece::Tool { about: about @ None, name, .. } =
+                piece
+            {
+                // Two options can say the same.
+                let nth = names.iter().filter(|known| *known == name).count();
+                *about = Some(what.with(&*name).with(nth));
+                names.push(name.clone());
             }
         }
     }
@@ -304,12 +361,22 @@ impl Sheet {
         rect.left()
     }
 
-    /// The texts that are read in it, and where.
-    pub fn texts(&self) -> impl Iterator<Item = (Pos2, &Arc<Galley>)> {
-        self.pieces.iter().filter_map(|piece| match piece {
-            Piece::Text { at, galley } => Some((*at, galley)),
-            _ => None,
-        })
+    /// The texts that are read in it and in its parts, and where.
+    pub fn texts(&self) -> Vec<(Pos2, &Arc<Galley>)> {
+        let mut texts = Vec::new();
+        self.gather(Vec2::ZERO, &mut texts);
+        texts
+    }
+
+    fn gather<'a>(&'a self, by: Vec2, texts: &mut Vec<(Pos2, &'a Arc<Galley>)>) {
+        for piece in &self.pieces {
+            match piece {
+                Piece::Text { at, galley, .. } | Piece::Name { at, galley } => texts.push((*at + by, galley)),
+                Piece::Code { at, code, .. } => texts.push((*at + by, &code.plain)),
+                Piece::Part { at, sheet, is_read: true, .. } => sheet.gather(at.to_vec2() + by, texts),
+                _ => {}
+            }
+        }
     }
 
     pub fn clock(&mut self, set: &Setter, anchor: Align2, at: Pos2, since: Time, turns: bool) {
@@ -322,8 +389,19 @@ impl Sheet {
         self.reach(at);
     }
 
+    /// A thin line that moves as long as something is at work.
+    pub fn sweep(&mut self, rect: Rect) {
+        self.pieces.push(Piece::Sweep { rect });
+        self.reach(rect.max);
+    }
+
     pub fn sound(&mut self, set: &Setter, rect: Rect, of: Which, name: &str) {
         self.pieces.push(Piece::Sound { rect, of, name: name.into(), words: set.words });
+        self.reach(rect.max);
+    }
+
+    pub fn film(&mut self, set: &Setter, rect: Rect, film: Told, corners: CornerRadius) {
+        self.pieces.push(Piece::Film { rect, film: Arc::new(film), corners, words: set.words });
         self.reach(rect.max);
     }
 
@@ -335,12 +413,15 @@ impl Sheet {
                 | Piece::Press { rect, .. }
                 | Piece::Link { rect, .. }
                 | Piece::Sound { rect, .. }
+                | Piece::Film { rect, .. }
                 | Piece::Told { rect, .. }
                 | Piece::Live { rect, .. }
+                | Piece::Sweep { rect }
                 | Piece::Picture { rect, .. } => *rect = rect.translate(by),
                 Piece::Text { at, .. }
                 | Piece::Code { at, .. }
                 | Piece::Mark { at, .. }
+                | Piece::Name { at, .. }
                 | Piece::Clock { at, .. }
                 | Piece::Spin { at }
                 | Piece::Sign { at, .. }
@@ -360,8 +441,19 @@ impl Sheet {
 
     /// The same for one that serves again: it is not copied, and costs nothing while it is out of sight.
     pub fn part(&mut self, sheet: Rc<Self>, by: Vec2) {
+        self.begun(sheet, by, None);
+    }
+
+    /// The same for one that came at that moment, and eases in.
+    pub fn begun(&mut self, sheet: Rc<Self>, by: Vec2, begun: Option<f64>) {
         self.reach((by + sheet.size).to_pos2());
-        self.pieces.push(Piece::Part { at: by.to_pos2(), sheet });
+        self.pieces.push(Piece::Part { at: by.to_pos2(), sheet, is_read: true, begun });
+    }
+
+    /// The same for what is no part of what is said, as the steps of an answer are.
+    pub fn beside(&mut self, sheet: Rc<Self>, by: Vec2) {
+        self.reach((by + sheet.size).to_pos2());
+        self.pieces.push(Piece::Part { at: by.to_pos2(), sheet, is_read: false, begun: None });
     }
 
     pub fn shape(&mut self, shape: Shape) {

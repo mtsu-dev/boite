@@ -9,12 +9,14 @@ mod early;
 mod finding;
 mod following;
 mod frame;
+mod going;
 mod having;
 mod hearing;
 mod hub;
 mod keeping;
 mod keys;
 pub mod late;
+mod leaving;
 mod living;
 mod machines;
 mod meeting;
@@ -31,7 +33,7 @@ mod welcoming;
 mod wishes;
 
 pub use designing::Canvas;
-pub use following::With;
+pub use following::{Step, With};
 pub use hub::{HOME, Seat};
 pub use machines::{Machines, Reached};
 pub use orders::Order;
@@ -43,7 +45,10 @@ use crate::{
     backdrop::Backdrop,
     composer::Composer,
     conversation::Timeline,
-    desk::{Desk, Wish, failure::Watch, hold::Hold, opening::Place, sure::Sure, tray::Tray, update::Updater},
+    desk::{
+        Desk, Wish, diary, failure::Watch, hold::Hold, material::Material, opening::Place, sure::Sure, tray::Tray,
+        update::Updater,
+    },
     drafts::{Drafts, Unsent},
     experiments::Experiment,
     find,
@@ -59,7 +64,7 @@ use crate::{
     panel::{Asides, Panel, Surface, Typed},
     pictures::Viewer,
     search::Search,
-    shown::{Player, Which},
+    shown::{Player, Which, sound},
     sidebar::Sidebar,
     store::{News, Request, Store},
     terminal::Drawer,
@@ -70,6 +75,7 @@ use crate::{
     welcome::{Welcome, ask::Census},
     whip::Whip,
     words::Words,
+    zoom::Zoom,
 };
 use api::{
     ProjectId, ThreadId,
@@ -80,16 +86,20 @@ use api::{
 use egui::Context;
 use std::{
     collections::HashSet,
+    num::NonZeroUsize,
     path::PathBuf,
     sync::{
         Arc,
         mpsc::{Receiver, Sender, channel},
     },
+    time::{Duration, Instant},
 };
 
 /// How many messages a page has.
 const PAGE: usize = 40;
 const PAGE_BYTES: usize = 128 << 10;
+/// How long until what the window could not write down is tried again.
+const AGAIN: Duration = Duration::from_secs(2);
 
 /// What stands beside the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -170,6 +180,8 @@ pub struct App {
     written: Kept,
     /// Not when what was there could not be read: it would be lost.
     keeps: bool,
+    /// When what could not be written of it is tried again.
+    unwritten: Option<Instant>,
     timeline: Timeline,
     composer: Composer,
     backdrop: Backdrop,
@@ -188,11 +200,17 @@ pub struct App {
     looked: Option<Viewer>,
     /// A page that an agent published, over all of the window.
     large: Option<Which>,
+    /// A command that waits for the conversation it is about.
+    due: Option<going::Due>,
     /// The sound that is heard.
     player: Option<Player>,
+    /// A conversation was left since the last frame, and whether that was a private one: its films go.
+    left: Option<bool>,
     pages: Pages,
     /// The tour, beside the conversation.
     welcome: Option<Welcome>,
+    /// The conversation of a mochi that the person went to, and whether there was room for its desk beside it.
+    visit: Option<(ThreadId, bool)>,
     /// The question about what is counted.
     census: Census,
     /// What was sent before the core said which agents it has.
@@ -226,7 +244,12 @@ impl App {
 
     /// The same with what this window has of its computer.
     pub fn on(ctx: &Context, desk: Desk, words: &'static Words) -> anyhow::Result<Self> {
+        // Before the wheel, which would turn the page with what changes the size.
+        Zoom::install(ctx);
         Theme::install(ctx);
+        // A card that opens takes two to know its height, and is in its place in the third. With two, its first frame stood
+        // over the button that opens it, and took the press meant for another one.
+        ctx.options_mut(|options| options.max_passes = NonZeroUsize::new(3).unwrap_or(options.max_passes));
         let folder = desk.folder.clone();
         let wake = ctx.clone();
         let (kept, unread) = Kept::read(&folder);
@@ -241,6 +264,7 @@ impl App {
             place: kept.place,
             sidebar: Sidebar::new(kept),
             keeps: unread.is_none(),
+            unwritten: None,
             written: Kept::default(),
             timeline: Timeline::default(),
             composer: Composer::default(),
@@ -256,9 +280,12 @@ impl App {
             search: None,
             looked: None,
             large: None,
+            due: None,
             player: None,
+            left: None,
             pages: Pages::default(),
             welcome: None,
+            visit: None,
             census: Census::default(),
             early: Vec::new(),
             stays: HashSet::new(),
@@ -290,10 +317,16 @@ impl App {
         ctx.add_font_provider(Arc::new(app.store.fonts.clone()));
         app.store.typed = Typed::new(&app.folder);
         app.store.aside = Asides::new(app.sidebar.kept.unsent.clone());
+        app.store.materials = app.desk.glass.offers();
         app.composer.drafts = Drafts::new(&app.folder);
+        let taken = app.keeps && app.take_glass();
         app.wear(ctx);
         unread.into_iter().for_each(|why| app.store.problems.say(app.words.fill(UNREADABLE, why)));
         app.remember();
+        if taken {
+            // Not before the window has it. Left there, it would only be taken again.
+            let _ = app.composer.drafts.carried.write();
+        }
         app.try_out();
         app.settle(ctx)?;
         app.start(ctx);
@@ -318,6 +351,7 @@ impl App {
     /// Has the window show what is on.
     fn try_out(&mut self) {
         (self.store.pinned, self.store.mode) = (self.sidebar.kept.pinned, self.sidebar.kept.mode);
+        self.store.talls = self.sidebar.kept.talls;
         self.store.hidden.clone_from(&self.sidebar.kept.habits.hidden);
         if std::mem::replace(&mut self.store.reading, self.sidebar.kept.reading) != self.sidebar.kept.reading {
             self.timeline.reread();
@@ -352,6 +386,7 @@ impl App {
             self.timeline.opens(thread, unread.and_then(|thread| thread.first_unread_message_id));
         }
         let left = std::mem::replace(&mut self.shown, to);
+        self.left = Some(self.is_private(left) || self.left == Some(true));
         self.forget(left);
         self.composer.part(&self.link, Some(to));
         self.pages.voice.leave(&self.link);
@@ -386,19 +421,37 @@ impl App {
         }
     }
 
-    /// The question the conversation in view waits on.
+    /// The question over the box of the conversation in view.
     fn question(&self) -> Option<&Question> {
-        self.store.request(self.shown.thread()?).and_then(Request::question)
+        self.composer.over(&self.store, self.shown.thread()?).and_then(Request::question)
     }
 
     /// Writes down how the window is, for the next time.
     fn remember(&mut self) {
         self.written.clone_from(&self.sidebar.kept);
+        let before = self.unwritten.take();
         self.store.settings.insert("window".into(), serde_json::to_value(&self.sidebar.kept).unwrap_or_default());
         if self.keeps
             && let Err(error) = self.sidebar.kept.write(&self.folder)
         {
-            self.store.problems.say(error.to_string());
+            // Another program may hold the file for a moment, or the disk be full: it is tried again, and said once.
+            self.unwritten = Some(Instant::now() + AGAIN);
+            if before.is_none() {
+                self.store.problems.say(error.to_string());
+            }
+        }
+    }
+
+    /// Writes down what could not be, once it is time.
+    fn write_again(&mut self, ctx: &Context) {
+        let Some(due) = self.unwritten else { return };
+        let left = due.saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            return ctx.request_repaint_after(left);
+        }
+        self.remember();
+        if self.unwritten.is_some() {
+            ctx.request_repaint_after(AGAIN);
         }
     }
 
@@ -411,21 +464,50 @@ impl App {
         };
         self.words = words.with(self.sidebar.kept.look.hours);
         self.each(|app| app.link.speak(app.words));
-        let look = &self.sidebar.kept.look;
-        ctx.set_theme(match look.theme {
+        ctx.set_theme(match self.sidebar.kept.look.theme {
             Tone::System => egui::ThemePreference::System,
             Tone::Dark | Tone::Grain => egui::ThemePreference::Dark,
             Tone::Light => egui::ThemePreference::Light,
         });
-        let [mut dark, light] =
-            [(look.dark, true), (look.light, false)].map(|(colours, dark)| Theme::chosen(colours, dark, look.accent));
+        sound::wear(ctx, self.sidebar.kept.loud);
+        let is_clear = self.glaze(ctx);
+        let look = &self.sidebar.kept.look;
+        let [mut dark, mut light] =
+            [(look.dark, true), (look.light, false)].map(|(colours, dark)| match look.own_hue() {
+                Some(hue) if colours.is_none() => Theme::hued(dark, hue),
+                _ => Theme::chosen(colours, dark, look.accent),
+            });
         dark.grain = look.theme == Tone::Grain;
+        (dark.glass, light.glass) = (is_clear, is_clear);
         Theme::wear(ctx, Worn { dark, light, column: look.width.points(), hides_bars: look.hides_bars });
         ctx.set_zoom_factor(f32::from(look.zoom) / 100.0);
         let names = [look.font.clone(), look.mono.clone()];
         if self.store.fonts.wants(&names) {
             let fonts = self.store.fonts.clone();
             self.link.aside(move || News::Fonts(fonts.find(names)));
+        }
+    }
+
+    /// Has the window wear what the person wants behind it, as light as its theme. Says whether that shows through it.
+    fn glaze(&mut self, ctx: &Context) -> bool {
+        let put = self.desk.glass.wear(self.sidebar.kept.look.glass, ctx.theme() == egui::Theme::Dark);
+        self.note_glass(put);
+        self.desk.glass.is_clear()
+    }
+
+    /// Writes down what is behind the window from now on, or why nothing is.
+    fn note_glass(&self, put: Option<Result<Material, String>>) {
+        let what = ("window", "shell.window.material");
+        match put {
+            Some(Ok(worn)) => {
+                let worn = serde_json::json!({ "material": worn });
+                diary::note(&self.folder, what, "another material is behind the window", worn);
+            }
+            Some(Err(why)) => {
+                let wanted = serde_json::json!({ "material": self.sidebar.kept.look.glass });
+                diary::fault(&self.folder, what, &format!("no material is behind the window: {why}"), wanted);
+            }
+            None => {}
         }
     }
 }

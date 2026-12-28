@@ -12,7 +12,7 @@ use crate::{
     store::{Db, Tx},
     team, threads, transcripts, turns, update, worktrees,
 };
-use api::{CouncilId, MailboxId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
+use api::{AccountId, CouncilId, MailboxId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
 use serde::{Deserialize, Serialize};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -79,6 +79,8 @@ pub enum Timer {
     Routine(RoutineId),
     /// The time of a pass of a mochi is up.
     Pass(ThreadId),
+    /// A model that refused the passes over a memory may be back.
+    Refused(AccountId),
     /// The turn of a conversation on the desk of a mochi may produce nothing any more.
     Silence(ThreadId),
     /// The memories of the mochis are put in order.
@@ -137,6 +139,7 @@ impl Timer {
             Self::Facts(mochi) => mochis::consider(tx, mochi),
             Self::Routine(routine) => mochis::due(tx, routine),
             Self::Pass(thread) => mochis::late(tx, thread),
+            Self::Refused(account) => mochis::model_due(tx, account),
             Self::Silence(thread) => mochis::silence(tx, thread),
             Self::Night => mochis::night(tx),
             Self::Notice(remote) => mochis::remote::due(tx, remote),

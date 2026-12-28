@@ -163,9 +163,15 @@ impl Drafts {
     }
 }
 
+/// From where to where a slider goes. A manifest may say only where it begins, past the end that others have.
+fn range(setting: &Setting) -> (f64, f64) {
+    let min = setting.min.unwrap_or_else(|| setting.max.map_or(0.0, |max| max.min(0.0)));
+    (min, setting.max.unwrap_or(100.0).max(min))
+}
+
 /// The value at a share of the range, on a step.
 fn on_step(setting: &Setting, value: f64) -> f64 {
-    let (min, max) = (setting.min.unwrap_or(0.0), setting.max.unwrap_or(100.0));
+    let (min, max) = range(setting);
     let Some(step) = setting.step.filter(|step| *step > 0.0) else { return value.clamp(min, max) };
     // The last step may be short of the end.
     let last = ((max - min) / step + 1e-9).floor();
@@ -177,7 +183,7 @@ fn on_step(setting: &Setting, value: f64) -> f64 {
 /// A line with a slider. Gives the value once it is let go, or moved from the keyboard.
 fn slider(form: &mut Form, setting: &Setting, now: &Value) -> Option<Value> {
     let (set, theme) = (form.view.set, form.view.set.theme);
-    let (min, max) = (setting.min.unwrap_or(0.0), setting.max.unwrap_or(100.0));
+    let (min, max) = range(setting);
     let now = now.as_f64().unwrap_or(min);
     let place = form.line(&setting.label, setting.description.as_deref().unwrap_or_default(), 220.0);
     let line = Rect::from_center_size(place.center() - vec2(24.0, 0.0), vec2(172.0, 4.0));
@@ -247,5 +253,17 @@ mod tests {
         let short = setting(json!({ "type": "slider", "min": 0, "max": 10, "step": 4 }));
         assert_eq!(on_step(&short, 10.0), 8.0, "the end is on no step");
         assert_eq!((number(3.0), number(0.3)), (json!(3), json!(0.3)));
+    }
+
+    #[test]
+    fn a_slider_whose_ends_are_the_wrong_way_round_stays_where_it_is() {
+        for (more, only) in [
+            (json!({ "type": "slider", "min": 1000 }), 1000.0),
+            (json!({ "type": "slider", "min": 1000, "step": 50 }), 1000.0),
+            (json!({ "type": "slider", "min": 5, "max": 1, "step": 1 }), 5.0),
+        ] {
+            assert_eq!(on_step(&setting(more), 1200.0), only);
+        }
+        assert_eq!(on_step(&setting(json!({ "type": "slider", "max": -5 })), 3.0), -5.0);
     }
 }

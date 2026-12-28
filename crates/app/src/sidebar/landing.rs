@@ -8,7 +8,7 @@ use crate::{
     order::{Card, Part},
     row,
 };
-use api::ThreadId;
+use api::{ProjectId, ThreadId};
 use egui::{Context, Event, Id, Rect, Sense, Ui, pos2};
 
 /// What a row keeps clear of at the foot of the list.
@@ -46,6 +46,12 @@ impl Sidebar {
         let mut threads = view.machines.stores().flat_map(|(_, store)| store.threads.iter());
         let thread = threads.find(|thread| [row::id(thread.id), row::id(thread.id).with("desk")].contains(&focused))?;
         Some(Order::Name(Named::Row(thread.id), thread.title.clone()))
+    }
+
+    /// What has the keyboard when it goes to this project, which is brought in view.
+    pub fn goes_to(&mut self, project: ProjectId) -> Id {
+        self.goal = Some(card::id(project));
+        card::id(project)
     }
 
     /// The conversation on screen when the list has it, else what comes first in the list.

@@ -352,7 +352,7 @@ test('the compact quota page shows limits and reset times', async () => {
   const listed = await page.evaluate<string[]>(`Array.from(document.querySelectorAll('${id('quota-provider')}')).map(el => el.dataset.provider)`);
   expect(listed).toEqual(expect.arrayContaining(['claude', 'codex', 'grok', 'opencode']));
   for (const absent of ['antigravity', 'echo', 'pi']) expect(listed).not.toContain(absent);
-  const resets = await page.evaluate<{ text: string; title: string; icon: boolean }[]>(`[...document.querySelectorAll('${id('quota-popup')} .summary .reset')].map(el => ({ text: el.textContent.trim(), title: el.title, icon: !!el.querySelector('svg[aria-hidden="true"]') }))`);
+  const resets = await page.evaluate<{ text: string; title: string; icon: boolean }[]>(`[...document.querySelectorAll('${id('quota-popup')} .summary .reset')].map(el => ({ text: el.querySelector('.ui-label').textContent.trim(), title: el.title, icon: !!el.querySelector('svg[aria-hidden="true"]') }))`);
   expect(resets.length).toBeGreaterThan(0);
   for (const reset of resets) {
     expect(reset.text).toMatch(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) \d{1,2}:\d{2}(?:\s*[AP]M)?$/);

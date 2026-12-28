@@ -10,11 +10,11 @@ use crate::{
     form::Form,
     popover::meter,
     sheet::Look,
-    texts::{ADVANCED_SETTINGS, CANCEL, Text, UPDATE},
+    texts::{ADVANCED_SETTINGS, CANCEL, Text},
     theme::{Face, Theme, icon},
 };
 use api::{
-    installs::{self, InstallState, UpdateState},
+    installs::{self, InstallState},
     providers::{self, Provider, SignsIn},
 };
 use egui::{Rect, Vec2, pos2};
@@ -23,10 +23,6 @@ const MINE: Text = Text("My accounts", "Mes comptes");
 const FOR_MORE: Text = Text("Sign in for more models", "Se connecter pour plus de modèles");
 const ANOTHER: Text = Text("Add another account", "Ajouter un autre compte");
 const CHOOSE: Text = Text("Choose an account in each conversation.", "Choisissez le compte dans chaque conversation.");
-const LATEST: Text = Text("Version {} is available", "Version {} disponible");
-const SKIP: Text = Text("Skip", "Ignorer");
-const SKIPPED: Text = Text("{} skipped", "{} ignorée");
-const AGAIN: Text = Text("Offer it again", "Proposer à nouveau");
 pub const UNINSTALL: Text = Text("Uninstall", "Désinstaller");
 const COPY_OF_BOITE: Text = Text("Boite's copy", "Copie de Boite");
 const RUNS_FROM: Text = Text("Runs from", "Lancé depuis");
@@ -110,7 +106,7 @@ fn heading(form: &mut Form, hand: &mut Hand, agent: &Provider, (can_add, adds): 
 }
 
 /// How far the download is, and the way to stop it.
-fn progress(form: &mut Form, hand: &mut Hand, agent: &Provider) {
+pub(super) fn progress(form: &mut Form, hand: &mut Hand, agent: &Provider) {
     let (set, words) = (form.view.set, form.view.set.words);
     let rect = form.more(48.0);
     let mut right = rect.right();
@@ -137,32 +133,6 @@ fn progress(form: &mut Form, hand: &mut Hand, agent: &Provider) {
     meter(form.ui, set.theme, track, share, set.theme.accent, &said);
 }
 
-/// A version that came out: to take it, to say no to it, and to take the no back.
-fn newer(form: &mut Form, agent: &Provider) {
-    let words = form.view.set.words;
-    let updates = form.view.store.facts.known::<installs::Updates>();
-    let Some(update) = updates.and_then(|all| all.iter().find(|update| update.provider_id == agent.id)) else { return };
-    let Some(latest) = &update.latest else { return };
-    let provider_id = agent.id.clone();
-    if update.skipped.as_ref() == Some(latest) {
-        if form.button(&words.fill(SKIPPED, latest), "", words.say(AGAIN), Look::Bare) {
-            form.orders.push(Order::tell::<installs::Skip>(installs::SkipParams { provider_id, version: None }));
-        }
-    } else if update.pending {
-        let rect = form.line(&words.fill(LATEST, latest), "", 200.0);
-        let (mut right, middle) = (rect.right(), rect.center().y);
-        let takes = form.end(&mut right, middle, (None, words.say(UPDATE)), Look::Primary).clicked();
-        if takes && update.state != UpdateState::Updating {
-            let params = installs::ProviderParams { provider_id: provider_id.clone() };
-            form.orders.push(Order::tell::<installs::Update>(params));
-        }
-        if form.end(&mut right, middle, (None, words.say(SKIP)), Look::Bare).clicked() {
-            let version = Some(latest.clone());
-            form.orders.push(Order::tell::<installs::Skip>(installs::SkipParams { provider_id, version }));
-        }
-    }
-}
-
 fn advanced(form: &mut Form, agent: &Provider) {
     let words = form.view.set.words;
     let provider = || installs::ProviderParams { provider_id: agent.id.clone() };
@@ -170,7 +140,6 @@ fn advanced(form: &mut Form, agent: &Provider) {
         let place = form.line(&words.fill(USE, &agent.name), "", 48.0).center();
         row::turn(form, agent, place);
     }
-    newer(form, agent);
     if let Some(InstallState::Installed { .. }) = agent.install
         && form.sure(words.say(COPY_OF_BOITE), words.say(UNINSTALL))
     {

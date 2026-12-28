@@ -9,6 +9,8 @@
   import { saidText } from '../lib/errors';
   import { fill, strings } from '../lib/strings';
   import { creditBalance, exactTime, percent as share, quotaResetTime, quotaWindowName, tenth } from '../lib/format';
+  import { paceSaid, quotaEnds, quotaPace } from '../lib/quota-pace';
+  import { minuteClock } from '../lib/clock.svelte';
   import { headlineCredits, quotaAccountName, quotaTone, remainingPercent } from '../lib/quota-reader.svelte';
   import { shownWindows } from '../lib/quota-display';
   import { QuotaReorder } from '../lib/quota-reorder.svelte';
@@ -52,6 +54,8 @@
     {@const windows = shown.primary ? [shown.primary, ...shown.others] : []}
     {@const used = shown.primary?.usedPercent ?? null}
     {@const stale = windows.length > 0 && (row.status === 'unavailable' || row.error !== null)}
+    {@const pace = shown.primary && !stale ? quotaPace(shown.primary, minuteClock.now) : null}
+    {@const paced = paceSaid(pace, minuteClock.now, true)}
     {@const reset = shown.primary?.resetsAt ?? null}
     {@const credits = headlineCredits(row)}
     {@const outsideMost = mostOutside(windows)}
@@ -68,7 +72,7 @@
             <span class="headline">
               <span class="name ui-label" title={name}><PrivateText text={name} /></span>
               {#if row.accountId === current}<span class="here" data-testid="quota-current">{strings.quotas.thisThread}</span>{/if}
-              {#if !credits}<span class="amount ui-label" class:low={used !== null && quotaTone(used) !== 'ok'} title={shown.primary ? quotaWindowName(shown.primary.label) : undefined} data-testid="quota-headline">{used === null ? strings.quotas.noReading : left(used)}</span>{/if}
+              {#if !credits}<span class="amount ui-label" data-tone={used === null ? undefined : quotaTone(used, quotaEnds(pace, minuteClock.now))} title={shown.primary ? quotaWindowName(shown.primary.label) : undefined} data-testid="quota-headline">{used === null ? strings.quotas.noReading : left(used)}</span>{/if}
               {#if windows.length}<ChevronDown size={12} />{/if}
             </span>
             {#if credits}
@@ -84,7 +88,7 @@
             {/if}
             {#if stale}<span class="caption">{strings.quotas.stale}</span>
             {:else if reset !== null && expanded !== row.accountId}
-              <span class="caption reset" title={fill(strings.quotas.resets, { time: exactTime(reset) })}><RotateCcw size={12} aria-hidden="true" /><span class="ui-label">{quotaResetTime(reset)}</span></span>
+              <span class="caption reset" title={fill(strings.quotas.resets, { time: exactTime(reset) })}><RotateCcw size={12} aria-hidden="true" /><span class="ui-label">{quotaResetTime(reset)}</span>{#if paced}<span class="paced ui-label" class:ahead={pace?.verdict.kind === 'ahead'} data-tone={quotaTone(used ?? 0, quotaEnds(pace, minuteClock.now))} data-testid="quota-pace">{paced}</span>{/if}</span>
             {/if}
           </span>
         </button>
@@ -123,7 +127,9 @@
   .headline { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 20px; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-base); font-weight: 600; color: var(--color-foreground); }
   .amount { flex: none; color: var(--color-foreground); font-size: var(--text-md); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .amount.low { color: var(--color-caution); }
+  .amount[data-tone='ok'] { color: var(--limit-ok-ink); }
+  .amount[data-tone='low'] { color: var(--limit-low-ink); }
+  .amount[data-tone='end'] { color: var(--limit-end-ink); }
   .headline > :global(svg) { flex: none; color: var(--color-subtle); transition: transform var(--dur-2); }
   .expanded .headline > :global(svg) { transform: rotate(180deg); }
   .summary.reorderable { cursor: grab; }
@@ -135,6 +141,9 @@
   .track { display: block; width: 100%; min-width: 0; height: 7px; border-radius: var(--radius-sm); overflow: hidden; background: var(--color-surface-3); filter: saturate(1); transition: filter var(--dur-3) var(--ease-out-quint); }
   .fill { display: block; height: 100%; background: var(--color-success); border-radius: var(--radius-sm); transition: width var(--dur-3) var(--ease-out-quint), background-color var(--dur-3) var(--ease-out-quint); }
   .caption { display: block; margin: 0; font-size: var(--text-xs); color: var(--color-muted-foreground); font-weight: 400; overflow-wrap: anywhere; }
+  .paced { margin-left: auto; padding-left: 8px; }
+  .ahead[data-tone='low'] { color: var(--limit-low-ink); }
+  .ahead[data-tone='end'] { color: var(--limit-end-ink); }
   article > .caption { margin: 4px 4px 0 32px; }
   .reset { display: flex; align-items: center; gap: 5px; }
   .reset :global(svg) { flex: none; }

@@ -194,7 +194,8 @@ jobs:
       # 11 to 12 minutes after a Windows runner boots, this service reads the whole
       # file table of C:, and a program starting from C: waits for it, up to 45 s
       # (docs/internals/ci.md#the-storage-service-of-windows-runners).
-      - name: Stop the Windows Storage Service
+      - &no-storage-service
+        name: Stop the Windows Storage Service
         if: runner.os == 'Windows'
         continue-on-error: true
         timeout-minutes: 1
@@ -400,6 +401,7 @@ jobs:
     env:
       NATIVE_HELPER: protected-tool.exe
     steps:
+      - *no-storage-service
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -553,6 +555,7 @@ jobs:
     env:
       NATIVE_HELPER: protected-tool-mingw.exe
     steps:
+      - *no-storage-service
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false

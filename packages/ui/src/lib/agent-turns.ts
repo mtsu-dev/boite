@@ -67,6 +67,19 @@ const isStep = (part: MessagePart) => part.type === 'thinking' || part.type === 
 const isWords = (part: MessagePart): part is Extract<MessagePart, { type: 'text' }> =>
   part.type === 'text' && !part.moved && !part.newConversation && !part.started && !part.startedBy && !part.activity && !part.proof && !part.backgroundLost;
 
+/**
+ * The answer that a message begins with to what was asked before the user wrote again: the agent was still writing it
+ * when they did, and a core that did not know what an agent has read filed it below their words. A word on a next step
+ * is none. `shown` can be trimmed, so its parts are read from `messages`, those of the thread.
+ */
+export function lateAnswer(messages: readonly Message[], shown: Pick<Message, 'id' | 'turnId'>): string | null {
+  const at = messages.findIndex(message => message.id === shown.id);
+  const first = messages[at]?.parts.find(part => part.type !== 'text' || part.text.trim() !== '');
+  if (!first || !isWords(first) || !isMessageOnTheWay(first.text)) return null;
+  const before = messages.slice(0, at).filter(message => message.turnId === shown.turnId && message.role !== 'system' && message.parts.length > 0);
+  return before.at(-1)?.role === 'user' && before.some(message => message.role === 'assistant') ? first.text : null;
+}
+
 /** Whether a turn a persistent agent began by itself had nothing for the user, and what it says it checked; null when it had. */
 function quietReason(turn: Turn, messages: readonly Message[]): string | null {
   // `false`: the core knows of something new that waits for the user. Absent on older turns, whose words say it.

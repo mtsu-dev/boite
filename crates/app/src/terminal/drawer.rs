@@ -106,10 +106,7 @@ impl Drawer {
             Wish::Toggle => deck.open = !deck.open,
             Wish::New | Wish::Split(_) => match (deck.next(), wish) {
                 (None, _) => {
-                    problem = Some(Text(
-                        "This conversation already runs {} shells. Close one to open another.",
-                        "Cette conversation fait déjà tourner {} shells. Fermez-en un pour en ouvrir un autre.",
-                    ));
+                    problem = Some(FULL);
                 }
                 (Some(shell), Wish::Split(_)) if deck.tabs.is_empty() => deck.add(shell),
                 (Some(shell), Wish::Split(stacked)) => deck.split(shell, stacked),
@@ -135,15 +132,24 @@ impl Drawer {
         let Some(shell) = view.store.shells.get(id) else {
             return;
         };
-        let full = shell.live.lock().screen.mode().contains(TermMode::ALT_SCREEN);
+        let (full, marked) = {
+            let live = shell.live.lock();
+            (live.screen.mode().contains(TermMode::ALT_SCREEN), live.marked())
+        };
         let beside = if let TerminalId::Beside(_, number) = id { Some(number) } else { None };
         let may = |id: &str, chord: Chord| {
             let is_inside = matches!(id, "terminal-find" | "terminal-history");
-            !(full && chord.is_of_a_program()) && (is_inside || beside.is_some())
+            match id {
+                "terminal-previous-command" | "terminal-next-command" => marked && !full,
+                _ => !(full && chord.is_of_a_program()) && (is_inside || beside.is_some()),
+            }
         };
         let Some(pressed) = view.store.chords.in_shell(ui, may) else {
             return;
         };
+        if pressed.ends_with("-command") {
+            return shell.live.lock().jump(pressed == "terminal-previous-command");
+        }
         let look = &mut *shell.look.lock();
         let wish = match (pressed, beside) {
             ("terminal-find", _) => return look.find = look.find.take().xor(Some(Find::default())),
@@ -279,6 +285,10 @@ fn parting(ui: &Ui, theme: &Theme, nth: usize, line: Rect, stacked: bool) -> Opt
     Some(if stacked { pointer.y } else { pointer.x })
 }
 
+pub const FULL: Text = Text(
+    "This conversation already runs {} shells. Close one to open another.",
+    "Cette conversation fait déjà tourner {} shells. Fermez-en un pour en ouvrir un autre.",
+);
 pub const NAMED: Text = Text("Terminal {}", "Terminal {}");
 
 /// Has the drawer do it, and the core too when a shell closes.

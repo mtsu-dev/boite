@@ -290,6 +290,14 @@ fn children() -> impl Iterator<Item = Pid> {
     lists.flat_map(|list| list.split(' ').filter_map(|pid| Pid::from_raw(pid.parse().ok()?)).collect::<Vec<_>>())
 }
 
+/// Whether a program has this file open, this one included. Those of another user are not shown.
+pub fn is_open(file: &Path) -> bool {
+    let Ok(file) = crate::real(file) else { return false };
+    let programs = fs::read_dir("/proc").into_iter().flatten().flatten();
+    let mut open = programs.flat_map(|program| fs::read_dir(program.path().join("fd")).into_iter().flatten().flatten());
+    open.any(|open| fs::read_link(open.path()).is_ok_and(|there| there == file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

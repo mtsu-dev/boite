@@ -31,7 +31,7 @@ fn key(name: &str, shift: bool) -> String {
 pub fn steps(at: &str) -> Vec<Step> {
     let other = format!("{at}/other");
     let (wants, goes) = (format!("window.open('{other}')"), format!("location.href = '{other}'"));
-    vec![
+    let mut all: Vec<Step> = vec![
         ("its title", Box::new(|tried| tried.open("/first", Profile::Default)), titled("page /first")),
         (
             "it goes to no file",
@@ -72,7 +72,7 @@ pub fn steps(at: &str) -> Vec<Step> {
             }),
         ),
         ("a jar", Box::new(|tried| tried.open("/jar", Profile::Default)), titled("jar empty")),
-        ("the same jar", Box::new(|tried| tried.open("/jar", Profile::Default)), titled("jar who=me")),
+        ("the same jar", Box::new(|tried| tried.open("/jar", Profile::Default)), titled("jar mine")),
         (
             "the jar of another profile",
             Box::new(|tried| tried.open("/jar", Profile::Named("work".into()))),
@@ -156,7 +156,32 @@ pub fn steps(at: &str) -> Vec<Step> {
             is(Event::Holds(true)),
         ),
         ("a press beside it brings the keyboard back", Box::new(|tried| tried.frame(true)), is(Event::Holds(false))),
-    ]
+    ];
+    // The system lets go of what a page kept a while after that page closed.
+    let ends: Vec<Step> = vec![
+        (
+            "the pages of a profile close",
+            Box::new(|tried| {
+                tried.views.clear();
+                tried.open("/first", Profile::Default);
+            }),
+            titled("page /first"),
+        ),
+        ("the end of a profile", Box::new(|tried| tried.erase("work")), is(Event::Erased(None))),
+    ];
+    // On Linux it is a folder, and what comes next there counts on the program that these pages have.
+    if cfg!(not(target_os = "linux")) {
+        all.extend(ends);
+    }
+    // On Windows the profile cannot be opened again before the browser ends.
+    if cfg!(target_os = "macos") {
+        all.push((
+            "its jar after its end",
+            Box::new(|tried| tried.open("/jar", Profile::Named("work".into()))),
+            titled("jar empty"),
+        ));
+    }
+    all
 }
 
 /// What only the pages of Linux have: a program that can end without us.

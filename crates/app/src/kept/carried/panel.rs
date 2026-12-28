@@ -13,9 +13,11 @@ const PANES: usize = 4;
 pub(super) fn take(old: &mut Old) {
     tabs(old);
     decks(old);
-    for (key, at, least) in
-        [("boite:right-panel-width", ["panel", "wide"], 300.0), ("boite:terminal-height", ["shells", "tall"], 120.0)]
-    {
+    for (key, at, least) in [
+        ("boite:right-panel-width", ["panel", "wide"], 300.0),
+        ("boite:right-panel-width:previous", ["panel", "before"], 300.0),
+        ("boite:terminal-height", ["shells", "tall"], 120.0),
+    ] {
         let size: Option<f64> = old.text(key).and_then(|size| size.parse().ok());
         if let Some(size) = size.filter(|size| size.is_finite()) {
             old.put(&at, size.max(least));

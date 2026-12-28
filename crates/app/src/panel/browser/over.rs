@@ -6,15 +6,15 @@ use crate::{
     app::{Order, View},
     sheet::{Look, Setter, press},
     texts::{CANCEL, PAUSED, Text},
-    theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
+    theme::{Face, Ground, RADIUS_LG, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
     Time,
     browser::{Gesture, PasskeyKind, PasskeyRequest, Picker, Point, Tabs},
 };
 use egui::{
-    Color32, EventFilter, Id, Key, Modifiers, PointerButton, Rect, Response, Role, ScrollArea, Sense, StrokeKind, Ui,
-    UiBuilder, WidgetInfo, pos2, vec2,
+    Align, Color32, EventFilter, Id, Key, Modifiers, PointerButton, Rect, Response, Role, ScrollArea, Sense, Stroke,
+    StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
 use std::time::Duration;
 
@@ -32,6 +32,10 @@ const CREATE_HINT: Text = Text(
     "L'agent peut laisser le site la créer et la garder dans votre coffre. Annuler la refuse, et le site propose un autre moyen.",
 );
 const LEFT: Text = Text("Refused in {} s without an answer", "Refusée dans {} s sans réponse");
+
+const DARK: Text = Text("No screen open", "Aucun écran ouvert");
+const DARK_HINT: Text =
+    Text("When it opens a browser, you can watch it here.", "Quand il ouvre un navigateur, vous le voyez ici.");
 
 const LINE: f32 = 30.0;
 /// The least and the most a list takes.
@@ -187,8 +191,8 @@ pub fn ground(ui: &Ui, set: &Setter, place: Rect, id: &str, name: &str) {
     ui.painter().rect(
         place,
         RADIUS_LG,
-        set.theme.surface_2,
-        Theme::hairline(set.theme.surface_2.blend(set.theme.edge)),
+        set.theme.overlay(),
+        Theme::hairline(set.theme.overlay().blend(set.theme.edge)),
         StrokeKind::Inside,
     );
 }
@@ -219,7 +223,7 @@ pub fn paused(ui: &Ui, set: &Setter, place: Rect) {
     let ground = Rect::from_center_size(place.center(), said.size() + vec2(28.0, 16.0));
     let held = ui.interact(ground, Id::unique("paused"), Sense::hover());
     held.widget_info(|| WidgetInfo::labeled(Role::Label, true, set.words.say(PAUSED)));
-    ui.painter().rect_filled(ground, RADIUS_LG, set.theme.surface_2);
+    ui.painter().rect_filled(ground, RADIUS_LG, set.theme.overlay());
     ui.painter().galley(ground.center() - said.size() / 2.0, said, set.theme.foreground);
 }
 
@@ -259,6 +263,30 @@ pub fn passkey(ui: &Ui, set: &Setter, room: Rect, asked: &PasskeyRequest) -> boo
     let pressed = press(ui, Id::unique("refuse passkey"), button, words.say(CANCEL), Look::Outline, theme);
     ui.painter().galley(button.center() - name.size() / 2.0, name, theme.foreground);
     pressed.clicked()
+}
+
+/// What the screen of a mochi says while it opened no page.
+pub fn dark(ui: &Ui, set: &Setter) {
+    let (theme, middle) = (set.theme, ui.max_rect().center().x);
+    let mark = set.icon(icon::MONITOR, 20.0, theme.muted);
+    let center = pos2(middle, ui.max_rect().top() + 50.0);
+    ui.painter().galley(center - mark.size() / 2.0, mark, theme.muted);
+    // A line through it, with a little of the ground beside.
+    let line = |by: f32| [center + vec2(-8.5 + by, -8.5), center + vec2(8.5, 8.5 - by)];
+    ui.painter().line_segment(line(2.6), Stroke::new(1.8, theme.seen(ui.ctx(), Ground::Page, center)));
+    ui.painter().line_segment(line(0.0), Stroke::new(1.5, theme.muted));
+    let mut top = center.y + 16.0;
+    let lines = [(DARK, Face::Medium, TEXT_BODY, theme.foreground), (DARK_HINT, Face::Text, TEXT_META, theme.muted)];
+    for (says, face, size, ink) in lines {
+        let mut job = LayoutJob::single_section(set.words.say(says).into(), Theme::text(face, size, ink));
+        (job.halign, job.wrap.max_width) = (Align::Center, (ui.max_rect().width() - 32.0).min(248.0));
+        let said = set.job(job);
+        let place = Rect::from_min_size(pos2(middle - said.size().x / 2.0, top), said.size());
+        let read = ui.interact(place, ui.scope_id().with(("dark", size as u32, ink)), Sense::hover());
+        read.widget_info(|| WidgetInfo::labeled(Role::Label, true, said.text()));
+        top = place.bottom() + 6.0;
+        ui.painter().galley(pos2(middle, place.top()), said, ink);
+    }
 }
 
 /// Why this machine has no browser to show.

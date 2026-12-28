@@ -16,6 +16,7 @@ use crate::{
     app::{Order, View},
     ask::Ask,
     facts::{Fact, Mark},
+    lit,
     sheet::{Look, Setter, icon_button, press, spinner},
     store::News,
     texts::{REFRESH, Text},
@@ -148,7 +149,7 @@ fn said(ui: &mut Ui, set: &Setter, entry: &Entry) {
         set.line(format!("{by} · {}", words.moment(entry.at)), Theme::text(Face::Medium, TEXT_META, theme.muted), wide);
     ui.add(Label::new(by).selectable(false));
     let text = set.text(&*entry.text, Theme::text(Face::Text, TEXT_BODY, theme.foreground), wide);
-    ui.add(Label::new(text).selectable(true));
+    lit::label(ui, text);
 }
 
 /// The box, at the bottom of the place. Gives back what is over it.

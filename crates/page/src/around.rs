@@ -69,7 +69,12 @@ glib::wrapper! {
 
 impl Around {
     pub fn new() -> Self {
-        glib::Object::new()
+        // The page is drawn in a picture of ours. What GTK puts under it, and the second picture that it draws all in
+        // first, are seen by nobody, and took as long as the rest.
+        let around: Self = glib::Object::new();
+        around.set_app_paintable(true);
+        around.set_property("double-buffered", false);
+        around
     }
 
     /// Shows it, in this size. Nothing is drawn before.

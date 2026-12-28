@@ -1,4 +1,4 @@
-//! The colours of a desktop, said by a small one on a bus of its own.
+//! The colours of a desktop and whether things move there, said by a small one on a bus of its own.
 
 use super::{tray::Bus, until};
 use app::desk::shade::follow;
@@ -29,7 +29,19 @@ fn a_window_is_dark_as_its_desktop_and_light_where_none_says() {
     let desk = desk.serve_at(PATH, Portal).unwrap().build().unwrap();
     follow(&ctx, Builder::address(&*bus.1));
     until("dark", || is(Theme::Dark));
-    let changed = ("org.freedesktop.appearance", "color-scheme", Value::U32(2));
-    desk.emit_signal(None::<&str>, PATH, "org.freedesktop.portal.Settings", "SettingChanged", &changed).unwrap();
+    let say = |group: &str, name: &str, now: Value<'_>| {
+        let changed = (group, name, now);
+        desk.emit_signal(None::<&str>, PATH, "org.freedesktop.portal.Settings", "SettingChanged", &changed).unwrap();
+    };
+    // It asks for no motion while the window is open, then for some again: the colours stay.
+    let is_calm = || ctx.style_of(Theme::Dark).animation_time == 0.0;
+    assert!(!is_calm());
+    for (moves, told) in [(false, "nothing moves"), (true, "things move")] {
+        say("org.gnome.desktop.interface", "enable-animations", Value::Bool(moves));
+        until(told, || is_calm() != moves);
+    }
+    say("org.gnome.desktop.interface", "text-scaling-factor", Value::U32(2));
+    assert!(is(Theme::Dark));
+    say("org.freedesktop.appearance", "color-scheme", Value::U32(2));
     until("light", || is(Theme::Light));
 }

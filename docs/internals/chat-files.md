@@ -29,29 +29,38 @@ after a core restart, and with the switch below turned off. Paired phones can
 download the published snapshot. They cannot publish or browse arbitrary host
 files through the file APIs.
 
-At the end of a successful top-level reply, the core also snapshots local
-Markdown image lines that have no matching publication in that turn.
-It uses the UI's placement and fence grammar, keeping a code fence open
-across text parts so a split example cannot publish a file. The scanner
-also skips multiline code spans and display math. The gallery commits
-with the turn, so Stop during any copy discards the whole batch. A slow
-filesystem can delay settlement until the current copy returns. Automatic
-copies record the matching paths from the answer, so a missing path cannot
-place another copy by filename alone. The core checks the file
-signature for PNG, JPEG, GIF, WebP, BMP and AVIF and keeps even small copies
-in the artifact store. Automatic copies have a budget of 32 path attempts,
-16 images and 64 MB per answer. Incognito conversations, shared workers,
-council members do not publish automatically. Missing or
-rejected images stay links.
-Use `boite attach` for other formats or larger files.
+A picture, a video or a sound that an answer names is copied without that
+command (`crates/core/src/artifacts/answers.rs`), as soon as the line that
+names it is whole; what was not there yet is tried again when the turn ends,
+however it ends. `crates/api/src/named.rs` says what an answer names, for the
+core and for the native window alike:
 
-On a user turn, the Claude Code Stop hook checks standalone image paths
-against the thread's folder and files already published in the turn. For
-an unmatched outside path or local file URI it can ask Claude once to
-attach its own capture. It ignores network shares and web URLs.
-The check never opens the path or quotes it in the prompt. It skips plan
-mode, automatic and delegated work, councils, mochis, archived, shared and incognito threads, and
-sessions with hooks or guides off or a custom panel instruction.
+- a Markdown image, alone on its line or among other words, in a list, a table
+  or a quote;
+- a Markdown link to such a file;
+- a path alone on its line, bare or in backticks, and a path with spaces that
+  Markdown does not read as a link.
+
+Code blocks, code spans and formulas name nothing. A path is relative to the
+folder of the conversation, absolute, `~/...` or `file:///...`, with `%XX` read
+first and then as written. The copy is taken from:
+
+- the folder of the conversation, links resolved;
+- anywhere else on a disk of this machine, only where the owner reads the
+  answer: never for a contact's work or a protected session. The path is
+  followed to the real file first. A network share, a device path, `/dev`,
+  `/proc` and `/sys` are refused.
+
+The first bytes decide, not the name: PNG, JPEG, GIF, WebP, AVIF, BMP, SVG,
+MP4, M4V, MOV, WebM, MP3, M4A, AAC, WAV, OGG and FLAC. A turn has a budget of
+128 looks, 40 files and 256 MB. Incognito conversations, subagents, council
+members and archived conversations copy nothing. The copy records the paths
+its answer used (`answerPaths`), so it never stands in for another file of the
+same name. Use `boite attach` for any other file, or a larger one.
+
+Until 2026-12 the core took only pictures of the folder with a line for
+themselves, at the end of a turn that went well, and asked Claude once to
+attach the others.
 
 The answer decides where a published file goes. The part keeps the path it
 was published from (`source`, relative to the working directory), and the
@@ -61,6 +70,13 @@ command prints the line that places it:
 attached: captures/menu.png
 place: ![](captures/menu.png) alone on a line of your answer draws it there, ...
 ```
+
+In the native window (`crates/app/src/said/placed.rs`) a file named among other
+words is drawn under the paragraph, the table, the quote or the entry of the
+list that names it. A Markdown image, or a link alone on its line, that has no
+copy is a card with its name and why: still awaited, not kept with the answer
+(pressing it looks for the file), or on the web, which is never loaded without
+a press. It is never a bare link.
 
 A line of the turn's answer that holds only that image draws the file's card
 there, the text above in one bubble and the text under it in another, as for

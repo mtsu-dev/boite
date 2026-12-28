@@ -5,6 +5,8 @@ mod end;
 mod place;
 mod quick;
 
+pub use end::is_out;
+
 use crate::{
     app::{Order, Shown, View},
     cut, logo, menu,
@@ -20,7 +22,9 @@ use crate::{
     undo,
 };
 use api::{ThreadId, threads::Thread};
-use egui::{FontId, Id, PointerButton, PointerState, Pos2, Rect, RectAlign, Response, Tooltip, Ui, pos2, vec2};
+use egui::{
+    FontId, Id, Key, Modifiers, PointerButton, PointerState, Pos2, Rect, RectAlign, Response, Tooltip, Ui, pos2, vec2,
+};
 
 const ACTIONS: Text = Text("Conversation actions", "Actions de la conversation");
 const UNSENT: Text = Text("Unsent draft", "Brouillon non envoyé");
@@ -75,11 +79,20 @@ pub fn show(
         ui.painter().rect_filled(rect, RADIUS_MD, theme.active);
     }
     let id = id_of(row);
+    // The sign of the pull request is small: with Alt, Enter on the row opens it.
+    if let Some(pull) = view.store.pull(thread.id)
+        && ui.memory(|memory| memory.has_focus(id))
+        && ui.input_mut(|input| input.consume_key(Modifiers::ALT, Key::Enter))
+    {
+        orders.push(Order::Visit(pull.url.clone()));
+    }
     let pressed = press(ui, id, rect, &thread.title, Look::Bare, theme);
     let busy = is_pointed(ui, id, rect);
     let is_acted_on = has_menu(ui, id);
     if is_acted_on && !pressed.hovered() {
-        ui.painter().rect_filled(rect, RADIUS_MD, theme.hover);
+        // What the pointer leaves of its light is still there.
+        let rest = 1.0 - crate::motion::lit(ui.ctx(), id);
+        ui.painter().rect_filled(rect, RADIUS_MD, theme.hover.gamma_multiply(rest));
     }
     ask(view.store, thread, orders);
 
@@ -93,7 +106,7 @@ pub fn show(
     );
     let (asked, right) = end::crew(ui, view, thread, (row, open), pos2(rect.right() - 11.0, middle));
     let end = if busy {
-        let at = if row.crew + row.asking > 0 { right - vec2(14.0, 0.0) } else { right - vec2(8.0, 0.0) };
+        let at = if row.crew > 0 { right - vec2(14.0, 0.0) } else { right - vec2(8.0, 0.0) };
         if quick::are_asked(ui, thread, id) {
             quick::show(ui, view, (thread, id), at, orders)
         } else {
@@ -110,7 +123,7 @@ pub fn show(
         }
         left
     };
-    let ink = if end::is_out(view) { theme.muted } else { theme.foreground };
+    let ink = if is_out(view) { theme.muted } else { theme.foreground };
     let title = Theme::text(if tall { Face::Title } else { Face::Text }, TEXT_BODY, ink);
     let title = set.line(&thread.title, title, f32::INFINITY);
     // A title stands a little over the middle of its mark.
@@ -123,6 +136,9 @@ pub fn show(
     menu::beside(ui, &pressed, |ui| menu::conversation(ui, view, thread, Named::Row(thread.id), orders));
     // Beside the one on screen, as a browser does.
     let beside = pressed.clicked() && ui.input(|input| input.modifiers.command);
+    if tabs::can(thread) {
+        crate::pan::keeps(&pressed);
+    }
     if tabs::can(thread) && (beside || pressed.clicked_by(PointerButton::Middle)) {
         orders.push(Order::Tab(tabs::Wish::Open(view.seat, thread.id)));
         return asked;

@@ -9,7 +9,7 @@ use super::{
     page::{field, field_id},
 };
 use crate::{
-    app::{Order, View},
+    app::{HOME, Order, View},
     menu,
     pages::{
         Page,
@@ -19,6 +19,7 @@ use crate::{
     texts::{BACK, DEFAULT, FORWARD, OPEN_OUTSIDE, PRIVATE, RELOAD, Text, UNTITLED_PAGE},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
     web::{self, Deed, Opening, Profile, Seen, Source, seen},
+    zoom,
 };
 use egui::{
     Context, Id, Key, Modifiers, Rect, Role, Sense,
@@ -183,7 +184,7 @@ impl Own {
     /// Whose sign-ins the page has, and another tab with those of any.
     fn jar(&self, ui: &Ui, view: &View, center: egui::Pos2, orders: &mut Vec<Order>) {
         let (set, words) = (view.set, view.set.words);
-        let all = profiles(view.store);
+        let all = profiles(view.machines.store(HOME).unwrap_or(view.store));
         let on = web::profile(&self.page);
         let own = all.iter().map(|one| (&*one.id.0, &*one.name.0));
         let all: Vec<_> = [(FIRST, words.say(DEFAULT))].into_iter().chain(own).collect();
@@ -217,6 +218,7 @@ impl Own {
         if !held.is_some_and(|held| bar.contains(held.rect.center())) {
             return;
         }
+        zoom::Own::Keys.keep(ui.ctx());
         let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, key));
         let at = ZOOMS.iter().position(|one| *one == zoom).unwrap_or(4);
         let to = if pressed(Key::Plus) || pressed(Key::Equals) {

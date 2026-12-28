@@ -1,12 +1,13 @@
 //! From one core to the next: how one leaves, and what the other makes of what it finds.
 //!
 //! An agent that survived is followed from the byte where the last core stopped. The turn of one that did not is
-//! [cut](super::ends::End::Cut), and goes on by itself unless somebody closed Boite, or nobody was there for longer
-//! than an [`ABSENCE`].
+//! [cut](super::ends::End::Cut), and goes on by itself unless somebody closed Boite, or nobody was there for
+//! [too long](super::comeback).
 
 use super::{
     after::Cause,
     check,
+    comeback::{expect, leave_be, since},
     ends::Again,
     has_running, last, prepare, pump, put_prompt, read_letters, resume,
     run::Run,
@@ -36,9 +37,6 @@ use serde_json::json;
 use std::{collections::HashMap, time::Duration};
 use tokio::time::timeout;
 
-/// What was under way or waited goes on by itself unless Boite was away for longer: what it was about may be long
-/// settled then, and a person says so.
-pub const ABSENCE: Duration = Duration::from_secs(60 * 60);
 /// The document a core leaves when it was told to end: whether somebody closed it, or the next one goes on.
 const CLOSED: &str = "closed";
 /// How long agents at work have to say what they used, once they end with their core.
@@ -48,7 +46,7 @@ pub const UPDATED: &str = "Boite was updated, and the agent did not survive it."
 
 /// How the Boite before this one left a conversation that is here now.
 pub struct Arrival {
-    /// It ended less than an [`ABSENCE`] ago.
+    /// It ended not longer ago than [the person allows](since).
     pub is_recent: bool,
     /// Somebody closed it.
     pub is_closed: bool,
@@ -87,16 +85,18 @@ pub async fn leave(app: &'static App, ending: Ending) {
 
 /// Goes on with every agent the last core left, and with everything it had to tell them.
 pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
-    let told = app.write(|tx| {
+    let (told, old) = app.write(|tx| {
         hold_old_prompts(tx, None)?;
         let told = tx.document::<Option<bool>>(CLOSED)?;
         let closed = told == Some(true);
-        let old = tx.now - ABSENCE;
+        let old = since(tx, tx.now)?;
+        leave_be(tx, closed, old)?;
         goals::recover(tx, closed, old)?;
         workflows::recover(tx, closed, old)?;
         tx.execute("DELETE FROM documents WHERE id = ?1", [CLOSED])?;
-        Ok(told)
+        Ok((told, old))
     })?;
+    expect(app)?;
     let mut survivors: HashMap<_, _> = survivors.into_iter().map(|status| (status.child, status)).collect();
     let rows = app.read(|view| {
         view.all("SELECT id, data FROM runs", [], |row| Ok((row.get::<_, ThreadId>(0)?, row.get::<_, String>(1)?)))
@@ -104,7 +104,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
     for (thread, data) in rows {
         let run = serde_json::from_str::<Run>(&data).ok();
         let idle = run.as_ref().is_some_and(|run| run.turn.is_none() && run.background.is_empty());
-        let recent = run.as_ref().is_some_and(|run| run.seen + ABSENCE > Time::now());
+        let recent = run.as_ref().is_some_and(|run| run.seen > old);
         // Its service or its container can end the agents as well, however it was told to end.
         let again = match told {
             Some(true) => Again::Closed,
@@ -115,13 +115,15 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         let goes_on = matches!(again, Again::HandedOver(_) | Again::AfterCrash);
         // However long ago somebody closed it, that is when it ended.
         let ended = run.as_ref().map(|run| run.seen).filter(|_| again == Again::Closed);
-        if !goes_on {
+        let survivor = run.as_ref().and_then(|run| survivors.remove(&run.child));
+        // However short an absence may be, it cut nothing of an agent that is still at work.
+        let is_at_work = again != Again::Closed && survivor.as_ref().is_some_and(|status| status.exit.is_none());
+        if !goes_on && !is_at_work {
             app.write(|tx| {
                 tx.now = ended.unwrap_or(tx.now);
                 team::cut(tx, thread)
             })?;
         }
-        let survivor = run.as_ref().and_then(|run| survivors.remove(&run.child));
         match (survivor, run) {
             (Some(status), Some(run)) => {
                 if let Err(error) = Agent::has_servers(app, &run) {
@@ -130,7 +132,10 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
                 app.sessions.lock().insert(thread, follow(app, thread, Some((run, status))));
             }
             // It had nothing to do. What waits for it starts another.
-            _ if idle => app.write(|tx| Run::forget(tx, thread))?,
+            (_, Some(mut run)) if idle => app.write(|tx| {
+                Run::forget(tx, thread)?;
+                if goes_on { run.hands_on(tx) } else { Ok(()) }
+            })?,
             (_, run) => {
                 let why = "Boite was restarted, and the agent did not survive it.";
                 let unheard = run.filter(|run| goes_on && run.read == 0 && !run.interrupted);
@@ -174,14 +179,16 @@ fn begins_again(tx: &mut Tx, run: &Run) -> Result<bool> {
 pub fn came_in(tx: &mut Tx, thread: ThreadId, arrival: Arrival) -> Result<()> {
     let Arrival { is_recent, is_closed, handed, planned, answers, mut work } = arrival;
     let goes_on = is_recent && !is_closed;
-    if !goes_on {
+    if goes_on {
+        tx.app.returning.lock().expect([thread]);
+    } else {
         // Its round is over with the council, and no pause that somebody has to lift is worth that.
         if team::council(tx, thread)?.is_none() {
             team::cut(tx, thread)?;
         }
         hold_old_prompts(tx, Some(thread))?;
     }
-    goals::go_on(tx, thread, is_recent, is_closed, tx.now - ABSENCE)?;
+    goals::go_on(tx, thread, is_recent, is_closed, since(tx, tx.now)?)?;
     workflows::came_in(tx, thread, goes_on)?;
     council::came_in(tx, thread, goes_on)?;
     let (left, was_at_rest) = (background::names(&work), !has_running(tx, thread)?);
@@ -230,7 +237,7 @@ fn unheard(tx: &mut Tx, thread: ThreadId, prompt: String, goes: bool) -> Result<
 /// Has a person say whether what waited through a long absence still goes, in `one` conversation or in all that are here.
 fn hold_old_prompts(tx: &mut Tx, one: Option<ThreadId>) -> Result<()> {
     let now = tx.now;
-    let old = now - ABSENCE;
+    let old = since(tx, now)?;
     let waiting = "AS waiting INDEXED BY turns_active
         WHERE status = 'queued' AND data ->> 'queueHold' IS NULL AND thread = coalesce(?2, thread)
         AND NOT EXISTS (SELECT 1 FROM runs WHERE id = waiting.thread AND data ->> 'seen' > ?1)

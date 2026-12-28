@@ -13,7 +13,7 @@
   import { totalTokens } from '../lib/usage';
   import { clockTime, fullTime } from '../lib/format';
   import { executionRoute } from '../lib/execution-route';
-  import { executionTokenLabel, isLive, runProgress, runTiming, stepsLabel } from '../lib/workflow-view';
+  import { executionTokenLabel, isLive, runProgress, runTiming, stepsLabel, workflowSteps } from '../lib/workflow-view';
   import EffortSlider from './EffortSlider.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import { threadTone, workflowTone } from '../lib/status-tone';
@@ -56,6 +56,8 @@
   let doneAgents = $derived(agents.filter(agent => !agentProgress(agent).active).sort((a, b) => endOf(b) - endOf(a)));
   let liveRuns = $derived(runs.filter(isLive));
   let doneRuns = $derived(runs.filter(entry => !isLive(entry)));
+  /** Those at work, the number of the list's badge: a workflow's steps are subagents like the others, the workflow is not. */
+  let working = $derived(liveAgents.length + runs.flatMap(entry => workflowSteps(store, entry)).length);
   /** A long list takes a filter on titles: a hundred children leave no other way to find one. The head keeps counting them all. */
   const FILTER_FROM = 6;
   let filter = $state('');
@@ -74,7 +76,7 @@
     const of = (state: 'done' | 'failed' | 'stopped') => ended.filter(end => end === state).length;
     // A paused run waits for a resume: it is not at work, and the head says so apart.
     const paused = liveRuns.filter(entry => entry.status === 'paused').length;
-    const live = liveAgents.length + liveRuns.length - paused, done = of('done'), failed = of('failed'), stopped = of('stopped');
+    const live = working, done = of('done'), failed = of('failed'), stopped = of('stopped');
     const parts = [
       live && fill(strings.delegation.headLive, { count: String(live) }),
       paused && fill(strings.delegation.headPaused, { count: String(paused) }),
@@ -334,7 +336,7 @@
           <div class="members" aria-label={strings.delegation.heading}>
             {#if liveRunsShown.length || liveAgentsShown.length}
               <section class="group" data-testid="delegation-active">
-                <h3 class="group-head"><span class="ui-label">{strings.delegation.activeSection}</span><span class="count">{liveRunsShown.length + liveAgentsShown.length}</span></h3>
+                <h3 class="group-head"><span class="ui-label">{strings.delegation.activeSection}</span><span class="count">{needle || !working ? liveRunsShown.length + liveAgentsShown.length : working}</span></h3>
                 {#each liveRunsShown as entry (entry.id)}{@render runRow(entry)}{/each}
                 {#each liveAgentsShown as agent (agent.thread.id)}{@render member(agent)}{/each}
               </section>

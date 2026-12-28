@@ -1,7 +1,10 @@
 //! The faces a text is set in.
 
 use super::own::Own;
-use egui::{FontData, FontDefinitions, FontFamily, FontTweak, epaint::text::VariationCoords};
+use egui::{
+    FontData, FontDefinitions, FontFamily, FontTweak,
+    epaint::text::{FontInsert, VariationCoords},
+};
 use std::{borrow::Cow, sync::Arc};
 
 /// A weight of Inter, the fixed width face, or the icons.
@@ -14,6 +17,9 @@ pub enum Face {
     Bold,
     Mono,
     MonoBold,
+    /// Of a terminal: a font of the system, whatever the person chose for the code.
+    Terminal,
+    TerminalBold,
     Icon,
 }
 
@@ -26,6 +32,8 @@ impl From<Face> for FontFamily {
             Face::Bold => Self::Name("bold".into()),
             Face::Mono => Self::Monospace,
             Face::MonoBold => Self::Name("mono-bold".into()),
+            Face::Terminal => Self::Name("terminal".into()),
+            Face::TerminalBold => Self::Name("terminal-bold".into()),
             Face::Icon => Self::Name("icon".into()),
         }
     }
@@ -58,6 +66,9 @@ pub const FORMULAS: [&str; 19] = [
     "KaTeX_Typewriter-Regular",
 ];
 
+/// The name that the icons are installed under.
+pub const ICONS: &str = "icon";
+
 pub static INTER: &[u8] = include_bytes!("../../fonts/Inter-latin.ttf");
 
 /// All of them. A font of the computer goes before ours, which has the letters that it lacks.
@@ -88,7 +99,7 @@ pub fn fonts(own: &Own) -> FontDefinitions {
     ];
     add(Face::Mono, &geist, Some(400.0));
     add(Face::MonoBold, &geist, Some(700.0));
-    add(Face::Icon, &[("icon", include_bytes!("../../fonts/Icons.ttf"))], None);
+    add(Face::Icon, &[(ICONS, include_bytes!("../../fonts/Icons.ttf"))], None);
     for name in FORMULAS {
         if let Some(Cow::Borrowed(bytes)) = ratex_katex_fonts::ttf_bytes(&format!("{name}.ttf")) {
             fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
@@ -110,4 +121,15 @@ pub fn fonts(own: &Own) -> FontDefinitions {
         fonts.families.entry((*family).into()).or_default().insert(0, name);
     }
     fonts
+}
+
+/// Those that a face of ours is made of, in the order they are asked.
+pub fn ours(face: Face) -> Vec<FontInsert> {
+    let mut all = fonts(&Own::default());
+    let names = all.families.remove(&face.into()).unwrap_or_default();
+    let fonts = names.into_iter().filter_map(|name| {
+        let font = all.font_data.remove(&name)?;
+        Some(FontInsert::new(&name, Arc::unwrap_or_clone(font), Vec::new()))
+    });
+    fonts.collect()
 }

@@ -1,6 +1,6 @@
 //! What is written while an agent works, and waits for it.
 
-use super::{keep, key, note, put, text, waiting, written};
+use super::{keep, key, note, put, text, try_put, waiting, written};
 use crate::{
     commands::boite,
     core::{Core, Folder, PIXEL, words},
@@ -229,29 +229,68 @@ async fn what_waits_joins_a_turn_when_a_call_of_it_ends() {
 }
 
 #[tokio::test]
-async fn what_waits_joins_a_turn_whose_next_call_began_at_once() {
+async fn what_waits_does_so_until_the_agent_reads_it() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let input = key(Section::Inputs, thread);
-    let running = core.prompt(thread, "[permission][tool:1][tool:60000]").await;
+    let running = core.prompt(thread, "[permission][tool:1][tool:4000] on\n[tool:4000][tool:60000]").await;
     let asked = core.hear::<permissions::Requested>(|_| true).await.0;
     put(&core.client, &input, 0, written("", json!([item("a", "Look here")]))).await;
     core.allow(asked.id).await;
 
     let ended = core.hear::<ToolCompleted>(|event| event.turn_id == running.id).await.boundary;
+    // Its next call has begun: it was told, and has not read it.
+    let left = core.call::<composer::Get>(input.clone()).await;
+    assert_eq!(waiting(&left).0, ["Look here"]);
+    assert_eq!(core.said(thread).await.len(), 1, "only the prompt of the turn is said: {ended}");
+    // Nor has it what comes since, wherever that was written.
+    let both = json!([item("a", "Look here"), item("b", "And here")]);
+    let late = put(&core.client, &input, left.revision, written("", both)).await;
+    assert_eq!(waiting(&late), (vec!["Look here", "And here"], None));
+    // It would read the old words, and the new ones would go with them.
+    let other = [json!([item("a", "Look there"), item("b", "And here")]), json!([item("b", "And here")])];
+    for value in [written("", other[0].clone()), written("", other[1].clone()), json!(null)] {
+        let refused = try_put(&core.client, &input, late.revision, value).await.unwrap_err();
+        assert!(refused.message.starts_with("The agent already has this prompt"), "{refused:?}");
+    }
+    assert_eq!(waiting(&core.call::<composer::Get>(input.clone()).await), (vec!["Look here", "And here"], None));
+    let one = json!([item("a", "Look here")]);
+    put(&core.client, &input, late.revision, written("", one)).await;
+    // It reads it between two calls, in this turn.
     let left = core.queue(&input, &[]).await;
-    assert_eq!(core.messages(thread).await[2].head.turn_id, running.id);
-
-    // One that was written before that call ended, and comes after, is not late for it. One written since waits.
-    let late = put(&core.client, &input, left.revision, written("", json!([item("b", "And here")]))).await;
-    assert_eq!(waiting(&late), (vec![], None));
-    assert_eq!(core.said(thread).await.len(), 3);
-    let mut next = item("c", "For later");
-    next["afterBoundary"] = ended.into();
-    let kept = put(&core.client, &input, late.revision, written("", json!([next]))).await;
-    assert_eq!(waiting(&kept).0, ["For later"]);
+    let said: Vec<_> = core.messages(thread).await.into_iter().filter(|said| said.head.role == Role::User).collect();
+    assert_eq!((said.len(), &*words(&said[1].parts), said[1].head.turn_id), (2, "Look here", running.id));
+    // The other is told as the last call begins, which it does not live to see the end of.
+    put(&core.client, &input, left.revision, written("", json!([item("c", "And here")]))).await;
+    core.hear::<ToolCompleted>(|event| event.turn_id == running.id).await;
+    assert_eq!(waiting(&core.call::<composer::Get>(input.clone()).await).0, ["And here"]);
+    assert_eq!(core.said(thread).await.len(), 2);
     core.stop_turn(&running).await;
+    // It never read that one, which is said once, in the next turn.
+    core.queue(&input, &[]).await;
+    let said: Vec<_> = core.messages(thread).await.into_iter().filter(|said| said.head.role == Role::User).collect();
+    assert_eq!((said.len(), &*words(&said[2].parts)), (3, "And here"));
+    assert_ne!(said[2].head.turn_id, running.id);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_is_written_while_the_agent_answers_comes_after_its_answer() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let running = core.prompt(thread, "[tool:1]\n/slow 150\nThe notes go out now, and the sale needs no post.").await;
+    core.hear::<ToolCompleted>(|event| event.turn_id == running.id).await;
+    let asked = written("", json!([item("a", "And that branch?")]));
+    let kept = put(&core.client, &key(Section::Inputs, thread), 0, asked).await;
+    assert_eq!(waiting(&kept).0, ["And that branch?"], "nobody read it");
+    assert_eq!(core.finished(running.id).await.status, TurnStatus::Done);
+    core.next_finished().await;
+    let messages = core.messages(thread).await;
+    let said: Vec<_> = messages.iter().map(|said| (said.head.role, said.head.turn_id == running.id)).collect();
+    assert_eq!(said, [(Role::User, true), (Role::Assistant, true), (Role::User, false), (Role::Assistant, false)]);
+    assert!(words(&messages[1].parts).ends_with("no post."), "{}", words(&messages[1].parts));
     core.stop().await;
 }
 

@@ -1,7 +1,14 @@
 //! The keys that conversations hold for their agents: how each is called, how long it stays and how often it served,
 //! and never what it is.
 
-use crate::{app::Order, form::Form, secret::ERASE, sheet::Look, texts::Text, words::Words};
+use crate::{
+    app::Order,
+    form::Form,
+    secret::ERASE,
+    sheet::Look,
+    texts::{OTHER_ONE, Text},
+    words::Words,
+};
 use api::secrets::{Held, Lifetime, Revoke, RevokeParams, SecretHeld};
 
 pub const TITLE: Text = Text("Keys for agents", "Clés pour les agents");
@@ -17,7 +24,6 @@ const EMPTY: Text = Text(
     "No conversation holds a key now. An agent asks for one with a card in its conversation.",
     "Aucune conversation ne détient de clé pour l'instant. Un agent en demande une par une carte dans sa conversation.",
 );
-const ELSEWHERE: Text = Text("Another conversation", "Une autre conversation");
 const ONCE: Text = Text("one use", "un usage");
 const TURN: Text = Text("until the turn ends", "jusqu'à la fin du tour");
 const STAYS: Text = Text("until revoked", "jusqu'à révocation");
@@ -45,7 +51,7 @@ pub fn show(form: &mut Form) {
 fn row(form: &mut Form, held: &SecretHeld) {
     let (words, store) = (form.view.set.words, form.view.store);
     let title = store.thread(held.thread_id).map(|thread| &*thread.title).filter(|title| !title.is_empty());
-    let title = title.unwrap_or(words.say(ELSEWHERE));
+    let title = title.unwrap_or(words.say(OTHER_ONE));
     let used = if held.uses == 1 { words.say(USED_ONCE).into() } else { words.fill(USED, held.uses) };
     let rect = form.told(&held.name, "", &format!("{title} · {} · {used}", limit(words, held)), 100.0);
     let mut right = rect.right();

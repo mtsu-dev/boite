@@ -85,7 +85,15 @@
   --color-live: #f5b84a;
   --color-on-live: var(--color-on-foreground);
   --color-live-soft: rgba(245, 184, 74, 0.12);
-  /* A warning that asks nothing of the user (a quota running low, a setting left open): the full ink and its own
+  /* How near its end a subscription limit is (`quotaTone`): the bar in the plain colour, its figure in the one that
+     is read on paper too. The yellow stands apart from the amber above, which means that something needs the user. */
+  --limit-ok: var(--color-success);
+  --limit-low: #f7d154;
+  --limit-end: var(--color-danger);
+  --limit-ok-ink: color-mix(in srgb, var(--limit-ok) 58%, var(--color-foreground));
+  --limit-low-ink: color-mix(in srgb, var(--limit-low) 58%, var(--color-foreground));
+  --limit-end-ink: color-mix(in srgb, var(--limit-end) 58%, var(--color-foreground));
+  /* A warning that asks nothing of the user (a setting left open): the full ink and its own
      glyph, never the amber, which means only that something needs the user. */
   --color-caution: var(--color-foreground);
   /* Code in the diff and the file viewer: keywords in the accent's hue, strings in a cool blue, a step more

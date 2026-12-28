@@ -3,9 +3,10 @@
  * its edges, each step's route and progress. Pure, so the layout rules are
  * tested without a DOM.
  */
-import { SKIPPED_ON_REQUEST, loopBody, unchangeable, workflowHeld, workflowLevels, type DelegationProfile, type Usage, type WorkflowCondition, type WorkflowInstance, type WorkflowNode, type WorkflowRun, type WorkflowStepPlan, type WorkflowStepStatus } from '@boite/contracts';
-import { formatTokens } from './format';
+import { SKIPPED_ON_REQUEST, loopBody, needsUser, subagentWorking, threadActive, unchangeable, workflowHeld, workflowLevels, type DelegationProfile, type Usage, type WorkflowCondition, type WorkflowInstance, type WorkflowNode, type WorkflowRun, type WorkflowStepPlan, type WorkflowStepStatus } from '@boite/contracts';
+import { effortName, formatTokens } from './format';
 import { keptText } from './kept-words';
+import type { Store } from './store.svelte';
 import { fill, strings } from './strings';
 import { totalTokens } from './usage';
 
@@ -90,6 +91,29 @@ export function ended(status: WorkflowStepStatus): boolean {
 /** Steps that ended, of all steps: a fan-out counts once. */
 export function runProgress(run: WorkflowRun): { done: number; total: number } {
   return { done: run.nodes.filter(node => ended(node.status)).length, total: run.nodes.length };
+}
+
+/**
+ * The steps of a run at work, as the line above the message box lists them. A step is a subagent with a conversation of
+ * its own, so its row says whether it works, by the rule of the list's badge (`workingChildren`); one with no row here
+ * (another machine's) is told by its own status.
+ */
+export function workflowSteps(store: Pick<Store, 'rowOf' | 'modelOf'>, run: WorkflowRun) {
+  return run.nodes.flatMap(node => node.instances.flatMap(instance => {
+    if (!instance.threadId) return [];
+    const row = store.rowOf(instance.threadId);
+    if (row ? !subagentWorking(row) : instance.status !== 'running') return [];
+    const providerId = instance.providerId ?? row?.providerId;
+    if (!providerId) return [];
+    const model = store.modelOf({ providerId, accountId: instance.accountId ?? row?.accountId ?? '', model: instance.model, effort: instance.effort ?? null, permissionMode: 'default' });
+    const effort = instance.effort ?? model?.effort?.default;
+    return [{
+      id: instance.threadId, name: instance.label ? `${node.title} · ${instance.label}` : node.title, provider: providerId as string,
+      model: model?.name ?? instance.model, effort: effort ? effortName(model, effort) : null,
+      asking: !!row && needsUser(row), since: instance.startedAt ?? run.createdAt,
+      state: row && !threadActive(row.status) ? strings.delegation.waitingStatus : undefined
+    }];
+  }));
 }
 
 /** `2 of 4 done`, one rule wherever a run's progress shows: the singular for 0 or 1 done, as French agrees with the count done. */

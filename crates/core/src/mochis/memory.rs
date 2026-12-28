@@ -1,8 +1,9 @@
 //! The memory of a mochi is written by a small model, in a [pass](super::pass) that reads the files with what was said
 //! and gives them back rewritten: after each answer that its person sees, and [at night](super::tidy).
 //!
-//! The mochi never waits for it: what is said while one runs is read by the next. It has no tool, and the core writes
-//! what it answers, [checked](super::rewrite). One that answers too long a memory is asked once for less.
+//! The mochi never waits for it: what is said while one runs is read by the next, and so is what one that failed was to
+//! read. It has no tool, and the core writes what it answers, [checked](super::rewrite). One that answers too long a
+//! memory is asked once for less.
 
 use super::{
     Mochi,
@@ -31,6 +32,8 @@ use serde_json::json;
 
 /// The characters that are read of a message of its person, and of an answer.
 const READ: (usize, usize) = (6_000, 8_000);
+/// The messages of one turn that it reads.
+const MOST: usize = 400;
 
 /// What was said to a mochi, and answered, that no pass read yet.
 #[derive(Default, Serialize, Deserialize)]
@@ -52,7 +55,7 @@ impl Document for Last {
 
 /// An answer was seen: it is read now, or after the pass that runs.
 pub fn after(tx: &mut Tx, mochi: &Mochi, turn: TurnId) -> Result<()> {
-    let mut said = quotes::said(tx, "turn = ?1", [turn], READ)?;
+    let mut said = quotes::said(tx, "turn = ?1", [turn], READ, MOST)?;
     let Some(answer) = said.iter().find(|one| !one.by_user) else { return Ok(()) };
     if mochi.config().auto_memory == Some(false) {
         return Ok(());
@@ -66,7 +69,7 @@ pub fn after(tx: &mut Tx, mochi: &Mochi, turn: TurnId) -> Result<()> {
         // What a "yes" may answer.
         let before = "messages.thread = ?1 AND messages.data ->> 'role' = 'assistant'
             AND messages.seq < (SELECT min(seq) FROM messages WHERE turn = ?2)";
-        unread.extend(quotes::said(tx, before, (mochi.thread(), turn), READ)?.pop());
+        unread.extend(quotes::said(tx, before, (mochi.thread(), turn), READ, 1)?.pop());
     }
     unread.extend(said);
     Unread(quotes::latest(unread)).put(tx, mochi.thread())?;
@@ -76,20 +79,27 @@ pub fn after(tx: &mut Tx, mochi: &Mochi, turn: TurnId) -> Result<()> {
 /// Reads what was said since the last pass, unless one runs. One that is paused still learns from who writes to it.
 pub fn resume(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     let (id, Unread(said)) = (mochi.profile.id, Unread::of(tx, mochi.thread())?);
-    if said.is_empty() || mochi.profile.own.status == Standing::Archived || pass::writes(tx, id)? {
+    if said.is_empty() || mochi.config().auto_memory == Some(false) {
+        return Ok(());
+    }
+    if mochi.profile.own.status == Standing::Archived || pass::writes(tx, id)? {
+        return Ok(());
+    }
+    // Its person was told once that no model would do, and the end of that wakes it.
+    if matches!(pass::choice(tx, mochi), Ok(None)) {
         return Ok(());
     }
     Unread::forget(tx, mochi.thread())?;
     let since = last(tx, id)?.map_or(Time(0), |last| last.at);
-    match begin(tx, mochi, Purpose::Memory { said, first: None }, since)? {
+    match begin(tx, mochi, Purpose::Memory { said: said.clone(), first: None }, since)? {
         Ok(turn) => put_last(
             tx,
             id,
             Shown { thread_id: turn.thread_id, status: PassStatus::Running, summary: None, at: tx.now },
         ),
         Err(why) => {
-            log!("warn: no memory pass for {}: {why}", mochi.name());
-            Ok(())
+            log!("warn: no memory pass for {}, and what was said waits: {why}", mochi.name());
+            Unread(said).put(tx, mochi.thread())
         }
     }
 }
@@ -139,17 +149,32 @@ pub fn shortens(tx: &mut Tx, mochi: &Mochi, pass: &Pass, answer: &str) -> Result
     Ok(true)
 }
 
-/// One is over: what it wrote is what its person sees of it.
-pub fn ended(tx: &mut Tx, mochi: &Mochi, pass: &Pass, end: End) -> Result<()> {
+/// One is over: what it wrote is what its person sees of it. Answers whether the next one may begin at once.
+pub fn ended(tx: &mut Tx, mochi: &Mochi, pass: &Pass, end: End) -> Result<bool> {
+    let mut goes_on = true;
     let (status, summary) = match rewrite::write(tx, mochi, pass, end)? {
-        Err(why) => (PassStatus::Error, Some(why)),
+        Err(why) => {
+            goes_on = give_back(tx, mochi, pass)?;
+            (PassStatus::Error, Some(why))
+        }
         Ok(plan) if plan.edits.is_empty() => (PassStatus::Unchanged, None),
         Ok(plan) => {
             let told = plan.told.unwrap_or_else(|| "Memory updated.".into());
             (PassStatus::Done, Some(joined([Some(told), plan.wrong], " ")))
         }
     };
-    put_last(tx, mochi.profile.id, Shown { thread_id: pass.thread, status, summary, at: tx.now })
+    put_last(tx, mochi.profile.id, Shown { thread_id: pass.thread, status, summary, at: tx.now })?;
+    Ok(goes_on)
+}
+
+/// What one that failed was to read is read by the next, with what was said since. That one begins at once if it has
+/// something new to read or runs on another model. Else it would fail the same way, over and over.
+fn give_back(tx: &mut Tx, mochi: &Mochi, pass: &Pass) -> Result<bool> {
+    let Unread(since) = Unread::of(tx, mochi.thread())?;
+    let is_new = !since.is_empty();
+    let all = pass.purpose.said().iter().cloned().chain(since).collect();
+    Unread(quotes::latest(all)).put(tx, mochi.thread())?;
+    Ok(is_new || pass::is_refused(tx, pass)?)
 }
 
 pub fn last(db: &Db, mochi: MochiId) -> Result<Option<Shown>> {

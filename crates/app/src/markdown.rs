@@ -11,11 +11,12 @@ mod values;
 mod words;
 
 pub use fences::{Choice, Told, cut};
-pub use links::{Target, lined};
+pub use links::{Target, lined, target};
 pub use math::Copied;
 pub use words::{bare, inline, plain};
 
 use crate::{
+    lit::Ends,
     sheet::{Setter, Sheet},
     theme::{Face, LEADING_READING, TEXT_BODY, TEXT_READING},
 };
@@ -40,6 +41,8 @@ pub struct Block {
     fills: bool,
     wide: f32,
     sheet: Rc<Sheet>,
+    /// When its first words came, for one that a person saw begin.
+    begun: Option<f64>,
 }
 
 /// How large a text is read.
@@ -84,6 +87,14 @@ pub fn answer(
     let (text, formulas) = math::hidden(text);
     let blocks = outer(&text);
     let ends_on_list = blocks.last().is_some_and(|last| last.list);
+    // Of what is still written, the paragraph after those known begins now. One laid out again does not.
+    let after = match told {
+        Some(told) if told.begins => 0,
+        Some(told) if told.streams && !known.is_empty() => known.len(),
+        _ => usize::MAX,
+    };
+    let count = blocks.len();
+    let begins = |number| (number >= after && number + 1 == count).then(|| set.ctx.input(|input| input.time));
     known.truncate(blocks.len());
     // A bubble is as wide as its words, and what fills it no wider.
     let hugs = told.is_some_and(|told| told.tier == Tier::Answer);
@@ -108,8 +119,9 @@ pub fn answer(
             let (sheet, fills) = lay(source, fences, width, hugs);
             let (source, formulas, alone) = (source.into(), own.to_vec(), sheet.size.x);
             let wide = if hugs { alone } else { width };
+            let begun = known.get(number).map_or_else(|| begins(number), |block| block.begun);
             known.truncate(number);
-            known.push(Block { source, ink, fences, tier, formulas, alone, fills, wide, sheet: Rc::new(sheet) });
+            known.push(Block { source, ink, fences, tier, formulas, alone, fills, wide, sheet: Rc::new(sheet), begun });
         }
         headings.push(heading);
     }
@@ -125,7 +137,7 @@ pub fn answer(
             Some(false) => GAP,
         };
         let top = sheet.size.y + gap;
-        sheet.part(block.sheet.clone(), vec2(0.0, top));
+        sheet.begun(block.sheet.clone(), vec2(0.0, top), block.begun);
         before = Some(heading);
     }
     // An answer that ends on a list keeps the room of a block under it.
@@ -275,7 +287,8 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
             Tag::Table(sides) => self.table(&sides, width),
             // Paragraphs, and what this window gives no form of its own.
             _ => {
-                let sheet = self.words(width, Face::Text, self.tier.size(), self.tier.leading());
+                let mut sheet = self.words(width, Face::Text, self.tier.size(), self.tier.leading());
+                sheet.ends(Ends::Paragraph);
                 self.events.next();
                 sheet
             }
@@ -301,6 +314,7 @@ fn is_inline(event: &Event) -> bool {
 mod tests {
     use super::*;
     use crate::theme::Theme;
+    use egui::Pos2;
 
     #[test]
     fn a_text_is_cut_at_its_outer_blocks() {
@@ -358,6 +372,32 @@ mod tests {
     }
 
     #[test]
+    fn of_a_table_of_thousands_only_the_rows_in_sight_are_drawn() {
+        let ctx = egui::Context::default();
+        Theme::install(&ctx);
+        let drawn = |rows: usize| {
+            let text = format!("| One | Two |\n| --- | ---: |\n{}", "| Three | 4 |\n".repeat(rows));
+            let (mut tall, mut said) = (0.0, 0);
+            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let set = Setter { ctx: ui.ctx(), theme: &Theme::of(ui.ctx()), words: crate::words::Words::of("en") };
+                let sheet = prose(&set, &text, 640.0, Color32::WHITE, &mut Vec::new());
+                (tall, said) = (sheet.size.y, sheet.texts().len());
+                ui.set_clip_rect(Rect::from_min_size(Pos2::ZERO, vec2(640.0, 600.0)));
+                sheet.draw(ui, ui.scope_id(), Pos2::ZERO, &mut Vec::new());
+            });
+            frame.textures_delta.clear();
+            let words = frame.shapes.iter().filter(|shape| matches!(shape.shape, egui::Shape::Text(_)));
+            (tall, said, words.count())
+        };
+        let (small, large) = (drawn(80), drawn(4_000));
+        assert_eq!(large.1, 2 * 4_001, "none is lost");
+        assert!(large.2 < 300, "{} are drawn", large.2);
+        // Whether its rows are held together or not, one of them is as tall.
+        let row = (small.0 + 1.0) / 81.0;
+        assert!((large.0 + 1.0 - 4_001.0 * row).abs() < 1.0, "{small:?} {large:?}");
+    }
+
+    #[test]
     fn what_is_too_deep_keeps_its_words() {
         let ctx = egui::Context::default();
         Theme::install(&ctx);
@@ -369,7 +409,7 @@ mod tests {
                 let sheet = prose(&set, &text, 640.0, Color32::WHITE, &mut known);
                 assert_eq!(known.len(), 2, "{sign}");
                 assert!(sheet.size.y < 2_000.0, "{sign}: {:?}", sheet.size);
-                let said: String = known[0].sheet.texts().map(|(_, galley)| galley.text().to_string()).collect();
+                let said: String = known[0].sheet.texts().iter().map(|(_, galley)| galley.text().to_string()).collect();
                 assert!(said.contains("so deep"), "{sign}: {said:?}");
             }
         });
@@ -389,6 +429,30 @@ mod tests {
             assert!(Rc::ptr_eq(&first, &known[0].sheet));
             assert_eq!(known.len(), 2);
             assert!(grown.size.y > first.size.y);
+        });
+        frame.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_paragraph_comes_once_as_it_begins() {
+        let ctx = egui::Context::default();
+        Theme::install(&ctx);
+        let input = egui::RawInput { time: Some(5.0), ..<_>::default() };
+        let mut frame = ctx.run_ui(input, |ui| {
+            let set = Setter { ctx: ui.ctx(), theme: &Theme::of(ui.ctx()), words: crate::words::Words::of("en") };
+            let folds = std::collections::HashSet::new();
+            let come = |text: &str, known: &mut Vec<Block>, streams, begins| {
+                let told = Told { from: None, folds: &folds, streams, begins, tier: Tier::Answer, files: false };
+                answer(&set, text, 300.0, Color32::WHITE, known, Some(&told));
+                known.iter().map(|block| block.begun.is_some()).collect::<Vec<_>>()
+            };
+            let mut known = Vec::new();
+            assert_eq!(come("One", &mut known, true, true), [true]);
+            known[0].begun = Some(1.0);
+            assert_eq!(come("One more\n\nTwo", &mut known, true, false), [true, true]);
+            assert_eq!(known[0].begun, Some(1.0), "it began again as it grew");
+            assert_eq!(come("One more\n\nTwo", &mut Vec::new(), true, false), [false; 2], "it was only laid out again");
+            assert_eq!(come("One more\n\nTwo", &mut Vec::new(), false, false), [false; 2], "it was there");
         });
         frame.textures_delta.clear();
     }

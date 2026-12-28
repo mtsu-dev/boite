@@ -52,6 +52,13 @@ async function main() {
     };
     walk(join(root, 'node_modules'), 0);
     wanted['BOITE_TEST_PI_CLI'] = join(root, 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js');
+    // Its first start reads files that were just written, which can hold a Windows runner for longer than a session may
+    // take to open (docs/internals/ci.md#the-storage-service-of-windows-runners).
+    const first = procs.spawnPiped('fixture-native-pi', 'node', [wanted['BOITE_TEST_PI_CLI'], '--version'], {agentRoot: false});
+    first.proc.stdin.end();
+    const began = Date.now(), [failed, said, why] = await Promise.all([first.exited, new Response(first.proc.stdout).text(), new Response(first.proc.stderr).text()]);
+    if (failed) throw new Error(`native fixture: pi does not start (${failed}): ${said}${why}`);
+    console.log(`pi started in ${Date.now() - began} ms`);
     wanted['BOITE_TEST_MUSE_CLI'] = await prepareWindowsMuse(root);
     // OpenCode 1.19.3 waits on @opencode-ai/plugin installation in each fresh config directory.
     // The local fixture plugin loads without that download.

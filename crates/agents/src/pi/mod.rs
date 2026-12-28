@@ -28,7 +28,10 @@ pub use models::lacks_model;
 use models::{Pair, UNLISTED};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    time::Duration,
+};
 use turns::failed;
 
 /// How long pi has to start with all its extensions, to do what comes before a prompt, and to count after a run.
@@ -117,6 +120,12 @@ struct Turn {
     is_settled: bool,
     /// Something was added to it.
     is_steered: bool,
+    /// pi has read the prompt itself, which it tells of as it does of what is added.
+    #[serde(default)]
+    is_read: bool,
+    /// What was added and pi has yet to read, by its mark and in its words, the oldest first.
+    #[serde(default)]
+    added: VecDeque<(i64, String)>,
     /// What it runs was looked at, for a prompt with images.
     is_seen: bool,
     /// The next answer says how much a summary left.
@@ -184,7 +193,15 @@ impl Pi {
             // Nothing is told while pi still has the prompt: it would take it for the one of the next turn.
             (Asked::Aborted, Ok(_)) => self.order("get_state", json!({}), Asked::Idle, out),
             (Asked::Cleared, Ok(_)) => self.order("abort", json!({}), Asked::Aborted, out),
-            (Asked::Steer(prompt), Err(_)) => out.untold(&prompt),
+            (Asked::Steer(prompt), Err(_)) => {
+                self.turn.added.retain(|(mark, _)| Some(*mark) != prompt.added);
+                out.untold(&prompt);
+            }
+            // An extension did what it says, and pi reads nothing.
+            (Asked::Steer(prompt), Ok(told)) if told["disposition"] == "handled" => {
+                self.turn.added.retain(|(mark, _)| Some(*mark) != prompt.added);
+                prompt.added.into_iter().for_each(|mark| out.event(Event::Taken(mark)));
+            }
             (Asked::Compact, told) => self.compacted(told, out),
             (Asked::Stats, told) => self.counted(&told.unwrap_or_default(), out),
             (Asked::Opened | Asked::Models | Asked::Model(_) | Asked::Seen | Asked::Level(_), Err(message)) => {
@@ -325,6 +342,10 @@ impl Codec for Pi {
     /// Nothing stops a summary.
     fn hears(&self) -> bool {
         self.state != State::Compacting
+    }
+
+    fn says_taken(&self) -> bool {
+        true
     }
 
     /// A run that is over or was told to stop hears nothing more.

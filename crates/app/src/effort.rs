@@ -53,13 +53,12 @@ pub fn card(
     ui: &Ui,
     view: &View,
     button: &Response,
-    top: f32,
     model: &Model,
     choice: &composer::Choice,
     orders: &mut Vec<Order>,
 ) {
     let levels = Levels::of(model, choice);
-    chip::card(ui, button, top, vec2(12.0, 11.0), |ui| {
+    chip::card(ui, button, vec2(12.0, 11.0), |ui| {
         ui.set_width(WIDE);
         let head = ui.allocate_response(vec2(WIDE, 28.0), Sense::hover()).rect;
         if let Some((speed, on)) = speed(model, choice) {

@@ -14,7 +14,7 @@ use crate::{
     people,
     sheet::{Look, Sheet, press},
     store::Request,
-    texts::{ANSWER, DONE, FAILED, NEW_CONVERSATION, PERMISSION, QUESTION, SKIP, STOPPED, Text},
+    texts::{ANSWER, DONE, FAILED, NEW_CONVERSATION, PERMISSION, QUESTION, SHOW_ALL, SKIP, Text},
     theme::{COLUMN, Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -31,7 +31,12 @@ const ENDED: Text = Text("Done by their agent", "Terminés par leur agent");
 const NOTHING: Text = Text("Nothing needs you", "Rien ne vous attend");
 const EMPTY: Text = Text("All caught up", "Rien en attente");
 const READ: Text = Text("Move to Done ({})", "Classer dans Terminés ({})");
+const READ_TIP: Text = Text(
+    "Marks the conversations their agent finished and the failures as read: they leave Activity, the finished ones go to Done. Nothing is archived.",
+    "Marque comme lues les conversations terminées par leur agent et les échecs : elles quittent Activité, les terminées vont dans Terminés. Rien n'est archivé.",
+);
 const ALL: Text = Text("All", "Toutes");
+const LESS: Text = Text("Show less", "Réduire");
 const LOOK: Text = Text("Wants to capture:", "Veut capturer\u{a0}:");
 const REVIEW: Text = Text("Review", "Examiner");
 /// From the edge of a card to its words, which stand under the word of its first line.
@@ -45,7 +50,7 @@ struct Entry<'a> {
     /// Of the machine it is on.
     view: View<'a>,
     thread: &'a Thread,
-    row: &'a Row,
+    row: Row,
     asks: Option<&'a Request>,
 }
 
@@ -66,7 +71,7 @@ pub fn show<'a>(
     rows: impl Iterator<Item = &'a Row>,
     orders: &mut Vec<Order>,
 ) {
-    let known = rows.filter(|row| row.needs() || row.is_news());
+    let known = rows.filter(|row| row.needs() || row.is_news()).copied().chain(mochis(view));
     let entries = known.filter_map(|row| {
         let view = view.at(row.seat)?;
         let asks = view.store.request(row.thread).filter(|_| row.state == State::Waits);
@@ -106,10 +111,20 @@ pub fn show<'a>(
     });
 }
 
+/// The conversations of the mochis that ask something themselves. Their pictures say the rest of how they stand.
+fn mochis<'a>(view: &View<'a>) -> impl Iterator<Item = Row> + use<'a> {
+    view.machines.stores().flat_map(|(seat, store)| {
+        store.mochis.iter().filter_map(move |mochi| {
+            let thread = store.thread(mochi.thread?)?;
+            store.request(thread.id).filter(|asked| asked.thread() == thread.id)?;
+            Some(Row { seat, state: State::Waits, ..Row::of(thread, &[]) })
+        })
+    })
+}
+
 /// Puts away the news of what ended or failed.
 pub fn clear<'a>(rows: impl Iterator<Item = &'a Row>) -> impl Iterator<Item = Order> {
-    let read = rows.filter(|row| row.is_news() && row.state != State::Stopped);
-    read.map(|row| {
+    rows.filter(|row| row.is_news()).map(|row| {
         let read = MarkReadParams { thread_id: row.thread, interruption_at: None };
         Order::tell::<threads::MarkRead>(read).on(row.seat)
     })
@@ -135,14 +150,13 @@ fn head<'a>(form: &mut Form, needs: usize, entries: impl Iterator<Item = &'a Ent
         sheet.mark(Align2::LEFT_CENTER, pos2(left, middle), said);
     }
     sheet.draw(form.ui, Id::unique("activity head"), pos2(0.0, 0.0), form.orders);
-    let read: Vec<_> = clear(entries.map(|entry| entry.row)).collect();
+    let read: Vec<_> = clear(entries.map(|entry| &entry.row)).collect();
     if read.is_empty() {
         return;
     }
     let name = words.fill(READ, read.len());
-    let wide = form::button_wide(set, &name);
-    let button = Rect::from_min_max(pos2(place.right() - wide, middle - 15.0), pos2(place.right(), middle + 15.0));
-    if form::button(form.ui, set, button, ("", &name), Look::Bare) {
+    let button = form.end(&mut place.right(), middle, (Some(icon::CHECKS), &name), Look::Bare);
+    if button.on_hover_text(words.say(READ_TIP)).clicked() {
         form.orders.extend(read);
     }
 }
@@ -220,7 +234,9 @@ impl Entry<'_> {
     fn draw(&self, ui: &mut Ui, orders: &mut Vec<Order>) -> f32 {
         let (set, view) = (self.view.set, self.view);
         let wide = ui.available_width();
-        let sheet = self.sheet(&view, wide);
+        let unfolds = self.asks.map(|asked| Id::unique(("activity unfolds", asked.which())));
+        let is_unfolded = unfolds.is_some_and(|id| ui.data(|data| data.get_temp(id)).unwrap_or(false));
+        let (sheet, fold) = self.sheet(&view, wide, is_unfolded);
         let place = ui.allocate_space(vec2(wide, sheet.size.y + 4.0)).1.with_max_y(ui.cursor().top() - 4.0);
         let id = Id::unique(("activity", self.thread.id));
         let over = ui.rect_contains_pointer(place);
@@ -240,6 +256,12 @@ impl Entry<'_> {
             orders.push(Order::Show(Shown::Thread(self.thread.id)));
         }
         sheet.draw(ui, id.with("inside"), place.min, orders);
+        if let Some((unfolds, fold)) = unfolds.zip(fold) {
+            let name = set.words.say(if is_unfolded { LESS } else { SHOW_ALL });
+            if press(ui, id.with("fold"), fold.translate(place.min.to_vec2()), name, Look::Bare, set.theme).clicked() {
+                ui.data_mut(|data| data.insert_temp(unfolds, !is_unfolded));
+            }
+        }
         sheet.size.y + 4.0
     }
 
@@ -248,7 +270,6 @@ impl Entry<'_> {
         let (theme, words) = (view.set.theme, view.set.words);
         match (self.row.state, self.asks) {
             (State::Failed, _) => (icon::ALERT, theme.danger, words.say(FAILED)),
-            (State::Stopped, _) => (icon::BAN, theme.subtle, words.say(STOPPED)),
             (State::Waits, Some(Request::Permission(_) | Request::Window(..))) => {
                 (icon::KEY, theme.live, words.say(PERMISSION))
             }
@@ -257,7 +278,8 @@ impl Entry<'_> {
         }
     }
 
-    fn sheet(&self, view: &View, wide: f32) -> Sheet {
+    /// What is drawn of it, and where the words are that show the rest of what is asked, when that is long.
+    fn sheet(&self, view: &View, wide: f32, is_unfolded: bool) -> (Sheet, Option<Rect>) {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
         let (needs, mut sheet) = (self.row.needs(), Sheet::default());
         let meta = |text: String, ink| set.line(text, Theme::text(Face::Text, TEXT_META, ink), wide - 120.0);
@@ -268,7 +290,7 @@ impl Entry<'_> {
         sheet.mark(Align2::LEFT_CENTER, pos2(INSET, PAD + 8.0), meta(kind, theme.muted));
 
         let top = PAD + 28.0;
-        let said = self.asks.map(|asked| Said::of(view, asked, wide));
+        let said = self.asks.map(|asked| Said::of(view, asked, wide, is_unfolded));
         let whole = said.as_ref().is_some_and(Said::is_whole);
         let from = if needs { self.answers(view, &mut sheet, (wide, top + 10.0), whole) } else { wide - PAD };
         let mut title =
@@ -284,12 +306,21 @@ impl Entry<'_> {
             sheet.mark(Align2::LEFT_TOP, pos2(INSET, under), meta(place, theme.subtle));
             under += 22.0;
         }
+        let mut fold = None;
         if let Some((asked, said)) = self.asks.zip(said) {
+            let is_long = said.is_long;
             under = self.asked(view, asked, said, &mut sheet, (wide, under + 4.0));
+            if is_long {
+                let name = words.say(if is_unfolded { LESS } else { SHOW_ALL });
+                let name = set.line(name, Theme::text(Face::Medium, TEXT_META, theme.muted), wide);
+                let place = Rect::from_min_size(pos2(INSET - 8.0, under + 4.0), vec2(name.size().x + 16.0, 24.0));
+                sheet.mark(Align2::LEFT_CENTER, pos2(INSET, place.center().y), name);
+                (under, fold) = (place.bottom(), Some(place));
+            }
             sheet.about(Id::unique(asked.which()));
         }
         sheet.size = vec2(wide, under + PAD);
-        sheet
+        (sheet, fold)
     }
 
     /// What is asked, whole while it is not too long, and by whom when it is a subagent.
@@ -302,7 +333,7 @@ impl Entry<'_> {
             sheet.mark(Align2::LEFT_TOP, pos2(INSET, top), name);
             top += 22.0;
         }
-        let Said { does, what: said } = said;
+        let Said { does, what: said, .. } = said;
         let Some(does) = does else {
             top += said.size().y;
             sheet.mark(Align2::LEFT_BOTTOM, pos2(INSET, top), said);
@@ -350,10 +381,12 @@ impl Entry<'_> {
 struct Said {
     does: Option<Arc<Galley>>,
     what: Arc<Galley>,
+    /// More than is shown at first.
+    is_long: bool,
 }
 
 impl Said {
-    fn of(view: &View, asked: &Request, wide: f32) -> Self {
+    fn of(view: &View, asked: &Request, wide: f32, is_unfolded: bool) -> Self {
         let set = view.set;
         let (does, what) = match asked {
             Request::Question(asked) => (None, asked.text.trim().to_string()),
@@ -366,12 +399,19 @@ impl Said {
         let mut job = LayoutJob::single_section(what, Theme::text(face, TEXT_BODY, ink));
         (job.wrap.max_width, job.wrap.max_rows) = (wide, ROWS);
         let does = does.map(|does| set.line(does, Theme::text(Face::Text, TEXT_BODY, ink), room));
-        Self { does, what: set.job(job) }
+        let mut what = set.job(job.clone());
+        let is_long = what.elided;
+        if is_long && is_unfolded {
+            job.wrap.max_rows = usize::MAX;
+            what = set.job(job);
+        }
+        Self { does, what, is_long }
     }
 
-    /// Whether all of it is seen. What is cut is read in its conversation before it is allowed.
+    /// Whether all of it is seen at once. What is long is opened before it is allowed, as unfolding it puts no other
+    /// button under the pointer.
     fn is_whole(&self) -> bool {
-        !self.what.elided
+        !self.is_long
     }
 }
 

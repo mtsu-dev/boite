@@ -1,17 +1,19 @@
 //! The keys of each command: those of the window, with those a person chose in their place, and which of them would run
 //! on one press.
 
-use super::{ALL, Chord, SHELL};
+use super::{ALL, Chord, SHELL, WHEEL};
 use api::keybindings::{self, Key, Keybindings};
-use egui::Ui;
+use egui::{Modifiers, Ui};
 use serde_json::{Value, json};
 
-/// They work in a terminal too, which has the other keys.
-const EVERYWHERE: [&str; 6] = ["panel", "changes", "files", "browser", "tasks", "terminal"];
+/// What is about a text leaves its keys to a terminal, as to any field.
+const OF_TEXTS: [&str; 3] = ["close-surface", "stash", "send-and-draft"];
 /// A terminal keeps these keys for what runs in it.
-const OUTSIDE: [&str; 8] = [
+const OUTSIDE: [&str; 10] = [
     "rename",
     "focus-composer",
+    "region-next",
+    "region-previous",
     "thread-previous",
     "thread-next",
     "waiting-previous",
@@ -102,31 +104,44 @@ impl Chords {
 
     /// How the first keys of a command are written.
     pub fn label(&self, id: &str, french: bool) -> Option<String> {
-        let key = self.own(id)?.keys.iter().find(|key| key.place != Some(Place::Shell))?;
+        let key =
+            self.own(id)?.keys.iter().find(|key| key.place != Some(Place::Shell) || id.starts_with("terminal-"))?;
         Some(key.chord.parts(french).join("+"))
     }
 
-    /// The command whose keys were pressed. In a terminal, only a few are.
-    pub fn pressed(&self, ui: &Ui, terminal: bool) -> Option<&str> {
-        self.takes(ui, |id, own, key| match key.place {
+    /// What is held for the wheel to change the size of the window.
+    pub fn wheel(&self) -> Option<Modifiers> {
+        self.own(WHEEL)?.keys.first()?.chord.turned()
+    }
+
+    /// The same after the name of a button that does it, for its tooltip.
+    pub fn hint(&self, name: &str, id: &str, french: bool) -> String {
+        self.label(id, french).map_or_else(|| name.into(), |keys| format!("{name} ({keys})"))
+    }
+
+    /// The command whose keys were pressed, among those that `may` be done now. In a terminal, what runs there has its
+    /// own keys first, but for those that lead out of it.
+    pub fn pressed(&self, ui: &Ui, terminal: bool, may: impl Fn(&str) -> bool) -> Option<&str> {
+        self.takes(ui, |id, key| match key.place {
+            _ if !may(id) => false,
             _ if id.starts_with("terminal-") => false,
             Some(place) => (place == Place::Shell) == terminal,
-            None => !terminal || EVERYWHERE.contains(&id) || (own.is_custom && !key.chord.is_of_a_program()),
+            None if !terminal || id == "terminal" => true,
+            None => !OF_TEXTS.contains(&id) && !key.chord.is_of_a_program(),
         })
     }
 
     /// The same of the commands of a terminal, for those that it may do now.
     pub fn in_shell(&self, ui: &Ui, may: impl Fn(&str, Chord) -> bool) -> Option<&str> {
-        self.takes(ui, |id, _, key| id.starts_with("terminal-") && may(id, key.chord))
+        self.takes(ui, |id, key| id.starts_with("terminal-") && may(id, key.chord))
     }
 
-    fn takes(&self, ui: &Ui, counts: impl Fn(&str, &Own, &Bound) -> bool) -> Option<&str> {
+    fn takes(&self, ui: &Ui, counts: impl Fn(&str, &Bound) -> bool) -> Option<&str> {
         ui.input_mut(|input| {
             let held = input.modifiers;
             let taken = input.events.iter().enumerate().find_map(|(at, event)| {
                 let chord = Chord::of(event, held)?;
-                let has =
-                    |(id, own): &(&str, &Own)| own.keys.iter().any(|key| key.chord == chord && counts(id, own, key));
+                let has = |(id, own): &(&str, &Own)| own.keys.iter().any(|key| key.chord == chord && counts(id, key));
                 Some((at, self.all().find(has)?.0))
             });
             let (at, id) = taken?;
@@ -267,6 +282,14 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_is_turned_with_what_the_person_chose_to_hold() {
+        assert_eq!(Chords::default().wheel(), None);
+        let chords = chosen(&[("zoom-wheel", Some("mod+wheel"))]);
+        assert_eq!(chords.wheel(), Some(Modifiers { command: true, ..Modifiers::NONE }));
+        assert!(chords.label("zoom-wheel", true).is_some_and(|keys| keys.ends_with("+Molette")));
+    }
+
+    #[test]
     fn every_command_has_keys_that_are_read_and_no_two_the_same() {
         let written = ALL.iter().chain(SHELL).filter(|command| !command.key.is_empty()).count() + 8;
         let chords = Chords::default();
@@ -276,5 +299,28 @@ mod tests {
                 assert_eq!(chords.holder(id, *key), None, "{id}");
             }
         }
+    }
+
+    /// The web interface says what each command is called in the file, and its first keys.
+    #[test]
+    fn each_command_of_the_web_interface_has_its_keys() {
+        let written = include_str!("../../../../packages/ui/src/lib/keybindings.ts");
+        let table = written.split_once("DEFAULT_BINDINGS").unwrap().1.split_once("\n};").unwrap().0;
+        let (chords, mut count) = (Chords::default(), 0);
+        for line in table.lines().skip(1).map(str::trim).filter(|line| !line.is_empty() && !line.starts_with("//")) {
+            let (id, keys) = line.trim_end_matches(',').split_once(": ").unwrap();
+            let id = id.trim_matches('\'');
+            // The size by the wheel is not here yet: it has no keys until a person gives it some.
+            if id == "zoom-wheel" {
+                continue;
+            }
+            let own = chords.own(id).unwrap_or_else(|| panic!("no command {id}"));
+            let first = keys.split('\'').nth(1).map(|key| Chord::parse(key).unwrap());
+            assert_eq!(own.keys.first().map(|key| key.chord), first, "{id}");
+            let place = keys.contains("outside-terminal").then_some(Place::Outside);
+            assert_eq!(own.keys.first().and_then(|key| key.place), place, "{id}");
+            count += 1;
+        }
+        assert!(count > 50, "{count}");
     }
 }

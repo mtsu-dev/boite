@@ -50,7 +50,8 @@ impl Shake {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(*origin + by));
             self.told = Some(nth);
         }
-        ctx.request_repaint_after(Duration::from_secs_f64((nth + 1) as f64 * EACH - (now - self.began)));
+        let left = (nth + 1) as f64 * EACH - (now - self.began);
+        ctx.request_repaint_after(Duration::from_secs_f64(left.max(0.0)));
         nth < PATH.len()
     }
 

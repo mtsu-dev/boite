@@ -236,13 +236,13 @@ fn models(form: &Form, picker: &mut Picker, own: &Profile, now: &Choice, row: Re
         16.0,
     );
     form.ui.painter().galley(model.rect.left_center() + vec2(36.0, -said.size().y / 2.0), said, ink);
-    picker.under(form.ui, &view, &model, (model.rect.top(), now), asked);
+    picker.under(form.ui, &view, &model, now, asked);
     if let Some((known, levels)) = effort {
         let name = levels.name(&view, levels.at);
         let left = model.rect.right() + 8.0;
         let said = words(name, (row.right() - left - 28.0).max(0.0));
         let thinks = button(id.with("effort"), left, &format!("{}: {name}", set.words.say(EFFORT)), &said, 14.0);
         form.ui.painter().galley(thinks.rect.left_center() + vec2(14.0, -said.size().y / 2.0), said, ink);
-        effort::card(form.ui, &view, &thinks, thinks.rect.top(), known, now, asked);
+        effort::card(form.ui, &view, &thinks, known, now, asked);
     }
 }

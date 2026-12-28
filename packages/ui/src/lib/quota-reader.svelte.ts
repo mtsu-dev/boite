@@ -95,9 +95,20 @@ export function remainingPercent(used: number): number {
   return Math.max(0, Math.min(100, Math.round((100 - used) * 10) / 10));
 }
 
-/** How a window reads from what it used: running low from 80 %, spent at 100 %. */
-export function quotaTone(used: number): 'ok' | 'low' | 'out' {
-  return used >= 100 ? 'out' : used >= 80 ? 'low' : 'ok';
+/** Nothing is left in a window. */
+export function quotaSpent(used: number): boolean {
+  return used >= 100;
+}
+
+/**
+ * The colour of a window by what is left in it: green, yellow from 30 %, red
+ * from 10 %. Sooner when its pace says that it ends before it opens again
+ * (`quotaEnds`): yellow, or red within the hour.
+ */
+export type QuotaTone = 'ok' | 'low' | 'end';
+export function quotaTone(used: number, ends: 'soon' | 'early' | null = null): QuotaTone {
+  const left = remainingPercent(used);
+  return left <= 10 || ends === 'soon' ? 'end' : left <= 30 || ends === 'early' ? 'low' : 'ok';
 }
 
 /** A reported wallet, or an enabled budget after this subscription ran out. */
@@ -106,13 +117,13 @@ export function quotaCredits(row: AccountQuota) {
   if (!row.enabled || row.status !== 'ready' || !credits || credits.remaining === null ||
     !Number.isFinite(credits.remaining) || credits.remaining <= 0) return null;
   if (credits.kind === 'balance') return credits.enabled === false ? null : credits;
-  return row.windows.some((window) => quotaTone(window.usedPercent) === 'out') && credits.enabled === true &&
+  return row.windows.some((window) => quotaSpent(window.usedPercent)) && credits.enabled === true &&
     credits.limit !== null && Number.isFinite(credits.limit) && credits.limit > 0 ? credits : null;
 }
 
 /* The popup and gauge only replace subscription limits with credits once a window runs out. */
 export function headlineCredits(row: AccountQuota) {
-  return row.windows.some(limit => quotaTone(limit.usedPercent) === 'out') ? quotaCredits(row) : null;
+  return row.windows.some(limit => quotaSpent(limit.usedPercent)) ? quotaCredits(row) : null;
 }
 
 /**

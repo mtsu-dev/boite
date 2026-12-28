@@ -66,9 +66,9 @@ export function threadState(thread: ThreadStateFields, delegated: Delegated = 0)
       if (kinds.length > 0) return kinds.every(kind => kind === 'monitor') ? 'monitoring' : 'background';
       // The work ended a moment ago and its wake turn has not started yet.
       if (wait?.state === 'waiting') return 'background';
-      // A watched pull request not merged yet will wake it (checks, a review, the merge): the agent still waits on it,
-      // read or not. The watch ends when it merges or closes, so only then can the thread read as done.
-      if ((thread.pullRequestWatches?.length ?? 0) > 0) return 'watching';
+      // Checks still running, or the merge queue, will wake it. Once they settled only a person can move the pull
+      // request, so the agent is done although the watch goes on until the merge.
+      if (thread.pullRequestWatches?.some(pullRequestWatchWaits)) return 'watching';
       return thread.unread ? 'done' : null;
     }
   }

@@ -115,8 +115,7 @@ fn a_word_is_learned_and_the_setting_ends_it() {
     asks_at_last(&mut window);
     window.key(Modifiers::NONE, Key::Escape);
     window.gone(LEARN);
-    window.click("Settings");
-    window.click("General");
+    window.page("General");
     window.flip("Check spelling");
     window.click("Back to conversations");
     window.gone("Back to conversations");
@@ -150,8 +149,7 @@ fn speed_of_a_long_message() {
         }
         told(if on { "2,000 words looked up" } else { "2,000 words" }, taken);
         if on {
-            window.click("Settings");
-            window.click("General");
+            window.page("General");
             window.flip("Check spelling");
             window.click("Back to conversations");
             window.gone("Back to conversations");

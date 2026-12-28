@@ -183,6 +183,16 @@ pub enum Heard {
     Wanted(String),
 }
 
+impl Heard {
+    /// Why nothing came of it.
+    pub const fn failed(&self) -> Option<&Why> {
+        match self {
+            Self::Looked(Err(why)) | Self::Brought(Err(why)) | Self::Stays(Some(why)) => Some(why),
+            _ => None,
+        }
+    }
+}
+
 pub enum Found {
     Current,
     Blocked(String),

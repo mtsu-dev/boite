@@ -22,13 +22,15 @@ const LONG: Duration = Duration::from_secs(60);
 /// One that stands in a frame of ours.
 pub const HELD: &str = "view/held";
 
-/// A page with its name, and what it has in its own cookies.
+/// A page with its name, and whether it has the cookie of this program: on a Mac one lasts longer than its program.
 fn serve() -> String {
+    let mine = format!("who{}=me", std::process::id());
     let door = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let at = format!("http://{}", door.local_addr().unwrap());
     thread::spawn(move || {
         // Each on its own: a browser opens some that say nothing.
         for mut stream in door.incoming().flatten() {
+            let mine = mine.clone();
             thread::spawn(move || {
                 let mut line = String::new();
                 let _ = BufReader::new(&stream).read_line(&mut line);
@@ -39,8 +41,8 @@ fn serve() -> String {
                 let body = format!(
                     "<!doctype html><title>page {path}</title><input id=one><script>
                  if (path = location.pathname, path === '/jar') {{
-                   document.title = 'jar ' + (document.cookie || 'empty');
-                   document.cookie = 'who=me; max-age=600';
+                   document.title = 'jar ' + (document.cookie.includes('{mine}') ? 'mine' : 'empty');
+                   document.cookie = '{mine}; max-age=600';
                  }}
                  if (path === '/view') {says}
                  if (path === '/frame') {{
@@ -71,6 +73,8 @@ pub struct Tried {
     ground: Ground,
     window: Option<Window>,
     pub views: Vec<View>,
+    /// The one that erases a profile.
+    gone: Option<View>,
     ctx: Context,
     pub webs: Webs,
     pub heard: Heard,
@@ -114,7 +118,7 @@ impl Tried {
         let events = if presses { press.to_vec() } else { Vec::new() };
         let screen = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0)));
         let input = RawInput { screen_rect: screen, events, ..RawInput::default() };
-        let html = "<!doctype html><title>held</title><input autofocus>".into();
+        let html = "<!doctype html><title>held</title><input>".into();
         let source = Source::Ours { html, state: "{}".into(), ground: [9; 3] };
         let what = Opening { source, profile: Profile::Private };
         let mut output = self.ctx.run_ui(input, |ui| {
@@ -126,6 +130,14 @@ impl Tried {
         self.webs.tend(&self.ctx, self.window.as_ref().unwrap(), &[], tell);
     }
 
+    /// Closes the pages, then erases what those of a profile kept.
+    pub fn erase(&mut self, name: &str) {
+        self.views.clear();
+        let heard = self.heard.clone();
+        let tell = move |event| heard.lock().unwrap().push(event);
+        self.gone = self.ground.erase(self.window.as_ref().unwrap(), name, tell);
+    }
+
     pub fn run(&mut self, script: &str) {
         self.views.last().unwrap().run(script);
     }
@@ -133,7 +145,11 @@ impl Tried {
     fn next(&mut self, events: &ActiveEventLoop) {
         if let Some((name, wanted)) = &self.waits {
             let heard = self.heard.lock().unwrap().iter().any(wanted);
-            assert!(heard || self.since.elapsed() < LONG, "{name}: heard only {:?}", self.heard.lock().unwrap());
+            if !heard && self.since.elapsed() >= LONG {
+                let mut all = std::mem::take(&mut *self.heard.lock().unwrap());
+                all.dedup();
+                panic!("{name}: heard only {all:?}; the window had the keyboard: {:?}", self.focused);
+            }
             if !heard {
                 return;
             }
@@ -142,6 +158,7 @@ impl Tried {
         if self.steps.is_empty() {
             println!("the window had the keyboard: {:?}", self.focused);
             self.views.clear();
+            self.gone = None;
             self.webs.clear();
             return events.exit();
         }
@@ -182,6 +199,8 @@ impl ApplicationHandler for Tried {
 
 pub fn run() {
     let folder = env::temp_dir().join(format!("boite-page-{}", std::process::id()));
+    // A run that was killed can have had the same number.
+    let _ = fs::remove_dir_all(&folder);
     let at = serve();
     let events = EventLoop::new().unwrap();
     #[cfg(not(target_os = "linux"))]
@@ -198,6 +217,7 @@ pub fn run() {
         ground: Ground::new(folder.clone()),
         window: None,
         views: Vec::new(),
+        gone: None,
         ctx: Context::default(),
         webs: Webs::new(folder.join("held")),
         heard: Heard::default(),

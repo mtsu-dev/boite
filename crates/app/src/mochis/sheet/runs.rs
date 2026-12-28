@@ -103,7 +103,7 @@ pub fn pick(form: &mut Form, picker: &mut Picker, about: &str, now: &Choice) -> 
     let room = WIDE.min(form.ui.available_width() - 160.0);
     let rect = form.line(view.set.words.say(MODEL), about, room);
     let mut asked = Vec::new();
-    choices::show(form.ui, &view, now, picker, (rect.left_center(), (room, room), rect.top() + 14.0), &mut asked);
+    choices::show(form.ui, &view, now, picker, (rect.left_center(), (room, room)), &mut asked);
     chosen(form, asked)
 }
 
@@ -137,6 +137,13 @@ pub fn show(form: &mut Form, here: &Here, [picker, more, helpers]: &mut [Picker;
     form.card(words.say(ENGINE), |form| limits(form, here, config));
 }
 
+/// The agent that runs a model: two of them can have one of the same name.
+fn agent(form: &Form, route: &Route) -> String {
+    let store = form.view.store;
+    let account = store.accounts.iter().find(|account| account.id == route.account_id);
+    account.map(|account| store.agent(&account.provider_id).to_string()).unwrap_or_default()
+}
+
 /// The models it may take beside its own.
 fn allowed(form: &mut Form, here: &Here, config: &Config, more: &mut Picker) {
     let words = form.view.set.words;
@@ -146,8 +153,11 @@ fn allowed(form: &mut Form, here: &Here, config: &Config, more: &mut Picker) {
         let is_own = route.account_id == own.account_id && Some(&route.model) == own.model.as_ref();
         form.part((route.account_id, &route.model), true, |form| {
             if is_own {
-                form.told(&route.name, "", words.say(ITS_MODEL), 0.0);
-            } else if form.button(&route.name, "", words.say(TAKE_OUT), Look::Bare) {
+                // An account that is gone has no agent.
+                let agent = agent(form, route);
+                let said = [&*agent, words.say(ITS_MODEL)].into_iter().filter(|said| !said.is_empty());
+                form.told(&route.name, "", &said.collect::<Vec<_>>().join(" \u{b7} "), 0.0);
+            } else if form.does(&route.name, &agent(form, route), words.say(TAKE_OUT)) {
                 let mut config = config.clone();
                 config.allowed_routes.remove(nth);
                 form.orders.push(configure(here, config));
@@ -176,7 +186,7 @@ fn helped(form: &mut Form, here: &Here, config: &Config, more: &mut Picker) {
     }
     for (nth, route) in own.profiles.iter().enumerate() {
         form.part((route.account_id, &route.model), true, |form| {
-            if form.button(&route.name, "", words.say(TAKE_OUT), Look::Bare) {
+            if form.does(&route.name, &agent(form, route), words.say(TAKE_OUT)) {
                 let mut subagents = own.clone();
                 subagents.profiles.remove(nth);
                 form.orders.push(put(subagents));
@@ -221,7 +231,7 @@ fn add(form: &mut Form, picker: &mut Picker, now: &Choice) -> Option<Choice> {
     let said = set.line(name, Theme::text(Face::Medium, TEXT_BODY, set.theme.foreground), wide);
     form.ui.painter().galley(place.center() - said.size() / 2.0, said, set.theme.foreground);
     let mut asked = Vec::new();
-    picker.under(form.ui, &view, &pressed, (place.top(), now), &mut asked);
+    picker.under(form.ui, &view, &pressed, now, &mut asked);
     chosen(form, asked)
 }
 

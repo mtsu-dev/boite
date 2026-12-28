@@ -11,8 +11,7 @@ use crate::{
     sidebar::rollup::Rollup,
     state,
     store::Request,
-    texts::PAUSED,
-    texts::Text,
+    texts::{PAUSED, Text, WORKS},
     theme::{Face, RADIUS_MD, TEXT_META, Theme},
     times::{elapsed, local},
     words::Words,
@@ -66,7 +65,7 @@ pub fn line(view: &View, mochi: &Mochi) -> (String, Color32) {
         State::Works | State::Awaits(_) => {
             let progress = mochi.thread.and_then(|thread| view.store.thread(thread)?.progress.as_ref());
             let step = step::said(words, progress, mochi.doing.as_deref());
-            (step.unwrap_or_else(|| words.say(Text("Working", "Au travail")).into()), theme.muted)
+            (step.unwrap_or_else(|| words.say(WORKS).into()), theme.muted)
         }
         State::Waits => {
             let asked = mochi.thread.and_then(|thread| view.store.request(thread));
@@ -74,13 +73,10 @@ pub fn line(view: &View, mochi: &Mochi) -> (String, Color32) {
                 Request::Question(asked) => asked.text.lines().next().unwrap_or_default().trim().into(),
                 Request::Permission(_) | Request::Window(..) => crate::asks::about(words, asked),
             });
-            (asked.unwrap_or_else(|| words.say(Text("Waiting for you", "Vous attend")).into()), theme.live)
+            (asked.unwrap_or_else(|| words.say(step::WAITS).into()), theme.live)
         }
-        State::Failed | State::Stopped => {
-            let failed = Text("Its last turn failed", "Son dernier tour a échoué");
-            (doing().unwrap_or_else(|| words.say(failed).into()), theme.danger)
-        }
-        State::Queued => (words.say(Text("Queued", "En file")).into(), theme.muted),
+        State::Failed | State::Stopped => (doing().unwrap_or_else(|| words.say(step::FAILED).into()), theme.danger),
+        State::Queued => (words.say(step::QUEUED).into(), theme.muted),
         State::New | State::Rests if mochi.asleep => (words.say(PAUSED).into(), theme.subtle),
         State::New | State::Rests => {
             let wake = mochi.wake.as_ref().map(|wake| match &*wake.label {
@@ -96,12 +92,8 @@ pub fn line(view: &View, mochi: &Mochi) -> (String, Color32) {
 fn soon(words: &Words, at: Time) -> String {
     let (then, now) = (local(at), Local::now());
     match (then.date_naive() - now.date_naive()).num_days() {
-        0..7 => {
-            let said = words.moment(at);
-            let (day, time) = said.rsplit_once(' ').unwrap_or(("", &said));
-            // An hour has no zero before it here.
-            format!("{day} {}", time.strip_prefix('0').unwrap_or(time)).trim_start().into()
-        }
+        0 => words.hour(then.time()),
+        1..7 => format!("{} {}", words.short_day(at, true), words.hour(then.time())),
         _ if then.year() == now.year() => words.short_day(at, false),
         _ => format!("{} {}", words.short_day(at, false), then.year()),
     }

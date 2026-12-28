@@ -8,7 +8,7 @@ use crate::{
     mochis::{Here, Sheet},
     pages::{Page, mcp::signs, sights},
     panel, secret,
-    store::{Change, Conversation, News, Said, page, readable},
+    store::{Change, Conversation, News, Older, Said, page, readable},
     work::Source,
 };
 use api::{
@@ -17,18 +17,20 @@ use api::{
     installs, keybindings,
     mcp::{Server, Standing},
     messages::{self, Light, Part},
-    mochis, permissions, policy, projects, providers, pulls, questions,
+    mochis, permissions, policy,
+    projects::{self, Project},
+    providers, pulls, questions,
     rules::SomeId,
     settings,
     steps::{Steps, StepsParams},
     talk, team,
     threads::{self, Open},
-    update,
+    update, workflows,
 };
 
 impl App {
     /// Asks for everything the window shows: the core is new, or was away.
-    pub(super) fn greet(&self) {
+    pub(super) fn greet(&mut self) {
         self.link.ask::<projects::List>(Empty {}, News::Projects);
         self.link.keep::<projects::Categories>(Empty {}, Change::Categories);
         self.link.keep::<accounts::List>(Empty {}, Change::Accounts);
@@ -36,7 +38,6 @@ impl App {
         self.link.keep::<settings::Get>(Empty {}, |settings| Change::Settings(Box::new(settings)));
         self.link.keep::<keybindings::Get>(Empty {}, Change::Keys);
         for errand in [
-            Ask::learn::<accounts::Quotas>(accounts::QuotasParams { refresh: false, request_id: None }),
             Ask::learn::<update::Get>(api::Refresh { refresh: false }),
             Ask::learn::<installs::Updates>(api::Refresh { refresh: false }),
             Ask::learn::<policy::Get>(Empty {}),
@@ -44,6 +45,7 @@ impl App {
         ] {
             errand.run(&self.link);
         }
+        self.read_limits(false);
         self.ask_group();
         self.unsent(None);
         self.ask_page();
@@ -76,9 +78,7 @@ impl App {
     pub(super) fn ask_page(&self) {
         if let Shown::Settings(page) = self.shown {
             page.asks().iter().for_each(|ask| ask.run(&self.link));
-            if page == Page::Machines {
-                sights::asks(&self.store).iter().for_each(|ask| ask.run(&self.link));
-            }
+            self.ask_sights(&self.store.projects);
         }
         if self.shown == Shown::Incidents {
             for (link, store) in self.linked() {
@@ -86,6 +86,13 @@ impl App {
             }
         }
         self.ask_sheet();
+    }
+
+    /// What these projects let their agents see, while the page shows it.
+    pub(super) fn ask_sights(&self, projects: &[Project]) {
+        if self.shown == Shown::Settings(Page::Machines) {
+            sights::asks(projects).iter().for_each(|ask| ask.run(&self.link));
+        }
     }
 
     /// The incidents of these projects, while the page shows them.
@@ -170,6 +177,7 @@ impl App {
         });
         self.requests();
         self.team(thread_id);
+        self.runs(thread_id);
         self.cut(thread_id);
         self.link.try_ask::<pulls::Linked>(pulls::LookParams { thread_id, refresh: false }, move |answer| {
             // There may be no way to ask GitHub.
@@ -181,6 +189,13 @@ impl App {
     pub(super) fn team(&self, thread_id: ThreadId) {
         self.link
             .ask::<team::Get>(threads::ThreadParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
+    }
+
+    /// Asks which workflows a conversation started. Those that are known stay when it cannot be read.
+    pub(super) fn runs(&self, thread_id: ThreadId) {
+        self.link.try_ask::<workflows::List>(threads::ThreadParams { thread_id }, move |runs| {
+            runs.map_or(News::Done, |runs| News::Said(thread_id, Said::Runs(runs)))
+        });
     }
 
     /// Asks whether what it writes to others is held back.
@@ -207,7 +222,8 @@ impl App {
         let params =
             messages::ListParams { thread_id, before: Some(before), after: None, from: None, limit, max_bytes, light };
         self.link.try_ask::<messages::List>(params, move |older| {
-            let older = older.map(|older| (page(&older.messages), older.before));
+            let older =
+                older.map(|older| Older { messages: page(&older.messages), turns: older.turns, before: older.before });
             News::Older(thread_id, before, older.map_err(|problem| problem.message))
         });
     }

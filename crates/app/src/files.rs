@@ -2,10 +2,15 @@
 
 use crate::{
     app::{Order, View},
-    cut, menu,
+    cut, numbered,
+    pictures::{
+        kept::{self, Stored, TILE},
+        picture_name,
+    },
+    sheet::{Look, Setter, press, spinner},
     shown::{Player, Want, Which, sound},
-    texts::TAKE_OUT,
-    theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
+    texts::{ATTACH_MORE, REMOVE_IT, Text},
+    theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
     voice,
     words::Words,
 };
@@ -17,22 +22,29 @@ use api::{
     messages::{Attachment, Kind},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
-use egui::{ColorImage, Id, Rect, Sense, StrokeKind, TextureHandle, Ui, pos2, vec2};
-use image::{ImageFormat, RgbaImage, imageops::FilterType};
+use egui::{Color32, ColorImage, Id, Rect, Sense, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
+use image::{ImageFormat, RgbaImage};
 use std::{
     fs,
     io::Cursor,
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
 };
 
-/// The side of a picture in the box, and how much it is drawn from, for screens with small points.
-const SIDE: f32 = 42.0;
-const POINTS: u32 = 126;
 const GAP: f32 = 6.0;
-const NAME: f32 = 180.0;
-/// The width of a sound.
+/// The width of a file with its name, of a sound, and of what is said of those that have no room.
+const NAMED: f32 = 168.0;
 const HEARD: f32 = 240.0;
+const MORE: f32 = 44.0;
+/// Under the cross of a picture, so that it is seen on any.
+const SCRIM: Color32 = Color32::from_rgba_premultiplied(3, 3, 4, 140);
+
+const ATTACH_LESS: Text = Text("Show fewer", "Afficher moins");
+const ATTACH_LOADING: Text = Text("Loading", "Chargement");
+const PREVIEW: Text = Text("Preview {}", "Aperçu de {}");
 
 /// A file in a box.
 pub struct File {
@@ -40,9 +52,16 @@ pub struct File {
     pub number: u64,
     name: Option<String>,
     named: Option<Named>,
+    /// Whether it is a picture, by its name until it was read.
+    pub is_picture: bool,
     picture: Option<TextureHandle>,
+    bytes: Option<u64>,
     /// The sound of one that was just said.
     note: Option<Note>,
+    /// All of a picture in a box that leaves no trace: the core forgets it as soon as no box names it.
+    whole: Option<Arc<Attachment>>,
+    /// It is on its way to the core, or there.
+    asked: bool,
 }
 
 /// A recording that can be heard before it is sent. It is over when this goes.
@@ -68,7 +87,7 @@ impl Note {
 #[derive(Clone, Debug)]
 pub enum Given {
     Path(PathBuf),
-    Picture(std::sync::Arc<ColorImage>),
+    Picture(Arc<ColorImage>),
     /// One that went with a prompt they took back.
     Sent(Box<Attachment>),
 }
@@ -90,6 +109,17 @@ impl Given {
         }
     }
 
+    /// Whether it looks like a picture before it is read.
+    pub fn is_picture(&self) -> bool {
+        match self {
+            Self::Path(path) => {
+                ImageFormat::from_path(path).is_ok_and(|format| IMAGES.contains(&format.to_mime_type()))
+            }
+            Self::Picture(_) => true,
+            Self::Sent(file) => file.kind == Kind::Image,
+        }
+    }
+
     /// Reads it, away from the window: a large one takes a while.
     pub fn read(self) -> Result<Read> {
         let name = self.name();
@@ -97,7 +127,7 @@ impl Given {
             Self::Path(path) => fs::read(&path).with_context(|| format!("{name} could not be read"))?,
             Self::Picture(picture) => {
                 let [width, height] = picture.resolution().map(|side| side as u32);
-                let points = picture.pixels().iter().flat_map(egui::Color32::to_srgba_unmultiplied).collect();
+                let points = picture.pixels().iter().flat_map(Color32::to_srgba_unmultiplied).collect();
                 let mut png = Cursor::new(Vec::new());
                 RgbaImage::from_raw(width, height, points)
                     .context("the picture is not whole")?
@@ -105,7 +135,7 @@ impl Given {
                 png.into_inner()
             }
             Self::Sent(file) => {
-                let small = BASE64_STANDARD.decode(&file.data).ok().and_then(|bytes| small(&bytes));
+                let small = BASE64_STANDARD.decode(&file.data).ok().and_then(|bytes| kept::small(&bytes));
                 return Ok(Read { small, ..Read::sent(*file) });
             }
         };
@@ -119,7 +149,7 @@ impl Given {
         let kind = if picture.is_some() { Kind::Image } else { Kind::File };
         let whole = bytes.len() as u64 <= LARGEST;
         let data = if whole { BASE64_STANDARD.encode(&bytes) } else { String::new() };
-        let small = picture.and_then(|_| small(&bytes));
+        let small = picture.and_then(|_| kept::small(&bytes));
         let file = Attachment { kind, mime_type: mime_type.into(), data, name: Some(name) };
         Ok(Read { file, bytes: (!whole).then_some(bytes), small })
     }
@@ -130,6 +160,12 @@ impl Read {
     pub fn sent(file: Attachment) -> Self {
         Self { file, bytes: None, small: None }
     }
+}
+
+/// How many bytes these letters stand for.
+fn weight(data: &str) -> u64 {
+    let filler = data.bytes().rev().take_while(|sign| *sign == b'=').count();
+    (data.len() / 4 * 3).saturating_sub(filler) as u64
 }
 
 /// The files of a folder, and of those in it. The core takes no more than so many with one prompt.
@@ -153,22 +189,27 @@ pub fn inside(folder: PathBuf) -> Vec<PathBuf> {
     files
 }
 
-/// A square of a picture, from its middle.
-fn small(bytes: &[u8]) -> Option<ColorImage> {
-    let small = image::load_from_memory(bytes).ok()?.resize_to_fill(POINTS, POINTS, FilterType::Triangle).to_rgba8();
-    Some(ColorImage::from_rgba_unmultiplied([POINTS as usize; 2], &small))
-}
-
 impl File {
     /// One that is being read.
-    pub fn coming(name: String) -> Self {
+    pub fn coming(name: String, is_picture: bool) -> Self {
         static LAST: AtomicU64 = AtomicU64::new(0);
-        Self { number: LAST.fetch_add(1, Relaxed), name: Some(name), named: None, picture: None, note: None }
+        let number = LAST.fetch_add(1, Relaxed);
+        Self {
+            number,
+            name: Some(name),
+            named: None,
+            is_picture,
+            picture: None,
+            bytes: None,
+            note: None,
+            whole: None,
+            asked: true,
+        }
     }
 
     /// One the core has already.
     pub fn known(named: Named) -> Self {
-        Self { named: Some(named.clone()), ..Self::coming(named.name.unwrap_or_default()) }
+        Self { named: Some(named.clone()), ..Self::coming(named.name.unwrap_or_default(), named.kind == Kind::Image) }
     }
 
     /// What a person just said, with its sound.
@@ -176,15 +217,25 @@ impl File {
         Self { note: Some(Note { of: (MessageId::new(), 0), data, player: None }), ..Self::known(named) }
     }
 
+    /// Takes what was read of it, which tells what it is.
     pub fn show(&mut self, ctx: &egui::Context, read: &mut Read) {
         if let Some(small) = read.small.take() {
-            let name = format!("file {}", self.number);
-            self.picture = Some(ctx.load_texture(name, small, egui::TextureOptions::LINEAR));
+            let small = kept::sharp(ctx, small);
+            self.picture = Some(ctx.load_texture(format!("file {}", self.number), small, TextureOptions::LINEAR));
+        }
+        if let Some(bytes) = &read.bytes {
+            self.bytes = Some(bytes.len() as u64);
+        } else if self.bytes.is_none() {
+            self.bytes = Some(weight(&read.file.data));
         }
     }
 
     pub fn keep(&mut self, named: Named) {
         self.named = Some(named);
+    }
+
+    pub fn is(&self, asset: &str) -> bool {
+        self.named.as_ref().is_some_and(|named| named.asset_id == asset)
     }
 
     /// What a prompt calls it, once the core has it.
@@ -199,89 +250,300 @@ impl File {
         note.map_or_else(|| name.into(), |lasts| format!("{} {}:{:02}", words.say(voice::NOTE), lasts / 60, lasts % 60))
     }
 
-    fn width(&self, view: &View) -> f32 {
+    /// Its own number, for what is drawn of it.
+    fn id(&self, what: &str) -> Id {
+        Id::unique((what, self.number))
+    }
+
+    const fn width(&self) -> f32 {
         if self.note.is_some() {
             HEARD
-        } else if self.picture.is_some() {
-            SIDE
+        } else if self.is_picture {
+            TILE.x
         } else {
-            self.line(view).size().x.min(NAME) + 58.0
+            NAMED
         }
     }
 
-    fn line(&self, view: &View) -> std::sync::Arc<egui::Galley> {
-        let theme = view.set.theme;
-        let ink = if self.named.is_some() { theme.foreground } else { theme.suggestion };
-        let name = self.said(view.set.words);
-        view.set.line(name, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY)
+    /// What shows it larger, once the core has it.
+    pub fn looks(&self) -> Option<(String, String)> {
+        let named = self.named.as_ref().filter(|_| self.is_picture)?;
+        Some((named.asset_id.clone(), named.name.clone().unwrap_or_else(|| picture_name(None, &named.mime_type))))
+    }
+
+    /// Has it stay here for as long as something in this window can bring it back.
+    pub fn hold(&mut self, whole: &Attachment) {
+        self.whole = Some(Arc::new(whole.clone()));
+    }
+
+    /// The same one in another box, or put back in this one.
+    pub fn again(&self) -> Option<Self> {
+        let same = match &self.whole {
+            Some(whole) => Self {
+                whole: Some(whole.clone()),
+                asked: false,
+                ..Self::coming(self.name.clone().unwrap_or_default(), self.is_picture)
+            },
+            None => Self::known(self.named()?),
+        };
+        Some(Self { picture: self.picture.clone(), bytes: self.bytes, ..same })
+    }
+
+    /// Whether both are the same file, given once.
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (&self.whole, &other.whole) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            _ => other.named.as_ref().is_some_and(|named| self.is(&named.asset_id)),
+        }
+    }
+
+    /// What the core is to be given again, once.
+    pub fn asks(&mut self) -> Option<Arc<Attachment>> {
+        if std::mem::replace(&mut self.asked, true) { None } else { self.whole.clone() }
+    }
+}
+
+/// Opens the pictures of a box on this one.
+pub fn look(files: &[File], number: u64) -> Option<Order> {
+    let there = || files.iter().filter(|file| file.looks().is_some());
+    let at = there().position(|file| file.number == number)?;
+    Some(Order::LookKept(there().filter_map(File::looks).collect(), at))
+}
+
+/// Which picture each file is, from one on.
+fn numbers(files: &[File]) -> impl Iterator<Item = Option<usize>> {
+    files.iter().scan(0, |count, file| {
+        *count += usize::from(file.is_picture);
+        Some(file.is_picture.then_some(*count))
+    })
+}
+
+/// Where the tiles go, from the corner of the box on. Those that one line has no room for are behind the last one, until
+/// they are asked for.
+struct Places {
+    tiles: Vec<Rect>,
+    /// What shows the others, or puts them away.
+    more: Option<Rect>,
+}
+
+impl Places {
+    fn of(files: &[File], width: f32, unfolded: bool) -> Self {
+        let widths: Vec<_> = files.iter().map(File::width).collect();
+        let whole = widths.iter().sum::<f32>() + GAP * widths.len().saturating_sub(1) as f32;
+        let mut room = if whole > width && !unfolded { width - MORE - GAP } else { f32::INFINITY };
+        let fits = widths.iter().take_while(|wide| {
+            room -= **wide;
+            let fits = room >= 0.0;
+            room -= GAP;
+            fits
+        });
+        let shown = fits.count();
+        let mut at = pos2(0.0, 0.0);
+        let mut place = |wide: f32| {
+            if at.x > 0.0 && at.x + wide > width {
+                at = pos2(0.0, at.y + TILE.y + GAP);
+            }
+            let place = Rect::from_min_size(at, vec2(wide, TILE.y));
+            at.x += wide + GAP;
+            place
+        };
+        let tiles = widths[..shown].iter().map(|wide| place(*wide)).collect();
+        Self { tiles, more: (whole > width).then(|| place(MORE)) }
     }
 }
 
 /// The room the files of a box take above its text.
-pub fn height(view: &View, files: &[File], width: f32) -> f32 {
-    places(view, files, width).last().map_or(0.0, |last| last.bottom() + 10.0)
+pub fn height(files: &[File], width: f32, unfolded: bool) -> f32 {
+    let Places { tiles, more } = Places::of(files, width, unfolded);
+    more.as_ref().or(tiles.last()).map_or(0.0, |last| last.bottom() + 10.0)
 }
 
-/// Where each file goes, from the corner of the box on.
-fn places(view: &View, files: &[File], width: f32) -> Vec<Rect> {
-    let mut at = pos2(0.0, 0.0);
-    let place = |file: &File| {
-        let wide = file.width(view);
-        if at.x > 0.0 && at.x + wide > width {
-            at = pos2(0.0, at.y + SIDE + GAP);
-        }
-        let place = Rect::from_min_size(at, vec2(wide, SIDE));
-        at.x += wide + GAP;
-        place
-    };
-    files.iter().map(place).collect()
-}
-
-/// The files of a box, each with the way to take it out.
-pub fn show(ui: &Ui, view: &View, files: &mut [File], area: Rect, orders: &mut Vec<Order>) {
-    let (set, theme) = (view.set, view.set.theme);
-    let places = places(view, files, area.width());
-    for (file, place) in files.iter_mut().zip(places) {
+/// The files of a box, each with the way to take it out. `lit` is the one that a name in the text points at.
+pub fn show(
+    ui: &Ui,
+    view: &View,
+    (files, unfolded): (&mut [File], &mut bool),
+    area: Rect,
+    lit: Option<u64>,
+) -> Vec<Order> {
+    let (set, mut orders) = (view.set, Vec::new());
+    let Places { tiles, more } = Places::of(files, area.width(), *unfolded);
+    let numbers: Vec<_> = numbers(files).collect();
+    let hidden = files.len() - tiles.len();
+    let mut looked = None;
+    for ((file, place), number) in files.iter_mut().zip(tiles).zip(numbers) {
         let place = place.translate(area.min.to_vec2());
-        let name = file.said(set.words);
-        match &file.picture {
-            _ if file.note.is_some() => {
-                ui.painter().rect_filled(place, RADIUS_MD, theme.card);
-            }
-            Some(picture) => {
-                let ink = if file.named.is_some() { 1.0 } else { 0.5 };
-                egui::Image::new(picture)
-                    .corner_radius(RADIUS_MD)
-                    .tint(egui::Color32::WHITE.gamma_multiply(ink))
-                    .paint_at(ui, place);
-            }
-            None => {
-                ui.painter().rect_filled(place, RADIUS_MD, theme.card);
-                let mark = set.icon(icon::FILE_TEXT, 18.0, theme.muted);
-                ui.painter().galley(pos2(place.left() + 10.0, place.center().y - 9.0), mark, theme.muted);
-                let line = Rect::from_min_max(
-                    pos2(place.left() + 36.0, place.top()),
-                    pos2(place.right() - 20.0, place.bottom()),
-                );
-                cut::line(ui, file.line(view), line);
-            }
+        let over = ui.rect_contains_pointer(place)
+            || ui.memory(|memory| memory.has_focus(file.id("file")) || memory.has_focus(file.id("out")));
+        let lit = over || lit == Some(file.number);
+        ground(ui, set.theme, place, lit);
+        if file.tile(ui, set, place, number, &mut orders) {
+            looked = Some(file.number);
         }
-        ui.painter().rect_stroke(place, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
-        ui.interact(place, Id::unique(("file", file.number)), Sense::hover()).on_hover_text(&name);
-        if let (Some(note), Some(own)) = (&mut file.note, &file.name) {
+        edge(ui, set.theme, place, lit);
+        if file.out(ui, set, place, over) {
+            orders.push(Order::TakeOut(file.number));
+        }
+    }
+    if let Some(place) = more {
+        let place = place.translate(area.min.to_vec2());
+        let name = if hidden > 0 { set.words.fill(ATTACH_MORE, hidden) } else { set.words.say(ATTACH_LESS).into() };
+        ground(ui, set.theme, place, false);
+        let pressed = press(ui, Id::unique("more files"), place, &name, Look::Bare, set.theme).on_hover_text(name);
+        let ink = crate::sheet::ink(ui, &pressed, set.theme);
+        let said = if hidden > 0 {
+            set.line(format!("+{hidden}"), Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY)
+        } else {
+            set.icon(icon::CHEVRON_UP, 16.0, ink)
+        };
+        ui.painter().galley(place.center() - said.size() / 2.0, said, ink);
+        edge(ui, set.theme, place, false);
+        if pressed.clicked() {
+            *unfolded = !*unfolded;
+        }
+    }
+    orders.extend(looked.and_then(|number| look(files, number)));
+    orders
+}
+
+fn ground(ui: &Ui, theme: &Theme, place: Rect, lit: bool) {
+    ui.painter().rect_filled(place, RADIUS_MD, theme.card);
+    if lit {
+        ui.painter().rect_filled(place, RADIUS_MD, theme.active);
+    }
+}
+
+fn edge(ui: &Ui, theme: &Theme, place: Rect, lit: bool) {
+    let ink = if lit { theme.muted } else { theme.border };
+    ui.painter().rect_stroke(place, RADIUS_MD, Theme::hairline(ink), StrokeKind::Inside);
+}
+
+impl File {
+    /// What is in its tile. Says whether it is to be seen larger.
+    fn tile(&mut self, ui: &Ui, set: &Setter, place: Rect, number: Option<usize>, orders: &mut Vec<Order>) -> bool {
+        let said = self.said(set.words);
+        let Some(number) = number else {
+            self.words(ui, set, place, &said);
+            ui.interact(place, self.id("file"), Sense::hover()).on_hover_text(&said);
+            self.heard(ui, set, place);
+            return false;
+        };
+        let (image, inner) = (numbered::name(number), place.shrink(1.0));
+        let comes = self.named.is_none();
+        match (&self.picture, &self.named) {
+            (Some(picture), _) => {
+                kept::tile(ui, picture, inner, RADIUS_MD - 1, if comes { 0.5 } else { 1.0 });
+            }
+            (None, Some(named)) => {
+                let kept = Stored { asset: named.asset_id.clone(), whole: false };
+                if kept.paint(ui, inner, RADIUS_MD - 1) {
+                    orders.push(Order::FetchKept(kept));
+                }
+            }
+            (None, None) => drop(ui.painter().rect_filled(inner, RADIUS_MD - 1, set.theme.surface_3)),
+        }
+        if comes {
+            spinner(ui, place.center(), 7.0, set.theme.foreground);
+        }
+        let hint =
+            if comes { format!("{image} · {}", set.words.say(ATTACH_LOADING)) } else { format!("{image} · {said}") };
+        let name = if comes { hint.clone() } else { set.words.fill(PREVIEW, image) };
+        press(ui, self.id("file"), place, &name, Look::Drawn, set.theme).on_hover_text(hint).clicked()
+    }
+
+    /// A sign, the name and the size of one that is no picture.
+    fn words(&self, ui: &Ui, set: &Setter, place: Rect, said: &str) {
+        if self.note.is_some() {
+            return;
+        }
+        let theme = set.theme;
+        let middle = pos2(place.left() + 20.0, place.center().y);
+        let about = if self.named.is_none() {
+            spinner(ui, middle, 8.0, theme.muted);
+            Some(set.words.say(ATTACH_LOADING).to_string())
+        } else {
+            let mark = set.icon(icon::FILE_TEXT, 20.0, theme.muted);
+            ui.painter().galley(middle - mark.size() / 2.0, mark, theme.muted);
+            self.bytes.map(|bytes| set.words.weight(bytes))
+        };
+        let line = |text: &str, ink| set.line(text, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY);
+        let lines: Vec<_> = [Some((said, theme.foreground)), about.as_deref().map(|about| (about, theme.muted))]
+            .into_iter()
+            .flatten()
+            .map(|(text, ink)| line(text, ink))
+            .collect();
+        let tall = 17.0;
+        let mut top = place.center().y - tall * lines.len() as f32 / 2.0;
+        for text in lines {
+            let row = Rect::from_min_max(pos2(place.left() + 38.0, top), pos2(place.right() - 24.0, top + tall));
+            cut::line(ui, text, row);
+            top += tall;
+        }
+    }
+
+    /// The sound of one that was just said.
+    fn heard(&mut self, ui: &Ui, set: &Setter, place: Rect) {
+        if let (Some(note), Some(own)) = (&mut self.note, &self.name) {
             let mut wants = Vec::new();
-            sound::show(ui, set, place.with_max_x(place.right() - 18.0), (note.of, own), &mut wants);
+            let place = (Id::unique("what was just said"), place.with_max_x(place.right() - 18.0));
+            sound::show(ui, set, place, (note.of, own), &mut wants);
             for want in wants {
                 if let Order::File(_, want) = want {
                     note.hear(ui.ctx(), want);
                 }
             }
         }
-        let corner = pos2(place.right() - 9.0, place.top() + 9.0);
-        ui.painter().circle_filled(corner, 8.0, theme.surface_2);
-        let out = format!("{} {name}", set.words.say(TAKE_OUT));
-        if menu::small(ui, set, Id::unique(("out", file.number)), corner, icon::CLOSE, &out).clicked() {
-            orders.push(Order::TakeOut(file.number));
+    }
+
+    /// The cross in its corner, for the pointer that is over it and for the keyboard. Says whether it was pressed.
+    fn out(&self, ui: &Ui, set: &Setter, tile: Rect, over: bool) -> bool {
+        let theme = set.theme;
+        let place = Rect::from_min_size(pos2(tile.right() - 20.0, tile.top() + 2.0), Vec2::splat(18.0));
+        let name = set.words.fill(REMOVE_IT, self.said(set.words));
+        // It is pressed as far as the corner.
+        let reach = Rect::from_min_max(place.min - Vec2::splat(4.0), tile.right_top() + vec2(0.0, 22.0));
+        let pressed = press(ui, self.id("out"), reach, &name, Look::Drawn, theme).on_hover_text(name);
+        if over {
+            let (ground, ink) = if pressed.hovered() {
+                (theme.danger, theme.background)
+            } else if self.is_picture {
+                (SCRIM, Color32::WHITE)
+            } else {
+                (Color32::TRANSPARENT, theme.foreground)
+            };
+            ui.painter().rect_filled(place, RADIUS_SM, ground);
+            let mark = set.icon(icon::CLOSE, 12.0, ink);
+            ui.painter().galley(place.center() - mark.size() / 2.0, mark, ink);
         }
+        pressed.clicked()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(at: usize) -> File {
+        File::coming(format!("{at}.png"), true)
+    }
+
+    #[test]
+    fn a_line_of_files_keeps_what_it_has_no_room_for_behind_one_tile() {
+        let files: Vec<_> = (0..10).map(picture).collect();
+        let places = |width, unfolded| {
+            let Places { tiles, more } = Places::of(&files, width, unfolded);
+            (tiles.len(), more.map(|more| (more.left(), more.top())))
+        };
+        assert_eq!(places(614.0, false), (10, None));
+        assert_eq!(places(613.0, false), (9, Some((558.0, 0.0))));
+        assert_eq!(places(200.0, false), (2, Some((124.0, 0.0))));
+        assert_eq!(places(200.0, true), (10, Some((62.0, 144.0))));
+        assert_eq!((height(&files, 613.0, false), height(&[], 613.0, false)), (52.0, 0.0));
+    }
+
+    #[test]
+    fn only_pictures_are_counted() {
+        let files = [picture(1), File::coming("notes.md".into(), false), picture(2)];
+        assert_eq!(numbers(&files).collect::<Vec<_>>(), [Some(1), None, Some(2)]);
     }
 }

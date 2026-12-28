@@ -1,6 +1,6 @@
 //! One step of an agent: its line, and the card under it.
 
-use super::{CARD, Fold, Line, THINKING, card, file, label};
+use super::{CARD, Fold, Line, THINKING, card, label};
 use crate::{
     decision::Verdict,
     diff,
@@ -122,21 +122,16 @@ impl Step<'_> {
         }
     }
 
-    /// What it did, or does: `A lu creer.ts`. A command is itself.
+    /// What it did, or does: `A lu creer.ts`. A command is itself, once it is written.
     pub(super) fn says(&self, words: &Words) -> String {
         let name = &self.about.name;
         let Some(call) = self.call() else {
             return if name.is_empty() { words.say(THINKING) } else { name.trim_end_matches('.') }.into();
         };
-        let deed = tool::deed(call);
-        match (deed, tool::subject(call)) {
-            (Deed::Command, _) => name.clone(),
-            (Deed::Other, _) => tool::title(call),
-            (Deed::Read | Deed::Edit, Some(path)) => {
-                format!("{} {}", words.did(deed, !self.live), file(path))
-            }
-            (_, Some(subject)) => format!("{} {subject}", words.did(deed, !self.live)),
-            (_, None) => words.deeds(deed, 1),
+        match tool::deed(call) {
+            Deed::Command if tool::command(call).is_some() => name.clone(),
+            Deed::Other => tool::title(call),
+            _ => tool::says(words, call, !self.live),
         }
     }
 
@@ -146,11 +141,13 @@ impl Step<'_> {
         let command = self.call().filter(|call| tool::deed(call) == Deed::Command);
         // It is read in its card: alone it is only counted, except while it runs or when the person ran it.
         let counted = alone && !self.live && command.is_some_and(|call| call.user_run.is_none());
-        let mono = command.is_some() && !counted;
+        // What runs alone says what it does, in words: the command is under it once it is open.
+        let told = alone && self.live;
+        let mono = command.is_some_and(|call| tool::command(call).is_some()) && !counted && !told;
         let ink = if self.live { theme.accent } else { theme.muted };
         let face =
             if mono { Theme::text(Face::Mono, diff::CODE, ink) } else { Theme::text(Face::Text, TEXT_META, ink) };
-        let says = if counted { label(set.words, slice::from_ref(self)) } else { self.says(set.words) };
+        let says = if counted || told { label(set.words, slice::from_ref(self)) } else { self.says(set.words) };
         let mut line = Line::new(set);
         match (self.about.changed, self.call()) {
             ((0, 0), Some(call)) if tool::deed(call) != Deed::Command => {

@@ -56,6 +56,7 @@ pub(super) fn limits(seen: &Value) -> Limits {
             label,
             used_percent: seen["usedPercent"].as_f64()?.clamp(0.0, 100.0),
             resets_at: seen["resetsAtMs"].as_i64().map(Time),
+            duration_ms: seen["windowDurationMins"].as_i64().map(|minutes| minutes * 60_000),
             primary: None,
             outside_percent: None,
         })

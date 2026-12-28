@@ -3,23 +3,31 @@
 use crate::{
     app::{Order, View},
     docked::{self, Notice, Way},
-    menu, moving,
+    menu,
+    mochis::head,
+    moving,
     sheet::Look,
     store::News,
-    texts::{CHECK_AGAIN, REOPEN, Text},
+    texts::{CHECK_AGAIN, REOPEN, RESTORE, Text},
     theme::icon,
     undo,
     words::Words,
 };
 use api::{
+    mochis::Standing,
     projects::{Project, ProjectKind},
     threads::{Archive, Thread},
     worktrees::{FolderAction, RecoverFolder, RecoverParams, RemovedBecause, WorktreeRemoved},
 };
 use egui::{Rect, ScrollArea, Ui};
+use serde_json::json;
 
 const DONE: Text = Text("This conversation is done", "Cette conversation est terminée");
 const ARCHIVED: Text = Text("This conversation is archived", "Cette conversation est archivée");
+const MOCHI: Text = Text(
+    "This mochi is archived. Its conversation stays here to read.",
+    "Ce mochi est archivé. Sa conversation reste ici, en lecture.",
+);
 const DONE_CLEAN: Text = Text(
     "This conversation is done and its folder was cleaned up.",
     "Cette conversation est terminée et son dossier a été nettoyé.",
@@ -81,6 +89,18 @@ const NO_PROJECT: Text =
 pub fn show(ui: &Ui, view: &View, column: Rect, orders: &mut Vec<Order>) -> Option<f32> {
     let thread = view.thread()?;
     if let Some(tall) = moving::instead(ui, view, thread, column, orders) {
+        return Some(tall);
+    }
+    if let Some(here) = view.mochi().filter(|here| here.profile.own.status == Standing::Archived) {
+        let notice = Notice {
+            sign: (icon::ARCHIVE, view.set.theme.muted),
+            title: view.set.words.say(MOCHI),
+            info: None,
+            lines: &[],
+            ways: &[Way::new(view.set.words.say(RESTORE), Look::Primary)],
+        };
+        let (tall, pressed) = docked::show(ui, view, &notice, column);
+        orders.extend(pressed[0].clicked().then(|| head::put(&here, json!({ "status": "active" }))));
         return Some(tall);
     }
     if thread.archived {

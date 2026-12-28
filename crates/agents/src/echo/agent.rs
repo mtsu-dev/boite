@@ -138,7 +138,7 @@ pub struct Agent {
     /// How much of each of its turns its provider had at hand, once a prompt said it.
     cached: Option<u64>,
     /// What came while it did something else.
-    added: VecDeque<String>,
+    added: VecDeque<(Option<i64>, String)>,
     /// Whether something was added to its turn, however early.
     heard: bool,
     answers: VecDeque<Option<String>>,
@@ -200,7 +200,8 @@ impl Agent {
             } else if repeats {
                 self.repeat(&step.line)?;
             }
-            while let Some(more) = self.added.pop_front() {
+            while let Some((message, more)) = self.added.pop_front() {
+                message.into_iter().for_each(|message| say(&Output::Taken(message)));
                 self.repeat(&more)?;
             }
         }
@@ -349,8 +350,8 @@ impl Agent {
     fn take(&mut self, input: Input) -> Doing<()> {
         match input {
             Input::Interrupt => return Err(Output::Stopped),
-            Input::Add { text, .. } => {
-                self.added.push_back(text);
+            Input::Add { text, message } => {
+                self.added.push_back((message, text));
                 self.heard = true;
             }
             Input::Answer(answer) => self.answers.push_back(answer),

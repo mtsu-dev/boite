@@ -5,14 +5,14 @@ use crate::{
     team::{alone, spawn, spawn_with},
 };
 use api::{
-    ThreadId, council,
+    ThreadId, Time, council,
     letters::LetterStatus,
     messages::{PartChanged, Role},
     permissions::{Requested, Resolved},
     questions::{Answered, Asked},
     talk,
     team::{self, Settlement, Team},
-    threads::{self, SubscribeParams, ThreadStatus, Updated},
+    threads::{self, BackgroundWait, SubscribeParams, ThreadStatus, Updated},
     turns::{self, Finished, Operation, TurnStatus},
 };
 use serde_json::json;
@@ -431,4 +431,86 @@ async fn what_a_child_asks_is_heard_where_its_parent_is_open() {
         }
     };
     assert_eq!((first.thread_id, &*first.text), (other, "Which shed?"));
+}
+
+/// Whether a child waits for what it left running, and until when at most.
+async fn waits(core: &Core, child: ThreadId) -> Option<Option<Time>> {
+    match core.row(child).await.background_wait {
+        Some(BackgroundWait::Waiting { until, .. }) => Some(until),
+        _ => None,
+    }
+}
+
+/// The next turn begins before the parent hears of the end of the one that left it running.
+#[tokio::test]
+async fn work_that_ends_in_the_next_turn_of_a_child_is_waited_for_no_more() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "/forget 700 the build\n/ask go on?\nstarted").await;
+    let asked = core.hear::<Asked>(|_| true).await.0;
+    core.queue_up(child, "[sleep:1500] and the docs?").await;
+    core.reply(&asked, "yes").await;
+    // The next turn begins before the parent hears of the first, and the build ends under it.
+    for _ in 0..2 {
+        let ended = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
+        assert_eq!(ended.status, TurnStatus::Done);
+    }
+    assert_eq!(waits(&core, child).await, None);
+    let last = team_of(&core, parent).await.messages.pop().unwrap();
+    assert_eq!(last.checkpoint, None, "it is its result: {}", last.text);
+    core.stop().await;
+}
+
+/// Upkeep is no turn of its task, so nobody looked at what ended under it.
+#[tokio::test]
+async fn work_that_ends_while_a_child_is_compacted_wakes_it_all_the_same() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "/forget 1500 the build\nstarted").await;
+    core.hear::<Finished>(|event| event.0.thread_id == child).await;
+    assert_eq!(waits(&core, child).await, Some(None));
+    core.ask::<threads::Compact>(json!({ "threadId": child })).await;
+    let compacted = |event: &Finished| event.0.execution.operation == Some(Operation::Compact);
+    core.hear::<Finished>(compacted).await;
+    assert!(waits(&core, child).await.is_some_and(|until| until.is_some()), "it is asked if it says nothing by then");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_child_does_not_wait_for_work_that_is_gone_as_the_core_starts() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let cut = spawn(&core, parent, "/leave 600000 the build\nstarted").await;
+    core.hear::<Finished>(|event| event.0.thread_id == cut).await;
+    let missed = spawn(&core, parent, "it is on its way").await;
+    core.hear::<Finished>(|event| event.0.thread_id == missed).await;
+    let late = spawn(&core, parent, "all is built").await;
+    core.hear::<Finished>(|event| event.0.thread_id == late).await;
+    core.crash().await;
+    folder.goes_down();
+    // The end of what these two waited for was never written: one said more since, and the other did not.
+    let journal = folder.journal();
+    for (child, since) in [(missed, i64::MAX), (late, 0)] {
+        let wait = json!({ "state": "waiting", "for": "the tests", "since": since, "until": null }).to_string();
+        let sql = "UPDATE threads SET data = json_set(data, '$.archived', json('false'), '$.backgroundWait', json(?1))
+                    WHERE id = ?2";
+        assert_eq!(journal.execute(sql, (wait, child.to_string())).unwrap(), 1);
+    }
+    drop(journal);
+
+    let core = Core::reopen(&folder, parent).await;
+    for child in [cut, missed, late] {
+        soon("it waits no more", async || waits(&core, child).await.is_none()).await;
+    }
+    let asked = "Your background work (the tests) completed, but no turn of yours followed it";
+    soon("it is asked for its result", async || core.last_words(missed).await.contains(asked)).await;
+    let said = core.last_words(late).await;
+    assert!(said.ends_with("all is built"), "nobody asks it again: {said}");
+    let team = team_of(&core, parent).await;
+    let told = |child| team.messages.iter().rfind(|letter| letter.from.thread_id.thread() == Some(child)).unwrap();
+    assert!(told(cut).text.contains("interrupted"), "{}", told(cut).text);
+    core.stop().await;
 }

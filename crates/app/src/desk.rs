@@ -5,6 +5,7 @@ pub mod area;
 pub mod away;
 pub mod bar;
 pub mod brand;
+pub mod calm;
 pub mod diary;
 pub mod dropping;
 pub mod failure;
@@ -16,6 +17,7 @@ pub mod instance;
 #[cfg(target_os = "linux")]
 pub mod keyboard;
 pub mod login;
+pub mod material;
 pub mod opening;
 mod parts;
 mod program;
@@ -83,6 +85,8 @@ pub struct Desk {
     pub instance: Option<Arc<instance::Instance>>,
     /// Who draws the bar of the window.
     pub frame: bar::Frame,
+    /// What its system puts behind it.
+    pub glass: material::Glass,
     /// Whether it is part of its desktop: an icon beside the clock, and a start when the person signs in.
     pub tray: bool,
     /// It started by itself, and waits there until it is asked for.
@@ -105,6 +109,7 @@ impl Desk {
             broke: None,
             instance: None,
             frame: bar::Frame::System,
+            glass: material::Glass::default(),
             tray: false,
             alone: false,
             source: None,
@@ -149,6 +154,20 @@ impl Desk {
         if let Some(Err(error)) = next.map(|next| next.start()) {
             failure::write(&folder, &format!("the new version could not be started: {error}"));
         }
+    }
+
+    /// The window broke: starts it again in a new process, which says so. One that breaks again and again stays closed.
+    pub fn comes_back(self) {
+        failure::mark(&self.folder);
+        if !failure::may_come_back(&self.folder) {
+            return;
+        }
+        if let Ok(mut next) = self.next.lock()
+            && next.is_none()
+        {
+            *next = update::Next::again().ok();
+        }
+        self.hand_over();
     }
 
     /// Writes down why there is no window.
