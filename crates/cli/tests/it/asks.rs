@@ -2,6 +2,7 @@
 //! which does.
 
 use crate::{
+    commands::boite,
     core::{Core, Folder, commands, soon, words},
     talk::said,
     team::{alone, spawn},
@@ -215,5 +216,23 @@ async fn a_wait_that_cannot_be_asks_nothing() {
     assert!(said.contains("--timeout: expected 0 to 300 seconds") && said.contains("takes no --wait"), "{said}");
     let list: Value = json!(core.ask::<questions::List>(json!({ "threadId": thread.id })).await);
     assert_eq!(list, json!([]));
+    core.stop().await;
+}
+
+/// The line breaks of a question are kept from the command to the card, and back to its agent.
+#[tokio::test]
+async fn a_question_keeps_its_line_breaks() {
+    const TEXT: &str = "Which bike?\n\nThere are **2** left:\n1. The red one\n2. The blue one";
+    let folder = Folder::new();
+    let (mut core, thread) = open(&folder).await;
+    core.answer(thread.id, "hello").await;
+    let id = thread.id.to_string();
+    boite(&folder, &["ask", TEXT, "Red", "Blue", "--thread", &id]).unwrap();
+    let question = asked(&mut core).await;
+    assert_eq!(question.text, TEXT);
+    let read = boite(&folder, &["ask", "show", &question.id.to_string(), "--thread", &id]).unwrap();
+    assert!(read.contains(TEXT), "{read}");
+    answer(&core, &question).await;
+    soon("the answer", async || told(&core, &thread).await == [format!("> {TEXT}\n\nRed")]).await;
     core.stop().await;
 }

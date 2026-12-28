@@ -166,6 +166,9 @@ impl Facts {
             TypeId::of::<group::Get>(),
             TypeId::of::<accounts::Quotas>(),
             TypeId::of::<update::Get>(),
+            TypeId::of::<update::GetApp>(),
+            // What was asked of the app of another machine goes on whatever the page.
+            TypeId::of::<update::Everything>(),
             TypeId::of::<installs::Updates>(),
             TypeId::of::<mochis::Get>(),
             TypeId::of::<policy::Get>(),

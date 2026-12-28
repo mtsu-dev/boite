@@ -64,8 +64,49 @@ pub fn list_ends(ui: &Ui, right: f32) {
 
 /// How tall one is at most over a button that is this far under the top of the window.
 fn most(chosen: Option<f32>, top: f32) -> f32 {
-    let room = (top - OVER - FREE).max(SHORTEST);
+    let room = tallest(top);
     chosen.filter(|tall| tall.is_finite()).unwrap_or(USUAL).clamp(SHORTEST, room)
+}
+
+/// Opens what hangs from a button of the foot, which draws all of it: over the button, or `beside` the list with its foot
+/// at that of the button. What draws it hears how much room there is.
+pub fn hang(button: &Response, wide: f32, beside: bool, inside: impl FnOnce(&mut Ui, f32)) {
+    let room = button.ctx.content_rect();
+    let end = button.ctx.data(|data| data.get_temp::<f32>(Id::unique("the list ends"))).filter(|_| beside);
+    // In a window with no room there it stands over its button as the others.
+    let end = end.filter(|end| end + BESIDE + wide + FREE <= room.right());
+    // The bar at the top has the same buttons.
+    let is_under = end.is_none() && button.rect.center().y < room.center().y;
+    let popup = match end {
+        Some(end) => {
+            let list = button.rect.with_max_x(end.max(button.rect.right()));
+            menu::fixed(Popup::menu(button).anchor(list), button).align(RectAlign::RIGHT_END).gap(BESIDE)
+        }
+        None if is_under => menu::fixed(Popup::menu(button), button).align(RectAlign::BOTTOM_END).gap(OVER),
+        None => menu::fixed(Popup::menu(button), button).align(RectAlign::TOP_END).gap(OVER),
+    };
+    let above = match end {
+        // Its foot is at that of its button.
+        Some(_) => button.rect.bottom() + OVER - room.top(),
+        None if is_under => room.bottom() - button.rect.bottom(),
+        None => button.rect.top() - room.top(),
+    };
+    let frame = Frame::popup(&button.ctx.style_of(button.ctx.theme())).corner_radius(RADIUS_LG).inner_margin(0);
+    popup.frame(frame).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| inside(ui, above));
+}
+
+/// What hangs above its button does so by the height it had: another one is drawn again before it is seen.
+pub fn settles(ui: &Ui) {
+    let (id, tall) = (ui.scope_id().with("tall"), ui.min_rect().height());
+    if ui.data(|data| data.get_temp::<f32>(id)).is_none_or(|before| (before - tall).abs() > 0.1) {
+        ui.data_mut(|data| data.insert_temp(id, tall));
+        ui.ctx().request_discard("a popover of another height");
+    }
+}
+
+/// How tall what hangs there may be, with this much room.
+pub fn tallest(above: f32) -> f32 {
+    (above - OVER - FREE).max(SHORTEST)
 }
 
 /// A title, what it holds, and the way to the page that says it all.
@@ -92,21 +133,8 @@ impl Popover<'_> {
         orders: &mut Vec<Order>,
         inside: impl FnOnce(&mut Ui, &mut Vec<Order>),
     ) {
-        let (room, limits) = (button.ctx.content_rect(), matches!(self.pulled, Some((Pulled::Limits, _))));
-        let end = button.ctx.data(|data| data.get_temp::<f32>(Id::unique("the list ends"))).filter(|_| limits);
-        // In a window with no room there it stands over its button as the others.
-        let end = end.filter(|end| end + BESIDE + self.wide + FREE <= room.right());
-        let popup = match end {
-            Some(end) => {
-                let list = button.rect.with_max_x(end.max(button.rect.right()));
-                menu::fixed(Popup::menu(button).anchor(list), button).align(RectAlign::RIGHT_END).gap(BESIDE)
-            }
-            None => menu::fixed(Popup::menu(button), button).align(RectAlign::TOP_END).gap(OVER),
-        };
-        // Its foot is at that of its button, or over the button.
-        let above = end.map_or(button.rect.top(), |_| button.rect.bottom() + OVER) - room.top();
-        let frame = Frame::popup(&button.ctx.style_of(button.ctx.theme())).corner_radius(RADIUS_LG).inner_margin(0);
-        popup.frame(frame).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        let beside = matches!(self.pulled, Some((Pulled::Limits, _)));
+        hang(button, self.wide, beside, |ui, above| {
             let foot = if self.foot.is_some() { FOOT } else { 0.0 };
             let chosen = self.pulled.and_then(|(which, mut talls)| *talls.of(which));
             // Two more for the lines around it, and eight for what is around what it holds.
@@ -168,12 +196,7 @@ impl Popover<'_> {
         Frame::new().inner_margin(Margin::symmetric(8, 4)).show(ui, |ui| {
             ScrollArea::vertical().max_height(most).show(ui, |ui| inside(ui, orders));
         });
-        // It hangs above its button by the height it had: another one is drawn again before it is seen.
-        let (id, tall) = (ui.scope_id().with("tall"), ui.min_rect().height());
-        if ui.data(|data| data.get_temp::<f32>(id)).is_none_or(|before| (before - tall).abs() > 0.1) {
-            ui.data_mut(|data| data.insert_temp(id, tall));
-            ui.ctx().request_discard("a popover of another height");
-        }
+        settles(ui);
         let Some((name, order)) = self.foot else {
             return;
         };

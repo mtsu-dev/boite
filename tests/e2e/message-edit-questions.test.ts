@@ -92,14 +92,16 @@ test('desktop and paired phone replace an edited message and silently skip a que
       expect(reply).not.toContain('Later request');
       await capture(page, `message-replaced-${mobile ? 'phone' : 'desktop'}.png`);
 
-      const question = 'Dans le projet de démonstration, souhaitez-vous conserver le menu actuel ou essayer la nouvelle navigation ? Si vous choisissez la nouvelle version, quels écrans faut-il vérifier en premier ?';
-      await client.call('questions.ask', { threadId: thread.id, text: question });
+      const question = 'Dans le projet de démonstration, souhaitez-vous conserver le menu actuel ou essayer la nouvelle navigation ?';
+      const under = 'Si vous choisissez la nouvelle version, quels écrans faut-il vérifier en premier ?';
+      await client.call('questions.ask', { threadId: thread.id, text: `${question} ${under}` });
       const replyInput = mobile ? '[data-testid=question-input]' : input;
       const replySend = mobile ? '[data-testid=question-submit]' : send;
       const expand = '[data-testid=activity-question-toggle][aria-expanded=false]';
       if (mobile) await page.click(expand);
       else await page.waitFor('document.querySelector("[data-testid=composer-reply]")');
       expect(await page.text('[data-testid=activity-question] [data-testid=question-text]')).toBe(question);
+      expect((await page.text('[data-testid=activity-question] [data-testid=question-body]')).trim()).toBe(under);
       expect(await page.evaluate('document.querySelectorAll("[data-testid=question-text]").length')).toBe(1);
       if (!mobile) expect(await page.evaluate('document.querySelector("[data-testid=activity-question] [data-testid=question-reply-hint], [data-testid=activity-question] [data-testid=question-submit]")')).toBeNull();
       // The model chip stays named while the box answers: the next turn runs on it. Send names the reply.
@@ -129,7 +131,7 @@ test('desktop and paired phone replace an edited message and silently skip a que
       await page.waitFor('!document.querySelector("[data-testid=composer-reply]") && document.querySelector("[data-testid=composer-picker]")');
       expect(await client.call('questions.list', { threadId: thread.id })).toEqual([]);
       const afterAnswer = await client.call('threads.get', { threadId: thread.id });
-      expect(afterAnswer.messages.filter(message => message.role === 'user').at(-1)?.parts).toEqual([{ type: 'text', text: `> ${question}\n\nOui, vérifiez les réglages.` }]);
+      expect(afterAnswer.messages.filter(message => message.role === 'user').at(-1)?.parts).toEqual([{ type: 'text', text: `> ${question} ${under}\n\nOui, vérifiez les réglages.` }]);
 
       await client.call('questions.ask', { threadId: thread.id, text: 'Which file should be checked first?', options: ['Parser', 'Renderer'] });
       if (mobile) await page.click(expand);

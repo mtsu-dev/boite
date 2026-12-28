@@ -13,7 +13,9 @@
   import { openQuestionPage } from '../lib/question-page';
   import { settingHeading } from '../lib/setting-requests';
   import Deferred from './Deferred.svelte';
+  import Prose from './Prose.svelte';
   import { parts } from '../lib/deferred-parts';
+  import { questionHead } from '../lib/question-text';
   import InfoTip from './InfoTip.svelte';
   import SettingRequestCard from './SettingRequestCardLoader.svelte';
   import AgentSettingCard from './AgentSettingCardLoader.svelte';
@@ -179,7 +181,7 @@
       {#if plain(shown) && asked.length > 1 && (!phone.current || questionOpen)}
         {@const upNext = asked[at + 1]}
         <!-- The pager, a row of its own over the question: where this one stands, and which comes next. -->
-        <div class="pager-line">{@render pager()}{#if upNext}<span class="up-next ui-label" title={upNext.text} data-testid="activity-question-up-next">{fill(strings.chat.questionUpNext, { title: upNext.text })}</span>{/if}</div>
+        <div class="pager-line">{@render pager()}{#if upNext}<span class="up-next ui-label" title={questionHead(upNext.text)} data-testid="activity-question-up-next">{fill(strings.chat.questionUpNext, { title: questionHead(upNext.text) })}</span>{/if}</div>
       {/if}
       {#if !plain(shown)}
       <div class="activity-row question-row">
@@ -253,7 +255,7 @@
             onwrite={child || (phone.current && (store.composerStates[threadId]?.text || store.composerStates[threadId]?.attachments.length)) ? undefined : () => writeAnswer(store, question.id)}
             page={question.open?.url}
             onopen={() => openQuestionPage(store, question.threadId, question.id)}
-          >{#snippet head()}
+          >{#snippet explains(text)}<Prose {text} {store} threadId={question.threadId} />{/snippet}{#snippet head()}
             {#if question.id === shown?.id}
             {#if reply.replying}
               <!-- The box answers this one: its fold sets it aside. -->
@@ -286,12 +288,15 @@
     max-height: var(--question-cap);
     overflow: hidden;
     /* At most 45% of the chat card (App.svelte's `chat` container): a short card, under a terminal drawer, keeps the field and chips whole under it. */
-    --question-cap: min(max(220px, calc(45dvh - 24px)), 45cqh);
+    --question-share: 45;
+    --question-cap: min(max(220px, calc(var(--question-share) * 1dvh - 24px)), calc(var(--question-share) * 1cqh));
     /* The question is the card's title: one step over the body its choices read in (app.css `--text-title`). */
     --dock-row: 28px; --dock-icon: 16px; --dock-type: var(--text-title); --dock-inset: 14px;
     --decision-fill: var(--color-composer-surface);
     animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
+  /* A question with steps to follow has more to read: a few of them show whole before they scroll. */
+  .thread-decision:has(:global(.question.docked > .body)) { --question-share: 60; }
   .thread-decision > *, .questions > * { flex: none; min-width: 0; }
   .thread-decision > .questions, .questions > .asked:not([hidden]) { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
   .asked:not([hidden]) > :global(*) { flex: none; }

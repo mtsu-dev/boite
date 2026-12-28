@@ -16,7 +16,7 @@ use crate::{
     times::{elapsed, local},
     words::Words,
 };
-use api::Time;
+use api::{Time, questions::told};
 use chrono::{Datelike, Local};
 use egui::{Color32, Galley, Id, Pos2, Rect, Response, Ui, Vec2, pos2, text::LayoutJob, vec2};
 use std::sync::Arc;
@@ -70,7 +70,7 @@ pub fn line(view: &View, mochi: &Mochi) -> (String, Color32) {
         State::Waits => {
             let asked = mochi.thread.and_then(|thread| view.store.request(thread));
             let asked = asked.map(|asked| match asked {
-                Request::Question(asked) => asked.text.lines().next().unwrap_or_default().trim().into(),
+                Request::Question(asked) => told::head(&asked.text),
                 Request::Permission(_) | Request::Window(..) => crate::asks::about(words, asked),
             });
             (asked.unwrap_or_else(|| words.say(step::WAITS).into()), theme.live)

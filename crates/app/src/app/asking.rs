@@ -37,8 +37,11 @@ impl App {
         self.link.keep::<providers::List>(Empty {}, |listing| Change::Providers(readable(&listing.loaded)));
         self.link.keep::<settings::Get>(Empty {}, |settings| Change::Settings(Box::new(settings)));
         self.link.keep::<keybindings::Get>(Empty {}, Change::Keys);
+        // What was asked of its app before that may be lost with it.
+        self.store.facts.forget::<update::Everything>();
         for errand in [
             Ask::learn::<update::Get>(api::Refresh { refresh: false }),
+            Ask::learn::<update::GetApp>(Empty {}),
             Ask::learn::<installs::Updates>(api::Refresh { refresh: false }),
             Ask::learn::<policy::Get>(Empty {}),
             Ask::learn::<announcements::List>(Empty {}),

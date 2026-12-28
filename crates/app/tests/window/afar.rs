@@ -141,10 +141,13 @@ fn solo(folder: &Path) -> Vec<(&'static str, String)> {
         fs::create_dir_all(folder).unwrap();
     }
     let text = format!(
-        "#!/bin/sh\ncase \"$1\" in\n--version) echo solo v1.0.0;;\ncheck) echo '{{ \"latestVersion\": \"1.2.0\" }}';;\n\
+        "#!/bin/sh\ncase \"$1\" in\n--version) echo solo v$(cat '{now}');;\n\
+         check) echo '{{ \"latestVersion\": \"1.2.0\" }}';;\nupdate) sleep 1; echo 1.2.0 > '{now}';;\n\
          *) exec '{}' \"$@\";;\nesac\n",
-        super::program().unwrap().display()
+        super::program().unwrap().display(),
+        now = bin.join("now").display(),
     );
+    fs::write(bin.join("now"), "1.0.0").unwrap();
     fs::write(bin.join("solo"), text).unwrap();
     fs::set_permissions(bin.join("solo"), fs::Permissions::from_mode(0o755)).unwrap();
     let update = json!({ "args": ["update"], "latestArgs": ["check"] });
@@ -189,6 +192,39 @@ fn a_person_goes_to_what_an_update_waits_for() {
     window.see("Installs automatically when conversations are free");
     window.click("Long work");
     window.see("Which color?");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_card_beside_the_list_brings_what_each_machine_has_until_all_of_it_is_done() {
+    use api::installs;
+    let Some(other) = Core::among("card-other", 0, solo) else { return };
+    let Some(core) = Core::among("card", 0, solo) else { return };
+    // The list is put away while there is nothing in it.
+    core.conversation("Build it", "Hello");
+    core.joins(&other);
+    core.calls(&other, "Attic");
+    let behind = |core: &Core, refresh: bool| {
+        let agents = core.call::<installs::Updates>(json!({ "refresh": refresh }));
+        agents.iter().any(|agent| agent.provider_id == "solo" && agent.pending)
+    };
+    assert!(behind(&core, true) && behind(&other, true));
+    let mut window = core.window();
+    // The arrow between two versions is in the fonts of the system, which a test has none of.
+    window.harness.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    // It opens by itself for what is new, and hides none of the list.
+    let offer = "Solo · 1.0.0 → 1.2.0";
+    window.until("both offers", |window| window.query_all_by_label(offer).count() == 2);
+    window.see("2 updates");
+    let list = window.harness.get_by_role_and_label(Role::Button, "Settings").rect().right();
+    let rows: Vec<_> = window.harness.query_all_by_label(offer).map(|row| row.rect()).collect();
+    assert!(rows.iter().all(|row| row.left() > list), "{list}, {rows:?}");
+    window.click("Update all");
+    window.see("Solo · 1.0.0 → 1.2.0 · Updating");
+    window.see("Solo · 1.0.0 → 1.2.0 · Up to date");
+    window.see("Everything is up to date");
+    assert!(!behind(&core, false) && !behind(&other, false));
+    window.gone("Updates available");
 }
 
 fn git(path: &Path, args: &[&str]) {

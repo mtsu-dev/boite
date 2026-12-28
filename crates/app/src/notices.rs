@@ -21,6 +21,7 @@ use api::{
     accounts::{Period, QuotaAlert},
     messages::{Part, Role},
     push::{self, Kind, excerpt},
+    questions::told,
     threads::{self, GetParams, Snapshot, ThreadStatus},
     turns::{Operation, Turn, TurnStatus},
 };
@@ -142,7 +143,7 @@ impl Notices {
                     (List::Permissions, asked.id.to_string(), Kind::Approvals, push::permission(asked))
                 }
                 Request::Question(asked) => {
-                    (List::Questions, asked.id.to_string(), push::question(asked), asked.text.clone())
+                    (List::Questions, asked.id.to_string(), push::question(asked), told::head(&asked.text))
                 }
                 Request::Window(..) => return None,
             };

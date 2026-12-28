@@ -22,7 +22,7 @@ use crate::{
     theme::{FRAME_GAP, Face, RADIUS_MD, TEXT_META, TITLEBAR, Theme, icon},
     times::elapsed,
 };
-use api::{Time, threads::Thread};
+use api::{Time, questions::told, threads::Thread};
 use egui::{FontId, Id, Pos2, Rect, Response, Ui, pos2, vec2};
 
 const SIDEBAR: Text = Text("Toggle the sidebar", "Afficher ou masquer la barre latérale");
@@ -228,7 +228,7 @@ fn above(
 fn awaited(view: &View, thread: &Thread, row: &Row) -> Option<(String, Time)> {
     let words = view.set.words;
     Some(match (view.store.request(thread.id), row.state, row.since) {
-        (Some(Request::Question(asked)), ..) => (asked.text.clone(), asked.created_at),
+        (Some(Request::Question(asked)), ..) => (told::head(&asked.text), asked.created_at),
         (Some(Request::Permission(asked)), ..) => (asks::call(asked), asked.created_at),
         (Some(asked @ Request::Window(..)), ..) => (asks::about(words, asked), asked.since()),
         (None, State::Awaits(Awaited::Crew), Some(since)) => (words.subagents(row.crew), since),

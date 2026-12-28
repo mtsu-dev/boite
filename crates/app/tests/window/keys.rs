@@ -33,7 +33,7 @@ impl Window<'_> {
     }
 
     /// How often this is on screen, as it is drawn.
-    fn is_drawn(&self, text: &str) -> usize {
+    pub(super) fn is_drawn(&self, text: &str) -> usize {
         let is_it = |one: &&ClippedShape| matches!(&one.shape, Shape::Text(one) if one.galley.text() == text);
         self.harness.output().shapes.iter().filter(is_it).count()
     }
