@@ -38,12 +38,12 @@ impl Sidebar {
     /// all of it, as a page of a mochi does, which `over` says.
     pub fn fits(
         &mut self,
-        ctx: &Context,
+        view: &View,
         size: Vec2,
-        shown: Shown,
         (tour, over): (Option<&mut bool>, bool),
         orders: &mut Vec<Order>,
     ) -> bool {
+        let (ctx, shown) = (view.set.ctx, view.shown);
         let settles = if let Shown::Settings(page) = shown { Some(page) } else { None };
         let (mut listed, place) = self.narrow.map_or_else(Default::default, |narrow| (narrow.listed, narrow.place));
         listed |= self.narrow.is_none();
@@ -60,7 +60,7 @@ impl Sidebar {
                     orders.extend(page.over().map(|page| Order::Setting(page, None)));
                 }
                 (None, false, _) if let Some(wish) = self.kept.panel.over(shown) => orders.push(Order::Panel(wish)),
-                (None, false, _) => self.goes_back(shown, orders),
+                (None, false, _) => self.goes_back(view, orders),
                 (None, true, Some(_)) => orders.push(Order::Leave),
                 (None, true, None) => self.goes(Place::Conversations),
             }
@@ -68,10 +68,12 @@ impl Sidebar {
         is_narrow
     }
 
-    /// Goes back from what was chosen to the list that it was chosen in.
-    pub fn goes_back(&mut self, shown: Shown, orders: &mut Vec<Order>) {
-        let is_of_it = !matches!(shown, Shown::Activity | Shown::Settings(_));
-        if is_of_it && self.place() == Some(Place::Activity) {
+    /// Goes back from what was chosen to the conversation that began it, or to the list that it was chosen in.
+    pub fn goes_back(&mut self, view: &View, orders: &mut Vec<Order>) {
+        let is_of_it = !matches!(view.shown, Shown::Activity | Shown::Settings(_));
+        if let Some(parent) = view.parent() {
+            orders.push(Order::Show(Shown::Thread(parent)));
+        } else if is_of_it && self.place() == Some(Place::Activity) {
             orders.push(Order::Show(Shown::Activity));
         } else {
             self.lists(true);

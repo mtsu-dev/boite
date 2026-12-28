@@ -17,6 +17,8 @@ const SIGN: f32 = 6.0;
 /// How tall the track of a few choices is, and what is around the name of each: on a page, then in a small card.
 const TRACK: [f32; 2] = [38.0, 32.0];
 const AROUND: [f32; 2] = [30.0, 22.0];
+/// The same on a phone, where they share the width of the card.
+const PHONE_AROUND: f32 = 14.0;
 /// Between a name and the choices at the end of its line, on a page, then in a small card.
 const APART: [f32; 2] = [24.0, 10.0];
 
@@ -41,7 +43,7 @@ impl Form<'_> {
         let muted = self.view.set.theme.muted;
         let sign = self.signs.map_or(0.0, |(_, wide)| wide + SIGN);
         // On a phone they share the width of the card: it is enough that they fit there.
-        let around = if self.is_phone() { 14.0 } else { self.around() };
+        let around = if self.is_phone() { PHONE_AROUND } else { self.around() };
         let sizes: Vec<_> = all.iter().map(|(_, text)| self.choice(text, muted).size().x + around + sign).collect();
         if track_wide(&sizes) > room.min(self.wide()) {
             self.signs = None;
@@ -189,7 +191,7 @@ impl Form<'_> {
         sizes: &[f32],
     ) -> Option<T> {
         let sizes: Vec<_> =
-            sizes.iter().map(|size| size + if self.is_phone() { self.around() - 14.0 } else { 0.0 }).collect();
+            sizes.iter().map(|size| size + if self.is_phone() { self.around() - PHONE_AROUND } else { 0.0 }).collect();
         let (wide, tall) = (track_wide(&sizes), self.track());
         let (face, size) = if self.small { (Face::Text, TEXT_BODY) } else { (Face::Medium, TEXT_HEAD) };
         let ink = self.view.set.theme.foreground;

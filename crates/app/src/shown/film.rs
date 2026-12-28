@@ -237,6 +237,7 @@ pub fn leave(ctx: &Context, private: Option<&Path>) {
     let films = shared(ctx);
     let mut films = films.lock();
     let left = std::mem::take(&mut films.films);
+    shelf::leave();
     let Some(folder) = private.map(shelf::folder) else { return };
     let mut paths = Vec::new();
     for (of, film) in left {

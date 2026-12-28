@@ -33,8 +33,8 @@ use web_time::{Duration, Instant};
 pub type Shapes = Arc<[u8]>;
 
 const KIND: &str = "image/svg+xml";
-/// The heaviest that is read.
-const HEAVIEST: usize = 16 << 20;
+/// The heaviest that is read. A page waits while one is drawn.
+const HEAVIEST: usize = if cfg!(target_arch = "wasm32") { 4 << 20 } else { 16 << 20 };
 /// So many elements within one another. What draws them goes in each from the one before.
 const DEEPEST: u32 = 200;
 /// How long one is waited for.

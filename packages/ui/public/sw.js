@@ -286,9 +286,9 @@ async function atHome(url) {
 async function openOrTell(url, message) {
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   const existing = windows.find(client => new URL(client.url).origin === url.origin);
-  if (!existing) { await self.clients.openWindow(url.href); return; }
+  if (!existing) { await self.clients.openWindow(await atHome(url)); return; }
   existing.postMessage(message);
-  try { await existing.focus(); } catch { await self.clients.openWindow(url.href); }
+  try { await existing.focus(); } catch { await self.clients.openWindow(await atHome(url)); }
 }
 
 /**

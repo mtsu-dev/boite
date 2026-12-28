@@ -1,6 +1,6 @@
 //! What the window tells its person of while they look elsewhere, and what it tells the core of where they look.
 
-use super::{App, HOME};
+use super::{App, HOME, Machines};
 use crate::{
     desk::brand,
     notices::{Errand, Heard, List, On, UNABLE},
@@ -9,8 +9,6 @@ use crate::{
     undo::{LASTS, Offer},
     web,
 };
-#[cfg(target_arch = "wasm32")]
-use crate::{sheet::Setter, theme::Theme};
 use api::{
     Problem, ThreadId,
     activity::{ActivityKind, Control, ControlActivity, ControlParams, CourseStatus},
@@ -18,6 +16,10 @@ use api::{
     turns::Turn,
 };
 use egui::{Context, ViewportCommand};
+use web_time::{Duration, Instant};
+
+/// How long what was pressed may take to be known here.
+const FOLLOWS: Duration = Duration::from_secs(20);
 
 /// Whether this is about what waits for an answer, and the list that it is all of.
 pub(super) fn waits(change: &Change) -> Option<Option<List>> {
@@ -71,25 +73,41 @@ impl App {
             Heard::Ended(thread, turn, said) => self.notices.said(on, (thread, turn), said),
             Heard::Limit(alert) => self.notices.limit(on, &alert),
             Heard::Pressed((seat, to)) => {
+                self.hub.pressed = Some((Ok(seat), to, Instant::now()));
                 ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
-                let is_there = |app: &mut Self| to.thread().is_none_or(|thread| app.store.thread(thread).is_some());
-                if self.at(seat, is_there) == Some(true) {
-                    self.head(seat, to);
-                }
+                self.follow_press();
             }
             #[cfg(target_arch = "wasm32")]
             Heard::PressedOn(core, to) => {
-                let set = &Setter { ctx, theme: &Theme::of(ctx), words: self.words };
-                if let Some(seat) = self.view(set).machines.seat(&core) {
-                    self.noticed(ctx, Heard::Pressed((seat, to)));
-                }
+                self.hub.pressed = Some((Err(core), to, Instant::now()));
+                self.follow_press();
             }
             Heard::Unable if self.sidebar.kept.notices.on => {
                 self.sidebar.kept.notices.on = false;
                 self.store.problems.say(self.words.say(UNABLE));
             }
             Heard::Unable => {}
+        }
+    }
+
+    /// Goes where the last notification that was pressed leads, once that is known here: a phone that wakes hears of what
+    /// is new after the press.
+    pub(super) fn follow_press(&mut self) {
+        if self.is_beside() {
+            return;
+        }
+        let Some((on, to, since)) = self.hub.pressed.take() else { return };
+        let seat = match &on {
+            Ok(seat) => Some(*seat),
+            Err(core) => Machines::of(&self.hub, &self.store, self.shown).seat(core),
+        };
+        let is_there = |app: &mut Self| to.thread().is_none_or(|thread| app.store.thread(thread).is_some());
+        if let Some(seat) = seat.filter(|seat| self.at(*seat, is_there) == Some(true)) {
+            self.head(seat, to);
+            self.sidebar.lists(false);
+        } else if since.elapsed() < FOLLOWS {
+            self.hub.pressed = Some((on, to, since));
         }
     }
 

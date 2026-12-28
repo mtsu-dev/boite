@@ -22,11 +22,11 @@ impl App {
         });
         #[cfg(target_arch = "wasm32")]
         let last = match page::pressed() {
-            Some((core, thread)) => {
+            Some((core, on)) => {
                 self.sidebar.enters();
                 let known = last.and_then(|last| last.machine).filter(|known| Some(&known.core) == core.as_ref());
                 let machine = known.or_else(|| Some(Known { core: core?, ..Known::default() }));
-                Some(Spot { machine, on: On::Thread(thread) })
+                Some(Spot { machine, on })
             }
             None => {
                 if page::was_in() {

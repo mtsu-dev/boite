@@ -1,6 +1,6 @@
 {
-  "name": "Boite trial",
-  "short_name": "Boite trial",
+  "name": "Boite",
+  "short_name": "Boite",
   "description": "Chat-first agent manager",
   "id": "boite2-window",
   "start_url": "./window.html",

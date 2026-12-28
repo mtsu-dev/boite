@@ -5,6 +5,8 @@ use crate::{browser::origin, shown::Source};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use js_sys::{Array, Uint8Array};
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     io,
     path::{Path, PathBuf},
 };
@@ -14,15 +16,27 @@ pub fn folder(data: &Path) -> PathBuf {
     data.into()
 }
 
-/// An address is good for a while only.
-pub const fn there(_: &Path, _: Which, _: &str) -> Option<PathBuf> {
-    None
+thread_local! {
+    /// The films that came whole, which the browser holds until their conversation is left: one address each.
+    static WHOLE: RefCell<HashMap<Which, PathBuf>> = RefCell::default();
+}
+
+/// One that came whole. An address of the core is good for a while only.
+pub fn there(_: &Path, of: Which, _: &str) -> Option<PathBuf> {
+    WHOLE.with_borrow(|whole| whole.get(&of).cloned())
+}
+
+/// Has the browser let go of those that came whole. One that comes after its conversation was left goes with the next.
+pub fn leave() {
+    for address in WHOLE.take().into_values() {
+        let _ = Url::revoke_object_url(&address.to_string_lossy());
+    }
 }
 
 /// Where the browser finds it.
 pub async fn brought(
     _: &Path,
-    (_, kind): (Which, &str),
+    (of, kind): (Which, &str),
     (_, source): (&str, &Source),
     _: &dyn Fn(u64),
 ) -> io::Result<PathBuf> {
@@ -34,10 +48,11 @@ pub async fn brought(
             let about = BlobPropertyBag::new();
             about.set_type(kind);
             let parts = Array::of1(&Uint8Array::from(&*bytes));
-            // It goes with the page.
             let blob = Blob::new_with_u8_array_sequence_and_options(&parts, &about);
             let address = blob.and_then(|blob| Url::create_object_url_with_blob(&blob));
-            address.map(Into::into).map_err(|_| io::ErrorKind::InvalidData.into())
+            let address = PathBuf::from(address.map_err(|_| io::ErrorKind::InvalidData)?);
+            WHOLE.with_borrow_mut(|whole| whole.insert(of, address.clone()));
+            Ok(address)
         }
     }
 }

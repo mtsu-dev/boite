@@ -661,7 +661,7 @@
         show(id, title, body, threadId, core) {
           if (!isGranted() || localStorage.getItem(WAKES)) return;
           const icon = './icons/icon-192.png';
-          worker().then((worker) => worker.showNotification(title, { body, icon, badge: icon, tag: id, data: { threadId, core } })).catch(() => {});
+          worker().then((worker) => worker.showNotification(title, { body, icon, badge: icon, tag: id, data: threadId ? { threadId, core } : { limits: true, core } })).catch(() => {});
         },
         close(id) {
           if (isGranted()) told(id).then((all) => all.forEach((one) => one.close())).catch(() => {});
@@ -757,6 +757,7 @@
         pressed(hears) {
           navigator.serviceWorker?.addEventListener('message', ({ data }) => {
             if (data?.type === 'boite.open-thread' && data.threadId) hears(data.threadId, data.core);
+            if (data?.type === 'boite.open-limits') hears(undefined, data.core);
           });
         },
       };

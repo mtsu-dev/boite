@@ -24,11 +24,13 @@ struct Carried(String);
 const COUNT: f32 = 46.0;
 
 /// From one of the tools of a row to the next.
-const TOOL: f32 = 30.0;
+pub fn step(set: &Setter) -> f32 {
+    if phone::is_on(set.ctx) { phone::BUTTON } else { 30.0 }
+}
 
 /// The room of so many tools at the end of a row. Under a pointer they are over what stands there, on a phone beside it.
 pub fn kept(set: &Setter, tools: usize) -> f32 {
-    if phone::is_on(set.ctx) && tools > 0 { tools as f32 * TOOL + 4.0 } else { 0.0 }
+    if phone::is_on(set.ctx) && tools > 0 { tools as f32 * step(set) + 4.0 } else { 0.0 }
 }
 
 /// What of the room of a row takes a press.
@@ -176,14 +178,14 @@ impl Row {
     /// Its tools, over what it says at its end.
     fn tools(&self, set: &Setter, right: Pos2) -> Sheet {
         let mut tools = Sheet::default();
-        let wide = self.tools.len() as f32 * TOOL;
+        let wide = self.tools.len() as f32 * step(set);
         let ground = Rect::from_center_size(pos2(right.x - wide / 2.0 + 4.0, right.y), vec2(wide + 6.0, 28.0));
         if !phone::is_on(set.ctx) {
             let over = set.theme.seen(set.ctx, Ground::Page, right).blend(set.theme.hover);
             tools.fill(ground, 6, over, Color32::TRANSPARENT);
         }
         for (nth, (mark, name, act)) in self.tools.iter().enumerate() {
-            let center = pos2(right.x - 11.0 - (self.tools.len() - 1 - nth) as f32 * TOOL, right.y);
+            let center = pos2(right.x - 11.0 - (self.tools.len() - 1 - nth) as f32 * step(set), right.y);
             tools.tool(set, center, *mark, name.clone(), act.clone());
         }
         tools

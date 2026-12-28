@@ -1,8 +1,7 @@
 //! Where a page begins: what `page/window.html` calls once the program is there.
 
 use super::{location, reader, storage};
-use crate::{App, Desk, Words, dialogs, notices::system};
-use api::ThreadId;
+use crate::{App, Desk, Words, dialogs, kept::On, notices::system, pages::Page};
 use eframe::{WebOptions, WebRunner};
 use egui::{Context, Popup};
 use std::{
@@ -160,12 +159,16 @@ pub fn granted() {
     }
 }
 
-/// The conversation of the notification that opened this page, and the machine it is on when that is another one.
-pub fn pressed() -> Option<(Option<String>, ThreadId)> {
-    let thread = said("thread")?;
+/// Where the notification that opened this page leads, and the machine it is of when that is another one.
+pub fn pressed() -> Option<(Option<String>, On)> {
+    let to = if said("limits").is_some() {
+        Some(On::Settings(Page::Limits))
+    } else {
+        said("thread")?.parse().ok().map(On::Thread)
+    };
     let machine = said("member");
     plain();
-    Some((machine, thread.parse().ok()?))
+    Some((machine, to?))
 }
 
 /// Says whether what was chosen in the list shows.
@@ -224,6 +227,13 @@ pub fn cores() -> Vec<String> {
 pub fn keep(token: &str) {
     if let Some(storage) = storage() {
         let _ = storage.set_item(super::TOKEN, token);
+    }
+}
+
+/// Lets go of this one, which lets nobody in any more. Another tab may have been given a new one since.
+pub fn lose(token: Option<&str>) {
+    if let Some(storage) = storage().filter(|_| token.is_some() && super::token().as_deref() == token) {
+        let _ = storage.remove_item(super::TOKEN);
     }
 }
 

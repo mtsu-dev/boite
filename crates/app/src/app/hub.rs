@@ -87,6 +87,9 @@ pub(super) struct Hub {
     pub(super) categories: Vec<String>,
     /// Since when it goes back to where the last window was, until it is there or the person does something.
     pub(super) opens: Option<Instant>,
+    /// Where a notification that was pressed leads, on one of the machines here or on the one that the group calls so,
+    /// and since when that is not known here.
+    pub(super) pressed: Option<(Result<Seat, String>, Shown, Instant)>,
 }
 
 impl Hub {
@@ -362,7 +365,7 @@ impl App {
             self.hub.wanted = Some((seat, to));
             return;
         }
-        self.hub.opens = None;
+        (self.hub.opens, self.hub.pressed) = (None, None);
         let from = (self.hub.seat, self.shown);
         if from == (seat, to) || !self.hub.sides.iter().any(|side| side.seat == seat) && from.0 != seat {
             return;

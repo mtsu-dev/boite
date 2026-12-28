@@ -41,6 +41,9 @@ pub fn there(folder: &Path, of: Which, kind: &str) -> Option<PathBuf> {
     Some(path(folder, of, kind)).filter(|path| path.is_file())
 }
 
+/// Their conversation is left: what came is read again from its file.
+pub const fn leave() {}
+
 /// Has one of the core there.
 pub async fn brought(
     folder: &Path,

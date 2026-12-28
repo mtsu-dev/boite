@@ -84,7 +84,9 @@ fn faster(ui: &Ui, view: &View, head: Rect, speed: &Choice, on: bool, pick: impl
     let mut ink = if on { theme.accent_text } else { theme.muted };
     let said = set.line(name, Theme::text(Face::Medium, TEXT_META, ink), f32::INFINITY);
     let place = Rect::from_min_size(pos2(head.left() - 2.0, head.center().y - 13.0), vec2(said.size().x + 35.0, 26.0));
-    let pressed = press(ui, ui.scope_id().with("speed"), place, name, Look::Drawn, theme);
+    // A finger has all of the head for it.
+    let under = if phone::is_on(ui.ctx()) { place.with_min_y(head.top()).with_max_y(head.bottom()) } else { place };
+    let pressed = press(ui, ui.scope_id().with("speed"), under, name, Look::Drawn, theme);
     pressed.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name));
     if pressed.hovered() {
         ink = theme.accent_text;

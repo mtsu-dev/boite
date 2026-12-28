@@ -83,6 +83,7 @@ impl App {
         self.webs.types(ctx);
         self.follow_group(ctx);
         self.stand_in(ctx);
+        self.follow_press();
         self.look(ctx);
         self.share(ctx);
         // Nothing is drawn then, and that is where the rest of it is written down.
@@ -262,7 +263,7 @@ impl App {
         let settles = matches!(view.shown, Shown::Settings(_));
         let alone = {
             let tour = self.welcome.as_mut().map(|tour| &mut tour.leaves);
-            self.sidebar.fits(set.ctx, all.size(), view.shown, (tour, self.sheet.is_some()), orders)
+            self.sidebar.fits(view, all.size(), (tour, self.sheet.is_some()), orders)
         };
         let side = self.sidebar.side();
         ui.painter().add(set.theme.ground(set.ctx, Ground::Frame, all, 0));

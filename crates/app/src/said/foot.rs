@@ -12,7 +12,7 @@ use crate::{
     edits, phone,
     sheet::{Act, Sheet, Sign, meta},
     store::{Message, Store},
-    texts::{COPY, EFFORT, FORK_HERE, Text},
+    texts::{COPY, EFFORT, FORK_HERE, FORK_WORKTREE, Text},
     theme::icon,
     tiles::tiles,
     words::Words,
@@ -28,7 +28,6 @@ use egui::{Align2, Pos2, Rect, Vec2, pos2, vec2};
 
 const AGAIN: Text = Text("Retry this answer", "Relancer cette réponse");
 const FORK: Text = Text("Fork from here", "Bifurquer depuis ici");
-const FORK_WORKTREE: Text = Text("Fork into a new worktree", "Bifurquer dans un nouveau worktree");
 /// Between two things of the foot.
 pub(super) const DOT: &str = "  ·  ";
 const TOKENS: [Text; 2] = [Text("{} token", "{} jeton"), Text("{} tokens", "{} jetons")];
@@ -239,8 +238,8 @@ impl Foot<'_> {
         let tells = self.turn.and_then(|turn| does(icon::INFO, &details(self.scene, turn), Act::Tells));
         let copy = copy.filter(|_| !answer.is_empty());
         let mut left = at.x;
-        // A phone has no room for it here: the menu of the conversation forks it.
-        let fork = fork.filter(|_| !phone::is_on(set.ctx));
+        // A phone has no room for it beside the one that begins again: the menu of the conversation forks its last one.
+        let fork = fork.filter(|_| !(is_last && phone::is_on(set.ctx)));
         for (mark, name, act) in [copy, again.filter(|_| is_last), fork, tells].into_iter().flatten() {
             sheet.tool(set, pos2(left, at.y), mark, name, act);
             left += super::step(set);

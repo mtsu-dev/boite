@@ -239,13 +239,13 @@ impl Switcher {
         }
         let wanted = plain(self.sought.trim());
         let mut lines = lines(view, tabs);
-        let last = lines.len() - 1;
         lines.retain(|line| plain(&format!("{} {}", line.name, line.about)).contains(&wanted));
         let mut hidden = Surface::there(store).filter(|one| !one.is_shown(store));
         let away = lines.is_empty().then(|| hidden.find(|one| plain(&one.card(words).1).contains(&wanted)));
         if let Some(away) = away {
             note(ui, set, &away.map_or(words.say(NONE).into(), |away| words.fill(HIDDEN, away.card(words).1)));
-            lines = self::lines(view, tabs).into_iter().skip(last).filter(|_| away.is_some()).collect();
+            lines = self::lines(view, tabs);
+            lines.retain(|line| away.is_some() && matches!(line.does, Does::Picks));
         }
         if before != self.sought || !self.open {
             // One that is named so goes before one that only speaks of it.

@@ -104,6 +104,9 @@ test('a limit alert reads in the page\'s words and its tap opens Limits on the m
   sw.matchAll.mockResolvedValue([]);
   await sw.emit('notificationclick', { notification: { close, data: { limits: true } } });
   expect(sw.openWindow).toHaveBeenCalledWith('https://boite.test/?limits=1');
+  sw.cache.match.mockImplementation(async path => path === '/home' ? new Response('/window.html') : undefined);
+  await sw.emit('notificationclick', { notification: { close, data: { limits: true } } });
+  expect(sw.openWindow).toHaveBeenLastCalledWith('https://boite.test/window.html?limits=1');
 });
 
 test('a push sets the icon badge to the count it carries, clears it at zero and leaves it without one', async () => {

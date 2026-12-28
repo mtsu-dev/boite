@@ -64,8 +64,8 @@ pub fn picture(kinds: &[&str]) -> impl Future<Output = Option<Option<Vec<u8>>>> 
     let kinds: Vec<_> = kinds.iter().map(|kind| format!(".{kind}")).collect();
     let chosen = chosen(&kinds.join(","), false);
     async {
-        chosen.await.into_iter().find_map(|given| match given {
-            Given::Bytes(_, bytes) => Some(Some(bytes)),
+        chosen.await.into_iter().next().map(|given| match given {
+            Given::Bytes(_, bytes) => Some(bytes),
             _ => None,
         })
     }

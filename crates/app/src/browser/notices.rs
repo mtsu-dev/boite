@@ -5,6 +5,7 @@ use super::Desk;
 use crate::{
     app::{HOME, Shown},
     notices::{Errand, Heard, Hears},
+    pages::Page,
 };
 use wasm_bindgen::{JsValue, closure::Closure, prelude::wasm_bindgen};
 
@@ -17,7 +18,8 @@ extern "C" {
     fn close(id: &str);
     #[wasm_bindgen(js_namespace = ["window", "boite"])]
     fn count(waits: u32);
-    /// Calls this with the conversation of a notification that a person pressed, and its machine when that is another one.
+    /// Calls this with the conversation of a notification that a person pressed, or none for one on the limits, and its
+    /// machine when that is another one.
     #[wasm_bindgen(js_namespace = ["window", "boite"])]
     fn pressed(hears: &JsValue);
 }
@@ -37,11 +39,13 @@ pub fn desk() -> Desk {
 
 /// Hears from now on of what is pressed while this page is there.
 pub fn begin(hears: Hears) {
-    let hears = Closure::<dyn FnMut(String, Option<String>)>::new(move |thread: String, machine: Option<String>| {
-        if let Ok(thread) = thread.parse() {
-            let to = Shown::Thread(thread);
-            hears(machine.map_or(Heard::Pressed((HOME, to)), |machine| Heard::PressedOn(machine, to)));
-        }
+    let hears = Closure::<dyn FnMut(_, _)>::new(move |thread: Option<String>, machine: Option<String>| {
+        let to = match thread.map(|thread| thread.parse()) {
+            Some(Ok(thread)) => Shown::Thread(thread),
+            Some(Err(_)) => return,
+            None => Shown::Settings(Page::Limits),
+        };
+        hears(machine.map_or(Heard::Pressed((HOME, to)), |machine| Heard::PressedOn(machine, to)));
     });
     pressed(hears.as_ref());
     // It lives as long as the page does.

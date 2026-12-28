@@ -230,12 +230,7 @@ pub fn over_page(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, orders: &mut V
         if let Some(wish) = open {
             return orders.push(Order::Panel(wish));
         }
-        // One that another began goes back to it, where its line is.
-        let parent = view.thread().and_then(|thread| thread.parent_thread_id);
-        match parent.filter(|parent| view.store.thread(*parent).is_some()) {
-            Some(parent) => orders.push(Order::Show(Shown::Thread(parent))),
-            None => sidebar.goes_back(view.shown, orders),
-        }
+        sidebar.goes_back(view, orders);
     }
     let project = view.project().and_then(|id| view.store.project(id)).map(|project| &*project.name);
     let page = match view.shown {

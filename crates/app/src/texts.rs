@@ -68,6 +68,7 @@ pub const OPEN_IT: Text = Text("Open {}", "Ouvrir {}");
 pub const COPY_PATH: Text = Text("Copy path", "Copier le chemin");
 pub const FIND_HERE: Text = Text("Find in this conversation", "Chercher dans cette conversation");
 pub const FORK_HERE: Text = Text("Fork into a new conversation", "Bifurquer dans une nouvelle conversation");
+pub const FORK_WORKTREE: Text = Text("Fork into a new worktree", "Bifurquer dans un nouveau worktree");
 pub const NOT_NOW: Text = Text("Not now", "Pas maintenant");
 pub const CANCEL: Text = Text("Cancel", "Annuler");
 pub const DONE_ONES: Text = Text("Done", "Terminés");

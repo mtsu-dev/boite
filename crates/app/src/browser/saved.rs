@@ -107,6 +107,9 @@ pub fn gather(
     then: impl FnOnce(io::Result<PathBuf>) -> News + 'static,
 ) {
     link.later(move || async move {
+        if whole > HEAVIEST as u64 {
+            return then(Err(io::ErrorKind::FileTooLarge.into()));
+        }
         let mut all = Vec::new();
         while (all.len() as u64) < whole {
             match pieces.recv().await {

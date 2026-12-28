@@ -69,7 +69,7 @@ impl Far {
     }
 
     async fn find(&self) -> Result<Found, Away> {
-        let here = browser::token().ok_or(Away::Looking)?;
+        let here = browser::token().ok_or(Away::Off)?;
         let key = page::key(&self.core);
         let had_one = key.is_some();
         let mut found = self.reach(&here, key).await;
@@ -161,7 +161,7 @@ impl Way {
         // A link that is worth nothing any more takes nothing from a device that was let in before.
         let is_known = grant.is_none() || token.is_some();
         if is_known && matches!(found, Err(Away::Refused)) {
-            found = open(&Hello { token, ..hello() }).await;
+            found = open(&Hello { token: token.clone(), ..hello() }).await;
         }
         match &found {
             Ok((_, welcome, _)) => {
@@ -172,6 +172,7 @@ impl Way {
             }
             Err(Away::Refused) => {
                 page::granted();
+                page::lose(token.as_deref());
                 // What was written here and not sent stays: this device may be let in again.
                 vault::OWN.into_iter().for_each(|own| forget(home, own));
                 // The other machines let it in for this one, and what they said is no more to be read here either.
