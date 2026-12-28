@@ -52,6 +52,9 @@ async function pairedDevice(): Promise<Awaited<ReturnType<typeof connect>>> {
   return await connect(harness.url, '', { grant, client: { name: 'pwa', version: 'test' } });
 }
 
+/** What the live core has and this one, kept as the way back, does not get. */
+const RUST_ONLY: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>(['questions.askAndWait']);
+
 describe('the access gate', () => {
   test('paired phones discover and refresh account models without opening owner settings', async () => {
     const owner = await harness.connect();
@@ -201,7 +204,7 @@ describe('the access gate', () => {
         `${method} is not one of the agent's methods`,
       );
     }
-    expect([...reached].sort()).toEqual([...AGENT_METHODS.keys()].sort());
+    expect([...reached].sort()).toEqual([...AGENT_METHODS.keys()].filter((method) => !RUST_ONLY.has(method)).sort());
     // The ones it is worth saying out loud: writing a file, confirming a card,
     // reading the trace, and following another thread's events.
     for (const owned of ['files.write', 'todos.remove', 'trace.get', 'threads.subscribe'] as RpcMethodName[]) {
@@ -212,7 +215,7 @@ describe('the access gate', () => {
   test('every name in AGENT_METHODS is a method the core really registers, and carries a reason', () => {
     const registered = new Set(harness.core.router.methods());
     for (const [method, reason] of AGENT_METHODS) {
-      expect(registered.has(method)).toBe(true);
+      expect(registered.has(method)).toBe(!RUST_ONLY.has(method));
       expect(reason.length).toBeGreaterThan(10);
     }
   });

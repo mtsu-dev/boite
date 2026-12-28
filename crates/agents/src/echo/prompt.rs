@@ -8,7 +8,7 @@ const DIRECTIVES: &[&str] = &[
     "alive", "alone", "allow", "aside", "ask", "build", "busy", "cached", "call", "choose", "compact", "context",
     "crowded", "cut", "deaf", "drop", "fail", "flood", "forget", "hear", "leave", "limit", "linger", "lose", "notice",
     "open", "pause", "permit", "quit", "run", "say", "shell", "show", "signout", "slow", "suggest", "tasks", "think",
-    "told", "tool", "type", "used", "wake",
+    "told", "tool", "type", "used", "wake", "wonder",
 ];
 
 /// The words in brackets of the TypeScript core's test agent, and the directive that does it. What follows the colon
@@ -35,6 +35,8 @@ const BRACKETS: &[(&str, With, &str)] = &[
     ("notice", With::Nothing, "/notice echo notice requested"),
     ("capacity", With::Number, "/crowded"),
     ("usage-limit", With::Number, "/limit"),
+    // For a prompt that comes as a JSON string. That core has no such word.
+    ("wonder", With::Words, "/wonder"),
 ];
 /// The one it also knows without its brackets.
 const QUESTION: &str = "question";

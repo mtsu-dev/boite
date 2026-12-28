@@ -6,6 +6,7 @@
 use super::{Dsh, State};
 use crate::{
     About, Ask, Event, Out, Reply,
+    command::LATER,
     read::{list, options, string, text, words},
     rpc,
 };
@@ -88,6 +89,8 @@ impl Dsh {
             options: options(asked),
             allow_text: asked["intent"]["kind"] != "approval",
             multiple: asked["multiSelect"] == true,
+            // dsh says what a question is for where it asks itself: an approval, or a plan to review.
+            waits: !asked["intent"].is_null(),
         };
         let id = format!("{} {}", card.id, answers.len());
         self.shows(id, card, about, out);
@@ -116,7 +119,11 @@ impl Dsh {
                 answers.push(said);
                 self.question(card, out);
             }
-            (Wait::Questions { .. }, _) => card.cancel(out),
+            (Wait::Questions { left, answers, .. }, Reply::Later) => {
+                answers.push(json!({ "id": left.remove(0)["id"], "selected": [], "custom": LATER }));
+                self.question(card, out);
+            }
+            (Wait::Questions { .. }, Reply::Allow { .. } | Reply::Deny | Reply::Skipped) => card.cancel(out),
         }
     }
 

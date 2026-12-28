@@ -72,6 +72,20 @@ for (const phone of [false, true]) {
       await page.waitFor('document.querySelector("video")?.readyState >= 2 && !document.querySelector("video").seeking');
       expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
       await page.screenshot(join(import.meta.dir, '.artifacts', `media-loading-${phone ? 'phone' : 'desktop'}-ready.png`));
+      // A window shorter than the clip: the viewer fits it whole, or its controls fall below the edge.
+      await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 210, deviceScaleFactor: 1, mobile: phone });
+      await page.evaluate('document.querySelector("[data-testid=video-enlarge]").click()');
+      await page.waitFor('document.querySelector("[data-testid=image-viewer] video")?.videoHeight === 180');
+      await page.settleAnimations();
+      const fit = await page.evaluate<{ stage: number; video: number; above: number; below: number }>(`(() => {
+        const video = document.querySelector('[data-testid=image-viewer] video').getBoundingClientRect();
+        const stage = document.querySelector('[data-testid=image-viewer-stage]').getBoundingClientRect();
+        return { stage: stage.height, video: video.height, above: stage.top - video.top, below: video.bottom - stage.bottom };
+      })()`);
+      expect(fit.stage).toBeLessThan(180);
+      expect(fit.video).toBeGreaterThan(50);
+      expect(fit.above).toBeLessThanOrEqual(0);
+      expect(fit.below).toBeLessThanOrEqual(0);
       expect(page.errors()).toEqual([]);
     } finally {
       release();

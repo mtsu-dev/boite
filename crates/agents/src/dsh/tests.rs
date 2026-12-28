@@ -1,7 +1,7 @@
 mod launch;
 
 use super::*;
-use crate::{About, Attachment, Reply};
+use crate::{About, Attachment, Reply, command::LATER};
 use api::{
     messages::{ToolStatus, Trigger},
     questions::QuestionAnswer,
@@ -283,13 +283,15 @@ fn it_asks_before_a_call_and_one_question_after_another() {
     let asks = json!({ "sessionId": id, "requestId": "r", "questions": questions });
     let (events, _) = talk.hear(json!({ "id": 5, "method": "user-question/ask", "params": asks }));
     let Event::Ask(asked) = &events[0] else { panic!("{events:?}") };
-    let About::Question { text, options, allow_text: true, multiple: false } = &asked.about else {
+    let About::Question { text, options, allow_text: true, multiple: false, waits: false } = &asked.about else {
         panic!("{asked:?}")
     };
     assert_eq!((&**text, &*options[1].id, &options[0].description), ("Pick\nWhich?", "B", &None));
     let (events, _) = talk.tell(Command::Answer { ask: asked.id.clone(), reply: chosen("B") });
     let Event::Ask(asked) = &events[0] else { panic!("{events:?}") };
-    let About::Question { allow_text: false, multiple: true, .. } = &asked.about else { panic!("{asked:?}") };
+    let About::Question { allow_text: false, multiple: true, waits: true, .. } = &asked.about else {
+        panic!("{asked:?}")
+    };
     talk.tell(Command::Answer { ask: asked.id.clone(), reply: chosen("Yes") });
     let answers = json!([{ "id": "q1", "selected": ["B"] }, { "id": "q2", "selected": ["Yes"] }]);
     assert_eq!(talk.answered.pop().unwrap(), json!({ "jsonrpc": "2.0", "id": 5, "result": { "answers": answers } }));
@@ -304,6 +306,26 @@ fn it_asks_before_a_call_and_one_question_after_another() {
     let Event::Ask(asked) = ask(7) else { panic!("a card") };
     assert_eq!(talk.tell(Command::Interrupt).0, [Event::Withdraw(asked.id)]);
     assert_eq!(talk.answered.pop().unwrap()["result"], json!({ "cancelled": true }));
+}
+
+#[test]
+fn a_question_of_its_model_is_answered_at_once() {
+    let (mut talk, id) = Talk::running(&session());
+    let review = json!({ "id": "p", "question": "Go?", "intent": { "kind": "plan-review" } });
+    let questions = json!([{ "id": "a", "question": "A?" }, { "id": "b", "question": "B?" }, review]);
+    let asks = json!({ "sessionId": id, "requestId": "r", "questions": questions });
+    let (mut events, _) = talk.hear(json!({ "id": 5, "method": "user-question/ask", "params": asks }));
+    let mut waited = vec![];
+    for reply in [Reply::Later, Reply::Later, chosen("Go")] {
+        let Event::Ask(asked) = &events[0] else { panic!("{events:?}") };
+        let About::Question { waits, .. } = &asked.about else { panic!("{asked:?}") };
+        waited.push(*waits);
+        events = talk.tell(Command::Answer { ask: asked.id.clone(), reply }).0;
+    }
+    assert_eq!(waited, [false, false, true], "a plan waits for its approval");
+    let later = |id: &str| json!({ "id": id, "selected": [], "custom": LATER });
+    let answers = json!([later("a"), later("b"), { "id": "p", "selected": ["Go"] }]);
+    assert_eq!(talk.answered.pop().unwrap()["result"], json!({ "answers": answers }));
 }
 
 #[test]

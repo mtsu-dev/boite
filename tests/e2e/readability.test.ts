@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
 import { closeDisplayOptions, openProjectFilter, showThreadView } from './lib/views.ts';
+import { openSteps } from './lib/steps.ts';
 import { startUi } from './lib/ui.ts';
 let server: { close(): Promise<void> };
 let page: BrowserPage;
@@ -175,7 +176,10 @@ test('live paragraphs stay visible and preserve completed nodes; reasoning steps
   await update(`thread.messages.at(-1).parts[1].text += ' paragraph.\\n\\n'; thread.messages.at(-1).parts.push({type:'thinking',text:'**Checking results**',startedAt:Date.now()-2000,finishedAt:null});`);
   await page.waitFor(`document.querySelectorAll('${id('paragraph')}').length === 2`);
   expect(await page.evaluate(`document.querySelector('${id('paragraph')}') === window.__firstParagraph`)).toBe(true);
-  expect(await page.evaluate(`document.querySelectorAll('${id('thinking-part')}').length`)).toBe(2);
+  // The step before the sentence waits behind the line; the one after it is where the agent is.
+  expect(await page.evaluate(`[...document.querySelectorAll('${id('thinking-label')}')].map(label => label.textContent)`)).toEqual(['Checking results']);
+  await openSteps(page);
+  await page.waitFor(`document.querySelectorAll('${id('thinking-part')}').length === 2`);
   // A step reads as what it was about: its heading, not the bare word.
   expect(await page.text(id('thinking-label'))).toBe('Inspecting files');
   expect(await page.text(id('thinking-elapsed'))).toBe('4s');
@@ -194,6 +198,8 @@ test('live paragraphs stay visible and preserve completed nodes; reasoning steps
   await page.waitFor(`!document.querySelector('${id('paragraph-pending')}') && document.querySelectorAll('${id('paragraph')}').length === 3`);
   expect(await page.evaluate(`document.querySelectorAll('${id('paragraph')}')[2].textContent`)).toBe('Last partial paragraph');
   expect(await page.evaluate(`document.querySelector('${id('turn-summary')}').getAttribute('aria-label')`)).toBe('Stopped');
+  await page.click(id('turn-steps'));
+  await page.waitFor(`document.querySelector('${id('turn-steps')}').getAttribute('aria-expanded') === 'false'`);
 });
 
 test('goal prompts and markers stay readable and recognized commands are accented while typing', async () => {
@@ -270,6 +276,11 @@ test('tool activity folds unsuccessful calls and keeps their details accessible 
   `);
   await page.waitFor(`document.querySelector('${id('question-card')}[data-state=answered]')`);
   await page.evaluate(`document.documentElement.dataset.theme = 'dark'`);
+  await capture('activity-desktop-folded');
+  // The sentence it is on and the call it runs; what came before waits behind the line, the answered question apart.
+  expect(await page.evaluate(`[...document.querySelectorAll('${id('tool-card')} .line')].map(line => line.textContent)`)).toEqual(['Running gh repo create']);
+  await openSteps(page);
+  await page.waitFor(`document.querySelector('${id('tool-group')}')`);
   await capture('activity-desktop');
   expect(await page.evaluate(`document.querySelector('${id('tool-card')} .line').textContent`)).toBe('Ran 1 command');
   expect(await page.evaluate(`document.querySelector('${id('tool-group')}').dataset.count`)).toBe('6');
@@ -278,7 +289,7 @@ test('tool activity folds unsuccessful calls and keeps their details accessible 
   expect(await page.evaluate(`document.querySelectorAll('${id('tool-error-preview')}').length`)).toBe(0);
   expect(await page.evaluate(`document.querySelector('${id('question-toggle')}').getAttribute('aria-expanded')`)).toBe('false');
   expect(await page.evaluate(`document.querySelector('${id('tool-card')}[data-status=running] .line').textContent`)).toBe('Running gh repo create');
-  expect(await page.evaluate(`document.querySelector('${id('turn-summary')}') === null`)).toBe(true);
+  expect(await page.text(id('turn-elapsed'))).toMatch(/^Working for 2m/);
   for (const width of [1300,390]) {
     await page.send('Emulation.setDeviceMetricsOverride', {width,height:850,deviceScaleFactor:1,mobile:width<720});
     await page.click(id('question-toggle'));
@@ -443,6 +454,7 @@ test('hidden reasoning and protocol text leave no extra gap before tools on desk
       {type:'tool',toolId:'gap-command',name:'Bash',input:{command:'git status --short'},output:'',status:'done'}
     ];
   `);
+  await openSteps(page);
   for (const width of [1300, 390]) {
     await page.send('Emulation.setDeviceMetricsOverride', {width,height:850,deviceScaleFactor:1,mobile:width<720});
     await page.waitFor(`getComputedStyle(document.querySelector('${id('thinking-part')}')).visibility === 'visible'`);
@@ -467,6 +479,7 @@ test('a run of calls reads as the agent\'s own summaries, and a step of reasonin
     {type:'thinking',text:'Testing N=2 gives shifted values 5, 9, 14 and 7, so exactly two are prime and their sum, 12, divides by 4. I will check it with one command before answering.\\n\\n',startedAt:now-8000,finishedAt:now-3700},
     {type:'tool',toolId:'sum-c',name:'Bash',input:{command:'python3 -c "print(2)"'},output:'2',status:'done',startedAt:now-3600,finishedAt:now-3000,summary:'Found N=2 with a prime search'},
     {type:'text',text:'N = 2: only 5 and 7 are prime, and 12 divides by 4.'}];`);
+  await openSteps(page);
   const label = `document.querySelector('${id('tool-group-label')}')?.textContent`;
   await page.waitFor(`${label} === 'Read rules.md and data.txt · Found N=2 with a prime search'`);
   await page.click(id('tool-group-toggle'));

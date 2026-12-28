@@ -40,7 +40,7 @@ function occurrences(text: string, needle: string): number[] {
 function readable(message: Message): { part: number; text: string; command?: string }[] {
   const read = message.parts.flatMap((part, index): { part: number; text: string; command?: string }[] => {
     if (part.type === 'text') {
-      const shown = message.role === 'user' ? promptText(part) : visibleAnswer(part.text);
+      const shown = message.role === 'user' ? promptText(part) : visibleAnswer(part.text, message.turnId);
       // Offsets in the text the rows cut (`shownText`): a settled answer's choices left it for the note.
       const text = settledText(message, part) ? partChoices(part, shown).text : shown;
       const proof = part.proof && message.role === 'assistant' ? readProof(text) : null;

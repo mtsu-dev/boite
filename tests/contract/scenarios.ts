@@ -884,6 +884,28 @@ export const SCENARIOS: Record<string, Scenario> = {
     check(request !== undefined, 'the card is not listed');
     same([request.text, request.multiple, request.allowText, request.options], ['Sure?', false, true, [{ id: '1', label: 'yes' }]], 'the card');
   },
+  'questions.askAndWait has the answer, which is no message then': async (env) => {
+    const setup = await echo(env);
+    const { id: threadId } = await thread(env, setup);
+    const turn = await env.call('turns.start', { threadId, prompt: '[question]' });
+    const cards = async () => (await env.call('questions.list', { threadId })).filter((entry) => entry.async === true);
+    await until('the echo question', async () => (await env.call('questions.list', { threadId })).length === 1);
+    const ask = (timeoutMs: number) => env.call('questions.askAndWait', { threadId, text: 'Which one?', options: ['short', 'long'], timeoutMs });
+    await refusedWith(ask(300_001), RpcErrorCode.Refused);
+    same(await cards(), [], 'a card of a refused call');
+    const late = await ask(0);
+    same(late.state, 'waiting', 'a wait that ran out');
+    await env.call('questions.skip', { threadId, questionId: late.questionId });
+    const waited = ask(60_000);
+    const [open] = await cards();
+    check(open !== undefined, 'the card is not listed');
+    same(open.pressing, true, 'a card that a command waits for');
+    await env.call('questions.answer', { threadId, questionId: open.id, optionIds: ['2'], text: 'please' });
+    same(await waited, { questionId: open.id, state: 'answered', text: 'long\nplease' }, 'the answer');
+    const { turns, messages } = await env.call('threads.get', { threadId });
+    same(turns.map((entry) => entry.id), [turn.id], 'turns after the answer');
+    same(messages.filter((entry) => entry.role === 'user').length, 1, 'messages of the person');
+  },
   'questions.ask refuses a thread with no turn yet': async (env) => {
     const setup = await echo(env);
     const { id: threadId } = await thread(env, setup);
@@ -1427,4 +1449,6 @@ export const SCENARIOS: Record<string, Scenario> = {
  * Scenarios allowed to fail on one side, each with why. A runner fails a
  * listed scenario that passes, so a fixed drift leaves the list with its fix.
  */
-export const KNOWN_DIVERGENCES: Record<string, { side: 'core' | 'fake'; reason: string }> = {};
+export const KNOWN_DIVERGENCES: Record<string, { side: 'core' | 'fake'; reason: string }> = {
+  'questions.askAndWait has the answer, which is no message then': { side: 'core', reason: 'the TypeScript core gets no new method' },
+};

@@ -21,6 +21,8 @@ pub enum Asked {
 pub struct Form {
     path: String,
     title: String,
+    /// The model asks with its tool, in the conversation that a message reaches.
+    is_models: bool,
     fields: Vec<Value>,
     at: usize,
     /// By the keys of the fields: the server checks them.
@@ -42,7 +44,8 @@ impl Bridge {
                 let id = text(&form["id"]);
                 let path = format!("/api/session/{}/form/{}", encode(session), encode(&id));
                 let (title, fields) = (text(&form["title"]), list(&form["fields"]).cloned().collect());
-                self.forms.insert(id.clone(), Form { path, title, fields, at: 0, answer: Map::new() });
+                let is_models = form["metadata"]["kind"] == "question" && session == self.conversation;
+                self.forms.insert(id.clone(), Form { path, title, is_models, fields, at: 0, answer: Map::new() });
                 self.fill(&id, steps);
             }
             "form.cancelled" | "form.replied" => {
@@ -162,7 +165,7 @@ impl Form {
         let lines: Vec<_> = lines.into_iter().filter(|line| !line.is_empty()).collect();
         let is_open = field["custom"] == true || options.is_empty();
         json!({ "text": lines.join("\n"), "options": options, "allowText": is_open,
-            "multiple": field["type"] == "multiselect" })
+            "multiple": field["type"] == "multiselect", "waits": !self.is_models || !is_open })
     }
 
     /// Writes down the answer to the field that was asked for, as what it is.

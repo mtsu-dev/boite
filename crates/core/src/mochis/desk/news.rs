@@ -174,7 +174,7 @@ pub fn wants_permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
 
 /// When the agent of a turn that runs and waits for nobody last did something.
 fn last_heard(db: &Db, thread: &Thread) -> Result<Option<Time>> {
-    if thread.status != ThreadStatus::Running || thread.open_questions > 0 {
+    if thread.status != ThreadStatus::Running {
         return Ok(None);
     }
     db.one::<Time>("SELECT data ->> 'seen' FROM runs WHERE id = ?1 AND data ->> 'turn' IS NOT NULL", [thread.id])

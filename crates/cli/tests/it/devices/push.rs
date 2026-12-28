@@ -208,5 +208,22 @@ async fn a_phone_with_its_own_switches_hears_a_mochi_and_a_card() {
     core.turn(thread, "/run boite settings request focusGuard false --why windows").await;
     let asked = browser.open(&delivery(&service, 201).await.1);
     assert_eq!((asked.thread_id, asked.kind), (Some(thread), Some(Kind::Approvals)), "{}", asked.body);
+
+    // What an agent asks with its own tool is heard though it works on. A card of `boite ask` is not.
+    let browser = Browser::new();
+    let subscription = Subscription { wanted: subscription.wanted, ..browser.subscription() };
+    phone.call::<push::Subscribe>(&subscription).await.unwrap();
+    core.turn(thread, "/run boite ask Red?").await;
+    core.turn(thread, "/wonder Blue?").await;
+    let asked = browser.open(&delivery(&service, 201).await.1);
+    assert_eq!((asked.body.as_str(), asked.kind), ("Blue?", Some(Kind::Questions)));
+
+    // One that a command waits for is.
+    let browser = Browser::new();
+    let subscription = Subscription { wanted: subscription.wanted, ..browser.subscription() };
+    phone.call::<push::Subscribe>(&subscription).await.unwrap();
+    core.turn(thread, "/run boite ask Green? --wait --timeout 0").await;
+    let asked = browser.open(&delivery(&service, 201).await.1);
+    assert_eq!((asked.body.as_str(), asked.kind), ("Green?", Some(Kind::Questions)));
     core.stop().await;
 }

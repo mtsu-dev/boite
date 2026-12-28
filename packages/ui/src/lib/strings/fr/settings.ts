@@ -331,7 +331,7 @@ export const fr: Translation = {
     notificationsDenied: 'Les notifications sont bloquées pour Boite sur ce système ; autorisez-les dans ses réglages.',
     notificationsUnavailable: 'Cet ordinateur ne peut pas afficher de notifications. Installez notify-send (libnotify), puis réactivez-les.',
     phoneAlerts: 'Me prévenir sur ce téléphone',
-    blockingQuestion: 'Une conversation attend votre réponse pour continuer',
+    phoneQuestion: 'Un agent attend votre réponse',
     notificationKinds: { direct: 'Messages directs', optional: 'Autres questions', updates: 'Mises à jour', approvals: 'Approbations', questions: 'Questions', finished: 'Terminés', errors: 'Erreurs', limits: 'Limites' },
     focusGuard: 'Garder les fenêtres des agents en arrière-plan',
     muteAgents: 'Couper le son des agents',

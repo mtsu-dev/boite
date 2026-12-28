@@ -86,3 +86,22 @@ fn a_form_is_a_question_for_each_field_that_counts() {
     scene.does(|bridge, steps| bridge.line(&line, steps));
     assert_eq!(scene.call("/api/session/ses_1/form/form_1").method, "DELETE", "nobody fills it in");
 }
+
+#[test]
+fn only_a_question_of_its_model_does_not_wait() {
+    let mut scene = Scene::open();
+    scene.event("session.created", json!({ "sessionID": "ses_child", "parentID": "ses_1" }));
+    let field = json!({ "key": "q0", "type": "string", "custom": true, "options": [{ "value": "a", "label": "A" }] });
+    let closed = json!({ "key": "q0", "type": "boolean" });
+    let cases = [
+        ("question", "ses_1", &field, false),
+        ("question", "ses_child", &field, true),
+        ("question", "ses_1", &closed, true),
+        ("mcp-elicitation", "ses_1", &field, true),
+    ];
+    for (kind, session, field, waits) in cases {
+        let form = json!({ "id": "form_1", "sessionID": session, "metadata": { "kind": kind }, "fields": [field] });
+        scene.event("form.created", json!({ "form": form }));
+        assert_eq!(scene.said().remove(0)["params"]["waits"], waits, "{kind} {session} {field}");
+    }
+}

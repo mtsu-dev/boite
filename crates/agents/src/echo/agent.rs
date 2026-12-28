@@ -289,7 +289,7 @@ impl Agent {
                 let said = self.run(process::Command::new(shell).args([flag, rest]).stderr(Stdio::null()))?;
                 self.repeat(&said)?;
             }
-            "/ask" | "/choose" | "/allow" | "/permit" | "/open" => {
+            "/ask" | "/wonder" | "/choose" | "/allow" | "/permit" | "/open" => {
                 let answer = self.ask(id, directive, rest)?;
                 self.repeat(&answer)?;
             }
@@ -314,8 +314,9 @@ impl Agent {
     /// Asks the person, in the shape that the directive names, and gives what it says of the answer.
     fn ask(&mut self, id: String, directive: &str, rest: &str) -> Doing<String> {
         let (tool, cards) = match directive {
-            "/ask" => {
-                say(&Output::Ask { id, text: rest.into(), options: vec![], closed: false, multiple: false });
+            "/ask" | "/wonder" => {
+                let (text, waits) = (rest.into(), directive == "/ask");
+                say(&Output::Ask { id, text, options: vec![], closed: false, multiple: false, waits });
                 return Ok(format!("{}\n", self.answer()?.unwrap_or_else(|| "skipped".into())));
             }
             "/choose" => {
@@ -326,7 +327,8 @@ impl Agent {
                 };
                 let options = [("short", "Short", "one line back"), ("long", "Long", "the whole prompt back")];
                 let text = "Which shape should the echo take?".into();
-                say(&Output::Ask { id, text, options: options.map(option).into(), closed: false, multiple: false });
+                let options = options.map(option).into();
+                say(&Output::Ask { id, text, options, closed: false, multiple: false, waits: true });
                 let answer = self.answer()?.map(|answer| format!("answered {answer}"));
                 return Ok(answer.unwrap_or_else(|| "question cancelled".into()));
             }

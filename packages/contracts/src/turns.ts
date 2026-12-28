@@ -205,12 +205,15 @@ export interface Turn {
    */
   agentTotals?: AgentTotals | null;
   /**
-   * A persistent agent's `routine` or `event` turn that had nothing for the
-   * user: one line `[quiet] <what it checked>`, with no finding, failure or
-   * decision needing attention. It leaves the thread read, sends no
-   * notification and starts no memory pass; clients fold it to one line.
+   * Whether a turn a persistent agent began by itself (`beganByItself`) had
+   * nothing for the user: its last words said so, `[quiet] <what it checked>`,
+   * and nothing in it failed, asked or was found (`wakeAnswer`). It leaves the
+   * thread read, sends no notification and starts no memory pass; clients fold
+   * it to one line. False: its last words said so, but the core found something
+   * in it for the user, so it shows. Absent: they did not say so, or it ended
+   * before this was recorded for its kind of turn, and clients read its words.
    */
-  quiet?: true;
+  quiet?: boolean;
   /** The selection changed before this turn: the divider above it (`TurnSwitch`). */
   switched?: TurnSwitch;
   /**
@@ -309,13 +312,44 @@ export function threadActive(status: ThreadStatus): boolean {
   return ACTIVE_THREAD_STATUSES.includes(status);
 }
 
-/** A quiet answer is exactly one line with a reason. Only the core can decide a wake was quiet. */
-export function quietWakeReason(text: string): string | null {
-  const reason = /^\[quiet\][ \t](.+)$/i.exec(text.trim())?.[1]?.trim();
-  return reason && !/\[(?:spotted|quiet)\]/i.test(reason) ? reason : null;
+/** The whole of an answer that has nothing for the user: one line behind its mark, in Markdown or not. */
+const QUIET_LINE = /^[ \t>*_`]*\[quiet\][*_`]*[ \t:]*(.*)$/i;
+
+/** From this length on, what an agent wrote is something to read, not a word on its next step. */
+const CONTENT_CHARS = 400;
+/** So is a text that lays something out: a heading, a list, a quote, a table, a code block, a picture; or a find of a persistent agent. */
+const LAID_OUT = /^[ \t]*(?:#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|>|`{3}|~{3}|\||!\[)|\[spotted\]/im;
+
+/** Whether a text an agent wrote before the last one of its turn is a message of its own, which nothing may fold away. */
+export function isMessageOnTheWay(text: string): boolean {
+  return text.length >= CONTENT_CHARS || LAID_OUT.test(text);
 }
 
-/** Both a wake and a routine running apart must surface failures, findings and cards. */
+/**
+ * What an answer says it checked when it has nothing for the user: the words
+ * behind its `[quiet]` mark, empty when the mark is bare, null when the answer
+ * is anything but that one short line. A report that ends on the mark, or that
+ * goes on under it, is still a report.
+ */
+export function quietWakeReason(text: string): string | null {
+  const line = text.trim();
+  if (line.length >= CONTENT_CHARS || /\[spotted\]/i.test(line)) return null;
+  return QUIET_LINE.exec(line)?.[1]!.replace(/[\s:*_`]+$/, '') ?? null;
+}
+
+/**
+ * Whether nobody asked a persistent agent for this turn: a routine, news, or
+ * the words of another agent woke it. One that resumes a cut turn may owe the
+ * user its answer.
+ */
+export function beganByItself(turn: Pick<Turn, 'execution'>): boolean {
+  switch (turn.execution?.operation) {
+    case 'routine': case 'event': case 'coordination': case 'delegation': case 'pull-request': case 'background': return true;
+    default: return false;
+  }
+}
+
+/** Both a wake and a routine running apart must surface failures, findings and cards. A step that failed is not one: the agent went on past it, or its answer says what broke. */
 export function wakeAlert(message: Message): boolean {
   return message.state === 'error' || message.parts.some(part => {
     switch (part.type) {
@@ -323,7 +357,7 @@ export function wakeAlert(message: Message): boolean {
         return !!part.backgroundLost || part.proofSource?.status === 'error'
           || (message.role === 'assistant' && /\[spotted\]/i.test(part.text));
       case 'tool':
-        return part.status !== 'done' || !!part.exitCode || !!part.userRun;
+        return !!part.userRun;
       case 'thinking':
       case 'compaction':
         return false;
@@ -333,24 +367,25 @@ export function wakeAlert(message: Message): boolean {
   });
 }
 
-/** A quiet marker cannot retract an earlier answer or alert. */
+/** What a turn an agent began by itself came to. Its last words decide, unless it wrote a message on its way (`isMessageOnTheWay`): the short sentences before them were how it worked. */
 export function wakeAnswer(messages: Iterable<Message>): { kind: 'attention' | 'news' | 'empty' } | { kind: 'quiet'; reason: string } {
   let answer = '';
-  let multiple = false;
-  let marked = false;
+  let told = false;
+  let opened = false;
   for (const message of messages) {
-    if (wakeAlert(message)) return { kind: 'attention' };
+    // The first message is what woke it. A user who wrote after it waits for an answer.
+    if (wakeAlert(message) || (opened && message.role === 'user')) return { kind: 'attention' };
+    opened = true;
     if (message.role !== 'assistant') continue;
     for (const part of message.parts) {
       if (part.type !== 'text' || !part.text.trim()) continue;
-      if (/\[quiet\]/i.test(part.text)) marked = true;
-      if (answer) multiple = true;
-      answer = part.text.trim();
+      told ||= isMessageOnTheWay(answer);
+      answer = part.text;
     }
   }
-  const reason = multiple ? null : quietWakeReason(answer);
-  if (reason) return { kind: 'quiet', reason };
-  return { kind: marked ? 'attention' : answer ? 'news' : 'empty' };
+  const reason = told ? null : quietWakeReason(answer);
+  if (reason !== null) return { kind: 'quiet', reason };
+  return { kind: answer ? 'news' : 'empty' };
 }
 
 /**

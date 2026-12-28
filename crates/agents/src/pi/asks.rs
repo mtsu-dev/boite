@@ -56,7 +56,7 @@ impl Pi {
         let allow_text = matches!(kind, Kind::Words);
         let within = told["timeout"].as_u64().filter(|time| *time > 0).map(Duration::from_millis);
         self.turn.dialogs.insert(id.into(), Dialog { kind, within });
-        let about = About::Question { text: asks, options, allow_text, multiple: false };
+        let about = About::Question { text: asks, options, allow_text, multiple: false, waits: true };
         out.event(Event::Ask(Box::new(Ask { id: id.into(), about })));
         out.event(Event::phase(Phase::Waiting));
     }

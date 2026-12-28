@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
+import { openSteps } from './lib/steps.ts';
 import { startUi } from './lib/ui.ts';
 
 // A finished reasoning step reaches the page as its title and first words; the
@@ -45,6 +46,8 @@ async function openHeld() {
     };
     await store.open('t-reasoning');
   })()`);
+  await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread?.id === 't-reasoning'`);
+  await openSteps(page);
   await page.waitFor(`document.querySelector('[data-testid="thinking-label"]')`);
 }
 

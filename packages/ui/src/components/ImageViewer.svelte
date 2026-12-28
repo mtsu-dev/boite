@@ -3,7 +3,8 @@
    * Pictures and videos over the whole window, one at a time, with the others
    * of the thread a swipe or an arrow away (`lib/media-gallery.ts`). A picture
    * zooms under the pointer or fingers, with the controls or `+ - 0`, and pans once
-   * zoomed; dragged down on a phone, the viewer fades and closes. Share hands
+   * zoomed; a video takes a player's usual keys (`videoKey`). Dragged down on
+   * a phone, the viewer fades and closes. Share hands
    * the file to the system sheet where the browser can (Save Image on an
    * iPhone), and downloads it elsewhere. A click on the backdrop, Escape, the
    * close button or a phone's Back closes it, and the keyboard goes back to
@@ -102,6 +103,7 @@
     view = FITTED;
     pull = { x: 0, y: 0 };
     notice = '';
+    if (!isImage && focusedElement() === close) dialog.focus({ preventScroll: true });
   }
 
   function zoomTo(scale: number, focus: Point = { x: 0, y: 0 }): void {
@@ -281,7 +283,8 @@
 
   onMount(() => {
     const previous = focusedElement();
-    close?.focus({ preventScroll: true });
+    // Space plays a video: on Close it would press it.
+    (isImage ? close : dialog)?.focus({ preventScroll: true });
     const leave = mobileOverlay(dismiss);
     const measure = () => {
       viewport = { width: stage.clientWidth, height: stage.clientHeight };
@@ -305,6 +308,25 @@
     };
   });
 
+  /** Space or K plays, J and L skip 10 s, M mutes, F fills the screen. The arrows seek unless they walk a gallery. */
+  function videoKey(event: KeyboardEvent): boolean {
+    const video = stage.querySelector('video');
+    if (!video || event.ctrlKey || event.metaKey || event.altKey) return false;
+    const target = event.target as Element | null;
+    const key = event.key.toLowerCase();
+    if (key === ' ' && target?.closest?.('button')) return false;
+    const arrows = items.length === 1 || target === video;
+    const skip = key === 'j' ? -10 : key === 'l' ? 10 : !arrows ? 0 : key === 'arrowleft' ? -5 : key === 'arrowright' ? 5 : 0;
+    if (skip) video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + skip));
+    else if (![' ', 'k', 'm', 'f'].includes(key)) return false;
+    else if (event.repeat) return true;
+    else if (key === 'm') video.muted = !video.muted;
+    else if (key === 'f') void (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen?.())?.catch(() => {});
+    else if (video.paused) void video.play()?.catch(() => {});
+    else video.pause();
+    return true;
+  }
+
   function onkeydown(event: KeyboardEvent): void {
     if (event.defaultPrevented) return;
     if (contextMenu.current) {
@@ -323,8 +345,8 @@
       zoomTo(event.key === '0' ? 1 : view.scale + (event.key === '-' ? -0.5 : 0.5));
       return;
     }
+    if (videoKey(event)) { event.preventDefault(); event.stopPropagation(); return; }
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-      if ((event.target as Element | null)?.closest?.('video')) return;
       event.preventDefault(); event.stopPropagation();
       show(index + (event.key === 'ArrowLeft' ? -1 : 1));
       return;
@@ -340,7 +362,7 @@
 <svelte:window onkeydowncapture={onkeydown} onpointerdown={event => { if (event.target === document.body) dismiss(); }} />
 
 <div class="viewer" class:closing={overlay.closing} bind:this={dialog} use:portal use:overlay.attach onanimationend={overlay.end}
-  role="dialog" aria-modal="true" aria-label={item.name || strings.media.viewer} data-testid="image-viewer">
+  role="dialog" tabindex="-1" aria-modal="true" aria-label={item.name || strings.media.viewer} data-testid="image-viewer">
   <div class="shade" style:opacity={1 - fade}></div>
   <div class="toolbar" style:opacity={1 - fade}>
     <div class="caption surface">
@@ -383,16 +405,11 @@
 </div>
 
 <style>
-  /* A single window-sized filter redraws during every zoom and streamed
-     answer. Soften text where it paints and blur the individual surfaces.
-     The viewer and the shared context menu live outside the workspace. */
-  :global(body.viewing-media #app > .app) {
-    -webkit-text-fill-color: transparent;
-    text-shadow: 0 0 16px currentColor;
-    opacity: 0.8;
-  }
-  :global(body.viewing-media #app > .app :is(img, video, canvas, svg, iframe, .bubble, .composer)),
-  :global(body.viewing-media #app > :is(.notify-corner, [data-region=tour])) { filter: blur(8px); }
+  /* One blur over the whole workspace: blurred piece by piece, every pill, card
+     and rule kept a sharp outline around soft text. The viewer and the shared
+     context menu live outside the workspace. */
+  :global(body.viewing-media #app > :is(.app, .notify-corner, [data-region=tour])) { filter: blur(8px); }
+  :global(body.viewing-media #app > .app) { opacity: 0.8; }
   .viewer {
     --edge: 16px;
     --tool: var(--control);
@@ -402,6 +419,7 @@
     display: flex;
     flex-direction: column;
     padding: max(var(--edge), env(safe-area-inset-top)) 0 max(var(--edge), env(safe-area-inset-bottom));
+    outline: none;
     animation: appear var(--dur-2) ease-out var(--motion-lead);
   }
   .viewer.closing { animation: disappear var(--dur-2) ease-in var(--motion-lead) forwards; }
@@ -429,7 +447,7 @@
   .position { padding-left: 10px; border-left: 1px solid var(--color-border); }
   .zoom { position: relative; align-self: center; }
   .fit { font-variant-numeric: tabular-nums; width: 82px; font-size: var(--text-sm); }
-  .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; overscroll-behavior: contain; }
+  .stage { position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; touch-action: none; overscroll-behavior: contain; }
   .backdrop { position: fixed; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: none; cursor: zoom-out; }
   .backdrop:hover:not(:disabled) { background: none; }
   img, video { position: relative; grid-area: 1 / 1; max-width: calc(100% - 32px); max-height: calc(100% - 32px); object-fit: contain; border-radius: var(--radius-md); box-shadow: var(--shadow-e3); transform-origin: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

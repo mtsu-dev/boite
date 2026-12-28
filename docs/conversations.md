@@ -24,9 +24,13 @@ order.
 
 The chat shows Starting agent while the agent launches, then Working for once
 it starts working. The startup timer counts the current turn.
-The agent's words stay in place as commands appear below them. When the
-agent finishes, a bubble fades in around its answer. Updates before a
-command or reasoning step stay as plain text.
+While the agent works, the chat shows the sentence it is on and the commands
+run since. When it finishes, a bubble fades in around its answer, and what it
+did to get there waits behind Worked for and the time, under the answer. Press
+it to see the commands, the reasoning and what the agent wrote between them,
+in order; press it again to hide them. What an agent lays out on its way, such
+as a table, a list or a long explanation, stays in the chat, and so does a
+picture or a page a command made.
 Numbered lists in replies keep counting across blank lines between items and
 start at the first number written.
 A new message leaves room below it for the reply. The chat follows the
@@ -38,14 +42,13 @@ read earlier messages without losing your place as new ones arrive.
 Scrolled up, the chat shows Jump to newest, or how many messages arrived
 meanwhile, between the conversation and the message box, never over its last
 lines. Press it to go back to the end.
-Once the conversation is done, its last reply ends on one quiet line, Worked for and
-the time. Point at the reply, or move the keyboard into it, to see when it
-finished, the tokens it spent and its buttons (Copy, and Retry or Fork where
-the reply allows them). An earlier reply's line shows at rest only its marks,
-such as a compaction or a memory update; its time, tokens and buttons come when
-you point at the reply, move the keyboard into any part of it or, on a phone,
-tap it. On a phone the last reply's line shows its time and buttons, and the
-"i" at its end holds when it finished and the tokens.
+A reply that took some work ends on one quiet line: Worked for and the time,
+then the files it changed. Point at the reply, or move the keyboard into it, to
+see its buttons (Copy, and Retry or Fork where the reply allows them), when it
+finished, the tokens it spent, and marks such as a compaction or a memory
+update. On a phone the "i" at the end of the line holds those facts. A reply
+that needed no work shows its line only when you point at it or, on a phone,
+tap it; the last reply always keeps its time.
 Press Stop and the line says Stopping at once, for as long as the agent takes to
 end. A reply you stopped keeps its line at rest, with a square and Stopped after
 and the time, so a cut-short answer never reads as a finished one.

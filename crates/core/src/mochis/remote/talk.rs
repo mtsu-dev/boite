@@ -14,10 +14,10 @@ use crate::{
     store::{Db, Document, Tx},
     threads,
     timers::{self, Timer},
-    token,
+    token, turns,
 };
 use api::{
-    MochiId, RemoteId, Time, TurnId,
+    MochiId, RemoteId, ThreadId, Time, TurnId,
     remote::{Access, LeaveParams, Left, Note},
     turns::{Turn, TurnStatus},
 };
@@ -297,10 +297,20 @@ pub fn began(tx: &mut Tx, key: &str, turn: TurnId) -> Result<()> {
     update(tx, key, State::Working, Some(turn), String::new())
 }
 
+/// The request that a turn answers.
+fn answered(db: &Db, turn: TurnId) -> Result<Option<String>> {
+    db.one("SELECT key FROM facts WHERE turn = ?1 AND substr(key, 1, 8) = 'outside:'", [turn])
+}
+
+/// Whether an outside agent waits for the end of the turn that runs there.
+pub fn is_awaited(db: &Db, thread: ThreadId) -> Result<bool> {
+    let Some(turn) = turns::running(db, thread)? else { return Ok(false) };
+    Ok(answered(db, turn.id)?.is_some())
+}
+
 /// A turn is over: its last message is the reply, however it ended.
 pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    let sql = "SELECT key FROM facts WHERE turn = ?1 AND substr(key, 1, 8) = 'outside:'";
-    let Some(key) = tx.one::<String>(sql, [turn.id])? else { return Ok(()) };
+    let Some(key) = answered(tx, turn.id)? else { return Ok(()) };
     let state = match turn.status {
         TurnStatus::Done => State::Done,
         TurnStatus::Stopped => State::Stopped,

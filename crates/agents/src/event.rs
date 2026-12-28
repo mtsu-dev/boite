@@ -250,17 +250,15 @@ pub struct Ask {
 #[derive(Clone, Debug, PartialEq)]
 pub enum About {
     /// `path` is the one file it reaches, where the agent lets a whole folder be allowed.
-    Permission {
-        tool: String,
-        input: Value,
-        description: Option<String>,
-        path: Option<String>,
-    },
+    Permission { tool: String, input: Value, description: Option<String>, path: Option<String> },
     Question {
         text: String,
         options: Vec<QuestionOption>,
         allow_text: bool,
         multiple: bool,
+        /// Whether the agent has to have the answer itself. A question of its model does not: that one goes on with
+        /// [`LATER`](crate::command::LATER), and has the answer as a message.
+        waits: bool,
     },
 }
 

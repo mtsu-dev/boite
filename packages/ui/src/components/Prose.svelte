@@ -266,9 +266,11 @@
 
   .flow > .prose { max-width: min(100%, var(--prose)); }
 
-  /* A placed file keeps the card it has under an answer; its caption reads as a note on it. */
+  /* A placed file keeps the card it has under an answer; its caption reads as a note on it.
+     It takes the column: a player sized in percent would otherwise shrink to the file's name. */
   .placed-file {
     margin: 0;
+    width: 100%;
     display: flex;
     flex-direction: column;
     gap: 6px;

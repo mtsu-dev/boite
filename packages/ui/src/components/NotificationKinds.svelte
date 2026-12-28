@@ -35,7 +35,7 @@
         <Icon size={mobile ? 20 : 16} />
         <span class="text">
           <span class="ui-label" id="{uid}-{kind}-name">{strings.settings.notificationKinds[kind]}</span>
-          <span class="hint" id="{uid}-{kind}-effect">{phoneAlerts() && kind === 'questions' ? strings.settings.blockingQuestion : strings.settings.effects.kinds[kind]}</span>
+          <span class="hint" id="{uid}-{kind}-effect">{phoneAlerts() && kind === 'questions' ? strings.settings.phoneQuestion : strings.settings.effects.kinds[kind]}</span>
         </span>
         <input id="{uid}-{kind}" aria-labelledby="{uid}-{kind}-name" aria-describedby="{uid}-{kind}-effect" type="checkbox" role="switch" data-testid="setting-notification-kind-{kind}"
           checked={store.notificationKinds.includes(kind)}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { findBar as lazyFindBar } from '../lib/chat-views';
   import { flushSync, onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
-  import { machineMoveLocks, MESSAGE_PAGE, type Message } from '@boite/contracts';
+  import { MESSAGE_PAGE, type Message } from '@boite/contracts';
   import { clearMessageSearch } from '../lib/find';
   import { useMessageSearchJump } from '../lib/message-search-jump.svelte';
   import { strings } from '../lib/strings';
@@ -18,7 +18,9 @@
   import TurnFoldRow from './TurnFoldRow.svelte';
   import DayDivider from './DayDivider.svelte';
   import { dayBreaks } from '../lib/day-breaks';
-  import { AgentTimeline, memoryPassOf, summaryMarks } from '../lib/agent-turns';
+  import { chatPrefs } from '../lib/chat-prefs.svelte';
+  import { AgentTimeline, foldsAsNow, memoryPassOf, revealPart, summaryMarks } from '../lib/agent-turns';
+  import { wholePart } from '../lib/drawn-parts';
   import { groupTimeline } from '../lib/timeline-group';
   import { agentMailFor } from '../lib/agent-mail';
   import { timelineCards } from '../lib/timeline-cards';
@@ -39,7 +41,7 @@
   import { HistoryPrepare, RowEstimates, SliceWarmth, isSlice, layOut, sliceBox } from '../lib/row-cost';
   import { focusComposer } from '../lib/focus';
   import { isSending } from '../lib/composer-queue';
-  import { retryTurn } from '../lib/composer-edit';
+  import { branching, retryTurn } from '../lib/composer-edit';
   import { TurnProgress } from '../lib/turn-progress.svelte';
   import { GAP, OVERSCAN, SlotTotals, WINDOW_FROM, atOrBefore, collectMeasuredEntries, gapChanged, holding, keepOnly, measurable, overscanAbove, overscanBelow, reaches, sameView, slotGap, windowStats, type WindowView } from '../lib/message-window';
   import { rowIndexOf, seam, type TimelineRow } from '../lib/timeline-rows';
@@ -94,9 +96,9 @@
   const revision = $derived(readingRevision(store.openThread, threadId, messages));
   const order = $derived(revision && messages.length <= READING_CACHE_MESSAGES ? (savedReading?.revision === revision && savedReading.order) || readingOrder(messages) : undefined);
   const inline = inlineTimeline(() => grouped.timeline, () => shownTurns, () => grouped.timeline === messages ? order?.files : undefined);
-  /** Boite's cache pings are one line; an agent's own thread folds its finished turns (`lib/agent-turns.ts`). */
+  /** Boite's cache pings are one line, and a turn's steps wait behind the line under its answer (`lib/agent-turns.ts`). */
   const agentTimeline = new AgentTimeline();
-  const shaped = $derived(agentTimeline.build(quietKeepalives(inline.placed, shownTurns), shownTurns, memoryPassOf(store, threadId)));
+  const shaped = $derived(agentTimeline.build(quietKeepalives(inline.placed, shownTurns), shownTurns, memoryPassOf(store, threadId), chatPrefs.groupChanges));
   const timeline = $derived(shaped.timeline);
   const days = $derived(dayBreaks(timeline)); // The messages that open a new day, a divider above each.
   const placement = $derived(store.openThread?.id === threadId ? store.messagePlacement?.(threadId, messages) ?? null : null);
@@ -120,7 +122,7 @@
   let viewport = $state<HTMLDivElement | undefined>(undefined);
   let pinned = $state(savedReading?.pinned ?? true);
   let behind = $state(false);
-  const unread = new UnreadMessages(() => timeline, () => behind, savedReading);
+  const unread = new UnreadMessages(() => timeline, () => behind, savedReading, () => messages);
   function markSeen() {
     // The preview's tail predates the unread reply. Only count arrivals from
     // the page that actually contains the opening divider.
@@ -200,6 +202,8 @@
   const drawnPrompts = $derived(timeline.filter(message => message.role === 'user'));
 
   function jumpToMessage(id: string, part?: number, offset?: number, anchor?: string) {
+    // What a fold leaves out opens before the list goes to it: its steps show, or the whole of a quiet wake.
+    untrack(() => revealPart(shaped, messages.find(message => message.id === id), part));
     const box = viewport, index = rowIndexOf(rows, id, part, offset);
     if (!box || index < 0) return false;
     untrack(releaseNavigation);
@@ -650,9 +654,9 @@
   });
 
   /** The last non-user row with a summary line, so a phone's buttons and the resting footer pick the same row without dropping them on an unanswered prompt. */
-  const lastSummary = $derived(lastAnswerTurn(timeline, shaped.folds, shownTurns) ?? (shownTurns.length === 0 ? timeline.findLast((message) => message.role === 'assistant')?.turnId ?? null : null));
+  const lastSummary = $derived(lastAnswerTurn(timeline, shaped.lineless, shownTurns) ?? (shownTurns.length === 0 ? timeline.findLast((message) => message.role === 'assistant')?.turnId ?? null : null));
   /** Only once the loaded window reaches the thread's end: newer history still unread is not its last word. */
-  let restingShown = $derived(resting !== null && store.messagesAfter === null && !store.loadingNewer ? lastLined(timeline, shaped.folds, shownTurns) : null);
+  let restingShown = $derived(resting !== null && store.messagesAfter === null && !store.loadingNewer ? lastLined(timeline, shaped.lineless, shownTurns) : null);
   /** A line lands at the foot of a pinned list: the bottom takes it in, like a new message. */
   function followFoot(): void {
     const box = viewport;
@@ -671,7 +675,7 @@
   // Finished and streaming messages are derived apart, so a delta never rescans the thread.
   const progress = new TurnProgress(() => messages);
   /** One model attribution per turn, independent of the rendered window and streamed parts. */
-  const firstAssistantInTurn = $derived(order?.assistants ?? firstAssistantByTurn(messages));
+  const firstAssistantInTurn = $derived(shaped.folds.size ? firstAssistantByTurn(timeline) : order?.assistants ?? firstAssistantByTurn(messages));
   /** The last row of each turn: a later message of the same turn replaces an earlier one. A command the user ran is not the agent's: its line closes no turn. */
   const lastInTurn = $derived(new Map(timeline.filter(message => !newConversationOf(message) && !userRunOf(message)).map((message): [string, string] => [message.turnId, message.id])));
   const firstInTurn = $derived(order?.first ?? firstByTurn(messages));
@@ -681,15 +685,7 @@
   const turnChanges = new TurnChanges(() => store, () => threadId, () => messages,
     () => timeline.filter(message => !cards.has(message.id) && !grouped.groups.has(message.id) && !shaped.folds.has(message.id) && !isMarker(message)));
 
-  /**
-   * Edit and retry go through the core's rewind, fork through its fork, and only on a thread at rest: a turn still
-   * running is stopped first (Escape). A persistent agent's thread rewinds like any other, but has no project to fork into.
-   */
-  const branchable = $derived(store.openThread?.id === threadId && !machineMoveLocks(store.openThread.machineMove)
-    && (!!store.openThread.agentSessionId || store.openThread.projectId !== null));
-  const forkable = $derived(branchable && !store.openThread?.agentSessionId);
-  // A prompt still waiting in the queue would run after the edit, on the rewound thread, as would an edit started under a prompt still on its way to the core.
-  const atRest = $derived(branchable && !store.openThread?.archived && !store.busy && (store.composerStates[threadId]?.queued.length ?? 0) === 0 && !store.composerStates[threadId]?.sending);
+  const branch = $derived(branching(store, threadId));
 
   async function editMessage(message: Message): Promise<void> {
     if (await editWhole(store, threadId, message)) focusComposer({ typing: true });
@@ -707,7 +703,7 @@
 <div class="timeline-wrap" data-region="conversation">
   {#if store.findOpen && FindBar}
     <FindBar {messages} {viewport} request={store.findRequest} jump={(id, part, offset) => jumpToMessage(id, part, offset)}
-      rowOf={(id, part, offset) => { const row = rows[rowIndexOf(rows, id, part, offset)]; return row?.failures ? { id: `failure:${id}`, from: 0 } : row ?? { id, from: 0 }; }} reading={readingPoint} onclose={() => (store.findOpen = false)} />
+      rowOf={(id, part, offset) => { const row = rows[rowIndexOf(rows, id, part, offset)]; return row?.failures ? { id: `failure:${id}` } : row ?? { id, folded: true }; }} reading={() => { const refold = foldsAsNow(), back = readingPoint(); return () => { refold(); back(); }; }} onclose={() => (store.findOpen = false)} />
   {/if}
   {#if !narrow.current}<MessageOutline {messages} active={activePrompt} jump={id => void jumpToMessage(id)}
     hasOlder={store.messagesBefore !== null} loading={store.loadingOlder} loadOlder={() => { if (viewport) { releaseNavigation(); viewport.scrollTop = rows[0]?.gap ? Math.max(0, (totals(rows)[1] ?? 0) - viewport.clientHeight) : 0; pinned = false; loadAbove(viewport); } }} />{/if}
@@ -723,11 +719,15 @@
         {@const message = row.message}
         {@const group = grouped.groups.get(message.id)}
         {@const turn = turnsById.get(message.turnId)}
-        {@const source = group || viewPart(message) || publishedFile(message) ? lastMessageByTurn.get(message.turnId) : message}
         {@const quietFold = shaped.folds.get(message.id)}
-        {@const closes = row.last && !quietFold && turn !== undefined && turn.execution?.operation !== 'keepalive' && lastInTurn.get(turn.id) === message.id}
+        {@const closes = row.last && !shaped.lineless.has(message.id) && turn !== undefined && turn.execution?.operation !== 'keepalive' && lastInTurn.get(turn.id) === message.id}
         {@const joined = seam(rows[view.start + index - 1], row)}
-        {@const host = turn ? turnChanges.hostOf(turn.id) : null}
+        {@const marks = turn ? summaryMarks(shaped, turn.id, () => store.panel.open('desk')) : null}
+        {@const source = group || viewPart(message) || publishedFile(message) ? lastMessageByTurn.get(message.turnId) : message}
+        <!-- A fold can leave out the turn's last message, and a fork from an earlier one would lose it. -->
+        {@const end = marks?.steps ? lastMessageByTurn.get(message.turnId) : source}
+        <!-- While a line stands for the turn's steps, it carries what they changed too, even beside the call being made. -->
+        {@const host = turn && (!marks?.steps || marks.steps.open) ? turnChanges.hostOf(turn.id) : null}
         <!-- The turn's change count, on the tool line of its last change (`inline`) or at its end. -->
         {#snippet changes(inline: boolean, between?: Snippet, after?: Snippet)}
           {@const files = turn ? turnChanges.filesOf(turn) : null}
@@ -748,7 +748,7 @@
           {/if}
           {#if row.first && turn?.switched && message.role !== 'assistant' && firstInTurn.get(message.turnId) === message.id}<SwitchMarker names={store} shown={turn.switched} />{/if}
           {#if row.failures}
-            <FailedAttempts {store} {threadId} messages={row.failures} turns={shownTurns} {signedOut} canFork={!narrow.current && forkable && !store.openThread?.incognito} reveal={failureTarget} oninspect={inspectFailures} />
+            <FailedAttempts {store} {threadId} messages={row.failures} turns={shownTurns} {signedOut} canFork={!narrow.current && branch.forks && !store.openThread?.incognito} reveal={failureTarget} oninspect={inspectFailures} />
           {:else if quietFold}
             <TurnFoldRow fold={quietFold} at={message.createdAt} compactions={shaped.compactions.get(quietFold.turnId)} />
           {:else if cards.has(message.id)}
@@ -759,27 +759,25 @@
           {:else if message.role !== 'assistant' && firstInTurn.get(message.turnId) === message.id && wakeKind(turn) && (message.role === 'system' || turn?.execution?.operation === 'routine' || turn?.execution?.operation === 'event')}
             <WakeMarker {store} {message} kind={wakeKind(turn)!} />
           {:else if message.role === 'user'}
-            <UserMessage {store} {message} {turn} accepted={!!turn} responded={progress.responded(message.turnId)} edit={atRest && !isSending(message) ? () => void editMessage(message) : undefined} />
+            <UserMessage {store} {message} {turn} accepted={!!turn} responded={progress.responded(message.turnId)} edit={branch.edits && !isSending(message) ? () => void editMessage(message) : undefined} />
           {:else}
-            <AssistantMessage {store} {threadId} {message} from={row.from} to={row.to} slice={row.text} reveal={(part, offset, anchor) => jumpToMessage(message.id, part, offset, anchor)} {signedOut} showModel={row.first && firstAssistantInTurn.get(message.turnId) === message.id}
+            <AssistantMessage {store} {threadId} {message} from={row.from} to={row.to} slice={row.text} reveal={(part, offset, anchor) => jumpToMessage(message.id, wholePart(message, part), offset, anchor)} {signedOut} showModel={row.first && firstAssistantInTurn.get(message.turnId) === message.id}
               latestInTurn={lastInTurn.get(message.turnId) === message.id} views={inline.views.get(message.turnId)}
               changes={host?.messageId === message.id ? { at: host.index, line: changes } : undefined} />
           {/if}
-          {#if turn && closes}
-            {@const marks = summaryMarks(shaped, turn.id, () => store.panel.open('desk'))}
-            <!-- A line that counts the turn's steps carries its changes too: one line, never a card over it. -->
-            {@const merged = !host && !!marks.steps && turn.status !== 'running'}
+          {#if turn && marks && closes}
+            {@const merged = !host && !!marks.steps}
             {#snippet onLine(between?: Snippet, after?: Snippet)}{@render changes(true, between, after)}{/snippet}
             {#if !host && !merged}{@render changes(false)}{/if}
             {@const carded = failureCarded(turn, messages)}<!-- A failure's card holds its cause and its one Retry: the line keeps copy, fork and the background stop; a question at the composer's top is a running turn's status. -->
-            {#if !(asking && turn.status === 'running')}
-            <MessageTurnSummary {store} {threadId} {turn} {carded} turns={shownTurns} message={source ?? message} {messages} pointed={pointed === turn.id || focused === turn.id} tucked={!(reveal.showsTurn(turn.id) || reveal.shows(message) || (store.openThread?.turns.at(-1)?.id === turn.id && (turn.status === 'stopped' || (turn.status === 'error' && !carded))))} resting={restingShown === turn.id}
+            {#if !(asking && turn.status === 'running' && !marks.steps)}
+            <MessageTurnSummary {store} {threadId} {turn} {carded} turns={shownTurns} message={source ?? message} messages={timeline} pointed={pointed === turn.id || focused === turn.id} tucked={!(reveal.showsTurn(turn.id) || reveal.shows(message) || (store.openThread?.turns.at(-1)?.id === turn.id && (turn.status === 'stopped' || (turn.status === 'error' && !carded))))} resting={restingShown === turn.id}
               {...marks} changes={merged ? onLine : undefined}>
               {#snippet actions()}
                 <MessageActions {store}
-                  text={hasTurnAnswer(messages, turn.id, copiedText) ? () => turnAnswer(messages, turn.id, copiedText) : ''}
-                  retry={atRest && !carded && store.openThread?.turns.at(-1)?.id === turn.id && messages.some(current => current.turnId === turn.id && current.role === 'user') ? () => void retry(turn.id) : undefined}
-                  fork={!narrow.current && forkable && !store.openThread?.incognito && source && source.state !== 'streaming' ? (worktree) => void store.fork(source.id, { worktree }) : undefined}
+                  text={hasTurnAnswer(timeline, turn.id, copiedText) ? () => turnAnswer(timeline, turn.id, copiedText) : ''}
+                  retry={branch.edits && !carded && store.openThread?.turns.at(-1)?.id === turn.id && messages.some(current => current.turnId === turn.id && current.role === 'user') ? () => void retry(turn.id) : undefined}
+                  fork={!narrow.current && branch.forks && !store.openThread?.incognito && end && end.state !== 'streaming' ? (worktree) => void store.fork(end.id, { worktree }) : undefined}
                   plugin={store === workspace.primary && source ? { threadId, messageId: source.id, role: 'assistant' } : undefined}
                 />
               {/snippet}
@@ -803,9 +801,10 @@
   /* Chrome on demand: under a pointer, the fold chevrons of the tool rows and
      the transcript blocks and the turn's "i" show on the row's hover or
      keyboard focus; the rows stay buttons and the "i" stays in the tab
-     order, so nothing is out of reach. A finger always sees them. */
+     order, so nothing is out of reach. A finger always sees them. The chevron
+     of a turn's steps stays: it alone says that they are there. */
   @media (hover: hover) {
-    .timeline :global(:is(.fold-caret, .summary .info-tip)) { opacity: 0; transition: opacity var(--dur-2) var(--ease-out-quint); }
+    .timeline :global(:is(.fold-caret:not(.steps > *), .summary .info-tip:not(.worded))) { opacity: 0; transition: opacity var(--dur-2) var(--ease-out-quint); }
     .timeline :global(:is(button, summary):is(:hover, :focus-visible) .fold-caret),
     .timeline :global(.summary:is(:hover, :has(:focus-visible)) .info-tip),
     .timeline :global(.info-tip[aria-expanded='true']) { opacity: 1; }

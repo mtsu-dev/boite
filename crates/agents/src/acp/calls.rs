@@ -3,6 +3,7 @@
 use super::{Acp, Agent, State, antigravity};
 use crate::{
     About, Ask, Event, Out, Reply,
+    command::LATER,
     read::{list, string, text, words},
     rpc::answer,
 };
@@ -205,7 +206,8 @@ impl Acp {
             let option =
                 |it: &Value| QuestionOption { id: text(&it["optionId"]), label: text(&it["name"]), description: None };
             let (options, text) = (list(options).map(option).collect(), title.unwrap_or("Antigravity asks".into()));
-            About::Question { text, options, allow_text: false, multiple: false }
+            // It takes one of its options and no word, so nothing can tell its model that the answer comes later.
+            About::Question { text, options, allow_text: false, multiple: false, waits: true }
         } else {
             let tool = string(&told["name"]).or(title.clone()).unwrap_or_else(|| name.clone());
             About::Permission { tool, input: told["rawInput"].clone(), description: title, path: None }
@@ -227,6 +229,8 @@ impl Acp {
             options: list(&params["options"]).map(option).collect(),
             allow_text: params["allowText"] == true,
             multiple: params["multiple"] == true,
+            // The bridge of an older Boite, which outlives the update, says nothing of it and waits.
+            waits: params["waits"] != false,
         };
         let ask = id.to_string();
         self.asks.insert(ask.clone(), Asking { id, options: Value::Null, call: String::new(), is_question: true });
@@ -246,6 +250,7 @@ impl Acp {
         if is_question {
             let told = match reply {
                 Reply::Answered(told) => json!({ "optionIds": told.option_ids, "text": told.text }),
+                Reply::Later => json!({ "optionIds": [], "text": LATER }),
                 Reply::Allow { .. } | Reply::Deny | Reply::Skipped => Value::Null,
             };
             return answer(out, &id, told);
@@ -259,7 +264,7 @@ impl Acp {
                 let is_one = list(&options).any(|option| option["optionId"] == chosen);
                 return decide(&id, if is_one { chosen } else { Value::Null }, out);
             }
-            Reply::Skipped => return decide(&id, Value::Null, out),
+            Reply::Skipped | Reply::Later => return decide(&id, Value::Null, out),
         };
         self.permits(&call, &option);
         decide(&id, option, out);

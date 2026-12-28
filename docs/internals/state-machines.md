@@ -201,7 +201,7 @@ the scheduled wakes' own, and a fire that fails waits the same way.
 Owner: `packages/core/src/threads/cards.ts` (permissions and questions),
 `packages/core/src/secrets/store.ts` (secret cards). A card is a pending
 request the driver is parked on (blocking), or an asynchronous question the
-agent asked without stopping. Card state is memory plus a message part; the
+agent asked without stopping, with `boite ask` or its harness's own tool. Card state is memory plus a message part; the
 part is what a reconnecting client redraws.
 
 Invariants:

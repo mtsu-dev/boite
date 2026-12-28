@@ -54,7 +54,7 @@ export type PartRun = { kind: 'part'; index: number } | { kind: 'activity'; indi
  * screenshot it opened stays in its run, on its step's line once the run opens.
  * Failed attempts stay in the run.
  */
-function standsAlone(part: ToolPart, groupChanges: boolean): boolean {
+export function standsAlone(part: ToolPart, groupChanges: boolean): boolean {
   if (groupChanges && !(part.documents ?? []).some(doc => doc.kind !== 'diff')) return false;
   const { family, change } = describeTool(part.name, part.input);
   if ((part.documents?.length ?? 0) > 0) return family !== 'read';

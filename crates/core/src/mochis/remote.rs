@@ -10,7 +10,7 @@ mod talk;
 
 pub use door::{Calls, ROUTE, answer};
 pub use notices::due;
-pub use talk::{began, ended, forget_closed, is_from_one, label};
+pub use talk::{began, ended, forget_closed, is_awaited, is_from_one, label};
 
 use super::{Mochi, wakes, words::text};
 use crate::{

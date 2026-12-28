@@ -204,7 +204,10 @@ async fn it_hears_of_a_turn_that_says_nothing_and_not_of_everything() {
     let script = folder.path().join("wait.sh");
     let wait = format!("cd '{}'\nwhile [ ! -e go ]; do sleep 0.02; done\n", sh(folder.path()));
     fs::write(&script, wait).unwrap();
-    let turn = core.prompt(other, &format!("Wait.\n/run sh {}", script.display())).await;
+    // A card that does not hold the turn does not excuse its silence.
+    let turn = core.prompt(other, &format!("Wait.\n/wonder Which?\n/run sh {}", script.display())).await;
+    core.hear::<Asked>(|_| true).await;
+    // What it says once it is told to go on is the last that is heard of it.
     core.hear::<PartChanged>(|part| matches!(part.part.read(), Ok(Part::Text(_)))).await;
     let watch = json!({ "agentId": id, "watchThreadId": other, "watched": true });
     assert!(core.ask::<PutOnDesk>(watch).await.unwrap().stalled_since.is_none());
@@ -312,7 +315,7 @@ async fn its_desk_tells_it_what_fails_and_what_waits_for_a_person() {
     let mut core = github.core(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
-    let ink = routine(&core, id, hourly, "/say Why?").await;
+    let ink = routine(&core, id, hourly, "/say [quiet] The ink.").await;
     let check =
         json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo 'no ink'; exit 3" } });
     core.ask::<routines::Save>(check).await;
@@ -323,6 +326,9 @@ async fn its_desk_tells_it_what_fails_and_what_waits_for_a_person() {
     until(&mut core, |shown| shown.routines.iter().any(|one| one.last_outcome.is_some())).await;
     let read = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect::<String>();
     assert!(read.contains("check failed") && read.contains("The check exited with code 3.\\nno ink"), "{read}");
+    let quiet =
+        "SELECT count(*) FROM turns WHERE data ->> '$.execution.operation' = 'routine' AND data ->> '$.quiet' = 0";
+    assert_eq!(count(&folder, quiet), 1, "the same failure does not wake it again, so its person hears of it now");
 
     let other = core.thread(&folder).await.id;
     core.ask::<PutOnDesk>(json!({ "agentId": id, "watchThreadId": other, "watched": true })).await;

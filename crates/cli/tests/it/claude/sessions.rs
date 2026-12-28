@@ -25,6 +25,7 @@ async fn a_turn_outlives_its_core() {
         vec![Say::Text("one two "), pause(), Say::Text("three four "), pause(), pause(), Say::Text("five six")],
     ];
     let Some(mut scene) = scene(script).await else { return };
+    scene.core.set(json!({ "asyncQuestions": false })).await;
     let turn = scene.core.prompt(scene.thread.id, "ask me").await;
     let asked = scene.core.hear::<questions::Asked>(|_| true).await.0;
     scene.core.crash().await;
@@ -126,6 +127,7 @@ async fn a_question_beside_a_turn_that_asks_leaves_it_alone() {
     scene.core = start_with(&scene.folder, &scene.stage, "sk-ant-made-up").await;
     let thread = scene.thread.id;
     scene.core.subscribe(thread).await;
+    scene.core.set(json!({ "asyncQuestions": false })).await;
     let turn = scene.core.prompt(thread, "Lay it out").await;
     let asked = scene.core.hear::<questions::Asked>(|_| true).await.0;
     let before = scene.core.row(thread).await;

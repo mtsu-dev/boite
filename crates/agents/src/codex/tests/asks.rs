@@ -1,6 +1,7 @@
 //! What Codex asks of the person.
 
 use super::*;
+use crate::command::LATER;
 
 #[test]
 fn a_request_waits_for_its_answer() {
@@ -89,4 +90,39 @@ fn each_request_has_its_own_answers() {
     assert!(skips(&events[0]).is_empty());
     assert_eq!(skips(&events[2])[0]["result"], json!({ "answers": { "a": none } }));
     assert_eq!(skips(&events[1])[0]["result"], json!({ "answers": { "a": none, "b": none } }));
+}
+
+#[test]
+fn a_question_of_its_model_is_answered_at_once() {
+    let ask = |questions: Value, thread: &str| {
+        let params = json!({ "threadId": thread, "questions": questions });
+        json!({ "id": 7, "method": "item/tool/requestUserInput", "params": params })
+    };
+    let waits = |events: &[Event]| {
+        let of = |event: &Event| match event {
+            Event::Ask(ask) if let About::Question { waits, .. } = ask.about => (ask.id.clone(), waits),
+            _ => panic!("{event:?}"),
+        };
+        events.iter().map(of).collect::<Vec<_>>()
+    };
+    let mut talk = Talk::running(Session::default());
+    let two = json!([{ "id": "a", "question": "A?", "options": [{ "label": "x" }] }, { "id": "b", "question": "B?" }]);
+    let asked = waits(&talk.hear([ask(two, "t")]).0);
+    assert_eq!(asked, [("7 a".into(), false), ("7 b".into(), false)]);
+    let mut later = |id: &str| talk.tell(Command::Answer { ask: id.into(), reply: Reply::Later }).1;
+    assert!(later("7 a").is_empty());
+    let said = json!({ "answers": [LATER] });
+    assert_eq!(later("7 b")[0]["result"], json!({ "answers": { "a": said, "b": said } }));
+
+    // A secret, what Codex asks by itself, and a subagent that no message reaches.
+    let cases = [
+        (json!([{ "id": "key", "question": "Key?", "isSecret": true }]), "t"),
+        (json!([{ "id": "mcp_tool_call_approval_call_1", "question": "Allow?" }]), "t"),
+        (json!([{ "id": "skill_mcp_dependency_install", "question": "Install?" }]), "t"),
+        (json!([{ "id": "a", "question": "A?" }]), "other"),
+    ];
+    for (questions, thread) in cases {
+        let (events, _) = Talk::running(Session::default()).hear([ask(questions.clone(), thread)]);
+        assert!(waits(&events)[0].1, "{questions}");
+    }
 }
