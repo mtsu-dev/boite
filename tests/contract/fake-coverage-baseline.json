@@ -171,7 +171,6 @@
   "subscriptionProxy.configure",
   "subscriptionProxy.move",
   "subscriptionProxy.movePlan",
-  "subscriptionProxy.quotas",
   "subscriptionProxy.setEnabled",
   "tailscale.disable",
   "tailscale.enable",
