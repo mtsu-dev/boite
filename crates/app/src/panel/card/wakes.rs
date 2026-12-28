@@ -30,6 +30,11 @@ const STEP: f32 = 26.0;
 const AFTER: f32 = SIDE + 31.0;
 const SWITCH: Vec2 = vec2(36.0, 22.0);
 
+/// Whether the person can change what wakes it.
+fn may(view: &View, here: &Here) -> bool {
+    !view.store.guest && here.profile.own.status != Standing::Archived
+}
+
 /// Its routines, the next to run first.
 pub fn routines(rows: &mut Rows, view: &View, here: &Here) {
     let (words, id) = (view.set.words, here.profile.id);
@@ -43,8 +48,13 @@ pub fn routines(rows: &mut Rows, view: &View, here: &Here) {
     }
     let adds = Order::Mochi(Some(What::Routine(id, None)));
     let name = words.say(routines::ADD);
-    let more = (!own.is_empty() && !view.store.guest).then(|| (icon::PLUS, name, adds.clone()));
+    let may = may(view, here);
+    let more = (!own.is_empty() && may).then(|| (icon::PLUS, name, adds.clone()));
     heads(rows, (icon::CALENDAR, words.say(ROUTINES)), top, "", more);
+    if own.is_empty() && !may {
+        rows.gap(AROUND);
+        return says(rows, words.say(routines::NONE), view.set.theme.muted);
+    }
     if own.is_empty() {
         return offers(rows, view, words.say(routines::NONE), (Some(icon::PLUS), name), adds);
     }
@@ -99,7 +109,7 @@ fn planned(rows: &mut Rows, view: &View, here: &Here, routine: &Routine, is_firs
         bottom += 2.0 + tall;
     }
     sheet.size = vec2(rows.wide, bottom + AROUND);
-    if !view.store.guest {
+    if may(view, here) {
         let whole = Rect::from_min_size(pos2(0.0, 0.0), sheet.size);
         sheet.aside(whole, tools(view, here, routine, (right, middle, room.x)));
     }
@@ -132,7 +142,7 @@ fn tools(view: &View, here: &Here, routine: &Routine, (right, middle, room): (f3
 pub fn triggers(rows: &mut Rows, view: &View, here: &Here) {
     let (words, id) = (view.set.words, here.profile.id);
     let own: Vec<_> = here.known.triggers.iter().filter(|trigger| trigger.own.agent_id == id).collect();
-    let may = !view.store.guest && here.profile.own.status != Standing::Archived;
+    let may = may(view, here);
     let adds = || (icon::PLUS, words.say(triggers::ADD), Order::Mochi(Some(What::Trigger(id, None))));
     heads(rows, (icon::ZAP, words.say(triggers::TITLE)), GAP, "", may.then(adds));
     if own.is_empty() {

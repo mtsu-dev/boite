@@ -199,6 +199,8 @@ impl ApplicationHandler for Tried {
 
 pub fn run() {
     let folder = env::temp_dir().join(format!("boite-page-{}", std::process::id()));
+    // A run that was killed can have had the same number.
+    let _ = fs::remove_dir_all(&folder);
     let at = serve();
     let events = EventLoop::new().unwrap();
     #[cfg(not(target_os = "linux"))]

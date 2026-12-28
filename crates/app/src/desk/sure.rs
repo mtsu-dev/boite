@@ -200,10 +200,10 @@ impl Sure {
             let [first, other] = if self.is_plain { [self.does, self.stays] } else { [self.stays, self.does] }
                 .map(|name| end_id(words.say(name)));
             let first = if self.typed.is_some() { Id::unique(TYPED) } else { first };
-            let stay = end_id(words.say(self.stays));
+            let [stay, does_id] = [self.stays, self.does].map(|name| end_id(words.say(name)));
             ui.memory_mut(|memory| {
                 // What was written in behind the question has it otherwise.
-                let known = [Some(first), Some(other), Some(stay), instead.map(|(_, id)| id)];
+                let known = [Some(first), Some(other), Some(stay), Some(does_id), instead.map(|(_, id)| id)];
                 if !memory.focused().is_some_and(|id| known.contains(&Some(id))) {
                     memory.request_focus(first);
                 }

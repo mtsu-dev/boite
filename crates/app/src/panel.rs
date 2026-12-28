@@ -342,7 +342,9 @@ impl Panel {
         let held = layout.tabs(thread).and_then(|tabs| tabs.holds(&wish, on.1, thread));
         layout.go(thread, held.map_or(wish, Wish::Show), line);
         let tabs = layout.tabs(thread).map(|tabs| &*tabs.surfaces).unwrap_or_default();
-        self.panes.retain(|(surface, _)| tabs.contains(surface));
+        // The other side of the tab of a mochi is as it was when a person comes back to it.
+        let has_desk = tabs.iter().any(Surface::is_desk);
+        self.panes.retain(|(surface, _)| tabs.contains(surface) || has_desk && surface.is_desk());
     }
 
     /// What brings the box in view when the panel lies over it.

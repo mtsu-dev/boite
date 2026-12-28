@@ -189,11 +189,13 @@ impl Tabs {
                 let listed = surface.listed();
                 self.used.retain(|one| *one != listed);
                 self.used.push(listed);
-                // What a mochi does and what it is are two sides of one tab.
+                // What a mochi does and what it is are two sides of one tab. An older window kept one for each.
                 if surface.is_desk()
-                    && let Some(desk) = self.surfaces.iter_mut().find(|one| one.is_desk())
+                    && let Some(at) = self.surfaces.iter().position(Surface::is_desk)
                 {
-                    *desk = surface.clone();
+                    self.surfaces[at] = surface.clone();
+                    let mut nth = 0..;
+                    self.surfaces.retain(|one| nth.next() == Some(at) || !one.is_desk());
                 }
                 self.at = self.surfaces.iter().position(|one| *one == surface).unwrap_or_else(|| {
                     self.surfaces.push(surface);
@@ -268,6 +270,14 @@ mod tests {
         assert_eq!(tabs.front(), Some(&Surface::Files), "the one before the one that closes comes in front");
         tabs.change(Wish::Close(0));
         assert!(!tabs.open);
+    }
+
+    #[test]
+    fn a_mochi_has_one_tab_though_an_older_window_kept_two() {
+        let surfaces = vec![Surface::Files, Surface::Desk, Surface::Browser, Surface::Card];
+        let mut tabs = Tabs { surfaces, at: 3, open: true, ..Tabs::default() };
+        tabs.change(Wish::Show(Surface::Card));
+        assert_eq!((&*tabs.surfaces, tabs.at), (&[Surface::Files, Surface::Card, Surface::Browser][..], 1));
     }
 
     #[test]

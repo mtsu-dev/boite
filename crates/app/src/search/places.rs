@@ -7,6 +7,7 @@ use crate::{
     home,
     kept::Looks,
     mochis::{MOCHIS, face},
+    order::spoken,
     pages::{OURS, Page, colours, machines::MACHINES, roster::sign_of},
     palette::Line,
     panel::{EXPLORER, Surface, Wish},
@@ -129,27 +130,28 @@ pub fn fewer(mut lines: Vec<Line>, most: usize) -> Vec<Line> {
     lines
 }
 
-/// The mochis of all the machines, the one that did something last first. One is found by its name, and opens where a
+/// The mochis of all the machines, the one that a person spoke to last first. One is found by its name, and opens where a
 /// person talks to it.
 pub fn mochis<'a>(view: &View<'a>, written: &str) -> Vec<Line<'a>> {
     let words = view.set.words;
     let of_one = |view: View<'a>| {
         let known = view.store.mochis.iter().filter(|mochi| answers(&mochi.name, written));
         known.map(move |mochi| {
+            let spoke = mochi.thread.and_then(|thread| view.store.thread(thread)).map_or(mochi.since, spoken);
             let line = Line {
                 group: words.say(MOCHIS),
                 face: Some((view.seat, &mochi.portrait)),
                 title: &mochi.name,
-                last: words.ago(mochi.since),
+                last: words.ago(spoke),
                 state: mochi.state,
                 order: face::open(mochi),
                 ..Line::default()
             };
-            (Reverse(mochi.since.0), placed(&view, line))
+            (Reverse(spoke.0), placed(&view, line))
         })
     };
     let mut lines: Vec<_> = everywhere(view).flat_map(of_one).collect();
-    lines.sort_by_key(|(since, _)| *since);
+    lines.sort_by_key(|(spoke, _)| *spoke);
     fewer(lines.into_iter().map(|(_, line)| line).collect(), MET[usize::from(!written.is_empty())])
 }
 

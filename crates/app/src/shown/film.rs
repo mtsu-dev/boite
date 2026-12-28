@@ -22,7 +22,7 @@ use egui::{Context, Id, TextureHandle, TextureOptions, Vec2, mutex::Mutex, vec2}
 use plays::Plays;
 use reel::Head;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -107,6 +107,8 @@ struct Film {
 struct Films {
     films: HashMap<Which, Film>,
     known: HashMap<Which, Result<Head, String>>,
+    /// Those of a private conversation that was left while they came: their files go as soon as they are there.
+    unkept: HashSet<Which>,
 }
 
 fn shared(ctx: &Context) -> Arc<Mutex<Films>> {
@@ -137,6 +139,13 @@ pub fn put(
     shelf::put(&shelf::folder(data), of, |file| fill(file))
 }
 
+/// Has one be on its way, as when it is seen.
+#[cfg(test)]
+pub fn asked(ctx: &Context, of: Which) {
+    let film = Film { stands: Stands::Asked, ..Film::default() };
+    shared(ctx).lock().films.insert(of, film);
+}
+
 /// Says that so much of one came.
 pub fn comes(ctx: &Context, of: Which, came: u64) {
     if let Some(film) = shared(ctx).lock().films.get_mut(&of) {
@@ -147,9 +156,14 @@ pub fn comes(ctx: &Context, of: Which, came: u64) {
 
 /// Says where one is, or why it did not come.
 pub fn came(ctx: &Context, of: Which, path: Result<PathBuf, String>) {
-    if let Some(film) = shared(ctx).lock().films.get_mut(&of) {
+    let films = shared(ctx);
+    let mut films = films.lock();
+    let is_unkept = films.unkept.remove(&of);
+    if let Some(film) = films.films.get_mut(&of) {
         film.stands = path.map_or_else(Stands::Failed, Stands::There);
         ctx.request_repaint();
+    } else if let Some(path) = path.ok().filter(|_| is_unkept) {
+        lets_go(vec![path]);
     }
 }
 
@@ -206,16 +220,26 @@ pub fn sweep(ctx: &Context) {
 
 /// Closes them all: their conversation is left. One that was private leaves no file.
 pub fn leave(ctx: &Context, private: Option<&Path>) {
-    let left = std::mem::take(&mut shared(ctx).lock().films);
-    let paths =
-        left.into_values().filter_map(|film| if let Stands::There(path) = film.stands { Some(path) } else { None });
-    let paths: Vec<_> = paths.collect();
+    let films = shared(ctx);
+    let mut films = films.lock();
+    let left = std::mem::take(&mut films.films);
     let Some(folder) = private.map(shelf::folder) else { return };
-    let mut paths: Vec<_> = paths.into_iter().filter(|path| path.starts_with(&folder)).collect();
+    let mut paths = Vec::new();
+    for (of, film) in left {
+        match film.stands {
+            Stands::There(path) if path.starts_with(&folder) => paths.push(path),
+            Stands::Asked | Stands::Coming(_) => drop(films.unkept.insert(of)),
+            _ => {}
+        }
+    }
+    lets_go(paths);
+}
+
+/// Removes these files. The thread that reads one may hold it for a moment more, and some systems then keep it.
+fn lets_go(mut paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
-    // The thread that reads one may hold it for a moment more, and some systems then keep it.
     std::thread::spawn(move || {
         for _ in 0..20 {
             paths.retain(|path| std::fs::remove_file(path).is_err() && path.exists());

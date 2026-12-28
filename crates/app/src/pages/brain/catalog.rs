@@ -7,6 +7,7 @@ use crate::{
     sheet::icon_button,
     texts::{REFRESH, Text},
     theme::icon,
+    words::Words,
 };
 use api::{
     Empty,
@@ -95,7 +96,7 @@ pub fn show(form: &mut Form, mine: &mut Hand, status: &Status) {
         }
         let sought = filter(form, status);
         for problem in &status.problems {
-            form.note(&trouble(form, problem), theme.danger);
+            form.note(&trouble(form.view.set.words, problem), theme.danger);
         }
         let Some((kind, _, sign, none)) = KINDS.get(mine.kind) else { return };
         let of_kind = status.entries.iter().filter(|entry| entry.kind == *kind);
@@ -166,15 +167,17 @@ fn known(why: &str) -> Option<Text> {
 }
 
 /// The same of the whole folder.
-fn trouble(form: &Form, problem: &str) -> String {
-    let words = form.view.set.words;
+fn trouble(words: &Words, problem: &str) -> String {
     if let Some(path) = problem.strip_suffix(": link points outside the brain folder") {
         return words.fill(LINKS_OUT, path);
     }
     match problem {
         _ if problem.starts_with("Brain instructions and skill catalog exceed") => words.say(TOO_LARGE).into(),
         _ if problem.starts_with("Brain inventory reached") => words.say(TOO_MANY).into(),
-        _ => problem.into(),
+        _ => match problem.split_once(": expected a file of at most") {
+            Some((path, _)) => format!("{path}: {}", words.say(TOO_BIG)),
+            None => problem.into(),
+        },
     }
 }
 
@@ -189,6 +192,8 @@ mod tests {
         assert_eq!(known("skills/a/SKILL.md: name must be a nonempty string"), Some(NO_HEADER));
         assert_eq!(known("skills/a/SKILL.md: link points outside the brain folder"), Some(OUTSIDE));
         assert_eq!(known("something else"), None);
+        let said = trouble(Words::of("fr"), too_big);
+        assert!(said.starts_with("skills/a/SKILL.md: Ce fichier dépasse"), "{said}");
     }
 
     #[test]

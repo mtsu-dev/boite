@@ -130,11 +130,16 @@ fn those_of_an_earlier_turn_keep_their_card() {
     window.click("Count the bikes");
     window.see("Station: Done");
     core.says(thread, &spawns("Harbour"));
+    let turns = |window: &mut Window, key: Key| {
+        for _ in 0..6 {
+            window.key(Modifiers::NONE, key);
+            window.harness.run_steps(10);
+        }
+    };
+    // It opened where its first new message is, which may be far from its end by then.
+    turns(&mut window, Key::PageDown);
     window.see("Harbour: Done");
     // What was said since then, and what is still to come, pushes the first card up: it is under the first message.
-    for _ in 0..6 {
-        window.key(Modifiers::NONE, Key::PageUp);
-        window.harness.run_steps(10);
-    }
+    turns(&mut window, Key::PageUp);
     window.see("Station: Done");
 }

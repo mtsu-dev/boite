@@ -120,7 +120,7 @@ fn pressed(key: Key, held: Modifiers, tall: f32) -> Option<f32> {
     let by = match key {
         Key::PageUp => tall * KEPT,
         Key::PageDown => -tall * KEPT,
-        Key::Space if held.shift => return Some(tall * KEPT),
+        Key::Space if held == Modifiers::SHIFT => return Some(tall * KEPT),
         Key::Space => -tall * KEPT,
         Key::Home => END,
         Key::End => -END,
@@ -147,7 +147,7 @@ impl Plugin for Wheel {
         let tall = input.screen_rect.unwrap_or_else(|| ctx.content_rect()).height() - TOP;
         let still = motion::is_still(ctx);
         let ways = self.0.entry(input.viewport_id).or_default();
-        let mut zooms = false;
+        let (mut zooms, mut goes) = (false, false);
         for event in &input.events {
             match event {
                 Event::MouseWheel { unit: MouseWheelUnit::Line, delta, modifiers, .. } => {
@@ -155,6 +155,7 @@ impl Plugin for Wheel {
                         zooms = true;
                         continue;
                     }
+                    goes = true;
                     let mut by = far(*delta, calm::reach(tall), tall);
                     if modifiers.matches_any(options.horizontal_scroll_modifier) {
                         by = vec2(by.x + by.y, 0.0);
@@ -165,8 +166,8 @@ impl Plugin for Wheel {
                 _ => {}
             }
         }
-        // egui goes its own way with what it is given for a line: it gets nothing, but where the wheel zooms.
-        let speed = if zooms { egui::InputOptions::default().line_scroll_speed } else { 0.0 };
+        // egui goes its own way with what it is given for a line: it gets nothing, but where the wheel only zooms.
+        let speed = if zooms && !goes { egui::InputOptions::default().line_scroll_speed } else { 0.0 };
         if options.line_scroll_speed != speed {
             ctx.options_mut(|options| options.input_options.line_scroll_speed = speed);
         }
@@ -244,6 +245,24 @@ mod tests {
 
     fn notch() -> f32 {
         far(vec2(0.0, 1.0), calm::reach(TALL - TOP), TALL - TOP).y
+    }
+
+    #[test]
+    fn a_notch_beside_one_that_zooms_goes_as_far_as_alone() {
+        let end = |events: Vec<Event>| {
+            let (ctx, mut time) = (page(), 1.0);
+            let (mut at, mut soon) = frame(&ctx, time, events);
+            while soon && time < 3.0 {
+                time += 0.01;
+                (at, soon) = frame(&ctx, time, Vec::new());
+            }
+            at
+        };
+        let mut zooms = turned(-1.0);
+        if let Event::MouseWheel { modifiers, .. } = &mut zooms {
+            *modifiers = Modifiers::COMMAND;
+        }
+        assert!((end(vec![zooms, turned(-1.0)]) - notch()).abs() < 0.1);
     }
 
     #[test]

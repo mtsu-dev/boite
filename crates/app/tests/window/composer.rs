@@ -142,10 +142,15 @@ fn a_person_sends_files_and_a_command() {
     window.see("large.bin");
 }
 
-/// Drops a file of the project on the window.
-pub fn give(window: &mut Window, core: &Core, name: &str) {
+/// Drops a file of the project on the window, in one frame.
+pub fn throw(window: &mut Window, core: &Core, name: &str) {
     window.harness.input_mut().dropped_files.push(Arc::new(Dropped(core.folder.join("site").join(name))));
     window.harness.step();
+}
+
+/// The same, and waits until it is there.
+pub fn give(window: &mut Window, core: &Core, name: &str) {
+    throw(window, core, name);
     window.see(&format!("Remove {name}"));
 }
 

@@ -78,17 +78,22 @@ fn state(form: &mut Form, day: &Summary) {
     let middle = place.top() + 22.0;
     let set = form.view.set;
     let line = |text: &str, face, ink| set.line(text, Theme::text(face, TEXT_META, ink), f32::INFINITY);
-    let since = line(words.say(DAY), Face::Text, theme.muted);
-    form.read(pos2(place.left(), middle - since.size().y / 2.0), since, theme.muted);
-    let mut right = place.right();
     // Only the number has the colour: the word beside it says of what.
-    for level in all.into_iter().rev() {
+    let counts = all.map(|level| {
         let said = counted(words, level, count(level));
         let (number, word) = said.rsplit_once(' ').unwrap_or((&said, ""));
         let bright = if level == Level::Error { theme.danger } else { theme.foreground };
         let quiet = if matches!(level, Level::Info | Level::Debug) { theme.subtle } else { theme.muted };
         let (number, word) = (line(number, Face::Title, bright), line(word, Face::Text, quiet));
-        let (tall, wide) = (word.size().y, number.size().x + 4.0 + word.size().x);
+        let wide = number.size().x + 4.0 + word.size().x;
+        (level, said, (number, bright), (word, quiet), wide)
+    });
+    let room = place.width() - counts.iter().map(|(.., wide)| wide + GAP).sum::<f32>();
+    let since = set.line(words.say(DAY), Theme::text(Face::Text, TEXT_META, theme.muted), room.max(0.0));
+    form.read(pos2(place.left(), middle - since.size().y / 2.0), since, theme.muted);
+    let mut right = place.right();
+    for (level, said, (number, bright), (word, quiet), wide) in counts.into_iter().rev() {
+        let tall = word.size().y;
         let ground = Rect::from_min_size(pos2(right - wide, middle - tall / 2.0), vec2(wide, tall));
         let read = form.ui.interact(ground, form.ui.scope_id().with(("count", level as u8)), Sense::hover());
         read.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));

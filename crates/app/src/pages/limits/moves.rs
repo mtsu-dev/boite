@@ -138,8 +138,12 @@ fn list(form: &mut Form, moving: &mut Moving, plan: &Plan) {
         let look = Field { wide: 300.0, secret: true, stays: true, ..Field::default() };
         form.field(words.say(TOKEN), about, "", look);
     });
-    if is_saved && form.switch(words.say(FORGET), "", moving.forgets) {
-        moving.forgets = !moving.forgets;
+    if is_saved {
+        form.part("forget", !is_busy, |form| {
+            if form.switch(words.say(FORGET), "", moving.forgets) {
+                moving.forgets = !moving.forgets;
+            }
+        });
     }
     if let Some(Err(problem)) = moving.sent.and_then(|sent| form.view.store.facts.to::<Move>(sent)) {
         form.note(&words.fill(FAILED, problem), theme.danger);

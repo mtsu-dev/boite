@@ -271,7 +271,7 @@ pub fn join(tx: &mut Tx, turn: TurnId, says: bool) -> Result<()> {
     }
     remember(tx, turn.thread_id, &queued[..count], &turn.id.to_string())?;
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
-    input.queued.drain(..count);
+    input.queued.retain(|item| queued[..count].iter().all(|said| said.id != item.id));
     save(tx, &mut record)
 }
 

@@ -21,6 +21,8 @@ pub(super) struct Marks {
     at: Option<At>,
     /// Which of those that its message shows it is.
     nth: usize,
+    /// What it was counted in: the message as it was, and how it showed.
+    counted: Option<(u64, u64)>,
     /// It is to be brought in view.
     goes: bool,
     /// What was in view the last time, and where.
@@ -79,7 +81,7 @@ impl Timeline {
     pub fn find(&mut self, needle: &[char], at: Option<At>) {
         if self.marks.needle != needle || self.marks.at != at {
             self.marks.goes = at.is_some();
-            (self.marks.needle, self.marks.at) = (needle.to_vec(), at);
+            (self.marks.needle, self.marks.at, self.marks.counted) = (needle.to_vec(), at, None);
             self.retry();
         }
     }
@@ -109,12 +111,16 @@ impl Timeline {
         let Some((id, part, nth)) = self.marks.at else { return };
         let Some(item) = open.item(id) else { return };
         let (message, shapes) = (&open.messages[item], &self.shapes.1);
+        let counted = Some((message.revision, shapes.key(open, item)));
+        if self.marks.counted == counted {
+            return;
+        }
         let before = message.parts.iter().enumerate().take(part).filter(|(part, _)| shapes.draws(open, item, *part));
         let before = before.map(|(_, part)| match part {
             Part::Text(text) => find::places(&said(store, message, text), &self.marks.needle).len(),
             _ => 0,
         });
-        self.marks.nth = before.sum::<usize>() + nth;
+        (self.marks.nth, self.marks.counted) = (before.sum::<usize>() + nth, counted);
     }
 
     pub fn reading(&mut self, open: &Conversation) -> Reading {

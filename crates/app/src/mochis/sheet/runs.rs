@@ -153,7 +153,10 @@ fn allowed(form: &mut Form, here: &Here, config: &Config, more: &mut Picker) {
         let is_own = route.account_id == own.account_id && Some(&route.model) == own.model.as_ref();
         form.part((route.account_id, &route.model), true, |form| {
             if is_own {
-                form.told(&route.name, "", &format!("{} \u{b7} {}", agent(form, route), words.say(ITS_MODEL)), 0.0);
+                // An account that is gone has no agent.
+                let agent = agent(form, route);
+                let said = [&*agent, words.say(ITS_MODEL)].into_iter().filter(|said| !said.is_empty());
+                form.told(&route.name, "", &said.collect::<Vec<_>>().join(" \u{b7} "), 0.0);
             } else if form.does(&route.name, &agent(form, route), words.say(TAKE_OUT)) {
                 let mut config = config.clone();
                 config.allowed_routes.remove(nth);

@@ -9,9 +9,9 @@ mod seen;
 #[path = "tests.rs"]
 mod tests;
 
-use super::{Frame, Head, Reel};
+use super::{Frame, Head, PATIENCE, Reel, SLOW};
 use libloading::Library;
-use seen::{PATIENCE, Pair, SLOW, Source, seen, whole, within};
+use seen::{Pair, Source, seen, whole, within};
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_uint, c_void},
     fs::File,

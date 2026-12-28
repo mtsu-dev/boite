@@ -11,7 +11,7 @@ const MESSAGE: usize = 400;
 /// The line that carries something it found unasked.
 pub const SPOTTED: &str = "[spotted]";
 /// What Markdown can put around the mark.
-const WRAPS: [&str; 4] = ["**", "__", "`", ""];
+const WRAPS: [&str; 6] = ["**", "__", "`", "*", "_", ""];
 
 /// Whether an answer says that there is nothing for its person: it is one short line behind the mark. A report that ends
 /// on the mark, or that goes on under it, is still a report.
@@ -165,6 +165,8 @@ mod tests {
             ("The tray is full.\n\n[quiet] the tray", "The tray is full.\n\nthe tray"),
             ("The tray is full.\n  **[Quiet]**: the tray\n", "The tray is full.\n  the tray\n"),
             ("`[quiet]` marks an empty tray", "marks an empty tray"),
+            ("*[quiet]* the tray", "the tray"),
+            ("_[quiet]_: the tray", "the tray"),
             ("[quiet]", "[quiet]"),
             ("[quiet] one\ntwo", "one\ntwo"),
             // Only the last line signs off, and only at its start.

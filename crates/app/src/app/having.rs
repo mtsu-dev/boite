@@ -245,3 +245,33 @@ fn name(part: &Part) -> String {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::words::Words;
+    use api::MessageId;
+    use std::time::Duration;
+
+    #[test]
+    fn a_film_that_comes_after_its_private_conversation_was_left_leaves_no_file() {
+        let folder = std::env::temp_dir().join(format!("boite-late-film-{}", std::process::id()));
+        let (ctx, thread) = (Context::default(), ThreadId::new());
+        // No core answers there, and no conversation is open.
+        let mut app = App::new(&ctx, folder.clone(), Words::of("en")).unwrap();
+        for private in [true, false] {
+            let which = (MessageId::new(), 0);
+            film::asked(&ctx, which);
+            film::leave(&ctx, private.then_some(&*folder));
+            let path = film::put(&folder, (which, "video/mp4"), |to| to.write_all(b"What it shows")).unwrap();
+            app.hear(&ctx, News::Fetched(thread, which, Want::Film, Ok(Step::There(path.clone()))));
+            let goes = (0..200).any(|_| {
+                std::thread::sleep(Duration::from_millis(if private { 25 } else { 1 }));
+                !path.exists()
+            });
+            assert_eq!(goes, private);
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}

@@ -45,7 +45,7 @@ pub fn inline(
     }
     let films = shared(ui.ctx());
     let mut films = films.lock();
-    let Films { films, known } = &mut *films;
+    let Films { films, known, .. } = &mut *films;
     let film = films.entry(told.of).or_default();
     let pass = ui.ctx().cumulative_pass_nr();
     film.seen = pass;
@@ -80,7 +80,7 @@ pub fn inline(
 pub fn large(ui: &Ui, set: &Setter, rect: Rect, told: &Arc<Told>, orders: &mut Vec<Order>) {
     let films = shared(ui.ctx());
     let mut films = films.lock();
-    let Films { films, known } = &mut *films;
+    let Films { films, known, .. } = &mut *films;
     let film = films.entry(told.of).or_default();
     film.large = ui.ctx().cumulative_pass_nr();
     let corners = CornerRadius::same(RADIUS_LG);
@@ -227,6 +227,7 @@ fn tools(ui: &Ui, set: &Setter, (rect, id): (Rect, Id), (film, told): (&mut Film
     ui.painter().galley(pos2(right, middle - time.size().y / 2.0), time, INK);
     let line = Rect::from_min_max(pos2(button.right() + 10.0, middle - 2.0), pos2(right - 14.0, middle + 2.0));
     if line.width() < 20.0 {
+        film.is_held = false;
         return;
     }
     let inks = (Color32::from_white_alpha(70), INK);

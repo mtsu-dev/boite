@@ -32,6 +32,8 @@ pub enum Heard {
     Kept(Record),
     /// The files a person chose.
     Given(Shown, Vec<Given>),
+    /// Those of a folder.
+    Inside(Shown, Vec<Given>),
     /// What became of a box that was written down, or why the core did not take it.
     Put(Shown, Result<PutAnswer, Problem>),
     Read(Place, Box<Read>),
@@ -103,6 +105,10 @@ impl Composer {
         match heard {
             Heard::Kept(record) => self.drafts.hear(record),
             Heard::Given(shown, given) => self.attach(ctx, link, shown, given),
+            Heard::Inside(shown, given) => {
+                self.folders -= 1;
+                self.attach(ctx, link, shown, given);
+            }
             Heard::Put(shown, answer) => return self.drafts.kept(shown, answer),
             Heard::Read(place, mut read) => {
                 let private = self.drafts.holding(place.1).is_some_and(|written| written.private);
@@ -168,7 +174,8 @@ impl Composer {
             {
                 let folder = folder.clone();
                 let files = move || files::inside(folder).into_iter().map(Given::Path).collect();
-                link.aside(move || Heard::Given(shown, files()).into());
+                self.folders += 1;
+                link.aside(move || Heard::Inside(shown, files()).into());
                 continue;
             }
             let file = File::coming(given.name(), given.is_picture());
@@ -227,25 +234,22 @@ impl Composer {
         }
     }
 
-    /// Has the core keep now all that is written here, and waits until it does: the window goes. Nothing else that is said
-    /// meanwhile is heard.
+    /// Has the core keep now all that is written here with its files, and waits until it does: the window goes.
     pub fn leave_written(&mut self, link: &Link, until: Instant) {
         self.drafts.leave();
+        // Nothing of it is seen any more, and what is seen may be what broke.
+        let ctx = Context::default();
         loop {
             // One that another device changed meanwhile is written down a second time.
             for (shown, params) in self.drafts.due(f64::MAX).0 {
                 link.try_ask::<Put>(params, move |answer| Heard::Put(shown, answer).into());
             }
-            if !self.drafts.waits() {
+            if self.folders == 0 && !self.drafts.waits() && !self.drafts.is_coming() {
                 return;
             }
             let Ok(news) = link.news.recv_timeout(until.saturating_duration_since(Instant::now())) else { return };
             if let News::Box(heard) = news {
-                match *heard {
-                    Heard::Kept(record) => self.drafts.hear(record),
-                    Heard::Put(shown, answer) => drop(self.drafts.kept(shown, answer)),
-                    _ => {}
-                }
+                drop(self.hear(&ctx, link, *heard));
             }
         }
     }
@@ -254,5 +258,28 @@ impl Composer {
     pub fn find(link: &Link, project_id: ProjectId, query: String) {
         let params = FilesParams { project_id, query: query.clone(), limit: Some(FILES) };
         link.ask::<ListFiles>(params, move |found| Heard::Found(project_id, query, found).into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::Desk;
+    use std::{fs, time::Duration};
+
+    #[test]
+    fn a_window_that_closes_waits_for_the_files_of_a_folder() {
+        let folder = std::env::temp_dir().join(format!("boite-given-folder-{}", std::process::id()));
+        fs::create_dir_all(folder.join("doors")).unwrap();
+        fs::write(folder.join("doors/sizes.txt"), "80 by 200").unwrap();
+        // No core answers there: the file is found, and goes no further.
+        let link = Link::new(&Desk::plain(folder.clone()), || {}).unwrap();
+        let mut composer = Composer::default();
+        composer.attach(&Context::default(), &link, Shown::Nothing, vec![Given::Path(folder.join("doors"))]);
+        assert_eq!(composer.folders, 1);
+        composer.leave_written(&link, Instant::now() + Duration::from_secs(5));
+        assert_eq!(composer.folders, 0);
+        drop(link);
+        let _ = fs::remove_dir_all(folder);
     }
 }

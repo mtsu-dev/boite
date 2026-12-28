@@ -251,13 +251,14 @@ test('agent deliverables and file links open in chat on desktop and paired phone
       page = await BrowserPage.launch({ url: mobile ? await mintPairing(core) : pairingUrlOf(core) });
       await page.waitFor('document.querySelector("[data-testid=status-connection]")?.dataset.state === "ready"');
       await page.click(`[data-thread-id="${thread.id}"]`);
-      await page.waitFor('document.querySelector("[data-testid=artifact-download]")');
+      // The capture that the answer links to is shown as well, before what is published after the answer.
+      const pdfDownload = '[data-testid=artifact-download][download="handoff.pdf"]';
+      await page.waitFor(`document.querySelector(${JSON.stringify(pdfDownload)})`);
       if (mobile) await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-      expect(await page.evaluate('document.querySelector("[data-testid=artifact-download]").download')).toBe('handoff.pdf');
       const downloads = join(core.dataDir, mobile ? 'phone-downloads' : 'desktop-downloads');
       mkdirSync(downloads);
       await page.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
-      await page.click('[data-testid=artifact-download]');
+      await page.click(pdfDownload);
       const downloaded = join(downloads, 'handoff.pdf');
       for (const deadline = Date.now() + 10_000; !(existsSync(downloaded) && statSync(downloaded).size === pdf.length) && Date.now() < deadline;) await Bun.sleep(50);
       expect(readFileSync(downloaded).equals(pdf)).toBe(true);

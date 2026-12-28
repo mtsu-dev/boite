@@ -54,10 +54,11 @@ fn a_picture_of_shapes_is_seen_in_its_answer() {
 fn a_picture_of_shapes_is_as_sharp_near() {
     let Some(core) = Core::paced("shapes-near", 0) else { return };
     maps(&core);
-    core.conversation("What it drew", "/run boite attach map.svg\nHere it is.");
+    // Once the turn is over, the map stays under the answer.
+    core.rests(core.conversation("What it drew", "/run boite attach map.svg\nHere it is."));
     let mut window = core.window();
     window.click("What it drew");
-    window.until("the map", |window| place(window, "map.svg").is_some());
+    window.until("the map", |window| place(window, "map.svg").is_some_and(|place| place.size() == vec2(400.0, 200.0)));
     window.hit("the map", |window| place(window, "map.svg"));
     window.see("400 × 200");
     for _ in 0..4 {

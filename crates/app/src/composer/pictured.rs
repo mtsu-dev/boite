@@ -219,8 +219,11 @@ impl Clip {
         }
         let mut to = Vec::new();
         for (number, file) in &self.pictures {
-            written.files.extend(file.again());
-            to.push((*number, written.pictures()));
+            let own = (1..=written.pictures()).find(|own| written.picture(*own).is_some_and(|own| own.is_same(file)));
+            if own.is_none() {
+                written.files.extend(file.again());
+            }
+            to.push((*number, own.unwrap_or(written.pictures())));
         }
         *text =
             numbered::again(text, self.count, |number| to.iter().find(|(old, _)| *old == number).map(|(_, now)| *now));
@@ -250,6 +253,24 @@ mod tests {
         assert!(here.clip.is_none(), "the core in front does not know that picture");
         here.trade(&mut there);
         assert!(here.clip.is_some());
+    }
+
+    #[test]
+    fn a_picture_that_is_there_already_under_another_number_does_not_come_twice() {
+        let [from, to] = boxes();
+        let mut composer = Composer::default();
+        let known = |asset: &str| {
+            let (asset_id, mime_type) = (asset.into(), "image/png".into());
+            File::known(Named { asset_id, kind: Kind::Image, mime_type, name: None })
+        };
+        let written = composer.drafts.of(from);
+        (written.text, written.files) = ("[Image 1]".into(), vec![known("one")]);
+        let clip = clip(written, 0..9).unwrap();
+        let written = composer.drafts.of(to);
+        written.files = vec![known("two"), known("one")];
+        let mut text = clip.text.clone();
+        clip.comes(written, &mut text);
+        assert_eq!((&*text, written.pictures()), ("[Image 2]", 2));
     }
 
     #[test]

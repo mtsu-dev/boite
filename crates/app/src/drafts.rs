@@ -298,6 +298,11 @@ impl Drafts {
         self.boxes.values().any(|written| written.sent.is_some())
     }
 
+    /// Whether a file of a box that is to be written down is not with the core yet.
+    pub fn is_coming(&self) -> bool {
+        self.boxes.values().any(|written| written.asked && !written.answers && written.is_coming())
+    }
+
     /// Whether something is on its way to the core, or soon will be.
     pub fn is_kept_soon(&self) -> bool {
         self.boxes.values().any(|written| written.asked && (written.sent.is_some() || written.due.is_some()))

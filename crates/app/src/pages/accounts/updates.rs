@@ -85,7 +85,7 @@ const fn is_coming(install: Option<&InstallState>) -> bool {
 /// Whether there is a version to say, or something under way. An agent that is not here has nothing to update.
 fn has_updater(agent: &Provider, update: Option<&AgentUpdate>) -> bool {
     let install = agent.install.as_ref();
-    update.is_some_and(|update| update.current.is_some() || update.state != UpdateState::Idle)
+    update.is_some_and(|update| agent.available && update.current.is_some() || update.state != UpdateState::Idle)
         || agent.available && matches!(install, Some(InstallState::Installed { .. }))
         || is_coming(install)
         || matches!(install, Some(InstallState::Failed { .. }))

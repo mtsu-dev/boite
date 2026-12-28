@@ -1,5 +1,4 @@
-//! The films of macOS, read by AVFoundation. It waits as long as it likes, so it is asked on a thread of its own and
-//! left there when it does not answer.
+//! The films of macOS, read by AVFoundation. It waits as long as it likes, so it is asked on a thread of its own.
 
 #![expect(unsafe_code, reason = "the frameworks of the system are declared unsafe; each block says why it is sound")]
 
@@ -9,7 +8,7 @@ mod seen;
 #[path = "tests.rs"]
 mod tests;
 
-use super::{Frame, Head, Reel};
+use super::{Frame, Head, PATIENCE, Reel, apart::Apart};
 use objc2::{
     rc::{Retained, autoreleasepool},
     runtime::AnyObject,
@@ -24,77 +23,20 @@ use objc2_core_video::{
     kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
 };
 use objc2_foundation::{NSDictionary, NSError, NSNumber, NSString, NSURL};
-use seen::{PATIENCE, Pair, SLOW, Source, seen, whole, within};
-use std::{
-    path::{Path, PathBuf},
-    slice,
-    sync::mpsc::{Receiver, Sender, channel},
-    thread,
-};
+use seen::{Pair, Source, seen, whole, within};
+use std::{path::Path, slice, time::Duration};
 
 const UNREAD: &str = "macOS cannot read this film.";
 /// Parts of a second that a place in a film is told in.
 const PARTS: i32 = 1_000_000;
-
-enum Ask {
-    Next,
-    To(f64),
-}
-
-type Told = Result<Option<Frame>, String>;
-
-/// The film as the window has it.
-struct Apart {
-    asks: Sender<Ask>,
-    told: Receiver<Told>,
-    /// Why it gives nothing more: an answer that comes too late is that of another question.
-    lost: Option<String>,
-}
+/// How long the first reader of a film may say nothing, and the one that goes on in its place.
+const STILL: [Duration; 2] = [Duration::from_secs(6), PATIENCE];
 
 pub fn open(path: &Path, most: u32) -> Result<(Head, Box<dyn Reel>), String> {
-    let (asks, asked) = channel();
-    let (tells, told) = channel();
-    let (opens, opened) = channel();
     let path = path.to_path_buf();
-    let reads = move || match autoreleasepool(|_| Film::new(path, most)) {
-        Ok((head, mut film)) => {
-            let _ = opens.send(Ok(head));
-            for ask in asked {
-                if tells.send(autoreleasepool(|_| film.answer(&ask))).is_err() {
-                    break;
-                }
-            }
-        }
-        Err(why) => {
-            let _ = opens.send(Err(why));
-        }
-    };
-    thread::Builder::new().name("film".into()).spawn(reads).map_err(|why| why.to_string())?;
-    let head = opened.recv_timeout(PATIENCE).map_err(|_| SLOW)??;
-    Ok((head, Box::new(Apart { asks, told, lost: None })))
-}
-
-impl Apart {
-    fn ask(&mut self, ask: Ask) -> Told {
-        if let Some(why) = &self.lost {
-            return Err(why.clone());
-        }
-        // One that is gone answers no more, which is seen at once.
-        let _ = self.asks.send(ask);
-        self.told.recv_timeout(PATIENCE).unwrap_or_else(|_| Err(SLOW.into())).inspect_err(|why| {
-            self.lost = Some(why.clone());
-        })
-    }
-}
-
-impl Reel for Apart {
-    fn next(&mut self) -> Told {
-        self.ask(Ask::Next)
-    }
-
-    fn to(&mut self, second: f64) -> Result<(), String> {
-        self.ask(Ask::To(second)).map(|_| ())
-    }
+    let film = move || autoreleasepool(|_| Film::new(&path, most));
+    let (head, film) = Apart::open(film, STILL)?;
+    Ok((head, Box::new(film)))
 }
 
 /// How the points of a film are to be turned to be seen: by quarters, and as in a mirror.
@@ -121,8 +63,8 @@ fn said(error: &NSError) -> String {
 }
 
 impl Film {
-    fn new(path: PathBuf, most: u32) -> Result<(Head, Self), String> {
-        let path = whole(&path)?;
+    fn new(path: &Path, most: u32) -> Result<(Head, Self), String> {
+        let path = whole(path)?;
         let url = NSURL::from_file_path(path).ok_or(UNREAD)?;
         // SAFETY: there are no options, whose kinds could be wrong.
         let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&url, None) };
@@ -149,20 +91,6 @@ impl Film {
             return Err("This film has no picture.".into());
         }
         Ok((head, film))
-    }
-
-    fn answer(&mut self, ask: &Ask) -> Told {
-        if let Ask::To(second) = ask {
-            self.ahead = [None, None];
-            self.ahead = seen(self, *second)?;
-            return Ok(None);
-        }
-        let [first, second] = &mut self.ahead;
-        let shot = match first.take().or_else(|| second.take()) {
-            Some(shot) => Some(shot),
-            None => self.read()?,
-        };
-        shot.map(|(at, shot)| self.frame(at, &shot)).transpose()
     }
 
     /// Copies a picture as it is seen.
@@ -279,6 +207,25 @@ impl Film {
             // SAFETY: it has begun, and is asked nothing after this.
             unsafe { reader.cancelReading() };
         }
+    }
+}
+
+impl Reel for Film {
+    fn next(&mut self) -> Result<Option<Frame>, String> {
+        autoreleasepool(|_| {
+            let [first, second] = &mut self.ahead;
+            let shot = match first.take().or_else(|| second.take()) {
+                Some(shot) => Some(shot),
+                None => self.read()?,
+            };
+            shot.map(|(at, shot)| self.frame(at, &shot)).transpose()
+        })
+    }
+
+    fn to(&mut self, second: f64) -> Result<(), String> {
+        self.ahead = [None, None];
+        self.ahead = autoreleasepool(|_| seen(self, second))?;
+        Ok(())
     }
 }
 

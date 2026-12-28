@@ -11,7 +11,7 @@ use crate::{
     pages::{self, accounts},
     panel::{self, Brought, Saving, Surface},
     pictures, portraits, secret,
-    shown::{Held, Want, film},
+    shown::{Held, Step, Want, film},
     store::{Change, News, Said},
     whip,
 };
@@ -268,6 +268,8 @@ impl App {
             News::Page(address) => self.browse(ctx, &address),
             News::Web(page, event) => drop(self.surfed(ctx, &page, &event)),
             News::Framed(thread, which, served) => drop(self.framed(thread, which, served)),
+            // Its conversation may be left, where what was private leaves no file.
+            News::Fetched(_, which, Want::Film, Ok(Step::There(path))) => film::came(ctx, which, Ok(path)),
             News::Fetched(thread, which, want, Ok(step)) => drop(self.had(ctx, thread, which, want, step)),
             News::Fetched(_, which, Want::Film, Err(why)) => film::came(ctx, which, Err(why)),
             News::Fetched(thread, which, want, Err(why)) => {

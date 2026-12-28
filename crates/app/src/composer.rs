@@ -85,6 +85,8 @@ pub struct Composer {
     /// Where the card of a question was the last time.
     card: Option<Rect>,
     walk: Option<Walk>,
+    /// Given ones that are still being read for their files.
+    pub folders: usize,
     /// What was copied out of a box with its pictures.
     clip: Option<Clip>,
     /// The file whose name the pointer is over.
@@ -138,6 +140,7 @@ impl Composer {
     /// What is written on each machine stays there.
     pub fn trade(&mut self, other: &mut Self) {
         mem::swap(&mut self.drafts, &mut other.drafts);
+        mem::swap(&mut self.folders, &mut other.folders);
         mem::swap(&mut self.asked, &mut other.asked);
         mem::swap(&mut self.secret, &mut other.secret);
         mem::swap(&mut self.aside, &mut other.aside);

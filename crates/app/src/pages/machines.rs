@@ -312,8 +312,14 @@ fn join(form: &mut Form) {
         form.about(words.say(JOIN_HINT));
         form.lock(held);
         // The field and its button are one line, as long as there is room for the name before them.
-        let (wide, room) = (button_wide(set, does), (form.wide() - 240.0).clamp(200.0, 480.0));
-        let rect = form.line(name, "", room);
+        let (wide, room) = (button_wide(set, does), form.wide() - 240.0);
+        let rect = if room < 200.0 {
+            form.line(name, "", 0.0);
+            let under = form.more(16.0 + CONTROL);
+            under.with_max_y(under.bottom() - 16.0)
+        } else {
+            form.line(name, "", room.min(480.0))
+        };
         let place = Rect::from_center_size(rect.center(), vec2(rect.width(), CONTROL));
         let look = Field { secret: true, stays: true, ..Field::default() };
         let entered = form.write(place.with_max_x(place.right() - wide - 8.0), name, "", look).is_some();
