@@ -2390,8 +2390,8 @@ the current agent and a deadline closes an unresponsive process. A change of
 permission or account starts a new process. [Context](context.md) covers
 checkpoints and the compaction engine.
 
-Only Douane can supply this agent. `gateway/dsh/sources.rs` builds its
-list from `GET /v1/models`: the DeepSeek models from V4 on, the newest
+Only Douane can supply this agent. `crates/core/src/gateway/dsh/sources.rs`
+builds its list from `GET /v1/models`: the DeepSeek models from V4 on, the newest
 checkpoint of each line per route, `:tee` twins and `-latest` aliases left
 out. A row's name ends with who serves it (`dshSourceName`). Its levels are the
 row's own among off, low, high and max, or all four when the row lists no way
