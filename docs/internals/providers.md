@@ -2390,8 +2390,8 @@ the current agent and a deadline closes an unresponsive process. A change of
 permission or account starts a new process. [Context](context.md) covers
 checkpoints and the compaction engine.
 
-Only Douane can supply this agent. `subscription-proxy/dsh-sources.ts` builds
-its list from `GET /v1/models`: the DeepSeek models from V4 on, the newest
+Only Douane can supply this agent. `gateway/dsh/sources.rs` builds its
+list from `GET /v1/models`: the DeepSeek models from V4 on, the newest
 checkpoint of each line per route, `:tee` twins and `-latest` aliases left
 out. A row's name ends with who serves it (`dshSourceName`). Its levels are the
 row's own among off, low, high and max, or all four when the row lists no way
@@ -2407,9 +2407,9 @@ Auto only when `GET /v1/models` has that row. Every other `auto/deepseek-v*`
 row is an Auto kept to one version, such as `auto/deepseek-v4.1-flash-1214`:
 Boite lists them all after Auto, newest first, so a new version needs only an
 `[auto_models]` entry in Douane. `auto/deepseek-flash` is the default, else the
-newest Flash Auto, else a Flash of the first subscription that has one. Before that list is read, the default is
-OpenCode Go. Douane moves a refused request to the next
-source and keeps a conversation on the one that answered. The relay sends one
+newest Flash Auto, else a Flash of the first subscription that has one. Before
+that list is read, the default is OpenCode Go. Douane moves a refused request
+to the next source and keeps a conversation on the one that answered. The relay sends one
 request, reads the source from the `x-douane-source` response header and logs
 it as `dsh: source=<source>`. `DSH_AUTO_POOLS` names the pools of
 the quota rows of an Auto without listed sources and sorts the list. It does
