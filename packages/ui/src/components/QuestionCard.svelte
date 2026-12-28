@@ -133,8 +133,8 @@
     const total = card ? parseFloat(getComputedStyle(card).maxHeight) : NaN;
     if (!card || !Number.isFinite(total)) return cap;
     // scrollHeight counts the card whole while its arrival still squeezes it.
-    // The text under the question scrolls first, so only what it keeps counts.
-    const gives = body ? Math.max(0, body.clientHeight - BODY_KEEPS) : 0;
+    // The text under the question scrolls first, so only what it keeps counts, even once the card squeezed it to less.
+    const gives = body ? body.clientHeight - Math.min(body.scrollHeight, BODY_KEEPS) : 0;
     const around = card.scrollHeight - node.clientHeight - gives + MORE_LINE;
     const room = Math.max(96, total - around);
     return Number.isFinite(cap) ? Math.min(cap, room) : room;

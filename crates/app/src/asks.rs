@@ -154,6 +154,9 @@ fn card(
 /// How high the line is that says which subagent asks, over its question.
 pub const BY: f32 = 30.0;
 
+/// What the sign before a question and the button that folds its card, at its two ends, take of its width.
+const BESIDE: f32 = 86.0;
+
 /// What explains a question, under it, and the room it has on its card: past that it scrolls.
 pub struct Body {
     pub sheet: Sheet,
@@ -172,7 +175,7 @@ pub fn question(
 ) -> (Sheet, Option<Body>) {
     let theme = set.theme;
     let told = told::cut(&asked.text);
-    let title = set.text(told.head, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), width - 80.0);
+    let title = set.text(told.head, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), width - BESIDE);
     let mut sheet = Sheet::default();
     let mut top = 0.0;
     if let Some(of) = of {
@@ -196,7 +199,7 @@ pub fn question(
     let window = set.ctx.content_rect().height();
     // A title that is a text of its own scrolls with the rest, beside the button that folds the card.
     let is_long = title.size().y > body_room(window, top + choices.size.y);
-    let wide = width - if is_long { 80.0 } else { 52.0 };
+    let wide = width - if is_long { BESIDE } else { 52.0 };
     let explains =
         (!told.body.is_empty()).then(|| markdown::prose(set, &told.body, wide, theme.foreground, &mut Vec::new()));
     let mut below = top;
@@ -214,7 +217,8 @@ pub fn question(
     let body = under.map(|sheet| {
         let from = if is_long { below } else { below + 6.0 };
         let tall = body_room(window, from + choices.size.y).min(sheet.size.y);
-        Body { sheet, room: Rect::from_min_max(pos2(38.0, from), pos2(width - 4.0, from + tall)) }
+        let right = width - if is_long { BESIDE - 38.0 } else { 4.0 };
+        Body { sheet, room: Rect::from_min_max(pos2(38.0, from), pos2(right, from + tall)) }
     });
     let below = body.as_ref().map_or(below, |body| body.room.bottom());
     // The buttons alone stand closer to it than choices do.

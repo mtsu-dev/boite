@@ -1,6 +1,6 @@
 //! What became of what an agent asked: a line with its sign, and the question behind it once it has its answer.
 
-use super::Scene;
+use super::{Laid, Scene};
 use crate::{
     app::Order,
     asks,
@@ -56,7 +56,7 @@ pub fn permission(set: &Setter, verdict: Verdict, tool: &str, width: f32) -> She
 }
 
 /// A question that no longer waits.
-pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f32) -> Option<Sheet> {
+pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f32, laid: &mut Laid) -> Option<Sheet> {
     let (set, theme, words) = (scene.set, scene.set.theme, scene.set.words);
     let part = &message.parts[index];
     let sign = (icon::ASKS, theme.subtle);
@@ -100,9 +100,10 @@ pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f3
         let told::Told { head, body } = told::cut(text);
         put(&mut sheet, &head, Face::Medium);
         if !body.is_empty() {
-            let (from, tier) = (None, Tier::Plan);
+            let (from, tier) = (Some((message.head.id, index)), Tier::Plan);
             let told = markdown::Told { from, folds: scene.folds, streams: false, begins: false, tier, files: true };
-            let body = markdown::answer(set, &body, width - LEFT, theme.foreground, &mut Vec::new(), Some(&told));
+            let known = laid.prose.entry(index).or_default();
+            let body = markdown::answer(set, &body, width - LEFT, theme.foreground, known, Some(&told));
             let top = sheet.size.y + 6.0;
             sheet.place(&body, vec2(LEFT, top));
             sheet.size.y = top + body.size.y + 4.0;

@@ -375,7 +375,7 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
         Part::WindowConsent(asked) => event(set, &asks::looked(set.words, asked)?, width),
         Part::WindowCapture(taken) => captured::card(set, taken, from, width),
         Part::Council { topic, .. } => event(set, &set.words.fill(COUNCIL, topic), width),
-        Part::Question { .. } => asked::question(scene, message, index, width)?,
+        Part::Question { .. } => asked::question(scene, message, index, width, laid)?,
         part @ Part::SecretRequest { .. } => secret::line(set, scene.store, part, width)?,
         // What waits has its own card.
         _ => return None,

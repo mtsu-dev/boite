@@ -279,13 +279,14 @@ impl Composer {
         let from = rect.min + vec2(0.0, pager);
         if let Some((thread, _, question)) = card {
             self.card = Some(rect.with_max_y(rect.top() + deck_tall));
-            self.fold(ui, view, (thread, question, answers), (from, rect.width()));
             if let Some(asks::Body { sheet, room }) = body {
                 let room = room.translate(from.to_vec2());
                 if above::unfolded(ui, &format!("body {}", question.id), &sheet, room, orders) {
                     cut::foot(ui, room, theme.seen(ui.ctx(), Ground::Box, room.left_bottom()));
                 }
             }
+            // Over what is scrolled, which begins beside it.
+            self.fold(ui, view, (thread, question, answers), (from, rect.width()));
         }
         if under > 0.0 {
             let room = Rect::from_min_size(rect.min + vec2(0.0, deck_tall), vec2(rect.width() - 4.0, under));

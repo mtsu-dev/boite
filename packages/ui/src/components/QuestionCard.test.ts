@@ -558,6 +558,42 @@ function layout(room: string, squeezed: number) {
   ];
 }
 
+test('the text under a question keeps three lines in sight once its card squeezed it, and the choices give the rest', () => {
+  // A card of 400 px holds a head and a pair of 60 px, eight rows of 40 px, and a text that the browser shrank to nothing first.
+  const card = document.createElement('div');
+  card.dataset.testid = 'thread-decision';
+  document.body.append(card);
+  const tall = (options: number, body: number) => function (this: HTMLElement) {
+    return this.classList.contains('options') ? options : this.classList.contains('body') ? body : this === card ? 400 : 0;
+  };
+  const computed = window.getComputedStyle;
+  const restore = [
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element) => element === card ? ({ maxHeight: '400px' } as CSSStyleDeclaration) : computed(element)),
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(tall(320, 600)),
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(tall(340, 0)),
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const top = (this as HTMLElement).dataset.option ? Array.from(this.parentElement!.children).indexOf(this) * 40 : 0;
+      return { top, bottom: top + 40, left: 0, right: 300, width: 300, height: 40, x: 0, y: top, toJSON() {} } as DOMRect;
+    })
+  ];
+  try {
+    const explains = createRawSnippet((body: () => string) => ({ render: () => `<p>${body()}</p>` }));
+    running = mount(QuestionCard, {
+      target: card,
+      props: {
+        text: 'Which one?\n\nA long text.', explains,
+        options: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => ({ id, label: id.toUpperCase() })),
+        allowText: true, multiple: false, answer: null, pending: true, docked: true, submit: () => true
+      }
+    });
+    flushSync();
+    // 400 less 60, the 36 px of the count and the 80 px that the text keeps: 224 px, five whole rows.
+    expect(query<HTMLElement>('.options').style.maxHeight).toBe('200px');
+  } finally {
+    for (const spy of restore) spy.mockRestore();
+  }
+});
+
 test('a docked list taller than its room stops under its last whole row, counts the rest, and the line scrolls to the first of them', () => {
   // A 100 px room holds two 40 px rows whole: the list ends at 80 px, never on half of the third.
   const restore = layout('100px', 100);
