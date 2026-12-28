@@ -27,8 +27,8 @@ export function gatewayQuotas(ctx: FakeContext): SubscriptionProxyQuotas {
   if (!proxy?.enabled) return { status: 'off', providers: [], updatedAt: null, checkedAt: null, error: null };
   if (proxy.kind !== 'douane') return { status: 'unsupported', providers: [], updatedAt: null, checkedAt: null, error: null };
   const now = Date.now();
-  const window = (id: string, label: string, usedPercent: number, hours: number, outsidePercent?: number): QuotaWindow =>
-    ({ id, label, usedPercent, resetsAt: now + hours * 3600_000, ...(outsidePercent === undefined ? {} : { outsidePercent }) });
+  const window = (id: string, label: string, usedPercent: number, hours: number | null, outsidePercent?: number): QuotaWindow =>
+    ({ id, label, usedPercent, resetsAt: hours === null ? null : now + hours * 3600_000, ...(outsidePercent === undefined ? {} : { outsidePercent }) });
   const entry = (id: string, label: string, plan: string | null, windows: QuotaWindow[], more: Partial<GatewayQuotaEntry> = {}): GatewayQuotaEntry =>
     ({ id, label, plan, accounts: 1, status: 'ready', error: null, updatedAt: now, windows, credits: [], ...more });
   return { status: 'ready', nativeMuse: true, updatedAt: now, checkedAt: now, error: null, providers: [
@@ -58,6 +58,10 @@ export function gatewayQuotas(ctx: FakeContext): SubscriptionProxyQuotas {
         { id: 'openrouter-budget', label: 'Effective budget', unit: 'USD', remaining: 3.2, limit: 20, used: 16.8, resetsAt: now + 9 * 24 * 3600_000 },
         { id: 'openrouter-free-daily', label: 'Free models daily', unit: 'requests', remaining: 950, limit: 1000, used: 50, resetsAt: now + 7 * 3600_000 },
       ] }),
+    ] },
+    // A plan reached with an API key: its limits come without a reset date.
+    { providerId: 'nexus', name: 'Nexus', display: 'accounts', entries: [
+      entry('nexus-1', 'Nexus · studio key', null, [window('nexus-five-hour', '5 hours', 45, null), window('nexus-monthly', 'Monthly', 82, null)]),
     ] },
   ] };
 }
