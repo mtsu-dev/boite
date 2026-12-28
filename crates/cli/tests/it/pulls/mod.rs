@@ -71,12 +71,13 @@ impl GitHub {
     }
 
     fn show_as(&self, name: &str, pull: &Value) {
-        let found = json!({ "data": { "viewer": { "login": "ada" }, "repository": { "pullRequest": pull } } });
+        let found = json!({ "data": { "viewer": { "login": "ada" }, "repository": {
+            "defaultBranchRef": { "name": "main" }, "pullRequest": pull } } });
         self.answer(&format!("{name}.json"), &found.to_string());
     }
 
     /// What it was asked since the last time. The file only grows: a question may come as it is read.
-    fn asked(&self) -> Vec<String> {
+    pub fn asked(&self) -> Vec<String> {
         let all = fs::read_to_string(self.0.join("asked")).unwrap();
         let asked: Vec<_> = all.lines().skip(self.1.get()).map(str::to_string).collect();
         self.1.set(self.1.get() + asked.len());
@@ -105,7 +106,7 @@ pub async fn link(core: &Core, thread: ThreadId, number: u32) {
 }
 
 /// A project that is on GitHub.
-async fn repository(core: &Core, folder: &Folder) -> Project {
+pub async fn repository(core: &Core, folder: &Folder) -> Project {
     let path = folder.path().join("project");
     git(&path, &["init", "-q"]);
     git(&path, &["commit", "-q", "--allow-empty", "-m", "first"]);
@@ -114,7 +115,7 @@ async fn repository(core: &Core, folder: &Folder) -> Project {
 }
 
 /// A conversation in a worktree of its own.
-async fn own_branch(core: &Core, project: &Project, branch: &str) -> Thread {
+pub async fn own_branch(core: &Core, project: &Project, branch: &str) -> Thread {
     let accounts = core.ask::<api::accounts::List>(json!({})).await;
     let account = accounts.iter().find(|account| account.provider_id == "echo").unwrap().id;
     let params = json!({ "projectId": project.id, "providerId": "echo", "accountId": account, "subscribe": true,
@@ -129,7 +130,7 @@ pub fn failed(name: &str) -> Value {
 }
 
 /// Has every timer of a kind end now. A core that is asked for something later looks at them all.
-async fn fire(core: &Core, folder: &Folder, thread: ThreadId, kind: &str) {
+pub async fn fire(core: &Core, folder: &Folder, thread: ThreadId, kind: &str) {
     let due = format!("UPDATE timers SET at = 0 WHERE what LIKE '{{\"{kind}\"%'");
     folder.journal().execute(&due, []).unwrap();
     for until in [Some(api::Time::now() + Duration::from_secs(3600)), None] {

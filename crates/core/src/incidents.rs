@@ -5,6 +5,9 @@
 //! than the last.
 
 mod change;
+mod fixes;
+
+pub use fixes::{due, merged};
 
 use crate::{
     Caller,
@@ -16,15 +19,16 @@ use crate::{
     server,
     settings::settings,
     store::{Db, Row, Tx},
+    talk,
     veil::mask,
     words,
 };
 use api::{
     ProjectId, ThreadId,
     incidents::{
-        Action, Actor, ActorKind, Changed, Counts, Create, CreateParams, Created, Incident, IncidentStatus, LEFT_OPEN,
-        LISTED, LONGEST_BODY, LONGEST_NOTE, LONGEST_TITLE, List, ListParams, Listed, Priority, SHORTEST_RESOLUTION,
-        Scope, TAGS, Update, UpdateParams,
+        Action, Actor, ActorKind, Changed, Counts, Create, CreateParams, Created, Fix, Incident, IncidentStatus,
+        LEFT_OPEN, LISTED, LONGEST_BODY, LONGEST_NOTE, LONGEST_TITLE, List, ListParams, Listed, Priority,
+        SHORTEST_RESOLUTION, Scope, TAGS, Update, UpdateParams,
     },
     projects::Project,
     threads::Thread,
@@ -47,6 +51,7 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<List>(|view, asked| list(view, view.caller, asked));
     routes.write::<Create>(create);
     routes.write::<Update>(update);
+    routes.call::<Fix, _>(fixes::fix);
 }
 
 /// What the journal calls an incident: its number alone says little.
@@ -115,8 +120,25 @@ fn project(db: &Db, caller: Caller, Scope { thread_id, project_id }: Scope) -> R
     }
 }
 
-/// Who asks, as others will read it.
-fn actor(tx: &Tx) -> Result<Actor> {
+/// The same for what an agent may leave in another project than its own, and whether it is another: then it reads
+/// nothing of it. It reaches the projects whose conversations it may write to.
+fn place(db: &Db, caller: Caller, scope: Scope) -> Result<(ProjectId, bool)> {
+    let (Caller::Agent(thread), Some(named)) = (caller, scope.project_id) else {
+        return Ok((project(db, caller, scope)?, false));
+    };
+    let is_own = db.get::<Thread>(thread)?.project_id == Some(named);
+    if is_own || !settings(db)?.incidents || mochis::of_thread(db, thread)?.is_some() {
+        return Ok((project(db, caller, scope)?, false));
+    }
+    talk::may_leave(db, thread)?;
+    if !triggers::is_open(db, named)? {
+        refuse!("incidents: {named} is no project at work here; boite projects lists them");
+    }
+    Ok((named, true))
+}
+
+/// Who asks, as others will read it. Those of another project do not read what its conversation is called.
+fn actor(tx: &Tx, is_far: bool) -> Result<Actor> {
     let of = |kind, label: &str| Actor { kind, label: label.into(), thread_id: None, model: None, device_id: None };
     Ok(match tx.caller {
         Caller::Core | Caller::Owner => of(ActorKind::Owner, "Owner"),
@@ -131,7 +153,11 @@ fn actor(tx: &Tx) -> Result<Actor> {
             let Thread { title, provider_id, model, .. } = tx.get(thread)?;
             let model = [Some(provider_id), model].into_iter().flatten().filter(|name| !name.is_empty());
             let model = Some(model.collect::<Vec<_>>().join("/")).filter(|model| !model.is_empty());
-            let label = if title.is_empty() { "Agent" } else { &title };
+            let label = match &*title {
+                _ if is_far => "Agent of another project",
+                "" => "Agent",
+                title => title,
+            };
             Actor { thread_id: Some(thread), model, ..of(ActorKind::Agent, label) }
         }
     })
@@ -188,29 +214,63 @@ fn took_part(incident: &Incident, thread: ThreadId) -> bool {
 
 fn create(tx: &mut Tx, asked: CreateParams) -> Result<Created> {
     let (caller, now) = (tx.caller, tx.now);
-    let project_id = project(tx, caller, asked.scope)?;
-    let actor = actor(tx)?;
+    let (project_id, is_far) = place(tx, caller, asked.scope)?;
+    let actor = actor(tx, is_far)?;
     let title = title(&asked.title)?;
     let body = asked.body.map_or_else(|| Ok(String::new()), |body| text(&body, "body", LONGEST_BODY))?;
     let tags = asked.tags.as_deref().map(tags).transpose()?.unwrap_or_default();
     let fingerprint = asked.fingerprint.map(|it| needed(&it, "fingerprint", LONGEST_FINGERPRINT)).transpose()?;
     let priority = asked.priority.unwrap_or_default();
 
+    // As its reporter said it.
+    let reported = |id| {
+        let mut incident = Incident {
+            id,
+            project_id,
+            thread_id: asked.scope.thread_id,
+            title: title.clone(),
+            body: body.clone(),
+            status: IncidentStatus::Open,
+            priority,
+            tags: tags.clone(),
+            machine: server::machine_name(),
+            reporter: actor.clone(),
+            resolver_thread_ids: vec![],
+            assignee: None,
+            resolution: None,
+            fix: None,
+            reports: 1,
+            fingerprint: fingerprint.clone(),
+            created_at: now,
+            updated_at: now,
+            resolved_at: None,
+            history: vec![],
+        };
+        let mut first = Change::new(now, actor.clone(), &mut incident);
+        first.add(Action::Created, None, Some(format!("{priority:?}")), None);
+        incident
+    };
+
     let open = tx.rows::<Incident>("WHERE project = ?1 AND status <> 'resolved'", [project_id])?;
     let (count, wanted) = (open.len(), key(&title, fingerprint.as_deref()));
     if let Some(mut same) = open.into_iter().find(|it| key(&it.title, it.fingerprint.as_deref()) == wanted) {
         same.reports += 1;
         let glimpse = Some(words::start(&body, GLIMPSE)).filter(|body| !body.is_empty());
-        let mut change = Change { now, actor, incident: &mut same, last: None };
+        let mut change = Change::new(now, actor.clone(), &mut same);
         change.add(Action::ReportedAgain, None, None, glimpse);
         if priority < change.incident.priority {
             change.prioritise(priority);
         }
-        let fresh: Vec<_> = tags.into_iter().filter(|tag| !same.tags.contains(tag)).collect();
+        let fresh: Vec<_> = tags.iter().filter(|tag| !same.tags.contains(tag)).cloned().collect();
         same.tags.extend(fresh);
         same.tags.truncate(TAGS);
         save(tx, &same, Action::ReportedAgain, true)?;
-        return Ok(Created { incident: same, duplicate: true });
+        // What was there is for its own project to read.
+        let incident = if is_far { reported(same.id) } else { same };
+        return Ok(Created { incident, duplicate: true });
+    }
+    if is_far && count >= LEFT_OPEN {
+        refuse!("that project holds as many open incidents as agents may report");
     }
     if caller.is_agent() && count >= LEFT_OPEN {
         refuse!(
@@ -219,29 +279,7 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Created> {
         );
     }
     let last = tx.one::<Option<u32>>("SELECT max(number) FROM incidents WHERE project = ?1", [project_id])?.flatten();
-    let mut incident = Incident {
-        id: last.unwrap_or(0) + 1,
-        project_id,
-        thread_id: asked.scope.thread_id,
-        title,
-        body,
-        status: IncidentStatus::Open,
-        priority,
-        tags,
-        machine: server::machine_name(),
-        reporter: actor.clone(),
-        resolver_thread_ids: vec![],
-        assignee: None,
-        resolution: None,
-        reports: 1,
-        fingerprint,
-        created_at: now,
-        updated_at: now,
-        resolved_at: None,
-        history: vec![],
-    };
-    let mut first = Change { now, actor, incident: &mut incident, last: None };
-    first.add(Action::Created, None, Some(format!("{priority:?}")), None);
+    let incident = reported(last.unwrap_or(0) + 1);
     save(tx, &incident, Action::Created, true)?;
     Ok(Created { incident, duplicate: false })
 }
@@ -256,7 +294,7 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Incident> {
     let was = incident.status;
     check(&incident, &asked, resolution.as_deref())?;
 
-    let mut change = Change { now: tx.now, actor: actor(tx)?, incident: &mut incident, last: None };
+    let mut change = Change::new(tx.now, actor(tx, false)?, &mut incident);
     if let Some(title) = asked.title.as_deref().map(title).transpose()?.filter(|it| *it != change.incident.title) {
         let old = replace(&mut change.incident.title, title);
         change.add(Action::Edited, Some(old), Some("title".into()), None);

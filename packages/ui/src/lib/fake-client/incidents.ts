@@ -3,7 +3,7 @@
  * one list per project, numbered from 1, refused while the `incidents` setting
  * is off. Who acts is read from the caller, never from the params.
  */
-import { incidentParticipation, incidentWindow } from '@boite/contracts';
+import { incidentParticipation, incidentWindow, reachRefusal } from '@boite/contracts';
 import type { Incident, IncidentAction, IncidentActor, IncidentScope, IncidentsRpcMethods, IncidentStatus, ProjectId } from '@boite/contracts';
 import { mochiWorksIn } from './checks';
 import { refusal } from './shared';
@@ -51,8 +51,19 @@ function scopeOf(ctx: FakeContext, scope: IncidentScope): { projectId: ProjectId
   return { projectId: scope.projectId, threadId: null };
 }
 
-function actorOf(ctx: FakeContext, threadId: string | null): IncidentActor {
-  if (ctx.bus.principal === 'agent' && threadId) return { kind: 'agent', label: ctx.threads.get(threadId)?.title ?? 'Agent', threadId };
+/** The same for what an agent may leave in another project, of which it reads nothing. */
+function placeOf(ctx: FakeContext, scope: IncidentScope): { projectId: ProjectId; threadId: string | null; far: boolean } {
+  const own = scope.threadId ? ctx.thread(scope.threadId).projectId : null;
+  if (ctx.bus.principal !== 'agent' || !scope.threadId || ctx.agentThreadId !== scope.threadId || !own || !scope.projectId || scope.projectId === own) {
+    return { ...scopeOf(ctx, scope), far: false };
+  }
+  if (ctx.settingsInForce().coordinationReach === 'project') throw refusal(reachRefusal('project', 'machine'));
+  if (!mochiWorksIn(ctx, scope.projectId)) throw refusal('projectId: no project at work here');
+  return { projectId: scope.projectId, threadId: scope.threadId, far: true };
+}
+
+function actorOf(ctx: FakeContext, threadId: string | null, far = false): IncidentActor {
+  if (ctx.bus.principal === 'agent' && threadId) return { kind: 'agent', label: far ? 'Agent of another project' : ctx.threads.get(threadId)?.title ?? 'Agent', threadId };
   if (ctx.bus.principal === 'session') return { kind: 'device', label: 'Phone' };
   return { kind: 'owner', label: 'Owner' };
 }
@@ -88,31 +99,50 @@ export function incidentMethods(ctx: FakeContext): Methods {
     },
     'incidents.create': async (params) => {
       ensureOn(ctx);
-      const { projectId, threadId } = scopeOf(ctx, params);
+      const { projectId, threadId, far } = placeOf(ctx, params);
       const title = params.title?.trim() ?? '';
       if (!title || title.length > 200) throw refusal('title: expected 1 to 200 characters');
       const list = register(ctx, projectId);
       const key = params.fingerprint ?? title.toLowerCase().replace(/\s+/g, ' ');
       const at = ctx.now();
-      const actor = actorOf(ctx, threadId);
+      const actor = actorOf(ctx, threadId, far);
+      const incident = (id: number): Incident => ({
+        id, projectId, threadId, title, body: params.body?.trim() ?? '', status: 'open', priority: params.priority ?? 'P2', tags: tagsOf(params.tags),
+        machine: ctx.identity.name, reporter: actor, assignee: null, resolution: null, reports: 1,
+        ...(params.fingerprint ? { fingerprint: params.fingerprint } : {}),
+        createdAt: at, updatedAt: at, resolvedAt: null, history: [{ at, actor, action: 'created' }]
+      });
       const same = list.find((one) => one.status !== 'resolved' && (one.fingerprint ?? one.title.toLowerCase().replace(/\s+/g, ' ')) === key);
       if (same) {
         same.reports++;
         same.updatedAt = at;
         same.history.push({ at, actor, action: 'reported-again' });
         emit(ctx, same, 'reported-again');
-        return { incident: structuredClone(same), duplicate: true };
+        return { incident: far ? incident(same.id) : structuredClone(same), duplicate: true };
       }
-      const incident: Incident = {
-        id: list.reduce((top, one) => Math.max(top, one.id), 0) + 1,
-        projectId, threadId, title, body: params.body?.trim() ?? '', status: 'open', priority: params.priority ?? 'P2', tags: tagsOf(params.tags),
-        machine: ctx.identity.name, reporter: actor, assignee: null, resolution: null, reports: 1,
-        ...(params.fingerprint ? { fingerprint: params.fingerprint } : {}),
-        createdAt: at, updatedAt: at, resolvedAt: null, history: [{ at, actor, action: 'created' }]
-      };
-      list.push(incident);
-      emit(ctx, incident, 'created');
-      return { incident: structuredClone(incident), duplicate: false };
+      const created = incident(list.reduce((top, one) => Math.max(top, one.id), 0) + 1);
+      list.push(created);
+      emit(ctx, created, 'created');
+      return { incident: structuredClone(created), duplicate: false };
+    },
+    'incidents.fix': async (params) => {
+      ensureOn(ctx);
+      const { projectId, threadId, far } = placeOf(ctx, params);
+      const incident = register(ctx, projectId).find((one) => one.id === params.incidentId);
+      if (!incident) throw ctx.notFound('incident', String(params.incidentId));
+      if (incident.status === 'resolved') throw refusal(`incidents: !${incident.id} is resolved already`);
+      if (!/^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/[1-9]\d*$/.test(params.url)) throw refusal('pull request url must be https://host/owner/repository/pull/number');
+      const at = ctx.now();
+      const by = actorOf(ctx, threadId, far);
+      // Nothing is ever merged here.
+      const known = incident.fix?.url === params.url;
+      incident.fix = { url: params.url, by, at };
+      if (!known) {
+        incident.updatedAt = at;
+        incident.history.push({ at, actor: by, action: 'note', note: `Fixed by ${params.url}: its merge into main closes this.` });
+        emit(ctx, incident, 'note');
+      }
+      return { incidentId: incident.id, url: params.url, base: 'main', closed: false };
     },
     'incidents.update': async (params) => {
       ensureOn(ctx);
@@ -128,6 +158,7 @@ export function incidentMethods(ctx: FakeContext): Methods {
         incident.status = 'resolved';
         if (actor.kind === 'agent' && actor.threadId) incident.resolverThreadIds = [...new Set([...(incident.resolverThreadIds ?? []), actor.threadId])];
         incident.resolution = { text, by: actor, at };
+        delete incident.fix;
         incident.resolvedAt = at;
         change = 'resolved';
         incident.history.push({ at, actor, action: 'resolved', note: text });

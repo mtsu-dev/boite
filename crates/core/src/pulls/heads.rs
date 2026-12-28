@@ -3,7 +3,7 @@
 use super::{
     Pulls,
     address::{Address, Repository},
-    best, github, page, remote,
+    best, github, page, repository,
 };
 use crate::{
     App,
@@ -62,7 +62,7 @@ pub async fn merged(
     branch: Option<&str>,
     commit: &str,
 ) -> Option<MergedIn> {
-    let repository = app.pulls.remotes.keep(project.id, super::REMOTE, remote(app, project.id)).await.ok()??;
+    let repository = repository(app, project.id).await.ok()??;
     let links = match thread {
         Some(thread) => app.read(|view| Pulls::of(view, thread)).ok()?.links,
         None => vec![],

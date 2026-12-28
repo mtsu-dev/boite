@@ -6,11 +6,11 @@ mod whole;
 pub use whole::{read, review};
 
 use super::address::{Address, Repository};
-use crate::{error::Error, policy, words};
+use crate::{error::Error, outside, policy, words};
 use api::{
     Time,
     policy::Rule,
-    pulls::{LinkedPullRequest, PauseReason},
+    pulls::{LinkedPullRequest, PauseReason, PullState},
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -89,6 +89,34 @@ pub async fn one(address: &Address) -> Answer<Pull> {
     );
     let found = ask(&address.repository, &query, &[], &[("number", address.number.to_string())]).await?;
     pull(&found["repository"]["pullRequest"], at).ok_or_else(|| missing(address))
+}
+
+/// What there is to know of it for what its merge puts an end to.
+#[derive(Clone, Debug)]
+pub struct Merge {
+    pub url: String,
+    pub state: PullState,
+    pub base: String,
+    /// The branch that the repository goes by.
+    pub default: String,
+    pub at: Time,
+}
+
+pub async fn merge(address: &Address) -> Answer<Merge> {
+    let query = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
+                 defaultBranchRef { name } pullRequest(number: $number) { url state baseRefName mergedAt } } }";
+    let found = ask(&address.repository, query, &[], &[("number", address.number.to_string())]).await?;
+    let (repository, pull) = (&found["repository"], &found["repository"]["pullRequest"]);
+    let read = || {
+        Some(Merge {
+            url: pull["url"].as_str()?.into(),
+            state: api::from_value(&pull["state"]).ok()?,
+            base: pull["baseRefName"].as_str()?.into(),
+            default: repository["defaultBranchRef"]["name"].as_str()?.into(),
+            at: outside::moment(pull["mergedAt"].as_str().unwrap_or_default()),
+        })
+    };
+    read().ok_or_else(|| missing(address))
 }
 
 /// One page of its files, as GitHub gives them: their patches are nowhere but there.
