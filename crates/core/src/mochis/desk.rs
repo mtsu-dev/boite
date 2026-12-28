@@ -22,7 +22,6 @@ use crate::{
 use api::{
     MochiId, ThreadId, Time,
     mochis::{Origin, Watch, WatchParams, WatchState, WatchedPull, WatchedQuestion},
-    questions::Question,
     threads::{Thread, ThreadStatus},
 };
 use rusqlite::{
@@ -271,10 +270,10 @@ fn watch_here(tx: &mut Tx, asked: WatchParams) -> Result<Option<Watch>> {
 
 pub fn shown(db: &Db, agent_id: MochiId, followed: Followed) -> Result<Watch> {
     let Followed { thread, origin, since } = followed;
-    let asked = asks::questions(db, Some(thread.id))?.into_iter().next();
-    let question = asked.map(|Question { id, text, options, .. }| {
-        let options = options.into_iter().map(|option| option.label).collect();
-        WatchedQuestion { id, text, options }
+    let question = asks::questions(db, Some(thread.id))?.into_iter().next().map(|asked| {
+        let is_card = asked.is_card();
+        let options = asked.options.into_iter().filter(|_| !is_card).map(|option| option.label).collect();
+        WatchedQuestion { id: asked.id, text: asked.text, options }
     });
     let stalled_since = stalled(db, &thread, Time::now())?;
     Ok(Watch {

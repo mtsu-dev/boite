@@ -9,7 +9,7 @@ pub mod sound;
 
 pub use held::{Held, Source, Step, Want, Which, cut};
 pub use live::{Frame, Word};
-pub use saved::{brought, fetched, gather, put, read};
+pub use saved::{VIEWS, brought, fetched, gather, put, read};
 pub use sound::Player;
 
 /// A part of what comes to be put among the downloads, or why it does not.

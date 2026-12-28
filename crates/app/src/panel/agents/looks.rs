@@ -21,6 +21,8 @@ const LEFT: f32 = SIDE + LOGO + 10.0;
 /// The middle of the first line, and from one line to the next.
 const FIRST: f32 = 20.0;
 const LINE: f32 = 25.0;
+/// The least of the line under the title that is seen beside its chips.
+const LEAST: f32 = 40.0;
 /// From the middle of a line to its end.
 const HALF: f32 = 10.0;
 /// Between the words and the end of the row, and between two rows.
@@ -111,9 +113,17 @@ impl<'a> Drawn<'a> {
         sheet.mark(Align2::LEFT_CENTER, pos2(LEFT, FIRST), title);
         let chips = looks.chips.into_iter().map(|(said, fill, edge)| (meta(set, said, theme.muted), fill, edge));
         let chips: Vec<_> = chips.collect();
-        let taken = chips.iter().map(|(said, ..)| said.size().x + 18.0).sum::<f32>();
+        // From the first one there is no room for, they are not drawn, and take none.
+        let mut taken = 0.0;
+        for (said, ..) in &chips {
+            let with = taken + said.size().x + 18.0;
+            if with > room - LEAST {
+                break;
+            }
+            taken = with;
+        }
         let (face, ink) = if is_model { (Face::Medium, theme.foreground) } else { (Face::Text, theme.muted) };
-        let under = set.line(looks.under, Theme::text(face, TEXT_META, ink), (room - taken).max(40.0));
+        let under = set.line(looks.under, Theme::text(face, TEXT_META, ink), (room - taken).max(LEAST));
         let mut from = LEFT + under.size().x + 6.0;
         sheet.mark(Align2::LEFT_CENTER, pos2(LEFT, at(1)), under);
         for (said, fill, edge) in chips {

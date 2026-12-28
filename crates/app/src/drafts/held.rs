@@ -81,6 +81,11 @@ fn bytes(file: &Path, kept: &str) -> PathBuf {
     file.with_extension("").join(kept).join("bytes")
 }
 
+/// Whether it is one that this window gives, which leads nowhere else.
+fn is_name(kept: &str) -> bool {
+    !kept.is_empty() && kept.chars().all(|one| one.is_ascii_alphanumeric() || matches!(one, '-' | '_'))
+}
+
 /// The files whose bytes are there.
 fn names(all: &[Held]) -> Vec<String> {
     all.iter().flat_map(|one| &one.files).filter(|file| !file.missing).map(|file| file.kept.clone()).collect()
@@ -89,7 +94,9 @@ fn names(all: &[Held]) -> Vec<String> {
 /// What is there. What this version cannot make out is set aside, and not written over.
 async fn list(file: &Path) -> io::Result<Vec<Held>> {
     let Some(text) = vault::read(file).await? else { return Ok(Vec::new()) };
-    if let Ok(all) = serde_json::from_slice(&text) {
+    if let Ok(mut all) = serde_json::from_slice::<Vec<Held>>(&text) {
+        // Each names a folder beside this file, and nothing further.
+        all.iter_mut().for_each(|one| one.files.retain(|file| is_name(&file.kept)));
         return Ok(all);
     }
     vault::write(&file.with_extension("unread.json"), text).await?;
@@ -172,6 +179,7 @@ impl Written {
         (self.queued.len(), self.points.all().len()).hash(&mut hasher);
         self.base.as_ref().map(|record| record.revision).hash(&mut hasher);
         serde_json::to_string(&self.choice).unwrap_or_default().hash(&mut hasher);
+        (self.worktree, super::queue::failed(&self.queued)).hash(&mut hasher);
         self.files.iter().filter_map(File::named).for_each(|file| file.asset_id.hash(&mut hasher));
         self.files
             .iter()
@@ -437,9 +445,45 @@ mod tests {
         given.wait(Read::sent(sent));
         drafts.of(shown).files.push(given);
         assert!(wait(drafts.holds(f64::MAX, true).ok().unwrap().write(&file)));
+        let mut next = Drafts::default();
+        let given = next.held(wait(read(&file))).remove(0).1;
+        assert_eq!(given.read().unwrap().file.data, "upload:one:9000000");
+        // That window goes too, before it has read it.
+        next.of(shown).text = "Look".into();
+        assert!(wait(next.holds(f64::MAX, true).ok().unwrap().write(&file)));
         let given = Drafts::default().held(wait(read(&file))).remove(0).1;
         assert_eq!(given.read().unwrap().file.data, "upload:one:9000000");
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_only_looked_for_beside_the_others() {
+        let folder = folder("beside");
+        let file = folder.join("unsent.json");
+        let mut drafts = Drafts::default();
+        for name in ["one.txt", "other.txt"] {
+            let mut given = File::coming(name.into(), false);
+            given.wait(Given::Bytes(name.into(), b"hello".to_vec()).read().unwrap());
+            drafts.of(Shown::Thread(api::ThreadId::new())).files.push(given);
+        }
+        assert!(wait(drafts.holds(f64::MAX, true).ok().unwrap().write(&file)));
+        let kept = wait(read(&file)).remove(0).files.remove(0).kept;
+        let text = fs::read_to_string(&file).unwrap().replace(&kept, "../elsewhere");
+        fs::write(&file, text).unwrap();
+        let left: Vec<_> = wait(read(&file)).into_iter().map(|one| one.files.len()).collect();
+        assert_eq!(left, [0, 1]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_worktree_that_is_wanted_is_written_down_like_the_words() {
+        let mut drafts = Drafts::default();
+        let shown = Shown::draft_of(Some(api::ProjectId::new()));
+        drafts.of(shown).text = "Look".into();
+        assert!(drafts.holds(f64::MAX, true).is_ok());
+        assert!(drafts.holds(f64::MAX, true).is_err(), "it has that");
+        drafts.of(shown).isolate(true);
+        assert!(drafts.holds(f64::MAX, true).is_ok());
     }
 
     /// Sent while the core was away, a prompt leaves with its file, and not before that is there.

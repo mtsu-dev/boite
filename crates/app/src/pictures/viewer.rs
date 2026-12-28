@@ -367,7 +367,9 @@ impl Viewer {
         };
         let from = |at: Pos2| at - stage.center();
         let is_film = self.plays().is_some();
-        let two = ui.input(|input| input.multi_touch()).filter(|_| !menu && !is_film);
+        let fingers = ui.input(|input| input.multi_touch());
+        let is_pinched = fingers.is_some();
+        let two = fingers.filter(|_| !menu && !is_film);
         if let Some(two) = two {
             let scale = self.view.scale * two.zoom_delta;
             (self.view, self.settles) = (self.view.around(scale, from(two.center_pos)), false);
@@ -383,7 +385,7 @@ impl Viewer {
                 self.settles = false;
             }
         }
-        if self.pulled(ui, &held, two.is_some(), stage.size()) {
+        if self.pulled(ui, &held, is_pinched, stage.size()) {
             return true;
         }
         if held.dragged() && self.view.scale > 1.0 && two.is_none() {

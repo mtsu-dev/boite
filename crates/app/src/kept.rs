@@ -69,6 +69,8 @@ pub struct Kept {
     pub wide: Option<f32>,
     pub display: Display,
     pub folded: HashSet<ProjectId>,
+    /// The projects of which those at work are shown, when they are a part of their own.
+    pub working: HashSet<ProjectId>,
     /// The projects as the person ordered them.
     pub order: Vec<ProjectId>,
     /// The categories that are folded, by their names as [`crate::order::key`] writes them, and the empty name for the

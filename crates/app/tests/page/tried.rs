@@ -1,7 +1,7 @@
 //! A window of the system that opens pages and waits for what they say.
 
 use crate::steps::steps;
-use app::web::{Event, Ground, Opening, Profile, Source, View, Webs, stand};
+use app::web::{Event, Ground, Opening, Profile, Room, Source, View, Webs, stand};
 use egui::{Context, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
 use std::{
     env, fs,
@@ -101,7 +101,8 @@ impl Tried {
         let tell = move |event| heard.lock().unwrap().push(event);
         let window = self.window.as_ref().unwrap();
         let mut view = View::open(window, &mut self.ground, &what, tell).expect("the system draws a page");
-        view.place(Some(Rect::from_min_size(pos2(200.0, 50.0), vec2(400.0, 300.0))));
+        let all = Rect::from_min_size(pos2(200.0, 50.0), vec2(400.0, 300.0));
+        view.place(Some(&Room { all, seen: all, over: Vec::new() }), 1.0);
         println!("a page opened in {} ms", began.elapsed().as_millis());
         self.views.push(view);
     }

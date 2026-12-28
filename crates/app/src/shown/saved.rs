@@ -13,6 +13,9 @@ use std::{
 use tokio::sync::mpsc::UnboundedReceiver;
 use web_time::{Duration, Instant};
 
+/// The browser of the system opens a page from the disk, once it is here.
+pub const VIEWS: bool = false;
+
 /// Has a file here, as what is wanted of it needs it.
 pub async fn fetched(core: &str, source: &Source, name: &str, want: Want, told: &dyn Fn(u64)) -> io::Result<Step> {
     let fill = |to: &mut dyn Write| fill(core, source, to, told);

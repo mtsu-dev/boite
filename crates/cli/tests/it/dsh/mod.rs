@@ -152,7 +152,12 @@ fn why(turn: &Turn) -> &str {
 async fn dsh_is_there_only_with_the_gateway_that_serves_its_models() {
     let set = Set::open([]).await;
     let served = [AUTO, ROUTE, MISTRAL, "opencode_go/kimi-k3", "codex/gpt-6.2-sol", "xai/grok-5"];
-    set.gateway.give("/v1/models", 200, rows(&served));
+    let mut listed = rows(&served);
+    // Douane names what it makes itself, and that name is shown.
+    listed["data"][0]["name"] = json!("DeepSeek Flash");
+    let mine = json!({ "id": "auto/mine", "name": "Mine", "sources": [MISTRAL] });
+    listed["data"].as_array_mut().unwrap().push(mine);
+    set.gateway.give("/v1/models", 200, listed);
     set.write("exit 1");
     let core = set.core().await;
     let probe = async || {
@@ -176,6 +181,7 @@ async fn dsh_is_there_only_with_the_gateway_that_serves_its_models() {
     let shown: Vec<_> = models.iter().map(|model| (&*model.id, &*model.name, model.default)).collect();
     let named = [
         (AUTO, "DeepSeek Flash · Auto", true),
+        ("auto/mine", "Mine · Auto", false),
         (ROUTE, "DeepSeek V4.1 Flash · OpenCode Go", false),
         (MISTRAL, "DeepSeek V4.1 Flash 1017 · Mistral", false),
     ];

@@ -224,7 +224,7 @@ impl App {
                 if heard.is_later() && self.store.connected {
                     self.composer.again = Some(ctx.input(|input| input.time) + AGAIN);
                 }
-                let problem = self.composer.hear(ctx, &self.link, *heard);
+                let problem = self.composer.hear(ctx, (&self.link, self.store.connected), *heard);
                 problem.into_iter().for_each(|why| self.store.problems.say(why));
                 self.shown = self.composer.drafts.named(self.shown);
                 self.hand_on();
@@ -321,19 +321,23 @@ impl App {
         self.panel.again();
     }
 
-    /// A draft on screen that waited for its machine is a conversation by now: the page goes on with that.
+    /// A draft that waited for its machine is a conversation by now: what the person wrote there since goes along, and
+    /// the page too if it shows it.
     fn goes_on(&mut self, ctx: &Context) {
-        let Some((from, thread)) = self.composer.drafts.begun(|id| self.store.thread(id).is_some()) else { return };
-        if self.shown == from {
+        while let Some((from, thread)) = self.composer.drafts.begun(|id| self.store.thread(id).is_some()) {
             let to = Shown::Thread(thread);
-            // Up to the last letter.
-            #[cfg(target_arch = "wasm32")]
-            self.adds(ctx, crate::over::taken());
-            self.composer.follow(from, to);
-            // What the person writes there since goes along.
+            let is_shown = self.shown == from;
+            if is_shown {
+                // Up to the last letter.
+                #[cfg(target_arch = "wasm32")]
+                self.adds(ctx, crate::over::taken());
+                self.composer.follow(from, to);
+            }
             self.composer.drafts.goes_on(from, to);
-            self.visit(to);
-            ctx.request_repaint();
+            if is_shown {
+                self.visit(to);
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -408,6 +412,7 @@ impl App {
         let fact = match heard {
             Heard::One(one) => self.store.limits.one(known, *one),
             Heard::All(id, answer) => self.store.limits.all(known.is_some(), &id, answer),
+            Heard::Changed(all) => Some(self.store.limits.changed(all)),
         };
         fact.into_iter().for_each(|fact| self.learned(fact));
     }

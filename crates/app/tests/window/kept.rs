@@ -1,12 +1,15 @@
 //! What an answer brings stays within reach: a page once it is saved, what a plan is written over, and what did not come
 //! while the core was away.
 
-use super::{Core, STUCK, Window, read::apart};
+use super::{
+    Core, STUCK, Window,
+    read::{OPENS, apart},
+};
 use api::{
     threads,
     turns::{self, StartParams},
 };
-use egui::{Key, Modifiers, OutputCommand, accesskit::Role, vec2};
+use egui::{Key, Modifiers, accesskit::Role, vec2};
 use egui_kittest::kittest::{self, Queryable};
 use serde_json::{Value, json};
 use std::{
@@ -21,36 +24,37 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The core would give it the rules of a view, without sounds of elsewhere, a memory or a look of its own.
 #[test]
-fn a_page_is_never_read_from_the_disk() {
-    if !apart("kept::a_page_is_never_read_from_the_disk") {
+fn a_page_opens_as_any_other_file() {
+    // The programs that open it here are scripts.
+    if cfg!(windows) || !apart("kept::a_page_opens_as_any_other_file") {
         return;
     }
     let Some(core) = Core::paced("page", 0) else { return };
     fs::write(core.folder.join("site/bikes.html"), "<title>Bikes</title>Eleven").unwrap();
-    core.conversation("What it built", "/run boite view bikes.html\nHere it is.");
+    core.conversation("What it built", "/run boite attach bikes.html\nHere it is.");
     let mut window = core.window();
     window.click("What it built");
-    let saved = env::home_dir().unwrap().join("Downloads/bikes.html");
-    if cfg!(target_os = "linux") && app::web::draws() {
-        // It is live in the answer there, and the last of its buttons saves it.
-        window.finds_button("Bikes", vec2(-20.0, 20.0));
-        return window.until("the page, saved", |_| saved.exists());
-    }
-    let address = format!("http://{}/", core.address);
-    let opens = |window: &mut Window| {
+    let home = env::home_dir().unwrap();
+    let saved = home.join("Downloads/bikes.html");
+    for times in 1..=2 {
         window.press("Open bikes.html");
-        window.until("the page, from the core", |window| {
-            let commands = &window.output().platform_output.commands;
-            commands.iter().any(|it| matches!(it, OutputCommand::OpenUrl(open) if open.url.starts_with(&address)))
+        window.until("the page, in the browser", |_| {
+            let said = fs::read_to_string(home.join(OPENS).join("said")).unwrap_or_default();
+            said == format!("{}\n", saved.display()).repeat(times)
         });
-    };
-    opens(&mut window);
-    window.press("Download");
-    window.see("Saved in Downloads");
-    assert!(saved.exists());
-    opens(&mut window);
-    window.see("Saved in Downloads");
+        window.see("Saved in Downloads");
+    }
+    assert_eq!(fs::read_to_string(saved).unwrap(), "<title>Bikes</title>Eleven");
+    // One that is live in its answer has a button of its own for that, the last.
+    if cfg!(target_os = "linux") && app::web::draws() {
+        fs::write(core.folder.join("site/wheels.html"), "<title>Wheels</title>Two").unwrap();
+        core.conversation("What it drew", "/run boite view wheels.html\nHere it is.");
+        window.click("What it drew");
+        window.finds_button("Wheels", vec2(-20.0, 20.0));
+        window.until("the page, saved", |_| home.join("Downloads/wheels.html").exists());
+    }
 }
 
 #[test]
@@ -86,7 +90,12 @@ impl Road {
         let (open, ways) = (Arc::new(AtomicBool::new(true)), Arc::<Mutex<Vec<TcpStream>>>::default());
         let (is_open, known, address) = (open.clone(), ways.clone(), core.address.clone());
         thread::spawn(move || {
-            for near in listener.incoming().map_while(Result::ok).filter(|_| is_open.load(Ordering::SeqCst)) {
+            for near in listener.incoming().map_while(Result::ok) {
+                // Those that part them wait for the one that comes in now, and end it with the others.
+                let mut known = known.lock().unwrap();
+                if !is_open.load(Ordering::SeqCst) {
+                    continue;
+                }
                 let Ok(far) = TcpStream::connect(&address) else { return };
                 for (from, to) in [(&near, &far), (&far, &near)] {
                     let (mut from, mut to) = (from.try_clone().unwrap(), to.try_clone().unwrap());
@@ -95,14 +104,19 @@ impl Road {
                         let _ = to.shutdown(Shutdown::Both);
                     });
                 }
-                known.lock().unwrap().extend([near, far]);
+                known.extend([near, far]);
             }
         });
         Self { open, ways }
     }
 
-    pub(super) fn part(&self) {
+    /// Leaves those that are there, and lets no other in.
+    fn shut(&self) {
         self.open.store(false, Ordering::SeqCst);
+    }
+
+    pub(super) fn part(&self) {
+        self.shut();
         self.ways.lock().unwrap().drain(..).for_each(|way| drop(way.shutdown(Shutdown::Both)));
     }
 
@@ -165,11 +179,14 @@ fn a_picture_comes_after_the_core_was_away() {
     core.conversation("What it saw", "/run boite attach street.png\nHere it is.");
     let road = Road::of(&core);
     let mut window = core.window();
+    window.see("What it saw");
     window.click("What it saw");
     window.until("the picture", |window| {
         window.query_all(kittest::By::new().role(Role::Button).label("street.png")).next().is_some()
     });
     road.part();
+    // What says so comes over the conversation, which moves: a press on the way there would fall beside the picture.
+    window.see("Boite on this computer stopped responding.");
     window.hit("the picture", |window| {
         let all = window.query_all(kittest::By::new().role(Role::Button).label("street.png"));
         all.map(|button| button.rect()).max_by(|one, other| one.area().total_cmp(&other.area()))

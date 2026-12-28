@@ -137,9 +137,9 @@ pub fn steps(at: &str) -> Vec<Step> {
                 let whole = json!({ "document": document, "frames": frames, "tokensCss": "", "assetUrls": {} });
                 tried.run(&format!("boite.answer(2,{whole})"));
                 // Its frame has the page of the design, or this never says a word.
-                tried.run("setInterval(() => document.querySelector('[data-frame=phone] iframe') && ipc.postMessage('drawn'), 50)");
+                tried.run("setInterval(() => document.querySelector('[data-frame=phone] iframe') && ipc.postMessage('framed'), 50)");
             }),
-            is(Event::Said("drawn".into())),
+            is(Event::Said("framed".into())),
         ),
         (
             "a page in a frame of ours",

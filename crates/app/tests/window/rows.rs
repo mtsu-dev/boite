@@ -16,7 +16,7 @@ use std::{
 };
 
 impl Core {
-    fn titled(&self, title: &str) -> threads::Thread {
+    pub(super) fn titled(&self, title: &str) -> threads::Thread {
         let params = threads::ListParams { include_archived: true, ..Default::default() };
         let all = self.call::<threads::List>(serde_json::to_value(params).unwrap()).read().unwrap();
         all.into_iter().find(|thread| thread.title == title).unwrap()

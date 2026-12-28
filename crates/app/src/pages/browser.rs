@@ -107,7 +107,7 @@ fn keep(form: &mut Form, hand: &mut Hand, all: Vec<BrowserProfile>) {
     let mark = Mark::next();
     let params = [("browserProfiles".to_string(), json!(all))].into_iter().collect();
     form.orders.push(Order::learn_to::<Set>(mark, params));
-    hand.sent = Some((mark, all));
+    (hand.sent, hand.problem) = (Some((mark, all)), None);
 }
 
 /// Its profiles, once the core said them: one added to a list that is not known would be the only one left.
@@ -337,7 +337,6 @@ fn agent(form: &mut Form, hand: &mut Hand, all: &[BrowserProfile], (nth, mode): 
     };
     let mut all = all.to_vec();
     all[nth].user_agent = (!value.0.is_empty()).then_some(BrowserUserAgent { mode, value });
-    hand.problem = None;
     form.forget(&called);
     keep(form, hand, all);
 }

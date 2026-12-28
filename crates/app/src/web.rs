@@ -1,5 +1,6 @@
-//! Pages of the web in our window. The system draws them, above all that we draw, so what comes over one hides it. On
-//! Linux it draws them elsewhere, and what they look like comes here as pictures, which hide nothing.
+//! Pages of the web in our window. The system draws them, above all that we draw: what comes over one is cut out of it on
+//! Windows, and hides it on macOS. On Linux it draws them elsewhere, and what they look like comes here as pictures,
+//! which hide nothing.
 //!
 //! A page is of somebody else. It goes to http, https and about, and nowhere else: its address is looked at before there
 //! is a page, and again at each of its own moves. It never reaches an order of ours nor the key of the core: all it can
@@ -19,6 +20,7 @@ pub mod pick;
 pub mod points;
 mod sites;
 
+pub use cover::Room;
 pub use held::Webs;
 pub use native::{Ground, View};
 pub use sites::{PRIVATE, Site, profile, public};
@@ -98,6 +100,8 @@ pub enum Event {
     Said(String),
     /// It looks otherwise, or the pointer does.
     Changed,
+    /// It drew, after it was hidden.
+    Drawn,
     /// What it ran in is gone.
     Broke,
     /// The same, for a reason that the next one will not have: it is made again by itself.
@@ -247,6 +251,7 @@ fn heard(said: String, is_ours: bool) -> Option<Event> {
         "after" => Event::Leaves(Way::After),
         "in" => Event::Holds(true),
         "out" => Event::Holds(false),
+        "drawn" => Event::Drawn,
         _ if is_ours && said.len() <= MOST => Event::Said(said),
         _ => return None,
     })

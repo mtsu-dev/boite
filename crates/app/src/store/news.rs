@@ -25,6 +25,7 @@ use api::{
     accounts::{Account, Login},
     activity::{ActivityChanged, ActivityKind, Suggestion},
     asides::AsideAnswered,
+    code,
     composer::{Key, Queued, Record},
     core::{CoreInfo, Principal},
     incidents::Incident,
@@ -334,6 +335,15 @@ impl News {
     /// What comes of an answer, or why there is none.
     pub fn or_refused<T>(answer: Result<T, Problem>, news: impl FnOnce(T) -> Self) -> Self {
         answer.map_or_else(|problem| Self::Refused(problem.message), news)
+    }
+
+    /// The same for what no person asked for: the window says by itself that the machine is away, and asks again once it
+    /// is back.
+    pub fn or_away<T>(answer: Result<T, Problem>, news: impl FnOnce(T) -> Self) -> Self {
+        match answer {
+            Err(problem) if problem.code == code::UNAVAILABLE => Self::Done,
+            answer => Self::or_refused(answer, news),
+        }
     }
 }
 

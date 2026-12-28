@@ -228,14 +228,15 @@ impl App {
         let view = &View { set, store: &self.store, shown: self.shown, seat: self.hub.seat, machines };
         let all = ui.max_rect();
         let column = Rect::from_min_max(all.min + vec2(phone::AIR, 0.0), all.max - vec2(phone::AIR, 0.0));
+        let below = column.with_min_y(all.top() + phone::HEAD);
         let Some(place) = place else {
             self.pages.nav(ui, view, column, orders);
             if orders.iter().any(|order| matches!(order, Order::Setting(..))) {
                 self.sidebar.lists(false);
             }
-            return 0.0;
+            return self.covers(ui, set, below, orders);
         };
-        let column = column.with_min_y(all.top() + phone::HEAD).with_max_y(all.bottom() - phone::foot_tall());
+        let column = below.with_max_y(all.bottom() - phone::foot_tall());
         if place == phone::Place::Limits {
             crate::limits::page(ui, view, column, orders);
         } else {
@@ -268,6 +269,7 @@ impl App {
         let side = self.sidebar.side();
         ui.painter().add(set.theme.ground(set.ctx, Ground::Frame, all, 0));
         let hidden = self.sidebar.is_away(machines);
+        self.regions.clear();
         // A page of a mochi has no room beside another on a phone: it covers whatever was there, the lists too.
         if let Some(sheet) = self.sheet.as_mut().filter(|_| alone) {
             sheet.show(ui, view, all, orders);
@@ -303,7 +305,6 @@ impl App {
         let shells = view.thread().filter(|thread| !thread.archived).map(|thread| thread.id);
         let (page, foot, drawer) = self.drawer.place(set.ctx, &self.sidebar.kept.shells, shells, place.page);
         (place.page, place.laid) = (page, place.laid.with_max_y(foot));
-        self.regions.clear();
         if !alone {
             ui.painter().add(set.theme.ground(set.ctx, Ground::Page, page, RADIUS_LG));
             ui.painter().rect_stroke(page, RADIUS_LG, Theme::hairline(set.theme.frame_edge), StrokeKind::Inside);

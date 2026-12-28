@@ -80,6 +80,14 @@ fn a_film_comes_upright_and_no_larger_than_it_shows() {
         assert!(frame.size[0].abs_diff(wide) <= 2, "{:?} for {most}", frame.size);
         assert_eq!([0.5, 0.95, 0.999].map(|down| colour(&frame, 0.5, down)), ["red", "red", "white"]);
     }
+
+    // The last third of what this one keeps is not to be seen: it is green.
+    for (most, size) in [(4096, [1280, 480]), (640, [640, 240])] {
+        let Some((head, mut reel)) = opened("cut.mp4", most) else { return };
+        let frame = reel.next().unwrap().unwrap();
+        assert_eq!((head.size, frame.size), ([1280, 480], size));
+        assert_eq!([0.45, 0.55, 0.999].map(|down| colour(&frame, 0.5, down)), ["red", "blue", "blue"]);
+    }
 }
 
 #[test]

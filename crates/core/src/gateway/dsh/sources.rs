@@ -1,5 +1,4 @@
-//! Who serves the models of DeepSeek through the gateway. DeepSeek Harness offers them by name, after the Auto of Douane
-//! where it has one, which stands for whichever plan still has room.
+//! Who serves the models of DeepSeek through the gateway. DeepSeek Harness offers them by name.
 //!
 //! The first part of an id says whose plan or account it is, and the last one which model.
 
@@ -7,10 +6,9 @@ use crate::{gateway::offer::Offer, order};
 use agents::dsh::{EFFORTS, ROUTE};
 use api::providers::{Choice, Efforts, Model};
 
-/// A model of Douane itself, which gives each request to a plan that still has room.
+/// The model that a conversation starts on, where the gateway has it.
 pub const AUTO: &str = "auto/deepseek-flash";
-/// Whose plans that goes to, for what is left of them and for the order of the list. None is paid by the token, which
-/// only the person decides to spend.
+/// The plans, in the order of the list. None is paid by the token, which only the person decides to spend.
 const PLANS: [&str; 4] = ["opendesign", "nexus", "opencode_go", "mistral"];
 /// The oldest version that the agent works with.
 const OLDEST: u32 = 4;
@@ -18,14 +16,6 @@ const OLDEST: u32 = 4;
 /// Whose plan pays for a model.
 pub fn plan(route: &str) -> String {
     route.split('/').next().unwrap_or_default().to_lowercase()
-}
-
-/// The plans that a conversation on a model can use.
-pub fn plans(model: &str) -> Vec<String> {
-    match model {
-        AUTO => PLANS.map(String::from).into(),
-        model => vec![plan(model)],
-    }
 }
 
 /// How a person knows who serves a model.
@@ -55,21 +45,30 @@ pub fn is_deepseek(model: &str) -> bool {
 
 /// Whether a gateway offers it to the agent.
 pub fn is_one(offer: &Offer) -> bool {
-    offer.model.id == AUTO || Served::of(offer).is_some()
+    is_auto(&offer.model.id) || Served::of(offer).is_some()
 }
 
-/// The list of the agent. It starts with Auto where the gateway has it, and else with a Flash of the first plan that
-/// serves one. Where only the token pays, nothing is picked for the person.
+/// Whether Douane makes the model itself. Who answers for it, and with which version, is the affair of Douane alone.
+pub fn is_auto(model: &str) -> bool {
+    plan(model) == "auto"
+}
+
+/// The list of the agent: what Douane makes itself, as it says it, then what the others serve. It starts on [`AUTO`]
+/// where that is there, and else on a Flash of the first plan that serves one. Where only the token pays, nothing is
+/// picked for the person.
 pub fn catalog(offers: &[Offer]) -> Vec<Model> {
     let served = newest(offers);
     let has_auto = offers.iter().any(|offer| offer.model.id == AUTO);
-    let auto = has_auto.then(|| Model { default: true, ..shown(AUTO, "DeepSeek Flash", None) });
-    let first = flash(&served).filter(|_| !has_auto);
+    let first = if has_auto { Some(AUTO) } else { flash(&served) };
+    let own = offers.iter().filter(|offer| is_auto(&offer.model.id)).map(|offer| {
+        let Model { id, name, effort, .. } = &offer.model;
+        Model { default: first == Some(&**id), ..shown(id, name, effort.as_ref()) }
+    });
     let served = served.iter().map(|one| {
         let Model { id, effort, .. } = &one.offer.model;
         Model { default: first == Some(&**id), ..shown(id, &one.label(), effort.as_ref()) }
     });
-    auto.into_iter().chain(served).collect()
+    own.chain(served).collect()
 }
 
 /// The plain Flash of the first plan that has any, or what it has of it.
@@ -80,7 +79,7 @@ fn flash<'a>(served: &[Served<'a>]) -> Option<&'a str> {
     Some(&plain.unwrap_or(first).offer.model.id)
 }
 
-/// The one that does small things for the core: Auto, or else a Flash that a plan pays for.
+/// The one that does small things for the core: [`AUTO`], or else a Flash that a plan pays for.
 pub fn small(listed: &[Model]) -> String {
     let is_flash = |id: &str| {
         let words = id.rsplit('/').next().and_then(parts).map(|(_, _, words)| words.to_lowercase());
@@ -164,7 +163,7 @@ fn parts(name: &str) -> Option<(&str, Option<&str>, &str)> {
 /// The newest of each line that a source serves: the plans in their order, then the others.
 fn newest(offers: &[Offer]) -> Vec<Served<'_>> {
     let mut newest = Vec::<Served>::new();
-    for one in offers.iter().filter_map(Served::of) {
+    for one in offers.iter().filter(|offer| !is_auto(&offer.model.id)).filter_map(Served::of) {
         match newest.iter_mut().find(|known| (&known.plan, &known.line) == (&one.plan, &one.line)) {
             Some(known) if one.version > known.version => *known = one,
             Some(_) => {}
@@ -222,6 +221,10 @@ mod tests {
                 json!({ "id": "opendesign/kimi-k3" }),
                 json!({ "id": "deepseek-v4.1-flash" }),
                 row(AUTO, "DeepSeek Flash"),
+                row("auto/deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017"),
+                row("auto/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214"),
+                json!({ "id": "auto/deepseek-quick", "name": "Quick", "sources": ["opendesign/a"] }),
+                row("auto/any", "Any Auto"),
             ],
         ];
         let offers = offers(&rows.concat());
@@ -231,6 +234,10 @@ mod tests {
             names,
             [
                 "DeepSeek Flash · Auto",
+                "DeepSeek V4.1 Flash 1017 · Auto",
+                "DeepSeek V4.1 Flash 1214 · Auto",
+                "Quick · Auto",
+                "Any Auto · Auto",
                 "DeepSeek V4.1 Flash Eco · OpenDesign",
                 "DeepSeek V4.1 Flash 1214 · Fireworks Nexus",
                 "DeepSeek V4.1 Flash 1214 Ultra-fast · Fireworks Nexus",
@@ -246,7 +253,7 @@ mod tests {
             let levels: Vec<_> = effort.levels.iter().map(|level| &*level.id).collect();
             (levels.join(" "), effort.default.clone().unwrap())
         };
-        assert_eq!([levels(4), levels(1)], ["off high max", "off low high max"].map(|all| (all.into(), "max".into())));
+        assert_eq!([levels(8), levels(5)], ["off high max", "off low high max"].map(|all| (all.into(), "max".into())));
         assert_eq!(models.iter().map(|model| model.default).collect::<Vec<_>>()[..2], [true, false]);
         assert_eq!(small(&models), AUTO);
     }

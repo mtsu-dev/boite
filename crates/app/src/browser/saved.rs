@@ -23,6 +23,9 @@ fn failed(why: JsValue) -> io::Error {
     said.map_or_else(|| io::ErrorKind::Other.into(), io::Error::other)
 }
 
+/// A page is read in a tab, from the core itself: nothing opens a file that was saved.
+pub const VIEWS: bool = true;
+
 /// Has a file here, as what is wanted of it needs it.
 pub async fn fetched(_: &str, source: &Source, name: &str, want: Want, told: &dyn Fn(u64)) -> io::Result<Step> {
     match source {

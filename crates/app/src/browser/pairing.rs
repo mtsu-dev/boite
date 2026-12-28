@@ -219,9 +219,8 @@ pub fn show(ui: &mut Ui, set: &Setter) {
         let shield = set.icon(icon::SHIELD_CHECK, 16.0, theme.muted);
         ui.painter().galley(said.min + vec2(0.0, 2.0), shield, theme.muted);
         ui.add_space(26.0);
-        let host = super::host();
-        let host = host.rsplit_once(':').map_or(&*host, |(name, _)| name);
-        let host = set.line(host, Theme::text(Face::Text, 13.0, theme.muted), wide - 20.0);
+        let host = super::location().and_then(|location| location.hostname().ok()).unwrap_or_default();
+        let host = set.line(&host, Theme::text(Face::Text, 13.0, theme.muted), wide - 20.0);
         let screen = set.icon(icon::MONITOR, 14.0, theme.muted);
         let place = lay(ui, host.size().y + 16.0);
         let start = place.center_top() - vec2((host.size().x + 20.0) / 2.0, 0.0);

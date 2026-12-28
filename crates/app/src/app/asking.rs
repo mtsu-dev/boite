@@ -159,7 +159,7 @@ impl App {
         }
         self.store.steps.entry(thread_id).or_insert_with(|| {
             let params = StepsParams { thread_ids: vec![thread_id], since: None };
-            self.link.ask::<Steps>(params, |answer| Change::Steps(answer.turns).into());
+            self.link.learn::<Steps>(params, |answer| Change::Steps(answer.turns).into());
             Vec::new()
         });
     }
@@ -193,7 +193,7 @@ impl App {
     /// Asks who works for a conversation.
     pub(super) fn team(&self, thread_id: ThreadId) {
         self.link
-            .ask::<team::Get>(threads::ThreadParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
+            .learn::<team::Get>(threads::ThreadParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
     }
 
     /// Asks which workflows a conversation started. Those that are known stay when it cannot be read.
@@ -217,7 +217,7 @@ impl App {
             return;
         };
         let thread_ids = team.members.iter().map(|member| member.thread).collect();
-        self.link.ask::<Steps>(StepsParams { thread_ids, since: Some(team.from) }, move |works| {
+        self.link.learn::<Steps>(StepsParams { thread_ids, since: Some(team.from) }, move |works| {
             News::Said(thread, Said::Worked(works.turns))
         });
     }

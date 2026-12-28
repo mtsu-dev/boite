@@ -44,9 +44,9 @@ const KEPT: Text = Text(
     "The identity and memory stay when you change its model.",
     "Changer de modèle conserve son identité et sa mémoire.",
 );
-/// How tall the bar over the page is.
 /// What is left of its column.
 const LEFT: f32 = 48.0;
+/// How tall the bar over the page is.
 const BAR: f32 = 56.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

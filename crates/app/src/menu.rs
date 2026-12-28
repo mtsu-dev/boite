@@ -191,12 +191,14 @@ fn laid(
     // On a phone each line goes from edge to edge, as tall as a finger.
     let (least, widest, more) =
         if is_phone { (ui.min_size().x.max(LEAST), ui.available_width(), FINGER) } else { (LEAST, WIDEST, 0.0) };
-    let text = set.line(name, Theme::text(Face::Text, letters, ink), 320.0);
-    let most = if right { widest - 2.0 * END } else { 320.0 };
-    let about = about.map(|about| set.line(about, Theme::text(Face::Text, TEXT_META, theme.subtle), most));
-    let size = about.as_ref().map_or(egui::Vec2::ZERO, |about| about.size());
     let aside = if beside > 0.0 { beside + 8.0 } else { 0.0 };
     let closes = if end.is_some() { 24.0 } else { 0.0 };
+    // There it ends with the screen, which may be narrower than a menu.
+    let room = if is_phone { (widest - INSET - END - closes - aside).max(0.0) } else { 320.0 };
+    let text = set.line(name, Theme::text(Face::Text, letters, ink), room);
+    let most = if right { widest - 2.0 * END } else { room };
+    let about = about.map(|about| set.line(about, Theme::text(Face::Text, TEXT_META, theme.subtle), most));
+    let size = about.as_ref().map_or(egui::Vec2::ZERO, |about| about.size());
     let after = right && INSET + text.size().x + 8.0 + size.x + END + closes <= widest;
     let is_under = about.is_some() && !after;
     let from = if right && !after { END } else { INSET };

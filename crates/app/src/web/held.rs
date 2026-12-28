@@ -1,9 +1,8 @@
 //! The pages that are open. One is made when it is first looked at, stays as it is behind another, and goes with its tab.
 
 use super::{
-    DESIGNS, Deed, Event, Ground, Known, OURS, Profile, Seen, Site, Source, Spared, Stand, Stands, View,
-    cover::is_covered,
-    ground, known, native,
+    DESIGNS, Deed, Event, Ground, Known, OURS, Profile, Room, Seen, Site, Source, Spared, Stand, Stands, View, ground,
+    known, native,
     pick::{self, Picked},
     profile, spared, stands,
 };
@@ -122,25 +121,25 @@ impl Webs {
         let presses = !native::UNDER && ctx.input(|input| input.pointer.any_pressed());
         for held in &mut self.held {
             let stand = stands.iter().find(|stand| stand.page == held.page);
-            let place = stand.filter(|stand| stand.place.is_positive() && !is_covered(ctx, stand));
-            let shown = place.map(|stand| stand.place);
-            let place = place.map(|stand| Rect::from_min_max(stand.place.min * scale, stand.place.max * scale));
+            let room = stand.and_then(|stand| Room::of(ctx, stand));
             if let Ok(view) = &mut held.view {
-                view.place(place);
-                if let Some(stand) = stand.filter(|_| place.is_some()) {
+                if let Some(after) = view.place(room.as_ref(), scale) {
+                    ctx.request_repaint_after(after);
+                }
+                if let Some((stand, room)) = stand.zip(room.as_ref()) {
                     held.stood = Instant::now();
                     if !held.seen.loads {
-                        held.told.tell(view, stand, ctx.zoom_factor());
+                        held.told.tell(view, (stand, room), ctx.zoom_factor());
                     }
                 }
             }
-            held.follow(ctx, shown);
+            held.follow(ctx, room.as_ref().map(|room| room.seen));
             if stand.is_none() && held.picks.is_some() {
                 held.pick();
             }
             let modal = ctx.memory(|memory| memory.top_modal_layer());
             let is_under = modal.is_some_and(|modal| stand.is_some_and(|stand| stand.layer != modal));
-            if held.seen.holds && (place.is_none() || is_under) || presses && place.is_some() {
+            if held.seen.holds && (room.is_none() || is_under) || presses && room.is_some() {
                 held.hold(false);
             }
             if held.wait(ctx) && held.is_ours() {
@@ -291,6 +290,13 @@ impl Webs {
             return None;
         }
         let held = self.of(page)?;
+        if let Ok(view) = &mut held.view {
+            match event {
+                Event::Began(_) => view.begins(),
+                Event::Drawn => view.drew(),
+                _ => {}
+            }
+        }
         if let Event::Goes(_) | Event::Began(_) = event {
             // What it was to say went with the page.
             (held.picks, held.seen.picks, held.seen.notice) = (None, false, None);
@@ -315,7 +321,13 @@ impl Webs {
             Event::Leaves(_) => held.hold(false),
             Event::Holds(holds) => held.seen.holds = *holds,
             Event::Refused(_) => held.seen.loads = false,
-            Event::Window(_) | Event::Said(_) | Event::Changed | Event::Broke | Event::Again | Event::Erased(_) => {}
+            Event::Window(_)
+            | Event::Said(_)
+            | Event::Changed
+            | Event::Drawn
+            | Event::Broke
+            | Event::Again
+            | Event::Erased(_) => {}
         }
         if let Event::Began(url) | Event::Done(url) = event
             && url != super::BLANK
@@ -336,7 +348,7 @@ impl Webs {
 
 impl Told {
     /// Tells a page what changed for it.
-    fn tell(&mut self, view: &View, stand: &Stand, zoom: f32) {
+    fn tell(&mut self, view: &View, (stand, room): (&Stand, &Room), zoom: f32) {
         let Source::Ours { state, .. } = &stand.what.source else { return };
         if self.zoom.replace(zoom) != Some(zoom) {
             view.zoom(zoom);
@@ -345,7 +357,7 @@ impl Told {
             view.run(&format!("boite.be({state})"));
             self.state = Some(state.clone());
         }
-        let at = (stand.whole.top() - stand.place.top(), stand.whole.height());
+        let at = (stand.whole.top() - room.all.top(), stand.whole.height());
         let at = (at.0.round() as i32, at.1.round() as i32);
         if self.at.replace(at) != Some(at) {
             view.run(&format!("boite.at({},{})", at.0, at.1));

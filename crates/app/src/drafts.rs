@@ -92,8 +92,8 @@ pub struct Drafts {
     pub carried: Carried,
     /// What of it is kept here, for when the core is away.
     kept_here: held::Mark,
-    /// The conversation that the core made of a draft that waited for it.
-    begun: Option<(Shown, ThreadId)>,
+    /// The conversations that the core made of drafts that waited for it.
+    begun: Vec<(Shown, ThreadId)>,
 }
 
 /// Where the core keeps the box of what is shown.
@@ -333,7 +333,7 @@ impl Drafts {
     /// A record as the core has it now.
     pub fn hear(&mut self, record: Record) {
         if let Some((from, thread)) = self.begins(&record) {
-            self.begun = Some((from, thread));
+            self.begun.push((from, thread));
             self.passes_on(from, Shown::Thread(thread), &record);
         }
         if let Some(shown) = self.place(&record) {
@@ -367,9 +367,10 @@ impl Drafts {
         }
     }
 
-    /// The same, once that conversation is known. It is told once.
+    /// A draft and the conversation that it was, once that is known. Each is told once.
     pub fn begun(&mut self, is_known: impl Fn(ThreadId) -> bool) -> Option<(Shown, ThreadId)> {
-        self.begun.take_if(|(_, thread)| is_known(*thread))
+        let known = self.begun.iter().position(|(_, thread)| is_known(*thread))?;
+        Some(self.begun.remove(known))
     }
 
     /// What became of a box that was written down. One that is not accepted means that another device was faster. Says why

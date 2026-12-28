@@ -8,7 +8,7 @@ mod keys;
 mod list;
 mod program;
 
-use super::{BLANK, Event, KEYS, Opening, Profile, Source, allows, ground, heard};
+use super::{BLANK, Event, KEYS, Opening, Profile, Room, Source, allows, ground, heard};
 use crate::sheet::Setter;
 use egui::mutex::Mutex;
 use egui::{
@@ -26,11 +26,13 @@ use std::{
     path::PathBuf,
     sync::{Arc, OnceLock, Weak},
     thread,
+    time::Duration,
 };
 pub use winit::raw_window_handle::HasWindowHandle;
 
 /// What we draw goes over a page, which hides from none of it.
 pub const UNDER: bool = true;
+pub const CUTS: bool = false;
 
 /// Whether pages can be drawn: looked at once, and nothing is loaded for it.
 pub fn is_there() -> bool {
@@ -144,14 +146,21 @@ impl View {
         Ok(Self { page, program, told, tell: Box::new(tell), place, size, picture, hands, holds, zoom, scale })
     }
 
-    /// Puts it there, in the pixels of the window, or out of sight.
-    pub fn place(&mut self, at: Option<Rect>) {
-        let size = at.map(|at| [at.width(), at.height()].map(|side| side.round().clamp(1.0, 16_000.0) as u32));
+    /// Puts it there, on a screen of so many pixels in a point, or out of sight.
+    pub fn place(&mut self, room: Option<&Room>, scale: f32) -> Option<Duration> {
+        let size = room.map(|room| {
+            [room.seen.width(), room.seen.height()].map(|side| (side * scale).round().clamp(1.0, 16_000.0) as u32)
+        });
         if self.size != size {
             self.ask(size.map_or(Ask::Hide, Ask::Show));
             self.size = size;
         }
+        None
     }
+
+    pub const fn begins(&mut self) {}
+
+    pub const fn drew(&mut self) {}
 
     /// Takes what it drew, and gives it what the person did over it. `place` is where it stands, in the points of the
     /// window. Says whether the keyboard goes to it, or away from it.

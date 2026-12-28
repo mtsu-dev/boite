@@ -6,7 +6,7 @@ use crate::{
     link, outside,
     pictures::picture_name,
     plan,
-    shown::{Held, Player, Source, Step, Want, Which, fetched, film},
+    shown::{Held, Player, Source, Step, VIEWS, Want, Which, fetched, film},
     store::{News, Said},
 };
 use api::{ThreadId, artifacts, attachments, files, messages::Part, messages::PartParams};
@@ -32,8 +32,7 @@ impl App {
         let open = self.store.open.as_ref()?;
         let (thread, held) = (open.thread, open.files.get(&which));
         let (part, message) = (open.part(which.0, which.1)?, which.0);
-        // A page is read in a browser, from the core itself: from the disk it would have the rights of a file there.
-        let view = matches!(part, Part::Artifact(file) if want == Want::Open && file.mime_type == PAGE);
+        let view = VIEWS && matches!(part, Part::Artifact(file) if want == Want::Open && file.mime_type == PAGE);
         if want == Want::Film
             && let Some(path) = film::there(&self.folder, which, kind(part).unwrap_or_default())
         {

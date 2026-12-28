@@ -5,8 +5,9 @@ use crate::{
     ask::Ask,
     find,
     search::{Search, Sought},
+    store::{Change, News},
 };
-use api::{Empty, group};
+use api::{Empty, group, threads};
 use egui::Context;
 
 impl App {
@@ -34,7 +35,8 @@ impl App {
         let here = self.behind().is_some_and(|(_, shown)| shown.thread().is_some());
         self.search = Some(Search::of(sought, self.sidebar.projects(), here));
         // Those that were put away are found too.
-        self.put_away(None);
+        let all = threads::ListParams { project_id: None, include_archived: true };
+        self.link.learn::<threads::List>(all, |list| News::read(Ok(list), Change::PutAway));
         // So are the machines of the group.
         Ask::learn::<group::Get>(Empty {}).run(&self.link);
     }

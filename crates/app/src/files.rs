@@ -293,7 +293,9 @@ impl File {
     /// One that waited in the window before this one, with what is to be read again.
     pub fn waited(waiting: Waiting) -> (Option<usize>, Self, Given) {
         let Waiting { kept, at, name, is_picture, bytes, sent, .. } = waiting;
-        let waits = Some(Waits { kept, read: None, goes: true });
+        // The core has it: a page that closes before it is read again still knows that.
+        let read = sent.clone().map(|file| Arc::new(Read::sent(file)));
+        let waits = Some(Waits { kept, read, goes: true });
         let file = Self { waits, ..Self::coming(name.clone(), is_picture) };
         let given = match (sent, bytes) {
             // The core may have let go of what it had.

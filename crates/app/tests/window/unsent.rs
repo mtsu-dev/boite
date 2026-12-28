@@ -145,6 +145,35 @@ fn one_that_is_sent_while_the_core_is_away_begins_once_that_is_back() {
     holds(&mut window, "And then this");
 }
 
+/// What was written since stayed in the draft, and the conversation that was opened meanwhile said that its connection
+/// was closed.
+#[test]
+fn one_that_begins_while_another_is_on_screen_keeps_what_was_written_since() {
+    let Some(core) = Core::paced("begun-elsewhere", 0) else { return };
+    core.conversation("Sent before", "First");
+    let road = Road::of(&core);
+    let mut window = core.window();
+    window.see("Project: site");
+    road.part();
+    window.see("Looking for Boite");
+    types(&mut window, "Begin with this");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.click("Begin with this");
+    window.see("Edit this waiting message: Begin with this");
+    types(&mut window, "And then this");
+    window.click("Sent before");
+    window.wait();
+    assert!(window.harness.query_by_label_contains("is closed").is_none());
+    road.join();
+    let begun = || core.threads().into_iter().find(|thread| thread.title.contains("Begin with this"));
+    window.until("the conversation", |_| begun().is_some());
+    core.rests(begun().unwrap().id);
+    // The agent may name it at any time.
+    window.press("Begin with this");
+    holds(&mut window, "And then this");
+    assert!(window.harness.query_by_label_contains("is closed").is_none());
+}
+
 /// The core of this computer is no other machine, whose files were the only ones kept here.
 #[test]
 fn a_file_that_waits_for_the_core_is_there_after_the_window_closes() {
@@ -178,6 +207,11 @@ fn a_file_named_while_the_core_is_away_is_looked_for_once_that_is_back() {
     types(&mut window, "Look at @pla");
     window.wait();
     assert!(window.harness.query_by_label_contains("is closed").is_none());
+    // Nor does the search, which looks among those that were put away too.
+    window.click("Search");
+    window.wait();
+    assert!(window.harness.query_by_label_contains("is closed").is_none());
+    window.key(Modifiers::NONE, Key::Escape);
     road.join();
     window.see("plan.txt");
     assert!(window.harness.query_by_label_contains("is closed").is_none());

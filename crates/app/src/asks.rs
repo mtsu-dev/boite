@@ -154,12 +154,13 @@ fn card(
 pub const BY: f32 = 30.0;
 
 /// The question at the top of the box, with what can be picked. `picked` are the options chosen so far. One of a subagent
-/// is `of` it. When the box does not answer it, the card sends what is picked by itself.
+/// is `of` it. When the box does not answer it, the card sends what is picked by itself, and can have the box answer it
+/// unless a message is replaced there.
 pub fn question(
     set: &Setter,
     asked: &Question,
     of: Option<&Thread>,
-    (picked, in_box): (&[String], bool),
+    (picked, in_box, replaces): (&[String], bool, bool),
     width: f32,
 ) -> Sheet {
     let theme = set.theme;
@@ -221,7 +222,7 @@ pub fn question(
         hint: page.url.clone(),
         ..plain(OPEN_PAGE, Look::Outline, Order::tell::<OpenPage>(this))
     });
-    let writes = !in_box && asked.allow_text && of.is_none();
+    let writes = !in_box && !replaces && asked.allow_text && of.is_none();
     let writes = writes.then(|| plain(IN_WRITING, Look::Bare, Order::InWriting(asked.id)));
     let skip = plain(SKIP, Look::Outline, Order::tell::<Skip>(this));
     let answers = !in_box && !asked.options.is_empty();

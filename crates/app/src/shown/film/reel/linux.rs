@@ -49,6 +49,8 @@ const ELEMENT: c_uint = 1 << 15;
 const GLANCE: u64 = 50_000_000;
 /// How long the length of a film is looked for that does not tell it.
 const SEARCH: Duration = Duration::from_secs(2);
+/// How far from its end the length that is found may be, in seconds.
+const NEAR: f64 = 1.0;
 /// Twice as far each time: this is more than a year.
 const DOUBLINGS: usize = 25;
 
@@ -292,7 +294,7 @@ pub fn open(path: &Path, most: u32) -> Result<(Head, Box<dyn Reel>), String> {
         // Only the graphics card may know this one.
         Err(why) if film.lacks.is_some() => {
             film = Film::new(gst, path, false)?;
-            film.read().map_err(|_| why)?
+            Some(film.read().ok().flatten().ok_or(why)?)
         }
         first => first?,
     };
@@ -410,7 +412,7 @@ impl Film {
         let since = Instant::now();
         let mut between = [0.0, told.max(1.0)];
         for _ in 0..DOUBLINGS {
-            if !self.has(between[1])? {
+            if since.elapsed() > SEARCH || !self.has(between[1])? {
                 break;
             }
             if !self.goes {
@@ -424,7 +426,8 @@ impl Film {
             between[usize::from(!self.has(half)?)] = half;
         }
         self.to(0.0)?;
-        Ok(between[1])
+        // Without the time to come near it, nothing tells.
+        Ok(if between[1] - between[0] > NEAR { 0.0 } else { between[1] })
     }
 
     /// Whether something is seen from this second on.

@@ -33,7 +33,7 @@ impl App {
         let now = Instant::now();
         self.each(|app| {
             let wait = if app.store.connected { WRITES } else { RETURNS };
-            app.composer.leave_written(&app.link, now + wait);
+            app.composer.leave_written(&app.link, app.store.connected, now + wait);
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let file = standing::unsent(&app.folder, (app.hub.seat, &app.store.core));

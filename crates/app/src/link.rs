@@ -30,6 +30,7 @@ use client::{Client, Events, Told};
 use std::{
     cell::RefCell,
     collections::HashMap,
+    mem::take,
     path::{Path, PathBuf},
     pin::pin,
     sync::{
@@ -137,6 +138,15 @@ impl Link {
         self.try_ask::<M>(params, |answer| News::or_refused(answer, news));
     }
 
+    /// The same for what no person asked for, which a machine that is away does not have to answer.
+    pub fn learn<M: Method<Params: Send + 'static>>(
+        &self,
+        params: M::Params,
+        news: impl FnOnce(M::Answer) -> News + Send + 'static,
+    ) {
+        self.try_ask::<M>(params, |answer| News::or_away(answer, news));
+    }
+
     /// The same for what only the store has to know, all of it.
     pub fn keep<M: Method<Params: Send + 'static>>(
         &self,
@@ -144,7 +154,7 @@ impl Link {
         change: impl FnOnce(M::Answer) -> Change + Send + 'static,
     ) {
         let what = serde_json::to_string(&params).unwrap_or_default();
-        self.latest::<M>(what, params, |answer| News::or_refused(answer, |answer| change(answer).into()));
+        self.latest::<M>(what, params, |answer| News::or_away(answer, |answer| change(answer).into()));
     }
 
     /// The same for what is asked again whenever it changes: an answer to an earlier question about `what` is not heard
@@ -291,9 +301,9 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
             news.tell(Change::Away(away).into());
         }
     };
+    // What a page asks meanwhile waits for the core that is being found.
+    let mut early = Vec::new();
     loop {
-        // What a page asks meanwhile waits for the core that is being found.
-        let mut early = Vec::new();
         let found = tokio::select! {
             found = finder.find(&say) => found,
             () = gather(&mut asks, &mut early) => return,
@@ -302,17 +312,18 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
             Ok((client, welcome, events)) => {
                 said.take();
                 news.tell(News::Connected(Box::new(welcome.core), welcome.principal));
-                if talk(&client, events, (early, &mut asks), &news, &shells, &mut finder).await.is_none() {
+                let asked = (take(&mut early), &mut asks);
+                if talk(&client, events, asked, &news, &shells, &mut finder).await.is_none() {
                     return;
                 }
                 news.tell(Change::Lost.into());
                 tokio::select! {
-                    () = refuse(&mut asks, &news) => return,
+                    () = gather(&mut asks, &mut early) => return,
                     () = sleep(SOON) => wait = SOON,
                 }
             }
             Err(away) => {
-                early.into_iter().for_each(|ask| ask.refuse(&news));
+                early.drain(..).for_each(|ask| ask.refuse(&news));
                 if matches!(away, Away::Failed(_) | Away::Refused) {
                     wait = wait.max(FAILS);
                 }
@@ -354,12 +365,7 @@ async fn gather(asks: &mut UnboundedReceiver<Asked>, early: &mut Vec<Ask>) {
     }
 }
 
-/// Refuses what is asked while there is no core, until the window goes.
-async fn refuse(asks: &mut UnboundedReceiver<Asked>, news: &Teller) {
-    while until_restart(asks, news).await {}
-}
-
-/// The same until a person asks for another core, or `false` when the window goes.
+/// Refuses what is asked while there is no core until a person asks for another one, or `false` when the window goes.
 async fn until_restart(asks: &mut UnboundedReceiver<Asked>, news: &Teller) -> bool {
     loop {
         match asks.recv().await {
@@ -410,7 +416,7 @@ async fn talk(
             told = events.next() => {
                 let Some(told) = told else { break };
                 looks = Instant::now() + SILENT;
-                if std::mem::take(&mut silent) {
+                if take(&mut silent) {
                     news.tell(Change::Away(Away::Looking).into());
                 }
                 match told.answers {

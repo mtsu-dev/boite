@@ -15,10 +15,12 @@ use std::{
 
 /// Where the window has its sounds heard instead of the speakers.
 const HEARD: &str = "BOITE_SPEAKER";
+/// Where, in its home, a test has what the system would open.
+pub const OPENS: &str = "opens";
 
 impl Window<'_> {
     /// Presses the last link that says this.
-    fn follow(&mut self, name: &str) {
+    pub(super) fn follow(&mut self, name: &str) {
         let link = || kittest::By::new().role(Role::Link).label(name);
         self.hit(name, |window| window.query_all(link()).last().map(|link| link.rect()));
     }
@@ -145,16 +147,27 @@ fn a_person_sees_what_opened_a_turn() {
 }
 
 /// Where files are saved, and where sounds go, is said by the environment of the whole process: a test runs again in one
-/// of its own, with a home of its own and no speaker. Says whether this is the one.
+/// of its own, with a home of its own and no speaker. What the system would open is only written down there, but on
+/// Windows. Says whether this is the one.
 pub fn apart(test: &str) -> bool {
     if env::var_os(HEARD).is_some() {
         return true;
     }
     let home = env::temp_dir().join(format!("boite-app-home-{}-{}", test.replace("::", "-"), std::process::id()));
     fs::create_dir(&home).unwrap();
+    let opens = home.join(OPENS);
+    fs::create_dir(&opens).unwrap();
+    #[cfg(unix)]
+    for name in ["open", "xdg-open"] {
+        let script = opens.join(name);
+        fs::write(&script, "#!/bin/sh\necho \"$1\" >> \"$HOME/opens/said\"\n").unwrap();
+        fs::set_permissions(script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let paths = env::var_os("PATH").unwrap_or_default();
+    let paths = env::join_paths([opens].into_iter().chain(env::split_paths(&paths))).unwrap();
     let mut again = Command::new(env::current_exe().unwrap());
     again.args([test, "--exact", "--nocapture", "--include-ignored"]).env(HEARD, "none");
-    let ended = again.env("HOME", &home).env("USERPROFILE", &home).status().unwrap();
+    let ended = again.env("HOME", &home).env("USERPROFILE", &home).env("PATH", paths).status().unwrap();
     fs::remove_dir_all(home).unwrap();
     assert!(ended.success(), "{ended}");
     false
@@ -308,13 +321,14 @@ fn a_picture_that_an_answer_names_is_seen_there() {
     for picture in ["street.png", "a far one.png"] {
         window.until(picture, |window| window.query_all_by_role_and_label(Role::Button, picture).next().is_some());
     }
-    let top = |window: &Window, label: &str| {
-        let all = window.harness.query_all_by_label(label).map(|one| one.rect().top());
-        all.fold(f32::MAX, f32::min)
-    };
-    let tops = ["street.png", "a far one.png", "Open Perdue"].map(|label| top(&window, label));
-    assert!(tops.is_sorted() && tops[0] < tops[1], "each where the answer names it: {tops:?}");
-    assert!(window.harness.query_all_by_role(Role::Link).next().is_none(), "no link stands for a picture");
+    // Until it is known whether a picture is there, a link stands for it.
+    window.until("no link that stands for a picture", |window| window.query_all_by_role(Role::Link).next().is_none());
+    // Its card under the answer is there before the picture has its place in it.
+    window.until("each where the answer names it", |window| {
+        let tops = ["street.png", "a far one.png", "Open Perdue"]
+            .map(|label| window.query_all_by_label(label).map(|one| one.rect().top()).fold(f32::MAX, f32::min));
+        tops[0] < tops[1] && tops[1] <= tops[2] && tops[2] < f32::MAX
+    });
 }
 
 /// All that an answer can draw, and words between.

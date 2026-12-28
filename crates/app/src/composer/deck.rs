@@ -23,6 +23,8 @@ pub(super) struct State<'a> {
     pub folded: bool,
     /// The box answers it.
     pub answers: bool,
+    /// It is where a message is replaced, and answers nothing until then.
+    pub replaces: bool,
 }
 
 /// The card, whole or folded.
@@ -31,7 +33,8 @@ pub(super) fn card(view: &View, asked: &Question, state: &State, width: f32) -> 
         return line(view.set, &asked.text, width);
     }
     let card = approval::show(view, asked, width).or_else(|| asks::decision::show(view, asked, width));
-    let whole = || asks::question(view.set, asked, by(view, asked), (state.picked, state.answers), width);
+    let whole =
+        || asks::question(view.set, asked, by(view, asked), (state.picked, state.answers, state.replaces), width);
     let mut card = card.unwrap_or_else(whole);
     card.about(Id::unique(asked.id));
     card
@@ -97,7 +100,7 @@ impl Composer {
         let mark = set.icon(mark, 16.0, set.theme.muted);
         ui.painter().galley(place.center() - mark.size() / 2.0, mark, set.theme.muted);
         if pressed.clicked() {
-            self.asked.fold(thread, !folded);
+            self.asked.fold((thread, asked.id), !folded);
         }
     }
 }

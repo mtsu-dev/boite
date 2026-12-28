@@ -22,22 +22,44 @@ impl Stand {
     }
 }
 
-/// Whether something of ours is over the page, or goes over it, where the system draws the page above all of it.
-pub fn is_covered(ctx: &Context, stand: &Stand) -> bool {
-    !native::UNDER && is_over(ctx, stand)
+/// Where the system draws a page: all of it, what of that is in view, and what of ours goes over that.
+#[derive(Clone, Debug)]
+pub struct Room {
+    pub all: Rect,
+    pub seen: Rect,
+    pub over: Vec<Rect>,
 }
 
-fn is_over(ctx: &Context, stand: &Stand) -> bool {
+impl Room {
+    /// The one that a page has in this frame, if it is seen. The system draws a page above all of ours: where it cannot
+    /// cut out what goes over it, the page hides instead.
+    pub(super) fn of(ctx: &Context, stand: &Stand) -> Option<Self> {
+        let seen = stand.place;
+        if !seen.is_positive() {
+            return None;
+        }
+        let over = if native::UNDER { Vec::new() } else { over(ctx, stand)? };
+        if native::CUTS {
+            return Some(Self { all: stand.whole, seen, over });
+        }
+        over.is_empty().then_some(Self { all: seen, seen, over })
+    }
+}
+
+/// What of ours goes over a page, or nothing when that is all of the window.
+fn over(ctx: &Context, stand: &Stand) -> Option<Vec<Rect>> {
     if DragAndDrop::has_any_payload(ctx) {
-        return true;
+        return None;
     }
     ctx.memory(|memory| {
-        let goes_over =
-            |place: Option<Rect>| place.is_none_or(|place| place.intersect(stand.place).size().min_elem() > CORNER);
-        let above = |one: &egui::LayerId| one.order > stand.layer.order;
+        if memory.top_modal_layer().is_some_and(|modal| modal != stand.layer) {
+            return None;
+        }
         let layers = memory.areas().visible_layer_ids();
-        let modal = memory.top_modal_layer().is_some_and(|modal| modal != stand.layer);
-        modal || layers.iter().filter(|one| above(one)).any(|one| goes_over(memory.area_rect(one.id)))
+        let above = layers.iter().filter(|one| one.order > stand.layer.order);
+        let places: Option<Vec<_>> = above.map(|one| memory.area_rect(one.id)).collect();
+        let goes_over = |place: &Rect| place.intersect(stand.place).size().min_elem() > CORNER;
+        Some(places?.into_iter().filter(goes_over).collect())
     })
 }
 
@@ -61,7 +83,7 @@ mod tests {
                 });
                 output.textures_delta.clear();
             }
-            is_over(&ctx, &stand)
+            over(&ctx, &stand).is_none_or(|over| !over.is_empty())
         };
         assert!(!hides(whole.max - vec2(1.0, 1.0), vec2(10.0, 10.0)), "a corner of the window");
         assert!(!hides(pos2(100.0, 0.0), vec2(300.0, 30.0)), "a tip over what is above it");

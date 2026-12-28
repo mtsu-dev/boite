@@ -312,18 +312,21 @@
       };
       // Two copies of it are held at once.
       const HEAVIEST = 256 * 1024 * 1024;
-      const whole = (files) =>
-        Promise.all(
-          [...files].map(async (file) => {
-            try {
-              const lit = await light(file);
-              if (lit.size <= HEAVIEST) return [lit.name, new Uint8Array(await lit.arrayBuffer())];
-            } catch {
-              // One of a cloud may not come. The others do.
-            }
-            return [file.name, null];
-          }),
-        );
+      const read = async (file) => {
+        try {
+          const lit = await light(file);
+          if (lit.size <= HEAVIEST) return [lit.name, new Uint8Array(await lit.arrayBuffer())];
+        } catch {
+          // One of a cloud may not come. The others do.
+        }
+        return [file.name, null];
+      };
+      // One after the other: a phone has no room to draw many photos at once.
+      const whole = async (files) => {
+        const all = [];
+        for (const file of [...files]) all.push(await read(file));
+        return all;
+      };
       const told = async (id) => (await worker()).getNotifications({ tag: id });
       const isGranted = () => isSecureContext && self.Notification?.permission === 'granted';
       // Where a link that adds a device leads: this page, on the machine that it names.

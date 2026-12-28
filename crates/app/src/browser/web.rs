@@ -1,15 +1,16 @@
 //! A page shows no other page inside itself yet: its tabs open in the browser.
 
-use super::{Event, Opening};
+use super::{Event, Opening, Room};
 use crate::sheet::Setter;
 use egui::{Context, Rect, Ui};
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 /// A canvas has no handle to give.
 pub trait HasWindowHandle {}
 impl<T> HasWindowHandle for T {}
 
 pub const UNDER: bool = false;
+pub const CUTS: bool = false;
 
 pub const fn is_there() -> bool {
     false
@@ -52,7 +53,15 @@ impl View {
         Err(String::new())
     }
 
-    pub fn place(&mut self, _: Option<Rect>) {
+    pub fn place(&mut self, _: Option<&Room>, _: f32) -> Option<Duration> {
+        match *self {}
+    }
+
+    pub fn begins(&mut self) {
+        match *self {}
+    }
+
+    pub fn drew(&mut self) {
         match *self {}
     }
 

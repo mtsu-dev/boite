@@ -11,7 +11,7 @@ use crate::{
     web::{self, Deed, Event, PRIVATE, Site, Way, ground, points::TOO_MANY},
 };
 use api::references::PreviewReference;
-use egui::{Context, FocusDirection};
+use egui::{Context, FocusDirection, Popup};
 use std::sync::Arc;
 
 const KEPT: Text = Text(
@@ -107,12 +107,16 @@ impl App {
                     Way::After => memory.move_focus(FocusDirection::Next),
                 }
             }),
-            // What was held here would go on hearing the keys on a system that leaves the window its own.
-            Event::Holds(true) => ctx.memory_mut(|memory| {
-                if let Some(held) = memory.focused().filter(|held| *held != ground(page)) {
-                    memory.surrender_focus(held);
-                }
-            }),
+            Event::Holds(true) => {
+                // A press in a page is none of ours, which closes what is open over it.
+                Popup::close_all(ctx);
+                // What was held here would go on hearing the keys on a system that leaves the window its own.
+                ctx.memory_mut(|memory| {
+                    if let Some(held) = memory.focused().filter(|held| *held != ground(page)) {
+                        memory.surrender_focus(held);
+                    }
+                });
+            }
             _ => {}
         }
     }

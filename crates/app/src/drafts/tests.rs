@@ -319,6 +319,33 @@ fn what_is_sent_while_a_draft_becomes_a_conversation_goes_there() {
 }
 
 #[test]
+fn each_draft_that_becomes_a_conversation_is_told() {
+    let (mut drafts, mut all) = (Drafts::default(), Vec::new());
+    for text in ["One", "Other"] {
+        let draft = Shown::draft_of(Some(ProjectId::new()));
+        let written = drafts.of(draft);
+        (written.text, written.asked) = (text.into(), true);
+        let item = written.leave();
+        written.send(item, false);
+        let value = drafts.due(0.0).0.remove(0).1.value;
+        drafts.of(draft).text = format!("{text} more");
+        all.push((draft, ThreadId::new(), value.unwrap().input.queued));
+    }
+    for (_, thread, queued) in &all {
+        let mut made = record(&Key { section: Section::Inputs, id: thread.to_string() }, 1, "");
+        made.value.as_mut().unwrap().input.queued = queued.clone();
+        drafts.hear(made);
+    }
+    let (first, last) = (all[0].1, all[1].1);
+    assert_eq!(drafts.begun(|id| id == last), Some((all[1].0, last)), "the other is not known yet");
+    assert_eq!(drafts.begun(|_| true), Some((all[0].0, first)));
+    assert_eq!(drafts.begun(|_| true), None);
+    drafts.goes_on(all[0].0, Shown::Thread(first));
+    assert_eq!(stands(&mut drafts, Shown::Thread(first)), ("One".into(), "One more".into()));
+    assert_eq!(drafts.missing_beside().len(), 1, "the core is to hear of it, on screen or not");
+}
+
+#[test]
 fn what_waits_for_a_core_that_is_away_can_be_changed_or_dropped() {
     let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
     cut(&mut drafts, shown);

@@ -146,7 +146,7 @@ pub fn show(form: &mut Form) {
             }
             if form.group(words.say(name), &mark) {
                 for block in BLOCKS.iter().filter(|block| of(&block.id)) {
-                    form.part(&block.id, true, |form| self::block(form, &mut mine, edits, block));
+                    form.part(&block.id, mine.sent.is_none(), |form| self::block(form, &mut mine, edits, block));
                 }
                 form.more(4.0);
             }

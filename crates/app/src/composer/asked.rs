@@ -77,7 +77,7 @@ impl Waits {
             // The window may have begun after both. What was begun once the question was there can be its answer.
             let is_after = !written || began.is_none_or(|began| since.0 > began.0);
             if self.known.insert(*asked) && writes && is_after {
-                self.left.insert(*asked, Left::Later);
+                self.left.entry(*asked).or_insert(Left::Later);
             }
         }
         let all: Vec<_> = all.iter().map(|(asked, _)| *asked).collect();
@@ -89,7 +89,9 @@ impl Waits {
             if let Some(next) = next.filter(|_| written && self.on != self.answered) {
                 self.left.entry(next).or_insert(Left::Later);
             }
-            (self.on, self.folded) = (next, false);
+            // The first that is followed may be the one that was folded already.
+            let is_aside = next.is_some_and(|next| self.left.get(&next) == Some(&Left::Aside));
+            (self.folded, self.on) = (self.folded && self.on.is_none() && is_aside, next);
         }
         self.all = all;
     }
@@ -154,11 +156,12 @@ impl Asked {
     }
 
     /// Folds it, and what is written goes to the agent; or unfolds it.
-    pub(super) fn fold(&mut self, thread: ThreadId, folded: bool) {
+    pub(super) fn fold(&mut self, (thread, asked): (ThreadId, QuestionId), folded: bool) {
         let waits = self.waits.entry(thread).or_default();
         waits.folded = folded;
         if folded {
-            waits.left.extend(waits.all.iter().map(|asked| (*asked, Left::Aside)));
+            // The one in view may not have been followed yet.
+            waits.left.extend(waits.all.iter().chain([&asked]).map(|asked| (*asked, Left::Aside)));
         }
     }
 }
@@ -311,6 +314,23 @@ mod tests {
         let mut waits = Waits::default();
         waits.follow(&[old, new], Hand { written: true, writes: true, began: Some(Time(2)), points: false });
         assert_eq!(waits.left.keys().collect::<Vec<_>>(), [&new.0]);
+    }
+
+    #[test]
+    fn a_question_folded_before_the_box_is_known_stays_aside() {
+        let (thread, one) = (ThreadId::new(), (QuestionId::new(), Time(1)));
+        let mut asked = Asked::default();
+        asked.fold((thread, one.0), true);
+        let waits = asked.waits.get_mut(&thread).unwrap();
+        waits.follow(&[one], Hand { written: true, writes: true, began: Some(Time(0)), points: false });
+        assert!(waits.folded && waits.left.get(&one.0) == Some(&Left::Aside));
+        // The one that was folded got its answer elsewhere before the box was known.
+        let next = (QuestionId::new(), Time(2));
+        let mut asked = Asked::default();
+        asked.fold((thread, one.0), true);
+        let waits = asked.waits.get_mut(&thread).unwrap();
+        waits.follow(&[next], Hand::default());
+        assert!(!waits.folded && waits.on == Some(next.0) && waits.left.is_empty());
     }
 
     #[test]

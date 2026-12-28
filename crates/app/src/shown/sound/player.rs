@@ -54,7 +54,7 @@ impl Player {
         let here = at.clone();
         let plays = move || {
             let mut open = || Out::open().inspect(|out| out.ahead.lock().volume = volume.clone());
-            let told = whole(|| hear(source().ok_or(UNREAD)?, from, &asked, &at, &mut open));
+            let told = whole(|| hear(source().ok_or(UNREAD)?, from, &asked, (&at, number), &mut open));
             let mut now = at.lock();
             // Another one may have begun.
             if now.number == number {
@@ -101,26 +101,29 @@ pub(super) fn whole(hears: impl FnOnce() -> Result<(), Text>) -> Result<(), Text
     catch_unwind(AssertUnwindSafe(hears)).unwrap_or(Err(UNREAD))
 }
 
-/// Plays it until its player goes, or says why it does not.
+/// Plays it until its player goes or is no longer the one that is heard, or says why it does not.
 pub(super) fn hear(
     source: Box<dyn MediaSource>,
     from: f64,
     asked: &Receiver<Ask>,
-    at: &Shared,
+    (at, number): (&Shared, u64),
     open: &mut dyn FnMut() -> Option<Out>,
 ) -> Result<(), Text> {
     let mut reading = Reading::from(source).ok_or(UNREAD)?;
-    at.lock().lasts = reading.lasts;
     if from > 0.0 {
         reading.to(from);
     }
     let mut out = Some(open().ok_or(SILENT)?);
-    let number = at.lock().number;
+    // Another one may begin at any time, and says from then on where it is itself.
+    let own = || Some(at.lock()).filter(|now| now.number == number);
+    if let Some(mut now) = own() {
+        now.lasts = reading.lasts;
+    }
     // Where the sound was when the speakers had taken nothing yet.
     let (mut start, mut over, mut step) = (from, false, 0.0);
     loop {
         // One is heard at a time.
-        if at.lock().number != number {
+        if own().is_none() {
             return Ok(());
         }
         if let Some(out) = &mut out {
@@ -132,7 +135,7 @@ pub(super) fn hear(
                     None => over = true,
                 }
             }
-            let mut now = at.lock();
+            let Some(mut now) = own() else { return Ok(()) };
             now.second = start + ahead.taken as f64 / out.rate;
             now.told = (ahead.taken > 0).then(Instant::now);
             now.lasts = now.lasts.max(now.second);
@@ -164,7 +167,7 @@ pub(super) fn hear(
                 out = None;
                 over = false;
                 reading.to(start);
-                at.lock().is_on = false;
+                own().into_iter().for_each(|mut now| now.is_on = false);
             }
             Ok(ask) => {
                 if let Ask::To(second) = ask {
@@ -172,7 +175,7 @@ pub(super) fn hear(
                     reading.to(second);
                 }
                 out = Some(open().ok_or(SILENT)?);
-                let mut now = at.lock();
+                let Some(mut now) = own() else { return Ok(()) };
                 (now.is_on, now.second) = (true, start);
             }
         }

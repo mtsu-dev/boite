@@ -5,7 +5,10 @@ use super::Provider;
 use crate::{
     App,
     error::{Result, refuse},
-    gateway::dsh::{door, gateway, sources::is_deepseek},
+    gateway::dsh::{
+        door, gateway,
+        sources::{is_auto, is_deepseek},
+    },
     projects,
     settings::{compaction, limit, settings},
     store::Db,
@@ -31,7 +34,7 @@ const HOOKS: [(&str, &str); 2] = [("claude", "claude-code"), ("codex", "codex")]
 /// What a conversation of dsh starts with, besides what each agent does.
 pub fn complete(app: &App, db: &Db, provider: &Provider, thread: &Thread, session: &mut Session) -> Result<()> {
     gateway(db, provider)?;
-    if session.asked_model().is_some_and(|model| !is_deepseek(model)) {
+    if session.asked_model().is_some_and(|model| !is_deepseek(model) && !is_auto(model)) {
         refuse!("dsh only runs DeepSeek models");
     }
     if session.effort.as_ref().is_some_and(|effort| !EFFORTS.contains(&&**effort)) {

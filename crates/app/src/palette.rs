@@ -187,7 +187,8 @@ impl Palette {
                 };
                 self.chosen = lines.get(self.at).map(Line::id);
             }
-            let tall = if self.phone { (window.y - TOP - HEAD - AIR).max(2.0 * GROUP) } else { TALL };
+            let under = if self.missed.is_some() { FOOT + AIR } else { AIR };
+            let tall = if self.phone { (window.y - TOP - HEAD - under).max(2.0 * GROUP) } else { TALL };
             let pressed = self.list(ui, set, &lines, (tall, moved || begins));
             if let Some((said, again)) = &self.missed {
                 self.again = missed(ui, set, self.wide, (said, *again));

@@ -220,10 +220,11 @@ async fn what_somebody_uses_is_never_packed() {
 
     // A program that opens it for each line, as Claude Code does, and never makes it anew.
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let (begins, begun) = tokio::sync::oneshot::channel::<()>();
     let written = open.clone();
     let writer = std::thread::spawn(move || {
         use std::io::Write;
-        let mut lines = String::new();
+        let (mut lines, mut begins) = (String::new(), Some(begins));
         while stopped.try_recv().is_err() {
             let line = format!("{{\"line\":{}}}\n", lines.len());
             match fs::File::options().append(true).open(&written) {
@@ -233,9 +234,12 @@ async fn what_somebody_uses_is_never_packed() {
                 Err(gone) => panic!("{gone}"),
             }
             lines += &line;
+            // The core is asked from here on.
+            begins.take().into_iter().for_each(|begins| begins.send(()).unwrap());
         }
         lines
     });
+    begun.await.unwrap();
     drop(held);
     core.ask::<CompactUnlinked>(json!({ "days": 0 })).await;
     let done = over(&mut core).await;

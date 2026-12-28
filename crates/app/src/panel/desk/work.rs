@@ -297,14 +297,13 @@ fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
     if is_opened { rows.pressed(&watch.title, sheet) } else { rows.named(&watch.title, sheet) }
 }
 
-/// What can be answered from here to a question of one choice. A card with an approval is answered where all of it is.
+/// What can be answered from here to a question of one choice.
 fn answers(view: &View, watch: &Watch) -> Vec<(String, Order)> {
     let Some(asked) = &watch.question else { return Vec::new() };
     let give = |answer| Order::tell::<Answer>(AnswerParams::new(watch.thread_id, asked.id, answer));
     let held = view.store.request(watch.thread_id).and_then(|held| held.question()).filter(|held| held.id == asked.id);
     if let Some(held) = held {
-        let is_card = held.multiple || held.setting.is_some() || held.agent_setting.is_some();
-        let ways = held.options.iter().filter(|_| !is_card);
+        let ways = held.options.iter().filter(|_| !held.is_card());
         let pick = |id: &String| QuestionAnswer { option_ids: vec![id.clone()], ..QuestionAnswer::default() };
         return ways.map(|way| (way.label.clone(), give(pick(&way.id)))).collect();
     }

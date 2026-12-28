@@ -1,14 +1,16 @@
 //! A page that the system draws in our window: WebView2 on Windows, WebKit on macOS.
 
-use super::{BLANK, Event, KEYS, Opening, Profile, Source, allows, heard};
+#[cfg(windows)]
+mod sight;
+
+use super::{BLANK, Event, KEYS, Opening, Profile, Room, Source, allows, heard};
 use crate::sheet::Setter;
 use egui::{Context, Rect, Ui};
-use std::{cell::Cell, path::PathBuf};
+#[cfg(windows)]
+use sight::Sight;
+use std::{cell::Cell, path::PathBuf, time::Duration};
 pub use winit::raw_window_handle::HasWindowHandle;
-use wry::{
-    NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder,
-    dpi::{PhysicalPosition, PhysicalSize},
-};
+use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder};
 #[cfg(windows)]
 use wry::{WebViewBuilderExtWindows, WebViewExtWindows};
 #[cfg(target_os = "macos")]
@@ -18,11 +20,16 @@ use {
     objc2_foundation::{NSDate, NSUUID},
     objc2_web_kit::WKWebsiteDataStore,
     sha2::{Digest, Sha256},
-    wry::WebViewBuilderExtDarwin,
+    wry::{
+        WebViewBuilderExtDarwin,
+        dpi::{PhysicalPosition, PhysicalSize},
+    },
 };
 
 /// A page is above all that we draw.
 pub const UNDER: bool = false;
+/// What goes over a page can be cut out of it.
+pub const CUTS: bool = cfg!(windows);
 
 pub const fn is_there() -> bool {
     true
@@ -132,8 +139,41 @@ fn empties(view: &WebView, tell: impl Fn(Option<String>) + 'static) -> windows::
 
 pub struct View {
     view: WebView,
+    sight: Sight,
+}
+
+/// Where a page is. One that is hidden keeps its picture there.
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct Sight {
     place: Option<[i32; 4]>,
     shows: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl Sight {
+    fn place(&mut self, view: &WebView, room: Option<&Room>, scale: f32) -> Option<Duration> {
+        if let Some(Room { seen, .. }) = room {
+            let place =
+                [seen.left(), seen.top(), seen.width(), seen.height()].map(|side| (side * scale).round() as i32);
+            if self.place != Some(place) {
+                let [x, y, wide, tall] = place;
+                let bounds = wry::Rect {
+                    position: PhysicalPosition::new(x, y).into(),
+                    size: PhysicalSize::new(wide.max(1) as u32, tall.max(1) as u32).into(),
+                };
+                self.place = view.set_bounds(bounds).is_ok().then_some(place);
+            }
+        }
+        if self.shows != room.is_some() && view.set_visible(room.is_some()).is_ok() {
+            self.shows = room.is_some();
+        }
+        None
+    }
+
+    const fn begins(&mut self, _: &WebView) {}
+
+    const fn drew(&mut self) {}
 }
 
 impl View {
@@ -194,25 +234,25 @@ impl View {
             }
         };
         let view = builder.build_as_child(window).map_err(|error| error.to_string())?;
-        Ok(Self { view, place: None, shows: false })
+        #[cfg(windows)]
+        heeds(&view, &tell);
+        Ok(Self { view, sight: Sight::default() })
     }
 
-    /// Puts it there, in the pixels of the window, or out of sight.
-    pub fn place(&mut self, at: Option<Rect>) {
-        if let Some(at) = at {
-            let place = [at.left(), at.top(), at.width(), at.height()].map(|side| side.round() as i32);
-            if self.place != Some(place) {
-                let [x, y, wide, tall] = place;
-                let bounds = wry::Rect {
-                    position: PhysicalPosition::new(x, y).into(),
-                    size: PhysicalSize::new(wide.max(1) as u32, tall.max(1) as u32).into(),
-                };
-                self.place = self.view.set_bounds(bounds).is_ok().then_some(place);
-            }
-        }
-        if self.shows != at.is_some() && self.view.set_visible(at.is_some()).is_ok() {
-            self.shows = at.is_some();
-        }
+    /// Puts it there, on a screen of so many pixels in a point, or out of sight. Gives how long until that is to be asked
+    /// again.
+    pub fn place(&mut self, room: Option<&Room>, scale: f32) -> Option<Duration> {
+        self.sight.place(&self.view, room, scale)
+    }
+
+    /// It shows something else.
+    pub fn begins(&mut self) {
+        self.sight.begins(&self.view);
+    }
+
+    /// It said that it drew.
+    pub const fn drew(&mut self) {
+        self.sight.drew();
     }
 
     /// The page hears the pointer and the keys by itself.
@@ -255,6 +295,26 @@ impl View {
     /// Gives the keyboard to the page, or takes it back.
     pub fn hold(&self, holds: bool) {
         let _ = if holds { self.view.focus() } else { self.view.focus_parent() };
+    }
+}
+
+/// Has the system say when a page takes the keyboard and when it leaves it: a frame in it takes it unsaid.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "the system tells of the keyboard only behind its C interface")]
+fn heeds(view: &WebView, tell: &(impl Fn(Event) + Clone + 'static)) {
+    use webview2_com::FocusChangedEventHandler;
+    let says = |holds| {
+        let tell = tell.clone();
+        FocusChangedEventHandler::create(Box::new(move |_, _| {
+            tell(Event::Holds(holds));
+            Ok(())
+        }))
+    };
+    let (controller, mut token) = (view.controller(), 0);
+    // SAFETY: this is the thread that made the page, which holds both for as long as it is there.
+    unsafe {
+        let _ = controller.add_GotFocus(&says(true), &raw mut token);
+        let _ = controller.add_LostFocus(&says(false), &raw mut token);
     }
 }
 

@@ -68,7 +68,7 @@ pub struct Sidebar {
     pub later: Option<Later>,
     /// Asks what becomes of what runs in a conversation that goes to another project.
     pub leaving: Option<Leaving>,
-    /// The projects of which all is shown, and the parts of others that were opened, or closed for those at work.
+    /// The projects of which all is shown, and the parts of others that were opened. Those at work are kept.
     whole: HashSet<ProjectId>,
     parts: HashSet<(ProjectId, Counted)>,
     /// The conversations whose subagents are shown.
@@ -149,7 +149,7 @@ impl Sidebar {
     }
 
     fn open(&self, card: &Card) -> Open {
-        let has = |part| card.project.is_some_and(|project| self.parts.contains(&(project, part)));
+        let has = |part| card.project.is_some_and(|project| self.has_open(project, part));
         Open {
             folded: self.is_folded(card),
             sorted: self.display().categories,
@@ -159,6 +159,13 @@ impl Sidebar {
             working: has(Counted::Working),
             done: has(Counted::Done),
             archived: has(Counted::Archived),
+        }
+    }
+
+    fn has_open(&self, project: ProjectId, part: Counted) -> bool {
+        match part {
+            Counted::Working => self.kept.working.contains(&project),
+            _ => self.parts.contains(&(project, part)),
         }
     }
 

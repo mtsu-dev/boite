@@ -50,7 +50,9 @@ impl Place {
         if is(window.maximized) {
             return before.map(|place| Self { whole: true, ..place });
         }
-        let size = window.inner_rect?.size() * zoom;
+        // What winit is asked for there as the room of a window without a frame is all of it, a row more (`rows`).
+        let all = if cfg!(windows) { window.outer_rect } else { window.inner_rect };
+        let size = all?.size() * zoom;
         let at = window.outer_rect.map(|all| (all.min.to_vec2() * zoom).into());
         Some(Self { at, size: size.into(), whole: false, scale: window.native_pixels_per_point })
     }
@@ -135,7 +137,8 @@ fn back(window: &Window, last: Place) -> bool {
         scale: screen.scale_factor(),
     });
     let Some(own) = last.among(&screens.collect::<Vec<_>>()) else { return false };
-    let size: [u32; 2] = window.inner_size().into();
+    // As `Place::now` tells it.
+    let size: [u32; 2] = if cfg!(windows) { window.outer_size() } else { window.inner_size() }.into();
     let is_so = if last.whole {
         window.current_monitor().is_some_and(|screen| Area::whole(&screen).has(own.bar()))
     } else {
@@ -218,10 +221,8 @@ mod tests {
         };
         // What it shows is twice as large: its points are too.
         let left = Place::now(None, &window, 2.0);
-        assert_eq!(
-            left,
-            Some(Place { at: Some([100.0, 80.0]), size: [1000.0, 800.0], whole: false, scale: Some(1.5) })
-        );
+        let size = [1000.0, if cfg!(windows) { 840.0 } else { 800.0 }];
+        assert_eq!(left, Some(Place { at: Some([100.0, 80.0]), size, whole: false, scale: Some(1.5) }));
         window.inner_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0)));
         window.maximized = Some(true);
         let whole = Place::now(left, &window, 1.0);

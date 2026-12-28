@@ -124,10 +124,22 @@ pub fn over_list(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, place: Place, 
         contacts(ui, view, pos2(right - 24.0, middle), orders);
         right -= 44.0;
     }
-    let size = if has_contacts && bar.width() < 380.0 { 18.0 } else { 20.0 };
-    let title = set.line(words.say(place.name()), Theme::text(Face::Title, size, theme.foreground), f32::INFINITY);
-    let end = bar.left() + AIR + title.size().x;
     let makes = place == Place::Mochis && !view.store.guest;
+    let (named, said) = (words.say(place.name()), |size| Theme::text(Face::Title, size, theme.foreground));
+    let mut title = set.line(named, said(20.0), f32::INFINITY);
+    // What stands beside it, the smallest that it gets.
+    let beside = match place {
+        Place::Conversations => 40.0 + 2.0 * BUTTON,
+        Place::Mochis if makes => 24.0 + BUTTON + BUTTON / 2.0,
+        Place::Mochis | Place::Activity => 24.0 + BUTTON / 2.0,
+        Place::Limits => 0.0,
+    };
+    // The buttons are wider than their signs, by more than this.
+    let room = (right - beside + 8.0 - bar.left() - AIR).max(0.0);
+    if title.size().x > room {
+        title = set.line(named, said(18.0), room);
+    }
+    let end = bar.left() + AIR + title.size().x;
     if makes {
         let more = button(ui, set, "new mochi", pos2(right - 24.0, middle), (icon::PLUS, words.say(sheet::NEW)));
         menu::under(&more, |ui| sidebar::mochis::making(ui, view, orders));
@@ -143,13 +155,14 @@ pub fn over_list(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, place: Place, 
     }
     if place == Place::Conversations {
         // The word of it goes with the contacts, as wide as the screen is.
-        let least = if has_contacts { f32::INFINITY } else { end + 2.0 * 40.0 + 8.0 };
+        let least = if has_contacts { f32::INFINITY } else { end + 2.0 * BUTTON + 8.0 };
         right = new(ui, view, (least, pos2(right, middle)), orders);
-        let search = button(ui, set, "search", pos2(right - 18.0, middle), (icon::SEARCH, words.say(SEARCH)));
+        let search = button(ui, set, "search", pos2(right - BUTTON / 2.0, middle), (icon::SEARCH, words.say(SEARCH)));
         if search.clicked() {
             orders.push(Order::Seek(Sought::Conversation));
         }
-        let options = button(ui, set, "options", pos2(right - 60.0, middle), (icon::FILTER, words.say(DISPLAY)));
+        let options =
+            button(ui, set, "options", pos2(right - 1.5 * BUTTON, middle), (icon::FILTER, words.say(DISPLAY)));
         sidebar.options(&options, view, orders);
     }
     ui.painter().galley(pos2(bar.left() + AIR, middle - title.size().y / 2.0), title, theme.foreground);

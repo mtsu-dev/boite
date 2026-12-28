@@ -30,7 +30,7 @@ const KEYBOARD_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-keyboard.png
 const RETITLE_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-retitle.png');
 const IMPORT_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-import.png');
 /** The cache `public/sw.js` opens, before the build appends its id; of the others, activate leaves the last. */
-const UI_CACHE_PREFIX = 'boite-ui-v8-';
+const UI_CACHE_PREFIX = 'boite-ui-v9-';
 
 let core: RunningCore;
 let page: BrowserPage;

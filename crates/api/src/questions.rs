@@ -71,6 +71,12 @@ impl Question {
             || self.decision.is_some()
             || self.mail_access.is_some()
     }
+
+    /// It is answered only where all of it is seen: it takes more than one of its words, lets something change or be read,
+    /// or sends the person elsewhere first.
+    pub fn is_card(&self) -> bool {
+        self.multiple || self.open.is_some() || self.is_for_owner()
+    }
 }
 
 /// What a mochi is about to do.

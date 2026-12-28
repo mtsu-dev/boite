@@ -166,8 +166,14 @@ impl Plugin for Wheel {
                 _ => {}
             }
         }
-        // egui goes its own way with what it is given for a line: it gets nothing, but where the wheel only zooms.
-        let speed = if zooms && !goes { egui::InputOptions::default().line_scroll_speed } else { 0.0 };
+        // egui goes its own way with what it is given for a line: it gets nothing but what zooms.
+        let speed = if zooms { egui::InputOptions::default().line_scroll_speed } else { 0.0 };
+        if zooms && goes {
+            input.events.retain(|event| {
+                !matches!(event, Event::MouseWheel { unit: MouseWheelUnit::Line, modifiers, .. }
+                    if !modifiers.matches_any(options.zoom_modifier))
+            });
+        }
         if options.line_scroll_speed != speed {
             ctx.options_mut(|options| options.input_options.line_scroll_speed = speed);
         }
@@ -252,17 +258,22 @@ mod tests {
         let end = |events: Vec<Event>| {
             let (ctx, mut time) = (page(), 1.0);
             let (mut at, mut soon) = frame(&ctx, time, events);
+            let mut larger = ctx.input(|input| input.zoom_delta());
             while soon && time < 3.0 {
                 time += 0.01;
                 (at, soon) = frame(&ctx, time, Vec::new());
+                larger *= ctx.input(|input| input.zoom_delta());
             }
-            at
+            (at, larger)
         };
         let mut zooms = turned(-1.0);
         if let Event::MouseWheel { modifiers, .. } = &mut zooms {
             *modifiers = Modifiers::COMMAND;
         }
-        assert!((end(vec![zooms, turned(-1.0)]) - notch()).abs() < 0.1);
+        let (_, alone) = end(vec![zooms.clone()]);
+        let (at, larger) = end(vec![zooms, turned(-1.0)]);
+        assert!((at - notch()).abs() < 0.1, "{at}");
+        assert!(alone < 0.99 && (larger - alone).abs() < 0.001, "{larger} for {alone}");
     }
 
     #[test]

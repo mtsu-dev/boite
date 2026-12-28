@@ -224,10 +224,18 @@ fn line(painter: &egui::Painter, place: Rect, past: &VecDeque<f32>, ink: Color32
 fn memory(form: &Form, place: &mut Rect, now: &MachineSnapshot) {
     let (words, theme) = (form.view.set.words, form.view.set.theme);
     let whole = now.memory.total_bytes;
-    let used = now.memory.available_bytes.map(|free| whole.saturating_sub(free));
-    let said = used.map_or_else(|| words.weight(whole), |used| share_of(words, used, whole));
+    let used = now.memory.available_bytes.filter(|_| whole > 0).map(|free| whole.saturating_sub(free));
+    // Some computers say how much they have, and not what is free of it.
+    let said = match used {
+        Some(used) => share_of(words, used, whole),
+        None if whole > 0 => words.weight(whole),
+        None => words.say(UNKNOWN).into(),
+    };
     let theirs = words.fill(THEIRS, words.weight(now.memory.agent_bytes));
     named(form, place, (words.say(MEMORY), &theirs), (&said, theme.foreground));
+    if whole == 0 {
+        return;
+    }
     let track = place.with_max_y(place.top() + 6.0);
     let share = |bytes: u64| (bytes as f32 / whole.max(1) as f32).min(1.0);
     let used = used.unwrap_or_default().max(now.memory.agent_bytes);

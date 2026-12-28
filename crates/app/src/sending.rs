@@ -134,7 +134,7 @@ fn put(link: &Link, place: Place, attachment: Attachment, incognito: bool) {
 
 impl Composer {
     /// Takes what was said of a box. Gives what went wrong, for the person.
-    pub fn hear(&mut self, ctx: &Context, link: &Link, heard: Heard) -> Option<String> {
+    pub fn hear(&mut self, ctx: &Context, (link, is_there): (&Link, bool), heard: Heard) -> Option<String> {
         match heard {
             Heard::Kept(record) => self.drafts.hear(record),
             Heard::Given(shown, given) => self.attach(ctx, link, shown, given),
@@ -151,7 +151,12 @@ impl Composer {
                     if private && file.is_picture && read.bytes.is_none() {
                         file.hold(&read.file);
                     }
-                    give(link, place, *read, private);
+                    // What is asked meanwhile waits for the core, and a window that closes would lose it.
+                    if is_there {
+                        give(link, place, *read, private);
+                    } else {
+                        file.wait(*read);
+                    }
                 }
             }
             // One that was taken out goes no further.
@@ -288,7 +293,7 @@ impl Composer {
     }
 
     /// Has the core keep now all that is written here with its files, and waits until it does: the window goes.
-    pub fn leave_written(&mut self, link: &Link, until: Instant) {
+    pub fn leave_written(&mut self, link: &Link, is_there: bool, until: Instant) {
         self.drafts.leave();
         // Nothing of it is seen any more, and what is seen may be what broke.
         let ctx = Context::default();
@@ -300,7 +305,7 @@ impl Composer {
             }
             let Ok(news) = link.news.recv_timeout(until.saturating_duration_since(Instant::now())) else { return };
             if let News::Box(heard) = news {
-                drop(self.hear(&ctx, link, *heard));
+                drop(self.hear(&ctx, (link, is_there), *heard));
             }
         }
     }
@@ -318,6 +323,29 @@ mod tests {
     use crate::desk::Desk;
     use std::{fs, time::Duration};
 
+    /// It waited for the answer that the core was away, and a window that closed before that left nothing of it.
+    #[test]
+    fn a_file_is_kept_at_once_while_the_core_is_away() {
+        let folder = std::env::temp_dir().join(format!("boite-given-away-{}", std::process::id()));
+        let link = Link::new(&Desk::plain(folder.clone()), || {}).unwrap();
+        let (ctx, mut composer) = (Context::default(), Composer::default());
+        let shown = Shown::Thread(api::ThreadId::new());
+        let place = composer.expect(
+            shown,
+            &Named {
+                kind: Kind::File,
+                mime_type: "text/plain".into(),
+                name: Some("sizes.txt".into()),
+                asset_id: String::new(),
+            },
+        );
+        let heard = read(place, Given::Bytes("sizes.txt".into(), b"80 by 200".to_vec()));
+        assert!(composer.hear(&ctx, (&link, false), heard).is_none());
+        assert!(composer.file(place).unwrap().is_waiting());
+        drop(link);
+        let _ = fs::remove_dir_all(folder);
+    }
+
     #[test]
     fn a_window_that_closes_waits_for_the_files_of_a_folder() {
         let folder = std::env::temp_dir().join(format!("boite-given-folder-{}", std::process::id()));
@@ -331,7 +359,7 @@ mod tests {
         // A box that the core is asked for is one that it is given.
         assert!(composer.drafts.missing(shown).is_some());
         let until = Instant::now() + Duration::from_secs(5);
-        composer.leave_written(&link, until);
+        composer.leave_written(&link, true, until);
         assert_eq!(composer.folders, 0);
         assert!(Instant::now() < until, "the window closes without it");
         drop(link);

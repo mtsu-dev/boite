@@ -105,6 +105,10 @@ impl Glance {
                 (input.pointer.has_pointer(), input.key_pressed(Key::Escape) || input.viewport().close_requested())
             });
             if class == ViewportClass::Immediate {
+                #[cfg(windows)]
+                if self.points.is_none() {
+                    crate::desk::rows::keep();
+                }
                 self.points = Some(ui.ctx().pixels_per_point());
                 if self.inside != inside {
                     (self.inside, self.since) = (inside, Some(Instant::now()));
