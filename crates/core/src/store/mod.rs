@@ -24,14 +24,16 @@ use parking_lot::{Mutex, MutexGuard};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, config::DbConfig, types::FromSql};
 use serde::de::DeserializeOwned;
 use std::{
+    fs::File,
+    io,
     path::{Path, PathBuf},
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
-        mpsc,
+        mpsc::{self, RecvTimeoutError},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use steps::{STEPS, migrate};
 use tokio::task::block_in_place;
@@ -44,6 +46,13 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// What the log may cost. A commit survives a crash of the core without waiting for the disk. A power cut can lose the
 /// last ones, never tear the file. After a burst the log gives its room back, as the next start reads all of it.
 const LOG: &str = "PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 16777216;";
+/// A power cut takes what was said in the last moments: the log is made sure of this long after a change.
+const AT_RISK: Duration = Duration::from_secs(2);
+/// It moves into the file after so long, or once it has so many pages, which its limit above has room for. A page that
+/// changes all the time is then written there once and not every other second, all over a file of many gigabytes: that
+/// was most of what a day of work cost the disk.
+const MOVES: Duration = Duration::from_secs(30);
+const FULL: i64 = 3500;
 /// How long whoever asks for something waits while another program holds the journal.
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -76,7 +85,9 @@ impl Store {
     pub fn keep(&self) -> Result<()> {
         let (wrote, written) = mpsc::sync_channel(1);
         let db = Db::open(&self.path, LOG)?;
-        thread::Builder::new().name("checkpoint".into()).spawn(move || checkpoint(&db, &written))?;
+        let mut log = self.path.clone().into_os_string();
+        log.push("-wal");
+        thread::Builder::new().name("checkpoint".into()).spawn(move || checkpoint(&db, log.as_ref(), &written))?;
         let _ = wrote.try_send(());
         let _ = self.wrote.set(wrote);
         Ok(())
@@ -127,11 +138,30 @@ impl Store {
     }
 }
 
-/// Moves what was committed from the log into the file, on its own thread so that nobody waits for the disk, and gives
-/// the disk back what was erased.
-fn checkpoint(db: &Db, written: &mpsc::Receiver<()>) {
-    while written.recv().is_ok() {
-        thread::sleep(Duration::from_secs(2));
+/// Makes sure of what was committed, then moves it from the log into the file, on its own thread so that nobody waits
+/// for the disk, and gives the disk back what was erased.
+fn checkpoint(db: &Db, log: &Path, written: &mpsc::Receiver<()>) {
+    // When the first of the changes was heard of that only the log has.
+    let mut since = None::<Instant>;
+    loop {
+        let heard = match since {
+            None => written.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(since) => written.recv_timeout(MOVES.saturating_sub(since.elapsed())),
+        };
+        match heard {
+            Ok(()) => {
+                let since = *since.get_or_insert_with(Instant::now);
+                thread::sleep(AT_RISK);
+                let is_sure = sync(log).inspect_err(|error| log!("journal: could not make sure of the log: {error:?}"));
+                let is_short = db.logged().is_ok_and(|pages| pages < FULL);
+                if is_sure.is_ok() && is_short && since.elapsed() < MOVES {
+                    continue;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        since = None;
         loop {
             match db.tidy() {
                 Ok(true) => thread::sleep(PAUSE),
@@ -143,6 +173,11 @@ fn checkpoint(db: &Db, written: &mpsc::Receiver<()>) {
             }
         }
     }
+}
+
+/// Waits until the disk has all of the log. SQLite does that only as it moves it.
+fn sync(log: &Path) -> io::Result<()> {
+    File::options().write(true).open(log)?.sync_data()
 }
 
 fn held() -> Error {
@@ -206,6 +241,11 @@ impl Db {
 
     fn checkpoint(&self) -> Result<()> {
         Ok(self.0.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?)
+    }
+
+    /// How many pages the log has, moved or not.
+    fn logged(&self) -> Result<i64> {
+        Ok(self.0.query_row("PRAGMA wal_checkpoint(NOOP)", [], |row| row.get(1))?)
     }
 
     /// Gives the disk back a piece of what the file does not use. Whether it could.
@@ -298,7 +338,11 @@ impl Db {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{tx::upsert, *};
+    use crate::turns::Run;
+    use agents::Session;
+    use api::ThreadId;
+    use serde_json::{Value, json};
     use std::fs;
 
     #[test]
@@ -361,6 +405,72 @@ mod tests {
         writer.checkpoint().unwrap();
         assert!(whole > 3 * SPARE * 4096 / 2 && bytes() < SPARE * 4096 * 11 / 10, "from {whole} to {}", bytes());
         drop(writer);
+        drop(store);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Where the log stands: which one it is, and how far the file followed it.
+    fn stands(folder: &Path) -> (Vec<u8>, Vec<u8>) {
+        (fs::read(folder.join("journal-wal")).unwrap()[12..16].to_vec(), fs::read(folder.join("journal")).unwrap())
+    }
+
+    #[test]
+    fn the_file_is_left_alone_while_the_log_is_short() {
+        let folder = std::env::temp_dir().join(format!("boite-short-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let store = Store::open(&folder.join("journal")).unwrap();
+        store.keep().unwrap();
+        let write = |id: &str, data: &str| {
+            store.writer.lock().0.execute("INSERT INTO documents (id, data) VALUES (?1, ?2)", [id, data]).unwrap();
+            store.wrote();
+        };
+        write("one", "{}");
+        thread::sleep(AT_RISK * 2);
+        let first = stands(&folder);
+        write("two", "{}");
+        thread::sleep(AT_RISK * 2);
+        assert!(stands(&folder) == first, "a word was enough to write in the file again");
+        // More than the log should hold does not wait.
+        write("much", &"x".repeat(FULL as usize * 4096));
+        let since = Instant::now();
+        while stands(&folder).0 == first.0 {
+            assert!(since.elapsed() < MOVES / 2, "a long log stays");
+            thread::sleep(PAUSE);
+        }
+        drop(store);
+        // Its thread may still have the file open, which Windows does not remove then.
+        while let Err(error) = fs::remove_dir_all(&folder) {
+            assert!(since.elapsed() < MOVES, "{error}");
+            thread::sleep(PAUSE);
+        }
+    }
+
+    #[test]
+    fn a_step_of_an_agent_writes_what_it_changed() {
+        let folder = std::env::temp_dir().join(format!("boite-step-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let store = Store::open(&folder.join("journal")).unwrap();
+        let db = store.writer.lock();
+        let mut saved = json!({
+            "thread": ThreadId::new(), "child": 1, "generation": 0, "protocol": "claude-sdk",
+            "session": Session::default(), "codec": { "knows": "x".repeat(15_000) }, "read": 990, "written": 0,
+            "unsure": "", "seen": 0, "interrupted": false, "context_shown": 0,
+        });
+        for name in ["turn", "writing", "usage", "last", "context", "resume_at"] {
+            saved[name] = Value::Null;
+        }
+        let mut run: Run = api::from_value(&saved).unwrap();
+        let put = |run: &Run| db.0.execute(&upsert::<Run>(), (run.id().to_string(), run.json().unwrap())).unwrap();
+        put(&run);
+        let before = db.logged().unwrap();
+        for step in 1..=20 {
+            run.read += 1;
+            run.unsure = "x".repeat(step * 37 % 100);
+            put(&run);
+        }
+        let pages = db.logged().unwrap() - before;
+        assert!(pages <= 3 * 20, "{pages} pages for 20 steps");
+        drop(db);
         drop(store);
         fs::remove_dir_all(folder).unwrap();
     }

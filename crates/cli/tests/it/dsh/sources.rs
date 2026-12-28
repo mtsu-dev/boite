@@ -39,14 +39,6 @@ impl Set {
     }
 }
 
-/// What Auto says where Douane has nobody for it.
-fn not_ready(status: u16) -> String {
-    format!(
-        "Douane has no DeepSeek source ready for Auto ({status}): check [auto_models.deepseek-flash] in its \
-         configuration, or pick a source by name"
-    )
-}
-
 /// Nobody asks a model for the name of a conversation that has one.
 async fn named(core: &Core, thread: &Thread) {
     core.change(thread.id, json!({ "title": "Mine" })).await;
@@ -78,10 +70,9 @@ async fn auto_is_one_request_to_douane_which_says_who_answered() {
     assert!(why(&turn).contains("Douane did not confirm OpenCode Go billing"), "{turn:?}");
     assert_eq!(set.asked(), [AUTO, AUTO]);
 
-    // The same two words of Douane are said of a source by its name.
     for (status, model, said) in [
-        (503, AUTO, &*not_ready(503)),
-        (404, AUTO, &*not_ready(404)),
+        (503, AUTO, "Douane refused the DeepSeek request (Auto 503)"),
+        (404, AUTO, "Douane refused the DeepSeek request (Auto 404)"),
         (429, AUTO, "Douane refused the DeepSeek request (Auto 429)"),
         (503, MISTRAL, "Douane refused the DeepSeek request (Mistral 503)"),
     ] {
@@ -167,5 +158,29 @@ async fn a_source_is_one_that_the_gateway_lists_whether_or_not_somebody_looked()
     let unknown = json!({ "threadId": thread.id, "model": "nexus/deepseek-v4.1-flash" });
     let refused = core.refused::<api::threads::Update>(unknown).await.message;
     assert_eq!(refused, "model: DeepSeek Harness does not offer nexus/deepseek-v4.1-flash.");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_conversation_held_by_a_limit_goes_on_with_an_auto() {
+    if !is_fenced() {
+        return;
+    }
+    let set = Set::of_all([vec![Say::Text("From Douane.")]]).await;
+    let mut listed = rows(&[ROUTE]);
+    listed["data"].as_array_mut().unwrap().push(json!({ "id": "auto/mine", "name": "Mine" }));
+    set.gateway.give("/v1/models", 200, listed);
+    let mut core = set.core().await;
+    set.lead(&core, true).await;
+    let thread = core.thread(&set.folder).await;
+    named(&core, &thread).await;
+    core.turn(thread.id, "/limit 0").await;
+    let is_held = |thread: &Thread| thread.retry.is_none() && thread.recovery.is_some();
+    core.hear::<api::threads::Updated>(|told| is_held(&told.0.read().unwrap())).await;
+    let account = core.account("dsh").await.unwrap().id;
+    core.change(thread.id, json!({ "accountId": account, "model": "auto/mine" })).await;
+    let goes_on = |told: &api::turns::Started| told.0.execution.operation == Some(api::turns::Operation::Resume);
+    let turn = core.hear::<api::turns::Started>(goes_on).await.0;
+    assert_eq!(turn.execution.model.as_deref(), Some("auto/mine"));
     core.stop().await;
 }

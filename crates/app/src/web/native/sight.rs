@@ -98,11 +98,11 @@ impl Sight {
         Some(RESTS)
     }
 
-    /// It shows something else, which did not draw yet.
+    /// It shows something else, which did not draw yet, and has as long to as the first one.
     pub fn begins(&mut self, view: &WebView) {
         self.began = true;
-        if let State::Beside { drew, .. } = &mut self.state {
-            *drew = false;
+        if let State::Beside { since, drew } = &mut self.state {
+            (*since, *drew) = (Instant::now(), false);
             let _ = view.evaluate_script(DRAWS);
         }
     }

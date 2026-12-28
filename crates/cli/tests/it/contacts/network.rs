@@ -18,7 +18,8 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpStream,
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 /// What Tailscale says of a machine that others may reach by its name.
@@ -192,7 +193,19 @@ async fn a_key_of_tailscale_shares_the_machine_with_whoever_is_invited() {
 
     // It is in one file that nobody else reads, and nowhere else.
     let data = ada.folder.data();
-    let holds = |name: &str| fs::read(data.join(name)).unwrap().windows(key.len()).any(|bytes| bytes == key.as_bytes());
+    let read = |name: &str| {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            match fs::read(data.join(name)) {
+                // ERROR_LOCK_VIOLATION: SQLite locks a part of its files on Windows for as long as a change takes.
+                Err(error) if cfg!(windows) && error.raw_os_error() == Some(33) && Instant::now() < end => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                read => return read.unwrap(),
+            }
+        }
+    };
+    let holds = |name: &str| read(name).windows(key.len()).any(|bytes| bytes == key.as_bytes());
     assert!(holds("contacts-tailscale-key"));
     let others = fs::read_dir(&data).unwrap().map(|file| file.unwrap()).filter(|file| file.path().is_file());
     for file in

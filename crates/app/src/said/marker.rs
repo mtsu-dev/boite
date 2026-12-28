@@ -261,12 +261,16 @@ fn called(store: &Store, side: &Side) -> String {
     let agent = || store.agent(&side.provider_id).to_string();
     let Some(id) = &side.model else { return agent() };
     let name = known(store, side).map_or(id, |model| &model.name);
-    let bare = ["default", "auto"].iter().any(|word| {
-        let is =
-            |text: &str| text.split(|sign: char| !sign.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(word));
-        is(name) || is(id.split(['[', '(', '/']).next().unwrap_or_default())
-    });
-    if bare { agent() } else { name.clone() }
+    if is_bare(id, name) { agent() } else { name.clone() }
+}
+
+/// Whether a model is only what its agent picks by itself. Douane makes and names those of `auto/`.
+fn is_bare(id: &str, name: &str) -> bool {
+    let is = |text: &str, word: &str| {
+        text.split(|sign: char| !sign.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(word))
+    };
+    let start = id.split(['[', '(', '/']).next().unwrap_or_default();
+    !id.starts_with("auto/") && ["default", "auto"].iter().any(|word| is(name, word) || is(start, word))
 }
 
 /// What of the conversation was told to the new session.
@@ -283,4 +287,19 @@ fn counts(words: &Words, given: Handover) -> String {
     let signs = count(given.chars, Text("{} character", "{} caractère"), Text("{} characters", "{} caractères"));
     let said = [Some(whole), (given.cut > 0).then_some(cut), (given.omitted > 0).then_some(left), Some(signs)];
     said.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_bare;
+
+    #[test]
+    fn a_model_that_douane_makes_is_not_the_pick_of_its_agent() {
+        for (id, name) in [("auto/mine", "DeepSeek Auto · Auto"), ("auto/gone", "auto/gone"), ("a", "Opus")] {
+            assert!(!is_bare(id, name), "{id}");
+        }
+        for (id, name) in [("auto", "Auto"), ("default[1m]", "Opus"), ("openrouter/auto", "Auto")] {
+            assert!(is_bare(id, name), "{id}");
+        }
+    }
 }
