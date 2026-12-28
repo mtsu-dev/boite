@@ -11,7 +11,7 @@ use egui::{Color32, Context, Id, Pos2, Rect, TextureHandle, TextureId, TextureOp
 /// A shape of a mark: its letter, then its colour on dark and on light.
 type Shape = (char, u32, u32);
 
-const MARKS: [(&str, &[Shape]); 9] = [
+const MARKS: [(&str, &[Shape]); 10] = [
     ("claude", &[('\u{e100}', 0xd97757, 0xd97757)]),
     ("codex", &[('\u{e101}', 0xffffff, 0x000000)]),
     ("opencode", &[('\u{e102}', 0x4b4646, 0xcfcecd), ('\u{e103}', 0xf1ecec, 0x211e1e)]),
@@ -30,6 +30,7 @@ const MARKS: [(&str, &[Shape]); 9] = [
     ("openrouter", &[('\u{e10d}', 0xffffff, 0x000000)]),
     ("muse", &[('\u{e10e}', 0x0467df, 0x0467df)]),
     ("dsh", &[('\u{e10f}', 0x4d6bfe, 0x4d6bfe)]),
+    ("nexus", &[('\u{e110}', 0xffffff, 0x5019c5)]),
 ];
 
 /// Draws the mark of a provider, or the first letter of its name when it has none.

@@ -89,7 +89,12 @@ describe('title rules', () => {
     expect(defaultTitleModel(claude, [{ id: 'claude-opus-5' }])).toBe('haiku');
     expect(defaultTitleModel(claude, [{ id: 'claude-haiku-4-5-20251001' }])).toBe('claude-haiku-4-5-20251001');
     expect(defaultTitleModel(claude, [{ id: 'claude-haiku-4-5-20251001' }, { id: 'claude-haiku-5-5' }, { id: 'claude-opus-5' }])).toBe('claude-haiku-5-5');
+    // One a gateway resells under its route is billed per token or on another plan: only the account's own is taken unasked.
+    const resold = [{ id: 'openrouter/anthropic/claude-haiku-5.5' }, { id: 'opencode_go/claude-haiku-5-5' }];
+    expect(defaultTitleModel(claude, [...resold, { id: 'claude-haiku-4-5-20251001' }])).toBe('claude-haiku-4-5-20251001');
+    expect(defaultTitleModel(claude, resold)).toBe('haiku');
     const codex = { id: 'codex', protocol: 'codex-appserver' as const };
+    expect(defaultTitleModel(codex, [{ id: 'openrouter/openai/gpt-7-luna' }, { id: 'gpt-6-luna' }])).toBe('gpt-6-luna');
     expect(defaultTitleModel(codex, [{ id: 'gpt-5.6-luna' }, { id: 'gpt-5.4-mini' }])).toBe('gpt-5.6-luna');
     expect(defaultTitleModel(codex, [{ id: 'gpt-5.6-luna' }, { id: 'gpt-6.1-sol' }, { id: 'gpt-6-luna' }])).toBe('gpt-6-luna');
     expect(defaultTitleModel(codex, [{ id: 'gpt-5.1-codex-mini' }, { id: 'gpt-5.4-mini' }])).toBe('gpt-5.4-mini');
