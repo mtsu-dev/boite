@@ -1,7 +1,7 @@
 import antigravityTile from '../assets/providers/antigravity.png';
 
 /**
- * One mark per provider, the ones T3 Code draws in
+ * One mark per agent, the ones T3 Code draws in
  * `apps/web/src/components/Icons.tsx` (MIT, T3 Tools Inc.): the same path data,
  * the same view boxes, the same colours. Each mark belongs to its company. A
  * mark is a brand rather than chrome, so it keeps its own hue where the rest of
@@ -145,53 +145,15 @@ export const providerLogos: Record<string, ProviderLogo> = {
         fill: '#4D6BFE'
       }
     ]
-  },
-  // OpenRouter's mark, one colour that follows the theme: LobeHub's `openrouter.svg` (MIT).
-  openrouter: {
-    kind: 'paths',
-    viewBox: '0 0 24 24',
-    paths: [
-      {
-        d: 'M18.654 3.87a5.087 5.087 0 110 10.174L23.7 19.09c.64.641.187 1.737-.72 1.737H8.48a8.479 8.479 0 010-16.958h10.175zM8.479 7.26a5.087 5.087 0 100 10.176 5.087 5.087 0 000-10.175z',
-        fill: { dark: '#ffffff', light: '#000000' },
-        evenOdd: true
-      }
-    ]
-  },
-  // Fireworks' burst, for its Nexus plan: LobeHub's `fireworks.svg` (MIT), in its purple on light.
-  nexus: {
-    kind: 'paths',
-    viewBox: '0 0 24 24',
-    paths: [
-      {
-        d: 'M14.8 5l-2.801 6.795L9.195 5H7.397l3.072 7.428a1.64 1.64 0 003.038.002L16.598 5H14.8zm1.196 10.352l5.124-5.244-.699-1.669-5.596 5.739a1.664 1.664 0 00-.343 1.807 1.642 1.642 0 001.516 1.012L16 17l8-.02-.699-1.669-7.303.041h-.002zM2.88 10.104l.699-1.669 5.596 5.739c.468.479.603 1.189.343 1.807a1.643 1.643 0 01-1.516 1.012l-8-.018-.002.002.699-1.669 7.303.042-5.122-5.246z',
-        fill: { dark: '#ffffff', light: '#5019c5' },
-        evenOdd: true
-      }
-    ]
   }
 };
-
-/** Gateway provider IDs whose logos are registered under a Boite agent ID. */
-const gatewayNames: Record<string, string> = { deepseek: 'dsh', meta: 'muse', mistral: 'vibe', opencode_go: 'opencode', 'opencode-go': 'opencode', xai: 'grok' };
-
-/**
- * Services a gateway route reaches with an API key, by the first word of the
- * name the gateway reads from the service: the route's id is its owner's own
- * word (`mistral-work`) and says nothing certain.
- */
-const serviceMarks: Record<string, string> = { mistral: 'vibe', openrouter: 'openrouter', nexus: 'nexus' };
 
 /** A second descriptor of an agent that has a mark already: OpenCode 2 is OpenCode's next major. */
 const sameMark: Record<string, string> = { 'opencode-v2': 'opencode' };
 
-/**
- * The mark for a Boite provider id or a gateway's id for the same service. An
- * id with no mark falls back to the service `name` says it is, when one is given.
- */
-export function providerLogoOf(providerId: string, name?: string): ProviderLogo | null {
-  const service = name?.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
-  return providerLogos[providerId] ?? providerLogos[sameMark[providerId] ?? gatewayNames[providerId] ?? serviceMarks[service] ?? ''] ?? null;
+/** The mark of an agent. What a gateway has comes with its own logo (`quota-logos.svelte.ts`). */
+export function providerLogoOf(providerId: string): ProviderLogo | null {
+  return providerLogos[providerId] ?? providerLogos[sameMark[providerId] ?? ''] ?? null;
 }
 
 const makerNames: Record<string, string> = { claude: 'Anthropic', codex: 'OpenAI', dsh: 'DeepSeek', grok: 'xAI', muse: 'Meta', vibe: 'Mistral' };

@@ -139,7 +139,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   'screens.write': { methods: ['browser.remoteInput', 'browser.remotePasskeyCancel', 'devices.input', 'devices.open', 'devices.close', 'devices.clipboard', 'windows.close'], events: [] },
   // This machine's load and usage, the quota readings, the agents installed, settings and shortcuts, read only.
   'status.read': {
-    methods: ['resources.usage', 'resources.machine', 'scheduler.get', 'usage.get', 'usage.history', 'quotas.list', 'subscriptionProxy.quotas', 'providers.list', 'settings.get', 'keybindings.get'],
+    methods: ['resources.usage', 'resources.machine', 'scheduler.get', 'usage.get', 'usage.history', 'quotas.list', 'subscriptionProxy.quotas', 'subscriptionProxy.logo', 'providers.list', 'settings.get', 'keybindings.get'],
     events: [
       'scheduler.updated', 'quotas.updated', 'quotas.progress', 'quotas.alerted', 'subscriptionProxy.quotasUpdated',
       'settings.updated', 'keybindings.updated', 'providers.updated', 'providers.installProgress', 'providers.probed', 'providers.catalogsDropped',

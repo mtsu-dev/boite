@@ -7,6 +7,7 @@ use crate::{
     export::{self, Export, To},
     facts::Fact,
     limits::reads::{self, Heard},
+    logo,
     mochis::{self, Here, Sheet, merge::Merging},
     pages::{self, accounts},
     panel::{self, Brought, Saving, Surface},
@@ -119,7 +120,12 @@ impl App {
                 self.hear(ctx, *news);
             }
             News::Learned(fact) => self.learned(fact),
-            News::Limits(heard) => self.limits(heard),
+            News::Limits(heard) => {
+                if matches!(heard, Heard::All(..)) {
+                    logo::again(ctx);
+                }
+                self.limits(heard);
+            }
             // Something the page shows changed, and no event says what.
             News::Stale => self.ask_page(),
             News::Group => {
@@ -253,6 +259,7 @@ impl App {
             News::Kept(kept, image) => kept.keep(ctx, image),
             News::Taken(taken) => self.taken(ctx, taken),
             News::Portrait(name, image) => portraits::keep(ctx, name, image),
+            News::Logo(given, image) => logo::keep(ctx, given, image),
             News::Browsed(folder) => {
                 if let Some(folders) = self.folders.as_mut().filter(|_| self.asks == self.hub.seat) {
                     folders.found(folder);
@@ -381,6 +388,7 @@ impl App {
 
     /// After a frame: reads them again if one who looks at them would want it.
     pub(super) fn tend_limits(&mut self, ctx: &Context) {
+        logo::fetch(ctx, &self.link);
         let known = self.store.facts.of::<Quotas>().map(|known| known.map_or(&[][..], |all| &all[..]));
         if self.store.limits.is_due(ctx, reads::seen(ctx), self.store.connected, known) {
             self.read_limits(false);

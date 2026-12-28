@@ -143,7 +143,7 @@ fn head(form: &mut Form, hand: &mut Hand, quota: &Quota, moves: bool) -> Option<
         let handle = form.ui.interact(tile, id, Sense::click_and_drag());
         handle.on_hover_text(says).on_hover_cursor(CursorIcon::Grab)
     });
-    logo::show(form.ui, set, &quota.provider_id, &quota.provider_name, tile.center(), 22.0);
+    logo::of(form.ui, set, quota, tile.center(), 22.0);
     let mut right = rect.right();
     if alerts::has(quota) {
         alerts::bell(form, hand, quota, pos2(right - 14.0, tile.center().y));
