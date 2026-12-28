@@ -1,6 +1,6 @@
 //! A window that speaks to two machines or more, each with a real core.
 
-use super::{Core, opens_at, program, run, told::Desk};
+use super::{Core, Window, opens_at, program, run, told::Desk};
 use api::{Empty, devices, group};
 use app::notices::Heard;
 use client::Client;
@@ -12,11 +12,26 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     net::{Shutdown, TcpListener, TcpStream},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     thread,
+    time::Duration,
 };
+
+/// What stands before a core, for the window to go through.
+#[derive(Default)]
+pub(super) struct Door {
+    pub is_shut: AtomicBool,
+    through: Mutex<Vec<TcpStream>>,
+}
+
+impl Door {
+    /// Ends what goes through, as a line that is cut for an instant.
+    fn cuts(&self) {
+        self.through.lock().unwrap().drain(..).for_each(|line| drop(line.shutdown(Shutdown::Both)));
+    }
+}
 
 impl Core {
     /// Puts this machine in the group of another one, as the page of the machines does it.
@@ -61,21 +76,22 @@ impl Core {
 
     /// Puts a door before this core. While it is shut, this core has what is for the other machines, and refuses it as
     /// each of them refuses what is for another.
-    pub(super) fn guarded(&self) -> Arc<AtomicBool> {
-        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+    pub(super) fn guarded(&self) -> Arc<Door> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let path = self.folder.join("data/core.json");
         let mut said: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        (said["host"], said["port"]) = (json!("127.0.0.1"), json!(door.local_addr().unwrap().port()));
+        (said["host"], said["port"]) = (json!("127.0.0.1"), json!(listener.local_addr().unwrap().port()));
         fs::write(path, said.to_string()).unwrap();
-        let (shut, core) = (Arc::new(AtomicBool::new(false)), self.address.clone());
-        let is_shut = shut.clone();
+        let (door, core) = (Arc::new(Door::default()), self.address.clone());
+        let own = door.clone();
         thread::spawn(move || {
-            for window in door.incoming().flatten() {
-                let (core, is_shut) = (core.clone(), is_shut.load(Relaxed));
+            for window in listener.incoming().flatten() {
+                own.through.lock().unwrap().extend(window.try_clone());
+                let (core, is_shut) = (core.clone(), own.is_shut.load(Relaxed));
                 thread::spawn(move || pass(window, &core, is_shut));
             }
         });
-        shut
+        door
     }
 }
 
@@ -219,6 +235,32 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     window.until("the machine again", |window| window.query_all_by_label_contains("Attic is offline").next().is_none());
     window.click("There");
     window.ask("Back again");
+}
+
+/// What was on its way when it was cut can be refused. What a person asks after that is done once the line is back.
+#[test]
+fn what_is_asked_while_the_line_is_cut_waits_for_it() {
+    let Some(core) = Core::paced("cut", 0) else { return };
+    let door = core.guarded();
+    let mut window = core.window();
+    window.page("General");
+    let was = core.settings().short_answers;
+    window.flip("Short answers");
+    window.holds("the first change", || core.settings().short_answers != was);
+    let mut refused = 0;
+    for _ in 0..5 {
+        let was = core.settings().short_answers;
+        door.cuts();
+        // The window heard of it, and is not back yet.
+        thread::sleep(Duration::from_millis(100));
+        window.flip("Short answers");
+        let changes = |window: &mut Window| {
+            window.wait();
+            core.settings().short_answers != was
+        };
+        refused += usize::from(!(0..10).any(|_| changes(&mut window)));
+    }
+    assert!(refused < 3, "{refused} of 5 were refused");
 }
 
 #[test]

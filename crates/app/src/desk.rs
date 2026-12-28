@@ -6,6 +6,8 @@ pub mod away;
 pub mod bar;
 pub mod brand;
 pub mod calm;
+#[cfg(windows)]
+pub mod card;
 pub mod diary;
 pub mod dropping;
 pub mod failure;

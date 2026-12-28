@@ -65,7 +65,7 @@ fn a_person_changes_a_setting_of_another_machine() {
 fn a_machine_is_opened_and_added_again_from_the_list_of_them() {
     let Some(other) = Core::paced("roster-other", 0) else { return };
     let Some((core, other)) = pair("roster", other) else { return };
-    let shut = core.guarded();
+    let door = core.guarded();
     other.quiet("Cellar", 1);
     let mut window = core.window();
     window.page("Machines and updates");
@@ -77,13 +77,13 @@ fn a_machine_is_opened_and_added_again_from_the_list_of_them() {
     assert!(core.threads().is_empty());
 
     window.page("Machines and updates");
-    shut.store(true, Relaxed);
+    door.is_shut.store(true, Relaxed);
     other.sends_all_away();
     // Asked again, it still says no.
     window.reach("Add again: Attic");
     window.until("its refusal", |window| window.query_by_label("Add again: Attic").is_some());
     // Once it lets this computer in it comes back, and nobody asks.
-    shut.store(false, Relaxed);
+    door.is_shut.store(false, Relaxed);
     window.gone("Add again: Attic");
     window.see("Connected");
     window.until("the way in", |window| window.query_by_role_and_label(Role::Button, "Open machine: Attic").is_some());

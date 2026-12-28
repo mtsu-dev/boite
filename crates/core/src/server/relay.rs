@@ -212,6 +212,10 @@ async fn carry(
         ended = pass(far_from, SILENCE_THERE, to, (here, PING)) => ended,
         ended = watch(server, way, key, door) => ended,
     };
+    // Nobody asked for this end: a client only knows that its line was cut.
+    if code == close::OVERLOADED {
+        log!(Info, "group: the way to {} was cut: {reason}", way.machine);
+    }
     // The one that ended it is not there to hear it any more.
     let _ = far_to.send(WebFrame::close(CloseCode::from(code), &*reason)).await;
     let _ = far_to.close().await;

@@ -263,8 +263,12 @@ fn program() -> Option<PathBuf> {
     built
 }
 
+/// What a core had to say, in its folder.
+const SAID: &str = "said.log";
+
 /// Starts the program on this folder, and waits until it says where it listens.
 fn run(program: &Path, folder: &Path, port: &str, pace: u32, env: Vec<(&'static str, String)>) -> Child {
+    let said = fs::File::options().create(true).append(true).open(folder.join(SAID)).unwrap();
     let mut child = Command::new(program)
         .args(["core", "--port", port])
         // The agents of this machine are real, and the core waits for the version of each before it names any.
@@ -280,7 +284,7 @@ fn run(program: &Path, folder: &Path, port: &str, pace: u32, env: Vec<(&'static 
         .env("BOITE_ECHO_PACE", pace.to_string())
         .envs(env)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(said)
         .spawn()
         .unwrap();
     BufReader::new(child.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
@@ -435,6 +439,11 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         self.stop();
+        if std::thread::panicking() {
+            // One that only fails on a busy machine is not to be asked a second time why.
+            let said = fs::read_to_string(self.folder.join(SAID)).unwrap_or_default();
+            eprintln!("the core of {}:\n{said}", self.folder.display());
+        }
         // Windows keeps the folder of a program that ended a moment ago.
         let _ = fs::remove_dir_all(&self.folder);
     }

@@ -299,12 +299,14 @@ impl Words {
         said.collect::<Vec<_>>().join(", ")
     }
 
-    /// A count in few signs: `950`, `12.3K`, `1.2M`.
+    /// A count in few signs: `950`, `12.3K`, `1.2M`, `2.6B`.
     pub fn short(&self, count: u64) -> String {
         let (value, unit) = match count {
             ..1_000 => return count.to_string(),
             1_000..999_950 => (count as f64 / 1e3, self.either("K".to_string(), " k".into())),
-            _ => (count as f64 / 1e6, self.either("M".to_string(), " M".into())),
+            999_950..999_950_000 => (count as f64 / 1e6, self.either("M".to_string(), " M".into())),
+            999_950_000..999_950_000_000 => (count as f64 / 1e9, self.either("B".to_string(), " Md".into())),
+            _ => (count as f64 / 1e12, self.either("T".to_string(), " Bn".into())),
         };
         let value = format!("{value:.1}");
         let value = value.strip_suffix(".0").unwrap_or(&value);
@@ -392,5 +394,9 @@ mod tests {
         assert_eq!(said(12_340), ("12.3K".into(), "12,3 k".into()));
         assert_eq!(said(200_000), ("200K".into(), "200 k".into()));
         assert_eq!(said(1_250_000), ("1.2M".into(), "1,2 M".into()));
+        assert_eq!(said(999_960), ("1M".into(), "1 M".into()));
+        assert_eq!(said(2_588_300_000), ("2.6B".into(), "2,6 Md".into()));
+        assert_eq!(said(999_960_000), ("1B".into(), "1 Md".into()));
+        assert_eq!(said(3_210_000_000_000), ("3.2T".into(), "3,2 Bn".into()));
     }
 }

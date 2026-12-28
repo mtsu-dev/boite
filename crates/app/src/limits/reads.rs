@@ -201,8 +201,12 @@ impl Reads {
         if let Some((over, _)) = &mut self.asked {
             *over = Instant::now();
         }
+        self.failed = None;
+        if read.is_past {
+            return None;
+        }
         self.failed = answer.as_ref().err().map(|problem| problem.message.clone()).filter(|_| is_known);
-        (self.failed.is_none() && !read.is_past).then(|| Fact::of::<Quotas>(answer))
+        self.failed.is_none().then(|| Fact::of::<Quotas>(answer))
     }
 
     /// A person changed something of them.
@@ -276,6 +280,12 @@ mod tests {
         let one = QuotaProgress { request_id: id.clone(), quota: quota("a", 20.0, None) };
         assert!(reads.one(Some(&all), one).is_none() && !reads.waits("a"));
         assert!(reads.all(true, &id, Ok(Vec::new())).is_none() && !reads.is_busy());
+        // Nor does it say that it failed, over what the change gave.
+        reads.ask(false, false);
+        let id = reads.now.as_ref().unwrap().id.clone();
+        reads.changed(all.clone());
+        let problem = Problem { code: 1, message: "Busy".into(), data: None };
+        assert!(reads.all(true, &id, Err(problem)).is_none() && reads.failed.is_none() && !reads.is_busy());
         // The next one is asked after it.
         reads.ask(false, false);
         let next = reads.now.as_ref().unwrap().id.clone();

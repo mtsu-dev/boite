@@ -199,7 +199,7 @@ async fn a_desk_offers_the_words_of_a_question_of_one_choice() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let (id, _) = born(&mut core, &folder, "Pixel").await;
-    for (how, offered) in [("", &["Red", "Blue"][..]), (" --multiple", &[])] {
+    for (how, offered) in [("", &["Red", "Blue"][..]), (" --multiple", &[]), (" --open https://ink.dev", &[])] {
         let other = core.thread(&folder).await.id;
         core.subscribe(other).await;
         raised(&mut core, other, &format!("ask Which? Red Blue{how}")).await;
