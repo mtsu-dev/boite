@@ -15,7 +15,7 @@ use crate::{
 use api::{
     rules::Whole,
     settings::{TranscriptMode as Mode, TranscriptPolicy, TranscriptStorage},
-    transcripts::{CompactUnlinked, Forecast, Preview, PreviewParams, Read, UnlinkedParams},
+    transcripts::{Automatic, CompactUnlinked, Forecast, Preview, PreviewParams, Read, UnlinkedParams},
 };
 use egui::{Align2, Color32, Id, Painter, Pos2};
 use std::time::Duration;
@@ -89,6 +89,8 @@ const ALWAYS_HINT: Text = Text(
     "After 7 days without activity, in ~/.claude and ~/.codex too. A terminal can no longer resume a session once it is compacted.",
     "Après 7 jours sans activité, dans ~/.claude et ~/.codex aussi. Un terminal ne peut plus reprendre une session une fois compactée.",
 );
+const ALWAYS_FREES: Text =
+    Text("Today it would free about {} ({count}).", "Aujourd'hui, cela libérerait environ {} ({count}).");
 const KEY: &str = "transcriptStorage";
 /// How long a person has not typed when what their days would free is measured.
 const PAUSE: f64 = 0.4;
@@ -138,7 +140,7 @@ fn inside(
     let picked = mine.mode.or(applied);
     let custom = mine.custom.or(saved.and_then(|saved| saved.custom)).unwrap_or_else(|| usual(&form.view));
     let names = MODES.map(|(mode, name, _)| (Some(mode), words.say(name).to_string()));
-    form.signs(sign);
+    form.signs(sign, 14.0);
     if let Some(mode) = form.ways(words.say(MODE), &names, picked) {
         mine.mode = mode;
         mine.changed = 0.0;
@@ -163,14 +165,32 @@ fn inside(
     }
     compare::show(form, mine, (picked, custom));
     let Some(saved) = saved else { return };
-    unlinked(form, forecast.and_then(Result::ok));
+    let forecast = forecast.and_then(Result::ok);
+    unlinked(form, forecast);
     let features = &form.view.store.features;
     if features.get("unlinkedSessions").and_then(serde_json::Value::as_bool) == Some(true)
-        && form.switch(words.say(ALWAYS), words.say(ALWAYS_HINT), saved.unlinked)
+        && form.switch(
+            words.say(ALWAYS),
+            &always(words, forecast.filter(|_| !saved.unlinked).map(|now| now.automatic)),
+            saved.unlinked,
+        )
     {
         put(form, &TranscriptStorage { unlinked: !saved.unlinked, ..saved.clone() });
         mine.asked = None;
     }
+}
+
+/// What it does and what that costs, with what it would free until it is on.
+fn always(words: &Words, now: Option<Automatic>) -> String {
+    let hint = words.say(ALWAYS_HINT);
+    now.filter(|now| now.sessions > 0).map_or_else(
+        || hint.into(),
+        |now| {
+            let frees = words.fill(ALWAYS_FREES, words.weight(now.freed_bytes));
+            let count = format!("{} session{}", now.sessions, if now.sessions == 1 { "" } else { "s" });
+            format!("{hint} {}", frees.replace("{count}", &count))
+        },
+    )
 }
 
 fn sign(painter: &Painter, at: Pos2, nth: usize, ink: Color32) {
@@ -338,5 +358,11 @@ mod tests {
         assert_eq!(said(Mode::Storage)[0], "Quiet for 30 days: Compacted, still open");
         assert_eq!(said(Mode::Classic).last().map(String::as_str), Some("After that: Kept for audits"));
         assert_eq!(said(Mode::Custom), ["After that: Kept whole"]);
+    }
+
+    #[test]
+    fn one_session_is_one() {
+        let said = |sessions| always(Words::of("en"), Some(Automatic { sessions, freed_bytes: 9 }));
+        assert!(said(1).ends_with("(1 session).") && said(2).ends_with("(2 sessions)."), "{}", said(1));
     }
 }

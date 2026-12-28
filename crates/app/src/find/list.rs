@@ -1,6 +1,6 @@
 //! Every place where the words are, by its day, its time, who said it and what is around it.
 
-use super::{Bar, Hit, MOST, ROW, row_id};
+use super::{Bar, Hit, MOST, ROW, read, row_id};
 use crate::{
     app::View,
     sheet::{Look, press},
@@ -8,7 +8,7 @@ use crate::{
     texts::Text,
     theme::{Face, RADIUS_LG, TEXT_META, Theme},
 };
-use api::messages::{Part, Role};
+use api::messages::Role;
 use egui::{EventFilter, Key, Modifiers, RichText, ScrollArea, Sense, Ui, pos2, text::LayoutJob, vec2};
 use std::collections::HashMap;
 
@@ -18,6 +18,9 @@ const MORE: Text =
 /// The words before a place, those that were looked for, and the words after them, on one line.
 fn excerpt(text: &str, at: usize, long: usize) -> (String, String, String) {
     let letters: Vec<char> = text.chars().collect();
+    // What was found may have been in more words than there are by now.
+    let at = at.min(letters.len());
+    let long = long.min(letters.len() - at);
     let flat = |from: usize, to: usize| letters[from..to].iter().collect::<String>().replace(char::is_whitespace, " ");
     let mut from = at.saturating_sub(28);
     if from > 0 {
@@ -97,8 +100,8 @@ impl Bar {
                 let Some(message) = of.get(&hit.message).filter(|_| ui.is_rect_visible(place) || on.is_some()) else {
                     continue;
                 };
-                let Some(Part::Text(text)) = message.parts.get(hit.part) else { continue };
-                let (lead, word, tail) = excerpt(crate::web::points::shown(text), hit.at, self.needle.len());
+                let Some(text) = read(view.store, words, message, hit.part) else { continue };
+                let (lead, word, tail) = excerpt(&text, hit.at, self.needle.len());
                 let who = match message.head.role {
                     Role::User => Text("You", "Vous"),
                     Role::Assistant => Text("Agent", "Agent"),
@@ -153,5 +156,6 @@ mod tests {
         assert_eq!(word, "drops");
         assert!(tail.starts_with(" the last row after") && tail.ends_with("..."), "{tail}");
         assert_eq!(excerpt("row", 0, 3), (String::new(), "row".into(), String::new()));
+        assert_eq!(excerpt("row", 9, 3), ("row".into(), String::new(), String::new()), "the text was longer");
     }
 }

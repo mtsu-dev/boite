@@ -1,8 +1,12 @@
 //! What is put beside the title or the line that comes next: a sign, what it is about, a lock.
 
 use super::{Form, PAD};
-use crate::{app::Order, tip};
-use egui::{Pos2, UiBuilder, vec2};
+use crate::{
+    app::Order,
+    theme::{Face, TEXT_META, Theme},
+    tip,
+};
+use egui::{Pos2, Rect, UiBuilder, pos2, vec2};
 use std::mem;
 
 impl Form<'_> {
@@ -43,6 +47,11 @@ impl Form<'_> {
         self.sign = Some(sign);
     }
 
+    /// Puts a word in a frame after the name of the line that comes next: which builds have it.
+    pub fn stage(&mut self, stage: &'static str) {
+        self.stage = Some(stage);
+    }
+
     /// Puts a lock beside the title or the line that comes next, when somebody else decides what it sets.
     pub fn lock(&mut self, why: Option<String>) {
         self.lock = why;
@@ -59,6 +68,39 @@ impl Form<'_> {
             tip::lock(self.ui, set, left + vec2(about, 0.0), &why);
         }
         room
+    }
+
+    /// Has a mark after the title that comes next say that what is under it moves by itself.
+    pub fn lives(&mut self) {
+        self.lives = true;
+    }
+
+    /// Has the cells that come next stand in a card.
+    pub fn framed(&mut self) {
+        self.framed = true;
+    }
+
+    /// The same nearer the edge of the card, for what has an edge of its own.
+    pub fn nearer(&mut self, by: f32, inside: impl FnOnce(&mut Form)) {
+        let Self { ui, view, written, orders, .. } = self;
+        let place = ui.available_rect_before_wrap().shrink2(vec2(by, 0.0));
+        let mut lines = ui.new_child(UiBuilder::new().max_rect(place));
+        inside(&mut Form::new(&mut lines, *view, (written, orders), true));
+        ui.allocate_space(vec2(ui.available_width(), lines.min_rect().height()));
+    }
+
+    /// The name over a field that has the rest of its line, with its `i` and its lock. A locked one can only be read.
+    pub fn over(&mut self, place: Rect, text: &str, name: &str) {
+        let set = self.view.set;
+        let locked = self.lock.is_some();
+        let room = place.width() - self.tips();
+        let said = set.line(text, Theme::text(Face::Text, TEXT_META, set.theme.muted), room);
+        let (tall, end) = (said.size().y, pos2(place.left() + said.size().x, place.center().y));
+        self.read(pos2(place.left(), place.center().y - tall / 2.0), said, set.theme.muted);
+        self.tip(end, name);
+        if locked {
+            self.ui.disable();
+        }
     }
 
     /// The room of the `i` and of the lock that come next.

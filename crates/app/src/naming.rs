@@ -4,16 +4,18 @@ use crate::{
     app::Order,
     mochis::head,
     sheet::Setter,
-    store::News,
     theme::{RADIUS_SM, Theme},
 };
 use api::{
     MochiId, ProjectId, ThreadId,
-    projects::{AddCategory, AddCategoryParams, Rename, RenameCategory, RenameCategoryParams, RenameParams},
+    projects::{Rename, RenameParams},
     threads::{Update, UpdateParams},
 };
 use egui::{
-    FontId, Frame, Id, Key, Margin, Rect, StrokeKind, TextEdit, Ui, text::CCursorRange, text_edit::TextEditState, vec2,
+    Context, FontId, Frame, Id, Key, Margin, Rect, StrokeKind, TextEdit, Ui,
+    text::{CCursor, CCursorRange},
+    text_edit::TextEditState,
+    vec2,
 };
 use serde_json::json;
 
@@ -23,10 +25,6 @@ pub enum Named {
     Row(ThreadId),
     Title(ThreadId),
     Project(ProjectId),
-    /// By what the core calls it.
-    Category(String),
-    /// One that is made to put this project in.
-    NewCategory(ProjectId),
     /// A mochi over its conversation, as it was read.
     Mochi(MochiId, u64),
 }
@@ -63,11 +61,7 @@ impl Naming {
             ui.place(place, edit.text_color(theme.foreground).min_size(place.size()).desired_width(place.width()));
         if !self.begun {
             self.begun = true;
-            field.request_focus();
-            let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
-            let end = egui::text::CCursor::new(self.text.chars().count());
-            state.cursor.set_char_range(Some(CCursorRange::two(egui::text::CCursor::new(0), end)));
-            state.store(ui.ctx(), id);
+            take(ui.ctx(), id, &self.text);
             return false;
         }
         if !field.lost_focus() {
@@ -81,6 +75,15 @@ impl Naming {
     }
 }
 
+/// Gives the keyboard to the field that has this text, all of it chosen: what is typed takes its place.
+pub fn take(ctx: &Context, id: Id, text: &str) {
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    let end = CCursor::new(text.chars().count());
+    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), end)));
+    state.store(ctx, id);
+}
+
 impl Named {
     fn called(&self, name: String) -> Order {
         match self {
@@ -88,10 +91,6 @@ impl Named {
                 Order::tell::<Update>(UpdateParams { title: Some(name), ..same(thread_id) })
             }
             &Self::Project(project_id) => Order::tell::<Rename>(RenameParams { project_id, name }),
-            Self::Category(id) => Order::tell::<RenameCategory>(RenameCategoryParams { category_id: id.clone(), name }),
-            &Self::NewCategory(project) => {
-                Order::ask::<AddCategory>(AddCategoryParams { name }, move |made| News::Sorted(project, made.id))
-            }
             &Self::Mochi(id, revision) => head::change(id, revision, json!({ "name": name })),
         }
     }

@@ -1,13 +1,14 @@
 // No tracked text file may contain U+2014. A fixture that must carry one, such as
 // recorded provider output, writes it as an escape (`\u2014` in JSON or a string).
 // Git searches the index, so it decides what is text and reads a file kept in
-// another working-tree-encoding as the UTF-8 blob it stores.
+// another working-tree-encoding as the UTF-8 blob it stores. What others wrote,
+// under vendor/, stays as they published it.
 
 const EM_DASH = Buffer.from('\u2014');
 
 /** `file:line:byte-column` of each em dash in the files Git tracks under `root`. */
 export function checkEmDashes(root = process.cwd()): string[] {
-  const found = Bun.spawnSync(['git', 'grep', '--cached', '-z', '-n', '--no-column', '--no-color', '-I', '-F', '-e', '\u2014'], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+  const found = Bun.spawnSync(['git', 'grep', '--cached', '-z', '-n', '--no-column', '--no-color', '-I', '-F', '-e', '\u2014', '--', '.', ':(exclude)vendor'], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
   if (found.exitCode === 1) return [];
   if (found.exitCode !== 0) throw new Error(`git grep failed in ${root}: ${found.stderr.toString().trim()}`);
 

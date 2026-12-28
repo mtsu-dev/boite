@@ -89,7 +89,10 @@ type Known = (usize, Ways, bool, u32, (u64, usize));
 
 const MADE: &str = "made ";
 const NOW: &str = "now ";
-/// Before the name of a file: its lines, all of its long ones, and the wish to go to it.
+/// With more files than this each is closed at first: a person looks for one among their names, which fit in the page.
+const MANY: usize = 30;
+/// Before the name of a file: that it is open among many, its lines, all of its long ones, and the wish to go to it.
+const AMONG: &str = "among ";
 const LINES: &str = "lines ";
 const WHOLE: &str = "whole ";
 const GO: &str = "go ";
@@ -130,6 +133,16 @@ impl Changes {
         [(NOW, UNCOMMITTED, now), (MADE, MADE_HERE, made)]
     }
 
+    fn is_many(&self) -> bool {
+        self.sides().iter().map(|(.., all)| all.len()).sum::<usize>() > MANY
+    }
+
+    /// What a press on a file turns. It has another name among many, where a file is closed until it is pressed: what a
+    /// person opened or closed stays so when their number passes that.
+    fn turns(&self, key: &str) -> String {
+        if self.is_many() { format!("{AMONG}{key}") } else { key.into() }
+    }
+
     /// Whether what was made here is closed at first, under what is not committed.
     fn is_second(&self) -> bool {
         !self.sides()[0].2.is_empty()
@@ -153,8 +166,9 @@ impl Changes {
         if key.starts_with(MADE) && self.status.is_some() && self.page.is_open(view_name) != self.is_second() {
             self.page.flip(view_name);
         }
-        if self.page.is_open(key) {
-            self.page.flip(key);
+        let turns = self.turns(key);
+        if self.page.is_open(&turns) != self.is_many() {
+            self.page.flip(&turns);
         }
         self.page.reach(key);
         self.revision += 1;
@@ -288,10 +302,12 @@ impl Changes {
     fn files(&mut self, rows: &mut Rows, view: &View, side: usize) {
         let (side, _, all) = self.sides()[side];
         let all = all.to_vec();
+        let many = self.is_many();
         for change in &all {
             let key = format!("{side}{}", change.path);
-            let open = !rows.is_flipped(&key);
-            let mut row = changed(view, change, Order::Panel(Wish::Flip(key.clone())));
+            let turns = self.turns(&key);
+            let open = rows.is_flipped(&turns) == many;
+            let mut row = changed(view, change, Order::Panel(Wish::Flip(turns)));
             if let Some(Ok(seen)) = self.diffs.get(&key).filter(|_| change.additions.is_none()) {
                 row.tally = seen.change.count;
             }

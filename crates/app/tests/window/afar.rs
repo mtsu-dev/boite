@@ -41,19 +41,24 @@ fn a_person_changes_a_setting_of_another_machine() {
     let mut window = core.window();
     window.page("General");
     window.see("Short answers");
-    window.press("Agent settings on");
+    window.press("Agent settings apply on");
     window.take(Role::CheckBox, "Attic");
     // The same page, which says whose it is.
-    window.click("Agent settings on Attic");
+    window.click("Agent settings apply on Attic");
     window.key(egui::Modifiers::NONE, egui::Key::Escape);
     window.until("its settings", |window| window.query_by_role_and_label(Role::Switch, "Short answers").is_some());
     window.flip("Short answers");
     window.wait();
     assert!(core.settings().short_answers && !other.settings().short_answers);
+    // The folders of this computer are none of its own.
+    window.page("Instructions and skills");
+    window.see("Agent settings apply on Attic");
+    window.see("Connect folder");
+    assert!(window.harness.query_by_label("Browse").is_none());
     // Back on this computer, that did not change.
     window.click("Machines and updates");
-    window.gone("Agent settings on Attic");
-    window.see("This computer");
+    window.gone("Agent settings apply on Attic");
+    window.see("(you)");
 }
 
 #[test]
@@ -244,4 +249,58 @@ fn a_conversation_goes_to_another_machine() {
     // Its agent goes on there, and knows it.
     window.see("came from the other machine");
     assert!(other.threads().iter().any(|thread| thread.title == "The shed"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_of_another_machine_is_opened_where_it_is() {
+    let Some(other) = Core::paced("paths-other", 0) else { return };
+    let Some((core, other)) = pair("paths", other) else { return };
+    let apart = other.folder.join("apart.txt").display().to_string();
+    fs::write(&apart, "Not of the project").unwrap();
+    fs::create_dir_all(other.folder.join("site/notes/deep")).unwrap();
+    fs::write(other.folder.join("site/notes/deep/today.md"), "Eleven bikes").unwrap();
+    image::RgbImage::from_pixel(60, 40, image::Rgb([40, 90, 160])).save(other.folder.join("site/station.png")).unwrap();
+    // The two machines are one disk here. This alone is there for the program of this window and not for that core.
+    let own = format!("/proc/self/task/{}/cmdline", std::process::id());
+    let said = format!(
+        "See {apart}, gone/none.rs, /gone/none.rs, N:/dev/pulls/ or {own}. And [the notes](notes/deep), [the station](station.png)."
+    );
+    let thread = other.conversation("Its paths", &said);
+    other.rests(thread);
+    let mut window = core.window();
+    window.click("Its paths");
+    let follow = |window: &mut Window, name: &str| {
+        let link = || egui_kittest::kittest::By::new().role(Role::Link).label(name);
+        window.hit(name, |window| window.query_all(link()).last().map(|link| link.rect()));
+    };
+    for (path, title, whole) in [
+        (&*apart, "Outside the project on Attic", &*apart),
+        ("gone/none.rs", "Not found on Attic", &other.folder.join("site/gone/none.rs").display().to_string()),
+        ("/gone/none.rs", "Not found on this computer", "/gone/none.rs"),
+        ("N:/dev/pulls/", "Not found on this computer", r"N:\dev\pulls\"),
+    ] {
+        follow(&mut window, path);
+        window.see(title);
+        window.see(whole);
+        window.click("Copy path");
+        window.until("the path in the clipboard", |window| {
+            let copies =
+                |command: &egui::OutputCommand| matches!(command, egui::OutputCommand::CopyText(text) if text == whole);
+            window.output().platform_output.commands.iter().any(copies)
+        });
+        window.click("Close");
+        window.gone(title);
+    }
+    // A picture comes through the core of its machine.
+    follow(&mut window, "the station");
+    window.see("The picture of this file");
+    // What this computer alone has could run: it asks first.
+    follow(&mut window, &own);
+    window.see("Launch cmdline?");
+    window.click("Cancel");
+    window.gone("Launch");
+    // A folder of the project is opened among its files.
+    follow(&mut window, "the notes");
+    window.see("today.md");
 }

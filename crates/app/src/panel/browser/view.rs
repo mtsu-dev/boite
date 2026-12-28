@@ -13,6 +13,7 @@ use crate::{
         cover::{COVERED, cover},
         page::{field, field_id, pill},
     },
+    pictures,
     sheet::{Look, icon_button, press, spinner},
     texts::{BACK, FORWARD, OPEN, RELOAD, Text},
     theme::{Face, RADIUS_LG, TEXT_META, Theme, icon},
@@ -225,7 +226,7 @@ impl Browser {
     fn page(&mut self, ui: &mut Ui, view: &View, room: Rect, orders: &mut Vec<Order>) -> Option<Rect> {
         if let Some(image) = self.came.take() {
             match &mut self.shown {
-                Some(shown) => shown.set(image, TextureOptions::LINEAR),
+                Some(shown) => pictures::over(shown, image),
                 None => self.shown = Some(ui.ctx().load_texture("browser", image, TextureOptions::LINEAR)),
             }
         }

@@ -9,24 +9,36 @@ use crate::{
     texts::{FOLD_QUESTION, Text, UNFOLD_QUESTION},
     theme::{Face, TEXT_TITLE, Theme, icon},
 };
-use api::{questions::Question, settings::SettingAsk};
-use egui::{Align2, Color32, Context, Pos2, Rect, Ui, Vec2, pos2, vec2};
+use api::{ThreadId, questions::Question, settings::SettingAsk};
+use egui::{Align2, Color32, Context, Id, Pos2, Rect, Ui, Vec2, pos2, vec2};
 
 const SET_ASIDE: Text = Text("Fold the question and write a message", "Replier la question et écrire un message");
 /// How high it is once folded.
 const FOLDED: f32 = 44.0;
 
+/// How the question over the box stands.
+pub(super) struct State<'a> {
+    /// The options chosen so far.
+    pub picked: &'a [String],
+    pub folded: bool,
+    /// The box answers it.
+    pub answers: bool,
+}
+
 /// The card, whole or folded.
-pub(super) fn card(view: &View, asked: &Question, picked: &[String], folded: bool, width: f32) -> Sheet {
-    if folded {
+pub(super) fn card(view: &View, asked: &Question, state: &State, width: f32) -> Sheet {
+    if state.folded {
         return line(view.set, &asked.text, width);
     }
     let card = approval::show(view, asked, width).or_else(|| asks::decision::show(view, asked, width));
-    card.unwrap_or_else(|| asks::question(view.set, asked, by(view, asked), picked, width))
+    let whole = || asks::question(view.set, asked, by(view, asked), (state.picked, state.answers), width);
+    let mut card = card.unwrap_or_else(whole);
+    card.about(Id::unique(asked.id));
+    card
 }
 
 /// Whether it is no card of another kind.
-pub(super) fn is_plain(asked: &Question) -> bool {
+pub fn is_plain(asked: &Question) -> bool {
     let is_bot = matches!(asked.setting, Some(SettingAsk::Bot { .. }));
     !is_bot && asked.agent_setting.is_none() && asked.decision.is_none() && asked.mail_access.is_none()
 }
@@ -49,27 +61,33 @@ fn line(set: &Setter, asked: &str, width: f32) -> Sheet {
 }
 
 impl Composer {
-    pub fn is_folded(&self, asked: &Question) -> bool {
-        self.folded == Some(asked.id)
+    /// Whether the question over the box of a conversation is folded.
+    pub fn is_folded(&self, thread: ThreadId) -> bool {
+        self.asked.is_folded(thread)
     }
 
-    /// Goes to the box, to answer what is asked there.
-    pub fn reply(&mut self, ctx: &Context) {
-        self.folded = None;
+    /// Goes to the box, to write there.
+    pub fn reply(&self, ctx: &Context) {
         ctx.memory_mut(|memory| memory.request_focus(field()));
     }
 
     /// The button at the end of its first line, on a card that begins at `from`.
-    pub(super) fn fold(&mut self, ui: &Ui, view: &View, asked: &Question, (from, width): (Pos2, f32)) {
-        let (set, folded) = (view.set, self.is_folded(asked));
+    pub(super) fn fold(
+        &mut self,
+        ui: &Ui,
+        view: &View,
+        (thread, asked, answers): (ThreadId, &Question, bool),
+        (from, width): (Pos2, f32),
+    ) {
+        let (set, folded) = (view.set, self.is_folded(thread));
         let top = match folded {
             true => FOLDED / 2.0,
-            false if is_plain(asked) && by(view, asked).is_some() => 52.0,
+            false if is_plain(asked) && by(view, asked).is_some() => asks::BY + 26.0,
             false => 26.0,
         };
         let (mark, name) = match folded {
             true => (icon::CHEVRON_DOWN, UNFOLD_QUESTION),
-            false if asked.allow_text => (icon::CHEVRON_UP, SET_ASIDE),
+            false if answers => (icon::CHEVRON_UP, SET_ASIDE),
             false => (icon::CHEVRON_UP, FOLD_QUESTION),
         };
         let place = Rect::from_center_size(from + vec2(width - 30.0, top), Vec2::splat(32.0));
@@ -79,7 +97,7 @@ impl Composer {
         let mark = set.icon(mark, 16.0, set.theme.muted);
         ui.painter().galley(place.center() - mark.size() / 2.0, mark, set.theme.muted);
         if pressed.clicked() {
-            self.folded = (!folded).then_some(asked.id);
+            self.asked.fold(thread, !folded);
         }
     }
 }

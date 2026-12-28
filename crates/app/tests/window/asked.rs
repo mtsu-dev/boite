@@ -73,7 +73,7 @@ fn a_test_is_told_under_the_server_it_is_of() {
     // This one waits for nothing: its file is itself.
     core.server("Blue", 1, &core.folder.join("Blue"));
     let mut window = core.window();
-    window.page("MCP servers");
+    window.page("MCP Servers");
     window.test_first();
     window.see("Testing");
     window.test_first();
@@ -89,7 +89,7 @@ fn a_test_is_told_under_the_server_it_is_of() {
     window.see("Testing");
     window.click("Limits");
     window.see("Resume conversations after a usage limit");
-    window.click("MCP servers");
+    window.click("MCP Servers");
     window.see("Add custom server");
     window.gone("Testing");
     fs::write(&go, "").unwrap();

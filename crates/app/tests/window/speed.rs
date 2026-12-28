@@ -111,7 +111,7 @@ fn speed_of_the_settings() {
     core.rests(thread);
     let mut window = core.window();
     window.page("Appearance");
-    let pages = ["Providers", "MCP servers", "Limits", "Usage", "Keyboard", "Browser", "Appearance"];
+    let pages = ["Providers", "MCP Servers", "Limits", "Usage", "Keyboard", "Browser", "Appearance"];
     let (mut turned, mut scrolled) = (Vec::new(), Vec::new());
     for page in pages.iter().cycle().take(pages.len() * 5) {
         window.harness.get_by_role_and_label(Role::Button, page).click();
@@ -271,7 +271,7 @@ fn speed_of_the_bar() {
 }
 
 /// What this process holds, in megabytes: the window and its test.
-fn held() -> u64 {
+pub(super) fn held() -> u64 {
     let read = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
     read.split(' ').nth(1).and_then(|pages| pages.parse::<u64>().ok()).unwrap_or_default() / 256
 }

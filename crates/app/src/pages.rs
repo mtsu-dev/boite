@@ -2,16 +2,22 @@
 //! lines. Most lines are of a table; what is no setting has a file of its own.
 
 pub mod accounts;
-mod appearance;
+pub mod appearance;
 pub mod archived;
+mod brain;
 pub mod browser;
 mod buttons;
 pub mod colours;
+mod compaction;
+mod dexter;
 mod diagnostics;
 mod extensions;
 mod fonts;
 mod found;
+mod halves;
+mod home;
 mod hooks;
+mod instructions;
 pub mod keyboard;
 pub mod limits;
 mod lines;
@@ -44,19 +50,23 @@ use crate::{
     app::{Order, Shown, View},
     ask::Ask,
     form::{self, Written, named},
-    sheet::{Look, icon_button, press},
+    sheet::{Look, press},
     texts::{BROWSER, SETTINGS, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
     updates,
 };
-use api::{Empty, accounts::QuotasParams, devices, installs, update};
-use egui::{Frame, Id, Key, Margin, Rect, ScrollArea, Sense, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2};
+use api::{Empty, devices, installs, update};
+use egui::{Context, Frame, Id, Key, Margin, Rect, ScrollArea, Sense, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2};
 use found::PLACES;
 use lines::CARDS;
 pub use names::told;
 use serde::{Deserialize, Serialize};
+use std::mem;
 
 const TAB: f32 = 34.0;
+/// Between two of them.
+const APART: f32 = 1.0;
+const FIELD: f32 = 30.0;
 const BACK: Text = Text("Back to conversations", "Retour aux conversations");
 const SEARCH: Text = Text("Search settings", "Rechercher un réglage");
 pub const OURS: Text = Text("This computer", "Cet ordinateur");
@@ -140,7 +150,7 @@ impl Page {
             Self::Accounts => Text("Providers", "Fournisseurs"),
             Self::Limits => Text("Limits", "Limites"),
             Self::Usage => Text("Usage", "Consommation"),
-            Self::Mcp => Text("MCP servers", "Serveurs MCP"),
+            Self::Mcp => Text("MCP Servers", "Serveurs MCP"),
             Self::Extensions => Text("Plugins", "Extensions"),
             Self::Brain => Text("Instructions and skills", "Instructions et compétences"),
             Self::Browser => BROWSER,
@@ -202,12 +212,30 @@ impl Page {
         }
     }
 
+    /// Whether this window has it: some belong to the one that a machine is of.
+    fn is_there(self, view: &View) -> bool {
+        let is_owned = matches!(
+            self,
+            Self::Keyboard
+                | Self::Accounts
+                | Self::Extensions
+                | Self::Mcp
+                | Self::Brain
+                | Self::Browser
+                | Self::Resources
+                | Self::Diagnostics
+        );
+        !(is_owned && view.store.guest)
+    }
+
     /// What it shows that the window does not know yet.
     pub fn asks(self) -> Vec<Ask> {
         let machine = || Ask::learn::<api::resources::Machine>(Empty {});
         match self {
             // What was spent is asked for by its page, which knows of what period.
-            Self::Home | Self::Appearance | Self::Usage | Self::Browser | Self::Experiments => Vec::new(),
+            Self::Home => vec![Ask::learn::<devices::List>(Empty {}), Ask::learn::<api::speech::Read>(Empty {})],
+            Self::Appearance | Self::Usage | Self::Browser => Vec::new(),
+            Self::Experiments => vec![Ask::learn::<api::desktop::PointerKey>(Default::default())],
             Self::General => {
                 vec![Ask::learn::<api::telemetry::Get>(Empty {}), Ask::learn::<api::transcripts::Read>(Empty {})]
             }
@@ -216,12 +244,15 @@ impl Page {
             Self::Voice => voice::asks(),
             Self::Accounts => {
                 let held = Ask::learn::<api::secrets::Held>(Default::default());
-                vec![Ask::learn::<installs::Updates>(api::Refresh { refresh: false }), held]
+                // The gateway of the subscriptions may be a plugin.
+                let plugins = Ask::learn::<api::plugins::List>(Empty {});
+                vec![Ask::learn::<installs::Updates>(api::Refresh { refresh: false }), held, plugins]
             }
-            Self::Limits => {
-                let quotas = Ask::learn::<api::accounts::Quotas>(QuotasParams { refresh: true, request_id: None });
-                vec![quotas, Ask::learn::<api::gateway::Quotas>(api::Refresh { refresh: true })]
-            }
+            // What is left of each account is read by itself wherever it shows.
+            Self::Limits => vec![
+                Ask::learn::<api::gateway::Quotas>(api::Refresh { refresh: false }),
+                Ask::learn::<api::plugins::List>(Empty {}),
+            ],
             Self::Mcp => vec![Ask::learn::<api::mcp::List>(Empty {})],
             Self::Extensions => vec![Ask::learn::<api::plugins::List>(Empty {})],
             Self::Brain => vec![Ask::learn::<api::brain::Get>(Empty {}), Ask::learn::<api::hooks::Read>(Empty {})],
@@ -252,11 +283,34 @@ impl Page {
     }
 }
 
+/// Says that a page asks something, which Escape answers with no.
+pub fn asks(ctx: &Context) {
+    let now = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(Id::unique("a page asks"), now));
+}
+
+/// Whether what was drawn last asked something: the keys are read before anything is drawn.
+pub fn is_asked(ctx: &Context) -> bool {
+    let asked = ctx.data(|data| data.get_temp::<u64>(Id::unique("a page asks")));
+    asked.is_some_and(|asked| ctx.cumulative_pass_nr() <= asked + 1)
+}
+
+/// Where a setting is looked for.
+fn field() -> Id {
+    Id::unique("search settings")
+}
+
 /// What a person does in the pages.
 #[derive(Default)]
 pub struct Pages {
     written: Written,
     sought: String,
+    /// Which of those that were found Enter opens.
+    at: usize,
+    /// The keys of this frame are for the search.
+    hears: bool,
+    /// When its pages were last drawn.
+    seen: u64,
     servers: mcp::Servers,
     extensions: extensions::Extensions,
     machines: machines::Machines,
@@ -272,51 +326,93 @@ impl Pages {
     pub fn nav(&mut self, ui: &mut Ui, view: &View, area: Rect, orders: &mut Vec<Order>) {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
         let middle = area.top() + 28.0;
-        if icon_button(ui, set, pos2(area.left() + 16.0, middle), icon::ARROW_LEFT, 16.0, words.say(BACK), true) {
-            orders.push(Order::Back);
+        // The whole head leads back, its words too.
+        let head = Rect::from_center_size(pos2(area.center().x, middle), vec2(area.width(), 40.0));
+        if press(ui, ui.scope_id().with("back"), head, words.say(BACK), Look::Bare, theme).clicked() {
+            orders.push(Order::Leave);
         }
+        let mark = set.icon(icon::CHEVRON_LEFT, 16.0, theme.subtle);
+        ui.painter().galley(pos2(area.left() + 7.0, middle - mark.size().y / 2.0), mark, theme.subtle);
         let title = set.line(words.say(SETTINGS), Theme::text(Face::Title, 20.0, theme.foreground), 200.0);
-        ui.painter().galley(pos2(area.left() + 38.0, middle - title.size().y / 2.0), title, theme.foreground);
-        let field = Rect::from_min_size(area.min + vec2(0.0, 54.0), vec2(area.width(), TAB));
-        self.search(ui, view, field);
-        let list = area.with_min_y(field.bottom() + 10.0);
+        ui.painter().galley(pos2(area.left() + 27.0, middle - title.size().y / 2.0), title, theme.foreground);
+        let field = Rect::from_min_size(area.min + vec2(0.0, 56.0), vec2(area.width(), FIELD));
+        self.search(ui, view, field, orders);
+        let list = area.with_min_y(field.bottom() + 8.0);
         ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("pages"), |ui| {
             ui.set_clip_rect(list);
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                if self.sought.trim().is_empty() {
-                    tabs(ui, view, orders);
-                } else {
-                    found::show(ui, view, &self.sought, orders);
-                }
+                tabs(ui, view, !self.is_seeking(), orders);
             });
         });
     }
 
-    fn search(&mut self, ui: &mut Ui, view: &View, place: Rect) {
+    fn is_seeking(&self) -> bool {
+        !self.sought.trim().is_empty()
+    }
+
+    /// Another page shows: what was looked for is found.
+    pub fn found(&mut self, goal: Option<&'static str>) {
+        (self.goal, self.at) = (goal, 0);
+        self.sought.clear();
+    }
+
+    /// The settings open to be looked through: the keyboard is in the field then.
+    pub fn open(&mut self, ctx: &Context) {
+        self.found(None);
+        ctx.memory_mut(|memory| memory.request_focus(field()));
+    }
+
+    fn search(&mut self, ui: &mut Ui, view: &View, place: Rect, orders: &mut Vec<Order>) {
         let (set, theme) = (view.set, view.set.theme);
-        ui.painter().rect(place, RADIUS_MD, theme.surface_2, Theme::hairline(theme.border), StrokeKind::Inside);
+        let id = field();
+        let edge = if ui.memory(|memory| memory.has_focus(id)) { theme.edge } else { theme.border };
+        ui.painter().rect_stroke(place, RADIUS_MD, Theme::hairline(edge), StrokeKind::Inside);
         let mark = set.icon(icon::SEARCH, 14.0, theme.muted);
         ui.painter().galley(place.left_center() + vec2(11.0, -mark.size().y / 2.0), mark, theme.muted);
         let hint = set.words.say(SEARCH);
         let edit = TextEdit::singleline(&mut self.sought)
-            .id(Id::unique("search settings"))
-            .font(Theme::text(Face::Text, 14.0, theme.foreground).font_id)
+            .id(id)
+            .font(Theme::text(Face::Text, TEXT_META, theme.foreground).font_id)
             .text_color(theme.foreground)
             .hint_text(egui::RichText::new(hint).color(theme.suggestion))
             .frame(Frame::NONE)
-            .margin(Margin::symmetric(0, 8));
-        let inside = place.with_min_x(place.left() + 32.0);
+            .margin(Margin::symmetric(0, 5));
+        let inside = place.with_min_x(place.left() + 33.0);
         let said =
             ui.put(inside, edit.desired_width(inside.width()).min_size(inside.size()).align(egui::Align2::LEFT_CENTER));
         let text = self.sought.clone();
         said.widget_info(|| named(hint, &text));
+        if said.changed() {
+            self.at = 0;
+        }
+        // Enter leaves the field as it is pressed.
+        self.hears = (said.has_focus() || said.lost_focus()) && ui.memory(|memory| memory.top_modal_layer().is_none());
         if said.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape)) {
-            self.sought.clear();
+            // Nothing is looked for: it does what it does everywhere else on the page.
+            if self.sought.is_empty() {
+                orders.push(Order::Leave);
+            } else {
+                self.sought.clear();
+                said.request_focus();
+            }
+        }
+        // The settings open to be searched.
+        let now = ui.ctx().cumulative_pass_nr();
+        let opens = mem::replace(&mut self.seen, now) + 1 < now;
+        if opens && view.shown == Shown::Settings(Page::Home) {
+            said.request_focus();
         }
     }
 
     pub fn show(&mut self, ui: &mut Ui, view: &View, place: Rect, page: Page, orders: &mut Vec<Order>) {
         let words = view.set.words;
+        if self.is_seeking() {
+            let hears = mem::take(&mut self.hears);
+            let place = (place, form::WIDE, "settings found");
+            return form::page(ui, *view, place, (&mut self.written, orders), |form| {
+                found::show(form, (&self.sought, hears), &mut self.at);
+            });
+        }
         let mut goal = self.goal.take();
         form::page(ui, *view, (place, form::WIDE, ("settings", page)), (&mut self.written, orders), |form| {
             page.about().into_iter().for_each(|about| form.about(words.say(about)));
@@ -334,7 +430,10 @@ impl Pages {
                 Page::Machines => machines::show(form, &mut self.machines),
                 _ => others::above(form, page),
             }
-            CARDS.iter().filter(|card| card.page == page).for_each(|card| card.show(form, &mut goal));
+            for (nth, card) in CARDS.iter().filter(|card| card.page == page).enumerate() {
+                card.show(form, &mut goal);
+                others::between(form, page, nth);
+            }
             others::below(form, page);
             if page == Page::Machines {
                 sights::show(form, &mut self.refused);
@@ -347,35 +446,28 @@ impl Pages {
     }
 }
 
-fn tabs(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
+fn tabs(ui: &mut Ui, view: &View, is_open: bool, orders: &mut Vec<Order>) {
     let (set, theme) = (view.set, view.set.theme);
+    ui.spacing_mut().item_spacing.y = APART;
     for (family, pages) in FAMILIES {
         if let Some(family) = family {
             let head = set.line(set.words.say(family), Theme::text(Face::Title, TEXT_META, theme.subtle), 200.0);
-            let room = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover()).0;
-            ui.painter().galley(room.left_bottom() + vec2(10.0, -head.size().y - 4.0), head, theme.subtle);
+            let room = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover()).0;
+            ui.painter().galley(room.left_bottom() + vec2(12.0, -12.5 - head.size().y / 2.0), head, theme.subtle);
         }
-        for page in pages {
-            let on = view.shown == Shown::Settings(*page);
-            if tab(ui, view, page.icon(), (set.words.say(page.name()), None), on, page) {
+        for page in pages.iter().filter(|page| page.is_there(view)) {
+            let on = is_open && view.shown == Shown::Settings(*page);
+            if tab(ui, view, page.icon(), set.words.say(page.name()), on, page) {
                 orders.push(Order::Setting(*page, None));
             }
         }
     }
 }
 
-/// A line of the list: its sign, its name and maybe where it is. Says whether it was chosen.
-fn tab(
-    ui: &mut Ui,
-    view: &View,
-    sign: char,
-    (name, under): (&str, Option<&str>),
-    on: bool,
-    id: impl std::hash::Hash + std::fmt::Debug,
-) -> bool {
+/// A line of the list: its sign and its name. Says whether it was chosen.
+fn tab(ui: &mut Ui, view: &View, sign: char, name: &str, on: bool, id: &Page) -> bool {
     let (set, theme) = (view.set, view.set.theme);
-    let tall = if under.is_some() { 48.0 } else { TAB };
-    let place = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::hover()).0;
+    let place = ui.allocate_exact_size(vec2(ui.available_width(), TAB), Sense::hover()).0;
     if on {
         ui.painter().rect_filled(place, RADIUS_MD, theme.active);
     }
@@ -383,16 +475,12 @@ fn tab(
     if on {
         ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_selected(true));
     }
-    let mark = set.icon(sign, 16.0, if on { theme.accent_text } else { theme.muted });
-    ui.painter().galley(place.left_center() + vec2(10.0, -mark.size().y / 2.0), mark, theme.muted);
-    let ink = if on { theme.foreground } else { theme.muted };
-    let name = set.line(name, Theme::text(Face::Medium, form::TEXT_HEAD, ink), place.width() - 44.0);
-    let under = under.map(|under| set.line(under, Theme::text(Face::Text, TEXT_META, theme.subtle), 200.0));
-    let all = name.size().y + under.as_ref().map_or(0.0, |under| under.size().y);
-    let at = place.left_center() + vec2(36.0, -all / 2.0);
-    if let Some(under) = under {
-        ui.painter().galley(at + vec2(0.0, name.size().y), under, theme.subtle);
-    }
+    let mark = set.icon(sign, 16.0, if on { theme.accent_text } else { theme.subtle });
+    ui.painter().galley(place.left_center() + vec2(13.0, -mark.size().y / 2.0), mark, theme.subtle);
+    // Only the open page stands out, by its ground, its accent and its weight.
+    let (face, ink) = if on { (Face::Medium, theme.foreground) } else { (Face::Text, theme.muted) };
+    let name = set.line(name, Theme::text(face, form::TEXT_HEAD, ink), place.width() - 52.0);
+    let at = place.left_center() + vec2(39.0, -name.size().y / 2.0);
     ui.painter().galley(at, name, ink);
     pressed.clicked()
 }

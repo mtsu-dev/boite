@@ -102,6 +102,9 @@ pub struct Window {
     pub label: String,
     pub used_percent: f64,
     pub resets_at: Option<Time>,
+    /// From one reset to the next, when that is known. An older core says nothing of it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub duration_ms: Option<i64>,
     /// The one a gateway puts first.
     #[serde(default, skip_serializing_if = "none")]
     pub primary: Option<bool>,

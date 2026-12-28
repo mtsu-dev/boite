@@ -179,8 +179,11 @@ fn what_is_cut_unsigned_foreign_altered_or_older_is_refused_and_changes_nothing(
     let (site, ours, theirs) = (Site::open(), Signer::new(7), Signer::new(8));
     let image = core.folder.join("Boite.AppImage");
     fs::write(&image, "the one that runs").unwrap();
-    let (mut window, _) = updates(&core, site.source(image.clone(), "2.0.0", ours.key()));
+    let (mut window, desk) = updates(&core, site.source(image.clone(), "2.0.0", ours.key()));
     let package = vec![42; 300_000];
+    // The server has nothing yet.
+    window.click(LOOK);
+    window.see("The releases of Boite cannot be reached: 404 Not Found");
     let mut refused = |version: &str, bytes: &[u8], signature: &str, why: &str| {
         site.publish(version, bytes, signature);
         window.click(LOOK);
@@ -207,6 +210,44 @@ fn what_is_cut_unsigned_foreign_altered_or_older_is_refused_and_changes_nothing(
     assert_eq!(site.shelves.lock().unwrap().from.last(), Some(&100_000));
     assert_eq!(fs::read(&image).unwrap(), b"the one that runs");
     assert_eq!(core.threads().len(), 0, "its core never ended");
+    // Its journal says why, each time, and also when what is here can still be installed.
+    let failed = failures(&desk);
+    assert_eq!(failed.len(), 7, "{failed:#?}");
+    assert!(failed.iter().all(|line| line["level"] == "error"));
+    let first = "the app update failed while checking: The releases of Boite cannot be reached: 404 Not Found";
+    assert_eq!(failed[0]["message"], first);
+    assert_eq!((&failed[6]["data"]["phase"], &failed[6]["data"]["version"]), (&json!("downloading"), &json!("2.0.6")));
+    site.shelves.lock().unwrap().files.clear();
+    for count in [8, 9] {
+        window.click(LOOK);
+        window.until("one more failure", |_| failures(&desk).len() == count);
+    }
+    window.see("Version 2.0.6 is ready to install.");
+    assert_eq!(failures(&desk)[8]["message"], first);
+}
+
+/// What the journal of the window has of updates that did not come.
+fn failures(desk: &Desk) -> Vec<Value> {
+    let journal = fs::read_to_string(desk.folder.join("logs/shell.0.ndjson")).unwrap_or_default();
+    let lines = journal.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+    lines.filter(|line| line["event"] == "shell.update.failed").collect()
+}
+
+#[test]
+fn an_installer_that_did_not_do_its_work_is_in_the_journal() {
+    let Some(core) = Core::paced("unfinished", 0) else { return };
+    let (site, ours) = (Site::open(), Signer::new(7));
+    fs::create_dir_all(core.folder.join("data/app-update")).unwrap();
+    fs::write(core.folder.join("data/app-update/started.json"), r#""2.1.0""#).unwrap();
+    let (window, desk) = updates(&core, site.source(core.folder.join("Boite.AppImage"), "2.0.0", ours.key()));
+    let failed = failures(&desk);
+    assert_eq!(failed.len(), 1, "{failed:#?}");
+    assert_eq!(failed[0]["data"]["phase"], "installing");
+    assert!(failed[0]["message"].as_str().unwrap().contains("2.1.0"), "{failed:#?}");
+    drop(window);
+    // It is said once.
+    let (_window, desk) = updates(&core, site.source(core.folder.join("Boite.AppImage"), "2.0.0", ours.key()));
+    assert_eq!(failures(&desk).len(), 1);
 }
 
 #[test]

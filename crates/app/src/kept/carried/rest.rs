@@ -14,7 +14,10 @@ use std::{
 const FILE: &str = "window-carried.json";
 const NEW: &str = "window-carried.new.json";
 pub(super) const BOXES: &str = "boite.unsent.v1:";
-pub const FOLDS: &str = "boite.categoryFolds.v1";
+/// What is behind the window. It waited there before the window could wear one, and has its place since.
+pub const GLASS: &str = "boite.glass";
+/// Placed without the core by now. A window before this one left it here.
+const FOLDS: &str = "boite.categoryFolds.v1";
 pub(super) const LATER: &str = "boite.updates-later";
 pub const DISMISSED: &str = "boite.app-update-dismissed";
 pub const PRESENCE: &str = "boite.discord-presence";
@@ -32,8 +35,7 @@ const NAMES: &str = "boite.machine-profiles";
 const UNNAMED: [&str; 5] = ["This computer", "Cet ordinateur", "This PC", "Ce PC", "My computer"];
 
 /// All that is left as it is.
-const WHOLE: [&str; 16] = [
-    FOLDS,
+const WHOLE: [&str; 14] = [
     LATER,
     DISMISSED,
     STARS,
@@ -43,7 +45,6 @@ const WHOLE: [&str; 16] = [
     "boite.core",
     "boite.agentMoves",
     "boite.plugin-update-dismissed",
-    "boite.glass",
     "boite.recording-codec",
     "boite.recording-frame-rate",
     "boite.contacts-rail-folded",
@@ -122,6 +123,7 @@ impl Carried {
         let rest = fs::read(folder.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let mut new = Self { folder: folder.into(), rest: rest.unwrap_or_default(), ..Self::default() };
         new.written = new.len();
+        new.rest.remove(FOLDS);
         new
     }
 

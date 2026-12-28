@@ -1,4 +1,4 @@
-use super::{line::clock, *};
+use super::*;
 
 #[test]
 fn a_piece_goes_at_the_rate_of_the_speakers() {
@@ -17,7 +17,7 @@ fn a_time_is_written_as_on_a_clock() {
 }
 
 /// Some seconds of nothing at a rate, in 8 bits.
-fn silence(rate: u32) -> Vec<u8> {
+fn silence(rate: u32) -> Box<dyn MediaSource> {
     let size = 400_000_u32;
     let mut file = [&b"RIFF"[..], &(size + 36).to_le_bytes(), b"WAVEfmt ", &16_u32.to_le_bytes()].concat();
     file.extend([1_u16, 1].iter().flat_map(|field| field.to_le_bytes()));
@@ -25,7 +25,7 @@ fn silence(rate: u32) -> Vec<u8> {
     file.extend([1_u16, 8].iter().flat_map(|field| field.to_le_bytes()));
     file.extend([&b"data"[..], &size.to_le_bytes()].concat());
     file.extend(vec![128; size as usize]);
-    file
+    Box::new(Cursor::new(file))
 }
 
 #[test]
@@ -72,4 +72,14 @@ fn a_sound_goes_on_where_it_was_when_its_speaker_goes() {
         Some(out)
     };
     assert_eq!(hear(silence(8_000), 0.0, &asked, &at, &mut broken).unwrap_err().0, SILENT.0);
+}
+
+#[test]
+fn a_sound_gets_as_loud_as_it_is_wanted_without_a_step() {
+    let mut ahead = Ahead { samples: VecDeque::from(vec![[1.0, -1.0]; 1000]), ..Ahead::default() };
+    assert_eq!(ahead.next(0.25), [0.25, -0.25], "what begins is at once as loud as the person left it");
+    let heard: Vec<_> = (0..999).map(|_| ahead.next(1.0)[0]).collect();
+    assert!(heard.windows(2).all(|two| (0.0..=STEP * 1.01).contains(&(two[1] - two[0]))), "a step is heard as a click");
+    assert_eq!((heard[998], ahead.taken), (1.0, 1000));
+    assert_eq!((ahead.next(1.0), ahead.taken), ([0.0; 2], 1000), "nothing is taken where nothing is left");
 }

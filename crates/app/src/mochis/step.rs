@@ -6,6 +6,12 @@ use api::{
     threads::{Phase, Progress},
 };
 
+/// What is said of its turn when it comes after another, and of what waits for the person.
+pub const QUEUED: Text = Text("Queued", "En file");
+pub const WAITS: Text = Text("Waiting for you", "Vous attend");
+pub const FAILED: Text = Text("Its last turn failed", "Son dernier tour a échoué");
+pub const NEEDS_ACCOUNT: Text = Text("Needs an account", "A besoin d’un compte");
+
 const WRITES: Text = Text("Writing its answer", "Rédige sa réponse");
 const USES: Text = Text("Using {}", "Utilise {}");
 const USES_ONE: Text = Text("Using a tool", "Utilise un outil");

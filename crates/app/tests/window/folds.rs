@@ -32,9 +32,15 @@ fn a_question_is_folded_to_write_a_message() {
     let asked = || core.runtime.block_on(core.client.call::<questions::List>(&Default::default())).unwrap();
     assert_eq!(asked().len(), 1);
     window.see("1 more thing");
+    // Read again, it still leaves the box alone.
     window.click("Open the question");
     window.see("Skip question");
-    window.click("Skip question");
+    window.write("And another");
+    window.wait();
+    assert_eq!(asked().len(), 1);
+    window.click("Answer in writing");
+    window.until("the box", |window| hint(window).as_deref() == Some("Or type your own answer"));
+    window.write("In the middle");
     window.until("the answer", |_| asked().is_empty());
 }
 

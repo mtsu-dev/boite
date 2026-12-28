@@ -51,6 +51,10 @@ impl Codex {
     }
 
     fn item_started(&mut self, item: &Value, out: &mut Out) {
+        if item["type"] == "userMessage" {
+            let mark = item["clientId"].as_str().and_then(|mark| mark.parse().ok());
+            mark.into_iter().for_each(|mark| out.event(Event::Taken(mark)));
+        }
         if self.asks(item, out) {
             return;
         }

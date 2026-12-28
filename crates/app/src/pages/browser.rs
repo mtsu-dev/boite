@@ -3,21 +3,21 @@
 
 use crate::{
     app::Order,
-    form::{self, CONTROL, Field, Form, Sent, TEXT_HEAD, sure_button, sure_wide},
-    pages::mcp::typed,
+    facts::Mark,
+    form::{self, CONTROL, Field, Form, Sent, button, button_wide, sure_button, sure_wide},
     sheet::Look,
     store::Store,
     texts::{CANCEL, DEFAULT, DELETE, RENAME, SAVE, Text},
-    theme::{Face, Theme},
+    theme::{Face, RADIUS_MD, TEXT_META, Theme},
     web::Deed,
     words::Words,
 };
 use api::{
     MessageId,
     rules::{ProfileId, ProfileName, UserAgent},
-    settings::{BrowserProfile, BrowserUserAgent, Engine, UserAgentMode},
+    settings::{BrowserProfile, BrowserUserAgent, Engine, Set, UserAgentMode},
 };
-use egui::{Id, Rect, pos2, vec2};
+use egui::{Id, Rect, StrokeKind, pos2, vec2};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
@@ -26,6 +26,7 @@ const ABOUT: Text = Text(
     "Each profile keeps its own cookies, storage and sign-ins in the built-in browser, and keeps them after a restart. A private tab keeps nothing once the last private tab closes. Engine: the browser agents use in this profile. App window shows smoothly in the panel. Chrome gets through more protected sites, but shows as images in the panel. Sign-ins follow the profile. Chosen here only: an agent can neither change it nor get around it. Without the Windows desktop app, it is always Chrome.",
     "Chaque profil garde ses propres cookies, son stockage et ses connexions dans le navigateur intégré, y compris après un redémarrage. Un onglet privé ne garde rien une fois le dernier onglet privé fermé. Moteur\u{a0}: le navigateur que les agents utilisent dans ce profil. Fenêtre de l'application s'affiche de façon fluide dans le panneau. Chrome passe sur plus de sites protégés, mais s'affiche en images dans le panneau. Les connexions suivent le profil. Choisi ici seulement\u{a0}: un agent ne peut ni le changer ni passer outre. Sans l'application de bureau Windows, c'est toujours Chrome.",
 );
+const HEADING: Text = Text("Browser profiles", "Profils du navigateur");
 const IS_DEFAULT: Text = Text("Opens new tabs", "Ouvre les nouveaux onglets");
 const MAKE_DEFAULT: Text = Text("Open new tabs here", "Y ouvrir les nouveaux onglets");
 const NEW_NAME: Text = Text("New name for {}", "Nouveau nom pour {}");
@@ -86,6 +87,8 @@ struct Hand {
     renames: Option<String>,
     /// The profile whose User-Agent is open, and how what is written there is used.
     agent: Option<(String, UserAgentMode)>,
+    /// The list as it was sent last, until the core answers: the next change goes on from it.
+    sent: Option<(Mark, Vec<BrowserProfile>)>,
     /// Why the last change was not made.
     problem: Option<String>,
 }
@@ -100,18 +103,36 @@ pub fn usual(store: &Store) -> &str {
     store.settings.get("browserDefaultProfile").and_then(|id| id.as_str()).unwrap_or(FIRST)
 }
 
-fn keep(form: &mut Form, all: &[BrowserProfile]) {
-    form.orders.push(Order::Set("browserProfiles", json!(all)));
+fn keep(form: &mut Form, hand: &mut Hand, all: Vec<BrowserProfile>) {
+    let mark = Mark::next();
+    let params = [("browserProfiles".to_string(), json!(all))].into_iter().collect();
+    form.orders.push(Order::learn_to::<Set>(mark, params));
+    hand.sent = Some((mark, all));
 }
 
-pub fn show(form: &mut Form) {
+/// Its profiles, once the core said them: one added to a list that is not known would be the only one left.
+pub fn card(form: &mut Form) {
+    if form.view.store.has_settings() {
+        return show(form);
+    }
+    form.card(form.view.set.words.say(CARD), |form| form.wait());
+}
+
+fn show(form: &mut Form) {
     let words = form.view.set.words;
     let id = Id::unique("browser page");
     let mut hand: Hand = form::hand(form.ui.ctx(), form.view.store, id);
-    let (store, all) = (form.view.store, profiles(form.view.store));
+    let store = form.view.store;
+    if let Some(answer) = hand.sent.as_ref().and_then(|(mark, _)| store.facts.to::<Set>(*mark)) {
+        hand.sent = None;
+        answer.err().into_iter().for_each(|why| hand.problem = Some(why.into()));
+    }
+    let all = hand.sent.as_ref().map_or_else(|| profiles(store), |(_, all)| all.clone());
     let chosen = usual(store);
-    form.about(words.say(ABOUT));
     form.card(words.say(CARD), |form| {
+        let rect = form.top(38.0);
+        form.about(words.say(ABOUT));
+        form.over(rect.with_min_y(rect.top() + 6.0), words.say(HEADING), words.say(HEADING));
         form.part(FIRST, true, |form| one(form, &mut hand, (&all, None), chosen == FIRST));
         for nth in 0..all.len() {
             let is_chosen = all[nth].id.0 == chosen;
@@ -133,10 +154,13 @@ fn one(form: &mut Form, hand: &mut Hand, (all, nth): (&[BrowserProfile], Option<
     if hand.renames.as_deref() == Some(id) {
         return rename(form, hand, all, id, name);
     }
-    let rect = form.room(56.0);
-    let middle = rect.center().y;
-    let mut right = rect.right();
-    engine(form, all, (nth, name), (&mut right, middle));
+    // Each is in a line of its own, near the next one.
+    let rect = form.more(CONTROL + 2.0);
+    let frame = rect.with_max_y(rect.bottom() - 2.0);
+    form.ui.painter().rect_stroke(frame, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
+    let (rect, middle) = (frame.with_min_x(frame.left() + 10.0), frame.center().y);
+    let mut right = frame.right() - 10.0;
+    engine(form, hand, all, (nth, name), (&mut right, middle));
     if let Some(own) = own {
         if uses_chrome(form.view.store, own) {
             let sign = if own.user_agent.is_some() { format!("{AGENT} *") } else { AGENT.into() };
@@ -164,13 +188,18 @@ fn one(form: &mut Form, hand: &mut Hand, (all, nth): (&[BrowserProfile], Option<
             form.take(&called);
         }
     }
-    if is_chosen {
-        form.end_words(&mut right, middle, (None, words.say(IS_DEFAULT)), theme.subtle);
-    } else if form.end(&mut right, middle, (None, words.say(MAKE_DEFAULT)), Look::Bare).clicked() {
+    if !is_chosen && form.end(&mut right, middle, (None, words.say(MAKE_DEFAULT)), Look::Bare).clicked() {
         form.orders.push(Order::Set("browserDefaultProfile", id.into()));
     }
-    let said = set.line(name, Theme::text(Face::Medium, TEXT_HEAD, theme.foreground), right - rect.left() - 12.0);
+    let flag =
+        is_chosen.then(|| set.line(words.say(IS_DEFAULT), Theme::text(Face::Text, TEXT_META, theme.subtle), 200.0));
+    let room = right - rect.left() - 12.0 - flag.as_ref().map_or(0.0, |flag| flag.size().x + 8.0);
+    let said = set.line(name, Theme::text(Face::Text, TEXT_META, theme.foreground), room);
+    let after = rect.left() + said.size().x + 8.0;
     form.read(pos2(rect.left(), middle - said.size().y / 2.0), said, theme.foreground);
+    if let Some(flag) = flag {
+        form.read(pos2(after, middle - flag.size().y / 2.0), flag, theme.subtle);
+    }
     if let (Some(nth), Some((_, mode))) = (nth, hand.agent.clone().filter(|(open, _)| open == id)) {
         agent(form, hand, all, (nth, mode));
     }
@@ -189,6 +218,7 @@ fn uses_chrome(store: &Store, own: &BrowserProfile) -> bool {
 /// The browser that agents use in it, where there is a choice.
 fn engine(
     form: &mut Form,
+    hand: &mut Hand,
     all: &[BrowserProfile],
     (nth, name): (Option<usize>, &str),
     (right, middle): (&mut f32, f32),
@@ -208,7 +238,7 @@ fn engine(
         if let Some(nth) = nth {
             let mut all = all.to_vec();
             all[nth].engine = Some(engine);
-            keep(form, &all);
+            keep(form, hand, all);
         } else {
             form.orders.push(Order::Set("browserBuiltinProfiles", json!({ "default": { "engine": engine } })));
         }
@@ -248,7 +278,7 @@ fn rename(form: &mut Form, hand: &mut Hand, all: &[BrowserProfile], id: &str, no
             Ok(name) => {
                 let mut all = all.to_vec();
                 all.iter_mut().filter(|one| one.id.0 == id).for_each(|one| one.name = name.clone());
-                keep(form, &all);
+                keep(form, hand, all);
                 done = true;
             }
             Err(problem) => hand.problem = Some(problem),
@@ -265,7 +295,8 @@ fn rename(form: &mut Form, hand: &mut Hand, all: &[BrowserProfile], id: &str, no
 /// The core erases what a profile kept once the list forgets it, where it runs the browser itself. The pages of this
 /// window kept something of their own.
 fn remove(form: &mut Form, hand: &mut Hand, all: &[BrowserProfile], (id, is_chosen): (&str, bool)) {
-    if form.view.store.os != "linux" {
+    let store = form.view.store;
+    if store.afar && store.os != "linux" {
         hand.problem = Some(form.view.set.words.say(ELSEWHERE).into());
         return;
     }
@@ -274,7 +305,7 @@ fn remove(form: &mut Form, hand: &mut Hand, all: &[BrowserProfile], (id, is_chos
         form.orders.push(Order::Set("browserDefaultProfile", FIRST.into()));
     }
     let left: Vec<_> = all.iter().filter(|one| one.id.0 != id).cloned().collect();
-    keep(form, &left);
+    keep(form, hand, left);
     form.orders.push(Deed::Erase.to(id));
 }
 
@@ -308,20 +339,26 @@ fn agent(form: &mut Form, hand: &mut Hand, all: &[BrowserProfile], (nth, mode): 
     all[nth].user_agent = (!value.0.is_empty()).then_some(BrowserUserAgent { mode, value });
     hand.problem = None;
     form.forget(&called);
-    keep(form, &all);
+    keep(form, hand, all);
 }
 
 fn add(form: &mut Form, hand: &mut Hand, all: &[BrowserProfile]) {
     let words = form.view.set.words;
-    let look = Field { wide: 300.0, hint: words.say(NAME_HINT), ..Field::default() };
     let entered = form.has(words.say(NAME)) && form.ui.input(|input| input.key_pressed(egui::Key::Enter));
-    typed(form, words.say(NAME), "", &mut hand.added, look);
+    let rect = form.more(CONTROL + 24.0);
+    let place = Rect::from_center_size(rect.center(), vec2(rect.width(), CONTROL));
+    let (field, press) = place.split_left_right_at_x(place.right() - button_wide(form.view.set, words.say(ADD)));
+    let look = Field { hint: words.say(NAME_HINT), ..Field::default() };
+    let written = form.write(field.with_max_x(field.right() - 8.0), words.say(NAME), &hand.added, look);
+    if let Some(now) = written.or_else(|| form.held(words.say(NAME)).map(Into::into)) {
+        hand.added = now;
+    }
     let count = hand.added.trim().chars().count();
     if count > LONGEST {
         form.remark(&words.fill(TOO_LONG, count), form.view.set.theme.danger);
     }
     form.part("add", (1..=LONGEST).contains(&count), |form| {
-        let pressed = form.button("", "", words.say(ADD), Look::Outline);
+        let pressed = button(form.ui, form.view.set, press, ("", words.say(ADD)), Look::Outline);
         if !pressed && !(entered && form.ui.is_enabled()) {
             return;
         }
@@ -333,7 +370,7 @@ fn add(form: &mut Form, hand: &mut Hand, all: &[BrowserProfile]) {
             (Ok(_), _) if all.len() >= MOST => hand.problem = Some(words.say(TOO_MANY).into()),
             (Ok(name), Some(id)) => {
                 let new = BrowserProfile { id, name, engine: None, user_agent: None };
-                keep(form, &[all, &[new]].concat());
+                keep(form, hand, [all, &[new]].concat());
                 (hand.added, hand.problem) = (String::new(), None);
                 // What is being written of another profile stays.
                 form.forget(words.say(NAME));

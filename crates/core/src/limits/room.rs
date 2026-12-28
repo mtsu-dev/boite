@@ -210,7 +210,15 @@ mod tests {
 
     fn window(id: &str, used_percent: f64, resets_at: i64) -> Window {
         let resets_at = Some(Time(resets_at));
-        Window { id: id.into(), label: id.into(), used_percent, resets_at, primary: None, outside_percent: None }
+        Window {
+            id: id.into(),
+            label: id.into(),
+            used_percent,
+            resets_at,
+            duration_ms: None,
+            primary: None,
+            outside_percent: None,
+        }
     }
 
     #[test]

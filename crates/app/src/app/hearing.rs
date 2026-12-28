@@ -6,25 +6,27 @@ use crate::{
     desk::update::Updater,
     export::{self, Export, To},
     facts::Fact,
+    limits::reads::{self, Heard},
     mochis::{self, Here, Sheet, merge::Merging},
     pages::{self, accounts},
     panel::{self, Brought, Saving, Surface},
     pictures, portraits, secret,
-    shown::Held,
+    shown::{Held, Step, Want, film},
     store::{Change, News, Said},
     whip,
 };
 use api::{
     ThreadId,
-    accounts::{Named, Remove},
+    accounts::{Named, Quotas, Remove},
     composer::Queued,
-    core::CoreInfo,
+    core::{CoreInfo, Principal},
     group,
     mcp::{self, SignInState},
     projects::{Project, SetCategory, SetCategoryParams},
     settings, talk,
     threads::Thread,
     turns::Turn,
+    workflows,
 };
 use client::Told;
 use egui::Context;
@@ -49,15 +51,16 @@ impl App {
                 self.catch_up(ctx);
             }
             News::Said(thread, said) => self.store.said(thread, said),
-            News::Connected(core) => {
+            News::Connected(core, principal) => {
                 pictures::again(ctx);
                 self.connected(*core);
+                self.store.guest = principal == Principal::Session;
             }
             News::Refused(reason) => {
                 self.store.problems.say(reason);
                 self.give_up_early();
             }
-            News::Apps(thread, apps) => self.kept_apps(thread, apps),
+            News::Apps(thread, apps) => apps.into_iter().for_each(|apps| self.kept_apps(thread, apps)),
             News::Done | News::Inside => {}
             News::Update(heard) => self.updated(ctx, heard),
             News::Then(order) => drop(self.obey(ctx, *order)),
@@ -77,12 +80,15 @@ impl App {
             News::Projects(projects) => {
                 projects.iter().for_each(|project| portraits::fetch_logo(ctx, &self.link, project));
                 self.ask_incidents(projects.iter().map(|project| project.id).collect());
+                // The window may have opened on their page before it knew them.
+                self.ask_sights(&projects);
                 self.store.apply(Change::Projects(projects));
             }
             News::Project(project) => {
                 portraits::fetch_logo(ctx, &self.link, &project);
                 if self.store.project(project.id).is_none() {
                     self.ask_incidents(vec![project.id]);
+                    self.ask_sights(std::slice::from_ref(&project));
                 }
                 self.store.apply(Change::Project(project));
             }
@@ -113,6 +119,7 @@ impl App {
                 self.hear(ctx, *news);
             }
             News::Learned(fact) => self.learned(fact),
+            News::Limits(heard) => self.limits(heard),
             // Something the page shows changed, and no event says what.
             News::Stale => self.ask_page(),
             News::Group => {
@@ -153,9 +160,13 @@ impl App {
                 self.composer.drafts.of(shown).not_begun(prompt);
                 self.store.problems.say(reason);
             }
+            News::NotAnswered(asked, given, reason) => {
+                self.composer.not_answered(asked, given);
+                self.store.problems.say(reason);
+            }
             News::Answered(shown) => self.composer.drafts.of(shown).answered(),
             News::NotSentAgain(thread, prompt, files, reason) => {
-                self.give_back(Shown::Thread(thread), prompt, files);
+                self.give_back(ctx, Shown::Thread(thread), prompt, files);
                 self.store.problems.say(reason);
             }
             News::Chosen(thread, problem) => self.chosen(thread, problem),
@@ -177,7 +188,7 @@ impl App {
                 self.turned(turn);
             }
             News::Turned(thread) if self.shown == Shown::Thread(thread) => self.open(thread, None),
-            News::TakenBack(open, prompt, files) => self.taken_back(open, prompt, files),
+            News::TakenBack(open, prompt, files) => self.taken_back(ctx, open, prompt, files),
             News::Replaced(thread, message, prompt, answer) => self.replaced(thread, message, *prompt, answer),
             News::Again(open, prompt, files) => self.again(open, prompt, files),
             News::Stirred(thread) if self.shown == Shown::Thread(thread) => {
@@ -233,7 +244,13 @@ impl App {
             News::Panel(heard) => self.panel.hear((&self.link, &self.store), heard),
             News::File(saving) => self.saving(saving),
             News::Told(told) => self.told(ctx, &told),
-            News::Picture(picture, image) => picture.keep(ctx, image),
+            News::Picture(picture, came) => {
+                if let Some(open) = &mut self.store.open {
+                    open.drew(picture, &came);
+                }
+                picture.keep(ctx, came);
+            }
+            News::Kept(kept, image) => kept.keep(ctx, image),
             News::Taken(taken) => self.taken(ctx, taken),
             News::Portrait(name, image) => portraits::keep(ctx, name, image),
             News::Browsed(folder) => {
@@ -251,11 +268,17 @@ impl App {
             News::Page(address) => self.browse(ctx, &address),
             News::Web(page, event) => drop(self.surfed(ctx, &page, &event)),
             News::Framed(thread, which, served) => drop(self.framed(thread, which, served)),
+            // Its conversation may be left, where what was private leaves no file.
+            News::Fetched(_, which, Want::Film, Ok(Step::There(path))) => film::came(ctx, which, Ok(path)),
             News::Fetched(thread, which, want, Ok(step)) => drop(self.had(ctx, thread, which, want, step)),
+            News::Fetched(_, which, Want::Film, Err(why)) => film::came(ctx, which, Err(why)),
             News::Fetched(thread, which, want, Err(why)) => {
+                if let Some(viewer) = self.looked.as_mut().filter(|_| want == Want::Save) {
+                    viewer.tell(ctx, self.words, Err(why.clone()));
+                }
                 self.store.said(thread, Said::File(which, Some(Held::Failed(want, why))));
             }
-            News::Located(thread, path, with, found) => drop(self.located(thread, &path, with, &found)),
+            News::Followed(thread, step) => drop(self.followed(ctx, thread, step)),
             News::Found(found) => {
                 if let Some(search) = &mut self.search {
                     search.hear(self.hub.seat, found);
@@ -341,6 +364,29 @@ impl App {
         self.store.facts.keep(fact);
     }
 
+    fn limits(&mut self, heard: Heard) {
+        let known = self.store.facts.known::<Quotas>();
+        let fact = match heard {
+            Heard::One(one) => self.store.limits.one(known, *one),
+            Heard::All(id, answer) => self.store.limits.all(known.is_some(), &id, answer),
+        };
+        fact.into_iter().for_each(|fact| self.learned(fact));
+    }
+
+    /// Reads them all again, sooner than their providers would be asked by themselves when a person wants it.
+    pub(super) fn read_limits(&mut self, by_hand: bool) {
+        self.store.limits.ask(by_hand, self.store.guest).run(&self.link);
+    }
+
+    /// After a frame: reads them again if one who looks at them would want it.
+    pub(super) fn tend_limits(&mut self, ctx: &Context) {
+        let known = self.store.facts.of::<Quotas>().map(|known| known.map_or(&[][..], |all| &all[..]));
+        if self.store.limits.is_due(ctx, reads::seen(ctx), self.store.connected, known) {
+            self.read_limits(false);
+            ctx.request_repaint();
+        }
+    }
+
     fn sign(&mut self, ctx: &Context, sign: mcp::SignIn) {
         // The page of a sign-in opens where the person began it.
         let page = sign.url.iter().filter(|url| sign.state == SignInState::Pending && url.starts_with("http"));
@@ -351,6 +397,9 @@ impl App {
     fn turned(&mut self, turn: Box<Turn>) {
         let over = turn.finished_at.is_some() && self.shown == Shown::Thread(turn.thread_id);
         self.store.turns += u64::from(turn.finished_at.is_some());
+        if turn.finished_at.is_some() {
+            self.store.limits.moved();
+        }
         self.store.said(turn.thread_id, Said::Turn(turn));
         if over {
             self.panel.again();
@@ -419,6 +468,11 @@ impl App {
             && self.shown == Shown::Thread(thread_id)
         {
             self.cut(thread_id);
+        }
+        if let Ok(workflows::Changed { thread_id, .. }) = told.read()
+            && self.shown == Shown::Thread(thread_id)
+        {
+            self.runs(thread_id);
         }
         let on = (&self.link, &self.store);
         self.panel.told(on, told);

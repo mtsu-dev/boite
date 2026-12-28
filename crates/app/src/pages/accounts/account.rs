@@ -2,10 +2,11 @@
 
 use super::{Hand, setup, signing};
 use crate::{
-    app::Order,
+    app::{Order, late},
     facts::Mark,
     form::{Field, Form, Sent},
     menu,
+    pages::asks,
     sheet::{Look, press, spinner},
     store::News,
     texts::{CANCEL, CONNECTED, PERSONAL, REMOVE, RENAME, SAVE, SIGN_IN_AGAIN, Text},
@@ -274,10 +275,12 @@ fn remove(form: &mut Form, hand: &mut Hand, account: &Account, count: Mark) {
         right -= 36.0;
     }
     let keeps = form.end(&mut right, middle, (None, words.say(KEEP)), Look::Bare);
+    // Escape keeps the account, and leaves the settings only after that.
+    asks(form.ui.ctx());
     if form.ui.memory(|memory| memory.focused().is_none()) {
-        // Where nobody has the keyboard, Escape leaves the settings.
         keeps.request_focus();
     }
+    late::closes(form.ui.ctx());
     if keeps.clicked() || form.ui.input(|input| input.key_pressed(egui::Key::Escape)) {
         hand.removes = None;
     }

@@ -12,6 +12,7 @@ use crate::{
     texts::{CANCEL, COPY_PATH, Text},
     theme::{Face, TEXT_META, Theme, icon},
     words::Words,
+    zoom::Zoom,
 };
 use api::keybindings::{Keybindings, Reset, ResetParams, Set, SetParams};
 use egui::{Context, Id};
@@ -43,6 +44,14 @@ const QUIT: Text = Text(
 const ZOOM: Text = Text(
     "{} sizes the interface in the desktop app and cannot be changed.",
     "{} règle la taille de l'interface dans l'appli de bureau et ne peut pas être changé.",
+);
+const BARE_WHEEL: Text = Text(
+    "Hold Ctrl or Alt while you turn the wheel. The wheel alone, or with Shift only, scrolls.",
+    "Tenez Ctrl ou Alt en tournant la molette. La molette seule, ou avec Maj seulement, fait défiler.",
+);
+const ON_WHEEL: Text = Text(
+    "This one runs on the wheel: hold the keys, then turn it.",
+    "Celle-ci se lance à la molette\u{a0}: tenez les touches, puis tournez-la.",
 );
 const UNKNOWN: Text = Text("Boite does not know this key.", "Boite ne connaît pas cette touche.");
 const HAS: Text = Text("This command already has {}.", "Cette commande a déjà {}.");
@@ -77,9 +86,10 @@ fn place() -> Id {
     Id::unique("the keys")
 }
 
-/// Whether a line listens for keys, which then do nothing else.
-pub fn listens(ctx: &Context) -> bool {
-    ctx.data(|data| data.get_temp::<Hand>(place())).is_some_and(|hand| hand.listens.is_some())
+/// Whether a line listens for keys, which then do nothing else: with whether it waits for the wheel.
+pub fn listens(ctx: &Context) -> Option<bool> {
+    let hand = ctx.data(|data| data.get_temp::<Hand>(place()))?;
+    hand.listens.map(|(id, _)| id == chords::WHEEL)
 }
 
 pub fn show(form: &mut Form) {
@@ -116,8 +126,9 @@ pub fn show(form: &mut Form) {
 /// The filter, and what puts all of them back: it is asked once more in the place of the filter.
 fn bar(form: &mut Form, hand: &mut Hand, changed: usize) {
     let (set, words) = (form.view.set, form.view.set.words);
-    let place = form.ui.allocate_exact_size(egui::vec2(form.ui.available_width(), 36.0), egui::Sense::hover()).0;
     form.ui.add_space(16.0);
+    let place = form.ui.allocate_exact_size(egui::vec2(form.ui.available_width(), 34.0), egui::Sense::hover()).0;
+    form.ui.add_space(34.0);
     let (mut right, middle) = (place.right(), place.center().y);
     hand.asks &= changed > 0;
     if hand.asks {
@@ -137,7 +148,7 @@ fn bar(form: &mut Form, hand: &mut Hand, changed: usize) {
         hand.asks = true;
         hand.left = None;
     }
-    let field = Field { hint: words.say(SEARCH), ..Field::default() };
+    let field = Field { hint: words.say(SEARCH), sign: Some(icon::SEARCH), ..Field::default() };
     let room = if changed > 0 { place.with_max_x(right - 4.0) } else { place };
     if let Some(sought) = form.write(room, words.say(SEARCH), &hand.sought, field) {
         hand.sought = sought;
@@ -213,7 +224,8 @@ impl Hand {
             input.events.retain(|event| Chord::heard(event, held).is_none() && !matches!(event, egui::Event::Text(_)));
             heard
         });
-        let Some(chord) = heard else {
+        let turned = form.ui.ctx().with_plugin(Zoom::recorded).flatten().map(Chord::wheel);
+        let Some(chord) = heard.or(turned) else {
             return;
         };
         if chord.is_escape() {
@@ -221,7 +233,7 @@ impl Hand {
             (self.problem, self.left) = (None, Some(id));
             return;
         }
-        if let Some(problem) = wrong(words, chord) {
+        if let Some(problem) = wrong(words, &id, chord) {
             self.problem = Some((id, problem));
             return;
         }
@@ -281,9 +293,13 @@ fn said(words: &Words, chord: Chord) -> String {
 }
 
 /// Why a command cannot have these keys, whoever has them.
-fn wrong(words: &Words, chord: Chord) -> Option<String> {
+fn wrong(words: &Words, id: &str, chord: Chord) -> Option<String> {
     let keys = || said(words, chord);
     match chord.reserved() {
+        _ if id == chords::WHEEL => match chord.turned() {
+            None => Some(words.say(ON_WHEEL).into()),
+            Some(_) => (!chord.is_free()).then(|| words.say(BARE_WHEEL).into()),
+        },
         Some(Reserved::Quit) => Some(words.fill(QUIT, keys())),
         Some(Reserved::Zoom) => Some(words.fill(ZOOM, keys())),
         None if !chord.is_free() => Some(words.say(BARE).into()),

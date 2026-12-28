@@ -1,7 +1,10 @@
 //! The bar over the conversation of a mochi: its face, its name, how it stands or what wakes it next, what can be done
 //! with it, and the doors to what stands beside.
 
-use super::{Here, What, afresh, builtin, merge, moves};
+use super::{
+    Here, MOCHIS, What, afresh, builtin, merge, moves,
+    step::{self, FAILED, NEEDS_ACCOUNT, QUEUED},
+};
 use crate::{
     app::{Order, View},
     asks, cut,
@@ -16,9 +19,11 @@ use crate::{
     state,
     texts::{
         ACTIONS_OF, ARCHIVE, ARCHIVED, FIND_HERE, PAUSE, PAUSED, RENAME, RESTORE, RESUME, SETTINGS, SETTINGS_OF, Text,
+        WORKS,
     },
     theme::{Face, RADIUS_MD, TEXT_META, TITLEBAR, Theme, icon},
     times::elapsed,
+    words::Words,
 };
 use api::{
     MochiId, Time,
@@ -33,12 +38,12 @@ const FACE: f32 = 11.0;
 pub const BRAIN: Text = Text("Brain", "Cerveau");
 const ARCHIVE_IT: Text = Text("Archive \"{}\"?", "Archiver «\u{a0}{}\u{a0}»\u{a0}?");
 const ARCHIVE_BODY: Text = Text(
-    "Archiving stops this mochi and removes it from the list. Its conversation stays readable in Archived conversations, in Settings, General, where Restore brings it back.",
-    "L’archivage arrête ce mochi et le retire de la liste. Sa conversation reste lisible dans Conversations archivées, dans Réglages, Général, où Restaurer le ramène.",
+    "Archiving stops this mochi and removes it from the list. Its conversation stays readable in Archived conversations, in Settings, General, where Restore brings it back. Type its current name exactly to confirm.",
+    "L’archivage arrête ce mochi et le retire de la liste. Sa conversation reste lisible dans Conversations archivées, dans Réglages, Général, où Restaurer le ramène. Saisissez son nom actuel exactement pour confirmer.",
 );
-const NEEDS_ACCOUNT: Text = Text("Needs an account", "A besoin d’un compte");
-const FAILED: Text = Text("Its last turn failed", "Son dernier tour a échoué");
+const ITS_NAME: Text = Text("Mochi name", "Nom du mochi");
 const WAITS: Text = Text("Waiting for you: {}", "Vous attend\u{a0}: {}");
+const TO_MOCHIS: Text = Text("Back to the mochi list", "Revenir à la liste des mochis");
 const RESTS: Text = Text("Idle", "Au repos");
 
 /// Some fields of a mochi are another value.
@@ -66,6 +71,7 @@ pub fn show(
     orders: &mut Vec<Order>,
 ) {
     let end = doors(ui, view, here, sidebar, (end, edge), orders);
+    let left = if sidebar.is_away(view.machines) { crumb(ui, view, sidebar, left) } else { left };
     if let Some(naming) =
         sidebar.naming.as_mut().filter(|naming| naming.what == Named::Mochi(here.profile.id, here.profile.revision))
     {
@@ -80,6 +86,25 @@ pub fn show(
     let more = pos2(right + 16.0, MIDDLE);
     let more = menu::small(ui, view.set, Id::unique("mochi menu"), more, icon::CHEVRON_DOWN, &words);
     menu::under(&more, |ui| choices(ui, view, here, orders));
+}
+
+/// The way back to the list while it is put away. Gives where the rest begins.
+fn crumb(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, left: f32) -> f32 {
+    let (set, theme) = (view.set, view.set.theme);
+    let name = set.line(set.words.say(MOCHIS), Theme::text(Face::Medium, TEXT, theme.muted), f32::INFINITY);
+    let place = Rect::from_min_size(pos2(left - 6.0, MIDDLE - 15.0), vec2(name.size().x + 12.0, 30.0));
+    let back = press(ui, Id::unique("mochi list"), place, set.words.say(TO_MOCHIS), Look::Bare, theme);
+    ui.painter().galley(pos2(left, MIDDLE - name.size().y / 2.0), name, theme.muted);
+    if back.on_hover_text(set.words.say(TO_MOCHIS)).clicked() {
+        sidebar.kept.hidden = false;
+        if let Some(line) = sidebar.land(view) {
+            ui.memory_mut(|memory| memory.request_focus(line));
+        }
+    }
+    let slash = set.line("/", Theme::text(Face::Text, TEXT, theme.subtle), f32::INFINITY);
+    let at = place.right() + 2.0;
+    ui.painter().galley(pos2(at, MIDDLE - slash.size().y / 2.0), slash.clone(), theme.subtle);
+    at + slash.size().x + 9.0
 }
 
 /// Its face, its name and how it stands: a click on them opens its settings. Gives where they end.
@@ -133,18 +158,17 @@ fn live(view: &View, here: &Here, stands: State, since: Option<Time>) -> (String
     let line = match stands {
         State::Failed | State::Stopped | State::New | State::Rests if !has_account => words.say(NEEDS_ACCOUNT).into(),
         State::Works => {
-            let progress = view.store.thread(here.thread).and_then(|thread| thread.progress.as_ref());
-            let step = progress.and_then(|progress| words.phase(progress.phase)).or(words.state(State::Works));
-            return (step.unwrap_or_default().into(), since.map(clock));
+            let step = here.step(view).unwrap_or_else(|| words.say(WORKS).into());
+            return (step, since.map(clock));
         }
         State::Waits => match view.store.request(here.thread) {
             Some(asked) => words.fill(WAITS, asks::about(words, asked)),
-            None => words.state(stands).unwrap_or_default().into(),
+            None => words.say(step::WAITS).into(),
         },
         State::Awaits(_) => {
             return (words.state(stands).unwrap_or_default().into(), since.map(clock));
         }
-        State::Queued => words.state(stands).unwrap_or_default().into(),
+        State::Queued => words.say(QUEUED).into(),
         State::Failed | State::Stopped => words.say(FAILED).into(),
         State::New | State::Rests => match (own.status, here.status.and_then(|status| status.next_wake.as_ref())) {
             (Standing::Paused, _) => words.say(PAUSED).into(),
@@ -191,6 +215,11 @@ fn choices(ui: &mut Ui, view: &View, here: &Here, orders: &mut Vec<Order>) {
     let name = set.line(&profile.own.name, Theme::text(Face::Title, TEXT_META, set.theme.muted), 260.0);
     let place = ui.allocate_response(vec2(212.0, 26.0), Sense::hover()).rect;
     ui.painter().galley(place.left_center() + vec2(12.0, -name.size().y / 2.0), name, set.theme.muted);
+    if menu::item(ui, set, icon::SEARCH, words.say(FIND_HERE)) {
+        orders.push(Order::FindHere);
+    }
+    export::choose(ui, set, here.thread, orders);
+    menu::rule(ui, set);
     if menu::item(ui, set, icon::GEAR, words.say(SETTINGS)) {
         orders.push(Order::Mochi(Some(What::Settings(profile.id))));
     }
@@ -200,11 +229,6 @@ fn choices(ui: &mut Ui, view: &View, here: &Here, orders: &mut Vec<Order>) {
     if menu::item(ui, set, icon::PENCIL_LINE, words.say(RENAME)) {
         orders.push(Order::Name(Named::Mochi(profile.id, profile.revision), profile.own.name.clone()));
     }
-    if menu::item(ui, set, icon::SEARCH, words.say(FIND_HERE)) {
-        orders.push(Order::FindHere);
-    }
-    export::choose(ui, set, here.thread, orders);
-    menu::rule(ui, set);
     if profile.own.status == Standing::Archived {
         if menu::item(ui, set, icon::ARCHIVE, words.say(RESTORE)) {
             orders.push(put(here, json!({ "status": "active" })));
@@ -235,11 +259,15 @@ pub fn leaves(ui: &mut Ui, set: &Setter, profile: &Profile, orders: &mut Vec<Ord
     if builtin::item(ui, set, profile, orders) {
         return;
     }
-    // It stops all it does: it is asked for once more.
     if menu::last(ui, set, icon::ARCHIVE, words.say(ARCHIVE)) {
-        let title = words.fill(ARCHIVE_IT, &profile.own.name);
-        let archived = change(profile.id, profile.revision, json!({ "status": "archived" }));
-        let sure = Sure::of(title, words.say(ARCHIVE_BODY).into(), ARCHIVE, archived);
-        orders.push(Order::Sure(Box::new(sure)));
+        orders.push(archives(set.words, profile));
     }
+}
+
+/// Puts it away. It stops all it does: its name is asked for before.
+pub fn archives(words: &Words, profile: &Profile) -> Order {
+    let title = words.fill(ARCHIVE_IT, &profile.own.name);
+    let archived = change(profile.id, profile.revision, json!({ "status": "archived" }));
+    let sure = Sure::of(title, words.say(ARCHIVE_BODY).into(), ARCHIVE, archived);
+    Order::Sure(Box::new(sure.once(ITS_NAME, &profile.own.name)))
 }

@@ -30,7 +30,7 @@ pub fn show<W: Clone>(
     answers: &[(&str, Look, W)],
 ) -> Option<Option<W>> {
     let theme = set.theme;
-    let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.surface_2);
+    let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
     let shown = Modal::new(Id::unique(name)).frame(frame).show(ui.ctx(), |ui| {
         ui.set_width(WIDE);
         ui.spacing_mut().item_spacing.y = 0.0;

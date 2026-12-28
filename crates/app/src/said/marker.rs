@@ -1,10 +1,6 @@
 //! What opened a turn that nobody typed, and on what a turn ran when that is not what the one before ran on.
 
-use super::{
-    Scene,
-    line::{Line, TALL},
-    woken::split,
-};
+use super::{Scene, line::Line, woken::split};
 use crate::{
     mail, markdown,
     runs::Fold,
@@ -19,7 +15,8 @@ use api::{
     messages::{Part, Role},
     turns::{Execution, Given, Handover, Operation, Side, Turn},
 };
-use egui::{Color32, CornerRadius, Rect, pos2, vec2};
+use egui::{Color32, Galley, Rect, pos2, text::LayoutJob, vec2};
+use std::sync::Arc;
 
 const ROUND: Text = Text("Council round {}: {topic}", "Conseil, tour {}\u{a0}: {topic}");
 const ENDED: Text = Text("Council ended: {}", "Fin du conseil\u{a0}: {}");
@@ -36,6 +33,8 @@ const CAME_BACK: Text = Text(
     "The session left on this account came back and read only what it had missed.",
     "La session laissée sur ce compte est revenue et n'a lu que ce qu'elle avait manqué.",
 );
+/// No wider than this, the words of a wake wrap: none is lost.
+const NARROW: f32 = 560.0;
 /// Between a line and what ended before it.
 pub(super) const OVER: f32 = 6.0;
 
@@ -54,43 +53,62 @@ pub(super) fn wake(scene: &Scene, message: &Message) -> Option<Sheet> {
     let operation = turn.execution.operation?;
     let typed = message.head.role == Role::User && !matches!(operation, Operation::Routine | Operation::Event);
     let text = message.parts.iter().find_map(|part| if let Part::Text(text) = part { Some(text) } else { None });
-    // Letters have cards of their own.
-    let letters = text.is_some_and(|text| mail::is(&text.text));
-    if message.head.role == Role::Assistant || typed || letters || !opens(scene, message) {
+    let council = text.and_then(|text| text.more.get("council"));
+    // Letters have cards of their own, which stand under what a council found when both came.
+    let letters = text.filter(|text| mail::is(&text.text));
+    let only_letters = letters.is_some() && council.is_none();
+    if message.head.role == Role::Assistant || typed || only_letters || !opens(scene, message) {
         return None;
     }
-    let council = text.and_then(|text| text.more.get("council"));
     let said = match council.and_then(|council| Some((council.get("topic")?.as_str()?, council.get("round")))) {
         Some((topic, Some(round))) if !round.is_null() => set.words.fill(ROUND, round).replace("{topic}", topic),
         Some((topic, _)) => set.words.fill(ENDED, topic),
         None => label(message).unwrap_or_default().trim().to_string(),
     };
     let (mark, origin, result) = split(set.words, operation, &said)?;
-    let theme = set.theme;
+    let time = set.words.moment(message.head.created_at);
     let mut line = Line::new(set);
-    line.icon(10.0, mark, theme.subtle);
-    line.add(5.0, set.line(&*origin, Theme::text(Face::Title, TEXT_META, theme.foreground), f32::INFINITY));
-    let chip = Rect::from_min_max(pos2(2.0, 2.0), pos2(line.right + 8.0, TALL - 2.0));
-    line.right = chip.right();
-    if !result.is_empty() {
-        line.clip(8.0, &result, theme.muted, width - 90.0);
+    line.icon(0.0, mark, set.theme.subtle);
+    if width < NARROW {
+        line.add(6.0, wrapped(set, [&origin, &result, &time], width - 40.0));
+    } else {
+        line.words(6.0, &origin, set.theme.muted);
+        if !result.is_empty() {
+            line.clip(8.0, &result, set.theme.muted, width - 90.0);
+        }
+        line.words(8.0, &time, set.theme.subtle);
     }
-    line.words(8.0, &set.words.moment(message.head.created_at), theme.subtle);
-    let read = text.map(|text| text.text.trim()).filter(|read| !read.is_empty() && *read != said);
+    let read = text.map(|text| mail::page(&text.text).trim()).filter(|read| !read.is_empty() && *read != said);
     let fold = Fold::Wake(message.head.id);
     let unfolded = read.is_some() && scene.folds.contains(&fold);
     let name = if result.is_empty() { origin } else { format!("{origin} · {result}") };
     let mut sheet = Sheet::default();
-    sheet.fill(chip, CornerRadius::same(12), theme.surface_2, theme.border);
+    let tall = line.tall;
     line.put(&mut sheet, 0.0, &name, read.map(|_| (unfolded, fold)));
-    sheet.size = vec2(width, TALL);
+    sheet.size = vec2(width, tall);
     if let Some(read) = read.filter(|_| unfolded) {
         note(set, &mut sheet, read, width);
     }
     let mut whole = Sheet::default();
     whole.place(&sheet, vec2(0.0, OVER));
+    if let Some(letters) = letters.filter(|letters| mail::has(&letters.text)) {
+        let below = whole.size.y + OVER;
+        whole.place(&mail::cards(set, scene.store, open.thread, &letters.text, width), vec2(0.0, below));
+    }
     whole.size.y += super::GAP;
     Some(whole)
+}
+
+/// Where a wake came from, what happened and when, on as many lines as they take.
+fn wrapped(set: &Setter, said: [&str; 3], width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    let inks = [set.theme.muted, set.theme.muted, set.theme.subtle];
+    for (words, ink) in said.into_iter().zip(inks).filter(|(words, _)| !words.is_empty()) {
+        let gap = if job.is_empty() { 0.0 } else { 8.0 };
+        job.append(words, gap, Theme::text(Face::Text, TEXT_META, ink));
+    }
+    set.job(job)
 }
 
 /// Words that unfold under a line.

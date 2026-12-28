@@ -3,12 +3,14 @@
 //! A record is the box of a conversation, or a conversation that does not exist yet. Two devices may write in it: the one
 //! that had not seen the last revision is given that instead, and puts the two together.
 
+mod given;
 mod launch;
 mod private;
 mod queue;
 pub mod ready;
 mod terminal;
 
+pub use given::{let_go_of, taken, untell};
 pub use launch::{back, start};
 pub use queue::{is_due, join, next, pause, waits};
 
@@ -124,6 +126,10 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
     }
     if value.is_none() && record.value.is_none() {
         return Ok(PutAnswer { accepted: true, record });
+    }
+    if let (Section::Inputs, Ok(thread)) = (key.section, key.id.parse()) {
+        let queued = value.as_ref().map_or(&[][..], |value| &value.input.queued);
+        given::may_be(tx, thread, queued)?;
     }
     if let Some(value) = &mut value {
         if record.private_mode.is_none() && private::is_wanted(tx, &key, value)? {

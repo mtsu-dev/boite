@@ -11,7 +11,7 @@ use api::{
     threads::{Thread, ThreadStatus},
 };
 use serde_json::Value;
-use std::{cmp::Reverse, collections::HashSet};
+use std::{cmp::Reverse, collections::HashSet, mem};
 
 impl Store {
     /// The core is there. What was asked about its conversations is asked again.
@@ -37,7 +37,14 @@ impl Store {
     pub fn open(&mut self, mut conversation: Conversation) {
         // Read again where a prompt was taken back, it can still be put back there.
         let ends = |open: &Conversation| (open.thread, open.messages.last().map(|message| message.head.id));
-        let before = self.open.take().filter(|open| ends(open) == ends(&conversation));
+        let mut before = self.open.take().filter(|open| open.thread == conversation.thread);
+        // Who works for it is asked again, and is on screen until then.
+        if let Some(open) = &mut before {
+            (conversation.team, conversation.told) = (open.team.take(), mem::take(&mut open.told));
+            (conversation.runs, conversation.natives) = (mem::take(&mut open.runs), mem::take(&mut open.natives));
+            (conversation.steps, conversation.flows) = (mem::take(&mut open.steps), open.flows);
+        }
+        let before = before.filter(|open| ends(open) == ends(&conversation));
         conversation.taken = conversation.taken.or(before.and_then(|open| open.taken));
         self.open = Some(conversation);
         self.looks();
@@ -50,7 +57,11 @@ impl Store {
             return;
         };
         let asks = matches!(said, Said::Message(_) | Said::Part(..));
+        let is_team = matches!(said, Said::Team(_));
         open.hear(said);
+        if is_team {
+            open.follow(&self.threads);
+        }
         if asks && self.looks() {
             self.listed();
         }
@@ -146,7 +157,8 @@ impl Store {
     fn listed(&mut self) {
         self.requests.sort_by_key(|asked| Reverse(asked.since()));
         if let Some(open) = &mut self.open {
-            open.waits = self.requests.iter().any(|asked| asked.thread() == open.thread);
+            open.waits = self.requests.iter().any(|asked| asked.holds() && asked.thread() == open.thread);
+            open.follow(&self.threads);
         }
         self.version += 1;
     }

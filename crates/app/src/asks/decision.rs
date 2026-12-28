@@ -1,7 +1,7 @@
 //! The card of a mochi that waits for a go, that by which it may read mails, and what stays of a question once it is
 //! over.
 
-use super::plan;
+use super::{permission::Choice, plan, rows::Rows};
 use crate::{
     app::{Order, View},
     sheet::{Look, Setter, Sheet},
@@ -101,11 +101,11 @@ impl<'a> Card<'a> {
 
     /// Its buttons, from the right.
     fn foot<const N: usize>(mut self, ways: [Option<(Text, Look, Order)>; N]) -> Sheet {
-        let (middle, mut right) = (self.top + 23.0, self.width - 14.0);
-        for (name, look, order) in ways.into_iter().flatten() {
-            right = self.sheet.button(self.set, right, middle, self.set.words.say(name), look, order) - 8.0;
-        }
-        let line = Rect::from_min_size(pos2(14.0, middle + 26.0), vec2(self.width - 28.0, 1.0));
+        let plain = |(name, look, order)| Choice::plain(self.set.words.say(name), look, order);
+        let rows = Rows::of(self.set, ways.into_iter().flatten().rev().map(plain), self.width - 28.0);
+        let foot = self.top + 49.0 + rows.more();
+        rows.put(&mut self.sheet, self.width - 14.0, self.top + 23.0);
+        let line = Rect::from_min_size(pos2(14.0, foot), vec2(self.width - 28.0, 1.0));
         self.sheet.fill(line, 0, self.set.theme.border, Color32::TRANSPARENT);
         self.sheet
     }

@@ -147,7 +147,7 @@ pub fn show(ui: &mut Ui, view: &View, page: Rect, orders: &mut Vec<Order>) {
         _ => (room, room),
     };
     if open.is_none() || left != right {
-        form::page(ui, *view, (left, WIDE, "incidents"), (&mut written, orders), |form| {
+        form::page(ui, *view, (left, WIDEST, "incidents"), (&mut written, orders), |form| {
             list::show(form, &mut held, left != right);
         });
     }

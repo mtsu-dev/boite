@@ -12,16 +12,18 @@ use api::{ThreadId, references::PreviewReference};
 use egui::{Context, Rect};
 use serde_json::json;
 use std::{
-    fs,
     path::PathBuf,
     sync::Arc,
-    thread,
     time::{Duration, Instant},
 };
 use winit::raw_window_handle::HasWindowHandle;
 
 /// A page that says nothing for so long did not open. The system does not always say so.
 const SILENT: Duration = Duration::from_secs(30);
+/// How often a profile is erased, and how long after a refusal: the system lets go of what a page kept only a while
+/// after that page closed.
+const TRIES: u32 = 5;
+const AGAIN: Duration = Duration::from_secs(1);
 /// How many of ours stay as they are out of sight.
 const KEPT: usize = 3;
 
@@ -29,6 +31,17 @@ pub struct Webs {
     folder: PathBuf,
     ground: Option<Ground>,
     held: Vec<Held>,
+    gone: Vec<Gone>,
+}
+
+/// A profile whose pages are closed, until what they kept is erased.
+struct Gone {
+    name: String,
+    tries: u32,
+    /// When it is tried, or nothing while the system is at it.
+    next: Option<Instant>,
+    /// The page that the system erases it with.
+    view: Option<View>,
 }
 
 struct Held {
@@ -53,12 +66,13 @@ struct Told {
 
 impl Webs {
     pub fn new(folder: PathBuf) -> Self {
-        Self { folder, ground: None, held: Vec::new() }
+        Self { folder, ground: None, held: Vec::new(), gone: Vec::new() }
     }
 
     /// Closes them all, before the window they are in.
     pub fn clear(&mut self) {
         self.held.clear();
+        self.gone.clear();
     }
 
     fn of(&mut self, page: &str) -> Option<&mut Held> {
@@ -89,6 +103,7 @@ impl Webs {
         sites: &[Site],
         tell: impl Fn(String, Event) + Clone + Send + 'static,
     ) {
+        self.ends(ctx, window, &tell);
         let mut stands = ctx.data_mut(|data| data.remove_temp::<Stands>(stands())).unwrap_or_default();
         // The last of a frame that was drawn twice.
         stands.reverse();
@@ -226,9 +241,43 @@ impl Webs {
         // Another name would be another folder.
         if let Profile::Named(name) = Profile::from(profile(name)) {
             self.held.retain(|held| held.is_ours() || profile(&held.page) != name);
-            let folder = self.folder.join("profiles").join(name);
-            thread::spawn(move || fs::remove_dir_all(folder));
+            self.gone.retain(|gone| gone.name != name);
+            self.gone.push(Gone { name, tries: 0, next: Some(Instant::now()), view: None });
         }
+    }
+
+    /// Has the system erase the profiles whose time it is.
+    fn ends(
+        &mut self,
+        ctx: &Context,
+        window: &impl HasWindowHandle,
+        tell: &(impl Fn(String, Event) + Clone + Send + 'static),
+    ) {
+        for gone in &mut self.gone {
+            let Some(next) = gone.next else { continue };
+            let left = next.saturating_duration_since(Instant::now());
+            if !left.is_zero() {
+                ctx.request_repaint_after(left);
+                continue;
+            }
+            (gone.next, gone.tries) = (None, gone.tries + 1);
+            let ground = self.ground.get_or_insert_with(|| Ground::new(self.folder.clone()));
+            let (name, says) = (gone.name.clone(), tell.clone());
+            gone.view = ground.erase(window, &gone.name, move |event| says(name.clone(), event));
+        }
+    }
+
+    /// Hears whether what a profile kept is gone. Gives why it is not, once that was tried often enough.
+    pub fn erased(&mut self, name: &str, why: Option<&str>) -> Option<String> {
+        let at = self.gone.iter().position(|gone| gone.name == name)?;
+        let gone = &mut self.gone[at];
+        gone.view = None;
+        if why.is_some() && gone.tries < TRIES {
+            gone.next = Some(Instant::now() + AGAIN);
+            return None;
+        }
+        self.gone.remove(at);
+        why.map(Into::into)
     }
 
     /// Says this over a page.
@@ -240,6 +289,11 @@ impl Webs {
 
     /// Takes note of what a page did, and of what its tab is now called. Gives what the person pointed at in it.
     pub fn hear(&mut self, page: &str, event: &Event, site: &mut Site) -> Option<PreviewReference> {
+        if *event == Event::Again {
+            // It is made at the next frame, where its tab says that it was.
+            self.held.retain(|held| held.page != page);
+            return None;
+        }
         let held = self.of(page)?;
         if let Event::Goes(_) | Event::Began(_) = event {
             // What it was to say went with the page.
@@ -265,7 +319,7 @@ impl Webs {
             Event::Leaves(_) => held.hold(false),
             Event::Holds(holds) => held.seen.holds = *holds,
             Event::Refused(_) => held.seen.loads = false,
-            Event::Window(_) | Event::Said(_) | Event::Changed | Event::Broke => {}
+            Event::Window(_) | Event::Said(_) | Event::Changed | Event::Broke | Event::Again | Event::Erased(_) => {}
         }
         if let Event::Began(url) | Event::Done(url) = event
             && url != super::BLANK
@@ -370,5 +424,26 @@ impl Held {
         }
         (self.seen.loads, self.seen.problem) = (false, Some(String::new()));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Deed, TRIES, Webs};
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_profile_that_is_still_in_use_is_erased_again() {
+        let mut webs = Webs::new(PathBuf::new());
+        webs.does("p-one", &Deed::Erase);
+        for tries in 1..=TRIES {
+            (webs.gone[0].tries, webs.gone[0].next) = (tries, None);
+            let why = webs.erased("p-one", Some("in use"));
+            assert_eq!(why.is_some(), tries == TRIES);
+            assert!(why.is_some() || webs.gone[0].next.is_some());
+        }
+        assert!(webs.gone.is_empty());
+        webs.does("p-one", &Deed::Erase);
+        assert_eq!((webs.erased("p-one", None), webs.gone.len()), (None, 0));
     }
 }

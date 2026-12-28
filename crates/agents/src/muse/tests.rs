@@ -215,7 +215,7 @@ fn a_turn_goes_on_with_what_was_added_too_late() {
     assert_eq!((&*methods(&asked), &asked[0]["params"]["expectedTurnId"]), (&["turn/steer"][..], &json!(turn)));
     let added = text(&asked[0]["params"]["commandId"]);
     assert_eq!(talk.hear([over(&turn, "completed")]).0, [point(&turn)], "Muse starts another");
-    talk.hear([notice("turn/started", json!({ "turnId": added }))]);
+    assert_eq!(talk.hear([notice("turn/started", json!({ "turnId": added }))]).0, [Event::Taken(7)]);
     assert_eq!(talk.hear([over(&added, "completed")]).0, [point(&added), Event::Done(Outcome::Done)]);
 
     // Stopped, so is the one that Muse starts.
@@ -233,7 +233,8 @@ fn a_turn_goes_on_with_what_was_added_too_late() {
     let (_, asked) = talk.tell(more(8));
     let read = json!({ "kind": "userMessage", "commandId": asked[0]["params"]["commandId"] });
     let read = notice("item/completed", json!({ "sessionId": "s", "turnId": turn, "item": read }));
-    assert_eq!(talk.hear([read, over(&turn, "completed")]).0, [point(&turn), Event::Done(Outcome::Done)]);
+    let read = talk.hear([read, over(&turn, "completed")]).0;
+    assert_eq!(read, [Event::Taken(8), point(&turn), Event::Done(Outcome::Done)]);
 
     // Refused, before the turn ends and after.
     for is_late in [false, true] {

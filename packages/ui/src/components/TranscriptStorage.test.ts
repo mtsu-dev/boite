@@ -30,9 +30,12 @@ test('the sessions no conversation uses are compacted by themselves only once th
   expect(automatic(), 'nothing runs before a mode is applied').toBeNull();
   await apply('classic');
   expect(automatic()!.checked).toBe(false);
+  const frees = () => document.querySelector('.always-unlinked')!.textContent!.includes('Today it would free about');
+  expect(frees(), 'the size is said before it is on').toBe(true);
   automatic()!.click();
   await settle();
   expect(store.settings?.transcriptStorage).toEqual({ mode: 'classic', unlinked: true });
+  expect(frees()).toBe(false);
   await apply('storage');
   expect(store.settings?.transcriptStorage).toEqual({ mode: 'storage', unlinked: true });
   automatic()!.click();

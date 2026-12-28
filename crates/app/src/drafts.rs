@@ -7,6 +7,7 @@ mod early;
 mod instead;
 mod queue;
 mod rows;
+mod undone;
 mod written;
 
 pub use aside::DRAFTS;
@@ -194,12 +195,17 @@ impl Drafts {
         };
         let (text, files, choice) = (left.text.clone(), std::mem::take(&mut left.files), left.choice.take());
         left.points.follow(&text);
-        let points = left.points.all().to_vec();
+        let (points, was_private) = (left.points.all().to_vec(), left.private);
         left.clear();
         let written = self.of(to);
+        // The core forgets what a private box had with that box: it is given its pictures again.
+        let is_freed = was_private && !written.private;
+        let files = files.into_iter().map(|file| if is_freed { file.again().unwrap_or(file) } else { file }).collect();
+        // One that waited and was erased here waits again, before anything else is here.
+        written.part();
         written.choice = choice.or(written.choice.take());
+        written.bring(files);
         written.restores(&text, points);
-        written.files.extend(files);
         written.typed(0.0);
         self.aside.carry(from, to);
     }
@@ -222,9 +228,25 @@ impl Drafts {
         (Some(written.text.is_empty()), problem)
     }
 
+    /// Whose box the file of this number is in by now.
+    pub fn home(&self, number: u64) -> Option<Shown> {
+        let holds = |(_, written): &(&Shown, &Written)| written.files.iter().any(|file| file.number == number);
+        self.boxes.iter().find(holds).map(|(shown, _)| *shown)
+    }
+
     /// Where the file of this number is by now.
     pub fn holding(&mut self, number: u64) -> Option<&mut Written> {
         self.boxes.values_mut().find(|written| written.files.iter().any(|file| file.number == number))
+    }
+
+    /// Whether the core has yet to learn that a box holds this file, which it does not give before. It is told at once.
+    pub fn is_writing(&mut self, asset: &str) -> bool {
+        let holds = |written: &&mut Written| written.asked && written.files.iter().any(|file| file.is(asset));
+        let Some(written) = self.boxes.values_mut().find(holds) else {
+            return false;
+        };
+        written.due = written.due.and(Some(0.0));
+        written.due.is_some() || written.sent.is_some()
     }
 
     /// The record to ask for, the first time a box is seen.
@@ -239,6 +261,11 @@ impl Drafts {
             (written.asked, written.sent, written.answers) = (false, None, false);
             written.due = written.changed().then_some(0.0);
         }
+    }
+
+    /// The window goes: what the core does not have is due, also what was written in the frame that broke.
+    pub fn leave(&mut self) {
+        self.boxes.values_mut().filter(|written| written.changed()).for_each(|written| written.due = Some(0.0));
     }
 
     /// What is to be written down now, and in how many seconds something else will be.
@@ -264,6 +291,16 @@ impl Drafts {
             .filter(|written| written.sent.is_none() && !written.answers)
             .filter_map(|written| written.due);
         (puts, next.min_by(f64::total_cmp).map(|due| due - now))
+    }
+
+    /// Whether the core still has to say that it has something.
+    pub fn waits(&self) -> bool {
+        self.boxes.values().any(|written| written.sent.is_some())
+    }
+
+    /// Whether a file of a box that is to be written down is not with the core yet.
+    pub fn is_coming(&self) -> bool {
+        self.boxes.values().any(|written| written.asked && !written.answers && written.is_coming())
     }
 
     /// Whether something is on its way to the core, or soon will be.

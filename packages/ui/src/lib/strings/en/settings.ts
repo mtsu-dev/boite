@@ -469,6 +469,7 @@ export const strings = {
       unlinkedCompact: 'Compact them',
       unlinkedAuto: 'Compact sessions no conversation uses',
       unlinkedAutoHint: 'After 7 days without activity, in ~/.claude and ~/.codex too. A terminal can no longer resume a session once it is compacted.',
+      unlinkedAutoFrees: 'Today it would free about {size} ({count} sessions).',
     },
     /** The worktrees a thread leaves on disk, and their removal by hand. */
     worktrees: {

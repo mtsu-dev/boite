@@ -8,13 +8,11 @@ use crate::{
     menu,
     panel::{files::sign, strip},
     sheet::{Look, Setter, press},
-    texts::Text,
+    texts::{FILE, FILES, Text},
     theme::{Face, TEXT_META, Theme, icon},
 };
 use egui::{Id, Rect, Response, ScrollArea, Ui, pos2, vec2};
 
-const FILES: Text = Text("{} files", "{} fichiers");
-const FILE: Text = Text("1 file", "1 fichier");
 const NO_FILE: Text = Text("0 files", "0 fichier");
 const NO_BRANCH: Text = Text("No branch", "Aucune branche");
 const VIEW: Text = Text("View", "Affichage");
@@ -120,9 +118,13 @@ impl Changes {
         let Some(status) = &self.status else { return };
         let name = status.branch.as_deref().unwrap_or(set.words.say(NO_BRANCH));
         menu::rule(ui, set);
-        match set.words.ahead(status.ahead, status.behind) {
-            apart if apart.is_empty() => menu::item(ui, set, icon::BRANCH, name),
-            apart => menu::told(ui, set, icon::BRANCH, name, &apart),
+        // Where it is sent to, then how far apart the two are.
+        let apart = set.words.ahead(status.ahead, status.behind);
+        let to = status.upstream.as_ref().map(|to| format!("→ {to}")).unwrap_or_default();
+        let told = [to, apart].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ");
+        match &*told {
+            "" => menu::item(ui, set, icon::BRANCH, name),
+            told => menu::told(ui, set, icon::BRANCH, name, told),
         };
     }
 

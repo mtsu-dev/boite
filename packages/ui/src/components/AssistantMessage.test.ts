@@ -509,6 +509,41 @@ test('text before a call stays bare regardless of length, only the answer gets a
   expect([...document.querySelectorAll('.answer-bubble')].map(node => node.textContent?.trim())).toEqual(['Fixed.']);
 });
 
+test('an answer has its bubble whatever the user wrote meanwhile, wherever the core filed that', async () => {
+  const { store } = await openTrace();
+  const last = store.openThread!.messages.at(-1)!;
+  const call = (id: string) => ({ type: 'tool' as const, toolId: id, name: 'Bash', input: { command: `echo ${id}` }, output: 'ok', status: 'done' as const });
+  const words = (text: string) => ({ type: 'text' as const, text });
+  const answer = 'The notes go out now, and the sale needs no post of its own. '.repeat(8).trim();
+  const says = (id: string, role: Message['role'], parts: Message['parts'], state: Message['state'] = 'complete'): Message => ({ ...last, id, role, parts, state });
+  const bubbles = async (messages: Message[]) => {
+    store.openThread!.messages = messages;
+    const found: (string | undefined)[] = [];
+    for (const message of messages.filter(message => message.role === 'assistant')) {
+      show(store, message);
+      found.push(...[...document.querySelectorAll('.answer-bubble')].map(node => node.textContent?.trim()));
+      await unmount(mounted!);
+      mounted = undefined;
+    }
+    return found;
+  };
+  for (const again of [['And that branch?'], ['And that branch?', 'The old one']]) {
+    const asks = again.map((text, at) => says(`m-again-${at}`, 'user', [words(text)]));
+    for (const state of ['streaming', 'complete'] as const) {
+      const looks = [words('Looking at the branch.'), call('b')];
+      const ask = says('m-ask', 'user', [words('Which day?')]);
+      const read = [ask, says('m-before', 'assistant', [words('Reading.'), call('a'), words(answer)]), ...asks, says('m-after', 'assistant', looks, state)];
+      expect(await bubbles(read)).toEqual([answer]);
+      const written = [ask, says('m-before', 'assistant', [words('Reading.'), call('a')]), ...asks, says('m-after', 'assistant', [words(answer), ...looks], state)];
+      expect(await bubbles(written)).toEqual([answer]);
+    }
+  }
+  // A word on its next step is no answer, and neither is what a turn begins with.
+  const ask = says('m-ask', 'user', [words('Which day?')]);
+  expect(await bubbles([says('m-before', 'assistant', [call('a')]), ask, says('m-after', 'assistant', [words('Looking.'), call('b')])])).toEqual([]);
+  expect(await bubbles([ask, says('m-after', 'assistant', [words(answer), call('b')])])).toEqual([]);
+});
+
 test('a paragraph still being written shows its closed code spans as code, never raw backticks', async () => {
   const { store } = await openTrace();
   const message = store.openThread!.messages.at(-1)!;

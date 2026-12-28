@@ -3,7 +3,7 @@
 //!
 //! A machine is known by its seat: a project or a conversation can have the same id on two of them.
 
-use super::{App, Order, Shown};
+use super::{App, Machines, Order, Shown};
 use crate::{
     ask::Ask,
     composer::Composer,
@@ -14,7 +14,7 @@ use crate::{
     drafts::{Drafts, Wish},
     home,
     incidents::Register,
-    kept::copy::Copy,
+    kept::{Past, copy::Copy},
     link::Link,
     mochis::Sheet,
     notices::{Known, Looks},
@@ -25,16 +25,19 @@ use crate::{
     words::Words,
 };
 use api::{
-    Empty, ThreadId,
+    Empty, ProjectId, ThreadId,
     composer::Queued,
     group::{Get, Group, Machine},
 };
-use egui::Context;
+use egui::{Context, Event, PointerButton};
 use std::{collections::HashSet, iter::once, mem, path::Path, time::Instant};
 
 /// Which machine. No number is given twice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Seat(u16);
+
+/// How far back a person can step.
+const TRAIL: usize = 100;
 
 /// This computer.
 pub const HOME: Seat = Seat(0);
@@ -78,6 +81,9 @@ pub(super) struct Hub {
     pub(super) grouped: bool,
     /// The conversations that are open side by side, on the machines there are now.
     pub(super) tabs: Vec<(Seat, ThreadId)>,
+    /// What this window keeps of the order of the machines, and of the categories.
+    pub(super) order: Vec<Past>,
+    pub(super) categories: Vec<String>,
     /// Since when it goes back to where the last window was, until it is there or the person does something.
     pub(super) opens: Option<Instant>,
 }
@@ -227,6 +233,12 @@ impl App {
 
     pub(super) fn before_beside(&mut self) {
         self.hub.sides.iter_mut().for_each(|side| side.name(self.words));
+        let kept = &self.sidebar.kept;
+        self.hub.categories.clone_from(&kept.category_order);
+        let order = kept.machine_order.as_deref().unwrap_or_default();
+        if self.hub.order != order {
+            self.hub.order = order.to_vec();
+        }
     }
 
     pub(super) fn after_beside(&mut self, ctx: &Context) {
@@ -309,9 +321,11 @@ impl App {
             core: machine.core_id.clone(),
             machine: machine.name.clone(),
             os: machine.os.clone().unwrap_or_default(),
+            afar: true,
             known: Some(machine),
             shells: link.shells.clone(),
             typed: self.store.typed.clone(),
+            materials: self.desk.glass.offers(),
             ..Store::default()
         };
         self.hub.sides.push(Side {
@@ -337,6 +351,8 @@ impl App {
             return true;
         }
         let Some(at) = self.hub.sides.iter().position(|side| side.seat == seat) else { return false };
+        // A question is about what was in front: its answer would go to the other machine.
+        self.sure = None;
         self.go(Shown::Nothing);
         self.turn(at);
         self.timeline.leave();
@@ -354,9 +370,10 @@ impl App {
         if from == (seat, to) || !self.hub.sides.iter().any(|side| side.seat == seat) && from.0 != seat {
             return;
         }
-        // The settings are one place, whatever page they are on, and whatever machine they are of.
-        if !matches!((self.shown, to), (Shown::Settings(_), Shown::Settings(_))) && !self.is_private(self.shown) {
+        if !self.is_private(self.shown) {
             self.past.push(from);
+            let over = self.past.len().saturating_sub(TRAIL);
+            self.past.drain(..over);
         }
         self.future.clear();
         self.face(seat);
@@ -368,26 +385,62 @@ impl App {
         self.head(self.hub.seat, to);
     }
 
-    pub(super) fn back(&mut self) {
-        let here = (!self.is_private(self.shown)).then_some((self.hub.seat, self.shown));
-        while let Some((seat, to)) = self.past.pop() {
-            // The machine may have left the group.
-            if self.face(seat) {
-                self.hub.opens = None;
-                self.future.extend(here);
-                self.go(to);
-                return self.land();
-            }
+    /// Whether a person can come back there: the machine may have left the group, and what was there may be gone.
+    fn is_there(&self, (seat, shown): (Seat, Shown)) -> bool {
+        let machines = Machines::of(&self.hub, &self.store, self.shown);
+        let Some(store) = machines.store(seat) else { return false };
+        let has = |project: ProjectId| store.project(project).is_some();
+        match shown {
+            // Before it says what it has, nothing is known to be gone.
+            _ if !store.listed => true,
+            Shown::Thread(thread) => store.thread(thread).is_some(),
+            _ => shown.draft().flatten().is_none_or(has),
         }
     }
 
+    /// Leaves the settings for what was on screen before them. A step back leads to them again.
+    pub(super) fn leave_pages(&mut self) {
+        let is_page = |to: Shown| matches!(to, Shown::Settings(_));
+        let before = self.past.iter().rev().copied().find(|place| !is_page(place.1) && self.is_there(*place));
+        let (seat, to) = before.unwrap_or((self.hub.seat, Shown::Nothing));
+        self.head(seat, to);
+    }
+
+    pub(super) fn back(&mut self) {
+        self.walk(false);
+    }
+
     pub(super) fn forward(&mut self) {
-        let here = (!self.is_private(self.shown)).then_some((self.hub.seat, self.shown));
-        while let Some((seat, to)) = self.future.pop() {
-            if self.face(seat) {
-                self.past.extend(here);
-                return self.go(to);
+        self.walk(true);
+    }
+
+    /// To the nearest place that way that is still there. Those that are gone are forgotten.
+    fn walk(&mut self, forth: bool) {
+        let from = (self.hub.seat, self.shown);
+        let here = (!self.is_private(self.shown)).then_some(from);
+        while let Some(place) = if forth { self.future.pop() } else { self.past.pop() } {
+            // Where a page was left for a box that is not used up, the same place may come twice.
+            if place == from || !self.is_there(place) || !self.face(place.0) {
+                continue;
             }
+            self.hub.opens = None;
+            if forth { &mut self.past } else { &mut self.future }.extend(here);
+            self.go(place.1);
+            return self.land();
+        }
+    }
+
+    /// The two buttons of a mouse that walk through what was on screen. A page of the web under the pointer took its own.
+    pub(super) fn steps(&mut self, ctx: &Context) {
+        let pressed = |event: &Event| match event {
+            Event::PointerButton { button: PointerButton::Extra1, pressed: false, .. } => Some(false),
+            Event::PointerButton { button: PointerButton::Extra2, pressed: false, .. } => Some(true),
+            _ => None,
+        };
+        let ways: Vec<_> = ctx.input(|input| input.events.iter().filter_map(pressed).collect());
+        for forth in ways {
+            self.walk(forth);
+            ctx.request_repaint();
         }
     }
 

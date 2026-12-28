@@ -246,3 +246,34 @@ fn the_cards_of_the_mochis_say_who_waits_and_have_a_menu() {
     window.until("the end of the cards", |window| window.query_all_by_label_contains("Moss").next().is_none());
     window.see("1 mochi needs you");
 }
+
+#[test]
+fn a_notch_of_the_wheel_moves_the_list_as_far_as_a_browser_does() {
+    let Some(core) = Core::paced("list-notch", 0) else { return };
+    (0..60).for_each(|nth| core.quiet(&format!("Project {nth}"), 1));
+    let mut window = core.window();
+    window.see("Project 59");
+    window.harness.event(Event::PointerMoved(pos2(150.0, 400.0)));
+    window.wait();
+    let place = |window: &Window, nth: usize| window.height_of(&format!("Project {nth}"));
+    let seen = |at: &f32| (450.0..600.0).contains(at);
+    let nth = (0..60).find(|nth| place(&window, *nth).as_ref().is_some_and(seen)).expect("a row in the middle");
+    let before = place(&window, nth).unwrap();
+    window.harness.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, -1.0),
+        phase: TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::NONE,
+    });
+    // A second at the pace of the tests, far more than it takes.
+    window.harness.run_steps(60);
+    let whole = before - place(&window, nth).unwrap();
+    let page = window.harness.ctx.content_rect().height() - 44.0;
+    let web = match std::env::consts::OS {
+        "windows" => 100.0,
+        "macos" => 40.0,
+        _ => page.powf(2.0 / 3.0),
+    };
+    assert!((whole - web).abs() < 1.5, "it went {whole}, and a browser {web}");
+}

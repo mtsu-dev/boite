@@ -86,6 +86,13 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
     let turn = count(tx, turn, usage)?;
     let account = turn.execution.account_id;
     story::attempt_ended(&turn, &end);
+    // The passes over a memory wait together for a model that refuses them, and none of them by itself.
+    let waits_apart = match &end {
+        End::Said(Outcome::Failed { why, message }) if why.lasts() => {
+            mochis::refused(tx, &turn, resets::after(*why, message, tx.now), message)?
+        }
+        _ => false,
+    };
     match end {
         End::Said(Outcome::Done) => {
             set_status(tx, account, AccountStatus::Ok)?;
@@ -123,7 +130,9 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 leave_open(tx, &turn)
             }
             Failure::Limit { .. } | Failure::LimitFor { .. } | Failure::Cap { .. } => {
-                limited::after_limit(tx, &turn, resets::after(why, &message, tx.now))?;
+                if !waits_apart {
+                    limited::after_limit(tx, &turn, resets::after(why, &message, tx.now))?;
+                }
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
             Failure::SignedOut => {
@@ -138,7 +147,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 };
                 close(tx, turn, TurnStatus::Error, Some(what))
             }
-            Failure::Busy | Failure::Lost | Failure::Unsure | Failure::Full | Failure::Other => {
+            Failure::Busy | Failure::Lost | Failure::Unsure | Failure::Full | Failure::Unpaid | Failure::Other => {
                 let again = if why == Failure::Other { Again::AfterError } else { Again::IfAsked };
                 resume::after_cut(tx, &turn, again, &message)?;
                 let folder = tx.get::<Thread>(turn.thread_id)?.cwd;
@@ -248,8 +257,10 @@ fn close_as(
         push::finished(tx, &turn)?;
     }
     let ended = turn.clone();
+    // The mochi it works for says what is wrong with it, once, and nobody has its conversation to open.
+    let is_kept_quiet = team::is_pass(tx, thread)? && team::is_sealed(tx, thread)?;
     tx.then(move |app| {
-        story::finished(&ended);
+        story::finished(&ended, !is_kept_quiet);
         pace::ended(&ended);
         app.providers.ended.notify_waiters();
         desktop::computer::rest(app, thread);
@@ -317,6 +328,7 @@ fn close_as(
 /// What was added to a turn and no agent heard, by a person or in letters, is said in turns of its own. What the core
 /// itself had to say waits for one, and so does what a person added to a turn that they stopped.
 fn carry_over(tx: &mut Tx, thread: ThreadId, is_stopped: bool) -> Result<()> {
+    drafts::untell(tx, thread)?;
     let untold =
         "SELECT data ->> '$.Steer.added' FROM commands WHERE thread = ?1 AND data ->> '$.Steer.added' IS NOT NULL
           ORDER BY 1";

@@ -91,17 +91,24 @@ impl Agent {
         if self.codec.looks().is_some() || out.events.iter().any(|event| matches!(event, Event::Done(_))) {
             pace::mark(thread, Step::Over);
         }
-        self.run.pictures = answers::pictures(self.app, &self.run, &out.events).await;
+        let ends = out.events.iter().any(|event| matches!(event, Event::Done(_)));
+        let mut pictures = answers::pictures(self.app, &self.run, &out.events, ends).await;
+        // How a turn ends says whether they stay. The others come with the line that names them.
+        let now = if ends { Vec::new() } else { take(&mut pictures) };
+        self.run.pictures = pictures;
         self.commit(|run, codec, tx| {
+            if let Some(turn) = run.turn.filter(|_| !ends) {
+                answers::show(tx, thread, turn, now)?;
+            }
             if codec.is_heard() {
                 pace::mark(thread, Step::Heard);
                 run.is_heard(tx)?;
             }
             Ok(out)
         })?;
-        // What waited for its word is for it now, or for another one. Or it waits for ours.
+        // What waited for its word is for it now, or for another one. Or it waits for ours, or for what is added.
         let is_sure = was_unsure && self.codec.is_fit().is_some();
-        if is_sure || self.codec.stands().is_some() { self.hand_over() } else { Ok(()) }
+        if is_sure || self.codec.stands().is_some() || self.codec.is_between() { self.hand_over() } else { Ok(()) }
     }
 
     /// Makes what the codec answers true, and shows it the files it asks for meanwhile.
@@ -136,7 +143,10 @@ impl Agent {
             let (thread_id, ended, between) = (run.thread, take(&mut run.ended), take(&mut run.between));
             if let Some(turn_id) = run.turn.filter(|_| !ended.is_empty()) {
                 if between {
-                    run.last_call = ended.last().filter(|_| codec.steers()).map(|call| (turn_id, call.clone()));
+                    run.last_call = ended
+                        .last()
+                        .filter(|_| codec.steers() && !codec.says_taken())
+                        .map(|call| (turn_id, call.clone()));
                 }
                 ended.into_iter().for_each(|boundary| tx.emit(&ToolCompleted { thread_id, turn_id, boundary }));
                 let goes_on = !run.interrupted && between;
@@ -147,7 +157,9 @@ impl Agent {
                     out.events.into_iter().try_for_each(|event| run.apply(tx, event))?;
                     stdin += &out.stdin;
                 } else if goes_on && codec.steers() {
-                    drafts::join(tx, turn_id)?;
+                    if !codec.lets_in() && !run.is_deaf {
+                        drafts::join(tx, turn_id, codec.says_taken())?;
+                    }
                 } else if goes_on
                     && !run.is_calling()
                     && can_be_cut(tx, turn_id)?
@@ -179,6 +191,11 @@ impl Agent {
         if saved {
             self.acked = self.run.read;
             self.child.ack(self.acked);
+        }
+        if take(&mut self.run.is_late) {
+            // Nobody waits for that turn, and another process waits for this one to be gone.
+            self.close();
+            self.kill_at = Some(Instant::now());
         }
         self.settle()
     }

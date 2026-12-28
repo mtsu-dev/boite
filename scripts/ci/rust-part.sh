@@ -6,8 +6,9 @@
 set -euo pipefail
 part=${1%/*} parts=${1#*/}
 
-# The tests of the crates themselves take as long to build and run as so many of the program's.
-readonly UNITS=250
+# The tests of the crates themselves take as long to build and run as so many of the program's: those of the window
+# build a window, which is most of the time of a part.
+readonly UNITS=800
 
 it=(cargo test --locked --quiet --package boite-cli --test it --no-fail-fast --)
 named=$("${it[@]}" --list --format terse | sed -n 's/: test$//p' | sed 's/::.*/::/' | sort | uniq -c)

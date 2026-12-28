@@ -58,8 +58,8 @@ pub fn is_one(offer: &Offer) -> bool {
     offer.model.id == AUTO || Served::of(offer).is_some()
 }
 
-/// The list of the agent. It starts with Auto where the gateway has it, and else with a Flash of the first source that
-/// serves one.
+/// The list of the agent. It starts with Auto where the gateway has it, and else with a Flash of the first plan that
+/// serves one. Where only the token pays, nothing is picked for the person.
 pub fn catalog(offers: &[Offer]) -> Vec<Model> {
     let served = newest(offers);
     let has_auto = offers.iter().any(|offer| offer.model.id == AUTO);
@@ -72,9 +72,9 @@ pub fn catalog(offers: &[Offer]) -> Vec<Model> {
     auto.into_iter().chain(served).collect()
 }
 
-/// The plain Flash of the first source that has any, or what it has of it.
+/// The plain Flash of the first plan that has any, or what it has of it.
 fn flash<'a>(served: &[Served<'a>]) -> Option<&'a str> {
-    let mut all = served.iter().filter(|one| one.line.starts_with("flash"));
+    let mut all = served.iter().filter(|one| PLANS.contains(&&*one.plan) && one.line.starts_with("flash"));
     let first = all.clone().next()?;
     let plain = all.find(|one| one.plan == first.plan && one.line == "flash");
     Some(&plain.unwrap_or(first).offer.model.id)
@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn without_auto_the_list_starts_on_a_flash_and_small_things_never_cost_by_the_token() {
+    fn without_auto_the_list_starts_on_a_flash_of_a_plan_and_nothing_costs_by_the_token() {
         let start = |rows: &[Value]| {
             let models = catalog(&offers(rows));
             let first: Vec<_> = models.iter().filter(|model| model.default).map(|model| model.id.clone()).collect();
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(start(&ids(&[ROUTE, pro, fast])), is(fast, fast));
         assert_eq!(start(&ids(&[pro])), is("", ROUTE));
         assert_eq!(start(&ids(&[AUTO])), is(AUTO, AUTO));
-        assert_eq!(start(&router()), is("openrouter/deepseek/deepseek-v4.1-flash-1214", ROUTE));
+        assert_eq!(start(&router()), is("", ROUTE));
         assert!(catalog(&offers(&router()[..1])).is_empty(), "nothing of the version it needs");
     }
 

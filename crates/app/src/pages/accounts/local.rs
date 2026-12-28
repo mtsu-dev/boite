@@ -55,21 +55,29 @@ pub fn show(form: &mut Form, hand: &mut Hand) {
     if sent.and_then(|sent| facts.to::<AddLocal>(sent)).is_some_and(|answer| answer.is_ok()) {
         hand.local = None;
     }
-    form.about(words.say(ABOUT));
-    let head = form.head(words.say(TITLE));
-    let (mut right, middle) = (head.right(), head.center().y);
-    if hand.local.is_none() && form.end(&mut right, middle, (Some(icon::PLUS), words.say(ADD)), Look::Bare).clicked() {
-        hand.local = Some(Local::default());
-        // What was left there when the page was, is not of this one.
-        form.written.clear();
-    }
-    if hand.local.is_none() {
-        form.ui.add_space(12.0);
-    }
+    // Its title is a line of the card, which a search leads to all the same.
+    let is_sought = form.goal.take_if(|goal| *goal == words.say(TITLE)).is_some();
     let mut done = false;
-    if let Some(local) = &mut hand.local {
-        form.part("local", true, |form| form.card("", |form| done = local.fields(form)));
-    }
+    form.card("", |form| {
+        form.about(words.say(ABOUT));
+        let line = form.line(words.say(TITLE), "", 120.0);
+        if is_sought {
+            form.ui.scroll_to_rect(line.expand(12.0), Some(egui::Align::TOP));
+        }
+        match &mut hand.local {
+            Some(local) => form.part("local", true, |form| done = local.fields(form)),
+            local
+                if form
+                    .end(&mut line.right(), line.center().y, (Some(icon::PLUS), words.say(ADD)), Look::Bare)
+                    .clicked() =>
+            {
+                *local = Some(Local::default());
+                // What was left there when the page was, is not of this one.
+                form.written.clear();
+            }
+            None => {}
+        }
+    });
     if done {
         hand.local = None;
         form.written.clear();

@@ -4,19 +4,19 @@ use super::Page;
 use crate::{
     app::Order,
     ask::Ask,
-    form::{CONTROL, Field, Form, hand, keep, sure_button, sure_wide},
-    sheet::icon_button,
-    store::{News, Store},
-    texts::{REFRESH, TAKE_OUT, Text},
+    form::{CONTROL, Field, Form, button, button_wide, hand, keep, sure_button, sure_wide},
+    sheet::{Look, icon_button},
+    store::News,
+    texts::{ADD, REFRESH, TAKE_OUT, Text},
     theme::icon,
 };
 use api::{
     ProjectId,
-    projects::ProjectParams,
+    projects::{Project, ProjectParams},
     settings,
     windows::{Allowed, AllowedApp, Allowlist, EXCLUDED, Revoke, RevokeParams},
 };
-use egui::Id;
+use egui::{Id, Rect, vec2};
 use serde_json::Value;
 use std::sync::LazyLock;
 
@@ -59,8 +59,8 @@ const KEY: &str = "windowCaptureExclusions";
 const MOST: usize = 300;
 
 /// What each project lets its agents see, which the core says one project at a time.
-pub fn asks(store: &Store) -> Vec<Ask> {
-    let projects = store.projects.iter().filter(|project| project.kind.is_none());
+pub fn asks(projects: &[Project]) -> Vec<Ask> {
+    let projects = projects.iter().filter(|project| project.kind.is_none());
     projects.map(|project| Ask::of::<Allowlist>(ProjectParams { project_id: project.id }, heard(project.id))).collect()
 }
 
@@ -156,8 +156,7 @@ fn change(form: &mut Form, names: &[String], refused: &mut Option<String>) -> Op
             *refused = None;
         }
     }
-    let look = Field { hint: words.say(HINT), wide: 300.0, ..Field::default() };
-    if let Some(name) = form.field(words.say(NAMED), "", "", look) {
+    if let Some(name) = one_more(form) {
         let name = name.trim();
         let listed = stays.iter().find(|other| other.to_lowercase() == name.to_lowercase());
         *refused = match listed {
@@ -170,4 +169,25 @@ fn change(form: &mut Form, names: &[String], refused: &mut Option<String>) -> Op
         }
     }
     (stays != names).then_some(stays)
+}
+
+/// The field for one more, as wide as the card, and the button that takes what is in it. To leave the field does too.
+fn one_more(form: &mut Form) -> Option<String> {
+    let (words, set) = (form.view.set.words, form.view.set);
+    let (name, does) = (words.say(NAMED), words.say(ADD));
+    let rect = form.room(CONTROL + 24.0);
+    let wide = button_wide(set, does);
+    let place = Rect::from_center_size(rect.center(), vec2(rect.width(), CONTROL));
+    let field = place.with_max_x(place.right() - wide - 8.0);
+    let written = form.write(field, name, "", Field { hint: words.say(HINT), ..Field::default() });
+    let held = form.held(name).unwrap_or_default().to_string();
+    let mut takes = false;
+    form.part("add", !held.trim().is_empty(), |form| {
+        takes = button(form.ui, set, place.with_min_x(place.right() - wide), (name, does), Look::Outline);
+    });
+    if takes {
+        form.forget(name);
+        return Some(held);
+    }
+    written
 }

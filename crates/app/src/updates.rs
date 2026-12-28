@@ -30,7 +30,7 @@ use std::borrow::Cow;
 const WIDE: f32 = 340.0;
 pub const TITLE: Text = Text("Updates", "Mises à jour");
 const TRIGGER: Text = Text("Updates available", "Mises à jour disponibles");
-const BUSY: Text = Text("Updating", "Mise à jour en cours");
+pub const BUSY: Text = Text("Updating", "Mise à jour en cours");
 pub const ALL: Text = Text("Update all", "Tout mettre à jour");
 pub const WAITS: Text = Text("Waits for work to finish", "Attend la fin du travail");
 pub const RESTARTS: Text = Text("Restarting", "Redémarrage");
@@ -204,7 +204,16 @@ pub fn show(ui: &Ui, view: &View, center: Pos2, orders: &mut Vec<Order>) -> bool
     }
     offer::comes(ui, view.store, &pressed, fresh, moved.is_some());
     let end = (!offers.is_empty()).then(|| (icon::CLOSE, words.say(LATER), offer::later(view.store, offers)));
-    let popover = Popover { mark: icon::DOWNLOAD, title: words.say(TITLE), wide: WIDE, end, foot: None };
+    let popover = Popover {
+        mark: icon::DOWNLOAD,
+        title: words.say(TITLE),
+        wide: WIDE,
+        end,
+        near: None,
+        busy: false,
+        foot: None,
+        pulled: None,
+    };
     popover.show(&pressed, set, orders, |ui, orders| {
         if let Some(state) = moved {
             left_nightly(ui, view, state, orders);

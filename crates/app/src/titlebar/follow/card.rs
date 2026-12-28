@@ -7,7 +7,7 @@ use crate::{
     order::Row,
     panel::{Surface, TRACE, Wish},
     runs::{self, Fold, under},
-    said::Scene,
+    said::{Scene, Shapes},
     sheet::{Setter, Sheet, meta},
     shown,
     store::Conversation,
@@ -62,7 +62,7 @@ pub(super) fn show(
     }
     put(ui, "tasks", &tasks(view, open, width));
 
-    let folds = held.folds.clone();
+    let (folds, shapes) = (held.folds.clone(), Shapes::default());
     let scene = Scene {
         set,
         store: view.store,
@@ -70,8 +70,9 @@ pub(super) fn show(
         width,
         parent: None,
         folds: &folds,
+        shapes: &shapes,
         wave: false,
-        team: None,
+        cards: &[],
         failed: None,
         unread: None,
     };
@@ -129,7 +130,7 @@ fn stands(view: &View, thread: &Thread, row: &Row, width: f32) -> Sheet {
     let ground = Rect::from_min_size(pos2(0.0, 6.0), vec2(width, tall + 18.0));
     sheet.fill(ground, RADIUS_MD, theme.active, Color32::TRANSPARENT);
     let mut top = 16.0;
-    sheet.text(pos2(width - 12.0 - spent.size().x, top + 2.0), spent);
+    sheet.note(pos2(width - 12.0 - spent.size().x, top + 2.0), spent);
     for (said, _) in said {
         let tall = said.size().y;
         sheet.text(pos2(12.0, top), said);
@@ -156,7 +157,7 @@ fn tasks(view: &View, open: &Conversation, width: f32) -> Sheet {
         let said = set.line(&task.description, format, width - 60.0 - time.size().x);
         sheet.mark(Align2::CENTER_CENTER, pos2(22.0, middle), set.icon(icon::CIRCLE_DASHED, 14.0, theme.accent));
         sheet.text(pos2(39.0, middle - said.size().y / 2.0), said);
-        sheet.text(pos2(width - 10.0 - time.size().x, middle - time.size().y / 2.0), time);
+        sheet.note(pos2(width - 10.0 - time.size().x, middle - time.size().y / 2.0), time);
         sheet.size.y = middle + 14.0;
     }
     sheet

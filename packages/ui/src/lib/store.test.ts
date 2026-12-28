@@ -1320,6 +1320,20 @@ test('a failed turn notification names its thread and a later ordinary error cle
   expect(store.errorThreadId).toBeNull();
 });
 
+test('a model that refuses the memory of the mochis is told once, in the language of the reader', async ({ store, client }) => {
+  const { setLocaleSetting } = await import('./i18n.svelte');
+  const message = 'claude-haiku-5-5 refuses to write the memory of your mochis on the account Work. Each mochi writes its memory with its own model meanwhile. Look at this account in Settings, Providers. It said: API Error: 402';
+  try {
+    await setLocaleSetting('fr');
+    client.emitCoreLog('error', message, { event: 'memory.refused' });
+    client.emitCoreLog('error', message, { event: 'memory.refused' });
+    expect(store.error).toBe("claude-haiku-5-5 refuse d'écrire la mémoire de vos mochis sur le compte Work. En attendant, chaque mochi écrit la sienne avec son propre modèle. Vérifiez ce compte dans Réglages, Fournisseurs. Sa réponse : API Error: 402");
+    expect(store.errorThreadId).toBeNull();
+    store.error = null;
+    expect(store.error).toBeNull();
+  } finally { await setLocaleSetting('en'); }
+});
+
 test('one failed boot call leaves every other slice loaded', async ({ createStore }) => {
   const { client, store } = createStore({ delayMs: 0 });
   const real = client.call.bind(client);

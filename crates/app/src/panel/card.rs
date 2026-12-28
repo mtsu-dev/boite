@@ -1,30 +1,34 @@
-//! What a mochi is: what it runs on and since when, its routines, and the first notes of its memory.
+//! What a mochi is: what it runs on, where and since when, what wakes it, and the first notes of its memory.
+
+mod wakes;
 
 use super::{
     Asks, Pane,
-    page::{Mark, Page, Row, Rows},
+    desk::{APART, GAP, LABEL, SIDE, label, offers},
+    page::{Page, Rows},
 };
 use crate::{
     app::{Order, View},
     choices,
-    mochis::{Here, What, runs, sheet::routines},
-    sheet::{Act, Sign},
-    texts::{ASLEEP, EDIT, MEMORY, REMOVE, ROUTINES, Text},
-    theme::icon,
+    mochis::{Here, What, runs},
+    sheet::{Act, Look, Sheet, Sign, meta},
+    texts::{EDIT, MEMORY, MEMORY_FAILED, Text},
+    theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
     times::local,
 };
-use api::{
-    mochis::{Brain, GetBrain, PassStatus, Snapshot, Who},
-    routines::{Remove, Routine, RoutineParams},
-};
-use egui::Ui;
+use api::mochis::{Brain, GetBrain, PassStatus, Who};
+use chrono::{Datelike, Local};
+use egui::{Align2, Color32, Rect, Ui, pos2, vec2};
 
 const SINCE: Text = Text("Since {}", "Depuis le {}");
 const EMPTY: Text = Text("Nothing noted yet.", "Rien de noté pour l'instant.");
 const WRITE: Text = Text("Write a note", "Écrire une note");
-const FAILED: Text = Text("Memory update failed", "Échec de la mise à jour de la mémoire");
+const NOTE: Text = Text("1 note", "1 note");
+const MANY: Text = Text("{} notes", "{} notes");
 /// How many notes show.
 const NOTES: usize = 3;
+/// How tall a line of its small texts is.
+const LINE: f32 = 19.0;
 
 #[derive(Default)]
 pub struct Card {
@@ -58,113 +62,115 @@ impl Pane for Card {
         let brain = self.brain.as_ref().ok_or(self.problem.as_ref());
         self.page.show(ui, view, self.revision, orders, |rows| {
             identity(rows, view, &here);
-            planned(rows, view, &here);
+            wakes::routines(rows, view, &here);
+            wakes::triggers(rows, view, &here);
             memory(rows, view, &here, brain);
         });
     }
 }
 
+/// What heads a part, with what it says and the one thing that is done from there at the end of its line.
+fn heads(rows: &mut Rows, named: (char, &str), top: f32, said: &str, does: Option<(char, &str, Order)>) {
+    let (set, mut sheet) = (rows.set, Sheet::default());
+    let (ink, middle, mut right) = (set.theme.subtle, top + LABEL / 2.0, rows.wide - SIDE);
+    label(&mut sheet, set, (Some(named.0), named.1), top, ink);
+    if let Some((mark, name, order)) = does {
+        sheet.tool(set, pos2(right - 5.0, middle), mark, name, Act::Does(order));
+        right -= 22.0;
+    }
+    if !said.is_empty() {
+        sheet.mark(Align2::RIGHT_CENTER, pos2(right, middle), meta(set, said, ink));
+    }
+    sheet.size.y = top + LABEL + 4.0;
+    rows.named(named.1, sheet);
+}
+
+/// A few words in the place of what there is not, or over what is there.
+fn says(rows: &mut Rows, text: &str, ink: Color32) {
+    let mut sheet = Sheet::default();
+    let said = rows.set.text(text, Theme::text(Face::Text, TEXT_META, ink), rows.wide - 2.0 * SIDE);
+    sheet.text(pos2(SIDE, 2.0), said);
+    sheet.size.y += 4.0;
+    rows.sheet(sheet);
+}
+
+/// Its model, its machine and its age, each in a small frame, on as many lines as they need.
 fn identity(rows: &mut Rows, view: &View, here: &Here) {
-    let (words, theme, own) = (view.set.words, view.set.theme, &here.profile.own);
-    let chosen = runs::choice(&own.selection);
+    let (set, words, theme, own) = (view.set, view.set.words, view.set.theme, &here.profile.own);
     let agent = view.store.agent(&own.selection.provider_id);
-    let settings = || Some(Order::Mochi(Some(What::Settings(here.profile.id))));
-    if !own.domain.is_empty() {
-        let (title, tip) = (own.domain.clone(), own.domain.clone());
-        rows.row(Row {
-            mark: Some(Mark::Icon(icon::BOT, theme.muted)),
-            title,
-            tip,
-            order: settings(),
-            ..Row::default()
-        });
+    let model = choices::model(view.store, &runs::choice(&own.selection)).map_or(agent, |model| &model.name);
+    let settings = Order::Mochi(Some(What::Settings(here.profile.id)));
+    let (born, now) = (local(here.profile.created_at).year(), Local::now().year());
+    let year = if born == now { String::new() } else { format!(" {born}") };
+    let since = words.fill(SINCE, words.short_day(here.profile.created_at, false) + &year);
+    let logo = Sign::Agent(own.selection.provider_id.clone(), agent.into());
+    let all = [
+        (Err(logo), model, Some(settings)),
+        (Ok(icon::MONITOR), view.machines.name(view.seat), None),
+        (Ok(icon::CALENDAR), &*since, None),
+    ];
+    let (right, mut sheet) = (rows.wide - SIDE, Sheet::default());
+    let (mut left, mut top, mut bottom) = (SIDE, 18.0, 18.0);
+    let mut format = Theme::text(Face::Medium, TEXT_META, theme.muted);
+    format.line_height = Some(18.0);
+    for (mark, name, order) in all {
+        let said = set.text(name, format.clone(), right - SIDE - 35.0);
+        let size = vec2(said.size().x + 35.0, said.size().y + 6.0);
+        if left > SIDE && left + size.x > right {
+            (left, top) = (SIDE, bottom + GAP);
+        }
+        let place = Rect::from_min_size(pos2(left, top), size);
+        sheet.fill(place, RADIUS_MD, theme.surface_2, theme.border);
+        let at = pos2(left + 14.5, place.center().y);
+        // A press on its model leads to where it is chosen.
+        if let Some(order) = order {
+            sheet.press(place, name, Look::Bare, order);
+        } else {
+            sheet.told(place, name, false);
+        }
+        match mark {
+            Ok(mark) => sheet.mark(Align2::CENTER_CENTER, at, set.icon(mark, 13.0, theme.muted)),
+            Err(logo) => sheet.sign(at, logo),
+        }
+        sheet.name(Align2::LEFT_TOP, pos2(left + 27.0, top + 3.0), said);
+        (left, bottom) = (place.right() + GAP, bottom.max(place.bottom()));
     }
-    rows.row(Row {
-        mark: Some(Mark::Sign(Sign::Agent(own.selection.provider_id.clone(), agent.into()))),
-        title: choices::model(view.store, &chosen).map_or(agent, |model| &model.name).into(),
-        end: own.selection.effort.as_ref().map(|effort| choices::effort(view, effort)).unwrap_or_default(),
-        order: settings(),
-        ..Row::default()
-    });
-    rows.row(Row {
-        mark: Some(Mark::Icon(icon::CLOCK, theme.muted)),
-        title: words.fill(SINCE, words.date(local(here.profile.created_at))),
-        ..Row::default()
-    });
-}
-
-fn planned(rows: &mut Rows, view: &View, here: &Here) {
-    let (words, theme, id) = (view.set.words, view.set.theme, here.profile.id);
-    let own: Vec<_> = here.known.routines.iter().filter(|one| one.agent_id == id).collect();
-    if !rows.section(words.say(ROUTINES), own.len()) {
-        return;
-    }
-    if !here.is_up() {
-        rows.none(words.say(ASLEEP));
-    } else if own.is_empty() {
-        rows.none(words.say(routines::NONE));
-    }
-    own.into_iter().for_each(|routine| rows.row(plan(view, here.known, routine)));
-    rows.row(Row {
-        mark: Some(Mark::Icon(icon::PLUS, theme.muted)),
-        title: words.say(routines::ADD).into(),
-        order: Some(Order::Mochi(Some(What::Routine(id, None)))),
-        quiet: true,
-        ..Row::default()
-    });
-}
-
-fn plan(view: &View, known: &Snapshot, routine: &Routine) -> Row {
-    let (words, theme, id) = (view.set.words, view.set.theme, routine.agent_id);
-    let mut tools: Vec<_> = routines::acts(words, known, routine)
-        .into_iter()
-        .filter_map(|(mark, name, order)| Some((mark, name.to_string(), Act::Does(order?))))
-        .collect();
-    let edit = Order::Mochi(Some(What::Routine(id, Some(routine.id))));
-    let remove = Order::tell::<Remove>(RoutineParams { routine_id: routine.id, thread_id: None });
-    tools.push((icon::PENCIL, words.say(EDIT).into(), Act::Does(edit)));
-    // It asks once more, as a menu does.
-    tools.push((icon::TRASH, words.say(REMOVE).into(), Act::Offers(vec![(icon::TRASH, words.say(REMOVE), remove)])));
-    Row {
-        mark: Some(Mark::Icon(icon::CLOCK, if routine.enabled { theme.accent_text } else { theme.faint })),
-        title: routines::title(words, routine).into(),
-        under: routines::last(words, routine).unwrap_or_else(|| routines::describe(words, &routine.schedule)),
-        end: routines::stands(words, routine),
-        tools,
-        tip: format!("{}\n{}", routines::describe(words, &routine.schedule), routine.prompt),
-        quiet: !routine.enabled,
-        ..Row::default()
-    }
+    sheet.size.y = bottom;
+    rows.pressed("what it is", sheet);
 }
 
 fn memory(rows: &mut Rows, view: &View, here: &Here, brain: Result<&Brain, Option<&String>>) {
-    let (words, theme) = (view.set.words, view.set.theme);
+    let (set, words, theme) = (view.set, view.set.words, view.set.theme);
     let notes: Vec<_> = brain.iter().flat_map(|brain| notes(&brain.memory)).collect();
-    if !rows.section(words.say(MEMORY), notes.len()) {
-        return;
-    }
+    let count = match notes.len() {
+        0 => String::new(),
+        1 => words.say(NOTE).into(),
+        many => words.fill(MANY, many),
+    };
+    let opens = Order::Mochi(Some(What::Brain(here.profile.id)));
+    let edits = (!notes.is_empty() && !view.store.guest).then(|| (icon::PENCIL, words.say(EDIT), opens.clone()));
+    heads(rows, (icon::BRAIN, words.say(MEMORY)), APART, &count, edits);
     if let Err(problem) = brain {
         return rows.missing(problem);
     }
     let pass = here.status.and_then(|status| status.memory.as_ref());
     if let Some(pass) = pass.filter(|pass| pass.status == PassStatus::Error) {
-        rows.words(&words.kept(pass.summary.as_deref().unwrap_or(words.say(FAILED))), theme.danger);
+        says(rows, &words.kept(pass.summary.as_deref().unwrap_or(words.say(MEMORY_FAILED))), theme.danger);
     }
     if notes.is_empty() {
-        rows.none(words.say(EMPTY));
+        return offers(rows, view, words.say(EMPTY), (Some(icon::PENCIL), words.say(WRITE)), opens);
     }
+    let mut format = Theme::text(Face::Text, TEXT_META, theme.muted);
+    format.line_height = Some(LINE);
+    let (wide, mut sheet) = (rows.wide - 2.0 * SIDE, Sheet::default());
     for note in notes.iter().take(NOTES) {
-        let (title, tip) = (note.to_string(), note.to_string());
-        rows.row(Row { mark: Some(Mark::Icon(icon::CIRCLE, theme.faint)), title, tip, ..Row::default() });
+        let said = set.text(*note, format.clone(), wide);
+        let top = sheet.size.y + 5.0;
+        sheet.text(pos2(SIDE, top), said);
+        sheet.size.y += 5.0;
     }
-    let name = if notes.is_empty() { WRITE } else { EDIT };
-    rows.row(Row {
-        mark: Some(Mark::Icon(icon::PENCIL, theme.muted)),
-        title: words.say(name).into(),
-        order: Some(Order::Mochi(Some(What::Brain(here.profile.id)))),
-        quiet: true,
-        ..Row::default()
-    });
+    sheet.size.y += 24.0;
+    rows.sheet(sheet);
 }
 
 /// The lines of a memory that say something, without their marks.

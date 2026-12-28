@@ -1,7 +1,7 @@
 //! The program that draws the pages: found beside this one, started with the first page, and ended with the last one.
 //! It hears us through its input alone, whose end is its own: it goes with this window however that goes.
 
-use super::Heard;
+use super::{Heard, card};
 use egui::{Color32, ColorImage, mutex::Mutex};
 use page::{Ask, Said};
 use std::{
@@ -102,17 +102,9 @@ impl Program {
     pub fn start(path: &Path, keys: &str) -> io::Result<Self> {
         let mut command = Command::new(path);
         command.arg(keys).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).env_clear();
-        // WebKit then says which part of a page changed. The other way, all of it comes at each frame.
-        command.env("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        for (name, value) in env::vars_os() {
-            let is_known = name.to_str().is_some_and(|name| {
-                KNOWS.iter().any(|known| name == *known || known.ends_with('_') && name.starts_with(known))
-                    || PROXIES.contains(&name)
-            });
-            if is_known {
-                command.env(name, value);
-            }
-        }
+        command.envs(env::vars_os().filter(|(name, _)| name.to_str().is_some_and(is_told)));
+        let drawn = card::chosen(|name| env::var_os(name));
+        command.envs(drawn.iter().copied());
         let mut child = command.spawn()?;
         let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(io::ErrorKind::BrokenPipe.into());
@@ -140,10 +132,10 @@ impl Program {
                 }
             }
             ran.store(false, Ordering::Release);
-            told.lock().values().for_each(|hears| hears(Heard::Said(Said::Broke)));
             // Only one that says nothing more is waited for, and one that said what no page says is ended.
             let _ = child.kill();
-            let _ = child.wait();
+            let again = child.wait().is_ok_and(|ended| card::failed(drawn, ended));
+            told.lock().values().for_each(|hears| hears(if again { Heard::Again } else { Heard::Said(Said::Broke) }));
         });
         Ok(Self { asks, hears, next: AtomicU32::new(0), runs })
     }
@@ -168,6 +160,12 @@ impl Program {
         // Without the program there is nothing to ask for, and its pages were told.
         let _ = self.asks.send((page, ask));
     }
+}
+
+/// Whether it is told this variable of ours. Who draws is said apart.
+fn is_told(name: &str) -> bool {
+    let is_known = |known: &&str| name == *known || known.ends_with('_') && name.starts_with(*known);
+    (KNOWS.iter().any(is_known) || PROXIES.contains(&name)) && !card::OURS.contains(&name)
 }
 
 /// The next line that it says. None once it says nothing more, or nothing that can be read.
@@ -211,7 +209,8 @@ mod tests {
 
     #[test]
     fn nothing_of_ours_is_told_to_it() {
-        assert!(KNOWS.iter().all(|name| !name.starts_with("BOITE")));
+        assert!(["HOME", "LC_ALL", "http_proxy", "WEBKIT_GST_DISABLE_GL_SINK"].into_iter().all(is_told));
+        assert!(!["BOITE_DATA_DIR", "HOMELY", "WEBKIT_DISABLE_DMABUF_RENDERER"].into_iter().any(is_told));
         assert!(!has_webkit(Path::new("/nowhere/bin/boite-page")) || Path::new("/etc/ld.so.cache").exists());
     }
 }

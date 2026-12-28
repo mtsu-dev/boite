@@ -1,7 +1,7 @@
 //! Where the panel stands beside the page, how it comes and goes, its tabs and what a new one can show.
 
 use super::{
-    Asks, BESIDE, LEAST, Layout, Pane, Panel, Surface, Switcher, Tabs, WIDE, Wish,
+    Asks, BESIDE, LEAST, Layout, Pane, Panel, Surface, Switcher, Tabs, Wish,
     apps::{HEADING, PINNED, opens},
     strip::{STRIP, Strip, tab_id},
 };
@@ -10,8 +10,8 @@ use crate::{
     edge::{Pull, pull},
     habits::Control,
     link::Link,
-    menu,
-    motion::glide,
+    lit, menu,
+    motion::{Arrival, arrive, glide},
     sheet::{Look, press},
     store::Store,
     terminal,
@@ -33,6 +33,20 @@ const RESIZE_PANEL: Text = Text(
 );
 pub const LAUNCHER: Text = Text("Open a panel", "Ouvrir un panneau");
 const TILE: Vec2 = vec2(116.0, 84.0);
+/// A window this narrow has it over the conversation, whatever the list leaves.
+const NARROW: f32 = 980.0;
+/// How far from its place a page begins that takes the place of another.
+const SIDE: f32 = 8.0;
+
+/// The page in front, or the launcher, and since when it is.
+pub(super) struct Turned {
+    front: Option<Surface>,
+    thread: Option<ThreadId>,
+    since: f64,
+    side: f32,
+    /// The last pass it was drawn in.
+    pass: u64,
+}
 
 /// Where the page and the panel stand in this frame.
 pub struct Place {
@@ -78,32 +92,46 @@ impl Layout {
 
 impl Panel {
     /// Gives the panel its side of the page. A conversation without one has all of it.
-    pub fn place(&mut self, ctx: &Context, layout: &Layout, thread: Option<ThreadId>, page: Rect) -> Place {
+    pub fn place(&mut self, ctx: &Context, layout: &mut Layout, thread: Option<ThreadId>, page: Rect) -> Place {
         if thread != self.thread {
-            *self = Self { thread, float: std::mem::take(&mut self.float), ..Self::default() };
+            *self = Self {
+                thread,
+                float: std::mem::take(&mut self.float),
+                hold: self.hold,
+                room: self.room,
+                ..Self::default()
+            };
         }
         let id = Id::unique("panel").with(thread);
         let open = thread.is_some_and(|thread| layout.is_open(thread));
         let share = glide(ctx, id.with("open"), f32::from(u8::from(open)));
         if share == 0.0 {
-            (self.asked, self.grown, self.over) = (None, false, false);
+            (self.asked, self.grown, self.over, self.room) = (None, false, false, None);
             self.panes.clear();
             return Place { page, laid: page, panel: None, over: false, floats: None };
         }
         let grown = glide(ctx, id.with("grown"), f32::from(u8::from(self.grown)));
         if self.float.on {
-            self.over = false;
+            (self.over, self.room) = (false, None);
             let (left, all) = self.float.place(page);
             let wide = if self.grown { all.width() } else { left.width() };
             let panel = Some((left.lerp_towards(&all, grown), wide));
             return Place { page, laid: page, panel, over: true, floats: Some(if open { 1.0 } else { share }) };
         }
-        let over = page.width() < LEAST + FRAME_GAP + BESIDE;
+        let window = ctx.content_rect().width();
+        let over = window <= NARROW || page.width() < LEAST + FRAME_GAP + BESIDE;
         self.over = over;
-        let most = if over { page.width() } else { page.width() - FRAME_GAP - BESIDE };
+        let most = if over { page.width() } else { widest(page.width(), window) };
+        if !over {
+            layout.weigh(page.width());
+        }
+        self.resized(layout.wide, (!over && !self.grown).then_some(most));
         // Over the page it takes nothing from it: more of the window is its own.
-        let least = if over { (ctx.content_rect().width() * 0.42).clamp(LEAST, 448.0) } else { LEAST };
-        let wide = layout.wide.max(least).min(most);
+        let least = if over { (window * 0.42).clamp(LEAST, 448.0) } else { LEAST };
+        let wide = thread
+            .map_or(layout.wide, |thread| layout.wide(thread))
+            .min(self.hold.filter(|_| !over).unwrap_or(f32::INFINITY));
+        let wide = wide.max(least).min(most);
         let left = |wide: f32| lerp(page.right() + FRAME_GAP..=page.right() - wide, share);
         let width = lerp(wide..=page.width(), grown);
         let ground = Rect::from_min_size(pos2(left(width), page.top()), vec2(width, page.height()));
@@ -113,6 +141,23 @@ impl Panel {
         let laid = if still { card } else { Rect::from_center_size(card.center(), vec2(last, page.height())) };
         let wide = if self.grown { page.width() } else { wide };
         Place { page: card, laid, panel: Some((ground, wide)), over, floats: None }
+    }
+
+    /// The window or the list changed. With more room it keeps the width it showed and the conversation takes the rest;
+    /// with less it gets narrower, and stays so when the room comes back.
+    fn resized(&mut self, wide: f32, most: Option<f32>) {
+        let (Some(was), Some(most)) = (std::mem::replace(&mut self.room, most), most) else { return };
+        if was == most {
+            return;
+        }
+        let shown = wide.min(was).min(self.hold.unwrap_or(f32::INFINITY));
+        let now = wide.min(most);
+        if now > shown {
+            self.hold = Some(shown);
+        } else if self.hold.is_some() {
+            self.hold = Some(now);
+        }
+        self.hold.take_if(|hold| *hold >= wide);
     }
 
     /// Draws it, once the page is.
@@ -137,15 +182,21 @@ impl Panel {
             if place.over {
                 ui.painter().add(theme.shadow().as_shape(ground, RADIUS_LG));
             }
-            ui.painter().add(theme.ground(ui.ctx(), Ground::Page, ground, RADIUS_LG));
+            // One that is over a conversation hides it.
+            let shape = if place.over || place.floats.is_some() {
+                theme.cover(ui.ctx(), Ground::Page, ground, RADIUS_LG)
+            } else {
+                theme.ground(ui.ctx(), Ground::Page, ground, RADIUS_LG)
+            };
+            ui.painter().add(shape);
             ui.painter().rect_stroke(ground, RADIUS_LG, Theme::hairline(theme.frame_edge), StrokeKind::Inside);
             let called = std::mem::take(&mut self.called);
             let title = ground.with_max_y(ground.top() + STRIP);
             let moves = place.floats.is_some() && !self.grown;
             if moves {
                 self.float.title(ui, view, ground, title);
-            } else if !self.grown {
-                handle(ui, view, ground, layout, place);
+            } else if !self.grown && handle(ui, view, ground, (layout, thread), place) {
+                self.hold = None;
             }
             let aim = layout.aim(thread);
             let none = Tabs::default();
@@ -167,12 +218,17 @@ impl Panel {
                     pane.head(ui, view, head, orders);
                 });
             }
-            ui.scope_builder(UiBuilder::new().max_rect(body).id_salt(salt), |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(body).intersect(ground));
-                match front.and_then(|front| self.pane(front)) {
-                    Some(pane) => pane.show(ui, view, orders),
-                    None => launcher(ui, view, (called, more, &mut self.switcher), orders),
-                }
+            let own = lit::Page { id: Id::unique(("panel", &salt)), shown: body.intersect(ground), item: None };
+            let (ctx, layer) = (ui.ctx().clone(), ui.layer_id());
+            let (since, side) = self.turns(&ctx, view, front);
+            arrive((&ctx, layer), Arrival::page(side), since, || {
+                ui.scope_builder(UiBuilder::new().max_rect(body).id_salt(salt), |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(body).intersect(ground));
+                    match front.and_then(|front| self.pane(front)) {
+                        Some(pane) => lit::page(&ctx, own, || pane.show(ui, view, orders)),
+                        None => launcher(ui, view, (called, more, &mut self.switcher), orders),
+                    }
+                });
             });
             if moves {
                 self.float.edges(ui, view, ground, view.set.words.say(RESIZE_PANEL));
@@ -188,6 +244,31 @@ impl Panel {
             ui.set_min_size(ground.size());
             inside(ui);
         });
+    }
+
+    /// Since when its page is the one in front, and from which side it comes: that of its place among those the launcher
+    /// offers. One that comes with the panel itself, or as the panel goes to another conversation, is there at once.
+    fn turns(&mut self, ctx: &Context, view: &View, front: Option<&Surface>) -> (f64, f32) {
+        let (now, pass) = (ctx.input(|input| input.time), ctx.cumulative_pass_nr());
+        let was = self.turned.take().filter(|was| was.pass + 1 >= pass && was.thread == self.thread);
+        let turned = match was {
+            Some(was) if was.front.as_ref() == front => Turned { pass, ..was },
+            was => {
+                let place = |of: &Surface| Surface::shown(view.store).position(|one| one == of);
+                // The page of a browser is a window of its own, which does not move with what is drawn.
+                let moves = |of: &&Surface| !matches!(of, Surface::Browser | Surface::Site(_));
+                let places = |of: Option<&Surface>| of.filter(moves).and_then(place);
+                let side = match (was.as_ref().and_then(|was| places(was.front.as_ref())), places(front)) {
+                    (Some(from), Some(to)) if from != to => SIDE.copysign(to as f32 - from as f32),
+                    _ => 0.0,
+                };
+                let since = if was.is_some() { now } else { f64::NEG_INFINITY };
+                Turned { front: front.cloned(), thread: self.thread, since, side, pass }
+            }
+        };
+        let turns = (turned.since, turned.side);
+        self.turned = Some(turned);
+        turns
     }
 
     fn pane(&mut self, of: &Surface) -> Option<&mut dyn Pane> {
@@ -223,19 +304,31 @@ impl Panel {
     }
 }
 
-/// The edge that makes the panel wider, by the pointer or by the arrows.
-fn handle(ui: &Ui, view: &View, ground: Rect, layout: &mut Layout, place: &Place) {
+/// The most of a page this wide that it takes, in a window this wide.
+fn widest(page: f32, window: f32) -> f32 {
+    (page - FRAME_GAP - BESIDE).min((window * 0.7).round()).max(LEAST)
+}
+
+/// The edge that makes the panel wider, by the pointer or by the arrows. Says whether it did.
+fn handle(ui: &Ui, view: &View, ground: Rect, (layout, thread): (&mut Layout, ThreadId), place: &Place) -> bool {
     let grip =
         Rect::from_center_size(ground.left_center() - vec2(FRAME_GAP / 2.0, 0.0), vec2(FRAME_GAP, ground.height()));
     let name = view.set.words.say(RESIZE_PANEL);
     let Pull { by, back } = pull(ui, view.set.theme, Id::unique("panel edge"), grip, name);
+    // The desk of a mochi alone gets no wider: the width that is kept is for the others.
+    let is_held = by > 0.0 && layout.wide(thread) < layout.wide;
     if back {
-        layout.wide = WIDE;
-    } else if by != 0.0 {
-        // From what is seen, which a small window makes narrower than what was asked.
-        let most = if place.over { place.page.width() } else { ground.width() + place.page.width() - BESIDE };
-        layout.wide = (ground.width() + by).min(most).max(LEAST);
+        layout.turn();
+        return true;
     }
+    if by != 0.0 && !is_held {
+        // From what is seen, which a small window makes narrower than what was asked.
+        let page = ground.width() + FRAME_GAP + place.page.width();
+        let most = if place.over { place.page.width() } else { widest(page, ui.ctx().content_rect().width()) };
+        layout.pulled((ground.width() + by).min(most));
+        return true;
+    }
+    false
 }
 
 /// The surfaces there are, each a tile with the letter that opens it.
@@ -328,7 +421,7 @@ fn tile(
         Look::Outline,
         theme,
     );
-    let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
+    let ink = crate::sheet::ink(ui, &pressed, theme);
     let icon = set.icon(mark, 22.0, ink);
     // A long name takes two lines, and the sign goes up for them.
     let mut job = LayoutJob::single_section(name.clone(), Theme::text(Face::Title, TEXT_META, theme.foreground));
@@ -372,4 +465,26 @@ fn scrim(ui: &Ui, view: &View, place: &Place, ground: Rect) -> bool {
         ui.allocate_rect(under, Sense::click() - Sense::FOCUSABLE).clicked()
     });
     shown.inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_conversation_has_what_the_window_gains() {
+        let mut panel = Panel::default();
+        let mut shown = |most: f32| {
+            panel.resized(800.0, Some(most));
+            800.0_f32.min(most).min(panel.hold.unwrap_or(f32::INFINITY))
+        };
+        assert_eq!([500.0, 900.0, 400.0, 900.0].map(&mut shown), [500.0, 500.0, 400.0, 400.0]);
+    }
+
+    #[test]
+    fn a_wide_window_leaves_a_share_of_itself() {
+        assert_eq!(widest(2372.0, 2388.0), 1672.0);
+        assert_eq!(widest(1000.0, 1280.0), 540.0);
+        assert_eq!(widest(700.0, 1000.0), LEAST);
+    }
 }

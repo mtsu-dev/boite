@@ -10,7 +10,7 @@ use api::{
     panel_apps::{Ask, Create, List, PanelApp, Read, Update},
 };
 use app::App;
-use egui::{Key, accesskit::Role};
+use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -99,6 +99,15 @@ fn a_person_decides_what_an_app_of_an_agent_reads() {
     window.see("Panel apps");
     window.press("Gift list");
     window.until("its tab there", |window| tab(window, "Gift list"));
+    // The list of the surfaces has it too, by what it is for.
+    window.click("Close Gift list");
+    window.until("the end of its tab", |window| !tab(window, "Gift list"));
+    // The panel closed with its last tab.
+    window.click("Panel");
+    window.key(Modifiers::NONE, Key::F);
+    window.see("Filter the folders you opened");
+    window.finds("who gets WHICH");
+    window.until("its tab again", |window| tab(window, "Gift list"));
 
     let next =
         json!({ "threadId": thread, "id": app.summary.id, "version": 1, "name": "Gifts", "mission": "Who gives what" });
@@ -145,4 +154,29 @@ fn speed_of_an_app() {
     told("a letter beside it", taken);
     window.harness.key_press(Key::Escape);
     left_alone(&mut window, Duration::from_secs(20));
+}
+
+/// The core has no app to say for a conversation that is over: the window does not ask, and shows no refusal.
+#[test]
+fn a_conversation_that_is_over_is_not_asked_for_its_apps() {
+    let Some(core) = Core::paced("panel-app-over", 0) else { return };
+    let over = core.conversation("Finished work", "Here");
+    let other = core.conversation("Look at the bikes", "There");
+    for thread in [over, other] {
+        core.rests(thread);
+    }
+    let mut window = core.window();
+    window.click("Finished work");
+    window.see("Here");
+    core.does::<api::threads::Archive>(json!({ "threadId": over, "archived": true }));
+    window.see("This conversation is ");
+    // The window asks for the apps of the conversation on screen once they are turned on.
+    core.set(json!({ "panelApps": true }));
+    window.wait();
+    window.click("Look at the bikes");
+    core.puts_app(other);
+    // What the core refused before that was told by now.
+    window.until("its tab", |window| tab(window, "Gift list"));
+    let refused = window.harness.query_all_by_label_contains("expected an active project conversation").count();
+    assert_eq!(refused, 0);
 }

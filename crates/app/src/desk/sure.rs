@@ -4,11 +4,15 @@ use super::{Wish, away::RESTART};
 use crate::{
     app::Order,
     folders::{end, end_id},
+    form,
     sheet::{Look, Setter},
     texts::{CANCEL, DELETE, STOP, Text},
-    theme::{Face, TEXT_BODY, TEXT_META, Theme},
+    theme::{Face, RADIUS_MD, TEXT_BODY, TEXT_META, Theme},
 };
-use egui::{Frame, Id, Margin, Modal, Sense, Ui, WidgetInfo, accesskit::Role, pos2, vec2};
+use egui::{
+    FontId, Frame, Id, Key, Margin, Modal, Pos2, Rect, Sense, StrokeKind, TextEdit, Ui, WidgetInfo, accesskit::Role,
+    pos2, vec2,
+};
 
 const AGENTS_STAY: Text = Text(
     "Boite will restart the local engine. Agents and terminals keep working meanwhile.",
@@ -42,6 +46,9 @@ const NIGHTLY_ABOUT: Text = Text(
 const TO_NIGHTLY: Text = Text("Switch to Nightly", "Passer à Nightly");
 const STAYS_STABLE: Text = Text("Stay on Release", "Rester sur Release");
 const WIDE: f32 = 420.0;
+/// How tall the field is, with its name and the air over them.
+const FIELD: f32 = 76.0;
+const TYPED: &str = "sure typed";
 
 #[derive(Clone, Debug)]
 pub struct Sure {
@@ -53,8 +60,12 @@ pub struct Sure {
     order: Order,
     /// The keyboard starts on what does it. Where a slip would cost something, on what goes back.
     is_plain: bool,
+    /// Something else that can be done instead.
+    instead: Option<(Text, Order)>,
     /// How many agents work.
     working: usize,
+    /// What has to be written before it is done, what its field is called, and what is written.
+    typed: Option<(String, Text, String)>,
 }
 
 impl Sure {
@@ -66,13 +77,21 @@ impl Sure {
             stays: CANCEL,
             order: Order::Desk(Wish::RestartNow),
             is_plain: true,
+            instead: None,
             working: 0,
+            typed: None,
         }
     }
 
     /// Before something that has this title and this body: `does` says what it is.
     pub fn of(title: String, body: String, does: Text, order: Order) -> Self {
-        Self { title, body, does, stays: CANCEL, order, is_plain: false, working: 0 }
+        Self { title, body, does, stays: CANCEL, order, is_plain: false, instead: None, working: 0, typed: None }
+    }
+
+    /// It is done only once this was written, as it is, in a field of that name.
+    pub fn once(mut self, name: Text, written: &str) -> Self {
+        self.typed = Some((written.into(), name, String::new()));
+        self
     }
 
     /// Before a Boite follows Nightly, which this order has it do.
@@ -84,7 +103,9 @@ impl Sure {
             stays: STAYS_STABLE,
             order,
             is_plain: false,
+            instead: None,
             working: 0,
+            typed: None,
         }
     }
 
@@ -97,13 +118,20 @@ impl Sure {
             stays: CANCEL,
             order,
             is_plain: false,
+            instead: None,
             working: 0,
+            typed: None,
         }
+    }
+
+    /// The same, where the person may also do this instead.
+    pub fn or(self, name: Text, order: Order) -> Self {
+        Self { instead: Some((name, order)), ..self }
     }
 
     /// Before work of agents is stopped, by its button of the same name.
     pub fn stop(title: String, body: String, order: Order) -> Self {
-        Self { title, body, does: STOP, stays: CANCEL, order, is_plain: false, working: 0 }
+        Self { title, body, does: STOP, stays: CANCEL, order, is_plain: false, instead: None, working: 0, typed: None }
     }
 
     /// Before the window goes while `working` agents work. Whether some do may be `unknown`.
@@ -122,7 +150,9 @@ impl Sure {
             stays: STAYS_OPEN,
             order: Order::Desk(Wish::Leave),
             is_plain: false,
+            instead: None,
             working,
+            typed: None,
         }
     }
 
@@ -134,14 +164,15 @@ impl Sure {
     }
 
     /// Draws it over the window. Says whether it stays.
-    pub fn show(&self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) -> bool {
+    pub fn show(&mut self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) -> bool {
         let (theme, words) = (set.theme, set.words);
-        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.surface_2);
+        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
         let shown = Modal::new(Id::unique("sure")).frame(frame).show(ui.ctx(), |ui| {
             let title = set.text(&*self.title, Theme::text(Face::Title, TEXT_BODY + 2.0, theme.foreground), WIDE);
             let body = set.text(&*self.body, Theme::text(Face::Text, TEXT_META, theme.muted), WIDE);
             let below = title.size().y + 10.0;
-            let size = vec2(WIDE, below + body.size().y + 20.0 + 34.0);
+            let field = if self.typed.is_some() { FIELD } else { 0.0 };
+            let size = vec2(WIDE, below + body.size().y + field + 20.0 + 34.0);
             let area = ui.allocate_response(size, Sense::hover()).rect;
             let above = area.with_max_y(area.top() + title.size().y);
             let under = area.with_min_y(area.top() + below).with_max_y(area.top() + below + body.size().y);
@@ -151,20 +182,58 @@ impl Sure {
             }
             ui.painter().galley(area.min, title, theme.foreground);
             ui.painter().galley(pos2(area.left(), area.top() + below), body, theme.muted);
-            let does = end(ui, set, area.right_bottom(), words.say(self.does), Look::Primary);
-            let stays = end(ui, set, does.0 - vec2(8.0, 0.0), words.say(self.stays), Look::Bare);
+            let place = Rect::from_min_size(pos2(area.left(), under.bottom() + 16.0), vec2(WIDE, FIELD - 16.0));
+            let mut entered = false;
+            let is_ready = self.typed.as_mut().is_none_or(|typed| {
+                entered = writes(ui, set, place, typed);
+                typed.2.trim() == typed.0.trim()
+            });
+            let does = words.say(self.does);
+            let does = ui.add_enabled_ui(is_ready, |ui| end(ui, set, area.right_bottom(), does, Look::Primary)).inner;
+            let next = |from: Pos2| from - vec2(8.0, 0.0);
+            let instead = self.instead.as_ref().map(|(name, _)| {
+                let place = next(does.0);
+                (end(ui, set, place, words.say(*name), Look::Outline), end_id(words.say(*name)))
+            });
+            let before = instead.map_or(does.0, |(instead, _)| instead.0);
+            let stays = end(ui, set, next(before), words.say(self.stays), Look::Bare);
             let [first, other] = if self.is_plain { [self.does, self.stays] } else { [self.stays, self.does] }
                 .map(|name| end_id(words.say(name)));
+            let first = if self.typed.is_some() { Id::unique(TYPED) } else { first };
+            let [stay, does_id] = [self.stays, self.does].map(|name| end_id(words.say(name)));
             ui.memory_mut(|memory| {
                 // What was written in behind the question has it otherwise.
-                if !memory.focused().is_some_and(|id| id == first || id == other) {
+                let known = [Some(first), Some(other), Some(stay), Some(does_id), instead.map(|(_, id)| id)];
+                if !memory.focused().is_some_and(|id| known.contains(&Some(id))) {
                     memory.request_focus(first);
                 }
             });
-            (does.1, stays.1)
+            (is_ready && (does.1 || entered), stays.1, instead.is_some_and(|(instead, _)| instead.1))
         });
-        let (is_yes, stays) = shown.inner;
+        let (is_yes, stays, is_other) = shown.inner;
         orders.extend(is_yes.then(|| self.order.clone()));
-        !(is_yes || stays || shown.should_close())
+        orders.extend(self.instead.iter().filter(|_| is_other).map(|(_, order)| order.clone()));
+        !(is_yes || is_other || stays || shown.should_close())
     }
+}
+
+/// The field in which a name is written again. Says whether Enter was pressed there.
+fn writes(ui: &mut Ui, set: &Setter, place: Rect, (_, name, written): &mut (String, Text, String)) -> bool {
+    let theme = set.theme;
+    let name = set.words.say(*name);
+    let said = set.line(name, Theme::text(Face::Medium, TEXT_META, theme.foreground), place.width());
+    ui.painter().galley(place.min, said, theme.foreground);
+    let room = place.with_min_y(place.bottom() - 36.0);
+    let id = Id::unique(TYPED);
+    let edge = if ui.memory(|memory| memory.has_focus(id)) { theme.accent } else { theme.edge };
+    ui.painter().rect(room, RADIUS_MD, theme.surface_2, Theme::hairline(edge), StrokeKind::Inside);
+    let edit = TextEdit::singleline(written)
+        .id(id)
+        .font(FontId::new(TEXT_BODY, Face::Text.into()))
+        .text_color(theme.foreground)
+        .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 8)))
+        .desired_width(room.width());
+    let field = ui.place(room, edit);
+    field.widget_info(|| form::named(name, written));
+    field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
 }

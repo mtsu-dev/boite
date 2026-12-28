@@ -182,6 +182,8 @@ pub enum Event {
     Suggestion(String),
     /// What this message [added](Prompt::added) to a turn never reached the agent, which takes nothing more in that turn.
     Untold(i64),
+    /// The agent has read what this message added to its turn.
+    Taken(i64),
     /// What only the log of this core has to say.
     Warning(String),
     /// The agent starts a turn by itself, because something it left running ended.
@@ -285,6 +287,8 @@ pub enum Failure {
     Cap { resets_at: Option<i64> },
     /// The same as a limit, for as many milliseconds from now.
     LimitFor { millis: i64 },
+    /// Paying, or another model: the budget of whoever pays by the token is spent.
+    Unpaid,
     /// Trying again in a moment.
     Busy,
     /// Telling it again what was said: it no longer has the conversation it was to resume.
@@ -296,4 +300,14 @@ pub enum Failure {
     Full,
     /// Reading the message.
     Other,
+}
+
+impl Failure {
+    /// Whether the same model fails the same way until time passes or a person does something.
+    pub fn lasts(self) -> bool {
+        match self {
+            Self::SignedOut | Self::Limit { .. } | Self::Cap { .. } | Self::LimitFor { .. } | Self::Unpaid => true,
+            Self::Busy | Self::Lost | Self::Unsure | Self::Full | Self::Other => false,
+        }
+    }
 }

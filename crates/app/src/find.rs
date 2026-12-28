@@ -6,17 +6,24 @@ use crate::{
     app::{Order, View},
     composer,
     conversation::{Reading, Timeline},
+    markdown::cut,
+    said::choices,
     sheet::{Look, press},
-    store::Conversation,
+    store::{Conversation, Message, Store},
     texts::Text,
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
+    words::Words,
 };
-use api::{MessageId, ThreadId, messages::Part};
+use api::{
+    MessageId, ThreadId,
+    messages::{Part, Role, Text as Said},
+    turns::unmarked,
+};
 use egui::{
     Align2, Area, FontId, Frame, Id, Key, Margin, Modifiers, Order as Layer, Rect, RichText, Sense, StrokeKind,
     TextEdit, Ui, UiBuilder, accesskit::Live, pos2, vec2,
 };
-use std::{collections::HashMap, mem};
+use std::{borrow::Cow, collections::HashMap, mem};
 
 const HINT: Text = Text("Find in conversation", "Chercher dans la conversation");
 const NONE: Text = Text("No match", "Aucun résultat");
@@ -34,12 +41,12 @@ const ROW: f32 = 46.0;
 /// Enough to find one by its day or its words. Past that, more words do better.
 const MOST: usize = 200;
 
-/// A place where the words are: the message, which one of its own from 0, the part of the message and the letter there.
+/// A place where the words are: the message, its part, which one of that part from 0 and the letter there.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Hit {
     message: MessageId,
-    nth: usize,
     part: usize,
+    nth: usize,
     at: usize,
 }
 
@@ -93,8 +100,31 @@ pub fn places(text: &str, needle: &[char]) -> Vec<usize> {
     found
 }
 
+/// Words as they are read: those that a mochi writes for the core are not among them, and neither are the choices that
+/// the note under an answer says.
+pub fn said<'a>(store: &Store, message: &Message, text: &'a Said) -> Cow<'a, str> {
+    let is_of_mochi = store.thread(message.head.thread_id).is_some_and(|thread| thread.agent_session_id.is_some());
+    let said = crate::web::points::shown(text);
+    let is_answer = message.head.role == Role::Assistant;
+    let said = if is_of_mochi && is_answer { unmarked(said) } else { said.into() };
+    match said {
+        said if !is_answer || message.streams() => said,
+        Cow::Borrowed(said) => cut(said).0,
+        Cow::Owned(said) => cut(&said).0.into_owned().into(),
+    }
+}
+
+/// What a part of a message says, if it says something. The note under an answer is the part after its last one.
+fn read<'a>(store: &Store, words: &Words, message: &'a Message, part: usize) -> Option<Cow<'a, str>> {
+    match message.parts.get(part) {
+        Some(Part::Text(text)) => Some(said(store, message, text)),
+        Some(_) => None,
+        None => choices::read(words, message).map(Cow::Owned),
+    }
+}
+
 impl Bar {
-    pub fn of(open: &Conversation, timeline: &Timeline, held: Option<Id>) -> Self {
+    pub fn of(open: &Conversation, timeline: &mut Timeline, held: Option<Id>) -> Self {
         Self {
             thread: open.thread,
             written: String::new(),
@@ -120,14 +150,14 @@ impl Bar {
     }
 
     /// Finds the words again where something changed.
-    fn read(&mut self, open: &Conversation) {
+    fn read(&mut self, store: &Store, words: &Words, open: &Conversation) {
         let needle: Vec<char> = plain(self.written.trim()).collect();
         let anew = needle != self.needle;
         if anew {
             self.needle = needle;
             self.known.clear();
         }
-        let is_known = |message: &crate::store::Message| {
+        let is_known = |message: &Message| {
             self.known.get(&message.head.id).is_some_and(|(revision, _)| *revision == message.revision)
         };
         if !anew && self.known.len() == open.messages.len() && open.messages.iter().all(is_known) {
@@ -140,18 +170,20 @@ impl Bar {
             let of = match known.remove(&id).filter(|(revision, _)| *revision == message.revision) {
                 Some(of) => of,
                 None => {
-                    let texts = message.parts.iter().enumerate().filter_map(|(part, said)| match said {
-                        Part::Text(text) => Some((part, crate::web::points::shown(text))),
-                        _ => None,
-                    });
+                    let parts = 0..=message.parts.len();
+                    let texts = parts.filter_map(|part| Some((part, read(store, words, message, part)?)));
                     let found = texts.flat_map(|(part, text)| {
-                        places(text, &self.needle).into_iter().map(move |at| (part, at)).collect::<Vec<_>>()
+                        places(&text, &self.needle).into_iter().map(move |at| (part, at)).collect::<Vec<_>>()
                     });
                     (message.revision, found.collect())
                 }
             };
-            let hits = of.1.iter().enumerate();
-            self.hits.extend(hits.map(|(nth, &(part, at))| Hit { message: id, nth, part, at }));
+            // Those of a part follow one another: a letter that a long answer has thousands of times is counted once.
+            let mut last = (usize::MAX, 0);
+            for &(part, at) in &of.1 {
+                last = (part, if last.0 == part { last.1 + 1 } else { 0 });
+                self.hits.push(Hit { message: id, part, nth: last.1, at });
+            }
             self.known.insert(id, of);
         }
         // More of them can have come before it.
@@ -171,6 +203,11 @@ impl Bar {
         }
     }
 
+    /// Whether the keyboard is in it.
+    pub const fn holds(&self) -> bool {
+        self.holds
+    }
+
     /// Draws it in the corner of the conversation, whose timeline marks the words. Says whether it stays.
     pub fn show(&mut self, ui: &Ui, view: &View, page: Rect, timeline: &mut Timeline, orders: &mut Vec<Order>) -> bool {
         let Some(open) = view.store.open.as_ref().filter(|open| open.thread == self.thread) else {
@@ -183,7 +220,7 @@ impl Bar {
             }
             (self.listed, self.calls) = (false, true);
         }
-        self.read(open);
+        self.read(view.store, view.set.words, open);
         // All that was said counts, and not only what the window holds of it.
         if !self.needle.is_empty() {
             timeline.further(open, orders);
@@ -198,7 +235,7 @@ impl Bar {
         if !stays {
             return self.close(ui, open, timeline);
         }
-        timeline.find(&self.needle, self.at.map(|hit| (hit.message, hit.nth)));
+        timeline.find(&self.needle, self.at.map(|hit| (hit.message, hit.part, hit.nth)));
         true
     }
 
@@ -237,7 +274,7 @@ impl Bar {
         };
         let whole = ui.allocate_exact_size(vec2(width, TALL + list), Sense::hover()).0;
         ui.painter().add(theme.shadow().as_shape(whole, RADIUS_LG));
-        ui.painter().rect(whole, RADIUS_LG, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
+        ui.painter().rect(whole, RADIUS_LG, theme.overlay(), Theme::hairline(theme.edge), StrokeKind::Inside);
         let line = whole.with_max_y(whole.top() + TALL);
 
         self.write(ui, view, line, line.right() - counts - 94.0);

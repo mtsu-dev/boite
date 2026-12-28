@@ -1,6 +1,6 @@
 //! What a person presses is what they saw: nothing moves under the pointer, and nothing acts before it was asked.
 
-use super::{Core, Window};
+use super::{Core, Window, cards::keeps};
 use api::{
     activity::{self, CourseStatus},
     moves, permissions, projects, threads,
@@ -236,6 +236,44 @@ fn what_waits_for_a_person_stays_under_the_pointer() {
     assert_eq!(places(&window.harness), before[1..], "they moved under the pointer");
     window.harness.event(Event::PointerMoved(egui::pos2(100.0, 5.0)));
     window.until("the room taken", |window| places(window)[0].top() < before[1].top());
+}
+
+/// The menu of a row covers the list: what it is for is done before anything goes elsewhere.
+#[test]
+fn a_project_stays_in_its_place_while_a_menu_of_the_list_is_open() {
+    // The one the window opens in would stay over those at rest.
+    let Some(core) = keeps("still-menu", r#"{ "display": { "group_idle": false } }"#) else { return };
+    core.quiet("Garden", 1);
+    core.quiet("Shop", 1);
+    let garden =
+        core.call::<projects::List>(json!({})).into_iter().find(|project| project.name == "Garden").unwrap().id;
+    let account = core.row("Garden 0").account_id;
+    let mut window = core.window();
+    window.see("Garden 0");
+    window.wait();
+    let shop_leads = |window: &Window| window.height_of("Shop") < window.height_of("Garden");
+    assert!(shop_leads(&window));
+    let row = Window::named(&window.harness, "Shop 0", false).unwrap().center();
+    window.harness.event(Event::PointerMoved(row));
+    window.harness.run_steps(2);
+    for pressed in [true, false] {
+        let button = PointerButton::Secondary;
+        window.harness.event(Event::PointerButton { pos: row, button, pressed, modifiers: Modifiers::NONE });
+        window.harness.run_steps(2);
+    }
+    window.see("Hide until later");
+    let created = json!({ "projectId": garden, "providerId": "echo", "accountId": account, "title": "Weed" });
+    core.call::<threads::Create>(created);
+    window.see("Weed");
+    window.wait();
+    assert!(shop_leads(&window), "they moved under the menu");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.gone("Hide until later");
+    window.wait();
+    assert!(shop_leads(&window), "they moved before the pointer did");
+    window.harness.event(Event::PointerMoved(egui::pos2(900.0, 300.0)));
+    window.wait();
+    assert!(!shop_leads(&window), "they keep an old order");
 }
 
 #[test]

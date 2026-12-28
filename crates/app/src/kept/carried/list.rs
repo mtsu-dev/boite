@@ -1,6 +1,7 @@
 //! How the list of the conversations was shown.
 
 use super::Old;
+use crate::order::key;
 use api::ProjectId;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -13,6 +14,7 @@ pub(super) fn take(old: &mut Old) {
     shown(old);
     projects(old);
     folded(old);
+    shut(old);
     mochis(old);
     let pinned = old.json("boite.pinned-quotas.v1")["pinned"] == true;
     old.put(&["pinned"], pinned);
@@ -61,6 +63,14 @@ fn folded(old: &mut Old) {
         }
     }
     old.put(&["folded"], json!(folded));
+}
+
+/// The categories, that the app knew by their names as well.
+pub(super) fn shut(old: &mut Old) {
+    let mut shut: HashSet<String> = serde_json::from_value(old.whole["shut"].take()).unwrap_or_default();
+    let names = old.json("boite.categoryFolds.v1");
+    shut.extend(names.as_array().into_iter().flatten().filter_map(|name| Some(key(name.as_str()?))));
+    old.put(&["shut"], json!(shut));
 }
 
 /// The mochis as they were pulled. The app named the machine of each by a key of its own, and the id says enough.

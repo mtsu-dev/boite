@@ -2,6 +2,7 @@
 //! the conversation may start. A workflow opens in the place of the list.
 
 mod list;
+mod looks;
 mod run;
 pub mod said;
 mod settings;
@@ -11,9 +12,8 @@ use super::{Asks, Pane, page, page::Page};
 use crate::{
     app::{Order, View},
     menu,
-    sheet::icon_button,
-    team::State,
-    texts::{PAUSED, SETTINGS, Text},
+    sheet::{Look, press},
+    texts::{PAUSED, SETTINGS, STOP_CREW, STOP_CREW_HINT, Text},
     theme::{Face, TEXT_META, Theme, icon},
     words::Words,
 };
@@ -26,13 +26,15 @@ use api::{
 use client::Told;
 use egui::{Id, Rect, Ui, UiBuilder, pos2, vec2};
 use list::Listing;
+pub use list::{is_live, progress};
 use run::Followed;
 use settings::Settings;
 use std::collections::{HashMap, HashSet};
 
-const STOP_ALL: Text = Text("Stop all the subagents", "Arrêter tous les sous-agents");
 const FILTER: Text = Text("Filter by title", "Filtrer par titre");
 const OFF: Text = Text("Off", "Désactivés");
+/// Up to this width, the button that stops them all is its square.
+const NARROW: f32 = 300.0;
 /// From how many subagents and workflows on they are filtered.
 const MANY: usize = 6;
 /// What the page has done by a name, beside what it opens.
@@ -156,7 +158,7 @@ impl Agents {
         if self.top.of != now {
             let Some(children) = &self.children else { return };
             let listing = Listing::of(view, self.root, children, &self.runs, "");
-            self.top = Top { of: now, said: listing.counts(words).join(", "), stop: listing.stop() };
+            self.top = Top { of: now, said: listing.counts().join(", "), stop: listing.stop() };
         }
         ui.painter().hline(place.x_range(), place.bottom(), Theme::hairline(theme.border));
         let (middle, mut right) = (place.center().y, place.right() - 24.0);
@@ -171,10 +173,27 @@ impl Agents {
             right -= 34.0;
         }
         if let Some(stop) = self.top.stop.as_ref().filter(|_| is_own) {
-            if icon_button(ui, set, pos2(right, middle), icon::SQUARE, 13.0, words.say(STOP_ALL), true) {
+            let medium = |said: &str| set.line(said, Theme::text(Face::Medium, TEXT_META, theme.muted), f32::INFINITY);
+            let name = medium(words.say(STOP_CREW));
+            // How many are at work is said whole before the button has its words.
+            let first = medium(self.top.said.split(", ").next().unwrap_or_default()).size().x;
+            let end = right + 14.0;
+            let has_words = place.width() > NARROW && place.left() + 16.0 + first + 12.0 + name.size().x + 37.0 < end;
+            let wide = if has_words { name.size().x + 37.0 } else { 28.0 };
+            let ground = Rect::from_min_max(pos2(end - wide, middle - 14.0), pos2(end, middle + 14.0));
+            let id = Id::unique("stop the subagents");
+            let pressed = press(ui, id, ground, words.say(STOP_CREW), Look::Bare, theme);
+            let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
+            let square = pos2(ground.left() + if has_words { 15.5 } else { 14.0 }, middle);
+            ui.painter().rect_filled(Rect::from_center_size(square, vec2(9.0, 9.0)), 1.5, ink);
+            if has_words {
+                let at = pos2(ground.left() + 27.0, middle - name.size().y / 2.0);
+                ui.painter().galley_with_override_text_color(at, name, ink);
+            }
+            if pressed.on_hover_text(words.say(STOP_CREW_HINT)).clicked() {
                 orders.push(stop.clone());
             }
-            right -= 34.0;
+            right = ground.left() - 14.0;
         }
         let state = self.config.as_ref().filter(|config| is_own && (!config.enabled || config.paused));
         if let Some(config) = state {
@@ -182,9 +201,12 @@ impl Agents {
                 page::chip(ui, set, pos2(right + 10.0, middle), words.say(if config.enabled { PAUSED } else { OFF }))
                     - 8.0;
         }
-        let said =
-            set.line(&*self.top.said, Theme::text(Face::Text, TEXT_META, theme.muted), right - place.left() - 20.0);
-        ui.painter().galley(pos2(place.left() + 16.0, middle - said.size().y / 2.0), said, theme.muted);
+        let said = set.line(
+            &*self.top.said,
+            Theme::text(Face::Medium, TEXT_META, theme.foreground),
+            right - place.left() - 16.0,
+        );
+        ui.painter().galley(pos2(place.left() + 16.0, middle - said.size().y / 2.0), said, theme.foreground);
     }
 }
 
@@ -257,11 +279,11 @@ impl Pane for Agents {
             }
         }
         if self.children.iter().map(Vec::len).sum::<usize>() + self.runs.len() >= MANY {
-            let place = Rect::from_min_size(below.min + vec2(10.0, 2.0), vec2(below.width() - 20.0, 34.0));
+            let place = Rect::from_min_size(below.min + vec2(16.0, 8.0), vec2(below.width() - 32.0, 30.0));
             let (before, hint) = (self.sought.clone(), view.set.words.say(FILTER));
             page::field(ui, view.set, place, (icon::SEARCH, hint), &mut self.sought);
             self.revision += u64::from(before != self.sought);
-            below.min.y += 40.0;
+            below.min.y += 42.0;
         } else {
             self.sought.clear();
         }
@@ -276,23 +298,5 @@ impl Pane for Agents {
             });
         });
         self.page = page;
-    }
-}
-
-impl Listing<'_> {
-    /// How many are in each state, in words.
-    fn counts(&self, words: &Words) -> Vec<String> {
-        let all = [State::Works, State::Waits, State::Done, State::Failed, State::Stopped];
-        let mut said: Vec<_> = all
-            .into_iter()
-            .map(|state| (state, self.count(state)))
-            .filter(|(_, count)| *count > 0)
-            .map(|(state, count)| words.count(state, count))
-            .collect();
-        let paused = self.paused();
-        if paused > 0 {
-            said.insert(said.len().min(1), words.fill(list::PAUSED_ONES, paused));
-        }
-        said
     }
 }

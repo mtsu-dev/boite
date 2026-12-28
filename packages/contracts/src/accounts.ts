@@ -15,6 +15,8 @@ export interface QuotaWindow {
   label: string;
   usedPercent: number;
   resetsAt: Timestamp | null;
+  /** From one reset to the next. Missing when nobody says so, and from an older core. */
+  durationMs?: number;
   /** Douane's choice of the window shown first and largest. Missing means the weekly window leads. */
   primary?: true;
   /**
@@ -65,6 +67,27 @@ export function quotaAlertPeriod(window: Pick<QuotaWindow, 'id' | 'label'>): Quo
   if (/week|seven|\b7\s*-?d|604800s/.test(text)) return 'weekly';
   if (/five|\b5\s*-?h|rolling|18000s/.test(text)) return 'fiveHour';
   return null;
+}
+
+/**
+ * From one reset of a window to the next: what its source says, or what its
+ * name says when the core is an older one. Null for a credit, which is not
+ * used by the hour, and for a name nothing here recognizes.
+ */
+export function quotaWindowDuration(window: Pick<QuotaWindow, 'id' | 'label' | 'resetsAt' | 'durationMs'>): number | null {
+  if (window.durationMs !== undefined) return window.durationMs;
+  if (window.id === 'credits') return null;
+  const hour = 3_600_000;
+  const period = quotaAlertPeriod(window);
+  if (period) return period === 'weekly' ? 7 * 24 * hour : 5 * hour;
+  const text = `${window.id} ${window.label}`.toLowerCase();
+  if (text.includes('daily')) return 24 * hour;
+  if (!text.includes('month') || window.resetsAt === null) return null;
+  const end = new Date(window.resetsAt);
+  // The last day of a shorter month stands for the days it has not.
+  const last = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 0)).getUTCDate();
+  const begins = new Date(window.resetsAt).setUTCMonth(end.getUTCMonth() - 1, Math.min(end.getUTCDate(), last));
+  return window.resetsAt - begins;
 }
 
 /** What `quotas.alerted` says: one window of one account fell to a share left set for its period. */

@@ -11,7 +11,7 @@ mod over;
 pub mod prepared;
 
 use super::{
-    Turn, active, copies,
+    Turn, active, comeback, copies,
     ends::{Again, End, end},
     execution, left, opening, pause,
     resume::lose_session,
@@ -358,6 +358,10 @@ async fn serve(
     let agent = match left {
         Some((run, status)) => Some(Agent::adopt(app, run, status)?),
         None => {
+            comeback::take_place(app, thread, bell).await;
+            if ends_them(app) {
+                return Ok(());
+            }
             providers::known(app, thread).await?;
             Agent::start(app, thread, is_over)?
         }

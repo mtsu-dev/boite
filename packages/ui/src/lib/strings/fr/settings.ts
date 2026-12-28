@@ -444,6 +444,7 @@ export const fr: Translation = {
       unlinkedCompact: 'Les compacter',
       unlinkedAuto: 'Compacter les sessions qu\'aucune conversation n\'utilise',
       unlinkedAutoHint: 'Après 7 jours sans activité, dans ~/.claude et ~/.codex aussi. Un terminal ne peut plus reprendre une session une fois compactée.',
+      unlinkedAutoFrees: 'Aujourd\'hui, cela libérerait environ {size} ({count} sessions).',
     },
     worktrees: {
       storage: 'Emplacement de stockage',

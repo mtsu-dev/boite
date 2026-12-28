@@ -1,8 +1,11 @@
 //! What a person does with a mochi.
 
+mod busy;
+mod info;
 mod joins;
 #[cfg(unix)]
 mod leaves;
+mod puts;
 mod uses;
 mod wakes;
 mod whole;
@@ -23,7 +26,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(unix)]
+use {super::reach, super::voice::holds, api::devices, client::Client, serde_json::from_slice, std::fs};
 
+const EDGE: &str = "Resize the panel. Double-click for the default width";
 /// Three pixels by three, all of a red.
 const RED: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAEElEQVR4nGM4YaMBQQxYWACj8gqNnuHqhwAAAABJRU5ErkJggg==";
 
@@ -66,9 +72,19 @@ impl Window<'_> {
     #[track_caller]
     pub fn reach(&mut self, name: &str) {
         self.until(name, |window| window.query_by_role_and_label(Role::Button, name).is_some());
-        self.harness.get_by_role_and_label(Role::Button, name).scroll_to_me();
-        // The page glides there.
-        self.harness.run_steps(30);
+        let place = |window: &Harness<App>| window.get_by_role_and_label(Role::Button, name).rect();
+        let start = Instant::now();
+        loop {
+            self.harness.get_by_role_and_label(Role::Button, name).scroll_to_me();
+            let was = place(&self.harness);
+            // The page glides there, and ends beside it when something above it comes or goes meanwhile.
+            self.harness.run_steps(30);
+            let screen = self.harness.ctx.content_rect();
+            if place(&self.harness) == was && screen.contains_rect(was) {
+                break;
+            }
+            assert!(start.elapsed() < STUCK, "{name} never stays at its place");
+        }
         self.click(name);
     }
 
@@ -81,21 +97,19 @@ impl Window<'_> {
         if !is_there(&self.harness) {
             self.click("Settings");
         }
-        self.reach(name);
+        // Its tile, where the settings open, may have the same name: the list of the pages comes first.
+        let first =
+            |window: &Harness<App>| window.query_all_by_role_and_label(Role::Button, name).next().map(|one| one.rect());
+        self.until(name, |window| first(window).is_some());
+        self.harness.get_all_by_role_and_label(Role::Button, name).next().unwrap().scroll_to_me();
+        self.harness.run_steps(30);
+        self.hit(name, first);
     }
 
     /// Shows one of the parts of a page.
     #[track_caller]
     pub fn part(&mut self, name: &str) {
         self.take(Role::Tab, name);
-    }
-
-    /// Presses the row of the panel with this name, which the list has too.
-    fn row(&mut self, name: &str) {
-        self.hit(name, |window| {
-            let row = window.query_all_by_role_and_label(Role::Button, name).nth(1);
-            row.map(|row| row.rect())
-        });
     }
 
     /// Writes in a field of a form, the last of this name, and leaves it.
@@ -145,6 +159,42 @@ fn a_person_talks_to_a_mochi() {
     // What a mochi may do is no choice for the next conversation.
     window.click("New conversation");
     window.see("Permission: Ask first");
+    // It is listed with all that waits, and answered there.
+    window.click("Activity, 1 needs you");
+    window.click("Skip question");
+    window.gone("Olive, Needs you, Answer: Thursday or Friday?");
+}
+
+#[test]
+fn a_person_finds_a_mochi_by_its_name() {
+    let Some(core) = Core::paced("mochi-search", 0) else { return };
+    core.mochi("Olive", None);
+    let mut window = core.window();
+    window.see("Olive, Done");
+    window.key(Modifiers::COMMAND, Key::K);
+    window.until("the search", |window| window.query_by_role(Role::TextInput).is_some());
+    window.harness.step();
+    window.harness.get_by_role(Role::TextInput).type_text("oliv");
+    // The line has only its name; the list says how it stands too.
+    window.until("its line", |window| window.query_by_role_and_label(Role::Button, "Olive").is_some());
+    window.key(Modifiers::NONE, Key::Enter);
+    window.see("Actions of Olive");
+}
+
+#[cfg(unix)]
+#[test]
+fn what_is_said_before_the_conversation_came_is_in_view() {
+    let Some(core) = Core::paced("mochi-early", 0) else { return };
+    core.mochi("Olive", None);
+    let mut window = core.window();
+    window.see("Olive, Done");
+    // It answers nothing while the person opens the conversation and writes there.
+    holds(&core, "-STOP");
+    window.press("Olive, Done");
+    window.write("/say Painted.");
+    holds(&core, "-CONT");
+    // Nobody read what Olive said of itself before, which is longer than the window.
+    window.see("Painted.");
 }
 
 #[test]
@@ -156,11 +206,13 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     core.call::<PutOnDesk>(json!({ "agentId": id, "watchThreadId": followed, "watched": true }));
     let mut window = core.window();
     window.press("Olive, Done");
-    // What it follows, and what it has not finished, which its brain keeps.
+    // Its desk opens the first time: what it follows, and what it has not finished, which its brain keeps.
     window.see("Actions of Olive");
-    window.press("Activity");
     window.see("Take The kitchen off its desk");
-    window.row("The kitchen");
+    // Alone there, it leaves more to the conversation than another panel does.
+    let edge = |window: &Harness<App>| window.get_by_label(EDGE).rect().center().x;
+    window.until("the desk at its place", |window| (885.0..900.0).contains(&edge(window)));
+    window.click("Open The kitchen");
     window.see("Painted.");
     window.press("Olive");
     window.click("Actions of Olive");
@@ -190,6 +242,70 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     window.click("Actions of Basil");
     window.click("Pause");
     window.see("Paused");
+    // Its desk was put away, and does not come back with it.
+    window.press("The kitchen");
+    window.gone("Actions of Basil");
+    window.press("Basil");
+    window.see("Actions of Basil");
+    window.wait();
+    assert!(window.harness.query_by_label("Hide the panel").is_none());
+}
+
+#[test]
+fn a_mochi_with_nothing_on_its_desk_is_given_a_task() {
+    let Some(core) = Core::paced("mochi-task", 0) else { return };
+    let id = core.mochi("Olive", None);
+    // One that is made asleep has not said who it is: nothing is in its conversation.
+    let accounts = core.call::<accounts::List>(json!({}));
+    let account = accounts.iter().find(|account| account.provider_id == "echo").unwrap().id;
+    let runs = json!({ "providerId": "echo", "accountId": account, "permissionMode": "default" });
+    core.call::<Save>(json!({ "value": { "name": "Basil", "selection": runs, "status": "paused" } }));
+    let mut window = core.window();
+    let writes =
+        |window: &Harness<App>| window.query_by_role(Role::MultilineTextInput).is_some_and(|field| field.is_focused());
+    window.press("Olive, Done");
+    window.see("Close Desk");
+    window.see("Nothing on its desk yet.");
+    // The box is out of sight then.
+    window.click("Maximize the panel");
+    window.until("the panel over all", |window| window.query_by_role(Role::MultilineTextInput).is_none());
+    window.click("Give it a task");
+    window.until("the box with the keyboard", writes);
+    window.write("/say Painted.");
+    window.see("Painted.");
+    // What is on its desk takes the place of the button.
+    let followed = core.conversation("The kitchen", "/say Clean.");
+    core.call::<PutOnDesk>(json!({ "agentId": id, "watchThreadId": followed, "watched": true }));
+    window.see("Take The kitchen off its desk");
+    window.gone("Give it a task");
+    // The same over a conversation that is empty, until something is said there.
+    window.press("Basil");
+    window.click("Hide the panel");
+    window.gone("Close Desk");
+    window.click("Give it a task");
+    window.until("the box with the keyboard", writes);
+    window.write("/say Weeded.");
+    window.see("Weeded.");
+    window.gone("Give it a task");
+}
+
+/// What reads a window on a device that was let in, which is no owner of the machine.
+#[cfg(unix)]
+#[test]
+fn a_guest_gives_a_mochi_no_task() {
+    let Some(core) = Core::paced("mochi-guest", 0) else { return };
+    core.mochi("Olive", None);
+    let link = core.call::<devices::Pair>(json!({})).url;
+    let (at, hello) = (format!("http://{}", core.address), reach::hello("a guest", &link));
+    let session = core.runtime.block_on(Client::open(&at, &hello)).unwrap().1.session.unwrap();
+    let path = core.folder.join("data/core.json");
+    let mut said: Value = from_slice(&fs::read(&path).unwrap()).unwrap();
+    said["token"] = json!(session.token);
+    fs::write(path, said.to_string()).unwrap();
+    let mut window = core.window();
+    window.press("Olive, Done");
+    window.see("Nothing on its desk yet.");
+    assert!(window.harness.query_by_label("Give it a task").is_none());
 }
 
 #[test]
@@ -235,7 +351,7 @@ fn a_person_plans_what_a_mochi_does_alone_and_what_it_may() {
     });
     window.reach("Add a routine");
     window.fill("What should it do?", "/say The news.");
-    window.see("Every day at 09:00");
+    window.see("Every day at 9:00 AM");
     window.reach("Plan it");
     window
         .until("the routine", |_| own(&core).routines.iter().any(|one| one.prompt == "/say The news." && one.enabled));
@@ -296,10 +412,9 @@ fn a_person_makes_a_mochi_and_approves_that_of_an_agent() {
     core.call::<PutOnDesk>(json!({ "agentId": mira, "watchThreadId": thread, "watched": true }));
     window.press("Mira");
     window.see("Actions of Mira");
-    window.press("Activity");
     window.see("Take Help off its desk");
     assert!(window.harness.query_all_by_label_contains("Decline").next().is_none());
-    window.row("Help");
+    window.click("Open Help");
     window.click("Approve");
     window.until("the new mochi", |_| core.call::<Get>(json!({})).profiles.iter().any(|mochi| mochi.own.name == "Ink"));
     window.gone("Approve");

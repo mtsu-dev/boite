@@ -34,7 +34,7 @@ impl Window<'_> {
 }
 
 /// What a person keeps on this computer, written before the window opens.
-fn keeps(name: &str, kept: &str) -> Option<Core> {
+pub(super) fn keeps(name: &str, kept: &str) -> Option<Core> {
     Core::among(name, 0, |folder| {
         fs::create_dir(folder.join("data")).unwrap();
         fs::write(folder.join("data/window.json"), kept).unwrap();

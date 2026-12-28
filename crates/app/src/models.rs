@@ -59,15 +59,8 @@ pub struct Picker {
 
 impl Picker {
     /// The card of the control, while it is open. It forgets what was looked for when it closes.
-    pub fn under(
-        &mut self,
-        ui: &Ui,
-        view: &View,
-        button: &Response,
-        (top, choice): (f32, &Choice),
-        orders: &mut Vec<Order>,
-    ) {
-        if !chip::card(ui, button, top, 0, |ui| self.show(ui, view, choice, orders)) {
+    pub fn under(&mut self, ui: &Ui, view: &View, button: &Response, choice: &Choice, orders: &mut Vec<Order>) {
+        if !chip::card(ui, button, 0, |ui| self.show(ui, view, choice, orders)) {
             *self = Self::default();
         }
     }

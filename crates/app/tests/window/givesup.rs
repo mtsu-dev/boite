@@ -271,4 +271,18 @@ fn the_key_of_a_gateway_waits_for_a_person() {
     window.gone("Save");
     window.reach("Remove");
     window.see("Confirm: Remove");
+    // What is changed before the core answers goes on from what was changed before it.
+    #[cfg(unix)]
+    {
+        use api::settings::ProxyKind;
+        let kind = "CLIProxyAPI";
+        window.harness.get_by_role_and_label(Role::RadioButton, kind).scroll_to_me();
+        window.harness.run_steps(30);
+        core.stalled(|| {
+            window.take(Role::RadioButton, kind);
+            window.flip("Use a subscription proxy");
+        });
+        let proxy = || core.settings().subscription_proxy.map(|proxy| (proxy.enabled, proxy.kind));
+        window.until("both changes", |_| proxy() == Some((true, ProxyKind::CliProxyApi)));
+    }
 }

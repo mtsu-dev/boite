@@ -3,6 +3,7 @@
 use super::{BOTTOM, Place, Timeline};
 use crate::{
     cut,
+    motion::{Arrival, arrive, entered},
     sheet::{Look, Setter, meta, press},
     store::{Conversation, Message},
     texts::Text,
@@ -20,8 +21,11 @@ const GUESS: f32 = 160.0;
 impl Timeline {
     /// What goes on above fades at the top too.
     pub(super) fn bar(&mut self, ui: &Ui, view: Rect, open: &Conversation, seen: &[(usize, f32)]) {
-        let known = |message: &Message| self.laid.get(&message.head.id).map_or(GUESS, |laid| laid.height);
-        let heights: Vec<f32> = open.messages.iter().map(known).chain([BOTTOM]).collect();
+        let known = |(item, message): (usize, &Message)| {
+            let guess = if self.shapes.1.shows(item) { GUESS } else { 0.0 };
+            self.laid.get(&message.head.id).map_or(guess, |laid| laid.height)
+        };
+        let heights: Vec<f32> = open.messages.iter().enumerate().map(known).chain([BOTTOM]).collect();
         let all: f32 = heights.iter().sum();
         let Some((first, top)) = seen.first() else {
             return;
@@ -85,25 +89,30 @@ impl Timeline {
         let name = meta(set, &said, set.theme.foreground);
         let size = vec2(name.size().x + 43.0, 26.0);
         let rect = Rect::from_center_size(pos2(view.center().x, view.bottom() - 22.0), size);
-        ui.painter().rect(
-            rect,
-            13,
-            set.theme.surface_2,
-            Theme::hairline(set.theme.surface_2.blend(set.theme.edge)),
-            StrokeKind::Inside,
-        );
-        let arrow = set.icon(icon::ARROW_DOWN, 14.0, set.theme.muted);
-        ui.painter().galley(
-            pos2(rect.left() + 10.0, rect.center().y - arrow.size().y / 2.0),
-            arrow,
-            Color32::PLACEHOLDER,
-        );
-        ui.painter().galley(
-            pos2(rect.left() + 30.0, rect.center().y - name.size().y / 2.0),
-            name,
-            Color32::PLACEHOLDER,
-        );
-        if press(ui, ui.scope_id().with("jump"), rect, &said, Look::Link, set.theme).clicked() {
+        let id = ui.scope_id().with("jump");
+        let since = entered(ui.ctx(), id.with("since"));
+        let pressed = arrive((ui.ctx(), ui.layer_id()), Arrival::BUTTON, since, || {
+            ui.painter().rect(
+                rect,
+                13,
+                set.theme.surface_2,
+                Theme::hairline(set.theme.surface_2.blend(set.theme.edge)),
+                StrokeKind::Inside,
+            );
+            let arrow = set.icon(icon::ARROW_DOWN, 14.0, set.theme.muted);
+            ui.painter().galley(
+                pos2(rect.left() + 10.0, rect.center().y - arrow.size().y / 2.0),
+                arrow,
+                Color32::PLACEHOLDER,
+            );
+            ui.painter().galley(
+                pos2(rect.left() + 30.0, rect.center().y - name.size().y / 2.0),
+                name,
+                Color32::PLACEHOLDER,
+            );
+            press(ui, id, rect, &said, Look::Link, set.theme)
+        });
+        if pressed.clicked() {
             self.go_to_end();
         }
     }

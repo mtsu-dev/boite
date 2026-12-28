@@ -127,13 +127,13 @@ pub fn effort(view: &View, id: &str) -> String {
     levels.find(|level| level.id == id).map_or(id, |level| view.set.words.level(level)).into()
 }
 
-/// The three of them from a point on, in that room of a box that wide, whose cards open over `top`.
+/// The three of them from a point on, in that room of a box that wide.
 pub fn show(
     ui: &Ui,
     view: &View,
     choice: &Choice,
     picker: &mut Picker,
-    (at, room, top): (Pos2, (f32, f32), f32),
+    (at, room): (Pos2, (f32, f32)),
     orders: &mut Vec<Order>,
 ) {
     let (set, words, theme) = (view.set, view.set.words, view.set.theme);
@@ -207,12 +207,12 @@ pub fn show(
     if let Some(held) = &held {
         held.act(&pressed.remove(1), orders);
     }
-    picker.under(ui, view, &pressed[0], (top, choice), orders);
+    picker.under(ui, view, &pressed[0], choice, orders);
     if let (Some(model), Some(button)) = (known.filter(|_| level.is_some()), pressed.get(1)) {
-        effort::card(ui, view, button, top, model, choice, orders);
+        effort::card(ui, view, button, model, choice, orders);
     }
     if let Some(button) = pressed.last() {
-        chip::card(ui, button, top, 6, |ui| {
+        chip::card(ui, button, 6, |ui| {
             for one in MODES {
                 if permission(ui, view, one, one == mode) {
                     orders.push(Order::Choose(Choice { permission_mode: one, ..choice.clone() }));

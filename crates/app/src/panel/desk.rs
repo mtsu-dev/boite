@@ -1,38 +1,33 @@
 //! What a mochi does: what it is at now, its day, what it has not finished, and the conversations on its desk, those it
 //! began as those it follows.
 
+mod now;
+mod work;
+
 use super::{
     Asks, Pane,
-    page::{Mark, Page, Row, Rows},
+    page::{Page, Rows},
 };
 use crate::{
-    app::{Order, Shown, View},
-    mochis::{Here, What},
-    order::{Row as Standing, State},
-    sheet::{Act, Sign},
-    texts::{ASLEEP, DONE_ONES, OPEN_LIST, Text},
-    theme::icon,
+    app::{Order, View},
+    mochis::Here,
+    sheet::{Look, Setter, Sheet, meta},
+    theme::{Face, TEXT_META, Theme},
 };
 use api::{
-    mochis::{
-        Checks, GetConfig, MochiParams, Origin, PullState, PutOnDesk, Today, Watch, WatchParams, WatchState, Who,
-    },
-    notebooks::{Item, ItemState, ListItems, ListItemsParams},
-    questions::{Answer, AnswerParams, Question, QuestionAnswer},
+    mochis::{GetConfig, MochiParams, Who},
+    notebooks::{Item, ListItems, ListItemsParams},
 };
-use egui::Ui;
+use egui::{Align2, Color32, Rect, Ui, pos2, vec2};
 
-const NOW: Text = Text("Now", "Maintenant");
-const ANSWER: Text =
-    Text("Answer in the conversation and it carries on.", "Répondez dans la conversation et il reprend.");
-const TODAY: Text = Text("Today", "Aujourd'hui");
-const NOT_YET: Text = Text("It has not woken on its own today.", "Il ne s'est pas réveillé de lui-même aujourd'hui.");
-const TO_READ: Text = Text("To read", "À lire");
-const AT_WORK: Text = Text("Working on", "En cours");
-const NOTHING: Text = Text("Nothing on its desk yet.", "Rien sur son bureau pour l'instant.");
-const DROP: Text = Text("Take {} off its desk", "Retirer {} de son bureau");
-const SILENT: Text = Text("silent for {}", "silencieux depuis {}");
-const QUEUED: Text = Text("Queued", "En file");
+/// How far what it says stays from the sides, and how much is left over the first part of it and between two.
+pub(super) const SIDE: f32 = 20.0;
+const TOP: f32 = 22.0;
+pub(super) const APART: f32 = 34.0;
+/// How tall what heads a part is.
+pub(super) const LABEL: f32 = 28.0;
+/// Between two lines of a part.
+pub(super) const GAP: f32 = 6.0;
 
 #[derive(Default)]
 pub struct Desk {
@@ -40,6 +35,8 @@ pub struct Desk {
     revision: u64,
     items: Vec<Item>,
     budget: Option<f64>,
+    /// The last change of what its turn did, when that was laid out.
+    did: u64,
 }
 
 impl Pane for Desk {
@@ -64,209 +61,80 @@ impl Pane for Desk {
 
     fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
         let Some(here) = view.mochi() else { return };
-        self.page.show(ui, view, self.revision, orders, |rows| {
-            now(rows, view, &here);
-            day(rows, view, &here, self.budget);
-            open(rows, view, &here, &self.items);
-            desk(rows, view, &here);
-        });
-    }
-}
-
-fn now(rows: &mut Rows, view: &View, here: &Here) {
-    let words = view.set.words;
-    let Some(thread) = view.store.thread(here.thread) else {
-        return;
-    };
-    let row = Standing::one(view.store, thread);
-    if !row.state.is_busy() && row.state != State::Waits && here.is_up() {
-        return;
-    }
-    if !rows.section(words.say(NOW), 0) {
-        return;
-    }
-    if row.state == State::Waits {
-        return rows.none(words.say(ANSWER));
-    }
-    if !row.state.is_busy() {
-        return rows.none(words.say(ASLEEP));
-    }
-    let step = thread.progress.as_ref().and_then(|progress| words.phase(progress.phase));
-    rows.row(Row {
-        mark: Some(Mark::Sign(Sign::State(row.state))),
-        title: step.or(words.state(row.state)).unwrap_or_default().into(),
-        since: row.since,
-        ..Row::default()
-    });
-}
-
-/// How often it woke by itself, and what that cost.
-fn day(rows: &mut Rows, view: &View, here: &Here, budget: Option<f64>) {
-    let words = view.set.words;
-    let Some(status) = here.status else { return };
-    if !rows.section(words.say(TODAY), 0) {
-        return;
-    }
-    let Today { wakes, quiet, cost_usd, .. } = status.today;
-    let times = |count| match count {
-        1 => words.either("once".to_string(), "une fois".to_string()),
-        _ => words.either(format!("{count} times"), format!("{count} fois")),
-    };
-    let woke = words.fill(Text("Woke on its own {} today", "S'est réveillé de lui-même {} aujourd'hui"), times(wakes));
-    let nothing = words.fill(Text(", {} with nothing to report", ", {} sans rien à signaler"), times(quiet));
-    let woke = match (wakes, quiet) {
-        (0, _) => words.say(NOT_YET).to_string(),
-        (_, 0) => woke + ".",
-        _ => woke + &nothing + ".",
-    };
-    let dollars = |dollars: f64| {
-        let dollars = format!("{dollars:.2}");
-        words.either(format!("${dollars}"), format!("{}\u{a0}$", dollars.replace('.', ",")))
-    };
-    let mut cost = String::new();
-    if cost_usd > 0.0 {
-        cost = words.fill(Text(" Spent {} today.", " {} dépensés aujourd'hui."), dollars(cost_usd));
-        let past =
-            Text(" Past {}, its own wakes wait until tomorrow.", " Au-delà de {}, ses réveils attendent demain.");
-        cost.extend(budget.map(|budget| words.fill(past, dollars(budget))));
-    }
-    rows.none(&(woke + &cost));
-}
-
-/// What it has not finished. All of it is changed in its brain.
-fn open(rows: &mut Rows, view: &View, here: &Here, items: &[Item]) {
-    if items.is_empty() || !rows.section(view.set.words.say(OPEN_LIST), items.len()) {
-        return;
-    }
-    let theme = view.set.theme;
-    for item in items {
-        let (mark, ink) = match item.state {
-            ItemState::Doing => (icon::CIRCLE, theme.muted),
-            ItemState::WaitsUser => (icon::ASKS, theme.live),
-            ItemState::WaitsOther => (icon::CLOCK, theme.muted),
-        };
-        rows.row(Row {
-            mark: Some(Mark::Icon(mark, ink)),
-            title: item.text.clone(),
-            end: item.due.clone().unwrap_or_default(),
-            order: Some(Order::Mochi(Some(What::Brain(here.profile.id)))),
-            tip: item.text.clone(),
-            ..Row::default()
-        });
-    }
-}
-
-fn desk(rows: &mut Rows, view: &View, here: &Here) {
-    let words = view.set.words;
-    let mut watches: Vec<_> = here.known.watches.iter().filter(|watch| watch.agent_id == here.profile.id).collect();
-    watches.sort_by_key(|watch| watch.created_at);
-    let is_new = |watch: &Watch| {
-        view.store.thread(watch.thread_id).is_some_and(|thread| Standing::one(view.store, thread).state == State::New)
-    };
-    let (new, rest): (Vec<_>, Vec<_>) = watches.into_iter().partition(|watch| is_new(watch));
-    let (done, live): (Vec<_>, Vec<_>) = rest.into_iter().partition(|watch| is_done(watch));
-    let none = new.is_empty() && live.is_empty() && done.is_empty();
-    for (name, all) in [(TO_READ, new), (AT_WORK, live), (DONE_ONES, done)] {
-        if (none && name == AT_WORK || !all.is_empty()) && rows.section(words.say(name), all.len()) {
-            all.iter().for_each(|watch| one(rows, view, here, watch));
-            if none {
-                rows.none(words.say(NOTHING));
-            }
+        // The rows are kept as long as the lists stand: what is done in the conversation is not one of those.
+        let did = now::changed(view, &here);
+        if did != self.did {
+            (self.did, self.revision) = (did, self.revision + 1);
         }
-    }
-}
-
-fn is_done(watch: &Watch) -> bool {
-    let merged = watch.pull_request.as_ref().is_some_and(|pull| pull.state == PullState::Merged);
-    merged || matches!(watch.state, WatchState::Done | WatchState::Archived)
-}
-
-/// Why it is there.
-fn why(origin: Origin) -> (char, Text) {
-    match origin {
-        Origin::Started => (icon::BOT, Text("It started this", "Lancé par lui")),
-        Origin::Entrusted => (icon::BOT, Text("Handed to it", "Confié à lui")),
-        Origin::Followed => (icon::ASKS, Text("It follows this", "Suivi par lui")),
-        Origin::Touched => (icon::ASKS, Text("It wrote here", "Il y a écrit")),
-    }
-}
-
-fn stands(state: WatchState) -> State {
-    match state {
-        WatchState::Working => State::Works,
-        WatchState::Queued => State::Queued,
-        WatchState::NeedsYou => State::Waits,
-        WatchState::Failed => State::Failed,
-        WatchState::Idle | WatchState::Done | WatchState::Archived => State::Rests,
-    }
-}
-
-/// A conversation on its desk, with what it asks: an answer here is one there.
-fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
-    let words = view.set.words;
-    let project = watch
-        .project_id
-        .as_ref()
-        .and_then(|id| view.store.project(id.parse().ok()?))
-        .map(|project| project.name.clone());
-    let (mark, origin) = why(watch.origin);
-    let state = stands(watch.state);
-    let silent = watch.stalled_since.map(|since| words.fill(SILENT, words.ago(since)));
-    let queued = (watch.state == WatchState::Queued).then(|| words.say(QUEUED).to_string());
-    let asked = watch.question.as_ref().map(|question| question.text.clone());
-    let under = [asked, silent, queued, watch.pull_request.as_ref().map(|pull| pulled(view, pull))];
-    let who = Who { agent_id: Some(here.profile.id), thread_id: None };
-    let drop = WatchParams { who, watch_thread_id: watch.thread_id, watched: false, machine: None };
-    rows.row(Row {
-        mark: Some(match state {
-            State::Rests => Mark::Icon(mark, view.set.theme.muted),
-            state => Mark::Sign(Sign::State(state)),
-        }),
-        title: watch.title.clone(),
-        after: project.clone().unwrap_or_default(),
-        under: under.into_iter().flatten().collect::<Vec<_>>().join(", "),
-        end: words.ago(watch.last_activity_at),
-        order: Some(Order::Show(Shown::Thread(watch.thread_id))),
-        tools: vec![(icon::CLOSE, words.fill(DROP, &watch.title), Act::Does(Order::tell::<PutOnDesk>(drop)))],
-        tip: [Some(watch.title.clone()), project, Some(words.say(origin).into())]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n"),
-        quiet: is_done(watch),
-        ..Row::default()
-    });
-    if let Some(asked) = view.store.request(watch.thread_id).and_then(|asked| asked.question()) {
-        answers(rows, view, asked);
-    }
-}
-
-/// What can be answered from here to a question of one choice. A card with an approval is answered where all of it is.
-fn answers(rows: &mut Rows, view: &View, asked: &Question) {
-    let is_card = asked.setting.is_some() || asked.agent_setting.is_some();
-    for option in asked.options.iter().filter(|_| !asked.multiple && !is_card) {
-        let answer = QuestionAnswer { option_ids: vec![option.id.clone()], ..QuestionAnswer::default() };
-        let answer = AnswerParams::new(asked.thread_id, asked.id, answer);
-        rows.row(Row {
-            mark: Some(Mark::Icon(icon::CHEVRON_RIGHT, view.set.theme.live)),
-            title: option.label.clone(),
-            order: Some(Order::tell::<Answer>(answer)),
-            depth: 1,
-            ..Row::default()
+        self.page.show(ui, view, self.revision, orders, |rows| {
+            let mut top = TOP;
+            if now::now(rows, view, &here, top) {
+                top = APART;
+            }
+            if now::day(rows, view, &here, self.budget, top) {
+                top = APART;
+            }
+            // The last part has less over it, and none of its lines a frame.
+            work::work(rows, view, &here, &self.items, top - 6.0);
         });
     }
 }
 
-fn pulled(view: &View, pull: &api::mochis::WatchedPull) -> String {
-    let number = format!("PR #{}", pull.number);
-    let state = match (pull.state, pull.checks) {
-        (PullState::Draft, _) => Text("draft", "brouillon"),
-        (PullState::Merged, _) => Text("merged", "fusionnée"),
-        (PullState::Closed, _) => Text("closed", "fermée"),
-        (PullState::Open, None) => return number,
-        (PullState::Open, Some(Checks::Pending)) => Text("checks running", "vérifications en cours"),
-        (PullState::Open, Some(Checks::Passing)) => Text("checks pass", "vérifications OK"),
-        (PullState::Open, Some(Checks::Failing)) => Text("checks failing", "vérifications en échec"),
-    };
-    format!("{number}, {}", view.set.words.say(state))
+/// What heads a part, `top` under what is before it: an icon and a name. Says where the name ends.
+pub(super) fn label(
+    sheet: &mut Sheet,
+    set: &Setter,
+    (mark, name): (Option<char>, &str),
+    top: f32,
+    ink: Color32,
+) -> f32 {
+    let (mut left, middle) = (SIDE, top + LABEL / 2.0);
+    if let Some(mark) = mark {
+        sheet.mark(Align2::LEFT_CENTER, pos2(left, middle), set.icon(mark, 13.0, ink));
+        left += 13.0 + GAP;
+    }
+    let name = set.line(name, Theme::text(Face::Title, TEXT_META, ink), f32::INFINITY);
+    let ends = left + name.size().x;
+    // As text, so that a screen reader finds it.
+    sheet.text(pos2(left, middle - name.size().y / 2.0), name);
+    ends
+}
+
+/// What heads a list, with how many there are in it.
+fn heads(rows: &mut Rows, (mark, name): (char, &str), count: usize, top: f32) {
+    let (set, mut sheet) = (rows.set, Sheet::default());
+    let ink = set.theme.subtle;
+    let middle = top + 10.0;
+    let ends = label(&mut sheet, set, (Some(mark), name), middle - LABEL / 2.0, ink);
+    if count > 0 {
+        sheet.mark(Align2::LEFT_CENTER, pos2(ends + GAP, middle), meta(set, count.to_string(), ink));
+    }
+    sheet.size.y = top + 24.0;
+    rows.named(name, sheet);
+}
+
+/// Says that there is nothing, and what makes something: a button at the end of the line, or under it without room.
+pub(super) fn offers(rows: &mut Rows, view: &View, says: &str, (mark, does): (Option<char>, &str), order: Order) {
+    let (set, theme) = (view.set, view.set.theme);
+    let (right, mut sheet) = (rows.wide - SIDE, Sheet::default());
+    let said = set.text(says, Theme::text(Face::Text, TEXT_META, theme.muted), right - SIDE - 4.0);
+    if view.store.guest {
+        sheet.text(pos2(SIDE + 2.0, 6.0), said);
+        return rows.sheet(sheet);
+    }
+    let name = set.line(does, Theme::text(Face::Text, TEXT_META, theme.foreground), right - SIDE);
+    let after = if mark.is_some() { 13.0 + GAP } else { 0.0 };
+    let size = vec2((name.size().x + after + 20.0).max(136.0), 26.0);
+    let beside = SIDE + 2.0 + said.size().x + 8.0 + size.x <= right;
+    let at = if beside { pos2(right - size.x, 2.0) } else { pos2(SIDE + 2.0, 2.0 + said.size().y + 8.0) };
+    let place = Rect::from_min_size(at, size);
+    sheet.press(place, does, Look::Outline, order);
+    let left = place.center().x - (after + name.size().x) / 2.0;
+    if let Some(mark) = mark {
+        sheet.mark(Align2::LEFT_CENTER, pos2(left, place.center().y), set.icon(mark, 13.0, theme.foreground));
+    }
+    sheet.mark(Align2::LEFT_CENTER, pos2(left + after, place.center().y), name);
+    let over = if beside { place.center().y - said.size().y / 2.0 } else { 2.0 };
+    sheet.text(pos2(SIDE + 2.0, over), said);
+    rows.pressed(does, sheet);
 }

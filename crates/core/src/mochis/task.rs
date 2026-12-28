@@ -74,7 +74,9 @@ fn night(name: &str, has_list: bool) -> String {
 Your tasks:
 1. MEMORY.md, {name}'s map: merge duplicates, drop lines the day made stale (finished work, outdated states), and move the detail of one domain into its notebook, leaving one pointer line. Keep pointers (paths, URLs, IDs), dated facts, the structure and the language. Boite keeps every line you drop in {ARCHIVE}, dated.
 2. The open list: close what the day settled, saying how; update what changed; add what the day left open (a commitment {name} took, something waiting). Leave alone what the day did not touch.{begins}
-3. Durable preferences and proposals the user turned down, shown by the day: note them in MEMORY.md, dated, with the user's words as below. Infer nothing beyond their words."
+3. Durable preferences and proposals the user turned down, shown by the day: note them in MEMORY.md, dated, with the user's words as below. Infer nothing beyond their words.
+
+A part of what was said may be in these files already, or be settled since: write nothing twice, and leave what a later note says."
     )
 }
 

@@ -208,7 +208,7 @@ impl Extensions {
         if is_wide {
             chosen = form.tabs_end((&mut right, row.center().y), words.say(SHOW), &filters, self.filter);
         }
-        let field = Field { hint: words.say(SEARCH), stays: true, ..Field::default() };
+        let field = Field { hint: words.say(SEARCH), stays: true, sign: Some(icon::SEARCH), ..Field::default() };
         form.write(row.with_max_x(right), words.say(SEARCH), "", field);
         form.ui.add_space(if is_wide { 16.0 } else { 12.0 });
         if !is_wide {

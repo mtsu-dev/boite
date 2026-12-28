@@ -5,12 +5,13 @@
 use crate::{
     error::Result,
     goals, messages,
+    mochis::{self, Source},
     store::{Db, Document, Tx},
-    team,
+    talk, team,
     timers::{self, Timer},
     turns, words,
 };
-use agents::Background;
+use agents::{Background, Command};
 use api::{
     MessageId, ThreadId, TurnId,
     messages::{Head, MessageState, Part, Role, Text},
@@ -18,11 +19,11 @@ use api::{
         BackgroundChanged, BackgroundEnd, BackgroundRecord, BackgroundState, BackgroundTask, BackgroundWork,
         Interruption, Thread,
     },
-    turns::{Turn, TurnStatus},
+    turns::{Operation, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{slice, time::Duration};
 
 /// How many of those that ended are remembered.
 const KEPT: usize = 100;
@@ -181,6 +182,16 @@ fn wakes(tx: &mut Tx, thread: ThreadId, left: &[BackgroundRecord]) -> Result<()>
     team::wakes_by(tx, thread, at)
 }
 
+/// The same where nobody was there to see that end: it came under a turn that says nothing of the task, or under
+/// another core, whose agent may be `gone` as well.
+pub fn rested(tx: &mut Tx, thread: ThreadId, gone: bool) -> Result<()> {
+    if tx.get::<Thread>(thread)?.wake.is_some() || !running(tx, thread)?.is_empty() {
+        return Ok(());
+    }
+    wakes(tx, thread, &[])?;
+    if gone { timers::hasten(tx, &Timer::Woken(thread), tx.now) } else { Ok(()) }
+}
+
 /// What a turn had left running that ended since without being done, and what became of it.
 pub fn left_by(db: &Db, turn: &Turn) -> Result<Option<(String, Interruption)>> {
     let mut left = ended(db, turn.thread_id)?;
@@ -293,14 +304,59 @@ fn owe(tx: &mut Tx, thread: ThreadId, text: String, shown: Option<(i64, String)>
 
 /// The prompt that waits for another process of the agent was written before this was known.
 fn tell_waiting(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let Some((seq, mut command, turn)) = waiting(tx, thread)? else { return Ok(()) };
+    if turns::says_loss(tx, &turn, &mut command)? { write(tx, seq, &command) } else { Ok(()) }
+}
+
+fn waiting(tx: &Tx, thread: ThreadId) -> Result<Option<(i64, Command, Turn)>> {
     let sql = "SELECT seq, data FROM commands WHERE thread = ?1 AND data LIKE '{\"Prompt\"%' ORDER BY seq LIMIT 1";
     let waiting = tx.all(sql, [thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?.pop();
-    let (Some((seq, data)), Some(turn)) = (waiting, turns::running(tx, thread)?) else { return Ok(()) };
-    let mut command = serde_json::from_str(&data)?;
-    if turns::says_loss(tx, &turn, &mut command)? {
-        tx.execute("UPDATE commands SET data = ?1 WHERE seq = ?2", (serde_json::to_string(&command)?, seq))?;
-    }
+    let (Some((seq, data)), Some(turn)) = (waiting, turns::running(tx, thread)?) else { return Ok(None) };
+    Ok(Some((seq, serde_json::from_str(&data)?, turn)))
+}
+
+fn write(tx: &mut Tx, seq: i64, command: &Command) -> Result<()> {
+    tx.execute("UPDATE commands SET data = ?1 WHERE seq = ?2", (serde_json::to_string(command)?, seq))?;
     Ok(())
+}
+
+/// These ended, and the process that was about to read it is gone. The next one does, once: in the prompt that waits for
+/// it, else in a turn of its own, or with the next prompt when nothing may begin one now.
+pub fn hand_on(tx: &mut Tx, thread: ThreadId, records: &[BackgroundRecord]) -> Result<()> {
+    let named = records.iter().map(|record| {
+        let how = match record.state {
+            BackgroundState::Completed => "completed",
+            BackgroundState::Error => "failed",
+            BackgroundState::Cancelled => "cancelled",
+            BackgroundState::Running | BackgroundState::Ended => "ended",
+        };
+        format!(" \"{}\" ({how}).", words::cut(&words::line(&names(slice::from_ref(record))), LONGEST))
+    });
+    let named = named.collect::<String>();
+    let text =
+        format!("[Boite: background work of yours ended while your session was replaced.{named} Check its result.]");
+    if turns::active(tx, thread)?.is_empty()
+        && !talk::is_held(tx, thread)?
+        && !mochis::holds(tx, thread, Source::Background)?
+    {
+        return turns::go_on(tx, thread, Operation::Background, text, "Background work finished");
+    }
+    // Said in that turn whatever it is about, or its agent would wait for an end that nobody tells it.
+    if let Some((seq, Command::Prompt(mut prompt), turn)) = waiting(tx, thread)?
+        && !messages::is_command(&prompt.text)
+    {
+        prompt.text = format!("{text}\n\n{}", prompt.text);
+        write(tx, seq, &Command::Prompt(prompt))?;
+        let mut lost = Lost::of(tx, thread)?;
+        lost.losses.push(Loss { text, shown: None, said: Some(turn.id), again: None });
+        return lost.put(tx, thread);
+    }
+    leave(tx, thread, &text)
+}
+
+/// Whether the prompt of this turn says something of it already, and says it again when it is told again.
+pub fn is_told_in(db: &Db, turn: &Turn) -> Result<bool> {
+    Ok(Lost::of(db, turn.thread_id)?.losses.iter().any(|loss| loss.said == Some(turn.id)))
 }
 
 /// What the prompt of this turn has to say of it.

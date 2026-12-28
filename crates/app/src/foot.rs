@@ -35,7 +35,7 @@ const CLEAR: Text = Text(
 pub fn show(ui: &Ui, view: &View, (place, sidebar): (Rect, &mut Sidebar), rows: &[Row], orders: &mut Vec<Order>) {
     let (needs, works, agents) = rows.iter().fold((0, 0, 0), |(needs, works, agents), row| {
         let of = |is| usize::from(is);
-        (needs + of(row.needs()), works + of(row.state.is_busy()), agents + row.crew + row.asking)
+        (needs + of(row.needs()), works + of(row.state.is_busy()), agents + row.crew)
     });
     let mochis = || view.machines.stores().flat_map(|(_, store)| &store.mochis);
     let works = works + mochis().filter(|mochi| mochi.state.is_busy()).count();
@@ -44,6 +44,7 @@ pub fn show(ui: &Ui, view: &View, (place, sidebar): (Rect, &mut Sidebar), rows: 
     if pressed.clicked() {
         orders.push(to_activity(view));
     }
+    crate::pan::keeps(&pressed);
     if pressed.clicked_by(PointerButton::Middle) {
         orders.extend(activity::clear(rows.iter()));
     }
@@ -71,8 +72,10 @@ fn waiting(ui: &Ui, view: &View, place: Rect, needs: usize) -> Response {
         let at = pressed.rect.center() + vec2(8.0, -8.0);
         let ground = match on {
             true => theme.active,
-            false if pressed.hovered() => theme.hover,
-            false => theme.seen(ui.ctx(), Ground::Frame, at),
+            false => {
+                let frame = theme.seen(ui.ctx(), Ground::Frame, at);
+                frame.lerp_to_gamma(frame.blend(theme.hover), crate::motion::lit(ui.ctx(), pressed.id))
+            }
         };
         ui.painter().circle_filled(at, 5.0, ground);
         ui.painter().circle_filled(at, 3.0, theme.accent);
@@ -193,10 +196,11 @@ fn gear(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) -> Rect {
     let (set, theme) = (view.set, view.set.theme);
     let gear = Rect::from_center_size(at, Vec2::splat(TALL));
     let name = set.words.say(SETTINGS);
+    let hint = view.store.chords.hint(name, "settings", set.words.french);
     if matches!(view.shown, Shown::Settings(_)) {
         chosen(ui, theme, gear);
     }
-    if press(ui, Id::unique("settings"), gear, name, Look::Bare, theme).on_hover_text(name).clicked() {
+    if press(ui, Id::unique("settings"), gear, name, Look::Bare, theme).on_hover_text(hint).clicked() {
         // They open on this computer, and a person who is there already stays on the machine they chose.
         let order = Order::Setting(Page::Home, None);
         orders.push(if matches!(view.shown, Shown::Settings(_)) { order } else { order.on(HOME) });

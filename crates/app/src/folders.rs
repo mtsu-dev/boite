@@ -37,7 +37,7 @@ impl Folders {
     /// Draws it over the window. Says whether it stays.
     pub fn show(&mut self, ui: &Ui, view: &View, orders: &mut Vec<Order>) -> bool {
         let (set, theme) = (view.set, view.set.theme);
-        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.surface_2);
+        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.overlay());
         let mut chosen = false;
         let shown = Modal::new(Id::unique("folders")).frame(frame).show(ui.ctx(), |ui| {
             let area = ui.allocate_response(SIZE, Sense::hover()).rect;

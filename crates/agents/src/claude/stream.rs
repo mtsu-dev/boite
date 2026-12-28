@@ -213,9 +213,12 @@ impl Claude {
         let added = turn.added.remove(id);
         if turn.swaps && !turn.interrupted && state == "cancelled" {
             // It is told to the one that goes on.
-            added.into_iter().for_each(|message| out.event(Event::Untold(message)));
+            added.iter().copied().for_each(|message| out.event(Event::Untold(message)));
         }
         turn.busy |= state == "started";
+        if state == "started" {
+            added.into_iter().for_each(|message| out.event(Event::Taken(message)));
+        }
         // Stopped before it began: no result comes for that.
         if turn.waiting.is_empty() && !turn.busy {
             self.end(Outcome::Stopped, out);

@@ -9,9 +9,16 @@ use std::{
 };
 
 /// How long after each other a service that is not there is looked for again: a window that opens with the session of a
-/// person can be there before it.
-const WAITS: [Duration; 4] =
-    [Duration::from_secs(1), Duration::from_secs(4), Duration::from_secs(15), Duration::from_secs(40)];
+/// person can be there before it, and some desktops start theirs again now and then. A minute in all, and never much
+/// longer after it came than it took to come.
+const WAITS: [Duration; 6] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+];
 
 #[cfg(target_os = "linux")]
 #[path = "system/linux.rs"]
@@ -58,7 +65,7 @@ enum Came {
 
 /// Until the window goes. The service is looked for again at each errand while there is none.
 fn run<S: Shows>(errands: &Receiver<Errand>, hears: &Hears, waits: &[Duration], mut reach: impl FnMut() -> Option<S>) {
-    let (mut service, mut waits) = (None, waits.iter());
+    let (mut service, mut left) = (None, waits.iter());
     let mut does = |errand: &Errand| {
         // One that went away since may have come back.
         let mut came = Came::Nobody;
@@ -81,10 +88,14 @@ fn run<S: Shows>(errands: &Receiver<Errand>, hears: &Hears, waits: &[Duration], 
         let mut came = does(&errand);
         while came == Came::Nobody
             && matches!(errand, Errand::Show(_))
-            && let Some(wait) = waits.next()
+            && let Some(wait) = left.next()
         {
             thread::sleep(*wait);
             came = does(&errand);
+        }
+        if came != Came::Nobody {
+            // It is there, so one that goes away later is waited for as long as this one.
+            left = waits.iter();
         }
         // One notice that is refused says nothing of the next.
         if came == Came::Nobody && matches!(errand, Errand::Show(_) | Errand::Try) {
@@ -110,9 +121,12 @@ fn clean(notice: Notice) -> Notice {
 mod tests {
     use super::*;
     use crate::app::{HOME, Shown};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering::Relaxed},
+    use std::{
+        mem,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering::Relaxed},
+        },
     };
 
     /// Shows all but what has this title.
@@ -157,6 +171,31 @@ mod tests {
         assert_eq!((shown.len(), unable), (1, 0));
         assert_eq!(done(usize::MAX, vec![notice("First", "")]).1, 1, "nobody ever came");
         assert_eq!(done(usize::MAX, vec![Errand::Try]).1, 1, "who turns them on hears it at once");
+    }
+
+    /// Shows one, and is gone.
+    struct Restarts(Sender<Notice>, bool);
+
+    impl Shows for Restarts {
+        fn run(&mut self, errand: &Errand) -> Option<()> {
+            let Errand::Show(notice) = errand else { return None };
+            (!mem::replace(&mut self.1, true)).then(|| self.0.send(notice.clone()).unwrap())
+        }
+    }
+
+    #[test]
+    fn a_service_that_restarts_each_day_is_waited_for_each_time() {
+        let ((way, errands), (shows, shown)) = (channel(), channel());
+        (0..9).for_each(|_| way.send(notice("Again", "")).unwrap());
+        drop(way);
+        let hears: Hears = Arc::new(|_| panic!("it came back every time"));
+        let mut looks = 0;
+        run(&errands, &hears, &[Duration::ZERO; 3], || {
+            looks += 1;
+            (looks % 4 == 0).then(|| Restarts(shows.clone(), false))
+        });
+        drop(shows);
+        assert_eq!(shown.iter().count(), 9);
     }
 
     #[test]

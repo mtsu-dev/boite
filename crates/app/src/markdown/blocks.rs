@@ -3,6 +3,7 @@
 use super::{ITEM_GAP, Reader, is_inline, plain};
 use crate::{
     app::Order,
+    lit::Ends,
     sheet::{Act, Setter, Sheet},
     texts::COPY,
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
@@ -10,8 +11,11 @@ use crate::{
 };
 use egui::{Align2, Color32, Pos2, Rect, Vec2, pos2, vec2};
 use pulldown_cmark::{Alignment, Event, Tag, TagEnd};
+use std::rc::Rc;
 
 const INDENT: f32 = 24.0;
+/// How many rows of a large table are drawn or left out together.
+const TOGETHER: usize = 50;
 
 impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
     pub(super) fn list(&mut self, first: Option<u64>, width: f32, lists: usize) -> Sheet {
@@ -133,10 +137,16 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
             }
         }
         let (mut sheet, mut top, last) = (Sheet::default(), 0.0, rows.len().saturating_sub(1));
-        for (number, row) in rows.iter().enumerate() {
+        // Rows are drawn by the group: of a table of thousands only those in sight are.
+        let (mut whole, groups) = (Sheet::default(), rows.len() > 2 * TOGETHER);
+        for (number, row) in rows.iter_mut().enumerate() {
             let height = row.iter().map(|cell| cell.size.y).fold(LINE, f32::max) + 12.0;
             let mut left = 0.0;
-            for (column, cell) in row.iter().enumerate().take(sides.len()) {
+            let end = row.len().min(sides.len()).saturating_sub(1);
+            for (column, cell) in row.iter_mut().enumerate().take(sides.len()) {
+                if column < end {
+                    cell.ends(Ends::Cell);
+                }
                 let room = widths[column] - cell.size.x - 10.0;
                 let by = match sides[column] {
                     Alignment::Right => room,
@@ -152,6 +162,15 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
                 sheet.fill(line, 0, theme.border, Color32::TRANSPARENT);
                 top += 1.0;
             }
+            if groups && (number % TOGETHER == TOGETHER - 1 || number == last) {
+                let mut group = std::mem::take(&mut sheet);
+                group.size.y = std::mem::take(&mut top);
+                let above = whole.size.y;
+                whole.part(Rc::new(group), vec2(0.0, above));
+            }
+        }
+        if groups {
+            return whole;
         }
         sheet.size.y = top;
         sheet

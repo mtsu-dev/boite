@@ -112,6 +112,8 @@ export interface CoreInfo {
     archivedThreads?: boolean;
     /** `Settings.transcriptStorage.unlinked`: sessions no conversation uses are compacted by themselves. */
     unlinkedSessions?: boolean;
+    /** `Settings.resumeAfterAbsence`: the owner says how long an outage may last for what it cut to go on by itself. */
+    resumeAfterAbsence?: boolean;
     /** `threads.search` searches the text of conversations on this machine. */
     messageSearch?: boolean;
     /** `threads.subscribe` and an opening `threads.get` take `channels`: a client leaves live command output, or more, on the core. */

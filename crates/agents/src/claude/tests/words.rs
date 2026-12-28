@@ -95,6 +95,7 @@ fn a_failure_without_a_code_is_read_from_its_words() {
     assert_eq!(failed("API Error: 529 Overloaded").0, Failure::Busy);
     assert_eq!(failed("API Error: 401 no").0, Failure::SignedOut);
     assert_eq!(failed("OAuth token has expired").0, Failure::SignedOut);
+    assert_eq!(failed("API Error: 402 upstream API budget exhausted").0, Failure::Unpaid);
     assert_eq!(failed("It broke."), (Failure::Other, "It broke.".into()));
     assert_eq!(fails([], json!({ "subtype": "error_max_turns" })), (Failure::Other, "error_max_turns".into()));
     // The end calls itself a success, and the answer was an error.
@@ -110,7 +111,7 @@ fn it_may_die_right_after_it_said_why() {
     assert!(talk.does(|codec, out| codec.dies("", out)).0.is_empty(), "it said nothing yet");
     talk.reads([refused("billing_error", "Pay first.")]);
     let message = "Claude reported a billing problem on this account. Pay first.".into();
-    let failed = Outcome::Failed { why: Failure::Other, message };
+    let failed = Outcome::Failed { why: Failure::Unpaid, message };
     assert_eq!(talk.does(|codec, out| codec.dies("", out)).0.pop(), Some(Event::Done(failed)));
 }
 

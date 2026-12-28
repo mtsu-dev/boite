@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -12,7 +12,9 @@ test('the CLI names each em dash in a tracked text file, whatever its working-tr
     writeFileSync(join(root, 'clean.md'), 'Ready: go, "Done \\u2014" and \u2013 en dash\n');
     writeFileSync(join(root, 'image.bin'), Buffer.concat([Buffer.from([0x89, 0, 1]), Buffer.from('\u2014')]));
     writeFileSync(join(root, 'untracked.md'), 'Ready \u2014 go\n');
-    git('add', 'clean.md', 'image.bin');
+    mkdirSync(join(root, 'vendor'));
+    writeFileSync(join(root, 'vendor', 'theirs.rs'), '// Ready \u2014 go\n');
+    git('add', 'clean.md', 'image.bin', 'vendor');
     expect(run().exitCode).toBe(0);
     writeFileSync(join(root, 'doc.md'), 'Title\nReady \u2014 go \u2014\n');
     // Git stores this file as UTF-8 and checks it out as UTF-16LE with a BOM.
@@ -25,7 +27,7 @@ test('the CLI names each em dash in a tracked text file, whatever its working-tr
     expect(errors).toContain('doc.md:2:7: no-em-dash');
     expect(errors).toContain('doc.md:2:14: no-em-dash');
     expect(errors).toContain('run.ps1:1:15: no-em-dash');
-    for (const file of ['clean.md', 'image.bin', 'untracked.md']) expect(errors).not.toContain(file);
+    for (const file of ['clean.md', 'image.bin', 'untracked.md', 'theirs.rs']) expect(errors).not.toContain(file);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

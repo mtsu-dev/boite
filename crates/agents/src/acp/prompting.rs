@@ -270,6 +270,8 @@ pub fn failure(fault: &Fault) -> Outcome {
     let why = match (fault.code, fault.data["status"].as_u64()) {
         _ if limit["resetsIn"].is_i64() => Failure::LimitFor { millis: limit["resetsIn"].as_i64().unwrap_or_default() },
         _ if limit.is_object() => Failure::Limit { resets_at: limit["resetsAt"].as_i64() },
+        // Before the code of a sign-in, which some send with every refusal of a provider.
+        (_, Some(402)) => Failure::Unpaid,
         (-32000, _) | (_, Some(401)) => Failure::SignedOut,
         (_, Some(429 | 500..=599)) => Failure::Busy,
         _ => Failure::Other,

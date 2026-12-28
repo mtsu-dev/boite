@@ -3,7 +3,7 @@
 
 mod keywords;
 
-use crate::{store::Store, texts};
+use crate::{numbered, store::Store, texts};
 use api::{
     messages::Text,
     references::{Mention, PreviewReference},
@@ -35,6 +35,8 @@ pub struct Points {
     text: String,
     /// The words an agent acts on are in colours.
     lit: bool,
+    /// How many pictures go with it: `[Image 1]` is one of them.
+    pictures: usize,
 }
 
 fn long(text: &str) -> usize {
@@ -120,6 +122,7 @@ pub fn paint(text: &str, points: &Points, format: &TextFormat, ink: Color32, wid
     };
     let places = points.all.iter().filter_map(|one| one.mention).map(|place| byte(place.start)..byte(place.end));
     let mut places: Vec<Range<usize>> = places.filter(|place| text[place.start..].starts_with('@')).collect();
+    places.extend(numbered::tokens(text, points.pictures).into_iter().map(|token| token.at));
     places.sort_by_key(|place| place.start);
     let wrap = TextWrapping::wrap_at_width(width);
     let mut from = command(text).map_or(0, str::len);
@@ -144,6 +147,21 @@ pub fn command(text: &str) -> Option<&str> {
     matches!(said, "/goal" | "/loop").then_some(said)
 }
 
+/// The text with other numbers in the names of its pictures: `to` has the new one of each, and the name of one that it has
+/// nothing for goes. What the text names of pages stays among its words, which move when a number is longer.
+pub fn renumber(all: &mut [PreviewReference], text: &str, count: usize, to: impl Fn(usize) -> Option<usize>) -> String {
+    let mut whole = text.to_string();
+    for numbered::Token { at, number } in numbered::tokens(text, count).into_iter().rev() {
+        let now = to(number).map(numbered::name).unwrap_or_default();
+        let (end, new, old) = (long(&text[..at.end]) as u32, now.len() as u32, at.len() as u32);
+        for place in all.iter_mut().filter_map(|one| one.mention.as_mut()).filter(|place| place.start >= end) {
+            *place = Mention { start: place.start + new - old, end: place.end + new - old };
+        }
+        whole.replace_range(at, &now);
+    }
+    whole
+}
+
 impl Points {
     pub fn of(all: Vec<PreviewReference>) -> Self {
         Self { all, ..Self::default() }
@@ -152,6 +170,12 @@ impl Points {
     /// Those of a prompt that this agent has on this model.
     pub fn read_by(mut self, store: &Store, provider: &str, model: Option<&str>) -> Self {
         self.lit = keywords::work(store, provider, model);
+        self
+    }
+
+    /// Those of a prompt that goes with so many pictures.
+    pub const fn with(mut self, pictures: usize) -> Self {
+        self.pictures = pictures;
         self
     }
 
@@ -189,6 +213,13 @@ impl Points {
         let (from, old) = (long(&text[..start]), long(&self.text[start..self.text.len() - end]));
         self.moved(from..from + old, long(&text[start..text.len() - end]));
         self.text = text.into();
+    }
+
+    /// Follows the text as [`renumber`] leaves it.
+    pub fn renumbered(&mut self, text: &str, count: usize, to: impl Fn(usize) -> Option<usize>) -> String {
+        self.follow(text);
+        self.text = renumber(&mut self.all, text, count, to);
+        self.text.clone()
     }
 
     /// Something this long came in the place of these letters.
@@ -295,7 +326,7 @@ mod tests {
 
         text = format!("  {text}");
         points.follow(&text);
-        let mut first = Points { all: points.leave(&text), text: text.trim().into(), lit: false };
+        let mut first = Points { all: points.leave(&text), text: text.trim().into(), lit: false, pictures: 0 };
         assert_eq!(named(&first, text.trim()), ["@a"]);
         let whole = format!("@a that\n{}", text.trim());
         let mut before = one("c", "a");
@@ -303,6 +334,18 @@ mod tests {
         first.before(vec![before], &whole);
         assert_eq!(named(&first, &whole), ["@a", "@a"]);
         assert!(first.all()[1].mention.unwrap().start == 8);
+    }
+
+    #[test]
+    fn a_name_follows_the_numbers_of_the_pictures_before_it() {
+        let mut points = Points::default();
+        let mut text = String::from("[Image 9] and");
+        points.put(&mut text, 10, one("a", "Buy")).unwrap();
+        assert_eq!(text, "[Image 9] @Buy and");
+        let now = points.renumbered(&text, 9, |number| Some(number + 1));
+        assert_eq!((&*now, named(&points, &now)), ("[Image 10] @Buy and", vec!["@Buy".into()]));
+        let now = points.renumbered(&now, 10, |_| None);
+        assert_eq!((&*now, named(&points, &now)), (" @Buy and", vec!["@Buy".into()]));
     }
 
     #[test]

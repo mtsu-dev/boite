@@ -6,7 +6,7 @@ use crate::{
     form::{CONTROL, Field, Form, LINE, TEXT_HEAD, button, button_wide},
     menu,
     sheet::{Look, press, spinner},
-    texts::{ADD, DOWNLOAD, MEGA, REMOVE, Text},
+    texts::{ADD, DOWNLOAD, MEGA, REMOVE, REMOVE_ONE, Text},
     theme::{Face, TEXT_META, Theme, icon},
     words::Words,
 };
@@ -32,7 +32,6 @@ const COHERE: Text = Text(
     "14 langues\u{a0}: celle choisie dans Langue plus haut, sinon celle de l'app",
 );
 const DOWNLOADING: Text = Text("Downloading", "Téléchargement");
-const REMOVE_ONE: Text = Text("Remove {}", "Supprimer {}");
 const FREES: Text = Text("This frees {}.", "Cela libère {}.");
 const COMES_AGAIN: Text =
     Text("Using it again means downloading it again.", "Pour le réutiliser, il faudra le télécharger de nouveau.");
@@ -91,6 +90,9 @@ pub fn about(words: &Words, model: &Model) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
+/// What a sign takes before the name of a button.
+const SIGN: f32 = 20.0;
+
 /// Whether the core would look at what is there: the rule is its own.
 fn leads(link: &str) -> bool {
     let whole = link.len() <= 2048 && !link.contains(char::is_whitespace);
@@ -118,7 +120,7 @@ impl Models {
         if old.iter().any(|model| is_on(model)) {
             form.begin_open(words.say(ADVANCED));
         }
-        if !form.unfold(words.say(ADVANCED)) {
+        if !form.folds(words.say(ADVANCED), "") {
             return;
         }
         old.into_iter().for_each(|model| self.row(form, status, (model, is_on(model)), to));
@@ -139,8 +141,9 @@ impl Models {
         let leaves = model.installed && self.leaving.as_ref() == Some(&model.id);
         let does = words.say(if model.installed { REMOVE } else { DOWNLOAD });
         let wide = button_wide(set, does);
+        // The one that brings it has a sign before its name.
         let end = if !model.installed {
-            wide
+            wide + SIGN
         } else if leaves {
             40.0 + wide
         } else {
@@ -194,8 +197,11 @@ impl Models {
                 self.leaving = None;
                 form.orders.push(Order::change::<Uninstall>(UninstallParams { model: Some(model.id.clone()) }));
             }
-        } else if may(form, place, !busy, (&model.id, does), Look::Bare) {
-            takes = true;
+        } else {
+            form.part(("brings", &model.id), !busy, |form| {
+                let mut right = place.right();
+                takes |= form.end(&mut right, place.center().y, (Some(icon::DOWNLOAD), does), Look::Bare).clicked();
+            });
         }
         if takes && model.installed {
             (to.model, to.model_path) = (model.id.clone(), String::new());

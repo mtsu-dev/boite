@@ -42,6 +42,26 @@ fn a_person_changes_what_waits_and_what_was_written_stays() {
 }
 
 #[test]
+fn what_is_sent_to_an_agent_at_work_waits_until_it_reads_it() {
+    let Some(core) = Core::start("unread") else { return };
+    // A call is over, and the next one runs for long.
+    core.conversation("A long one", "[tool:1] Then\n[tool:600000]");
+    let mut window = core.window();
+    window.click("A long one");
+    window.see("Stop");
+    window.see("Then");
+    window.write("First of all");
+    window.see("Edit this waiting message: First of all");
+    window.write("Then this");
+    window.see("Edit this waiting message: Then this");
+    window.see("Edit this waiting message: First of all");
+    // Another window has it as it is too, from its start.
+    let mut other = core.window();
+    other.see("Edit this waiting message: First of all");
+    other.see("Edit this waiting message: Then this");
+}
+
+#[test]
 fn the_enter_of_an_input_method_does_not_send() {
     let Some(core) = Core::start("letters") else { return };
     core.conversation("In Vietnamese", "First");
@@ -62,6 +82,34 @@ fn the_enter_of_an_input_method_does_not_send() {
     assert_eq!(written.as_deref(), Some("đi"), "it is chosen, and still in the box");
     window.harness.key_press(Key::Enter);
     window.until("the answer", |window| window.query_all_by_label_contains("đi").count() > 1);
+}
+
+#[test]
+fn an_undo_never_brings_in_the_text_of_another_conversation() {
+    let Some(core) = Core::paced("undo-apart", 0) else { return };
+    for title in ["The shed", "The bikes"] {
+        core.rests(core.conversation(title, "Ready"));
+    }
+    let mut window = core.window();
+    let written = |window: &Window| window.harness.get_by_role(Role::MultilineTextInput).value().unwrap_or_default();
+    window.click("The shed");
+    window.at_the_box();
+    for text in ["Paint it", " in blue"] {
+        window.harness.event(Event::Text(text.into()));
+        // Longer than what an undo takes as one change.
+        window.wait();
+    }
+    window.click("The bikes");
+    window.at_the_box();
+    window.wait();
+    window.key(Modifiers::COMMAND, Key::Z);
+    window.wait();
+    assert_eq!(written(&window), "", "that was for the other one");
+    window.click("The shed");
+    window.until("what was written there", |window| {
+        let value = window.query_by_role(Role::MultilineTextInput).and_then(|text| text.value());
+        value.as_deref() == Some("Paint it in blue")
+    });
 }
 
 fn key(key: Key) -> Event {
@@ -94,10 +142,15 @@ fn a_person_sends_files_and_a_command() {
     window.see("large.bin");
 }
 
-/// Drops a file of the project on the window.
-pub fn give(window: &mut Window, core: &Core, name: &str) {
+/// Drops a file of the project on the window, in one frame.
+pub fn throw(window: &mut Window, core: &Core, name: &str) {
     window.harness.input_mut().dropped_files.push(Arc::new(Dropped(core.folder.join("site").join(name))));
     window.harness.step();
+}
+
+/// The same, and waits until it is there.
+pub fn give(window: &mut Window, core: &Core, name: &str) {
+    throw(window, core, name);
     window.see(&format!("Remove {name}"));
 }
 
@@ -297,5 +350,41 @@ fn what_is_under_the_box_stands_apart_however_narrow_the_window_is() {
             let (left, right) = (place(two[0]).right(), place(two[1]).left());
             assert!(left <= right, "{wide} wide: {} ends at {left}, {} begins at {right}", two[0], two[1]);
         }
+    }
+}
+
+/// A tall text puts the top of the box far from the row under it.
+#[test]
+fn a_card_stands_right_over_its_control_however_tall_the_box_is() {
+    let Some(core) = Core::paced("over-control", 0) else { return };
+    core.conversation("A long prompt", "Hello");
+    let mut window = core.window();
+    window.click("A long prompt");
+    window.see("Hello");
+    let cards =
+        [("Permission: Ask first", Role::RadioButton, "Edit freely"), ("Add to the message", Role::Button, "Commands")];
+    // From a line of the card to the control that opened it.
+    let apart = |window: &mut Window| {
+        cards.map(|(control, kind, inside)| {
+            window.click(control);
+            window.until(inside, |window| window.query_by_role_and_label(kind, inside).is_some());
+            window.wait();
+            let control = window.harness.get_by_role_and_label(Role::Button, control).rect();
+            let line = window.harness.get_by_role_and_label(kind, inside).rect();
+            window.harness.key_press(Key::Escape);
+            window.harness.step();
+            window.gone(inside);
+            control.top() - line.bottom()
+        })
+    };
+    let tall = |window: &Window| window.harness.get_by_role(Role::MultilineTextInput).rect().height();
+    let (short, before) = (apart(&mut window), tall(&window));
+    let words = "A few words that fill the line of the box. ".repeat(30);
+    window.harness.get_by_role(Role::MultilineTextInput).type_text(&words);
+    window.wait();
+    assert!(tall(&window) > before + 60.0, "{} after {before}", tall(&window));
+    let long = apart(&mut window);
+    for (short, long) in short.into_iter().zip(long) {
+        assert!(short >= 0.0 && (short - long).abs() < 1.0, "{long} over the control, and {short} in a small box");
     }
 }

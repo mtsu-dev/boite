@@ -101,7 +101,7 @@ pub fn tell(set: &Setter, thread: &Thread, row: &Row) -> String {
         told.push('\n');
         told.push_str(&line);
     }
-    for (count, asks) in [(row.crew, false), (row.asking, true)] {
+    for (count, asks) in [(row.crew - row.asking, false), (row.asking, true)] {
         if count > 0 {
             told.push('\n');
             told.push_str(&set.words.crew(count, asks));

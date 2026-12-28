@@ -14,10 +14,10 @@ use crate::{
     asks::ASKED_BY,
     form::{CONTROL, button, button_wide, named},
     link::Link,
-    menu,
+    lit, menu,
     sheet::{Look, meta},
     store::{News, Store},
-    texts::{DECLINE, FOLD_QUESTION, OPEN, Text, UNFOLD_QUESTION},
+    texts::{DECLINE, FOLD_QUESTION, NEXT_QUESTION, OPEN, PREVIOUS_QUESTION, Text, UNFOLD_QUESTION},
     theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
     tip,
 };
@@ -41,8 +41,6 @@ const SIZE: Text = Text("{} of {max} KiB", "{} sur {max} Kio");
 const TOO_LONG: Text =
     Text("Too long by {} bytes: {max} KiB at most", "Trop long de {} octets\u{a0}: {max} Kio au plus");
 const PLACE: Text = Text("Question {} of {all}", "Question {} sur {all}");
-const BEFORE: Text = Text("Previous question", "Question précédente");
-const AFTER: Text = Text("Next question", "Question suivante");
 /// The largest value the core takes, in bytes.
 const LARGEST: usize = 16 << 10;
 const PAD: f32 = 14.0;
@@ -127,7 +125,7 @@ pub fn hear(store: &mut Store, card: &mut Card, heard: Heard) -> bool {
 /// The cards of a conversation, then those of its subagents, that a person can still answer.
 fn cards(store: &Store, thread: ThreadId) -> Vec<&SecretRequest> {
     let now = Time::now().0;
-    let own = |asked: &&SecretRequest| asked.expires_at.0 > now && store.root(asked.thread_id) == thread;
+    let own = |asked: &&SecretRequest| asked.expires_at.0 > now && store.is_under(asked.thread_id, thread);
     let mut cards: Vec<_> = store.secrets.iter().filter(own).collect();
     cards.sort_by_key(|asked| asked.thread_id != thread);
     cards
@@ -247,7 +245,7 @@ impl Card {
         }
         let room = Rect::from_min_size(pos2(place.left() + PAD, top), vec2(width + 8.0, reason_tall));
         ui.scope_builder(UiBuilder::new().max_rect(room).id_salt(("reason", &asked.id)), |ui| {
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| ui.label(reason));
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| lit::label(ui, reason));
         });
         top += reason_tall + 10.0;
         self.write(ui, view, asked, Rect::from_min_size(pos2(room.left(), top), vec2(width, CONTROL)), orders);
@@ -309,7 +307,8 @@ impl Card {
         end.x -= 36.0;
         let said = words.fill(PLACE, at + 1).replace("{all}", &all.len().to_string());
         let said = meta(set, said, theme.muted);
-        let ways = [(icon::CHEVRON_RIGHT, AFTER, at + 1), (icon::CHEVRON_LEFT, BEFORE, at + all.len() - 1)];
+        let ways =
+            [(icon::CHEVRON_RIGHT, NEXT_QUESTION, at + 1), (icon::CHEVRON_LEFT, PREVIOUS_QUESTION, at + all.len() - 1)];
         for (nth, (sign, name, to)) in ways.into_iter().enumerate() {
             if menu::small(ui, set, self.field().with(nth), end, sign, words.say(name)).clicked() {
                 orders.push(Order::Secret(Wish::Show(all[to % all.len()].id.to_string())));

@@ -4,24 +4,32 @@ use super::{
     early::Early,
     instead::Instead,
     queue::{failed, ids},
+    undone::Past,
 };
 use crate::{
     app::Shown,
     files::File,
+    numbered,
     waiting::Wish,
     web::points::{self, Points},
 };
 use api::{
     MessageId, Time,
     composer::{Choice, Draft, Input, Named, Queued, Record, Value},
+    messages::Kind,
     references::PreviewReference,
 };
 use serde_json::Value as Any;
+use std::ops::Range;
 
 /// How long after the last letter it is written down, in seconds.
 const PAUSE: f64 = 0.6;
+/// How long nothing is written before what comes may take the box.
+const REST: f64 = 1.5;
 /// Where a draft says when it was begun.
 const CREATED: &str = "createdAt";
+/// Where a box says when what it holds was begun: a question that is older can be what it answers.
+const BEGAN: &str = "beganAt";
 
 /// The box of one conversation.
 #[derive(Default)]
@@ -30,6 +38,10 @@ pub struct Written {
     /// What the text names of pages of the web.
     pub points: Points,
     pub files: Vec<File>,
+    /// What an undo can bring back.
+    pub(super) undone: Vec<Past>,
+    /// All of them show, and not only those that fit on a line.
+    pub unfolded: bool,
     pub instead: Option<Instead>,
     /// The files that came with a prompt to be replaced, by their numbers.
     pub brought: Vec<u64>,
@@ -51,9 +63,13 @@ pub struct Written {
     pub(super) base: Option<Record>,
     /// When to write it down.
     pub(super) due: Option<f64>,
+    /// When the person last wrote here.
+    wrote: Option<f64>,
     pub(super) asked: bool,
     /// When something was first written here, for a draft: the list has the newest first.
     pub(super) since: i64,
+    /// When what is here was begun. Nothing for an empty box.
+    began: i64,
     /// Its files leave no trace either.
     pub private: bool,
     /// What is on its way to the core.
@@ -66,11 +82,35 @@ pub struct Written {
 
 impl Written {
     pub fn typed(&mut self, now: f64) {
-        self.due = Some(now + PAUSE);
+        (self.due, self.wrote) = (Some(now + PAUSE), Some(now));
         self.points.follow(&self.text);
         if self.since == 0 {
             self.since = Time::now().0;
         }
+        self.dates();
+    }
+
+    fn dates(&mut self) {
+        self.began = match self.began {
+            _ if self.is_empty() => 0,
+            0 => Time::now().0,
+            began => began,
+        };
+    }
+
+    /// When the person began what is here.
+    pub fn began(&self) -> Option<Time> {
+        (self.began != 0).then_some(Time(self.began))
+    }
+
+    /// Whether the core said what it has of this box, be it nothing.
+    pub fn is_heard(&self) -> bool {
+        self.base.is_some()
+    }
+
+    /// How long it takes, from `now`, for the person to have stopped writing here.
+    pub fn rest(&self, now: f64) -> f64 {
+        self.wrote.map_or(0.0, |wrote| (wrote + REST - now).max(0.0))
     }
 
     /// Nothing is written here, and nothing waits.
@@ -96,6 +136,12 @@ impl Written {
         self.text.trim().is_empty() && self.files.is_empty() && self.points.pins().next().is_none()
     }
 
+    /// What waits, in its order. While an agent is `at_work`, also what the core has yet to hear of: over a slow link that
+    /// is seconds, in which it would be nowhere.
+    pub fn waits(&self, at_work: bool) -> Vec<&Queued> {
+        self.queued.iter().chain(self.leaving.iter().filter(|_| at_work)).collect()
+    }
+
     /// Whether nothing waits here and nothing is replaced.
     pub fn is_free(&self) -> bool {
         self.queued.is_empty() && self.leaving.is_empty() && self.instead.is_none()
@@ -105,8 +151,10 @@ impl Written {
         self.text.clear();
         self.points.clear();
         self.files.clear();
+        self.undone.clear();
+        self.unfolded = false;
         self.brought.clear();
-        (self.instead, self.since) = (None, 0);
+        (self.instead, self.since, self.began) = (None, 0, 0);
         self.due = Some(0.0);
     }
 
@@ -118,10 +166,16 @@ impl Written {
 
     /// Empties the box: what was in it, to be sent.
     pub fn leave(&mut self) -> Queued {
+        let pictures = self.pictures();
         let attachments = self.files.drain(..).filter_map(|file| file.named()).collect();
-        (self.due, self.instead) = (Some(0.0), None);
-        let text = std::mem::take(&mut self.text);
+        (self.due, self.instead, self.began) = (Some(0.0), None, 0);
+        self.undone.clear();
+        let mut text = std::mem::take(&mut self.text);
         let points = self.points.leave(&text);
+        // Nothing but their names says no more than the pictures do.
+        if numbered::is_only(&text, pictures) {
+            text.clear();
+        }
         let mut item = item(text.trim().to_string(), attachments);
         if !points.is_empty() {
             item.more.insert(points::FIELD.into(), points::values(&points).into());
@@ -156,9 +210,70 @@ impl Written {
         self.due = Some(0.0);
     }
 
-    pub fn take_out(&mut self, file: u64) {
+    /// How many pictures go with it.
+    pub fn pictures(&self) -> usize {
+        self.files.iter().filter(|file| file.is_picture).count()
+    }
+
+    /// One of them, by the number that its name has.
+    pub fn picture(&self, number: usize) -> Option<&File> {
+        self.files.iter().filter(|file| file.is_picture).nth(number.checked_sub(1)?)
+    }
+
+    /// The number that the name of a file has, for a picture.
+    fn numbered(&self, file: u64) -> Option<usize> {
+        let at = self.files.iter().position(|one| one.number == file && one.is_picture)?;
+        Some(self.files[..=at].iter().filter(|file| file.is_picture).count())
+    }
+
+    /// Writes the name of a picture in the place of a part of the text. Returns where the caret goes.
+    pub fn name(&mut self, file: u64, at: Range<usize>) -> usize {
+        match self.numbered(file) {
+            Some(number) => numbered::insert(&mut self.text, at, number),
+            None => at.end,
+        }
+    }
+
+    /// Forgets the name of a file that is no picture any more, or goes. Returns where the caret goes from `caret`.
+    fn unname(&mut self, file: u64, caret: usize) -> usize {
+        let (count, number) = (self.pictures(), self.numbered(file));
+        number.map_or(caret, |number| numbered::forget(&mut self.text, count, number, caret))
+    }
+
+    pub fn take_out(&mut self, file: u64, caret: usize) -> usize {
+        let caret = self.unname(file, caret);
         self.files.retain(|one| one.number != file);
         self.typed(0.0);
+        caret
+    }
+
+    /// Whether a file is not what it looked like.
+    pub fn is_other(&self, file: u64, is_picture: bool) -> bool {
+        self.files.iter().any(|one| one.number == file && one.is_picture != is_picture)
+    }
+
+    /// Learns whether a file is a picture, now that it was read. Returns where the caret goes.
+    pub fn knows(&mut self, file: u64, is_picture: bool, caret: usize) -> usize {
+        let Some(at) = self.files.iter().position(|one| one.number == file && one.is_picture != is_picture) else {
+            return caret;
+        };
+        let caret = if is_picture {
+            // Those after it are one more.
+            let (count, before) = (self.pictures(), self.files[..at].iter().filter(|file| file.is_picture).count());
+            let next = |number| Some(if number > before { number + 1 } else { number });
+            numbered::follow(&mut self.text, count, caret, next)
+        } else {
+            self.unname(file, caret)
+        };
+        self.files[at].is_picture = is_picture;
+        if is_picture { self.name(file, caret..caret) } else { caret }
+    }
+
+    /// Puts files before those that are here, whose names follow.
+    pub fn bring(&mut self, files: Vec<File>) {
+        let (count, more) = (self.pictures(), files.iter().filter(|file| file.is_picture).count());
+        self.text = numbered::again(&self.text, count, |number| Some(number + more));
+        drop(self.files.splice(0..0, files));
     }
 
     pub fn isolate(&mut self, on: bool) {
@@ -205,12 +320,15 @@ impl Written {
         };
         self.points.before(points, &self.text);
         self.due = Some(0.0);
+        self.dates();
     }
 
     pub fn back(&mut self, item: Queued) {
         self.answers = false;
+        // One that waited and was erased here waits again, before anything else is here.
+        self.part();
+        self.bring(item.attachments.into_iter().map(File::known).collect());
         self.restores(&item.text, points::read(&item.more));
-        self.files.extend(item.attachments.into_iter().map(File::known));
     }
 
     fn drop(&mut self, id: &str) {
@@ -292,6 +410,37 @@ impl Written {
         self.named().map(|file| file.asset_id).collect()
     }
 
+    /// Takes the files of a record in the order they have there, unless other ones were given or taken out here since:
+    /// `merges` says so. Those that are not with the core yet come after. Returns which one here is each picture of it.
+    fn gather(&mut self, now: &[Named], merges: bool) -> Vec<Option<u64>> {
+        let (mut gone, mut theirs) = (self.gone_with(), Vec::new());
+        let order: Vec<_> = self.files.iter().map(|file| file.number).collect();
+        let mut left = std::mem::take(&mut self.files);
+        for named in now {
+            let number = if let Some(at) = gone.iter().position(|id| *id == named.asset_id) {
+                gone.swap_remove(at);
+                None
+            } else {
+                let here = left.iter().position(|file| file.is(&named.asset_id)).map(|at| left.remove(at));
+                let file = here.or_else(|| merges.then(|| File::known(named.clone())));
+                let number = file.as_ref().map(|file| file.number);
+                self.files.extend(file);
+                number
+            };
+            if named.kind == Kind::Image {
+                theirs.push(number);
+            }
+        }
+        if merges {
+            left.retain(|file| file.named().is_none());
+        }
+        self.files.extend(left);
+        if !merges {
+            self.files.sort_by_key(|file| order.iter().position(|number| *number == file.number));
+        }
+        theirs
+    }
+
     /// Takes a record. What the person changed here since the last one stays, put together with what changed elsewhere.
     pub(super) fn take(&mut self, record: Record) {
         if self.base.as_ref().is_some_and(|known| known.revision >= record.revision) {
@@ -305,35 +454,39 @@ impl Written {
         let own = |sent: &&Input| sent.text == now.text && names(&sent.attachments) == names(&now.attachments);
         let own = self.sent.as_ref().filter(own);
         let (was, mine) = (own.unwrap_or(before), own.is_some());
-        let mut points = self.points.clone();
-        let text = if now.text == was.text {
+        let (as_it_was, untouched) = (now.text == was.text, self.text == was.text);
+        let same_points = points::values(self.points.all()) == points::values(&points::read(&was.more));
+        let is_in = now.text.contains(&*self.text);
+        let queued = self.waiting(&before.queued, &now.queued, own.map(|sent| &*sent.queued));
+        let (mut points, mut more) = (self.points.clone(), points::read(&now.more));
+        let (mut ours, mut given) = (self.text.clone(), now.text.clone());
+        if names(&was.attachments) != names(&now.attachments) {
+            let merges = self.names() == names(&was.attachments);
+            let mine: Vec<_> = self.files.iter().filter(|file| file.is_picture).map(|file| file.number).collect();
+            let theirs = self.gather(&now.attachments, merges);
+            // Each text names the pictures as they were numbered where it was written.
+            ours = points.renumbered(&ours, mine.len(), |number| self.numbered(mine[number - 1]));
+            given = points::renumber(&mut more, &given, theirs.len(), |number| self.numbered(theirs[number - 1]?));
+        }
+        let text = if as_it_was {
             // Only what goes with it changed elsewhere.
-            if points::values(points.all()) == points::values(&points::read(&was.more)) {
+            if same_points {
                 points.clear();
-                points.before(points::read(&now.more), &now.text);
+                points.before(more, &given);
             }
-            self.text.clone()
-        } else if self.text == was.text || now.text.contains(&*self.text) {
+            if untouched { given } else { ours }
+        } else if untouched || is_in {
             points.clear();
-            points.before(points::read(&now.more), &now.text);
-            now.text.clone()
+            points.before(more, &given);
+            given
         } else if self.text.contains(&now.text) {
-            self.text.clone()
+            ours
         } else {
-            let whole = format!("{}\n{}", now.text, self.text);
-            points.follow(&self.text);
-            points.before(points::read(&now.more), &whole);
+            let whole = format!("{given}\n{ours}");
+            points.follow(&ours);
+            points.before(more, &whole);
             whole
         };
-        let queued = self.waiting(&before.queued, &now.queued, own.map(|sent| &*sent.queued));
-        if self.names() == names(&was.attachments) {
-            let known = self.names();
-            let new = now.attachments.iter().filter(|file| !known.contains(&file.asset_id)).cloned().map(File::known);
-            let new: Vec<_> = new.collect();
-            let kept = names(&now.attachments);
-            self.files.retain(|file| file.named().is_none_or(|file| kept.contains(&file.asset_id)));
-            self.files.extend(new);
-        }
         // What this one is to begin with may have left the box since it was written down.
         if !mine && self.choice == Self::chosen(self.base.as_ref()) {
             self.choice = Self::chosen(Some(&record));
@@ -343,7 +496,15 @@ impl Written {
         }
         let created = record.value.as_ref().and_then(|value| value.draft.as_ref()?.more.get(CREATED)?.as_i64());
         self.since = created.unwrap_or(self.since);
+        let began = now.more.get(BEGAN).and_then(Any::as_i64);
         (self.text, self.points, self.queued) = (text, points, queued);
+        self.began = match (began, self.began) {
+            _ if self.is_empty() => 0,
+            (Some(began), 0) => began,
+            // One that says nothing of it was begun before it was written down.
+            (None, 0) => record.updated_at.0,
+            (began, own) => began.map_or(own, |began| began.min(own)),
+        };
         self.base = Some(record);
     }
 
@@ -372,6 +533,10 @@ impl Written {
         let paused = value.input.paused && self.leaving.is_empty() && queued.iter().any(|item| failure(item).is_some());
         let mut more = value.input.more;
         more.remove(points::FIELD);
+        more.remove(BEGAN);
+        if self.began != 0 && shown.thread().is_some() {
+            more.insert(BEGAN.into(), self.began.into());
+        }
         let points = self.pointed();
         if !points.is_empty() {
             more.insert(points::FIELD.into(), points.into());

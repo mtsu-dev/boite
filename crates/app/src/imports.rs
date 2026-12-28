@@ -107,7 +107,7 @@ impl Imports {
     /// Draws it over the window. Says whether it stays.
     pub fn show(&mut self, ui: &Ui, view: &View, orders: &mut Vec<Order>) -> bool {
         let (set, theme) = (view.set, view.set.theme);
-        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.surface_2);
+        let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.overlay());
         let room = ui.ctx().content_rect().size() - vec2(64.0, 64.0);
         let shown = Modal::new(Id::unique("imports")).frame(frame).show(ui.ctx(), |ui| {
             let width = WIDE.min(room.x);

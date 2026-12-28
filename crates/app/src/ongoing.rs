@@ -1,12 +1,13 @@
-//! What goes on beside the answer: the subagents a conversation waits for, above its box, and at the head of the box what
+//! What goes on beside the answer: the turn and the subagents a conversation waits for, above its box, and at the head of the box what
 //! its agent set itself to do.
 
+mod strip;
+
 use crate::{
-    app::{Order, View},
-    panel::{Surface, Wish, tasks},
-    sheet::{Look, Setter, Sheet, Sign, meta},
+    app::Order,
+    panel::tasks,
+    sheet::{Look, Setter, Sheet, meta},
     store::Conversation,
-    team::State,
     texts::{ACTIVE, PAUSED, Text},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
     words::Words,
@@ -16,21 +17,15 @@ use api::{
     activity::{ActivityKind, Course, CourseStatus, IterationStatus, Loop},
     threads::{Task, TaskStatus},
 };
-use egui::{Align2, Color32, Galley, Id, Rect, Ui, pos2, vec2};
+use egui::{Align2, Color32, Galley, Id, Rect, pos2, vec2};
 use std::sync::Arc;
+pub use strip::{Now, room, strip};
 
-const TALL: f32 = 34.0;
 const LINE: f32 = 30.0;
 /// Over the first of them, and under the last, whose end is a rule.
 const OVER: f32 = 7.0;
 const UNDER: f32 = 8.0;
-/// How many agents show their mark.
-const MARKS: usize = 5;
 
-const WAITS: Text = Text("Waiting on {} subagents", "En attente de {} sous-agents");
-const WAITS_ONE: Text = Text("Waiting on 1 subagent", "En attente d'un sous-agent");
-const SEE: Text = Text("View subagents", "Voir les sous-agents");
-const STOP: Text = Text("Stop subagents", "Arrêter les sous-agents");
 pub const GOAL: Text = Text("Goal", "Objectif");
 pub const LOOP: Text = Text("Loop", "Boucle");
 const GOES: Text = Text("Active", "Active");
@@ -47,64 +42,6 @@ const NTH_OF: Text = Text("Iteration {} of {all}", "Itération {} sur {all}");
 const HISTORY: Text = Text("Iteration history", "Historique des itérations");
 const NO_HISTORY: Text = Text("No completed iterations yet", "Aucune itération terminée pour le moment");
 const TASKS: Text = Text("{} tasks", "{} tâches");
-
-/// Draws the subagents at work on what is below. Says how much room they take.
-pub fn team(ui: &Ui, view: &View, open: &Conversation, below: Rect, orders: &mut Vec<Order>) -> f32 {
-    let (set, width) = (view.set, below.width());
-    let members = open.team.iter().flat_map(|team| &team.members);
-    let busy: Vec<_> = members.filter(|member| matches!(member.state, State::Works | State::Waits)).collect();
-    let Some(since) = busy.iter().map(|member| member.from.unwrap_or(member.created)).min_by_key(|at| at.0) else {
-        return 0.0;
-    };
-    let waits = if busy.len() == 1 { set.words.say(WAITS_ONE).into() } else { set.words.fill(WAITS, busy.len()) };
-    let said = meta(set, waits, set.theme.muted);
-    let marks = busy.len().min(MARKS) as f32 * 18.0;
-    let end = 26.0 + marks + said.size().x + 90.0;
-    let see = Order::Panel(Wish::Show(Surface::Agents));
-
-    let mut sheet = Sheet::default();
-    let middle = TALL / 2.0;
-    sheet.press(
-        Rect::from_min_size(pos2(0.0, 2.0), vec2(end, TALL - 4.0)),
-        set.words.say(SEE),
-        Look::Bare,
-        see.clone(),
-    );
-    sheet.spin(pos2(14.0, middle));
-    for (nth, member) in busy.iter().take(MARKS).enumerate() {
-        let agent = view.store.agent(&member.provider).into();
-        sheet.sign(pos2(34.0 + nth as f32 * 18.0, middle), Sign::Agent(member.provider.clone(), agent));
-    }
-    let left = 26.0 + marks;
-    let clock = pos2(left + said.size().x + 10.0, middle);
-    say(&mut sheet, left, middle, said);
-    sheet.clock(set, Align2::LEFT_CENTER, clock, since, false);
-    let right = action(&mut sheet, set, width, (icon::SQUARE, set.words.say(STOP)), stop(view, open, &busy));
-    if right - 180.0 > end {
-        action(&mut sheet, set, right, (icon::CREW, set.words.say(SEE)), see);
-    }
-    sheet.draw(ui, Id::unique("ongoing"), pos2(below.left(), below.top() - TALL - 2.0), orders);
-    TALL + 2.0
-}
-
-/// Stops the subagents of a conversation, and no others of the same team, once the person is sure.
-fn stop(view: &View, open: &Conversation, busy: &[&crate::team::Member]) -> Order {
-    let root = view.store.root(open.thread);
-    let busy: Vec<_> = busy.iter().map(|member| (member.thread, &*member.name)).collect();
-    crate::team::stop(view.set.words, root, &busy, root == open.thread)
-}
-
-/// A button with an icon before its words, whose right end is at `right`. Returns its left one.
-fn action(sheet: &mut Sheet, set: &Setter, right: f32, (mark, name): (char, &'static str), order: Order) -> f32 {
-    let ink = set.theme.muted;
-    let said = meta(set, name, ink);
-    let size = vec2(said.size().x + 38.0, TALL - 4.0);
-    let place = Rect::from_min_size(pos2(right - size.x, 2.0), size);
-    sheet.press(place, name, Look::Bare, order);
-    sheet.mark(Align2::CENTER_CENTER, pos2(place.left() + 16.0, TALL / 2.0), set.icon(mark, 14.0, ink));
-    sheet.mark(Align2::LEFT_CENTER, pos2(place.left() + 28.0, TALL / 2.0), said);
-    place.left() - 4.0
-}
 
 /// What the agent set itself to do: a line for each thing, the place of the one that unfolds, and what is under it.
 #[derive(Default)]
@@ -318,6 +255,8 @@ fn course(
         sheet.text(pos2(14.0, top + LINE + 2.0), said);
         sheet.size.y += 6.0;
     }
+    // The loop takes the place of a goal that goes.
+    sheet.about(Id::unique(("course", open.thread, kind == ActivityKind::Goal)));
 }
 
 /// Words from this point on, which are read aloud too: a mark is not.

@@ -3,6 +3,7 @@
 mod faces;
 mod grain;
 pub mod icon;
+mod letters;
 mod lift;
 pub mod mix;
 mod own;
@@ -14,8 +15,9 @@ use egui::{
 };
 pub use faces::{FORMULAS, Face, INTER, OURS, OURS_CODE};
 pub use grain::Ground;
+pub use letters::figures;
 pub use lift::raised;
-pub use own::{Family, Fonts, Own};
+pub use own::{Family, Fonts, Own, SYSTEM};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::LazyLock,
@@ -26,6 +28,8 @@ pub struct Theme {
     pub dark: bool,
     /// Over the fade and the grain of `theme/grain.rs`.
     pub grain: bool,
+    /// Over what the system puts behind the window: `desk/material.rs`.
+    pub glass: bool,
     /// Another number for each choice of fonts, whose text is not as wide.
     letters: u32,
     pub background: Color32,
@@ -50,6 +54,8 @@ pub struct Theme {
     pub live: Color32,
     pub live_soft: Color32,
     pub success: Color32,
+    /// Of a limit that comes near its end. `live` is for what waits on the person.
+    pub low: Color32,
     pub danger: Color32,
     pub suggestion: Color32,
     pub selection: Color32,
@@ -90,19 +96,28 @@ pub const ACCENT: usize = 1;
 
 /// The two palettes with each accent.
 static ACCENTED: LazyLock<Vec<(Theme, Theme)>> = LazyLock::new(|| {
-    let with = |theme: &Theme, hue: f32, text: (f32, f32)| {
-        let accent = oklch(0.755, 0.141, hue);
-        let [red, green, blue, _] = accent.to_array();
-        let accent_text = oklch(text.0, text.1, hue);
-        let (accent_soft, accent_edge) = (veil(red, green, blue, 46), veil(red, green, blue, 89));
-        Theme { accent, accent_soft, accent_edge, accent_text, ..*theme }
-    };
-    let one = |(place, hue)| match place {
-        ACCENT => (DARK, LIGHT),
-        _ => (with(&DARK, hue, (0.755, 0.141)), with(&LIGHT, hue, (0.529, 0.171))),
-    };
+    let one = |(place, hue)| if place == ACCENT { (DARK, LIGHT) } else { (tinted(true, hue), tinted(false, hue)) };
     HUES.into_iter().enumerate().map(one).collect()
 });
+
+/// The palette of the night or of the day with an accent of this hue.
+fn tinted(dark: bool, hue: f32) -> Theme {
+    let (theme, text) = if dark { (&DARK, (0.755, 0.141)) } else { (&LIGHT, (0.529, 0.171)) };
+    let accent = oklch(0.755, 0.141, hue);
+    let [red, green, blue, _] = accent.to_array();
+    let accent_text = oklch(text.0, text.1, hue);
+    let (accent_soft, accent_edge) = (veil(red, green, blue, 46), veil(red, green, blue, 89));
+    Theme { accent, accent_soft, accent_edge, accent_text, ..*theme }
+}
+
+/// The accent that looks the most like this hue, by its place among them.
+pub fn nearest(hue: f32) -> usize {
+    let far = |at: &usize| {
+        let far = (HUES[*at] - hue).abs();
+        far.min(360.0 - far)
+    };
+    (0..HUES.len()).min_by(|one, other| far(one).total_cmp(&far(other))).unwrap_or_default()
+}
 
 /// A colour by its lightness, its strength and its hue, as the style sheets write them.
 fn oklch(light: f32, strong: f32, hue: f32) -> Color32 {
@@ -123,6 +138,7 @@ fn oklab(light: f32, a: f32, b: f32) -> Color32 {
 static DARK: Theme = Theme {
     dark: true,
     grain: false,
+    glass: false,
     letters: 0,
     background: Color32::from_rgb(17, 17, 20),
     frame: Color32::from_rgb(3, 3, 6),
@@ -145,6 +161,7 @@ static DARK: Theme = Theme {
     live: Color32::from_rgb(245, 184, 74),
     live_soft: veil(247, 181, 74, 31),
     success: Color32::from_rgb(76, 195, 138),
+    low: Color32::from_rgb(247, 209, 84),
     danger: Color32::from_rgb(242, 85, 90),
     suggestion: Color32::from_rgb(146, 146, 148),
     selection: veil(227, 227, 233, 46),
@@ -168,6 +185,7 @@ static DARK: Theme = Theme {
 static LIGHT: Theme = Theme {
     dark: false,
     grain: false,
+    glass: false,
     letters: 0,
     background: Color32::from_rgb(243, 243, 246),
     frame: Color32::from_rgb(223, 223, 229),
@@ -190,6 +208,7 @@ static LIGHT: Theme = Theme {
     live: Color32::from_rgb(185, 120, 6),
     live_soft: veil(181, 123, 8, 31),
     success: Color32::from_rgb(22, 163, 74),
+    low: Color32::from_rgb(160, 116, 0),
     danger: Color32::from_rgb(220, 38, 38),
     suggestion: Color32::from_rgb(108, 108, 111),
     selection: veil(28, 28, 35, 36),
@@ -256,6 +275,8 @@ const fn hex(colour: u32) -> Color32 {
 
 pub const TEXT_META: f32 = 13.5;
 pub const TEXT_BODY: f32 = 14.0;
+/// Between two letters of any size: the pages have it from the size of their body, and what is in there inherits it.
+pub const SPACING: f32 = TEXT_BODY * -0.006;
 pub const TEXT_TITLE: f32 = 16.0;
 pub const TEXT_READING: f32 = 16.0;
 pub const LEADING_READING: f32 = 26.4;
@@ -289,6 +310,14 @@ pub struct Worn {
 const BAR: f32 = 0.5;
 
 impl Theme {
+    /// The colours of a chart, by the place of what is measured: the processors, the graphics card, the memory of the
+    /// agents and the disks. They are the same with any accent.
+    pub const fn series(&self, nth: usize) -> Color32 {
+        const DARK: [Color32; 4] = [hex(0xd9_5926), hex(0x39_87e5), hex(0x19_9e70), hex(0x90_85e9)];
+        const LIGHT: [Color32; 4] = [hex(0xeb_6834), hex(0x2a_78d6), hex(0x18_a070), hex(0x4a_3aa7)];
+        if self.dark { DARK[nth] } else { LIGHT[nth] }
+    }
+
     /// The one the person or the system asks for.
     pub fn of(ctx: &Context) -> Self {
         let dark = ctx.theme() == egui::Theme::Dark;
@@ -336,13 +365,17 @@ impl Theme {
         visuals.selection.stroke = Self::hairline(self.foreground);
         visuals.text_cursor.stroke = Self::hairline(self.accent_text);
         visuals.weak_text_color = Some(self.suggestion);
-        visuals.window_fill = self.surface_2;
+        // What a frame begins from, and what shows for a moment where the window grew.
+        visuals.panel_fill = if self.glass { Color32::TRANSPARENT } else { self.frame };
+        visuals.window_fill = self.overlay();
         visuals.window_stroke = Self::hairline(self.over_edge());
         visuals.window_shadow = self.shadow();
         visuals.popup_shadow = self.low_shadow();
-        // White letters as heavy as a browser draws them: egui thickens them.
+        // White letters as heavy as a browser draws them: egui thickens them. On Windows only the icons are left to it,
+        // which a browser draws as they are.
         if self.dark {
-            visuals.text_options.color_transfer_function = epaint::FontColorTransferFunction::Gamma(0.8);
+            use epaint::FontColorTransferFunction::{Gamma, Off};
+            visuals.text_options.color_transfer_function = if cfg!(windows) { Off } else { Gamma(0.8) };
         }
     }
 
@@ -352,13 +385,15 @@ impl Theme {
             font_id: FontId::new(size, face.into()),
             color,
             line_height: Some(size * 1.5),
-            extra_letter_spacing: size * -0.006,
+            extra_letter_spacing: SPACING,
             coords: match face {
                 // The optical size, which a browser sets by itself.
                 Face::Text | Face::Medium | Face::Title | Face::Bold => {
                     VariationCoords::new([(b"opsz", size.clamp(14.0, 32.0))])
                 }
-                Face::Mono | Face::MonoBold | Face::Icon => VariationCoords::default(),
+                Face::Mono | Face::MonoBold | Face::Terminal | Face::TerminalBold | Face::Icon => {
+                    VariationCoords::default()
+                }
             },
             ..TextFormat::default()
         }
@@ -375,19 +410,31 @@ impl Theme {
 
     /// Installs the faces, and how egui itself draws.
     pub fn install(ctx: &Context) {
+        letters::install();
         ctx.set_fonts(faces::fonts(&Own::default()));
-        ctx.add_plugin(crate::markdown::Copied);
         for (theme, look) in [(egui::Theme::Dark, &DARK), (egui::Theme::Light, &LIGHT)] {
             ctx.style_mut_of(theme, |style| {
                 look.visuals(&mut style.visuals);
                 style.visuals.text_cursor.blink = false;
                 style.visuals.window_corner_radius = RADIUS_LG.into();
                 style.visuals.menu_corner_radius = RADIUS_LG.into();
-                style.interaction.multi_widget_text_select = true;
+                // What can be selected goes through `lit`: egui would begin a second selection beside it.
+                style.interaction.selectable_labels = false;
                 style.spacing.menu_margin = 5.into();
                 style.interaction.tooltip_delay = 0.38;
+                style.animation_time = crate::motion::SLIDE;
+                // A stripe of 6 points, 2 off the edge, as wide at rest as under the pointer.
+                let bar = &mut style.spacing.scroll;
+                (bar.bar_width, bar.floating_width, bar.bar_outer_margin) = (6.0, 6.0, 2.0);
+                bar.handle_min_length = 32.0;
                 style.spacing.item_spacing = egui::Vec2::ZERO;
             });
         }
+        // The wheel asks the system whether anything moves, and stills the styles above.
+        ctx.add_plugin(crate::markdown::Copied);
+        ctx.add_plugin(crate::pan::Pan::default());
+        ctx.add_plugin(crate::wheel::Wheel::default());
+        ctx.add_plugin(crate::motion::Overs::default());
+        ctx.add_plugin(crate::lit::Lit::default());
     }
 }

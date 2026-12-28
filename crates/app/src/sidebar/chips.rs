@@ -5,13 +5,12 @@ use crate::{
     app::View,
     cut,
     sheet::{Look, press},
-    texts::Text,
+    texts::{FILTERS, Text},
     theme::{Face, TEXT_META, Theme, icon},
 };
 use api::ProjectId;
 use egui::{Rect, Role, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 
-const FILTERS: Text = Text("Filter", "Filtrer");
 const REMOVE: Text = Text("Remove the {} filter", "Retirer le filtre {}");
 
 /// How high one is, the air over the first, between two and under the last.

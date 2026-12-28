@@ -14,6 +14,7 @@ use api::{
     search::{Found, Match, Search, SearchParams},
 };
 
+const PASSAGE: Text = Text("Open passage", "Ouvrir le passage");
 const MENTIONS: Text = Text("Mentions in messages", "Mentions dans les messages");
 const NOT_SEARCHED: Text =
     Text("Messages and attachments not searched on {}.", "Messages et pièces jointes non recherchés sur {}.");
@@ -103,5 +104,5 @@ fn said<'a>(view: &View<'a>, found: &Match) -> Option<Line<'a>> {
     let about = words.said_by(found.role, &found.snippet.replace('\n', " "));
     let order = Order::Read(found.thread_id, found.message_id);
     let order = if view.is_front() { order } else { order.on(view.seat) };
-    Some(Line { about, order, ..names::line(view, thread, words.say(MENTIONS), State::Rests) })
+    Some(Line { about, order, goes: PASSAGE, ..names::line(view, thread, words.say(MENTIONS), State::Rests) })
 }

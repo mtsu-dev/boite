@@ -4,27 +4,31 @@
 mod button;
 mod cells;
 mod field;
+mod frame;
 mod hand;
 mod next;
 mod pick;
 mod says;
 mod sends;
 mod stay;
+mod tile;
 
-pub use button::{button, button_wide, sure_button, sure_sign, sure_sign_wide, sure_wide, switch, track};
+pub use button::{button, button_wide, sure_button, sure_sign, sure_sign_wide, sure_wide, switch, track, tracked};
 pub use field::{Field, Written, named};
 pub use hand::{hand, keep};
 pub use sends::Sent;
+pub use tile::Tile;
 
 use crate::{
     app::{Order, Seat, View},
+    lit::{self, Ends},
     logo,
     sheet::{Look, press, spinner},
-    theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use egui::{
-    AsIdSalt, Color32, Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, StrokeKind, Ui, UiBuilder, WidgetInfo,
-    epaint::RectShape, pos2, vec2,
+    AsIdSalt, Color32, Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, StrokeKind, TextFormat, Ui, UiBuilder,
+    WidgetInfo, epaint::RectShape, pos2, vec2,
 };
 use std::mem;
 
@@ -33,7 +37,13 @@ pub const WIDE: f32 = 920.0;
 const GUTTER: f32 = 32.0;
 pub const PAD: f32 = 20.0;
 pub const LINE: f32 = 64.0;
+/// Over the first line of a card and under its last.
+const AIR: f32 = 4.0;
+/// Between the name of a line and what is under it: on a page, then in a small card.
+const UNDER: [f32; 2] = [4.75, 2.0];
 pub const CONTROL: f32 = 36.0;
+/// Around the word that says which builds have something.
+const STAGE: f32 = 9.0;
 /// The size of what names a line.
 pub const TEXT_HEAD: f32 = 15.0;
 
@@ -48,7 +58,7 @@ pub struct Form<'a> {
     /// The next line begins its card: nothing parts it from what is above.
     first: bool,
     /// Draws what stands before the name of each choice of the next line, by its place among them.
-    signs: Option<Signs>,
+    signs: Option<(Signs, f32)>,
     /// The choice that the pointer or the keyboard is on, in the line that was drawn last.
     pub pointed: Option<usize>,
     /// What the `i` of the next title or line says.
@@ -57,6 +67,8 @@ pub struct Form<'a> {
     again: Option<(&'static str, Order)>,
     /// The sign before the name of the next line.
     sign: Option<char>,
+    /// The word in a frame after the name of the next line.
+    stage: Option<&'static str>,
     /// The title of the card that a person came for, until it is in view.
     pub goal: Option<&'static str>,
     /// Why the next line is not the person's to change.
@@ -65,6 +77,12 @@ pub struct Form<'a> {
     pub idle: bool,
     /// In a small card, whose lines take less room than those of a page.
     small: bool,
+    /// What comes next is right under the title of the page.
+    titled: bool,
+    /// A mark after the next title says that what is under it moves by itself.
+    lives: bool,
+    /// The next cells are in a card: a line is around each, and not a ground.
+    framed: bool,
 }
 
 /// How far out of sight a line is drawn.
@@ -74,7 +92,19 @@ const NEAR: f32 = 300.0;
 pub fn page(
     ui: &mut Ui,
     view: View,
+    place: (Rect, f32, impl AsIdSalt),
+    kept: (&mut Written, &mut Vec<Order>),
+    inside: impl FnOnce(&mut Form),
+) {
+    page_from(ui, view, place, f32::INFINITY, kept, inside);
+}
+
+/// The same with its column no further than this from the left of its place, where [`page`] has it in the middle.
+pub fn page_from(
+    ui: &mut Ui,
+    view: View,
     (place, wide, id): (Rect, f32, impl AsIdSalt),
+    most: f32,
     (written, orders): (&mut Written, &mut Vec<Order>),
     inside: impl FnOnce(&mut Form),
 ) {
@@ -85,11 +115,13 @@ pub fn page(
             // What fills its place stands as near its edge as the title over it.
             let width = wide.min(place.width() - 2.0 * if wide.is_finite() { GUTTER } else { PAD });
             let mut column = ui.available_rect_before_wrap();
-            column.min.x = place.center().x - width / 2.0;
+            column.min.x = place.left() + most.min((place.width() - width) / 2.0);
             column.max.x = column.min.x + width;
             ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
                 ui.add_space(GUTTER);
-                inside(&mut Form::new(ui, view, (written, orders), true));
+                let own = lit::Page { id: Id::unique("page"), shown: place, item: None };
+                let ctx = ui.ctx().clone();
+                lit::page(&ctx, own, || inside(&mut Form::new(ui, view, (written, orders), true)));
                 ui.add_space(GUTTER);
                 follow(ui);
             });
@@ -110,11 +142,11 @@ fn follow(ui: &Ui) {
     }
 }
 
-/// The ground of a card.
+/// The ground of a card: a step over the page, with no line around it.
 fn card(theme: &Theme, place: Rect) -> RectShape {
     // White is what stands out on a light page.
     let fill = if theme.is_dark() { theme.card } else { theme.surface_2 };
-    RectShape::new(place, RADIUS_LG, fill, Theme::hairline(theme.border), StrokeKind::Inside)
+    RectShape::filled(place, RADIUS_LG, fill)
 }
 
 impl<'a> Form<'a> {
@@ -135,10 +167,14 @@ impl<'a> Form<'a> {
             tip: Vec::new(),
             again: None,
             sign: None,
+            stage: None,
             goal: None,
             lock: None,
             idle: false,
             small: false,
+            titled: false,
+            lives: false,
+            framed: false,
         }
     }
 
@@ -150,15 +186,18 @@ impl<'a> Form<'a> {
     /// The title of the page, and beside it where what it sets applies: a button when that `picks` another place.
     pub fn title(&mut self, title: &str, (sign, scope): (char, &str), picks: bool) -> Option<Response> {
         let (set, theme) = (self.view.set, self.view.set.theme);
-        let said = set.text(title, Theme::text(Face::Title, 28.0, theme.foreground), self.ui.available_width());
+        // Large letters stand closer, and so do their lines.
+        let format = Theme::text(Face::Title, 28.0, theme.foreground);
+        let format = TextFormat { line_height: Some(28.0 * 1.2), extra_letter_spacing: 28.0 * -0.02, ..format };
+        let said = set.text(title, format, self.ui.available_width());
         let after = said.size().x;
         let rect = self.words(said, 0.0);
         let after = after + self.tip(pos2(rect.left() + after, rect.center().y), title) + 12.0;
         let mut pressed = None;
         if !scope.is_empty() {
-            let scope = set.line(scope, Theme::text(Face::Text, TEXT_META, theme.muted), rect.width() - after - 42.0);
-            let sign = set.icon(sign, 13.0, theme.muted);
-            let size = scope.size() + if picks { vec2(58.0, 10.0) } else { vec2(38.0, 6.0) };
+            let scope = set.line(scope, Theme::text(Face::Text, TEXT_META, theme.muted), rect.width() - after - 46.0);
+            let sign = set.icon(sign, 14.0, theme.muted);
+            let size = scope.size() + if picks { vec2(62.0, 10.0) } else { vec2(42.0, 4.75) };
             let chip = Rect::from_min_size(pos2(rect.left() + after, rect.center().y - size.y / 2.0), size);
             let id = self.ui.scope_id().with("scope");
             if picks {
@@ -172,12 +211,13 @@ impl<'a> Form<'a> {
                 let said = self.ui.interact(chip, id, Sense::hover());
                 said.widget_info(|| WidgetInfo::labeled(Role::Label, true, scope.text()));
             }
-            let at = pos2(chip.left() + 10.0, chip.center().y - sign.size().y / 2.0);
+            let at = pos2(chip.left() + 11.0, chip.center().y - sign.size().y / 2.0);
             self.ui.painter().galley(at, sign, theme.muted);
-            let at = pos2(chip.left() + 28.0, chip.center().y - scope.size().y / 2.0);
+            let at = pos2(chip.left() + 31.0, chip.center().y - scope.size().y / 2.0);
             self.ui.painter().galley(at, scope, theme.muted);
         }
-        self.ui.add_space(12.0);
+        self.ui.add_space(16.0);
+        self.titled = true;
         pressed
     }
 
@@ -185,10 +225,8 @@ impl<'a> Form<'a> {
     fn words(&mut self, galley: std::sync::Arc<egui::Galley>, inset: f32) -> Rect {
         let rect = self.ui.allocate_exact_size(vec2(self.ui.available_width(), galley.size().y), Sense::hover()).0;
         let place = Rect::from_min_size(rect.min + vec2(inset, 0.0), galley.size());
-        let said = self.ui.interact(place, self.ui.next_auto_id(), Sense::hover());
-        said.widget_info(|| WidgetInfo::labeled(Role::Label, true, galley.text()));
+        lit::text(self.ui, self.ui.next_auto_id(), place.min, (galley, Ends::Line), rect.right());
         self.ui.skip_ahead_auto_ids(1);
-        self.ui.painter().galley(place.min, galley, Color32::PLACEHOLDER);
         rect
     }
 
@@ -200,8 +238,11 @@ impl<'a> Form<'a> {
         }
         let ground = self.ui.painter().add(Shape::Noop);
         let (top, width) = (self.ui.cursor().min, self.ui.available_width());
+        self.titled = false;
         let Self { ui, view, written, orders, .. } = self;
+        ui.add_space(AIR);
         inside(&mut Form::new(ui, *view, (written, orders), true));
+        ui.add_space(AIR);
         let rect = Rect::from_min_max(top, pos2(top.x + width, self.ui.cursor().top()));
         self.ui.painter().set(ground, card(set.theme, rect));
         self.ui.add_space(24.0);
@@ -209,12 +250,14 @@ impl<'a> Form<'a> {
 
     /// The room of a line this tall, and what parts it from the one above.
     pub fn room(&mut self, tall: f32) -> Rect {
-        let rect = self.ui.allocate_exact_size(vec2(self.ui.available_width(), tall), Sense::hover()).0;
-        if !mem::replace(&mut self.first, false) {
+        // What parts two lines has a point of its own.
+        let above = if mem::replace(&mut self.first, false) { 0.0 } else { 1.0 };
+        let rect = self.ui.allocate_exact_size(vec2(self.ui.available_width(), tall + above), Sense::hover()).0;
+        if above > 0.0 {
             let line = rect.shrink2(vec2(PAD, 0.0)).x_range();
-            self.ui.painter().hline(line, rect.top(), Theme::hairline(self.view.set.theme.border));
+            self.ui.painter().hline(line, rect.top() + 0.5, Theme::hairline(self.view.set.theme.border));
         }
-        rect.shrink2(vec2(PAD, 0.0))
+        rect.with_min_y(rect.top() + above).shrink2(vec2(PAD, 0.0))
     }
 
     /// The room of what goes on under the line above: nothing parts the two.
@@ -225,14 +268,21 @@ impl<'a> Form<'a> {
         rect
     }
 
+    /// Room over the first line of a card, which stays the first.
+    pub fn top(&mut self, tall: f32) -> Rect {
+        let rect = self.more(tall);
+        self.first = true;
+        rect
+    }
+
     /// How wide what is in a card is.
     pub fn wide(&self) -> f32 {
         self.ui.available_width() - 2.0 * PAD
     }
 
     /// Draws a sign before the name of each choice of the line that comes next.
-    pub fn signs(&mut self, signs: Signs) {
-        self.signs = Some(signs);
+    pub fn signs(&mut self, signs: Signs, wide: f32) {
+        self.signs = Some((signs, wide));
     }
 
     /// A line: its name, what it is for under it, and the room of a control this wide at its end.
@@ -249,27 +299,37 @@ impl<'a> Form<'a> {
         let gap = if self.ui.available_width() < 480.0 { 12.0 } else { 60.0 };
         let (face, size, least) =
             if self.small { (Face::Text, TEXT_BODY, 38.0) } else { (Face::Medium, TEXT_HEAD, LINE) };
-        let room = self.ui.available_width() - 2.0 * PAD - wide - gap - self.tips() - inset;
+        let format = Theme::text(Face::Medium, TEXT_META, theme.muted);
+        let stage = self.stage.take().map(|stage| set.line(stage, format, f32::INFINITY));
+        let staged = stage.as_ref().map_or(0.0, |stage| stage.size().x + 2.0 * STAGE + 8.0);
+        let room = self.ui.available_width() - 2.0 * PAD - wide - gap - self.tips() - staged - inset;
         let title = set.text(name, Theme::text(face, size, theme.foreground), room);
         let about = [about, under].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n");
         let under =
             (!about.is_empty()).then(|| set.text(&about, Theme::text(Face::Text, TEXT_META, theme.subtle), room));
-        let tall = title.size().y + under.as_ref().map_or(0.0, |under| under.size().y + 2.0);
+        let apart = UNDER[self.small as usize];
+        let tall = title.size().y + under.as_ref().map_or(0.0, |under| under.size().y + apart);
         let rect = self.room((tall + if self.small { 16.0 } else { 24.0 }).max(least));
         stay::mark(self.ui, ("line", name), rect.top());
         if let Some(sign) = sign {
             self.ui.painter().galley(rect.left_center() - vec2(0.0, sign.size().y / 2.0), sign, theme.muted);
         }
         let mut at = pos2(rect.left() + inset, rect.center().y - tall / 2.0);
-        self.tip(at + vec2(title.size().x, title.size().y / 2.0), name);
-        let words = under.map(|galley| (&*about, galley, theme.subtle));
-        let title = (!name.is_empty()).then_some((name, title, theme.foreground));
-        for (text, galley, ink) in [title, words].into_iter().flatten() {
+        let end = at + vec2(title.size().x, title.size().y / 2.0);
+        let tips = self.tip(end, name);
+        if let Some(stage) = stage {
+            let left = end.x + if tips > 0.0 { tips } else { 8.0 };
+            let frame = Rect::from_min_size(pos2(left, end.y - 11.0), vec2(stage.size().x + 2.0 * STAGE, 22.0));
+            let line = Theme::hairline(theme.border);
+            self.ui.painter().rect_stroke(frame, RADIUS_SM, line, StrokeKind::Inside);
+            self.read(frame.center() - stage.size() / 2.0, stage, theme.muted);
+        }
+        let words = under.map(|galley| (&*about, galley));
+        let title = (!name.is_empty()).then_some((name, title));
+        for (text, galley) in [title, words].into_iter().flatten() {
             let id = self.ui.scope_id().with(("line", name, text));
-            let said = self.ui.interact(Rect::from_min_size(at, galley.size()), id, Sense::hover());
-            said.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
-            let below = galley.size().y + 2.0;
-            self.ui.painter().galley(at, galley, ink);
+            let below = galley.size().y + apart;
+            lit::text(self.ui, id, at, (galley, Ends::Line), at.x + room);
             at.y += below;
         }
         // The lock says why under the pointer, and what it holds can only be read. Its words are as clear as any.
@@ -367,6 +427,29 @@ impl<'a> Form<'a> {
         open
     }
 
+    /// A line that opens what belongs with it: its chevron stands before its name, and what is hidden peeks at its end.
+    pub fn folds(&mut self, name: &str, peek: &str) -> bool {
+        let (set, theme) = (self.view.set, self.view.set.theme);
+        let (rect, open) = self.folded(("rest", name), name);
+        let peek = set.line(peek, Theme::text(Face::Text, TEXT_META, theme.subtle), rect.width() / 2.0);
+        let room = rect.width() - peek.size().x - 12.0;
+        let name = set.line(name, Theme::text(Face::Text, TEXT_META, theme.muted), room);
+        self.ui.painter().galley(rect.left_center() - vec2(0.0, name.size().y / 2.0), name, theme.muted);
+        let at = pos2(rect.right() - peek.size().x, rect.center().y - peek.size().y / 2.0);
+        self.ui.painter().galley(at, peek, theme.subtle);
+        open
+    }
+
+    /// The same with nothing drawn but its chevron. Gives the room after it, and whether it is open.
+    pub fn folded(&mut self, id: impl std::hash::Hash + std::fmt::Debug, name: &str) -> (Rect, bool) {
+        let (set, theme) = (self.view.set, self.view.set.theme);
+        let rect = self.room(CONTROL);
+        let open = self.turns(id, rect, name);
+        let chevron = set.icon(if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT }, 14.0, theme.subtle);
+        self.ui.painter().galley(rect.left_center() + vec2(4.0, -chevron.size().y / 2.0), chevron, theme.subtle);
+        (Rect::from_min_max(pos2(rect.left() + 28.0, rect.top()), pos2(rect.right() - 4.0, rect.bottom())), open)
+    }
+
     /// Has the rest of a list open until the person shuts it.
     pub fn begin_open(&self, name: &str) {
         let id = self.ui.scope_id().with(("rest", name));
@@ -376,6 +459,14 @@ impl<'a> Form<'a> {
     /// A press on the whole line opens it or shuts it, and its chevron says which it is.
     fn opens(&mut self, id: impl std::hash::Hash + std::fmt::Debug, rect: Rect, name: &str) -> bool {
         let (set, theme) = (self.view.set, self.view.set.theme);
+        let open = self.turns(id, rect, name);
+        let chevron = set.icon(if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }, 14.0, theme.muted);
+        self.ui.painter().galley(rect.right_center() - vec2(20.0, chevron.size().y / 2.0), chevron, theme.muted);
+        open
+    }
+
+    fn turns(&mut self, id: impl std::hash::Hash + std::fmt::Debug, rect: Rect, name: &str) -> bool {
+        let theme = self.view.set.theme;
         let id = self.ui.scope_id().with(id);
         let open = self.ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
         let pressed = press(self.ui, id, rect.expand2(vec2(PAD - 1.0, -1.0)), name, Look::Bare, theme);
@@ -383,8 +474,6 @@ impl<'a> Form<'a> {
         if pressed.clicked() {
             self.ui.data_mut(|data| data.insert_temp(id, !open));
         }
-        let chevron = set.icon(if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }, 14.0, theme.muted);
-        self.ui.painter().galley(rect.right_center() - vec2(20.0, chevron.size().y / 2.0), chevron, theme.muted);
         open
     }
 

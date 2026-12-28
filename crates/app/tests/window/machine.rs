@@ -18,8 +18,7 @@ use std::{
 impl super::Window<'_> {
     /// Opens a page that is under the others in the list.
     fn far(&mut self, name: &str) {
-        self.click("Settings");
-        self.reach(name);
+        self.page(name);
     }
 }
 
@@ -40,7 +39,7 @@ fn a_file_of_the_problems_names_no_folder_of_the_person() {
     window.until("the logs are shut", |_| !core.settings().agent_log_access);
     window.click("The interface hit an error.");
     window.see("No picture at ");
-    window.click("Export");
+    window.click("Export anonymized logs");
     window.until("the file", |window| window.query_all_by_label_contains("Saved in").next().is_some());
     let saved = fs::read_dir(env::home_dir().unwrap().join("Downloads")).unwrap().flatten();
     let saved = saved.filter(|file| file.file_name().to_string_lossy().starts_with("boite-diagnostics"));
@@ -107,7 +106,7 @@ fn a_person_sees_the_load_of_the_machine_and_tries_what_is_not_finished() {
     let Some(core) = Core::among("load", 0, |_| vec![("BOITE_KEEP_AWAKE", "0".into())]) else { return };
     let mut window = core.window();
     window.far("Task manager");
-    window.until("the memory", |window| window.query_by_label_contains(" of ").is_some());
+    window.until("the memory", |window| window.query_all_by_label_contains(" free of ").next().is_some());
     window.see("Nothing is running right now.");
     window.reach("Memory and processes");
     window.until("what stops the programs left behind", |window| {
@@ -164,9 +163,8 @@ fn speed_of_the_machine() {
     let Some(core) = Core::start("speed-machine") else { return };
     core.conversation("What this costs", "Hello");
     let mut window = core.window();
-    window.click("Settings");
     for name in ["System", "Memory and processes", "Task manager", "Experiments", "Diagnostics", "General"] {
-        window.reach(name);
+        window.page(name);
         let mut taken = Vec::new();
         for nth in 0..60 {
             if nth == 20 {

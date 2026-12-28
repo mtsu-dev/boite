@@ -2,6 +2,9 @@
 //!
 //! One runs at a time on a core. Each file is [kept](super::copies) as it was, so that a person can undo a night, unless
 //! somebody wrote there since. A line that leaves the memory for no other file goes to the archive.
+//!
+//! What was said is read from its start, as much at once as a pass can take, and the next pass goes on from there. One
+//! that ran out of time is tried again on half as much.
 
 use super::{
     Mochi, all, called, copies,
@@ -9,6 +12,7 @@ use super::{
     memory,
     pass::{self, End, Pass, Purpose},
     quotes::{self, Said},
+    refused,
     rewrite::{self, Edit},
     schedule, wakes,
     words::joined,
@@ -37,7 +41,11 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 const NIGHT: u32 = 3;
 /// How many hours back one reads, the first time and at most.
 const FIRST: u32 = 24;
-const FURTHEST: u32 = 48;
+const FURTHEST: u32 = 72;
+/// How many messages of that time it reads.
+const MOST: usize = 4_000;
+/// The characters that one reads at least, however long the last ones took.
+const LEAST: usize = 5_000;
 /// The characters it reads of a message of its person, and of an answer.
 const READ: (usize, usize) = (2_000, 1_500);
 /// How many can be read and undone.
@@ -49,8 +57,15 @@ const KEPT: usize = 7;
 pub struct Nights {
     /// What was said until then was read.
     until: Time,
+    /// Whether all of it was, part by part. A core before this one read the end of a long day, and wrote that it had
+    /// read the day: the first night here reads those days again.
+    in_parts: bool,
     /// The last night that was tried.
     tried: Time,
+    /// What was said until then is still to be read, in as many passes as that takes. Nothing is while it is zero.
+    goal: Time,
+    /// The characters that one reads, if the last ones ran out of time on more.
+    size: Option<usize>,
     /// The last one last.
     kept: Vec<Night>,
 }
@@ -64,7 +79,22 @@ impl Nights {
     /// What another Boite read since is read. Its notes stay there.
     pub fn again(self, tx: &mut Tx, id: MochiId) -> Result<()> {
         let here = Self::of(tx, id)?;
-        Self { until: here.until.max(self.until), tried: here.tried.max(self.tried), kept: here.kept }.put(tx, id)
+        let is_sure = self.in_parts || !here.in_parts;
+        let until = if is_sure { here.until.max(self.until) } else { here.until };
+        Self { until, tried: here.tried.max(self.tried), ..here }.put(tx, id)
+    }
+
+    fn size(&self) -> usize {
+        self.size.unwrap_or(quotes::READ)
+    }
+
+    /// What the next pass reads of what was said until the goal: the first of it, and until when.
+    fn part(&self, mut said: Vec<Said>, goal: Time) -> Purpose {
+        said.sort_by_key(|one| one.at);
+        let kept = quotes::first(&said, self.size());
+        let until = said.get(kept).map_or(goal, |next| next.at);
+        said.truncate(kept);
+        Purpose::Tidy { said, until }
     }
 }
 
@@ -103,23 +133,29 @@ pub fn consider(tx: &mut Tx) -> Result<()> {
 pub fn rested(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     let (id, due) = (mochi.profile.id, last_night(tx.now));
     let nights = Nights::of(tx, id)?;
-    if nights.tried >= due || !is_on(mochi) || !wakes::is_awake(tx, mochi)? {
+    // The rest of what the last one began, or a new night.
+    let goal = if nights.tried < due { nights.goal.max(due) } else { nights.goal };
+    if goal == Time(0) || !is_on(mochi) || !wakes::is_awake(tx, mochi)? {
         return Ok(());
     }
-    let said = said(tx, mochi, &nights, due)?;
+    let said = said(tx, mochi, &nights, goal)?;
     if !said.iter().any(|one| one.by_user) {
-        return Nights { until: due, tried: due, ..nights }.put(tx, id);
+        let until = nights.until.max(goal);
+        return Nights { until, in_parts: true, tried: due, goal: Time(0), ..nights }.put(tx, id);
     }
     // Looked at again once it rests, or once the pass that runs is over. One that is moving takes its files along.
+    // So is one that no model would do for now.
+    let is_let_be = matches!(pass::choice(tx, mochi), Ok(None));
     let another = "SELECT 1 FROM passes WHERE data ->> '$.purpose.Tidy' IS NOT NULL";
     let is_leaving = moves::leaving(tx, mochi.thread())?.is_some();
-    if is_leaving || is_held(tx, mochi)? || tx.one::<i64>(another, [])?.is_some() {
+    if is_leaving || is_let_be || is_held(tx, mochi)? || tx.one::<i64>(another, [])?.is_some() {
         return Ok(());
     }
-    Nights { tried: due, ..nights }.put(tx, id)?;
-    match memory::begin(tx, mochi, Purpose::Tidy { said, until: due }, due)? {
+    let nights = Nights { tried: due, goal, ..nights };
+    nights.put(tx, id)?;
+    match memory::begin(tx, mochi, nights.part(said, goal), goal)? {
         Ok(_) => Ok(()),
-        Err(why) => failed(tx, id, format!("The tidy could not start: {why}")),
+        Err(why) => failed(tx, id, Nights { goal: Time(0), ..nights }, format!("The tidy could not start: {why}")),
     }
 }
 
@@ -135,11 +171,16 @@ fn is_held(db: &Db, mochi: &Mochi) -> Result<bool> {
 
 /// What was said since the last night.
 fn said(db: &Db, mochi: &Mochi, nights: &Nights, until: Time) -> Result<Vec<Said>> {
-    let since = if nights.until == Time(0) { before(until, FIRST) } else { nights.until.max(before(until, FURTHEST)) };
+    let furthest = before(until, FURTHEST);
+    let since = match nights {
+        Nights { until: Time(0), .. } => before(until, FIRST),
+        Nights { in_parts: false, .. } => furthest,
+        Nights { until, .. } => furthest.max(*until),
+    };
     let which = "messages.thread = ?1 AND messages.data ->> 'createdAt' >= ?2 AND messages.data ->> 'createdAt' < ?3
         AND turns.data ->> 'quiet' IS NOT 1
         AND coalesce(turns.data ->> '$.execution.operation', '') NOT IN ('compact', 'keepalive')";
-    quotes::said(db, which, (mochi.thread(), since, until), READ)
+    quotes::said(db, which, (mochi.thread(), since, until), READ, MOST)
 }
 
 /// Now, because its person asks.
@@ -155,9 +196,12 @@ pub fn run(tx: &mut Tx, MochiParams { agent_id }: MochiParams) -> Result<Opened>
             "{name} is at work or its memory pass runs; run the tidy once it ends"
         );
     }
-    let until = tx.now;
-    let said = said(tx, &mochi, &Nights::of(tx, agent_id)?, until)?;
-    match memory::begin(tx, &mochi, Purpose::Tidy { said, until }, until)? {
+    refused::try_again(tx, mochi.profile.own.selection.account_id)?;
+    let goal = tx.now;
+    let nights = Nights { goal, ..Nights::of(tx, agent_id)? };
+    let said = said(tx, &mochi, &nights, goal)?;
+    nights.put(tx, agent_id)?;
+    match memory::begin(tx, &mochi, nights.part(said, goal), goal)? {
         Ok(turn) => Ok(Opened { thread_id: turn.thread_id }),
         Err(why) => refuse!("{why}"),
     }
@@ -168,8 +212,18 @@ pub fn ended(tx: &mut Tx, mochi: &Mochi, pass: &Pass, until: Time, end: End) -> 
     let id = mochi.profile.id;
     let plan = match rewrite::write(tx, mochi, pass, end)? {
         Ok(plan) => plan,
-        // The next one reads the same day again.
-        Err(why) => return failed(tx, id, why),
+        // The next one reads the same again. It waits for the next night, unless its model refused it and another may do
+        // it, or it had too much to read.
+        Err(why) => {
+            let mut nights = Nights::of(tx, id)?;
+            let half = nights.size() / 2;
+            if tx.now >= pass.at + pass.purpose.limit() && half >= LEAST {
+                nights.size = Some(half);
+            } else if !pass::is_refused(tx, pass)? {
+                nights.goal = Time(0);
+            }
+            return failed(tx, id, nights, why);
+        }
     };
     let is_same = plan.edits.is_empty();
     let none = if is_same { "Nothing to tidy." } else { "Memory tidied." };
@@ -188,7 +242,12 @@ pub fn ended(tx: &mut Tx, mochi: &Mochi, pass: &Pass, until: Time, end: End) -> 
         ..blank(pass.at, status, note)
     };
     let night = Night { note, edits: plan.edits.iter().map(hashed).collect::<Result<_>>()? };
-    let nights = Nights { until, ..Nights::of(tx, id)? };
+    let mut nights = Nights { until, in_parts: true, ..Nights::of(tx, id)? };
+    if nights.goal <= until {
+        // All of it was read: the next night may take more at once again.
+        nights.goal = Time(0);
+        nights.size = nights.size.map(|size| size * 2).filter(|size| *size < quotes::READ);
+    }
     keep(tx, id, nights, night)
 }
 
@@ -196,9 +255,13 @@ fn blank(at: Time, status: TidyStatus, note: String) -> TidyNote {
     TidyNote { at, status, note, files: vec![], backup: None, undone_at: None, usage: None }
 }
 
-fn failed(tx: &mut Tx, id: MochiId, why: String) -> Result<()> {
+fn failed(tx: &mut Tx, id: MochiId, mut nights: Nights, why: String) -> Result<()> {
     log!("warn: the night of {id}: {why}");
-    let (note, nights) = (blank(tx.now, TidyStatus::Error, why), Nights::of(tx, id)?);
+    let note = blank(tx.now, TidyStatus::Error, why);
+    // Of several that failed in a row, the last is enough, and those that can be undone stay.
+    if nights.kept.last().is_some_and(|night| night.note.status == TidyStatus::Error) {
+        nights.kept.pop();
+    }
     keep(tx, id, nights, Night { note, edits: vec![] })
 }
 

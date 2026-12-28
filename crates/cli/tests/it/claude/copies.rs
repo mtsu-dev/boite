@@ -5,10 +5,12 @@ use crate::{
     core::soon,
     stage::{Line, Say},
     titles,
+    workflows::when,
 };
 use api::{
     messages::{Part, Role, Tool, ToolStatus},
     turns::{Turn, TurnStatus},
+    workflows::{self, StepStatus},
 };
 use serde_json::json;
 use std::{fs, time::Duration};
@@ -250,6 +252,94 @@ async fn a_turn_without_a_copy_is_compacted_by_its_agent() {
     scene.core.stop().await;
 }
 
+/// The same work, which leaves a build running until there is `built`.
+fn builds(rest: impl IntoIterator<Item = Line>) -> Vec<Line> {
+    let build = json!({ "command": "until [ -e built ]; do sleep 0.1; done", "description": "Build it",
+        "run_in_background": true });
+    let mut script = work(81_000, rest);
+    script[0] = vec![Say::Fills(70_000), Say::Text("I begin."), Say::Call("Bash", build)];
+    script
+}
+
+/// How a request tells of a build that ended as the session of its agent was replaced.
+const HANDED_ON: &str = "background work of yours ended while your session was replaced";
+
+impl Scene {
+    fn is_built(&self) {
+        fs::write(self.folder.path().join("project/built"), "").unwrap();
+    }
+
+    /// The status of each turn, the first one first.
+    fn turns(&self) -> Vec<String> {
+        let journal = self.folder.journal();
+        let mut all = journal.prepare("SELECT data ->> 'status' FROM turns ORDER BY queued, rowid").unwrap();
+        all.query_map((), |row| row.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+}
+
+/// Its agent has not read that end when it stops for the copy, and would begin a turn for it.
+#[tokio::test]
+async fn work_that_ends_before_the_copy_takes_over_is_read_there_once() {
+    let done = || vec![Say::Text("All done.")];
+    let Some(mut scene) = begin(builds([vec![Say::Text(SUMMARY)], done(), done(), done()])).await else { return };
+    let (thread, turn) = (scene.thread.id, scene.works().await);
+    soon("a copy is compacted", async || scene.has_a_copy()).await;
+    scene.is_built();
+    soon("it is built", async || scene.core.row(thread).await.background_work.is_none()).await;
+    scene.lets_go();
+    let turn = scene.core.finished(turn.id).await;
+    assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
+    scene.core.rests(thread).await;
+    assert_eq!(scene.turns(), ["done"]);
+    assert_eq!(scene.core.row(thread).await.session_generation, 1);
+    let heard = told(scene.stage.asked().last().unwrap());
+    assert!(heard.contains("They asked for a first thing.") && heard.contains("(completed)"), "{heard}");
+    assert_eq!(heard.matches(HANDED_ON).count(), 1, "{heard}");
+    scene.core.stop().await;
+}
+
+/// It keeps its agent then, which reads that end by itself.
+#[tokio::test]
+async fn work_that_ends_after_the_limit_is_read_where_it_began() {
+    let done = || vec![Say::Text("All done.")];
+    let summary = || vec![Say::Text(SUMMARY)];
+    let Some(mut scene) = begin(builds([summary(), summary(), done(), done()])).await else { return };
+    let (thread, turn) = (scene.thread.id, scene.works().await);
+    soon("a copy is compacted", async || scene.has_a_copy()).await;
+    scene.lets_go();
+    assert_eq!(scene.core.finished(turn.id).await.status, TurnStatus::Done);
+    scene.is_built();
+    soon("it goes on for that", async || scene.turns() == ["done", "done"]).await;
+    assert_eq!(scene.core.row(thread).await.session_generation, 0);
+    let heard = told(scene.stage.asked().last().unwrap());
+    assert!(heard.contains("Build it") && !heard.contains(HANDED_ON), "{heard}");
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn a_step_whose_work_ends_before_its_copy_takes_over_ends_well() {
+    let done = || vec![Say::Text("All done.")];
+    let script = builds([vec![Say::Text(SUMMARY)], done(), done(), done(), done()]);
+    let Some(mut scene) = begin(script).await else { return };
+    scene.choose(json!({ "permissionMode": "bypassPermissions" })).await;
+    let plan = json!({ "name": "Test", "steps": [{ "id": "work", "task": "Work" }] });
+    let asked = json!({ "threadId": scene.thread.id, "plan": plan, "requestId": "1" });
+    let run = scene.core.ask::<workflows::Start>(asked).await;
+    soon("a copy is compacted", async || scene.stage.asked().len() >= 3 && scene.has_a_copy()).await;
+    let now = when(&mut scene.core, &run, |run| run.nodes[0].instances[0].thread_id.is_some()).await;
+    let step = now.nodes[0].instances[0].thread_id.unwrap();
+    scene.is_built();
+    soon("it is built", async || scene.core.row(step).await.background_work.is_none()).await;
+    scene.lets_go();
+    let over = when(&mut scene.core, &run, |run| run.nodes[0].status != StepStatus::Running).await;
+    assert_eq!((over.nodes[0].status, over.nodes[0].instances[0].error.as_deref()), (StepStatus::Done, None));
+    assert_eq!(scene.core.row(step).await.session_generation, 1);
+    assert_eq!(scene.core.last_words(step).await, "All done.");
+    let handed = scene.stage.asked().iter().filter(|asked| told(asked).contains(HANDED_ON)).count();
+    assert_eq!(handed, 1);
+    scene.core.stop().await;
+}
+
 /// Of a turn that reaches the limit as it goes on.
 fn reaches() -> [Line; 4] {
     // It counts more for what a call gave back than we do.
@@ -266,17 +356,22 @@ async fn a_copy_takes_over_when_its_agent_would_compact() {
     scene.core.stop().await;
 }
 
-/// The first copy is asked for an entry that is not there, as when its agent is slow to write it down.
+/// The first copy is asked for an entry or for a session that is not there, as when its agent is slow to write it down.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_copy_waits_for_its_agent_to_write_down_what_it_said() {
+    tokio::join!(comes_late("--resume-session-at"), comes_late("--resume"));
+}
+
+#[cfg(unix)]
+async fn comes_late(what: &str) {
     const LATE: &str = r#"case " $* " in *" --resume-session-at "*)
     if [ ! -e "$HOME/looked" ]; then
         : > "$HOME/looked"
         left=$# last=
         while [ "$left" -gt 0 ]; do
             word=$1; shift
-            [ "$last" = --resume-session-at ] && word=00000000-0000-4000-8000-000000000000
+            [ "$last" = LATE ] && word=00000000-0000-4000-8000-000000000000
             set -- "$@" "$word"; last=$word left=$((left - 1))
         done
     fi;;
@@ -285,7 +380,7 @@ exec "${0%/*}/real" "$@""#;
     let Some((folder, stage)) = set(reaches()).await else { return };
     let bin = folder.path().join("bin");
     fs::rename(bin.join("claude"), bin.join("real")).unwrap();
-    crate::core::script(&bin.join("claude"), LATE);
+    crate::core::script(&bin.join("claude"), &LATE.replace("LATE", what));
     let core = start(&folder, &stage).await;
     let thread = core.thread_with(&folder, "claude").await;
     let mut scene = ruled(Scene { folder, stage, core, thread }).await;

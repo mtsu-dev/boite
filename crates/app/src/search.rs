@@ -1,6 +1,7 @@
 //! What a person looks for by its name, on every machine: a conversation, or what was said in one, a project, a file, a
 //! machine, a command, and the project of a new conversation.
 
+mod commands;
 mod messages;
 mod names;
 mod places;
@@ -10,6 +11,7 @@ use crate::{
     ask::Ask,
     pages::roster::sign_of,
     palette::{Line, Palette},
+    spelling::plain,
     store::News,
     texts::Text,
 };
@@ -59,11 +61,20 @@ pub struct Search {
     names: Names,
     /// What was written before the person went in a project.
     before: String,
+    /// The projects as the list had them when this opened.
+    listed: Vec<(Seat, ProjectId)>,
+    /// There is a conversation for the commands that are about one.
+    here: bool,
 }
 
 impl Search {
-    pub fn of(of: Sought) -> Self {
-        Self { of, ..Self::default() }
+    pub fn of(of: Sought, listed: Vec<(Seat, ProjectId)>, here: bool) -> Self {
+        Self { of, listed, here, ..Self::default() }
+    }
+
+    /// Whether it is where a new conversation goes that is looked for.
+    pub fn is_of_homes(&self) -> bool {
+        self.of == Sought::Project
     }
 
     /// What this machine found. The answer to what was written before is nothing.
@@ -82,16 +93,24 @@ impl Search {
         if is_within && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
             self.turn(view, Sought::Conversation);
         }
+        // Here the first one takes away what is written.
+        if self.is_of_homes()
+            && !self.palette.written.is_empty()
+            && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.palette.begin(String::new());
+        }
         self.ask(view, orders);
         let words = view.set.words;
         let from = orders.len();
         let looks = self.of == Sought::Conversation && !self.asked.is_empty();
-        let (names, messages, files) = (&mut self.names, &self.messages, &self.files);
+        let here = self.here;
+        let (names, messages, files, listed) = (&mut self.names, &self.messages, &self.files, &self.listed);
         self.palette.missed = looks.then_some(messages).and_then(|messages| messages.missed(view));
         let palette = &mut self.palette;
         let stays = match self.of {
             Sought::Project => {
-                let lines = |written: &str| places::homes(view, written);
+                let lines = |written: &str| places::homes(view, listed, written);
                 palette.show(ui, view.set, words.say(SEARCH_PROJECTS), lines, orders)
             }
             Sought::Within(seat, project) => {
@@ -107,8 +126,12 @@ impl Search {
                     if !written.is_empty() {
                         lines.extend(places::projects(view, written));
                         lines.extend(places::machines(view, written));
-                        lines.extend(places::commands(view, written));
+                    }
+                    lines.extend(places::mochis(view, written));
+                    lines.extend(commands::commands(view, written, here));
+                    if !written.is_empty() {
                         lines.extend(places::themes(view, written));
+                        lines = named(lines, written);
                         // They come after the rest is drawn, and move nothing from under the pointer.
                         lines.extend(places::files(view, files));
                         lines.extend(messages.lines(view));
@@ -171,6 +194,18 @@ impl Search {
             answer.map_or(News::Done, |found| News::Found(Heard::Files(query.clone(), found.files)))
         })));
     }
+}
+
+/// What has the very name that is written comes before all, with the rest of its group: Enter takes it.
+fn named<'a>(mut lines: Vec<Line<'a>>, written: &str) -> Vec<Line<'a>> {
+    let written = plain(written);
+    let Some(at) = lines.iter().position(|line| plain(line.title) == written).filter(|at| *at > 0) else {
+        return lines;
+    };
+    let mut first = lines.remove(at);
+    let (mut own, others): (Vec<_>, Vec<_>) = lines.into_iter().partition(|line| line.group == first.group);
+    first.more += own.iter_mut().map(|line| std::mem::take(&mut line.more)).sum::<usize>();
+    [first].into_iter().chain(own).chain(others).collect()
 }
 
 /// A line of the machine in view: it says which one that is when the list does, and what it gives goes there.

@@ -5,6 +5,7 @@ mod alerts;
 mod cards;
 mod extras;
 pub mod gateway;
+mod moves;
 
 pub use gateway::setup;
 
@@ -13,22 +14,23 @@ use crate::{
     app::Order,
     facts::Mark,
     form::{self, Form},
-    limits, logo,
+    limits::{self, reads},
+    logo,
     pages::accounts::{begin_rename, rename},
-    sheet::{Look, icon_button},
+    sheet::{Look, turning},
     store::News,
     texts::{CONNECT_PROVIDER, RENAME, Text},
     theme::{Face, TEXT_META, Theme, icon},
 };
 use api::{
     AccountId,
-    accounts::{AccountStatus, ConfigureQuota, ConfigureQuotaParams, Period, Quota, QuotaStatus, Quotas, QuotasParams},
+    accounts::{AccountStatus, ConfigureQuota, ConfigureQuotaParams, Period, Quota, QuotaStatus, Quotas},
     policy::Rule,
 };
 use egui::{Id, Sense, pos2, vec2};
 use std::collections::{BTreeMap, HashMap};
 
-const PIN: Text = Text("Pin model quotas", "Épingler les quotas du modèle");
+pub const PIN: Text = Text("Pin model quotas", "Épingler les quotas du modèle");
 pub const UNPIN: Text = Text("Unpin model quotas", "Désépingler les quotas du modèle");
 const PIN_HINT: Text = Text(
     "A card under the conversations with the limits of the model in use",
@@ -61,11 +63,6 @@ pub struct Hand {
     drags: Option<String>,
 }
 
-/// Asks the providers once more.
-pub fn refresh() -> Order {
-    Order::learn::<Quotas>(QuotasParams { refresh: true, request_id: None })
-}
-
 /// The answers that are the whole list.
 fn told(quotas: Vec<Quota>) -> News {
     News::Learned(crate::facts::Fact::of::<Quotas>(Ok(quotas)))
@@ -83,6 +80,10 @@ pub fn show(form: &mut Form) {
             form.lock(policy::lock(&form.view, &[Rule::QuotaReads]));
             form.told(words.say(READS_OFF), "", "", 0.0);
         });
+    }
+    reads::see(form.ui.ctx(), reads::PAGE);
+    if let Some(reason) = &store.limits.failed {
+        form.card("", |form| form.note(&words.fill(FAILED, reason), danger));
     }
     match store.facts.of::<Quotas>() {
         None => form.card("", |form| form.wait()),
@@ -114,8 +115,9 @@ fn tools(form: &mut Form, any: bool) {
     let words = form.view.set.words;
     let rect = form.ui.allocate_exact_size(vec2(form.ui.available_width(), 32.0), Sense::hover()).0;
     let end = pos2(rect.right() - 16.0, rect.center().y);
-    if icon_button(form.ui, form.view.set, end, icon::REFRESH, 15.0, words.say(limits::AGAIN), true) {
-        form.orders.push(refresh());
+    let is_busy = form.view.store.limits.is_busy();
+    if turning(form.ui, form.view.set, end, (icon::REFRESH, 15.0), words.say(limits::AGAIN), is_busy) {
+        form.orders.push(reads::refresh());
         form.orders.push(gateway::look());
     }
     let pinned = form.view.store.pinned;

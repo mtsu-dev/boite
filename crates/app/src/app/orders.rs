@@ -4,6 +4,7 @@ use super::{App, Canvas, HOME, Seat, Shown, With, drafting::Handed};
 use crate::{
     aside::Aside,
     ask::Ask,
+    asks::answers,
     back,
     composer::{Composer, change, cold},
     desk::{self, sure::Sure},
@@ -14,19 +15,22 @@ use crate::{
     habits::Profile,
     imports::Imports,
     incidents,
-    kept::Kept,
+    kept::{Kept, part_of},
     menu::{self, Later, Leaving},
     mochis::{Sheet, What, afresh::Afresh, merge::Merging, moves, sheet::dress},
     naming::{Named, Naming},
     pages::Page,
-    panel,
-    pictures::{self, Picture, Seen, Viewer},
+    panel::{self, Brought, Surface},
+    pictures::{self, Picture, Seen, Viewer, kept::Stored},
+    popover::Pulled,
     portraits,
     runs::Fold,
     search::Sought,
     secret,
-    shown::{Want, Which, Word},
-    store::{Change, News},
+    sending::Place,
+    shown::{Want, Which, Word, film},
+    sidebar::prompt::Prompt,
+    store::{Change, News, Request, Said},
     strip::Open as Unfolded,
     tabs, terminal,
     texts::Text,
@@ -38,17 +42,19 @@ use crate::{
     work::Source,
 };
 use api::{
-    MessageId, MochiId, ProjectId, ThreadId, TurnId,
+    MessageId, MochiId, ProjectId, QuestionId, RunId, ThreadId, TurnId,
     composer::{Choice, Queued},
     messages::Attachment,
     moves::Machines,
-    projects, settings,
+    projects,
+    questions::AnswerParams,
+    settings,
     terminals::MOST,
     threads, turns,
 };
 use egui::Context;
 use serde_json::Value;
-use std::mem;
+use std::{mem, sync::Arc};
 
 /// What a person asked for, wherever they did.
 #[derive(Clone, Debug)]
@@ -69,6 +75,8 @@ pub enum Order {
     Seek(Sought),
     /// Finds words in the conversation on screen.
     FindHere,
+    /// Goes to the box, for the person to write what the mochi in view does first.
+    Task,
     /// A prompt, for when the conversation is free, or in the place of what runs.
     Send(Shown, Box<Queued>, bool),
     /// What the next prompt runs on.
@@ -100,6 +108,8 @@ pub enum Order {
     Mention(String),
     /// Writes something under what is being written.
     Write(String),
+    /// Gives the core again a file that came back in a box.
+    Resend(Place, Arc<Attachment>),
     TakeOut(u64),
     Waiting(Wish),
     /// Looks for the files of a project.
@@ -111,8 +121,16 @@ pub enum Order {
     Stop,
     Back,
     Forward,
+    /// Out of the settings, whichever of their pages were seen.
+    Leave,
+    /// Goes to another of the questions that wait.
+    Question(QuestionId),
+    /// Has the box answer this question.
+    InWriting(QuestionId),
     /// Chooses an option of the question in view.
     Pick(String),
+    /// Answers a question with what was picked.
+    Answer(Box<AnswerParams>),
     /// Puts a project a place higher in the list, or lower.
     Shift(ProjectId, bool),
     /// Has the window start as this person likes to.
@@ -129,6 +147,8 @@ pub enum Order {
     Import(ProjectId),
     /// Asks for another name, from the one it has.
     Name(Named, String),
+    /// Asks for the name of a category.
+    Category(Prompt),
     /// Asks when a conversation that is put off comes back.
     Later(ThreadId),
     /// Takes a conversation to another project, once the person said what becomes of what runs there.
@@ -149,6 +169,10 @@ pub enum Order {
     Ask(Ask),
     /// Changes a setting, by its key.
     Set(&'static str, Value),
+    /// Asks the providers what is left of each account.
+    Limits,
+    /// How tall what the foot of the list opens is from now on, or its usual height.
+    Tall(Pulled, Option<f32>),
     /// Opens a page of the settings, on one of them when it is named.
     Setting(Page, Option<&'static str>),
     /// Takes back a prompt, to write it again.
@@ -163,6 +187,8 @@ pub enum Order {
     /// Opens the score of the team, or closes it.
     Score,
     Panel(panel::Wish),
+    /// Shows a workflow of this conversation in the panel.
+    Follow(ThreadId, RunId),
     Terminal(terminal::Wish),
     /// Opens the settings or the brain of a mochi over its conversation, or the form of a new one, or closes them.
     Mochi(Option<What>),
@@ -175,6 +201,9 @@ pub enum Order {
     /// Drops what was shown once.
     Unlearn(fn(&mut Facts)),
     Fetch(Picture),
+    /// The same for one of a box, and what opens those of a box on one of them: the name of its bytes and its own.
+    FetchKept(Stored),
+    LookKept(Vec<(String, String)>, usize),
     /// Asks which picture a mochi wears from now on, and brings it to the core under this mark.
     Wears(Mark),
     /// Asks for the picture that a mochi wears.
@@ -192,6 +221,8 @@ pub enum Order {
     Page(String),
     /// Has a file of the conversation here.
     File(Which, Want),
+    /// Something for a film of the conversation.
+    Film(Which, film::Wish),
     /// Reads all of a conversation, then copies or keeps it as a text.
     Export(ThreadId, export::To),
     Visit(String),
@@ -230,6 +261,13 @@ impl App {
             Order::Run(id) => self.run(ctx, &id)?,
             Order::Seek(sought) => self.seek(sought),
             Order::FindHere => self.find_here(ctx),
+            Order::Task => {
+                if let Some(aside) = self.panel.steps_aside() {
+                    self.grant(aside)?;
+                }
+                self.composer.called = true;
+                ctx.request_repaint();
+            }
             Order::Send(shown, prompt, _) if shown.draft().is_some() => self.begin(shown, *prompt),
             Order::Send(shown, prompt, now) => {
                 let prompt = self.keep_early(shown, prompt, now)?;
@@ -263,8 +301,9 @@ impl App {
             }
             Order::People(wish) => self.contacts(ctx, wish),
             Order::Files { folder } => self.composer.choose(&self.link, self.shown, folder),
-            Order::Attach(given) => self.composer.attach(&self.link, self.shown, given),
-            Order::TakeOut(number) => self.composer.drafts.of(self.shown).take_out(number),
+            Order::Attach(given) => self.composer.attach(ctx, &self.link, self.shown, given),
+            Order::Resend(place, file) => self.composer.resend(&self.link, place, Attachment::clone(&file)),
+            Order::TakeOut(number) => self.composer.take_out(ctx, number),
             Order::Waiting(wish) => self.composer.drafts.of(self.shown).grant(wish),
             Order::Find(project, query) => Composer::find(&self.link, project, query),
             Order::ToEnd => self.timeline.go_to_end(),
@@ -272,17 +311,32 @@ impl App {
             Order::Stop => self.stop()?,
             Order::Back => self.back(),
             Order::Forward => self.forward(),
+            Order::Leave => self.leave_pages(),
             Order::Unstash(shown) => self.unstash(ctx, shown),
+            Order::Question(asked) => self.composer.turn_to(self.shown.thread()?, asked),
+            Order::InWriting(asked) => self.composer.answer(ctx, self.shown.thread()?, asked),
             Order::Pick(option) => {
-                let asked = self.question()?.clone();
-                match self.composer.pick(&asked, option) {
-                    Some(answer) => self.obey(ctx, answer)?,
-                    // Enter sends what is picked.
-                    None => self.composer.reply(ctx),
+                let (asked, thread) = (self.question()?.clone(), self.shown.thread()?);
+                let sent = self.composer.pick(&asked, option);
+                // Enter sends what is picked, unless it is to send something else.
+                let answers = self.composer.asked(&self.store, thread).and_then(Request::question).is_some();
+                if let Some(answer) = sent {
+                    self.obey(ctx, answer)?;
+                } else if answers || (asked.thread_id == thread && self.composer.is_blank(self.shown)) {
+                    self.composer.reply(ctx);
+                }
+            }
+            // Pressed twice, it leaves once.
+            Order::Answer(answer) => {
+                if self.composer.answers(answer.question_id) {
+                    self.obey(ctx, answers::sends(*answer))?;
                 }
             }
             Order::Shift(project, up) => self.sidebar.shift(project, up),
-            Order::Mention(path) => self.composer.mention(ctx, self.shown, &path),
+            Order::Mention(path) => {
+                self.sidebar.is_taken();
+                self.composer.mention(ctx, self.shown, &path);
+            }
             Order::Write(text) => self.composer.add(ctx, self.shown, &text),
             Order::PutAway(project) => self.put_away(project),
             Order::Desks => self.mochis(),
@@ -294,6 +348,7 @@ impl App {
                 self.link.ask::<projects::Browse>(projects::BrowseParams { path }, News::Browsed);
             }
             Order::Import(project) => (self.asks, self.imports) = (self.hub.seat, Some(Imports::of(project))),
+            Order::Category(prompt) => self.sidebar.prompt = Some(prompt),
             Order::Name(what, name) => self.sidebar.naming = Some(Naming::of(what, name)),
             Order::Later(thread) => (self.asks, self.sidebar.later) = (self.hub.seat, Some(Later::of(thread))),
             Order::Move(thread, to) => match Leaving::of(&self.store, self.words, thread, to) {
@@ -324,15 +379,23 @@ impl App {
             Order::Whole(step) => self.complete(step)?,
             Order::Ask(ask) => ask.run(&self.link),
             Order::Set(key, value) => self.set(ctx, key, value)?,
+            Order::Tall(which, tall) => {
+                *self.sidebar.kept.talls.of(which) = tall;
+                self.store.talls = self.sidebar.kept.talls;
+            }
+            Order::Limits => self.read_limits(true),
             Order::Profile(profile) => self.profile(profile),
             // There is one page of the machines, that of this computer.
             Order::Setting(Page::Machines, key) if self.hub.seat != HOME => {
                 self.obey_at(ctx, HOME, Order::Setting(Page::Machines, key))?;
             }
             Order::Setting(page, key) => {
-                self.pages.goal = key;
+                self.pages.found(key);
                 if self.shown == Shown::Settings(page) {
                     self.ask_page();
+                }
+                if page == Page::Home && !matches!(self.shown, Shown::Settings(_)) {
+                    self.pages.open(ctx);
                 }
                 self.visit(Shown::Settings(page));
             }
@@ -349,6 +412,10 @@ impl App {
             Order::PutBack(message) => back::give(&self.link, self.shown.thread()?, message),
             Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
             Order::Panel(wish) => self.grant(wish)?,
+            Order::Follow(thread, run) => {
+                let brought = Brought { thread, surface: Surface::Agents, at: Some(run.to_string()) };
+                self.sidebar.kept.panel.bring(brought, false);
+            }
             Order::Terminal(wish) => self.terminal(ctx, wish),
             Order::Mochi(what) => self.open_sheet(what),
             Order::Merge(mochi) => (self.asks, self.merging) = (self.hub.seat, Some(Merging::of(mochi))),
@@ -360,6 +427,13 @@ impl App {
             Order::Sure(sure) => self.sure = Some(*sure),
             Order::Unlearn(what) => what(&mut self.store.facts),
             Order::Fetch(picture) => picture.fetch(ctx, &self.link, self.store.open.as_ref()?),
+            Order::FetchKept(kept) if self.composer.drafts.is_writing(&kept.asset) => {}
+            Order::FetchKept(kept) => kept.fetch(ctx, &self.link),
+            Order::LookKept(all, at) if at < all.len() => {
+                pictures::again(ctx);
+                self.looked = Some(Viewer::kept(all, at));
+            }
+            Order::LookKept(..) => {}
             Order::Wears(mark) => dress::choose(&self.link, self.words, mark),
             Order::Portrait(avatar) => portraits::fetch(&self.link, avatar),
             Order::Look(picture, name) => {
@@ -372,6 +446,15 @@ impl App {
             Order::Export(thread, to) => Export::of(thread, to).read(&self.link, None),
             Order::Page(html) => self.page(html),
             Order::File(which, want) => self.have(ctx, which, want)?,
+            Order::Film(which, film::Wish::Fetch) => {
+                if self.have(ctx, which, Want::Film).is_none() {
+                    film::came(ctx, which, Err(String::new()));
+                }
+            }
+            Order::Film(which, film::Wish::Lay) => {
+                self.store.said(self.shown.thread()?, Said::Film(which));
+            }
+            Order::Film(_, film::Wish::Look(told)) => self.looked = Some(Viewer::film(self.store.open.as_ref(), told)),
             Order::Linked(path, with) => self.follow(ctx, path, with)?,
             Order::Visit(url) => self.leave(ctx, url),
             Order::Whip(whip::Wish::Turn(from)) => self.whip.turn(ctx, from),
@@ -389,8 +472,9 @@ impl App {
     }
 
     fn stop(&self) -> Option<()> {
-        let turn = self.store.open.as_ref()?.running()?;
-        self.tell::<turns::Stop>(turns::StopParams { thread_id: turn.thread_id, expected_turn_id: Some(turn.id) });
+        let open = self.store.open.as_ref().filter(|open| open.is_going())?;
+        let expected_turn_id = open.running().map(|turn| turn.id);
+        self.tell::<turns::Stop>(turns::StopParams { thread_id: open.thread, expected_turn_id });
         Some(())
     }
 
@@ -403,8 +487,12 @@ impl App {
             "window" => serde_json::to_value(&self.sidebar.kept).ok()?,
             _ => self.store.settings.get(top).cloned().unwrap_or_default(),
         };
-        *parts.fold(&mut whole, |at, part| &mut at[part]) = value;
+        *parts.fold(&mut whole, part_of) = value;
         if top != "window" {
+            // What goes with it would be written over by nothing.
+            if !self.store.has_settings() {
+                return None;
+            }
             let params = [(top.to_string(), whole)].into_iter().collect();
             self.link.ask::<settings::Set>(params, |settings| Change::Settings(Box::new(settings)).into());
             return Some(());

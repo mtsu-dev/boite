@@ -2,7 +2,7 @@
 
 use super::{
     super::{Asks, Wish},
-    File, LINE, saving,
+    File, LINE, Origin, saving,
     typed::{Closing, Edit, Shared},
 };
 use crate::{
@@ -23,10 +23,7 @@ use egui::{
     TextWrapMode, Ui, WidgetInfo, pos2, vec2,
 };
 use rfd::AsyncFileDialog;
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{fs, io, path::Path};
 use tokio::runtime::Runtime;
 
 /// Also the name of the wish that `keys` sends.
@@ -113,8 +110,10 @@ impl File {
         // It is made here, since some systems only show one from the thread of the window.
         let place = AsyncFileDialog::new().set_file_name(split(&self.path).0).save_file();
         // The file itself is the truest copy of it, for as long as nothing was typed here.
-        let typed = edit.and_then(|edit| Some(edit.lock()).filter(|edit| edit.is_dirty()).map(|edit| edit.written()));
-        let from = asks.store.thread(asks.thread).map(|thread| Path::new(&thread.cwd).join(&self.path));
+        // A text of another machine is whole here already.
+        let is_told = |edit: &Edit| edit.is_dirty() || asks.store.afar;
+        let typed = edit.and_then(|edit| Some(edit.lock()).filter(|edit| is_told(edit)).map(|edit| edit.written()));
+        let from = self.origin(asks);
         asks.aside::<Self, _>(
             move || copy(typed, from, Runtime::new().ok()?.block_on(place)?.path()).err(),
             |pane, problem, _| pane.problem = problem.map(|problem| (REFUSED, problem.to_string())),
@@ -249,11 +248,14 @@ fn strip(ui: &mut Ui, set: &Setter, text: &str, ink: Color32, ways: &[(Text, &'s
 
 /// The text as it is typed, or the file itself.
 #[expect(clippy::disallowed_methods, reason = "both are written the same way, and nobody reads them")]
-fn copy(typed: Option<String>, from: Option<PathBuf>, to: &Path) -> io::Result<()> {
+fn copy(typed: Option<String>, from: Option<Origin>, to: &Path) -> io::Result<()> {
     if let Some(typed) = typed {
         return fs::write(to, typed);
     }
-    let from = from.ok_or(io::ErrorKind::NotFound)?;
+    let from = match from.ok_or(io::ErrorKind::NotFound)? {
+        Origin::Disk(path) => path,
+        from @ Origin::Core(..) => return fs::write(to, from.read()?),
+    };
     // A copy begins by emptying the place it goes to.
     if to.exists() && from.canonicalize()? == to.canonicalize()? {
         return Ok(());
@@ -272,8 +274,9 @@ mod tests {
         let (from, to) = (folder.join("from.txt"), folder.join("to.txt"));
         let bytes = b"\xef\xbb\xbfcaf\xe9\r\n";
         fs::write(&from, bytes).unwrap();
-        copy(None, Some(from.clone()), &to).unwrap();
-        copy(None, Some(from.clone()), &folder.join(".").join("from.txt")).unwrap();
+        let there = || Some(Origin::Disk(from.clone()));
+        copy(None, there(), &to).unwrap();
+        copy(None, there(), &folder.join(".").join("from.txt")).unwrap();
         let read = [fs::read(&from).unwrap(), fs::read(&to).unwrap()];
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(read, [bytes, bytes]);

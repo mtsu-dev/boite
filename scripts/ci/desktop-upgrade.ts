@@ -68,7 +68,13 @@ async function family({ shellPid, core }: Running): Promise<Map<number, string>>
     return new Map(found.map(one => [one.ProcessId, one.CommandLine ?? one.Name]));
   }
   const { rows } = processTree(await run(['ps', '-A', '-o', TREE_COLUMNS]), ({ pid, command }) => pid === shellPid || pid === core.pid || HOLDS.test(command));
-  return new Map(rows.map(({ pid, command }) => [pid, command]));
+  const commands = new Map(rows.map(({ pid, command }) => [pid, command]));
+  // Where systemd has a group for the agents, the host keeps it with a `cat` of its own, for as long as it lives.
+  for (const { pid, ppid, command } of rows) {
+    const host = commands.get(ppid) ?? '';
+    if (HOLDS.test(host) && /^(\S*\/)?cat$/.test(command)) commands.set(pid, `${host}: ${command}`);
+  }
+  return commands;
 }
 
 /** What the shells wrote under this name, a line each. */

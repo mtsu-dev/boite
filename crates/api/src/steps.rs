@@ -112,7 +112,7 @@ pub struct StepsAnswer {
 }
 
 /// A turn, without its words.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Work {
     pub thread_id: ThreadId,

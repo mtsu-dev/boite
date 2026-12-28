@@ -86,6 +86,12 @@ impl Window<'_> {
         self.see("Event source");
     }
 
+    /// Chooses what wakes it. Beside the desk of the mochi, the form has no room for all of them on one line.
+    fn listens_to(&mut self, source: &str) {
+        self.reach("Event source: Webhook");
+        self.take(Role::CheckBox, source);
+    }
+
     /// Presses the button of the mailbox, once it can be. Its server has the same further down, among the connectors.
     fn first(&mut self, name: &str) {
         let first = |window: &Harness<App>| {
@@ -159,7 +165,7 @@ fn a_file_that_changes_wakes_a_mochi() {
     let mut window = core.window();
     window.sets_up();
     window.drafts("Add trigger");
-    window.picks(Role::RadioButton, "Project files");
+    window.listens_to("Project files");
     window.fill("Name", "Notes");
     window.fill("What should the mochi do?", "/say Read.");
     window.fill("Paths or globs, separated by commas", "notes/*.{md,txt}, README.md");
@@ -252,7 +258,7 @@ fn a_person_connects_the_mailbox_of_a_mochi_with_a_client_of_their_own() {
     let mut window = core.window();
     window.sets_up();
     window.drafts("Add trigger");
-    window.picks(Role::RadioButton, "Mail");
+    window.listens_to("Mail");
     window.fill("Name", "Letters");
     window.fill("What should the mochi do?", "/say Read.");
     window.see("Connect the mailbox first: Save waits for it.");

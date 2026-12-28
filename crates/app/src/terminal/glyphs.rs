@@ -51,8 +51,11 @@ pub struct Glyphs {
     pixel: f32,
     /// How much higher than the font a line is, above it.
     above: f32,
+    /// How far a letter of the font goes, which a cell cuts.
+    wide: f32,
     base: Option<Arc<Galley>>,
-    letters: HashMap<(char, bool), Option<Letter>>,
+    /// By the letter, how heavy it is and whether its ink is light, which a browser draws another way than dark ink.
+    letters: HashMap<(char, bool, bool), Option<Letter>>,
     /// Those of the last frame.
     rows: HashMap<u64, Arc<Row>>,
     theme: u64,
@@ -69,13 +72,13 @@ impl Glyphs {
         if holds {
             return false;
         }
-        let font = FontId::new(SIZE, Face::Mono.into());
+        let font = FontId::new(SIZE, Face::Terminal.into());
         let base = ctx.fonts_mut(|fonts| fonts.layout_no_wrap("M".into(), font, Color32::WHITE));
-        let natural = base.size();
-        let snap = |value: f32| (value / pixel).round() * pixel;
-        let cell = vec2(snap(natural.x), snap(natural.y));
-        *self = Self { cell, pixel, base: Some(base), theme: theme.number(), fill, ..Self::default() };
-        self.above = snap((cell.y - natural.y) / 2.0);
+        let wide = base.size().x;
+        let like = base.rows.first().and_then(|row| row.row.glyphs.first());
+        let (ascent, high) = like.map_or((0.0, base.size().y), |letter| (letter.font_ascent, letter.font_height));
+        let (cell, above) = cell(wide, [ascent, high - ascent], pixel);
+        *self = Self { cell, pixel, wide, above, base: Some(base), theme: theme.number(), fill, ..Self::default() };
         true
     }
 
@@ -117,7 +120,7 @@ impl Glyphs {
             let frames = ('\u{2500}'..='\u{259f}').contains(&cell.sign);
             let under = if cell.ground == Color32::TRANSPARENT { colours::ground(theme) } else { cell.ground };
             let ink = if frames { cell.ink } else { colours::readable(cell.ink, under) };
-            if let Some((at, uv, colored)) = self.letter(ctx, cell, place) {
+            if let Some((at, uv, colored)) = self.letter(ctx, cell, ink, place) {
                 match frames {
                     true => self.reach(&mut mesh, place, at, uv, ink),
                     false => mesh.add_rect_with_uv(at, uv, if colored { Color32::WHITE } else { ink }),
@@ -143,12 +146,14 @@ impl Glyphs {
     }
 
     /// Where a letter goes, where it is in the atlas, and whether it has its own colours.
-    fn letter(&mut self, ctx: &Context, cell: &Cell, place: Rect) -> Option<(Rect, Rect, bool)> {
+    fn letter(&mut self, ctx: &Context, cell: &Cell, ink: Color32, place: Rect) -> Option<(Rect, Rect, bool)> {
         let bold = cell.flags.contains(Flags::BOLD);
-        let letter = (*self.letters.entry((cell.sign, bold)).or_insert_with(|| find(ctx, cell.sign, bold)))?;
+        let light = ink.intensity() >= 0.5;
+        let known = self.letters.entry((cell.sign, bold, light));
+        let letter = (*known.or_insert_with(|| find(ctx, cell.sign, bold, light)))?;
         // A letter of another font has a width of its own.
-        let spare = place.width() - letter.wide;
-        let aside = if spare.abs() > 0.5 { spare / 2.0 } else { 0.0 };
+        let is_ours = (letter.wide - self.wide).abs() <= 0.5;
+        let aside = if is_ours { 0.0 } else { (place.width() - letter.wide) / 2.0 };
         let snap = |value: f32| (value / self.pixel).round() * self.pixel;
         let at = pos2(snap(place.left() + aside + letter.at.x), snap(self.above + letter.at.y));
         let uv = |at: [u16; 2]| pos2(at[0].into(), at[1].into());
@@ -204,11 +209,36 @@ impl Glyphs {
     }
 }
 
-fn find(ctx: &Context, sign: char, bold: bool) -> Option<Letter> {
-    let face = if bold { Face::MonoBold } else { Face::Mono };
-    let galley =
-        ctx.fonts_mut(|fonts| fonts.layout_no_wrap(sign.into(), FontId::new(SIZE, face.into()), Color32::WHITE));
+/// The size of a cell in whole pixels, and how much of it is above a letter that is this wide and goes this far up and
+/// down: as xterm has them, which cuts the width, and stands the lines 1.15 times as far apart as the font does.
+fn cell(wide: f32, reaches: [f32; 2], pixel: f32) -> (Vec2, f32) {
+    // What a division leaves over is not a pixel.
+    const LEFT: f32 = 0.01;
+    let high: f32 = reaches.into_iter().map(f32::round).sum();
+    let high = (high / pixel - LEFT).ceil();
+    let cell = vec2((wide / pixel + LEFT).floor().max(1.0), (high * 1.15).floor());
+    (cell * pixel, ((cell.y - high) / 2.0).round() * pixel)
+}
+
+fn find(ctx: &Context, sign: char, bold: bool, light: bool) -> Option<Letter> {
+    let face = if bold { Face::TerminalBold } else { Face::Terminal };
+    let ink = if light { Color32::WHITE } else { Color32::BLACK };
+    let galley = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(sign.into(), FontId::new(SIZE, face.into()), ink));
     let glyph = galley.rows.first()?.row.glyphs.first()?;
     let (uv, wide) = (glyph.uv_rect, glyph.advance_width);
     (!uv.is_nothing()).then_some(Letter { uv, at: glyph.pos + uv.offset, wide, colored: glyph.is_color })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cell_is_the_one_of_xterm() {
+        // Cascadia Mono at 13: 1200, 1900 and 480 of 2048.
+        let of = |pixel| cell(7.617, [12.06, 3.05], pixel);
+        assert_eq!(of(1.0), (vec2(7.0, 17.0), 1.0));
+        let (large, above) = of(1.0 / 1.5);
+        assert_eq!((large * 1.5, above * 1.5), (vec2(11.0, 26.0), 2.0));
+    }
 }

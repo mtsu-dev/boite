@@ -47,8 +47,9 @@ new conversations from the group.
   and its Open the salon button opens the newest council's salon.
 - From six entries on, Filter by title at the top of the tab keeps the
   subagents and runs whose title holds the words you type.
-- Click the count above the message box to unfold the active subagents and
-  running workflows over it; click it again to fold them. Each row shows its
+- Click the count above the message box, or the name of the only one at work,
+  to unfold the active subagents and running workflows over it; click it again
+  to fold them. A workflow's steps count, one by one. Each row shows its
   elapsed time, with the known model and reasoning level when they fit, and an
   orange dot on a child that waits on you. Narrow rows hide the reasoning level
   first, then the model. A long list scrolls.

@@ -13,9 +13,11 @@ use crate::{
         failure::Watch,
         opening::Place,
     },
-    home, incidents, pictures,
+    home, incidents,
+    mochis::first,
+    pictures,
     sheet::{Look, Setter, press},
-    shown::live,
+    shown::{film, live},
     sidebar::machines::again,
     tabs,
     theme::{FRAME_GAP, Face, Ground, NAV, RADIUS_LG, TEXT_META, TITLEBAR, Theme},
@@ -31,6 +33,28 @@ impl eframe::App for App {
     /// Also called while the window is hidden, minimized or behind others: the core goes on speaking, nobody is recorded
     /// who does not see it, and that is when what happens is told elsewhere.
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.guarded(|app| app.think(ctx));
+    }
+
+    fn ui(&mut self, ui: &mut Ui, native: &mut eframe::Frame) {
+        self.guarded(|app| app.paints(ui, native));
+    }
+
+    /// What is seen of a frame before anything is drawn in it, and at the edge of a window that grows: the colour of the
+    /// window and not the black of nobody.
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.leave_written();
+        self.webs.clear();
+    }
+}
+
+impl App {
+    /// What a person does and the core says, whether anything is drawn or not.
+    fn think(&mut self, ctx: &Context) {
         let is_hidden = ctx.input(|input| input.viewport().visible() == Some(false));
         self.panel.rest(is_hidden);
         if is_hidden {
@@ -49,10 +73,19 @@ impl eframe::App for App {
         self.share(ctx);
     }
 
-    fn ui(&mut self, ui: &mut Ui, native: &mut eframe::Frame) {
+    fn paints(&mut self, ui: &mut Ui, native: &mut eframe::Frame) {
         let _frame = self.watch.as_ref().map(Watch::frame);
         home::name(&mut self.store.projects, self.words);
         let ctx = ui.ctx().clone();
+        // The system went from light to dark: what is behind the window goes with it.
+        if self.desk.glass.is_late(ctx.theme() == egui::Theme::Dark) {
+            self.wear(&ctx);
+        }
+        let gone = self.desk.glass.draws();
+        self.note_glass(gone);
+        if self.desk.glass.is_leaving() {
+            ctx.request_repaint();
+        }
         self.hide_once(&ctx);
         let set = Setter { ctx: &ctx, theme: &Theme::of(&ctx), words: self.words };
         // A tip keeps the lower one, which is that of the context.
@@ -62,6 +95,9 @@ impl eframe::App for App {
         let view = &View { set: &set, store: &self.store, shown: self.shown, seat: self.hub.seat, machines };
         self.glance.show(view, native, &mut orders);
         if self.glance.is_alone(&ctx) {
+            self.tend_limits(&ctx);
+            // The system may still show this one before the next: it is the window with nothing in it, and not a hole.
+            ui.painter().add(set.theme.ground(&ctx, Ground::Frame, ui.max_rect(), 0));
             for order in orders {
                 self.obey(&ctx, order);
             }
@@ -78,15 +114,19 @@ impl eframe::App for App {
         self.store.look_at(self.shown);
         self.store.unsent = self.composer.drafts.unsent();
         self.store.drafts = self.composer.drafts.entries();
+        self.store.people.beside = self.sidebar.kept.contacts;
         self.before_beside();
         self.tours();
+        self.first_visit(&ctx);
         self.keep_tabs();
         let done = self.sidebar.kept.display.done;
         self.backdrop.tend(&ctx, self.shown, &self.sidebar.kept);
         self.webs.tell(&ctx, &self.sidebar.kept.panel.sites);
+        self.dues(&ctx);
         let said = self.draw(ui, &set, &mut orders);
         set.theme.grained(&ctx);
         self.hold.show(&set, said);
+        crate::lit::menu(ui, &set);
         dropping::show(&set);
         let has_box = matches!(self.shown, Shown::Nothing | Shown::Draft(_) | Shown::Unsent(_) | Shown::Thread(_));
         dropping::take(&ctx, has_box, &mut orders);
@@ -97,6 +137,7 @@ impl eframe::App for App {
             self.each(|app| app.list());
         }
         self.store.shells.sweep();
+        self.tend_limits(&ctx);
         for order in orders {
             self.watch.iter().for_each(|watch| watch.asked(&order));
             self.obey(&ctx, order);
@@ -116,27 +157,21 @@ impl eframe::App for App {
         if self.sidebar.kept != self.written && !ctx.input(|input| input.pointer.any_down()) {
             self.remember();
         }
+        self.write_again(&ctx);
         self.composer.attend(&self.link, &self.store, &self.sidebar.kept, self.shown);
         self.composer.tend(&ctx, &self.link, self.shown);
         self.after_beside(&ctx);
         self.store.typed.tend(&ctx).into_iter().for_each(|why| self.store.problems.say(why));
+        if let Some(private) = self.left.take() {
+            film::leave(&ctx, private.then_some(&*self.folder));
+        }
         pictures::sweep(&ctx);
         self.surfs(&ctx, native);
+        self.steps(&ctx);
     }
 
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        self.store.typed.leave();
-        self.webs.clear();
-        self.put_down();
-        if self.sidebar.kept != self.written {
-            self.remember();
-        }
-    }
-}
-
-impl App {
     /// What is written down once a person goes elsewhere.
-    fn put_down(&mut self) {
+    pub(super) fn put_down(&mut self) {
         self.sidebar.kept.place = self.place;
         self.sidebar.kept.unsent = self.store.aside.all();
     }
@@ -165,11 +200,17 @@ impl App {
             (false, false) => side + FRAME_GAP,
         };
         let mut page = Rect::from_min_max(pos2(left, TITLEBAR), all.max - vec2(FRAME_GAP, FRAME_GAP));
+        let people = self.welcome.is_none() && crate::people::is_beside(view, page.width());
+        if people {
+            page.max.x = all.right() - crate::people::BESIDE - FRAME_GAP;
+            let place = Rect::from_min_max(pos2(page.right() + FRAME_GAP, TITLEBAR), pos2(all.right(), page.bottom()));
+            crate::people::beside(ui, view, place, orders);
+        }
         let tour = self.welcome.is_some().then(|| welcome::place(all, &mut page));
-        let mut place = self.panel.place(set.ctx, &kept.panel, view.shown.thread(), page);
+        let mut place = self.panel.place(set.ctx, &mut self.sidebar.kept.panel, view.shown.thread(), page);
         // One that was put away has no shell.
         let shells = view.thread().filter(|thread| !thread.archived).map(|thread| thread.id);
-        let (page, foot, drawer) = self.drawer.place(set.ctx, &kept.shells, shells, place.page);
+        let (page, foot, drawer) = self.drawer.place(set.ctx, &self.sidebar.kept.shells, shells, place.page);
         (place.page, place.laid) = (page, place.laid.with_max_y(foot));
         self.regions.clear();
         ui.painter().add(set.theme.ground(set.ctx, Ground::Page, page, RADIUS_LG));
@@ -258,6 +299,7 @@ impl App {
             (self.folders, self.imports, self.merging, self.afresh) = Default::default();
             (self.sidebar.later, self.sidebar.leaving) = Default::default();
         }
+        self.sidebar.asks(ui, view, orders);
         self.search.take_if(|search| !search.show(ui, view, orders));
         self.looked.take_if(|viewer| !viewer.show(ui, set, orders));
         self.large.take_if(|which| !live::large(ui, view, *which, orders));
@@ -300,7 +342,8 @@ fn conversation(
         }
         timeline.show(ui, view.set, view.store, orders);
     });
-    composer.away = timeline.away;
+    first::show(ui, view, place, orders);
+    (composer.away, composer.told) = (timeline.away, timeline.crew);
     composer.show(ui, view, foot, orders);
 }
 
@@ -339,8 +382,8 @@ fn away(ui: &Ui, view: &View, page: Rect, orders: &mut Vec<Order>) -> Option<Rec
     ui.painter().rect(
         rect,
         RADIUS_LG,
-        set.theme.surface_2,
-        Theme::hairline(set.theme.surface_2.blend(set.theme.edge)),
+        set.theme.overlay(),
+        Theme::hairline(set.theme.overlay().blend(set.theme.edge)),
         StrokeKind::Inside,
     );
     ui.painter().galley(rect.min + vec2(16.0, 8.0), galley, set.theme.foreground);

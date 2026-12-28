@@ -27,11 +27,19 @@ use std::{
 
 #[path = "window/afar.rs"]
 mod afar;
+#[path = "window/alike.rs"]
+mod alike;
+#[path = "window/answers.rs"]
+mod answers;
 #[path = "window/apps.rs"]
 mod apps;
 #[cfg(unix)]
 #[path = "window/asked.rs"]
 mod asked;
+#[path = "window/back.rs"]
+mod back;
+#[path = "window/brain.rs"]
+mod brain;
 #[path = "window/browser.rs"]
 mod browser;
 #[path = "window/cards.rs"]
@@ -46,14 +54,20 @@ mod category;
 mod changes;
 #[path = "window/cold.rs"]
 mod cold;
+#[path = "window/comes.rs"]
+mod comes;
 #[path = "window/commands.rs"]
 mod commands;
+#[path = "window/compaction.rs"]
+mod compaction;
 #[path = "window/composer.rs"]
 mod composer;
 #[path = "window/context.rs"]
 mod context;
 #[path = "window/conversations.rs"]
 mod conversations;
+#[path = "window/counts.rs"]
+mod counts;
 #[path = "window/crew.rs"]
 mod crew;
 #[path = "window/designs.rs"]
@@ -69,24 +83,38 @@ mod early;
 mod everywhere;
 #[path = "window/extensions.rs"]
 mod extensions;
+#[path = "window/eyes.rs"]
+mod eyes;
+#[path = "window/films.rs"]
+mod films;
 #[path = "window/folds.rs"]
 mod folds;
 #[path = "window/follow.rs"]
 mod follow;
+#[path = "window/forms.rs"]
+mod forms;
 #[path = "window/givesup.rs"]
 mod givesup;
+#[path = "window/glass.rs"]
+mod glass;
 #[path = "window/hands.rs"]
 mod hands;
+#[path = "window/heavy.rs"]
+mod heavy;
 #[path = "window/held.rs"]
 mod held;
 #[path = "window/incidents.rs"]
 mod incidents;
 #[path = "window/kept.rs"]
 mod kept;
+#[path = "window/keys.rs"]
+mod keys;
 #[path = "window/links.rs"]
 mod links;
 #[path = "window/list.rs"]
 mod list;
+#[path = "window/lit.rs"]
+mod lit;
 #[path = "window/looks.rs"]
 mod looks;
 #[path = "window/machine.rs"]
@@ -107,6 +135,8 @@ mod pages;
 mod panel;
 #[path = "window/people.rs"]
 mod people;
+#[path = "window/pictured.rs"]
+mod pictured;
 #[path = "window/points.rs"]
 mod points;
 #[cfg(unix)]
@@ -126,6 +156,10 @@ mod regions;
 mod rows;
 #[path = "window/settings.rs"]
 mod settings;
+#[path = "window/several.rs"]
+mod several;
+#[path = "window/shapes.rs"]
+mod shapes;
 #[path = "window/speed.rs"]
 mod speed;
 #[cfg(target_os = "linux")]
@@ -134,10 +168,14 @@ mod spelling;
 #[cfg(unix)]
 #[path = "window/spoken.rs"]
 mod spoken;
+#[path = "window/stable.rs"]
+mod stable;
 #[path = "window/start.rs"]
 mod start;
 #[path = "window/starts.rs"]
 mod starts;
+#[path = "window/steps.rs"]
+mod steps;
 #[path = "window/still.rs"]
 mod still;
 #[path = "window/surfs.rs"]
@@ -146,6 +184,8 @@ mod surfs;
 mod switches;
 #[path = "window/tabs.rs"]
 mod tabs;
+#[path = "window/tasks.rs"]
+mod tasks;
 #[cfg(unix)]
 #[path = "window/terminal.rs"]
 mod terminal;
@@ -159,6 +199,8 @@ mod unsent;
 mod update;
 #[path = "window/voice.rs"]
 mod voice;
+#[path = "window/walk.rs"]
+mod walk;
 #[path = "window/web.rs"]
 mod web;
 #[path = "window/welcome.rs"]
@@ -172,6 +214,8 @@ mod windows;
 mod work;
 #[path = "window/written.rs"]
 mod written;
+#[path = "window/zoom.rs"]
+mod zoom;
 
 /// Far more than any of this takes on a machine that does ten other things: it only ends a test that is stuck.
 const STUCK: Duration = Duration::from_secs(60);

@@ -77,7 +77,7 @@ impl Sidebar {
         ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(&*said));
         let pressed = pressed.on_hover_text(said);
         let center = pos2(place.left() + 16.0, place.center().y);
-        let ink = if one.is_some() || pressed.hovered() { theme.foreground } else { theme.muted };
+        let ink = if one.is_some() { theme.foreground } else { crate::sheet::ink(ui, &pressed, theme) };
         let mark = set.icon(icon::MONITOR, 17.0, ink);
         ui.painter().galley(center - mark.size() / 2.0, mark, ink);
         // One that waits for the person is told first, then one that is away.

@@ -1,9 +1,9 @@
 //! How a turn ends for the process that worked on it.
 
-use super::{Run, marks};
+use super::{Leaves, Run, marks};
 use crate::{
     artifacts::answers,
-    background,
+    background, drafts,
     error::Result,
     logs::story,
     processes,
@@ -28,6 +28,7 @@ impl Run {
     /// The process has nothing more to say in this turn, whether it said so or not.
     pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
         self.leave_calls(tx)?;
+        drafts::untell(tx, self.thread)?;
         self.writing = None;
         self.requests.clear();
         self.show_context(tx)?;
@@ -71,7 +72,7 @@ impl Run {
         let yielded = take(&mut self.yields) && !self.interrupted && !is_asked && !starts_over;
         let how = if yielded { self.gives_way(tx, turn, how)? } else { how };
         let pictures = take(&mut self.pictures);
-        if let End::Said(Outcome::Done) = how {
+        if let End::Said(_) | End::Cut { .. } = how {
             answers::show(tx, self.thread, turn, pictures)?;
         }
         (self.turn, self.progress, self.interrupted, self.tuned) = (None, None, false, None);
@@ -79,7 +80,9 @@ impl Run {
         self.told_at = Time::default();
         self.last = Some(turn);
         story::complained(turn, &take(&mut self.complaint));
-        end(tx, turn, how, self.usage.take())
+        let is_swap = matches!(how, End::Swaps);
+        end(tx, turn, how, self.usage.take())?;
+        if is_swap { self.swapped(tx) } else { Ok(()) }
     }
 
     /// Whether the key it was refused with is no longer that of the gateway. It takes no other prompt then.
@@ -119,6 +122,7 @@ impl Run {
         if is_told {
             background::cancel(tx, self.thread, &mut self.background)?;
             self.jobs.clear();
+            self.leaves = Leaves::Stopped;
             ahead::goes(tx, self.thread);
         }
         Ok(is_told)

@@ -2,9 +2,9 @@
 //! (`App::hear`), a [`Change`] for the store (`Store::apply`), and what is [`Said`] for the conversation on screen
 //! (`Conversation::hear`).
 
-use super::{Conversation, Message, Request, Which};
+use super::{Conversation, Older, Request, Which};
 use crate::{
-    app::{Order, Shown, With},
+    app::{Order, Shown, Step},
     back::Prompt,
     composer::cold,
     desk::away::Away,
@@ -14,18 +14,18 @@ use crate::{
     kept::copy::Copy,
     mochis::{What, moves},
     notices, panel,
-    pictures::Picture,
+    pictures::{Came, Picture, kept::Stored},
     presence, search, secret, sending, shown,
     theme::Own,
     voice, web,
 };
 use api::{
-    AccountId, Json, MailboxId, MessageId, MochiId, Problem, ProjectId, ThreadId,
+    AccountId, Json, MailboxId, MessageId, MochiId, Problem, ProjectId, QuestionId, ThreadId,
     accounts::{Account, Login},
     activity::{ActivityChanged, ActivityKind, Suggestion},
     asides::AsideAnswered,
     composer::{Key, Queued, Record},
-    core::CoreInfo,
+    core::{CoreInfo, Principal},
     incidents::Incident,
     installs::InstallState,
     keybindings::Keybindings,
@@ -48,6 +48,7 @@ use api::{
     trace::MemoryEvent,
     turns::{self, Turn},
     usage::Past,
+    workflows::Run,
 };
 use client::Told;
 use serde::de::DeserializeOwned;
@@ -57,13 +58,16 @@ pub enum News {
     /// Only the store has to know.
     Store(Change),
     /// The apps that agents keep in the panel of this conversation.
-    Apps(ThreadId, Vec<Summary>),
+    /// Nothing once the core refused: nobody asked for them.
+    Apps(ThreadId, Option<Vec<Summary>>),
     /// Of the contacts.
     People(crate::people::Heard),
     /// What was asked was done, and this comes after it.
     Then(Box<Order>),
     /// A goal or a loop is removed, or why it is not.
     Left(ThreadId, ActivityKind, Option<Problem>),
+    /// What is left of the accounts, as they answer.
+    Limits(crate::limits::reads::Heard),
     /// How far the next Boite is.
     Update(crate::desk::update::Heard),
     /// The conclusions of a conversation left for the one it began in, or why they did not.
@@ -75,7 +79,7 @@ pub enum News {
     /// Only the conversation has to, when it is on screen.
     Said(ThreadId, Said),
     /// The core is there, and says what it is.
-    Connected(Box<CoreInfo>),
+    Connected(Box<CoreInfo>, Principal),
     Projects(Vec<Project>),
     Project(Project),
     /// The one a person just added.
@@ -122,11 +126,13 @@ pub enum News {
     NotSentAgain(ThreadId, Prompt, Vec<Attachment>, String),
     /// The core took what was written there as an answer.
     Answered(Shown),
+    /// The core did not take the answer to this question: its words go back where they were written.
+    NotAnswered(QuestionId, Option<(Shown, Queued)>, String),
     /// The core took what was chosen for a conversation, or says why not.
     Chosen(ThreadId, Option<String>),
     Opened(Box<Conversation>),
     /// What was said before this message, and before which there is more. Or why it did not come.
-    Older(ThreadId, MessageId, Result<(Vec<Message>, Option<MessageId>), String>),
+    Older(ThreadId, MessageId, Result<Older, String>),
     Turn(Box<Turn>),
     /// Someone took back what was said, or gave it back, maybe from another device.
     Turned(ThreadId),
@@ -173,7 +179,8 @@ pub enum News {
     File(panel::Saving),
     Told(Told),
     /// A picture, or nothing when there is none to show, and the one that a mochi wears.
-    Picture(Picture, Option<egui::ColorImage>),
+    Picture(Picture, Came),
+    Kept(Stored, Option<egui::ColorImage>),
     /// One for the clipboard, nothing when it is in the downloads, or why it is in neither.
     Taken(Result<Option<egui::ColorImage>, String>),
     Portrait(String, Option<egui::ColorImage>),
@@ -185,8 +192,8 @@ pub enum News {
     Allowed(ProjectId, Result<api::windows::Allowed, String>),
     /// What the search asked for.
     Found(search::Heard),
-    /// What a path of a text may be, and what the person wants of it.
-    Located(ThreadId, String, With, Vec<String>),
+    /// How far a path of a text was followed.
+    Followed(ThreadId, Step),
     /// Where a browser reads a page that an answer has in its text.
     Page(String),
     /// What a page of the person's own browser did, by the name of its tab.
@@ -258,7 +265,7 @@ pub enum Change {
 /// Something of one conversation, which only matters while it is on screen.
 pub enum Said {
     /// The page before the first one, and where the one before that ends.
-    Older(Vec<Message>, Option<MessageId>),
+    Older(Older),
     Message(Box<messages::Message>),
     Delta(messages::Delta),
     Part(MessageId, usize, Box<Part>),
@@ -278,11 +285,15 @@ pub enum Said {
     Pulls(Vec<LinkedPullRequest>),
     /// Who works for it, then what each of them did.
     Team(Box<Team>),
+    /// The workflows it started.
+    Runs(Vec<Run>),
     Worked(Vec<Work>),
     /// Whether a person has to let it write to the others again.
     Cut(bool),
     /// Where one of its files stands on this machine.
     File(shown::Which, Option<shown::Held>),
+    /// More is known of one of its films.
+    Film(shown::Which),
     /// How one of its pages stands in its answer.
     Frame(shown::Which, shown::Frame),
 }

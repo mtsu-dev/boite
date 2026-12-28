@@ -89,6 +89,29 @@ fn a_person_finds_words_in_a_conversation() {
 }
 
 #[test]
+fn a_word_that_is_looked_for_in_a_long_answer_is_marked_and_in_sight() {
+    let Some(core) = Core::paced("found-far", 0) else { return };
+    core.rests(core.conversation("Long", &lines(400).replace("number 200 of", "number 200, where the needle is, of")));
+    let mut window = core.window();
+    window.click("Long");
+    window.see("Line number 400");
+    window.key(Modifiers::COMMAND, Key::F);
+    window.see("Find in conversation");
+    window.letters("needle");
+    window.see("2 of 2");
+    // The one that a person is at has half of the accent under it.
+    let is_mark = |shape: &egui::Shape| {
+        let egui::Shape::Rect(rect) = shape else { return false };
+        rect.corner_radius == egui::CornerRadius::same(3) && (120..136).contains(&rect.fill.a())
+    };
+    let whole = window.harness.ctx.content_rect();
+    window.until("the mark", |window| {
+        let shapes = &window.output().shapes;
+        shapes.iter().any(|one| is_mark(&one.shape) && whole.contains_rect(one.shape.visual_bounding_rect()))
+    });
+}
+
+#[test]
 fn a_person_goes_to_what_came_while_they_read() {
     let Some(core) = Core::paced("unread", 0) else { return };
     let id = core.conversation("Reads", &lines(300));

@@ -7,6 +7,7 @@ use crate::{
     menu,
     pictures::{self, view::MOST},
     sheet::{Look, Setter, press, spinner},
+    shown::film,
     texts::{CLOSE, DOWNLOAD, RETRY, Text, ZOOM_IN, ZOOM_OUT},
     theme::{Face, TEXT_META, Theme, icon},
 };
@@ -36,7 +37,11 @@ impl Viewer {
     pub(super) fn caption(&self, ui: &Ui, set: &Setter, window: Rect, made: Option<Vec2>) {
         let theme = set.theme;
         let quiet = |text: String| set.line(text, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
-        let size = made.filter(|_| matches!(self.items[self.at].0, Seen::Picture(_)));
+        let size = made.filter(|_| match &self.items[self.at].0 {
+            Seen::Chart(_) => false,
+            Seen::Film(film) => film::size(ui.ctx(), film.of).is_some(),
+            _ => true,
+        });
         let size = size.map(|made| quiet(format!("{} × {}", made.x, made.y)));
         let count = self.items.len();
         let place = (count > 1).then(|| quiet(format!("{} {}", self.at + 1, set.words.fill(OF, count))));
@@ -67,11 +72,11 @@ impl Viewer {
         }
         let more = tool(ui, set, place(1.0), icon::MORE, set.words.say(ACTIONS), true);
         menu::under(&more, |ui| {
-            if menu::item(ui, set, icon::COPY, set.words.say(COPY_IMAGE)) {
+            if self.plays().is_none() && menu::item(ui, set, icon::COPY, set.words.say(COPY_IMAGE)) {
                 self.take(false, orders);
             }
             // A diagram has no file yet.
-            if matches!(self.items[self.at].0, Seen::Picture(_))
+            if !matches!(self.items[self.at].0, Seen::Chart(_))
                 && menu::item(ui, set, icon::FILE_TEXT, set.words.say(COPY_NAME))
             {
                 orders.push(Order::Copy(self.items[self.at].1.clone()));
@@ -91,6 +96,9 @@ impl Viewer {
     /// How near it is, at the foot.
     pub(super) fn nearer(&mut self, ui: &Ui, set: &Setter, window: Rect) {
         const SHARE: f32 = 82.0;
+        if self.plays().is_some() {
+            return;
+        }
         let size = vec2(TOOL * 2.0 + SHARE + 14.0, TALL);
         let ground = Rect::from_center_size(pos2(window.center().x, window.bottom() - EDGE - TALL / 2.0), size);
         surface(ui, set, ground);
@@ -128,7 +136,7 @@ impl Viewer {
                 let center = pos2(x, window.center().y);
                 surface(ui, set, Rect::from_center_size(center, Vec2::splat(44.0)));
                 if tool(ui, set, center, mark, set.words.say(name), true).clicked() {
-                    self.go(to);
+                    self.go(ui.ctx(), to);
                 }
             }
         }
@@ -138,10 +146,7 @@ impl Viewer {
     pub(super) fn notice(&mut self, ui: &Ui, set: &Setter, window: Rect, comes: bool) {
         let now = ui.input(|input| input.time);
         self.told.take_if(|(_, until)| *until <= now);
-        let failed = match &self.items[self.at].0 {
-            Seen::Picture(picture) => matches!(picture.held(ui.ctx()), Some(Held::None)),
-            Seen::Chart(_) => false,
-        };
+        let failed = matches!(self.items[self.at].0.held(ui.ctx()), Some(Held::None));
         let said = self.told.as_ref().map(|(said, _)| &**said).or(failed.then(|| set.words.say(NONE)));
         let Some(said) = said else {
             if comes {
@@ -175,7 +180,7 @@ impl Viewer {
 fn surface(ui: &Ui, set: &Setter, rect: Rect) {
     let round = CornerRadius::same((rect.height().min(TALL + 2.0) / 2.0) as u8);
     ui.painter().add(set.theme.shadow().as_shape(rect, round));
-    ui.painter().rect(rect, round, set.theme.surface_2, Theme::hairline(set.theme.edge), StrokeKind::Inside);
+    ui.painter().rect(rect, round, set.theme.overlay(), Theme::hairline(set.theme.edge), StrokeKind::Inside);
 }
 
 /// A tool of such a group.

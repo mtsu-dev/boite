@@ -14,6 +14,7 @@ pub use whole::nothing;
 use crate::{
     app::{Order, View},
     diff::Laid,
+    lit,
     order::State,
     sheet::{Act, Setter, Sheet, Sign, meta},
     theme::{Ground, Theme},
@@ -132,6 +133,15 @@ pub struct Row {
     pub path: String,
     /// It is a folder, that is open or not.
     pub folder: Option<bool>,
+    /// What it looks like when that is not one line or two. All the rest of it is then only told.
+    pub own: Option<Own>,
+}
+
+/// The look of a row that has its own, with the room of it that is pressed and where its tools end.
+pub struct Own {
+    pub sheet: Sheet,
+    pub press: Rect,
+    pub tools: Pos2,
 }
 
 pub enum Mark {
@@ -230,6 +240,9 @@ impl Page {
             for (nth, item) in self.rows.iter_mut().enumerate() {
                 let (start, tall) = (top, item.tall());
                 top += tall;
+                if (top < seen.top() || start > seen.bottom()) && lit::gathers(ui) {
+                    item.read(ui, view.set, place(start, tall));
+                }
                 if top >= seen.top() && start <= seen.bottom() && head.is_none_or(|(head, _)| head != nth) {
                     item.draw(ui, view.set, place(start, tall), orders);
                     let button = item.named(self.scope);
@@ -241,7 +254,7 @@ impl Page {
             if let Some((head, top)) = head {
                 let item = &mut self.rows[head];
                 let place = place(top, item.tall());
-                ui.painter().add(view.set.theme.ground(ui.ctx(), Ground::Page, place, 0));
+                ui.painter().add(view.set.theme.cover(ui.ctx(), Ground::Page, place, 0));
                 ui.painter().hline(place.x_range(), place.bottom(), Theme::hairline(view.set.theme.border));
                 item.draw(ui, view.set, place, orders);
             }
@@ -328,6 +341,15 @@ impl Page {
 impl Item {
     fn tall(&self) -> f32 {
         self.code.as_ref().map_or(self.tall, |code| code.borrow().tall() + 2.0 * AROUND)
+    }
+
+    /// Hands over what it says where it is out of sight, for a copy that goes over it.
+    fn read(&self, ui: &Ui, set: &Setter, place: Rect) {
+        let id = ui.scope_id().with(&self.name);
+        match &self.code {
+            Some(code) => code.borrow().read(ui, set, (id, place.min + vec2(0.0, AROUND)), usize::MAX),
+            None => self.sheet.iter().for_each(|sheet| sheet.read(ui, id, place.min)),
+        }
     }
 
     fn draw(&mut self, ui: &Ui, set: &Setter, place: Rect, orders: &mut Vec<Order>) {

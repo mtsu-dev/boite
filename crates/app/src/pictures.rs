@@ -1,7 +1,9 @@
 //! The pictures of a conversation: asked of the core once they are in view, at the size they show, decoded away from the
 //! frame, and let go once nothing has drawn them for a while.
 
+pub mod kept;
 mod printed;
+pub mod shapes;
 mod view;
 mod viewer;
 
@@ -20,7 +22,8 @@ use egui::{
     Color32, ColorImage, CornerRadius, Id, Rect, TextureHandle, TextureOptions, Ui, Vec2, epaint::RectShape, pos2, vec2,
 };
 use image::imageops::FilterType;
-use std::{collections::HashMap, io, path::Path};
+use shapes::{Shapes, Size};
+use std::{collections::HashMap, io, path::Path, thread};
 
 /// So many frames after it was last drawn, a picture goes.
 const KEPT: u64 = 120;
@@ -28,6 +31,10 @@ const KEPT: u64 = 120;
 const SMALL: u32 = 320;
 /// The longest side of one that is here as it was made.
 const LARGE: u32 = 4096;
+/// The same for shapes: what is seen of them nearer than that is drawn again.
+pub const DRAWN: u32 = 2048;
+/// Shapes are drawn for each of so many pixels more, and not for each one while a window grows.
+const STEP: u32 = 64;
 
 /// Which picture, and the longest side it is wanted at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,9 +51,18 @@ pub struct Picture {
 enum Held {
     Asked,
     /// With the size it was made in, which can be larger than what is kept of it.
-    There(TextureHandle, Vec2),
+    /// Shapes come with themselves.
+    There(TextureHandle, Vec2, Option<Shapes>),
     /// There is none to show.
     None,
+}
+
+/// What was read of one that came.
+#[derive(Default)]
+pub struct Came {
+    pub image: Option<ColorImage>,
+    /// It is written as shapes, which were given up when there is no image.
+    pub shapes: Option<Shapes>,
 }
 
 /// Those asked for, and when they were last drawn.
@@ -57,6 +73,11 @@ impl Picture {
     pub fn at(self, points: f32, scale: f32) -> Self {
         let side = SIZES.into_iter().find(|side| *side as f32 >= points * scale);
         Self { side: side.unwrap_or(SIZES[SIZES.len() - 1]), ..self }
+    }
+
+    /// The same for one of shapes, which has no copies and is drawn for its place.
+    pub fn drawn(self, points: f32, scale: f32) -> Self {
+        Self { side: ((points * scale) as u32 + 1).next_multiple_of(STEP).min(DRAWN), ..self }
     }
 
     /// The same one as it was made.
@@ -80,7 +101,7 @@ impl Picture {
             return false;
         }
         let (held, corners) = (self.held(ui.ctx()), corners.into());
-        let Some(Held::There(texture, _)) = held else {
+        let Some(Held::There(texture, ..)) = held else {
             ui.painter().rect_filled(place, corners, Theme::of(ui.ctx()).card);
             return held.is_none();
         };
@@ -104,22 +125,22 @@ impl Picture {
         if before {
             return;
         }
+        let news = link.newsman();
         self.ask(link, open, move |data| {
-            News::Picture(self, data.ok().and_then(|data| read(&bytes(&data)?, self.side)))
+            apart(news, data.ok().and_then(|data| bytes(&data)), move |bytes| {
+                News::Picture(self, came(bytes, self.side))
+            })
         });
     }
 
     /// Asks for all of it, for the clipboard or for the downloads.
     pub fn take(self, link: &Link, open: &Conversation, name: String, saves: bool) {
+        let news = link.newsman();
         self.whole().ask(link, open, move |data| {
-            let taken = data.map_err(|problem| problem.message).and_then(|data| {
-                let bytes = bytes(&data).ok_or(io::ErrorKind::InvalidData.to_string())?;
-                if saves {
-                    return shown::put(&named(&name, &bytes), &bytes).map(|_| None).map_err(|error| error.to_string());
-                }
-                read(&bytes, LARGE).map(Some).ok_or(io::ErrorKind::InvalidData.to_string())
-            });
-            News::Taken(taken)
+            let problem = data.as_ref().err().map(|problem| problem.message.clone());
+            apart(news, data.ok().and_then(|data| bytes(&data)), move |bytes| {
+                News::Taken(taken(bytes, problem, &name, saves))
+            })
         });
     }
 
@@ -131,7 +152,7 @@ impl Picture {
         then: impl FnOnce(Result<String, Problem>) -> News + Send + 'static,
     ) {
         let (thread_id, message_id, part_index) = (open.thread, self.message, self.part);
-        let side = (self.side < LARGE).then_some(self.side);
+        let side = SIZES.contains(&self.side).then_some(self.side);
         let copy = CopyParams { preview_max: side, ticket: Some(false) };
         let part = open.part(message_id, part_index);
         let artifact = match part {
@@ -170,10 +191,10 @@ impl Picture {
     }
 
     /// Keeps one that came, unless nothing shows it any more.
-    pub fn keep(self, ctx: &egui::Context, image: Option<ColorImage>) {
-        let held = image.map_or(Held::None, |image| {
+    pub fn keep(self, ctx: &egui::Context, came: Came) {
+        let held = came.image.map_or(Held::None, |image| {
             let made = image.source_size();
-            Held::There(ctx.load_texture("picture", image, TextureOptions::LINEAR), made)
+            Held::There(ctx.load_texture("picture", image, TextureOptions::LINEAR), made, came.shapes)
         });
         ctx.data_mut(|data| {
             let known = data.get_temp_mut_or_default::<Known>(Id::NULL).get_mut(&self);
@@ -182,11 +203,62 @@ impl Picture {
     }
 }
 
+/// What becomes of one that is taken: it is in the downloads, or it goes to the clipboard.
+fn taken(
+    bytes: Option<Vec<u8>>,
+    problem: Option<String>,
+    name: &str,
+    saves: bool,
+) -> Result<Option<ColorImage>, String> {
+    let invalid = || io::ErrorKind::InvalidData.to_string();
+    let bytes = bytes.ok_or_else(|| problem.unwrap_or_else(invalid))?;
+    if saves {
+        return shown::put(&named(name, &bytes), &bytes).map(|_| None).map_err(|error| error.to_string());
+    }
+    let image = if shapes::is(&bytes) { shapes::draw(&bytes.into(), Size::Own) } else { read(&bytes, LARGE) };
+    image.map(Some).ok_or_else(invalid)
+}
+
+/// Does this with what came, on the thread that talks to the core. Shapes take longer: they have a thread of their own,
+/// which gives its news itself.
+fn apart(
+    news: impl Fn(News) + Send + 'static,
+    bytes: Option<Vec<u8>>,
+    then: impl FnOnce(Option<Vec<u8>>) -> News + Send + 'static,
+) -> News {
+    if !bytes.as_deref().is_some_and(shapes::is) {
+        return then(bytes);
+    }
+    thread::spawn(move || news(then(bytes)));
+    News::Inside
+}
+
+/// Reads one that came, no larger than this.
+fn came(bytes: Option<Vec<u8>>, side: u32) -> Came {
+    let Some(bytes) = bytes else { return Came::default() };
+    if !shapes::is(&bytes) {
+        return Came { image: read(&bytes, side), shapes: None };
+    }
+    let shapes: Shapes = bytes.into();
+    Came { image: shapes::draw(&shapes, Size::Side(side.min(DRAWN))), shapes: Some(shapes) }
+}
+
+/// The same for a small one that has a place of its own in the window, as a logo.
+pub fn little(
+    link: &Link,
+    side: u32,
+    then: impl FnOnce(Option<ColorImage>) -> News + Send + 'static,
+) -> impl FnOnce(Option<String>) -> News + Send + 'static {
+    let news = link.newsman();
+    move |data| apart(news, data.and_then(|data| bytes(&data)), move |bytes| then(came(bytes, side).image))
+}
+
 /// Has those that did not come asked for again, once something draws them.
 pub fn again(ctx: &egui::Context) {
     ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<Known>(Id::NULL).retain(|_, (_, held)| !matches!(held, Held::None));
     });
+    kept::again(ctx);
     ctx.request_repaint();
 }
 
@@ -203,7 +275,8 @@ fn bytes(data: &str) -> Option<Vec<u8>> {
 /// A name for a file of these bytes. That of a picture is mostly a sentence on it: a slash or a dot there is a sign like
 /// another, and the ending is that of its kind.
 fn named(name: &str, bytes: &[u8]) -> String {
-    let endings = image::guess_format(bytes).map_or(&[][..], |format| format.extensions_str());
+    let shapes: &[&str] = if shapes::is(bytes) { &["svg"] } else { &[] };
+    let endings = image::guess_format(bytes).map_or(shapes, |format| format.extensions_str());
     file_name(name, endings)
 }
 
@@ -237,15 +310,43 @@ pub fn read(bytes: &[u8], side: u32) -> Option<ColorImage> {
     Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()).with_source_size(made))
 }
 
+/// Puts a picture in the place of the one before, as those that move do many times a second. One of the same size goes in
+/// the same memory of the graphics card, where another would be asked for each time.
+pub fn over(shown: &mut TextureHandle, picture: ColorImage) {
+    if shown.resolution() == picture.resolution() {
+        shown.set_partial([0, 0], picture, TextureOptions::LINEAR);
+    } else {
+        shown.set(picture, TextureOptions::LINEAR);
+    }
+}
+
 /// Lets go of what is no longer on screen.
 pub fn sweep(ctx: &egui::Context) {
     let now = ctx.cumulative_pass_nr();
     ctx.data_mut(|data| data.get_temp_mut_or_default::<Known>(Id::NULL).retain(|_, (seen, _)| *seen + KEPT > now));
+    kept::sweep(ctx);
+    shown::film::sweep(ctx);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_that_moves_keeps_its_memory() {
+        let ctx = egui::Context::default();
+        let picture = |side| ColorImage::filled([side, 4], Color32::WHITE);
+        let mut shown = ctx.load_texture("moves", picture(4), TextureOptions::LINEAR);
+        let mut whole = |side| {
+            over(&mut shown, picture(side));
+            let mut delta = ctx.tex_manager().write().take_delta();
+            let last = delta.set.drain().flat_map(|(id, all)| all.into_iter().map(move |one| (id, one)));
+            let last = last.filter(|(id, _)| *id == shown.id()).last().unwrap().1.pos.is_none();
+            delta.clear();
+            last
+        };
+        assert_eq!([whole(4), whole(4), whole(5), whole(5)], [false, false, true, false]);
+    }
 
     #[test]
     fn a_picture_is_saved_as_what_it_is() {
@@ -261,6 +362,7 @@ mod tests {
             assert_eq!(file_name(name, &["png"]), saved);
         }
         assert_eq!(picture_name(None, "image/svg+xml"), "image.svg");
+        assert_eq!(named("A map", b"<?xml version='1.0'?><svg/>"), "A map.svg");
         assert_eq!(picture_name(Some("A map"), "image/jpeg"), "A map.jpg");
         let saved = file_name(&long, &["jpg", "jpeg"]);
         assert!(saved.len() <= 128 && saved.starts_with("A map of the bikes. A") && saved.ends_with(".jpg"), "{saved}");

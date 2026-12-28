@@ -9,7 +9,7 @@ use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{fs, path::Path};
 #[cfg(unix)]
 use {
@@ -48,7 +48,7 @@ fn tailscale(folder: &Path) -> Vec<(&'static str, String)> {
 
 /// A client that comes in with a link, under this name.
 #[cfg(unix)]
-fn hello(name: &str, link: &str) -> Hello {
+pub(super) fn hello(name: &str, link: &str) -> Hello {
     let grant = link.split_once("grant=").unwrap().1.split(['&', '#']).next().unwrap();
     let client = Named { name: name.into(), version: "1".into(), device: None };
     let nonce = Some("a nonce of its own".into());
@@ -107,8 +107,7 @@ impl Window<'_> {
     }
 
     fn opens(&mut self, page: &str) {
-        self.click("Settings");
-        self.click(page);
+        self.page(page);
     }
 }
 
@@ -139,7 +138,7 @@ fn a_phone_is_paired_shown_and_sent_away() {
     let there = link.split("/?").next().unwrap();
     assert!(!there.contains("127.0.0.1"), "{there}");
     // It lets a device in for as long as nobody ended it, so it is there again after another page.
-    window.click("System");
+    window.page("System");
     window.until("the end of the code", |window| !shown(window));
     window.click("Machines and updates");
     window.until("the code again", shown);
@@ -225,8 +224,19 @@ fn a_locked_network_is_not_offered() {
     window.until("HTTPS, held", |window| held(window, "Enable HTTPS via Tailscale"));
     window.click("Machines and updates");
     window.reach("Add a device");
-    window.see("This link only works on this computer");
-    window.until("the network, held", |window| held(window, "Make it reachable on the local network"));
+    let near = "This link only works on this computer";
+    let is_near = |window: &Harness<App>| window.query_all_by_label_contains(near).next().is_some();
+    let code = "The link that adds a device, as a QR code";
+    window.until("a link", |window| is_near(window) || window.query_by_role_and_label(Role::Image, code).is_some());
+    if is_near(&window.harness) {
+        window.until("the network, held", |window| held(window, "Make it reachable on the local network"));
+        return;
+    }
+    // A machine that has a Tailscale of its own is still reached by it, and by nothing else.
+    let group = core.runtime.block_on(core.client.call::<group::Get>(&Empty {})).unwrap().unwrap();
+    let own = group.cores.into_iter().find(|one| one.core_id == group.own).unwrap();
+    let is_tailnet = |address: &String| ["//100.", ".ts.net", "//127."].iter().any(|part| address.contains(part));
+    assert!(own.addresses.iter().all(is_tailnet), "{:?}", own.addresses);
 }
 
 #[test]
@@ -274,6 +284,20 @@ fn a_person_names_a_machine_and_gives_it_a_role() {
     }
 }
 
+/// The window asks this of each project, which it does not know yet when it opens on the page.
+#[test]
+fn a_window_that_opens_on_the_machines_says_what_agents_may_see() {
+    let Some(core) = Core::start("seen-first") else { return };
+    core.rests(core.conversation("The first one", "Something said here"));
+    let kept = core.folder.join("data/window.json");
+    let mut left: Value = serde_json::from_slice(&fs::read(&kept).unwrap()).unwrap();
+    left["last"] = json!({ "machine": null, "on": { "settings": "machines" } });
+    fs::write(&kept, left.to_string()).unwrap();
+    let mut window = core.window();
+    window.see("Windows that agents may see");
+    window.see("No app is allowed yet.");
+}
+
 #[test]
 fn a_person_hides_a_program_from_every_agent() {
     let Some(core) = Core::start("hidden") else { return };
@@ -303,6 +327,38 @@ fn a_person_hides_a_program_from_every_agent() {
     window.reach("Stop excluding notes");
     window.gone("Stop excluding notes");
     window.until("no name", |_| names().is_empty());
+}
+
+#[test]
+fn a_person_adds_a_program_with_the_button_beside_its_field() {
+    let Some(core) = Core::start("hidden-button") else { return };
+    let mut window = core.window();
+    window.opens("Machines and updates");
+    let name = "Executable name or path";
+    window.until(name, |window| window.query_by_role_and_label(Role::TextInput, name).is_some());
+    window.harness.get_by_role_and_label(Role::TextInput, name).focus();
+    window.harness.run_steps(2);
+    window.harness.get_by_role_and_label(Role::TextInput, name).type_text("notes");
+    window.harness.run_steps(2);
+    window.reach("Add");
+    window.see("Stop excluding notes");
+    let names = || core.settings().window_capture_exclusions.0.into_iter().map(|one| one.0).collect::<Vec<_>>();
+    window.until("the name", |_| names() == ["notes"]);
+}
+
+/// A machine that is in no group has its name, its sign and how it stands, as one of a group.
+#[test]
+fn a_machine_alone_is_called_as_a_person_wants() {
+    let Some(core) = Core::among("alone", 0, |_| vec![("BOITE_MACHINE_NAME", "Shed".into())]) else { return };
+    let mut window = core.window();
+    window.opens("Machines and updates");
+    window.see("(you)");
+    window.see("Connected");
+    window.fill("Machine name: Shed", "The attic");
+    window.press("Machine icon: The attic");
+    window.click("NAS");
+    let kept = || fs::read_to_string(core.folder.join("data/window.json")).unwrap_or_default();
+    window.until("what is kept", |_| kept().contains("The attic") && kept().contains("nas"));
 }
 
 /// A session of Claude Code, as it keeps it.

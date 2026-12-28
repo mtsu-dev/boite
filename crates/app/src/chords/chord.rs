@@ -26,10 +26,25 @@ const NAMES: [(&str, Key); 16] = [
     ("pagedown", Key::PageDown),
 ];
 
+/// What the file calls the wheel of the mouse.
+const WHEEL: &str = "wheel";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chord {
     modifiers: Modifiers,
-    key: Key,
+    part: Part,
+}
+
+/// What is pressed, or turned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Key(Key),
+    Wheel,
+}
+
+/// Those that a chord tells apart: the same one is Ctrl on a keyboard and Cmd on that of a Mac.
+pub fn own(held: Modifiers) -> Modifiers {
+    Modifiers { command: held.command, alt: held.alt, shift: held.shift, ..Modifiers::NONE }
 }
 
 impl Chord {
@@ -52,18 +67,43 @@ impl Chord {
                 _ => return None,
             }
         }
+        if name == WHEEL {
+            return Some(Self::wheel(modifiers));
+        }
         let known = NAMES.iter().find(|(known, _)| *known == name).map(|(_, key)| *key);
         let mut letters = name.chars();
         let name: String = letters.next()?.to_uppercase().chain(letters).collect();
-        Some(Self { modifiers, key: known.or_else(|| Key::from_name(&name))? })
+        Some(Self { modifiers, part: Part::Key(known.or_else(|| Key::from_name(&name))?) })
+    }
+
+    /// The wheel, while these are held.
+    pub fn wheel(held: Modifiers) -> Self {
+        Self { modifiers: own(held), part: Part::Wheel }
+    }
+
+    /// What is held for the wheel, if it is about that.
+    pub fn turned(self) -> Option<Modifiers> {
+        (self.part == Part::Wheel).then_some(self.modifiers)
+    }
+
+    fn key(self) -> Option<Key> {
+        match self.part {
+            Part::Key(key) => Some(key),
+            Part::Wheel => None,
+        }
     }
 
     /// As the file has it, for a key that it has a name for.
     pub fn written(self) -> Option<String> {
         let held = [(self.modifiers.command, "mod"), (self.modifiers.alt, "alt"), (self.modifiers.shift, "shift")];
         let held = held.into_iter().filter(|(is, _)| *is).map(|(_, name)| name);
-        let named = NAMES.iter().find(|(_, key)| *key == self.key).map(|(name, _)| (*name).to_string());
-        let key = named.unwrap_or_else(|| self.key.name().to_lowercase());
+        let key = self.key().map_or_else(
+            || WHEEL.into(),
+            |key| {
+                let named = NAMES.iter().find(|(_, named)| *named == key).map(|(name, _)| (*name).to_string());
+                named.unwrap_or_else(|| key.name().to_lowercase())
+            },
+        );
         let text = held.map(String::from).chain([key]).collect::<Vec<_>>().join("+");
         (Self::parse(&text) == Some(self)).then_some(text)
     }
@@ -71,6 +111,12 @@ impl Chord {
     /// The keys that an event tells of. The system says a copy, a cut or a paste in the place of its keys.
     pub fn heard(event: &Event, held: Modifiers) -> Option<Self> {
         let (key, held) = match event {
+            // Many keyboards write a digit with Shift only: with Alt, the digit that is on the key counts.
+            Event::Key { physical_key: Some(key), pressed: true, modifiers, .. }
+                if (Key::Num0..=Key::Num9).contains(key) && modifiers.alt && !modifiers.command =>
+            {
+                (*key, *modifiers)
+            }
             Event::Key { key, pressed: true, modifiers, .. } => (*key, *modifiers),
             Event::Copy => (Key::C, held),
             Event::Cut => (Key::X, held),
@@ -78,8 +124,7 @@ impl Chord {
             _ => return None,
         };
         let command = held.command || !matches!(event, Event::Key { .. });
-        let modifiers = Modifiers { command, alt: held.alt, shift: held.shift, ..Modifiers::NONE };
-        Some(Self { modifiers, key })
+        Some(Self { modifiers: Modifiers { command, ..own(held) }, part: Part::Key(key) })
     }
 
     /// The same for one that does something: a plain copy, cut or paste stays what it is.
@@ -90,25 +135,29 @@ impl Chord {
 
     /// Without one of these held, a key is typing.
     pub fn is_free(self) -> bool {
-        let number = self.key.name().strip_prefix('F').is_some_and(|number| number.parse::<u8>().is_ok());
+        let name = self.key().map_or("", Key::name);
+        let number = name.strip_prefix('F').is_some_and(|number| number.parse::<u8>().is_ok());
         self.modifiers.command || self.modifiers.alt || number
     }
 
     /// Escape on its own, which takes back what was begun.
     pub fn is_escape(self) -> bool {
-        self.key == Key::Escape && self.modifiers == Modifiers::NONE
+        self.key() == Some(Key::Escape) && self.modifiers == Modifiers::NONE
     }
 
-    /// A letter with Ctrl alone, or anything with Alt alone, is for the program that runs in a terminal.
+    /// A letter with Ctrl alone, or one of the few signs that a terminal sends as such, is for the program that runs in
+    /// it. With Shift or Alt it means nothing there.
     pub fn is_of_a_program(self) -> bool {
-        let held = self.modifiers;
-        !held.shift && (held.command != held.alt) && (held.alt || self.key.name().len() == 1)
+        const SIGNS: [Key; 4] = [Key::OpenBracket, Key::CloseBracket, Key::Backslash, Key::Space];
+        let Some(key) = self.key() else { return false };
+        let is_letter = matches!(key.name().as_bytes(), [b'A'..=b'Z']);
+        self.modifiers == Modifiers::COMMAND && !MAC && (is_letter || SIGNS.contains(&key))
     }
 
     /// Whether the window keeps it for itself, to end or to change its size.
     pub fn reserved(self) -> Option<Reserved> {
         let held = self.modifiers;
-        match self.key {
+        match self.key()? {
             _ if !held.command || held.alt => None,
             Key::Q if !held.shift => Some(Reserved::Quit),
             Key::Equals | Key::Plus | Key::Minus | Key::Num0 => Some(Reserved::Zoom),
@@ -119,7 +168,11 @@ impl Chord {
     /// The name of each key, as it is written on it.
     pub fn parts(self, french: bool) -> Vec<&'static str> {
         let mut parts = held(self.modifiers, french);
-        parts.push(match self.key {
+        let Some(key) = self.key() else {
+            parts.push(if french { "Molette" } else { "Wheel" });
+            return parts;
+        };
+        parts.push(match key {
             Key::ArrowUp => "\u{2191}",
             Key::ArrowDown => "\u{2193}",
             Key::ArrowLeft => "\u{2190}",
@@ -152,8 +205,17 @@ mod tests {
 
     #[test]
     fn what_is_heard_is_written_as_the_file_reads_it() {
-        for text in ["mod+shift+k", "alt+up", "f2", "mod+pagedown", "mod+plus", "mod+comma", "alt+?", "mod+bracketleft"]
-        {
+        for text in [
+            "mod+shift+k",
+            "alt+up",
+            "f2",
+            "mod+pagedown",
+            "mod+plus",
+            "mod+comma",
+            "alt+?",
+            "mod+bracketleft",
+            "alt+shift+wheel",
+        ] {
             let chord = Chord::parse(text).unwrap_or_else(|| panic!("{text} is not read"));
             assert_eq!(chord.written().as_deref(), Some(text));
         }
@@ -163,10 +225,22 @@ mod tests {
     }
 
     #[test]
+    fn a_digit_is_the_one_on_its_key() {
+        let press = |key, physical_key, modifiers| {
+            let event = Event::Key { key, physical_key: Some(physical_key), pressed: true, repeat: false, modifiers };
+            Chord::of(&event, modifiers)
+        };
+        // The key of the 4 writes an apostrophe on a French keyboard, and that of the 6 a dash.
+        assert_eq!(press(Key::Quote, Key::Num4, Modifiers::ALT), Chord::parse("alt+4"));
+        assert_eq!(press(Key::Minus, Key::Num6, Modifiers::ALT), Chord::parse("alt+6"));
+        assert_eq!(press(Key::Minus, Key::Num6, Modifiers::COMMAND), Chord::parse("mod+minus"));
+    }
+
+    #[test]
     fn a_key_alone_is_typing_and_two_are_of_the_window() {
         let free = |text| Chord::parse(text).is_some_and(Chord::is_free);
         assert!(free("mod+k") && free("alt+shift+up") && free("f5"));
-        assert!(!free("k") && !free("shift+k"));
+        assert!(!free("k") && !free("shift+k") && !free("shift+wheel"));
         let reserved = |text| Chord::parse(text).and_then(Chord::reserved);
         assert_eq!(reserved("mod+q"), Some(Reserved::Quit));
         assert_eq!(reserved("mod+shift+plus"), Some(Reserved::Zoom));

@@ -215,7 +215,7 @@ fn went(words: &Words, access: &Access) -> String {
             Went::Failed => failed,
         });
         let status = of.status.map(|status| format!(" (HTTP {status})")).unwrap_or_default();
-        format!("{} {state}{status} · {}", words.say(name), words.moment(of.at))
+        format!("{} {state}{status} · {}", words.say(name), words.due(of.at))
     };
     const CALL: [Text; 3] = [Text("answered", "répondu"), Text("refused", "refusé"), Text("failed", "échoué")];
     const NOTICE: [Text; 3] = [Text("delivered", "remise"), Text("refused", "refusée"), Text("failed", "échouée")];

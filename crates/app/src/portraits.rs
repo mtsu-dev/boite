@@ -242,9 +242,9 @@ fn seen(ui: &Ui, texture: &TextureHandle, middle: Pos2, round: f32, tint: Color3
 
 /// Asks the core for a picture that a person gave to a mochi.
 pub fn fetch(link: &Link, avatar: String) {
-    link.try_ask::<GetPicture>(Picture { avatar: avatar.clone() }, move |answer| {
-        News::Portrait(avatar, answer.ok().and_then(|picture| pictures::decode(&picture.data_url, LARGEST)))
-    });
+    let asked = Picture { avatar: avatar.clone() };
+    let read = pictures::little(link, LARGEST, |image| News::Portrait(avatar, image));
+    link.try_ask::<GetPicture>(asked, move |answer| read(answer.ok().map(|picture| picture.data_url)));
 }
 
 /// Asks the core for the logo of a project, once for each version of it.
@@ -252,8 +252,9 @@ pub fn fetch_logo(ctx: &Context, link: &Link, project: &Project) {
     let Some(name) = logo(project).filter(|name| given(ctx, name).is_none()) else {
         return;
     };
+    let read = pictures::little(link, LARGEST, |image| News::Portrait(name, image));
     link.try_ask::<projects::Icon>(ProjectParams { project_id: project.id }, move |answer| {
-        News::Portrait(name, answer.ok().and_then(|icon| pictures::decode(&icon.data_url, LARGEST)))
+        read(answer.ok().map(|icon| icon.data_url))
     });
 }
 

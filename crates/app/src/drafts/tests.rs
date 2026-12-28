@@ -44,6 +44,19 @@ fn what_is_written_on_two_devices_is_put_together() {
 }
 
 #[test]
+fn what_the_frame_that_broke_had_no_time_to_count_is_written_down_too() {
+    let shown = Shown::Thread(ThreadId::new());
+    let mut drafts = Drafts::default();
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(record(&key, 1, "Half"));
+    drafts.of(shown).text.push_str(" a sentence");
+    assert!(drafts.due(f64::MAX).0.is_empty(), "nobody said that it was written");
+    drafts.leave();
+    let (puts, _) = drafts.due(f64::MAX);
+    assert_eq!(puts[0].1.value.as_ref().unwrap().input.text, "Half a sentence");
+}
+
+#[test]
 fn what_is_sent_leaves_the_box_and_comes_back_when_nobody_took_it() {
     let shown = Shown::Thread(ThreadId::new());
     let mut drafts = Drafts::default();
@@ -219,4 +232,103 @@ fn the_first_draft_of_a_project_begins_where_another_device_wants() {
     assert!(next != first && next.draft() == Some(here), "what the core has under that name is the other one");
     drafts.hear(answer(&key, 3, None, true).unwrap().record);
     assert!(drafts.entries().is_empty(), "it was sent from there");
+}
+
+#[test]
+fn what_leaves_for_a_core_that_is_slow_to_answer_waits_on_the_screen() {
+    let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+    let written = drafts.of(shown);
+    (written.text, written.asked) = ("Look here".into(), true);
+    let item = written.leave();
+    written.send(item, false);
+    assert_eq!(drafts.due(1.0).0.len(), 1, "it is on its way");
+    let waits = |at_work| drafts.get(shown).unwrap().waits(at_work).len();
+    assert_eq!((waits(true), waits(false)), (1, 0), "one for an agent at rest begins a turn");
+}
+
+fn picture(id: &str) -> Named {
+    Named { asset_id: id.into(), kind: api::messages::Kind::Image, mime_type: "image/png".into(), name: None }
+}
+
+fn pictured(key: &Key, revision: u64, text: &str, pictures: &[&str]) -> Record {
+    let mut record = record(key, revision, text);
+    record.value.as_mut().unwrap().input.attachments = pictures.iter().map(|id| picture(id)).collect();
+    record
+}
+
+fn assets(written: &Written) -> Vec<String> {
+    written.files.iter().filter_map(File::named).map(|named| named.asset_id).collect()
+}
+
+#[test]
+fn each_name_means_the_picture_it_meant_on_the_device_where_it_was_written() {
+    let shown = Shown::Thread(ThreadId::new());
+    let mut drafts = Drafts::default();
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(pictured(&key, 1, "[Image 1] a", &["own"]));
+    // Another device put a picture before it.
+    drafts.hear(pictured(&key, 2, "[Image 1] new [Image 2] a", &["new", "own"]));
+    let written = drafts.of(shown);
+    assert_eq!((&*written.text, assets(written)), ("[Image 1] new [Image 2] a", vec!["new".into(), "own".into()]));
+
+    // The same, while something was written here.
+    let mut drafts = Drafts::default();
+    drafts.hear(pictured(&key, 1, "[Image 1] a", &["own"]));
+    drafts.of(shown).text = "[Image 1] b".into();
+    drafts.hear(pictured(&key, 2, "[Image 1] new [Image 2] a", &["new", "own"]));
+    let written = drafts.of(shown);
+    assert_eq!(written.text, "[Image 1] new [Image 2] a\n[Image 2] b");
+    assert_eq!(assets(written), ["new", "own"]);
+
+    // The other device took the first one out, with its name.
+    drafts.of(shown).text = "[Image 1] new [Image 2] a, and more".into();
+    let record = pictured(&key, 3, "", &["own"]);
+    drafts.of(shown).base = Some(pictured(&key, 2, "[Image 1] new [Image 2] a", &["new", "own"]));
+    drafts.hear(record);
+    let written = drafts.of(shown);
+    assert_eq!((&*written.text, assets(written)), (" new [Image 1] a, and more", vec!["own".into()]));
+}
+
+#[test]
+fn what_cannot_leave_yet_is_written_down_with_its_own_pictures() {
+    let mut drafts = Drafts::default();
+    let written = drafts.of(Shown::Thread(ThreadId::new()));
+    (written.text, written.files) = ("[Image 1] one".into(), vec![File::known(picture("a"))]);
+    let item = written.leave();
+    written.hold(&item);
+    (written.text, written.files) = ("[Image 1] two".into(), vec![File::known(picture("b"))]);
+    assert_eq!(written.whole(), "[Image 1] one\n[Image 2] two");
+}
+
+#[test]
+fn a_prompt_that_was_erased_in_the_box_waits_again_when_another_comes_back() {
+    let mut drafts = Drafts::default();
+    let [from, to, other] = [(); 3].map(|()| Shown::Thread(ThreadId::new()));
+    for shown in [to, other] {
+        let written = drafts.of(shown);
+        written.queued.push(item("First".into(), Vec::new()));
+        let id = written.queued[0].id.clone();
+        written.grant(Wish::Change(id));
+        assert_eq!(written.text, "First");
+        written.text.clear();
+    }
+    let refused = item("Another".into(), vec![picture("a")]);
+    drafts.of(other).back(refused);
+    assert_eq!((waits(&mut drafts, other), &*drafts.of(other).text), (vec!["First".into()], "Another"));
+
+    let written = drafts.of(from);
+    (written.text, written.files) = ("Another".into(), vec![File::known(picture("a"))]);
+    drafts.carry(from, to);
+    assert_eq!((waits(&mut drafts, to), &*drafts.of(to).text), (vec!["First".into()], "Another"));
+}
+
+#[test]
+fn a_file_that_is_a_picture_after_all_moves_the_caret_with_the_names() {
+    let mut drafts = Drafts::default();
+    let written = drafts.of(Shown::Thread(ThreadId::new()));
+    written.files.push(File::coming("photo".into(), false));
+    written.files.extend((0..9).map(|_| File::coming("image.png".into(), true)));
+    written.text = "[Image 9] \u{e9}".into();
+    let caret = written.knows(written.files[0].number, true, written.text.len());
+    assert_eq!((&*written.text, caret), ("[Image 10] \u{e9} [Image 1] ", written.text.len()));
 }

@@ -2,7 +2,7 @@
 //! the group of another machine.
 
 use super::{
-    OURS, Page, policy,
+    Page, policy,
     reach::{self, Waits},
     roster, unlisted,
 };
@@ -167,8 +167,7 @@ pub fn show(form: &mut Form, kept: &mut Machines) {
 fn together(form: &mut Form, group: Option<&Group>) -> bool {
     let words = form.view.set.words;
     let Some(group) = group else {
-        form.fact(&form.view.store.machine, words.say(OURS));
-        return false;
+        return roster::alone(form);
     };
     let look = Field { wide: 300.0, ..Field::default() };
     let name = form.field(words.say(NAME), "", &group.name, look);
@@ -271,7 +270,9 @@ fn add(form: &mut Form, is_alone: bool, waits: &mut Waits) {
     let link = match form.view.store.facts.of::<AddDevice>() {
         Some(Ok(link)) => link,
         answer => {
-            if form.button(about, "", words.say(ADD), Look::Primary) {
+            let line = form.line(about, "", 160.0);
+            let does = (Some(icon::PLUS), words.say(ADD));
+            if form.end(&mut line.right(), line.center().y, does, Look::Primary).clicked() {
                 form.orders.push(new());
             }
             answer.and_then(Result::err).into_iter().for_each(|problem| form.note(problem, theme.danger));
@@ -304,21 +305,31 @@ fn add(form: &mut Form, is_alone: bool, waits: &mut Waits) {
 
 /// Into the group of another machine, that will have full control of this one: to leave the field does not do it.
 fn join(form: &mut Form) {
-    let words = form.view.set.words;
-    let look = Field { wide: 380.0, secret: true, stays: true, ..Field::default() };
+    let (words, set) = (form.view.set.words, form.view.set);
     let held = policy::lock(&form.view, &[Rule::NetworkGroups]);
-    let may = held.is_none();
-    let (mut link, mut entered) = (String::new(), false);
-    form.part("link", may, |form| {
+    let (name, does) = (words.say(JOIN), words.say(ENTER));
+    form.part("link", held.is_none(), |form| {
         form.about(words.say(JOIN_HINT));
         form.lock(held);
-        entered = form.field(words.say(JOIN), "", "", look).is_some();
-        link = form.held(words.say(JOIN)).unwrap_or_default().trim().into();
-    });
-    form.part("join", may && !link.is_empty(), |form| {
-        if form.button("", "", words.say(ENTER), Look::Outline) || (entered && form.ui.is_enabled()) {
-            form.orders.push(Order::change::<Join>(JoinParams { invite: link }));
-        }
+        // The field and its button are one line, as long as there is room for the name before them.
+        let (wide, room) = (button_wide(set, does), form.wide() - 240.0);
+        let rect = if room < 200.0 {
+            form.line(name, "", 0.0);
+            let under = form.more(16.0 + CONTROL);
+            under.with_max_y(under.bottom() - 16.0)
+        } else {
+            form.line(name, "", room.min(480.0))
+        };
+        let place = Rect::from_center_size(rect.center(), vec2(rect.width(), CONTROL));
+        let look = Field { secret: true, stays: true, ..Field::default() };
+        let entered = form.write(place.with_max_x(place.right() - wide - 8.0), name, "", look).is_some();
+        let link: String = form.held(name).unwrap_or_default().trim().into();
+        form.part("join", !link.is_empty(), |form| {
+            let end = place.with_min_x(place.right() - wide);
+            if button(form.ui, set, end, (name, does), Look::Outline) || (entered && form.ui.is_enabled()) {
+                form.orders.push(Order::change::<Join>(JoinParams { invite: link }));
+            }
+        });
     });
 }
 

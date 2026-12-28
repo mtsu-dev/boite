@@ -5,16 +5,17 @@ use crate::{
     app::{Order, Shown, View},
     asks, limit, moving, ongoing,
     sheet::Sheet,
+    store::Request,
     waiting,
 };
 use egui::{Rect, ScrollArea, Sense, Ui, UiBuilder};
 
-/// The tasks that are unfolded at the head of the box. Those that `room` is too short for are scrolled to.
-pub(super) fn unfolded(ui: &mut Ui, list: Sheet, room: Rect, orders: &mut Vec<Order>) {
-    ui.scope_builder(UiBuilder::new().max_rect(room).id_salt("list"), |ui| {
+/// The rows that are unfolded at the head of the box, or over it. Those that `room` is too short for are scrolled to.
+pub(super) fn unfolded(ui: &mut Ui, what: &str, list: &Sheet, room: Rect, orders: &mut Vec<Order>) {
+    ui.scope_builder(UiBuilder::new().max_rect(room).id_salt(what), |ui| {
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let at = ui.allocate_exact_size(list.size, Sense::hover()).0.min;
-            list.draw(ui, field().with("list"), at, orders);
+            list.draw(ui, field().with(what), at, orders);
         });
     });
 }
@@ -51,7 +52,18 @@ impl Composer {
             under.min.y -= limit::show(ui, view, thread, under, orders);
         }
         if let Some(open) = view.store.open.as_ref().filter(|open| open.thread == id) {
-            under.min.y -= ongoing::team(ui, view, open, under, orders);
+            // The button of the box answers or sends then, and stops nothing.
+            let answers = self.asked(view.store, id).and_then(Request::question).is_some();
+            let sends = answers || !self.is_blank(view.shown);
+            let now = ongoing::Now { sends, told: self.told, open: &mut self.crew };
+            let (line, rows) = ongoing::strip(ui, view, open, now, under, orders);
+            under.min.y -= line;
+            let tall = ongoing::room(&rows);
+            if tall > 0.0 {
+                let room = Rect::from_min_max(under.min - egui::vec2(0.0, tall), under.right_top());
+                unfolded(ui, "those at work", &rows, room, orders);
+                under.min.y -= tall;
+            }
         }
         if let Some(aside) = self.aside.as_mut().filter(|aside| aside.about.thread_id == id) {
             under.min.y -= aside.show(ui, view, under, orders);

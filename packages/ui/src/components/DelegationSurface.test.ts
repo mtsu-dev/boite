@@ -121,6 +121,9 @@ test('one list holds the workflow runs and the subagents, and a run opens its gr
     const head = document.querySelector('[data-testid=delegation-head]')!.textContent!;
     expect(head).toContain('1 stopped');
     expect(head).toContain(`${ended - 1} done`);
+    // Those at work are the list's badge: the two steps of the running workflow count, the workflow does not.
+    expect(head).toContain(`${active.length + 2} at work`);
+    expect(document.querySelector('[data-testid=delegation-active] .group-head .count')!.textContent).toBe(String(active.length + 2));
     // A row leads with the model's mark and name; the task it was given is not repeated there.
     const done = document.querySelector<HTMLElement>('[data-agent-id=t-team-done]')!;
     expect(done.querySelector('[data-logo]')!.getAttribute('data-logo')).toBe('codex');

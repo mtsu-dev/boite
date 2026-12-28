@@ -25,11 +25,22 @@ pub struct Held {
     calls: Vec<String>,
     /// It is about to sum up its conversation.
     sums_up: bool,
+    /// It only waits for what is added to its turn, and there is no copy to go on in.
+    #[serde(default)]
+    is_open: bool,
 }
 
 impl Held {
     pub fn is(&self, request: &str) -> bool {
         self.request == request
+    }
+
+    pub fn is_between(&self) -> bool {
+        !self.sums_up
+    }
+
+    pub fn is_for_copy(&self) -> bool {
+        !self.is_open
     }
 }
 
@@ -37,7 +48,14 @@ impl Claude {
     /// It is between two requests. Whether it waits there for the core.
     pub(super) fn stops_by(&mut self, id: &str, input: &Value) -> bool {
         let calls = list(&input["tool_calls"]).filter_map(|call| string(&call["tool_use_id"])).collect();
-        self.holds(input, Held { request: id.into(), calls, sums_up: false })
+        if self.holds(input, Held { request: id.into(), calls, sums_up: false, is_open: false }) {
+            return true;
+        }
+        // What is added reaches it here. A few milliseconds later, it would take that after the next calls only.
+        let is_own = !input["agent_id"].is_string();
+        let turn = self.turn.as_mut().filter(|turn| is_own && !turn.interrupted && !turn.swaps);
+        let held = Held { request: id.into(), calls: vec![], sums_up: false, is_open: true };
+        turn.map(|turn| turn.held = Some(held)).is_some()
     }
 
     /// It is about to sum up its conversation. Whether it waits for the core, that may have a copy.
@@ -57,7 +75,7 @@ impl Claude {
             )));
             return false;
         }
-        let held = Held { request: id.into(), calls: vec![], sums_up: true };
+        let held = Held { request: id.into(), calls: vec![], sums_up: true, is_open: false };
         how == "auto" && self.message.entry.is_some() && self.holds(input, held)
     }
 
@@ -69,7 +87,7 @@ impl Claude {
 
     /// Where it waits, once the results of its calls came.
     pub(super) fn stand(&self) -> Option<Stand> {
-        let held = self.turn.as_ref()?.held.as_ref()?;
+        let held = self.turn.as_ref()?.held.as_ref().filter(|held| held.is_for_copy())?;
         let entry = self.message.entry.clone().filter(|_| self.message.has_heard(&held.calls))?;
         Some(Stand { entry, tokens: self.message.size.grown()?, sums_up: held.sums_up })
     }

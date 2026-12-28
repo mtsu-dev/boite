@@ -161,6 +161,8 @@ fn kind(name: &str) -> char {
     let end = name.rsplit_once('.').map_or("", |(_, end)| end).to_ascii_lowercase();
     match &*end {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "avif" | "bmp" | "ico" => icon::FILE_IMAGE,
+        "mp4" | "webm" | "mov" | "mkv" | "avi" | "m4v" => icon::FILM,
+        "wav" | "mp3" | "ogg" | "flac" | "m4a" | "aac" | "opus" => icon::MUSIC,
         _ => icon::FILE_TEXT,
     }
 }
