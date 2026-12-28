@@ -281,6 +281,17 @@ macro_rules! out_of_reach {
 pub(crate) use out_of_reach;
 const OUT_OF_REACH: &str = out_of_reach!("project", "another project of this machine", "machine");
 
+/// Whether an agent may leave something in the other projects of this machine, as it may write to their conversations.
+pub fn may_leave(db: &Db, from: ThreadId) -> Result<()> {
+    if !config(db, from)?.remote {
+        refuse!("this thread is kept to its own project: its owner chose so in Communication between conversations");
+    }
+    if reach(db, from)? == Reach::Project {
+        refuse!("{OUT_OF_REACH}");
+    }
+    Ok(())
+}
+
 /// How far the agent of a conversation reaches. That of the Operator speaks for the others, under the rules of contacts.
 fn reach(db: &Db, from: ThreadId) -> Result<Reach> {
     Ok(if contacts::is_operator(db, from)? { Reach::Group } else { settings(db)?.coordination_reach })

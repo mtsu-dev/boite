@@ -91,6 +91,8 @@ export interface Incident {
   assignee: IncidentActor | null;
   /** Present while resolved; the last one stays in the history after a reopening. */
   resolution: IncidentResolution | null;
+  /** The pull request whose merge into the default branch closes it, and who said so. Gone once it is resolved. */
+  fix?: { url: string; by: IncidentActor; at: Timestamp };
   /** How many times it was reported, the first time included (duplicates fold into it). */
   reports: number;
   /** The deduplication key a reporter gave (automatic detection), absent when the title is the key. */
@@ -109,6 +111,9 @@ export interface Incident {
  * A mochi's own conversation names its thread and a project the owner granted
  * it (`AgentProfile.projectIds`): an Incidents trigger wakes it about that
  * project, whose numbers mean nothing in its own conversation's project.
+ * Any other agent names another project only in `incidents.create` and
+ * `incidents.fix`, as far as `coordinationReach` lets it: it leaves a report
+ * or a link there and reads nothing back.
  */
 export type IncidentScope =
   | { threadId: ThreadId; projectId?: ProjectId }
@@ -161,6 +166,8 @@ export interface IncidentsRpcMethods {
    * grows, a `reported-again` entry keeps the new body's first lines, and a
    * higher priority raises it. A resolved one never takes it: the new report
    * opens a new number. Secrets in the text are masked before anything is stored.
+   * To the agent of another project, `incident` is what it sent and the number
+   * that has it, never what was there.
    */
   'incidents.create': {
     params: IncidentScope & { title: string; body?: string; priority?: IncidentPriority; tags?: string[]; fingerprint?: string };
@@ -187,6 +194,18 @@ export interface IncidentsRpcMethods {
       note?: string;
     };
     result: Incident;
+  };
+  /**
+   * Says which pull request fixes an open incident. Its merge into the default
+   * branch of its repository resolves the incident; closed, or merged into
+   * another branch, it resolves nothing. Boite reads its state and never its
+   * text, which anybody may write. For an incident of another project, the
+   * pull request must be of the repository of the agent's own. `closed`: it was
+   * merged already. An incident reopened since that merge refuses it.
+   */
+  'incidents.fix': {
+    params: IncidentScope & { incidentId: number; url: string };
+    result: { incidentId: number; url: string; base: string; closed: boolean };
   };
 }
 

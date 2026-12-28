@@ -96,7 +96,7 @@ const OF_SOME: &[(&str, &[&str], &[&str])] = &[
     ("delegate council", &["--send-changes"], &["--models", "--request-file", "--role"]),
     ("workflow show|status", &["--details"], &[]),
     ("report", &[], &["--body", "--priority", "--tag", "--fingerprint"]),
-    ("incidents", &[], &["--body", "--priority", "--tag", "--fingerprint", "--status", "--query", "--note"]),
+    ("incidents", &[], &["--body", "--priority", "--tag", "--fingerprint", "--status", "--query", "--note", "--pr"]),
     ("server channel", &["--yes"], &[]),
     ("device close", &["--shutdown"], &[]),
     ("device screenshot", &[], &["--output"]),

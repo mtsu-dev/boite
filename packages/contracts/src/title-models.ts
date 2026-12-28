@@ -6,7 +6,9 @@ import type { ModelInfo, Protocol } from './index.ts';
  * the first family it lists wins, so a new Haiku or Luna is picked up the day
  * the agent lists it. `fallback` is what a provider that lists none of them is
  * asked for, which is what a Codex nobody probed yet gets; Claude's is the
- * CLI's own alias for its newest Haiku.
+ * CLI's own alias for its newest Haiku. A Claude or Codex family never matches
+ * a gateway's route (`openrouter/anthropic/claude-haiku-5.5`): the account's
+ * own subscription writes titles, not a resold model nobody asked for.
  */
 interface TitleModelRule {
   /** Matched against model ids, best family first. */
@@ -15,8 +17,8 @@ interface TitleModelRule {
 }
 
 export const TITLE_MODEL_DEFAULTS: Readonly<Record<string, TitleModelRule>> = {
-  claude: { families: [/(?:^|-)haiku(?:-|$)/i], fallback: 'haiku' },
-  codex: { families: [/-luna$/i, /-mini$/i], fallback: 'gpt-6-luna' },
+  claude: { families: [/^(?:[^/]*-)?haiku(?:-|$)/i], fallback: 'haiku' },
+  codex: { families: [/^[^/]+-luna$/i, /^[^/]+-mini$/i], fallback: 'gpt-6-luna' },
   opencode: { families: [], fallback: 'openai/gpt-6-luna' },
   // DeepSeek Harness writes them on Douane's Auto, else on a Flash of one of its subscriptions, never one billed per token.
   dsh: { families: [/^auto\/deepseek-flash$/, /^auto\/deepseek-v\S*-flash/, /^(?:opendesign|nexus|opencode_go|mistral)\/\S*deepseek-v\S*-flash/], fallback: 'opencode_go/deepseek-v4.1-flash' },

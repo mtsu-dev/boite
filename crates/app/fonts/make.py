@@ -42,7 +42,7 @@ chevron-left eye shield-exclamation-point activity
  message-circle volume-x panel-right file-image target repeat rotate-cw shield-question-mark
  lamp-desk sun
  timer hourglass ruler timer-off clock-fading""".split()
-LOGOS = "claude codex opencode pi grok mistral openrouter muse dsh".split()
+LOGOS = "claude codex opencode pi grok mistral openrouter muse dsh nexus".split()
 # A pull request whose checks fail says it with the exclamation mark of the wave, in the place of its second branch.
 OURS = {"pull-request-failed": [["circle", {"cx": "6", "cy": "6", "r": "3"}], ["path", {"d": "M6 9v12"}],
                                 ["path", {"d": "M17 4v9.5"}], ["path", {"d": "M17 19.4v.4"}]],

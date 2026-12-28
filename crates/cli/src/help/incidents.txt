@@ -1,11 +1,22 @@
 boite report <title> [--body <text>] [--priority P0..P3] [--tag <t>]... [--fingerprint <key>]
+             [--project <name>]
   Report an incident in this project when Incidents is enabled. Repeating an
   open report's title or fingerprint adds to it.
+  --project reports to the project that can fix it, when that is another one
+  of this machine: Boite itself, or a tool that several projects share. Its
+  agents read what you write, so leave out what is private here. You get a
+  number back and nothing of what is there. Title it "<command>: <what
+  fails>", as anybody would, for reports of the same problem to add up.
 boite incidents [list] [--status open,in_progress,resolved] [--query <words>] [--tag <t>]
 boite incidents show <n>             read !n and its history
 boite incidents take|release <n>     take it or let it go
 boite incidents resolve <n> --why <text>   explain the fix (at least 10 characters)
 boite incidents reopen <n> --why <text>    explain why the issue is back
 boite incidents note <n> --why <text>      add a note
+boite incidents fix <n>... --pr <url> [--project <name>]
+  Close them by themselves once that pull request is merged into the default
+  branch. Merged elsewhere or closed, it closes nothing. With --project, those
+  of another project, by a pull request of this one's repository. Say it here
+  only: name no incident in a pull request, a commit or a CI log.
 
-A mochi can pass --project <id> to either command for a project granted to it.
+A mochi can pass --project to every command for a project granted to it.

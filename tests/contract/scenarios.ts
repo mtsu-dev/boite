@@ -1451,4 +1451,5 @@ export const SCENARIOS: Record<string, Scenario> = {
  */
 export const KNOWN_DIVERGENCES: Record<string, { side: 'core' | 'fake'; reason: string }> = {
   'questions.askAndWait has the answer, which is no message then': { side: 'core', reason: 'the TypeScript core gets no new method' },
+  'an incident waits for the pull request that fixes it, and an answer of incidents.fix says nothing else': { side: 'core', reason: 'the TypeScript core gets no new method' },
 };

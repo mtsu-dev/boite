@@ -18,6 +18,7 @@ mod told;
 mod watch;
 
 pub use former::{Asked, Former};
+pub use github::{Merge, merge};
 pub use heads::{Head, merged, open_heads, repository_of};
 pub use settled::due as settled;
 pub use watch::{back, due};
@@ -194,7 +195,7 @@ async fn of_branch(app: &'static App, thread: ThreadId, refresh: bool) -> Result
     // Its agent may have changed branch, and its folder may be gone.
     let now = Git::at(cwd).ask(["symbolic-ref", "--quiet", "--short", "HEAD"]).await;
     let branch = now.ok().flatten().unwrap_or(branch);
-    let Some(repository) = app.pulls.remotes.keep(project, REMOTE, remote(app, project)).await? else {
+    let Some(repository) = repository(app, project).await? else {
         return Ok(None);
     };
     if refresh {
@@ -216,6 +217,11 @@ async fn of_branch(app: &'static App, thread: ThreadId, refresh: bool) -> Result
 fn best(pulls: impl IntoIterator<Item = Pull>, branch: &str) -> Option<LinkedPullRequest> {
     let own = pulls.into_iter().filter(|pull| !pull.foreign && pull.link.head == branch).map(|pull| pull.link);
     own.max_by_key(|link| (link.state == PullState::Open, link.number))
+}
+
+/// The same as it was found a moment ago.
+pub async fn repository(app: &'static App, project: ProjectId) -> Result<Option<Repository>> {
+    app.pulls.remotes.keep(project, REMOTE, remote(app, project)).await
 }
 
 /// Where the project is on GitHub.

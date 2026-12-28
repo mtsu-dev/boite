@@ -69,7 +69,8 @@ fn writers<'a>(store: &'a Store, chosen: Option<(&'a str, &'a str)>) -> Vec<Writ
         .collect()
 }
 
-/// The one its agent takes by itself, as the core chooses it: the newest of its smallest family.
+/// The one its agent takes by itself, as the core chooses it: the newest of its smallest family, but for those that a
+/// gateway resells under its route (`openrouter/...`).
 fn small(agent: &Provider) -> Option<&str> {
     let (families, otherwise): (&[&str], _) = match &*agent.protocol {
         "claude-sdk" => (&["haiku"], "haiku"),
@@ -77,7 +78,7 @@ fn small(agent: &Provider) -> Option<&str> {
         _ => return None,
     };
     let of = |family: &&str| {
-        let is_one = |model: &&Model| !model.id.contains('[') && model.id.split('-').any(|word| word == *family);
+        let is_one = |model: &&Model| !model.id.contains(['[', '/']) && model.id.split('-').any(|word| word == *family);
         agent.models.iter().filter(is_one).max_by_key(|model| version(&model.id))
     };
     Some(families.iter().find_map(of).map_or(otherwise, |model| &*model.id))
@@ -87,4 +88,26 @@ fn small(agent: &Provider) -> Option<&str> {
 fn version(id: &str) -> Vec<u32> {
     let numbers = id.split(|letter: char| !letter.is_ascii_digit()).filter(|number| number.len() != 8);
     numbers.filter_map(|number| number.parse().ok()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resold_model_is_never_the_small_one() {
+        let small_of = |protocol: &str, ids: &[&str]| {
+            let models: Vec<Value> = ids.iter().map(|id| json!({ "id": id, "name": id })).collect();
+            let agent = json!({
+                "id": "agent", "name": "Agent", "shortName": "Agent", "protocol": protocol,
+                "available": true, "enabled": true, "models": models
+            });
+            small(&serde_json::from_value(agent).unwrap()).map(String::from)
+        };
+        let resold = ["openrouter/anthropic/claude-haiku-5.5", "opencode_go/claude-haiku-5-5"];
+        let own = ["claude-haiku-4-5-20251001", resold[0], resold[1]];
+        assert_eq!(small_of("claude-sdk", &own).as_deref(), Some("claude-haiku-4-5-20251001"));
+        assert_eq!(small_of("claude-sdk", &resold).as_deref(), Some("haiku"));
+        assert_eq!(small_of("codex-appserver", &["openrouter/openai/gpt-7-luna"]).as_deref(), Some("gpt-6-luna"));
+    }
 }
