@@ -457,6 +457,21 @@ mod tests {
         assert!(store.open.as_ref().unwrap().messages[0].streams());
     }
 
+    /// As when the connection was cut: only what draws one says how large it is, and that is done.
+    #[test]
+    fn shapes_keep_their_size_when_their_conversation_is_read_again() {
+        let (thread, mut store) = open(Vec::new());
+        let [drawn, given_up, elsewhere] = [0, 1, 2].map(|part| (MessageId::new(), part));
+        let size = Some(Vec2::splat(9.0));
+        store.open.as_mut().unwrap().shapes = HashMap::from([(drawn, size), (given_up, None)]);
+        store.open(Conversation::holding(thread, Vec::new(), Vec::new()));
+        assert_eq!(store.open.as_ref().unwrap().shapes, HashMap::from([(drawn, size)]), "the other is tried again");
+        let mut another = Conversation::holding(ThreadId::new(), Vec::new(), Vec::new());
+        another.shapes.insert(elsewhere, None);
+        store.open(another);
+        assert_eq!(store.open.unwrap().shapes, HashMap::from([(elsewhere, None)]));
+    }
+
     /// What a conversation shows is read again as a whole when a part begins to show, not at each word of it.
     #[test]
     fn a_thought_shows_from_its_first_words_on() {

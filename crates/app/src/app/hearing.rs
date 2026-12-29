@@ -183,7 +183,7 @@ impl App {
                 }
             }
 
-            News::Opened(open) => drop(self.opened(open)),
+            News::Opened(open) => drop(self.opened(ctx, open)),
             News::Older(thread, asked, older) => self.prepend(thread, asked, older),
             News::Turn(turn) => {
                 self.tell_ended(ctx, &turn);
@@ -191,8 +191,8 @@ impl App {
             }
             News::Turned(thread) if self.shown == Shown::Thread(thread) => self.open(thread, None),
             News::TakenBack(open, prompt, files) => self.taken_back(ctx, open, prompt, files),
-            News::Replaced(thread, message, prompt, answer) => self.replaced(thread, message, *prompt, answer),
-            News::Again(open, prompt, files) => self.again(open, prompt, files),
+            News::Replaced(thread, message, prompt, answer) => self.replaced(ctx, thread, message, *prompt, answer),
+            News::Again(open, prompt, files) => self.again(ctx, open, prompt, files),
             News::Stirred(thread) if self.shown == Shown::Thread(thread) => {
                 self.panel.again();
                 self.team(thread);

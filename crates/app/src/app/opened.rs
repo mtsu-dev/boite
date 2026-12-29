@@ -5,6 +5,7 @@ use crate::{
     back::{self, Prompt},
     composer::put_caret,
     files::Given,
+    pictures,
     store::{Conversation, Older, Said},
     texts::Text,
     undo::Offer,
@@ -20,13 +21,16 @@ const NOT_ASIDE: Text = Text(
 
 impl App {
     /// Says whether it is on screen: the answer may come after the person went elsewhere.
-    pub(super) fn opened(&mut self, mut open: Box<Conversation>) -> bool {
+    pub(super) fn opened(&mut self, ctx: &Context, mut open: Box<Conversation>) -> bool {
         if let Some(moved) = open.moved.take() {
             self.toasts.files = moved.told(self.words);
             moved.failed(self.words).into_iter().for_each(|why| self.store.problems.say(why));
         }
         let here = self.shown == Shown::Thread(open.thread);
         if here {
+            // What did not come is asked for again.
+            pictures::again(ctx);
+            open.shapes = pictures::sizes(ctx);
             self.store.open(*open);
             self.timeline.reopened();
             self.plans();
@@ -43,13 +47,14 @@ impl App {
         files: Vec<Attachment>,
     ) {
         let shown = Shown::Thread(open.thread);
-        self.opened(open);
+        self.opened(ctx, open);
         self.give_back(ctx, shown, prompt, files);
     }
 
     /// The prompt that left the box takes the place of the one that went.
     pub(super) fn replaced(
         &mut self,
+        ctx: &Context,
         thread: ThreadId,
         message: MessageId,
         prompt: Queued,
@@ -59,7 +64,7 @@ impl App {
         match answer {
             Ok(open) => {
                 written.replaced(prompt);
-                if self.opened(open) {
+                if self.opened(ctx, open) {
                     self.timeline.go_to_end();
                 }
             }
@@ -122,9 +127,9 @@ impl App {
     }
 
     /// The answer goes away, and its prompt is sent once more.
-    pub(super) fn again(&mut self, open: Box<Conversation>, prompt: Prompt, files: Vec<Attachment>) {
+    pub(super) fn again(&mut self, ctx: &Context, open: Box<Conversation>, prompt: Prompt, files: Vec<Attachment>) {
         back::again(&self.link, open.thread, prompt, files);
-        if self.opened(open) {
+        if self.opened(ctx, open) {
             self.timeline.go_to_end();
         }
     }
