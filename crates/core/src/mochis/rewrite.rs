@@ -67,6 +67,7 @@ impl Answer {
     pub fn after(mut self, first: Self) -> Self {
         self.notebooks.splice(0..0, first.notebooks);
         self.changes.splice(0..0, first.changes);
+        self.note = self.note.or(first.note);
         self
     }
 }
@@ -120,15 +121,16 @@ pub fn write(tx: &mut Tx, mochi: &Mochi, pass: &Pass, end: End) -> Result<Result
         End::Failed(cause) => return Ok(Err(format!("{cause} Nothing was written."))),
         End::Answer(answer) => Answer::of(&answer),
     };
-    let planned = match &pass.purpose {
-        Purpose::Memory { said, first: Some(first) } => {
-            Plan::of(mochi, &pass.files, answer.after(Answer::of(first)), said, false)
-        }
-        Purpose::Memory { said, first: None } => Plan::of(mochi, &pass.files, answer, said, false),
-        Purpose::Tidy { said, .. } => Plan::of(mochi, &pass.files, answer, said, true),
+    let (said, first, tidies) = match &pass.purpose {
+        Purpose::Memory { said, first } => (said, first, false),
+        Purpose::Tidy { said, first, .. } => (said, first, true),
         Purpose::Routine(_) | Purpose::Sort { .. } => return Ok(Err("That pass writes no memory.".into())),
     };
-    let plan = match planned {
+    let answer = match first {
+        Some(first) => answer.after(Answer::of(first)),
+        None => answer,
+    };
+    let plan = match Plan::of(mochi, &pass.files, answer, said, tidies) {
         Ok(plan) => plan,
         Err(error) => return Ok(Err(format!("{}; nothing was written.", error.problem().message))),
     };
