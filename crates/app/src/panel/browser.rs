@@ -322,8 +322,8 @@ impl Pane for Browser {
             let is_new = |tab: &&Tab| self.live().iter().all(|one| one.tab_id != tab.tab_id);
             let came = tabs.iter().find(is_new).map(|tab| tab.tab_id.clone());
             self.put(Ok(Tabs { live, tabs, available, reason }), asks);
-            // What a click of theirs opens is in front, as in any browser.
-            let led = self.led.is_some_and(|at| at.elapsed() < LEADS);
+            // What a click of theirs opens is in front, as in any browser. Not over the address they write since.
+            let led = !self.draft.on && self.led.is_some_and(|at| at.elapsed() < LEADS);
             if came.is_some() && !show && led {
                 self.led = None;
                 self.look(came, asks);

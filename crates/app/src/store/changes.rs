@@ -29,6 +29,7 @@ impl Store {
         self.pulls.clear();
         self.steps.clear();
         self.asked.clear();
+        self.whole.clear();
         self.archive = false;
         self.listed();
     }
@@ -100,6 +101,7 @@ impl Store {
             Change::Models(agent, models) => {
                 let known = self.providers.iter_mut().find(|known| known.id == agent);
                 known.into_iter().for_each(|known| known.models.clone_from(&models));
+                self.whole.insert(agent);
             }
             Change::Settings(settings) => self.set(*settings),
             Change::Keys(chosen) => {

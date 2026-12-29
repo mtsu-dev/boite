@@ -356,10 +356,17 @@ fn a_person_uses_a_page_by_hand() {
     window.key(Modifiers::NONE, Key::ArrowLeft);
     window.key(Modifiers::NONE, Key::Delete);
     window.until("what was typed, in order", |window| shows(window, "bonjour à tous").is_some());
-    // The address changed with the last letter: what is done from here on is done in the picture that came after it.
-    window.wait();
 
-    // The page follows the mouse, with its button down or not.
+    // The page follows the mouse, with its button down or not. A hand never holds it still, and the address changed with
+    // the last letter: the core takes nothing over the page until the picture that came after it.
+    let (start, mut right) = (Instant::now(), false);
+    while shows(&window.harness, "bonjour à tous over").is_none() {
+        assert!(start.elapsed() < STUCK, "the mouse never came over the page: {:#?}", window.harness.root());
+        window.harness.event(Event::PointerMoved(at + egui::vec2(if right { 100.0 } else { 99.0 }, 90.0)));
+        right = !right;
+        window.harness.step();
+        let _ = window.woken.recv_timeout(Duration::from_millis(50));
+    }
     let mut moves = |to: f32, button: Option<bool>, says: &str| {
         let pos = at + egui::vec2(to, 90.0);
         window.harness.event(Event::PointerMoved(pos));
@@ -372,7 +379,6 @@ fn a_person_uses_a_page_by_hand() {
             window.until(says, |window| shows(window, says).is_some());
         }
     };
-    moves(100.0, None, "bonjour à tous over");
     moves(100.0, Some(true), "");
     moves(200.0, None, "bonjour à tous over dragged");
     moves(200.0, Some(false), "bonjour à tous over dragged up");
@@ -383,11 +389,25 @@ fn a_person_uses_a_page_by_hand() {
         window.query_by_role_and_label(Role::TextInput, "Address of the page").map(|field| field.rect())
     };
     window.hit("the address", bar);
-    window.harness.event(Event::Text(site));
+    window.harness.event(Event::Text(site.clone()));
     window.harness.step();
     window.key(Modifiers::NONE, Key::Enter);
     window.until("the page of the address", |window| shows(window, "Bikes").is_some());
     assert_eq!(window.in_box().0, "", "it went to the agent");
+
+    // A tab that a click opens does not come over the address of another one, which is being written by then.
+    window.enters("Address of the page", &format!("{site}/hand"));
+    window.until("the page with the link", |window| shows(window, "Hand").is_some());
+    window.wait();
+    let plus = window.harness.get_by_role_and_label(Role::Button, "New tab").rect().center();
+    window.tap(at + egui::vec2(20.0, 130.0));
+    window.tap(plus);
+    window.harness.event(Event::Text("half".into()));
+    window.harness.step();
+    window.until("the tab of the link", |window| window.query_all_by_label_contains("Gone").next().is_some());
+    window.harness.run_steps(3);
+    let field = window.harness.get_by_role_and_label(Role::TextInput, "Enter an address");
+    assert_eq!(field.value().unwrap_or_default(), "half");
 }
 
 /// The end of an answer has the panel ask again for all that it shows: what is on its way to the page still goes there.

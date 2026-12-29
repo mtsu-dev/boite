@@ -128,7 +128,10 @@ impl Picker {
                 let check = set.icon(icon::CHECK, 14.0, theme.accent_text);
                 ui.painter().galley(sign - check.size() / 2.0, check, theme.accent_text);
             }
-            let ink = if entry.agent.available { theme.foreground } else { theme.subtle };
+            // One with a star may be there no more, which only the whole list of its agent says.
+            let is_there = entry.model.is_some() || !view.store.whole.contains(&entry.agent.id);
+            let is_there = is_there && entry.agent.available;
+            let ink = if is_there { theme.foreground } else { theme.subtle };
             let name = set.line(entry.name, Theme::text(Face::Text, TEXT_BODY, ink), line.width() - 56.0);
             ui.painter().galley(pos2(place.left() + 30.0, sign.y - name.size().y / 2.0), name, ink);
             if entry.model.is_some_and(|model| model.effort.is_some()) {
@@ -143,7 +146,7 @@ impl Picker {
                     orders.push(Order::Star(entry.agent.id.clone(), entry.id.into(), entry.name.into()));
                 }
             });
-            if pressed.on_hover_text(entry.id).clicked() && entry.agent.available {
+            if pressed.on_hover_text(entry.id).clicked() && is_there {
                 self.take(view, choice, entry.agent, (entry.id, entry.model), orders);
                 if self.asks.is_none() {
                     ui.close();

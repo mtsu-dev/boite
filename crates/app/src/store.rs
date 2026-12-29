@@ -112,6 +112,8 @@ pub struct Store {
     pub follows: bool,
     /// The agents whose models were asked for: those of the list are only what they are known for.
     pub asked: HashSet<String>,
+    /// Those of them that answered: a model that is not in their list is gone.
+    pub whole: HashSet<String>,
     /// The keys of its commands.
     pub chords: Chords,
     /// The project of what is on screen.

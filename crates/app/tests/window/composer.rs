@@ -1,12 +1,14 @@
 //! What a person does with the box they write in.
 
 use super::{Core, Window};
+use api::{Time, settings};
 use app::App;
 use egui::{DroppedFile, Event, ImeEvent, Key, Modifiers, accesskit::Role};
 use egui_kittest::{
     Harness,
     kittest::{self, Queryable},
 };
+use serde_json::json;
 use std::{
     cell::Cell,
     fs,
@@ -266,6 +268,16 @@ fn the_card_of_the_models_opens_on_the_favorites_and_one_press_takes_one() {
         named.max_by(|one, other| one.left().total_cmp(&other.left()))
     });
     window.gone("Remove from favorites");
+    // One that its agent has no more can only lose its star.
+    let star = json!({ "providerId": "echo", "model": { "id": "gone", "name": "A model of last year" } });
+    core.call::<settings::Set>(json!({ "modelFavorites": { "at": Time::now().0 + 1000, "items": [star] } }));
+    window.wait();
+    window.click("Model: Echo");
+    window.click("A model of last year");
+    window.harness.run_steps(3);
+    window.see("Model: Echo");
+    window.click("Remove from favorites");
+    window.gone("A model of last year");
 }
 
 /// What one conversation may do is not what the next one may.

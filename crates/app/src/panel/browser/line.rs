@@ -12,7 +12,7 @@ use std::{
 const KEYS: usize = 64;
 /// How far the core scrolls at once.
 const FAR: f64 = 2000.0;
-/// How long what is not about a place waits for the next picture.
+/// How long the next picture is waited for, once the page was taken elsewhere.
 const PATIENCE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
@@ -60,8 +60,9 @@ impl Line {
         }
     }
 
+    /// Whether the page of this picture is gone. When no other one comes, it was the same page all along.
     fn is_past(&self, picture: &str) -> bool {
-        self.past.as_ref().is_some_and(|(past, _)| past == picture)
+        self.past.as_ref().is_some_and(|(past, at)| past == picture && at.elapsed() < PATIENCE)
     }
 
     pub const fn is_held(&self) -> bool {
@@ -157,12 +158,11 @@ impl Browser {
     pub(super) fn goes(&mut self, asks: &Asks) {
         while !self.line.runs {
             let Some(picture) = self.frame.as_ref().map(|page| page.id.clone()) else { return };
-            let waits = self.line.past.as_ref().is_some_and(|(past, at)| *past == picture && at.elapsed() < PATIENCE);
             match self.line.waits.front() {
                 None => return,
                 Some(Step::Did(_, Some(_))) => {}
                 // It is not about a place, and the next picture says what the core knows the page by now.
-                Some(_) if waits => return,
+                Some(_) if self.line.is_past(&picture) => return,
                 Some(_) => {}
             }
             match self.line.waits.pop_front() {
@@ -275,6 +275,15 @@ mod tests {
         }
         let Some(Step::Did(Gesture::Press { keys }, None)) = line.waits.pop_front() else { panic!("no keys") };
         assert_eq!((keys.concat().as_str(), line.waits.len()), ("bonjour", 0));
+    }
+
+    #[test]
+    fn a_page_that_stayed_the_same_is_used_again_once_no_other_came() {
+        let since = |ago| Some(("page".to_string(), Instant::now().checked_sub(ago).unwrap()));
+        let mut line = Line { past: since(Duration::ZERO), ..Line::default() };
+        assert!(line.is_past("page") && !line.is_past("the next one"));
+        line.past = since(PATIENCE);
+        assert!(!line.is_past("page"));
     }
 
     #[test]
