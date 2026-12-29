@@ -119,8 +119,8 @@ pub enum News {
     Created(Box<Thread>, Option<(Shown, Queued)>),
     /// The folders of the conversations of no project are there: one can begin, with its prompt.
     Apart(Project, Shown, Queued),
-    /// The connection was lost before the core said that it made this conversation.
-    Cut(Shown, Box<Queued>, Box<CreateParams>),
+    /// The connection was lost before the core said that it made this conversation, or was asked for it.
+    Cut(Shown, Box<Queued>, Option<Box<CreateParams>>),
     /// A prompt the core did not take: it goes back where it was typed.
     NotSent(Shown, Queued, String),
     /// What becomes of a message for a conversation that its provider forgot.

@@ -53,6 +53,9 @@ impl Written {
             if blank {
                 self.instead = Some(Instead::Waiting(at, kept));
             }
+        } else if let Some(item) = self.take_leaving(id) {
+            self.back(item);
+            self.due = Some(0.0);
         }
     }
 

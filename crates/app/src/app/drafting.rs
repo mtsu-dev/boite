@@ -255,6 +255,7 @@ impl App {
             Some(project) => self.create(shown, project, choice, prompt),
             None => self.link.try_ask::<projects::Drafts>(Empty {}, move |answer| match answer {
                 Ok(project) => News::Apart(project, shown, prompt),
+                Err(problem) if link::is_cut(&problem) => News::Cut(shown, prompt.into(), None),
                 Err(problem) => News::NotSent(shown, prompt, problem.message),
             }),
         }
@@ -277,7 +278,7 @@ impl App {
                 Ok(thread) => News::Created(Box::new(thread), Some((shown, prompt))),
                 Err(error) => News::NotSent(shown, prompt, error.to_string()),
             },
-            Err(problem) if link::is_cut(&problem) => News::Cut(shown, prompt.into(), again.into()),
+            Err(problem) if link::is_cut(&problem) => News::Cut(shown, prompt.into(), Some(again.into())),
             Err(problem) if again.preparation_id.is_some() && ready::is_lost(&problem) => {
                 News::Then(Order::Begin(shown, prompt.into(), again.into()).into())
             }

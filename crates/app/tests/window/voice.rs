@@ -8,9 +8,7 @@ use api::{Empty, speech::ReadConfig};
 use egui::accesskit::Role;
 #[cfg(unix)]
 use egui::{Key, Modifiers};
-#[cfg(unix)]
-use egui_kittest::kittest::NodeT;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 #[cfg(windows)]
 use std::path::Path;
 use std::{
@@ -116,7 +114,6 @@ impl Window<'_> {
         self.see("Worked for");
     }
 
-    #[cfg(unix)]
     pub fn text(&self) -> String {
         self.harness.get_by_role(Role::MultilineTextInput).accesskit_node().value().unwrap_or_default()
     }

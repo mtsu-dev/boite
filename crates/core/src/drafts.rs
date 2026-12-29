@@ -115,7 +115,7 @@ fn find(tx: &Tx, key: Key) -> Result<Record> {
 }
 
 fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
-    let PutParams { key, mut value, expected_revision, send_now, send_now_for } = asked;
+    let PutParams { key, mut value, expected_revision, send_now, send_now_for, unheard } = asked;
     if value.is_some() {
         refuse_deleted(tx, &key)?;
     }
@@ -141,6 +141,7 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
         }
         check(tx, &record, value)?;
         queue::drop_sent(tx, &key, &mut value.input)?;
+        queue::drop_taken_out(tx, record.value.as_ref(), &unheard, &mut value.input)?;
         origin::mark(tx, record.value.as_ref(), value);
         queue::choose(tx, &key, value)?;
         if is_longer(record.value.as_ref(), value) {
@@ -148,6 +149,7 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
         }
     }
     let now = send_now && value.as_mut().is_some_and(|value| queue::insist(value, send_now_for.as_deref()));
+    queue::take_out(tx, record.value.as_ref(), value.as_ref())?;
     let before = std::mem::replace(&mut record.value, value);
     // The one that writes has its answer.
     let size = keep(tx, &mut record)?;

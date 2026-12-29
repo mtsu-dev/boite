@@ -141,8 +141,10 @@ export interface ComposerRpcMethods {
    * sendNow interrupts the active turn before delivering queued input as a new turn. Pending cards still hold delivery.
    * `sendNowFor` names the queued message the click was for: only that one, still at the head, has a hold behind a
    * failed compaction (`COMPACTION_FAILED`) lifted.
+   * `unheard` names the queued messages that the client sent and has yet to hear of. One that the core had already, and
+   * that was taken out of the queue since, is not put back.
    */
-  'composer.put': { params: Pick<ComposerRecord, 'section' | 'id' | 'value'> & { expectedRevision: number; sendNow?: true; sendNowFor?: string }; result: { accepted: boolean; record: ComposerRecord } };
+  'composer.put': { params: Pick<ComposerRecord, 'section' | 'id' | 'value'> & { expectedRevision: number; sendNow?: true; sendNowFor?: string; unheard?: string[] }; result: { accepted: boolean; record: ComposerRecord } };
   'composer.asset.put': { params: { attachment: Attachment; incognito?: true }; result: { assetId: string } };
   'composer.asset.get': { params: { assetId: string }; result: Attachment };
 }
