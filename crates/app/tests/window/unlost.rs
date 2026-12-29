@@ -198,7 +198,10 @@ fn what_is_written_beside_pictures_that_are_too_heavy_is_kept() {
     holds(&mut window, whole);
     // The text is there before the last picture, and nothing goes without them all.
     let files = |record: serde_json::Value| record["value"]["input"]["attachments"].as_array().map_or(0, Vec::len);
-    while files(kept(&core, &mut window, whole)) < names.len() {}
+    let start = Instant::now();
+    while files(kept(&core, &mut window, whole)) < names.len() {
+        assert!(start.elapsed() < STUCK, "not every picture went");
+    }
     // It is no less there once the core said why it does not go.
     window.key(Modifiers::NONE, Key::Enter);
     window.see("the attachments weigh");

@@ -33,7 +33,7 @@ const CREATED: &str = "createdAt";
 /// Where a box says when what it holds was begun: a question that is older can be what it answers.
 const BEGAN: &str = "beganAt";
 /// How long something may be with nobody else, in seconds: a core that starts or tidies its journal takes minutes.
-const ALONE: f64 = 3.0;
+pub(super) const ALONE: f64 = 3.0;
 
 /// What went to the core to be written down.
 pub(super) struct Sent {

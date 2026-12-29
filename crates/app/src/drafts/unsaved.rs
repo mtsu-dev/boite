@@ -3,7 +3,7 @@
 
 use super::{
     Drafts, Unsent, key,
-    written::{Sent, Written},
+    written::{ALONE, Sent, Written},
 };
 use crate::{app::Shown, files::File, kept::patient, texts::Text, web::points, words::Words};
 use api::{
@@ -54,25 +54,58 @@ pub(super) struct Unsaved {
     news: Vec<(Text, String)>,
     /// Puts the last one in its place, which may take the disk a while.
     settles: Option<JoinHandle<io::Result<()>>>,
+    /// When to look at what became of it, or to try again.
+    again: Option<f64>,
 }
 
 impl Drop for Unsaved {
     fn drop(&mut self) {
-        let _ = self.settled();
+        self.settled();
     }
 }
 
 impl Unsaved {
     /// Waits until the last one is there, or could not be.
-    fn settled(&mut self) -> io::Result<()> {
-        let done = self
-            .settles
-            .take()
-            .map_or(Ok(()), |settles| settles.join().unwrap_or_else(|_| Err(io::ErrorKind::Other.into())));
-        if done.is_err() {
-            self.written = None;
+    fn settled(&mut self) {
+        if let Some(settles) = self.settles.take() {
+            let done = settles.join().unwrap_or_else(|_| Err(io::ErrorKind::Other.into()));
+            if done.is_err() {
+                self.written = None;
+            }
+            self.heard(done);
         }
-        done
+    }
+
+    /// The person is told once why the disk does not take it, until it does.
+    fn heard(&mut self, done: io::Result<()>) {
+        match done.map_err(|error| error.to_string()) {
+            // It is not known yet.
+            Ok(()) if self.settles.is_some() => {}
+            Ok(()) => self.wrong = None,
+            Err(why) if self.wrong.as_ref() == Some(&why) => {}
+            Err(why) => {
+                self.news.push((NOT_SAVED, why.clone()));
+                self.wrong = Some(why);
+            }
+        }
+    }
+
+    /// Whether the disk is to be asked again, for it did not take the last one.
+    pub(super) fn is_due(&mut self, now: f64) -> bool {
+        if self.again.take_if(|again| *again <= now).is_none() {
+            return false;
+        }
+        if self.settles.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.settled();
+        }
+        self.wrong.is_some()
+    }
+
+    /// When to look at the disk again, with one on its way there or one that it did not take.
+    pub(super) fn looks(&mut self, now: f64) -> Option<f64> {
+        let is_open = self.settles.is_some() || self.wrong.is_some();
+        self.again = is_open.then(|| self.again.unwrap_or(now + ALONE));
+        self.again
     }
 
     /// All of it or nothing, whatever happens meanwhile, and for this person alone. With nothing left there is no file.
@@ -83,7 +116,7 @@ impl Unsaved {
         if self.folder.as_os_str().is_empty() || is_there(self) && is_settled {
             return Ok(());
         }
-        self.settled()?;
+        self.settled();
         if is_there(self) {
             return Ok(());
         }
@@ -113,8 +146,8 @@ impl Unsaved {
                 fs::rename(new, file)
             }));
             // They look at it right after.
-            if cfg!(test) {
-                self.settled()?;
+            while cfg!(test) && self.settles.as_ref().is_some_and(|settles| !settles.is_finished()) {
+                thread::yield_now();
             }
         }
         self.written = Some(bytes);
@@ -181,11 +214,8 @@ impl Drafts {
         });
         let mut lost: Vec<_> = lost.collect();
         lost.sort_by(|one, other| one.key.id.cmp(&other.key.id));
-        let wrong = self.unsaved.write(&lost).err().map(|error| error.to_string());
-        if let Some(why) = wrong.clone().filter(|_| wrong != self.unsaved.wrong) {
-            self.unsaved.news.push((NOT_SAVED, why));
-        }
-        self.unsaved.wrong = wrong;
+        let done = self.unsaved.write(&lost);
+        self.unsaved.heard(done);
     }
 
     /// What went wrong on the disk, to be told once.

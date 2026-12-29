@@ -335,7 +335,7 @@ impl Drafts {
     /// What is to be written down now, and in how many seconds something else will be. The disk has what the core takes
     /// too long to answer for.
     pub fn due(&mut self, now: f64) -> (Vec<(Letter, PutParams)>, Option<f64>) {
-        let (mut puts, mut saves) = (Vec::new(), false);
+        let (mut puts, mut saves) = (Vec::new(), self.unsaved.is_due(now));
         for (shown, written) in self.boxes.iter_mut().filter(|(_, written)| !written.answers) {
             if written.due.is_some_and(|due| due <= now) && written.sent.is_none() {
                 written.due = None;
@@ -365,12 +365,13 @@ impl Drafts {
         if saves {
             self.save();
         }
+        let looks = self.unsaved.looks(now);
         let next = self
             .boxes
             .values()
             .filter(|written| !written.answers)
             .flat_map(|written| [written.due.filter(|_| written.sent.is_none()), written.for_disk()]);
-        (puts, next.flatten().min_by(f64::total_cmp).map(|due| due - now))
+        (puts, next.flatten().chain(looks).min_by(f64::total_cmp).map(|due| due - now))
     }
 
     /// Whether the core still has to say that it has something.

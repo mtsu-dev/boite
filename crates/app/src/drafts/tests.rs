@@ -584,6 +584,30 @@ fn what_cannot_be_read_is_set_apart_and_the_rest_comes_back() {
     }
 }
 
+#[test]
+fn a_disk_that_fails_in_the_end_is_told_of_and_asked_again() {
+    let (folder, words) = (Folder::new(), Words::of("fr"));
+    let (mut drafts, shown) = alone(&folder, "Up to the last letter");
+    drafts.due(1.0);
+    // Nothing takes the place of this one.
+    let file = folder.0.join("window-unsaved.json");
+    fs::create_dir_all(file.join("full")).unwrap();
+    hears(&mut drafts, shown, Err(refusal("no")));
+    assert!(drafts.trouble(words).is_empty(), "it is on its way");
+    let looks = drafts.due(2.0).1.unwrap();
+    drafts.due(2.0 + looks);
+    assert_eq!(drafts.trouble(words).len(), 1);
+    drafts.due(20.0);
+    drafts.due(30.0);
+    assert!(drafts.trouble(words).is_empty(), "it was said");
+    fs::remove_dir_all(&file).unwrap();
+    drafts.due(40.0);
+    assert!(file.is_file());
+    drafts.due(50.0);
+    assert_eq!(drafts.due(60.0).1, None);
+    assert_eq!(Drafts::new(&folder.0).of(shown).text, "Up to the last letter");
+}
+
 fn put(drafts: &mut Drafts, revision: u64, key: &Key) -> Record {
     let value = drafts.due(f64::MAX).0.remove(0).1.value;
     Record { value, ..record(key, revision, "") }

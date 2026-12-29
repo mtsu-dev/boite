@@ -295,6 +295,7 @@ impl Points {
         let mut new = others.all;
         new.retain(|one| !has(&self.all, one) && !has(known, one));
         self.all.splice(0..0, new);
+        self.text = whole.into();
         self.fit();
     }
 
@@ -364,6 +365,16 @@ mod tests {
         first.before(vec![before], &whole);
         assert_eq!(named(&first, &whole), ["@a", "@a"]);
         assert!(first.all()[1].mention.unwrap().start == 8);
+    }
+
+    #[test]
+    fn a_name_from_another_device_stays_with_what_it_names() {
+        let mut other = one("a", "Buy");
+        other.mention = Some(Mention { start: 0, end: 4 });
+        let mut points = Points::default();
+        points.join("bigger", (vec![other], "@Buy "), &[], "@Buy bigger");
+        points.follow("make @Buy bigger");
+        assert_eq!(named(&points, "make @Buy bigger"), ["@Buy"]);
     }
 
     #[test]
