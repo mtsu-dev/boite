@@ -2,7 +2,7 @@
 
 use super::{
     Composer,
-    buttons::{DECLINE_SEND, round, worded},
+    buttons::{DECLINE_SEND, DISC, round, worded},
     cold::{Cold, Wish},
 };
 use crate::{
@@ -10,13 +10,13 @@ use crate::{
     asks::answers,
     commands,
     drafts::{Instead, Written},
-    sheet::Look,
+    sheet::{Look, spinner},
     store::{Conversation, Request},
     texts::{ANSWER, SEND, STOP, Text},
     theme::icon,
 };
 use api::{messages::Decision, permissions, threads::ThreadStatus};
-use egui::{Pos2, Ui};
+use egui::{Pos2, Ui, vec2};
 
 const WAITING_FIRST: Text = Text(
     "Send or remove the queued messages before replacing a sent message.",
@@ -46,6 +46,7 @@ impl Composer {
         orders: &mut Vec<Order>,
     ) {
         let View { set, store, shown, .. } = *view;
+        let entered = self.presses(view, asked, entered);
         let picks = shown.thread().filter(|_| entered && asked.and_then(Request::question).is_none());
         let picks = picks.and_then(|thread| self.picks(store, thread));
         let written = self.drafts.of(shown);
@@ -116,11 +117,17 @@ impl Composer {
             return;
         }
         let ready = ready && self.cold.is_none();
-        if (round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), ready) || entered) && ready {
+        let sends = round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), ready) || entered;
+        if sends && ready {
             if let Some(cold) = Cold::of(store, shown, written) {
                 return orders.push(Order::Cold(Wish::Weigh(cold.into())));
             }
             orders.push(Order::Send(shown, written.leave().into(), false));
+        } else if sends {
+            self.presses(view, asked, true);
+        }
+        if self.is_pressed(shown) {
+            spinner(ui, end - vec2(DISC / 2.0, 0.0), DISC / 2.0 + 2.0, set.theme.accent);
         }
     }
 }

@@ -12,6 +12,7 @@ mod ghost;
 mod mention;
 mod pictured;
 mod pins;
+mod pressed;
 mod question;
 mod recall;
 
@@ -32,6 +33,7 @@ use crate::{
     motion, ongoing,
     panel::dropped,
     secret,
+    sending::Late,
     sheet::{Look, press},
     spell::Spell,
     stopped,
@@ -49,8 +51,13 @@ use cold::Cold;
 use egui::{Color32, Context, Event, ImeEvent, Key, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use field::{caret, hint, lit, reading, write};
 use pictured::Clip;
+use pressed::Pressed;
 use recall::Walk;
-use std::{collections::HashSet, mem, time::Duration};
+use std::{
+    collections::HashSet,
+    mem,
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
 pub struct Composer {
@@ -88,6 +95,18 @@ pub struct Composer {
     walk: Option<Walk>,
     /// Given ones that are still being read for their files.
     pub folders: usize,
+    /// What the clock of the window says since when.
+    pub drawn: Option<(f64, Instant)>,
+    /// What the core went away before.
+    pub late: Vec<Late>,
+    /// When a core that is there is asked for them again.
+    pub later: Option<f64>,
+    /// The window goes: the files are given as they are.
+    pub leaves: bool,
+    /// The prompts that go once their files are with the core.
+    pressed: Vec<Pressed>,
+    /// Whose box is in view.
+    pub viewed: Option<Shown>,
     /// What was copied out of a box with its pictures.
     clip: Option<Clip>,
     /// The file whose name the pointer is over.
@@ -142,6 +161,10 @@ impl Composer {
     pub fn trade(&mut self, other: &mut Self) {
         mem::swap(&mut self.drafts, &mut other.drafts);
         mem::swap(&mut self.folders, &mut other.folders);
+        mem::swap(&mut self.late, &mut other.late);
+        mem::swap(&mut self.later, &mut other.later);
+        mem::swap(&mut self.pressed, &mut other.pressed);
+        mem::swap(&mut self.viewed, &mut other.viewed);
         mem::swap(&mut self.asked, &mut other.asked);
         mem::swap(&mut self.secret, &mut other.secret);
         mem::swap(&mut self.aside, &mut other.aside);
@@ -303,6 +326,7 @@ impl Composer {
         orders.extend(files::show(ui, view, (files, unfolded), places.files, self.lit));
         pins::show(ui, view, &self.drafts.of(shown).points, places.files, orders);
         let entered = self.text(ui, view, asked, &places, orders);
+        self.viewed = Some(shown);
         heard.into_iter().for_each(|heard| heard.draw(ui, places.heard));
         let (end, busy) = (pos2(places.right, places.middle), self.spoken(shown).is_some_and(Dictation::is_busy));
         let send = if busy { DISC } else { send_wide(view, asked, self.drafts.get(shown)) };
@@ -390,7 +414,6 @@ impl Composer {
         let typed = (caret(ui.ctx()), written.text.clone());
         let (entered, drawn) = write(ui, view.set, at.text, (&mut written.text, points, hint, tab));
         self.wholes(ui.ctx(), view.shown, typed);
-        orders.extend(self.asks_again(view.shown));
         orders.extend(self.points(ui, view.set.theme, view.shown, &drawn));
         let written = self.drafts.of(view.shown);
         let entered = entered && !composed;

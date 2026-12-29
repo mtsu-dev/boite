@@ -1,5 +1,7 @@
 //! Files that go with a prompt: read or pasted, shown in the box, and given to the core before the prompt that names them.
 
+pub mod light;
+
 use crate::{
     app::{Order, View},
     cut, numbered,
@@ -14,7 +16,7 @@ use crate::{
     voice,
     words::Words,
 };
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use api::{
     MessageId,
     attachments::{IMAGES, LARGEST, MOST},
@@ -23,10 +25,11 @@ use api::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use egui::{Color32, ColorImage, Id, Rect, Sense, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
-use image::{ImageFormat, RgbaImage};
+use image::{DynamicImage, ImageFormat, RgbaImage};
+use light::{Held, Made};
 use std::{
     fs,
-    io::Cursor,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
         Arc,
@@ -60,8 +63,16 @@ pub struct File {
     note: Option<Note>,
     /// All of a picture in a box that leaves no trace: the core forgets it as soon as no box names it.
     whole: Option<Arc<Attachment>>,
-    /// It is on its way to the core, or there.
-    asked: bool,
+    /// A picture as it came, to make lighter ones from.
+    came: Option<Arc<Attachment>>,
+    /// All of it, for as long as the core was not given it.
+    ready: Option<Arc<Attachment>>,
+    /// The box waits for what it weighs, or for a lighter one.
+    works: bool,
+    /// The core has it as it was before it was made lighter.
+    is_old: bool,
+    /// What the core called it before it was made lighter.
+    before: Vec<String>,
 }
 
 /// A recording that can be heard before it is sent. It is over when this goes.
@@ -123,21 +134,32 @@ impl Given {
     /// Reads it, away from the window: a large one takes a while.
     pub fn read(self) -> Result<Read> {
         let name = self.name();
-        let bytes = match self {
-            Self::Path(path) => fs::read(&path).with_context(|| format!("{name} could not be read"))?,
+        // What reads a picture may fail on one that is made wrong.
+        let read = catch_unwind(AssertUnwindSafe(|| self.opened(name.clone())));
+        read.unwrap_or_else(|_| bail!("{name} could not be read"))
+    }
+
+    fn opened(self, name: String) -> Result<Read> {
+        let (bytes, made) = match self {
+            Self::Path(path) => {
+                let bytes = fs::read(&path).with_context(|| format!("{name} could not be read"))?;
+                let made = light::alone(&bytes);
+                (bytes, made)
+            }
             Self::Picture(picture) => {
                 let [width, height] = picture.resolution().map(|side| side as u32);
                 let points = picture.pixels().iter().flat_map(Color32::to_srgba_unmultiplied).collect();
-                let mut png = Cursor::new(Vec::new());
-                RgbaImage::from_raw(width, height, points)
-                    .context("the picture is not whole")?
-                    .write_to(&mut png, ImageFormat::Png)?;
-                png.into_inner()
+                let picture = RgbaImage::from_raw(width, height, points).map(DynamicImage::from);
+                (Vec::new(), Some(picture.and_then(light::copied).context("the picture is not whole")?))
             }
             Self::Sent(file) => {
                 let small = BASE64_STANDARD.decode(&file.data).ok().and_then(|bytes| kept::small(&bytes));
                 return Ok(Read { small, ..Read::sent(*file) });
             }
+        };
+        let (name, bytes) = match made {
+            Some(Made { bytes, format }) => (light::renamed(&name, format), bytes),
+            None => (name, bytes),
         };
         let format = image::guess_format(&bytes).ok().map(|format| format.to_mime_type());
         let picture = format.filter(|format| IMAGES.contains(format));
@@ -203,7 +225,11 @@ impl File {
             bytes: None,
             note: None,
             whole: None,
-            asked: true,
+            came: None,
+            ready: None,
+            works: false,
+            is_old: false,
+            before: Vec::new(),
         }
     }
 
@@ -214,7 +240,8 @@ impl File {
 
     /// What a person just said, with its sound.
     pub fn note(named: Named, data: String) -> Self {
-        Self { note: Some(Note { of: (MessageId::new(), 0), data, player: None }), ..Self::known(named) }
+        let bytes = Some(weight(&data));
+        Self { bytes, note: Some(Note { of: (MessageId::new(), 0), data, player: None }), ..Self::known(named) }
     }
 
     /// Takes what was read of it, which tells what it is.
@@ -228,14 +255,96 @@ impl File {
         } else if self.bytes.is_none() {
             self.bytes = Some(weight(&read.file.data));
         }
+        self.name = read.file.name.clone().or(self.name.take());
     }
 
-    pub fn keep(&mut self, named: Named) {
-        self.named = Some(named);
+    /// Takes all of it, which the core is to be given. In a `private` box a picture stays here for as long as something in
+    /// this window can bring it back.
+    pub fn comes(&mut self, file: Attachment, private: bool) {
+        let file = Arc::new(file);
+        self.whole = (private && self.is_picture).then(|| file.clone());
+        self.came = self.is_picture.then(|| file.clone());
+        self.ready = Some(file);
+    }
+
+    /// Learns what one that the core has weighs, with all of it when that is there.
+    pub fn weighed(&mut self, file: Option<Attachment>) {
+        self.works = false;
+        self.bytes = Some(file.as_ref().map_or(0, |file| weight(&file.data)));
+        self.came = file.map(Arc::new);
+    }
+
+    /// Takes the lighter one that was made of it, if there is one.
+    pub fn lightens(&mut self, file: Option<Attachment>) {
+        self.works = false;
+        let Some(file) = file.map(Arc::new) else { return };
+        (self.bytes, self.name) = (Some(weight(&file.data)), file.name.clone());
+        self.is_old = self.named.is_some();
+        self.whole = self.whole.take().map(|_| file.clone());
+        self.ready = Some(file);
+    }
+
+    /// Takes what the core calls it. One that was made lighter since is given again, and has another name then.
+    pub fn keep(&mut self, named: Named, bytes: Option<u64>) {
+        if self.bytes == bytes {
+            self.before.extend(self.named.replace(named).map(|named| named.asset_id));
+            self.is_old = false;
+        }
+    }
+
+    /// Whether the core has it as it goes.
+    pub const fn is_there(&self) -> bool {
+        self.named.is_some() && !self.is_old && !self.works
+    }
+
+    /// Whether it is a picture that the core has and nobody here knows the weight of.
+    pub const fn is_unknown(&self) -> bool {
+        self.named.is_some() && self.is_picture && self.bytes.is_none()
+    }
+
+    /// Whether it is still being read.
+    pub const fn is_read_soon(&self) -> bool {
+        self.named.is_none() && self.bytes.is_none()
+    }
+
+    pub const fn is_ready(&self) -> bool {
+        self.ready.is_some()
+    }
+
+    /// Whether the box waits for it.
+    pub const fn works(&self) -> bool {
+        self.works
+    }
+
+    /// What it takes of what one prompt may carry. An agent opens a file where it is, but the core keeps none of a
+    /// `private` box anywhere.
+    pub fn weight(&self, private: bool) -> u64 {
+        let counts = self.is_picture || private;
+        self.bytes.filter(|bytes| counts && *bytes <= LARGEST).unwrap_or_default()
+    }
+
+    /// What the core calls a picture whose weight nobody knows here. The box waits for it from now on.
+    pub fn weighs(&mut self) -> Option<(u64, String)> {
+        let named = self.named.as_ref().filter(|_| self.is_unknown())?;
+        self.works = true;
+        Some((self.number, named.asset_id.clone()))
+    }
+
+    /// A picture that can be made lighter. The box waits for it from now on.
+    pub fn held(&mut self) -> Option<Held> {
+        let came = self.came.clone().filter(|came| light::can(came))?;
+        let held = Held { number: self.number, weight: self.bytes?, came };
+        self.works = true;
+        Some(held)
     }
 
     pub fn is(&self, asset: &str) -> bool {
         self.named.as_ref().is_some_and(|named| named.asset_id == asset)
+    }
+
+    /// Whether the core calls it so, or did before it was made lighter.
+    pub fn was(&self, asset: &str) -> bool {
+        self.is(asset) || self.before.iter().any(|before| before == asset)
     }
 
     /// What a prompt calls it, once the core has it.
@@ -271,35 +380,38 @@ impl File {
         Some((named.asset_id.clone(), named.name.clone().unwrap_or_else(|| picture_name(None, &named.mime_type))))
     }
 
-    /// Has it stay here for as long as something in this window can bring it back.
-    pub fn hold(&mut self, whole: &Attachment) {
-        self.whole = Some(Arc::new(whole.clone()));
+    /// The core has it no more: it is given again, when all of it stays here.
+    pub fn forgotten(self) -> Self {
+        let Some(whole) = self.whole.clone() else { return self };
+        Self { named: None, ready: Some(whole), is_old: false, ..self }
     }
 
     /// The same one in another box, or put back in this one.
     pub fn again(&self) -> Option<Self> {
-        let same = match &self.whole {
-            Some(whole) => Self {
-                whole: Some(whole.clone()),
-                asked: false,
-                ..Self::coming(self.name.clone().unwrap_or_default(), self.is_picture)
-            },
-            None => Self::known(self.named()?),
-        };
-        Some(Self { picture: self.picture.clone(), bytes: self.bytes, ..same })
+        let named = self.named().filter(|_| self.whole.is_none() && !self.is_old);
+        let (is_known, mut bytes) = (named.is_some(), self.bytes);
+        let same = named.map(Self::known);
+        let mut same = same.unwrap_or_else(|| Self::coming(self.name.clone().unwrap_or_default(), self.is_picture));
+        if !is_known {
+            // The core does not have it as it goes: it is given what is here.
+            let here = self.whole.as_ref().or(self.ready.as_ref()).or(self.came.as_ref())?.clone();
+            (bytes, same.ready) = (Some(weight(&here.data)), Some(here));
+        }
+        let (whole, picture, came, before) =
+            (self.whole.clone(), self.picture.clone(), self.came.clone(), self.before.clone());
+        Some(Self { whole, picture, bytes, came, before, ..same })
     }
 
     /// Whether both are the same file, given once.
     pub fn is_same(&self, other: &Self) -> bool {
-        match (&self.whole, &other.whole) {
-            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
-            _ => other.named.as_ref().is_some_and(|named| self.is(&named.asset_id)),
-        }
+        let came = self.came.as_ref().zip(other.came.as_ref()).is_some_and(|(one, other)| Arc::ptr_eq(one, other));
+        let mut names = other.named.iter().map(|named| &named.asset_id).chain(&other.before);
+        came || names.any(|name| self.was(name))
     }
 
-    /// What the core is to be given again, once.
-    pub fn asks(&mut self) -> Option<Arc<Attachment>> {
-        if std::mem::replace(&mut self.asked, true) { None } else { self.whole.clone() }
+    /// What the core is to be given, once, and what that weighs.
+    pub fn gives(&mut self) -> Option<(u64, Option<u64>, Arc<Attachment>)> {
+        Some((self.number, self.bytes, self.ready.take()?))
     }
 }
 
@@ -429,7 +541,7 @@ impl File {
             return false;
         };
         let (image, inner) = (numbered::name(number), place.shrink(1.0));
-        let comes = self.named.is_none();
+        let comes = !self.is_there();
         match (&self.picture, &self.named) {
             (Some(picture), _) => {
                 kept::tile(ui, picture, inner, RADIUS_MD - 1, if comes { 0.5 } else { 1.0 });

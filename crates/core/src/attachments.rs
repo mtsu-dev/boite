@@ -15,7 +15,7 @@ pub use copies::given;
 pub use holds::{all_held, forget_thread, hold, hold_all, hold_too, let_go, name, path, review};
 pub use incoming::{Incoming, forget};
 pub use keep::{copy, place_all, share, write};
-pub use limits::{check, weight};
+pub use limits::{check, check_each, weight};
 pub use picture::{measure, reader};
 
 use holds::{erase, held};

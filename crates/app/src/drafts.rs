@@ -2,23 +2,27 @@
 //! another device, and it sends what waits for a conversation to be free, whether a window is open or not.
 
 mod aside;
+mod both;
 mod came;
 mod early;
 mod going;
 mod instead;
 mod queue;
 pub mod ready;
+mod room;
 mod rows;
 mod undone;
+mod unsaved;
 mod written;
 
 pub use aside::DRAFTS;
 pub use came::bring;
 pub use instead::Instead;
+pub use room::Next;
 pub use rows::{Entry, LINE, STARTS_LATER, Wish, loose, of, row};
 pub use written::{Written, failure};
 
-use crate::{app::Shown, commands, kept::Carried, store::Conversation};
+use crate::{app::Shown, commands, files::File, kept::Carried, store::Conversation};
 use api::{
     MessageId, Problem, ProjectId, ThreadId, code,
     composer::{Key, PutAnswer, PutParams, Queued, Record, Section},
@@ -30,6 +34,8 @@ use std::{
     hash::{Hash, Hasher},
     path::Path,
 };
+use unsaved::Unsaved;
+use written::Sent;
 
 /// A conversation that is not sent yet, besides the first one of each project. It is the same one wherever it begins,
 /// which another device may change.
@@ -66,6 +72,11 @@ impl Unsent {
         Self { id: id.leak(), project, incognito: false }
     }
 
+    /// The one the core has by this name.
+    fn known(id: String, project: Option<ProjectId>) -> Self {
+        if id == Self::ANYWHERE.id && project.is_none() { Self::ANYWHERE } else { Self::new(id, project) }
+    }
+
     /// What the next window knows it by.
     pub const fn name(self) -> &'static str {
         self.id
@@ -93,7 +104,16 @@ pub struct Drafts {
     pub carried: Carried,
     /// The conversation that is made ready for what is being written.
     pub ready: Ready,
+    /// What the core does not have.
+    unsaved: Unsaved,
+    /// How many times something went to the core.
+    letters: u64,
+    /// How many times the core was there again.
+    links: u64,
 }
+
+/// A box on its way to the core: whose it is, and which one.
+pub type Letter = (Shown, u64);
 
 /// Where the core keeps the box of what is shown.
 fn key(shown: Shown) -> Option<Key> {
@@ -106,9 +126,11 @@ fn key(shown: Shown) -> Option<Key> {
 }
 
 impl Drafts {
-    /// With what was set aside in the window that had this folder before.
+    /// With what was set aside in the window that had this folder before, and what the core never had of it.
     pub fn new(folder: &Path) -> Self {
-        Self { aside: Aside::read(folder), carried: Carried::read(folder), ..Self::default() }
+        let mut drafts = Self { aside: Aside::read(folder), carried: Carried::read(folder), ..Self::default() };
+        drafts.find(folder);
+        drafts
     }
 
     pub fn of(&mut self, shown: Shown) -> &mut Written {
@@ -166,9 +188,7 @@ impl Drafts {
             }
             return Some(now);
         }
-        let first = id == Unsent::ANYWHERE.id && draft.project_id.is_none();
-        let new = || Unsent::new(id.clone(), draft.project_id);
-        Some(Shown::Unsent(if first { Unsent::ANYWHERE } else { new() }))
+        Some(Shown::Unsent(Unsent::known(id.clone(), draft.project_id)))
     }
 
     /// What the first one of a project became, once another device had it begin elsewhere.
@@ -254,6 +274,18 @@ impl Drafts {
         self.boxes.values_mut().find(|written| written.files.iter().any(|file| file.number == number))
     }
 
+    /// The boxes where something was read that the core does not have, be it more than it takes at once with `all`.
+    pub fn waiting(&self, all: bool) -> Vec<Shown> {
+        let waits =
+            |written: &Written| if all { written.files.iter().any(File::is_ready) } else { written.is_waiting() };
+        self.boxes.iter().filter(|(_, written)| waits(written)).map(|(shown, _)| *shown).collect()
+    }
+
+    /// Which connection to the core this is.
+    pub const fn link(&self) -> u64 {
+        self.links
+    }
+
     /// Whether the core has yet to learn that a box holds this file, which it does not give before. It is told at once.
     pub fn is_writing(&mut self, asset: &str) -> bool {
         let holds = |written: &&mut Written| written.asked && written.files.iter().any(|file| file.is(asset));
@@ -273,40 +305,73 @@ impl Drafts {
     /// The core is new, or was away: what it has may be older or newer than this.
     pub fn again(&mut self) {
         self.ready = Ready::default();
+        self.links += 1;
         for written in self.boxes.values_mut() {
-            (written.asked, written.sent, written.answers) = (false, None, false);
-            written.due = written.changed().then_some(0.0);
+            written.answers = false;
+            if written.is_private() {
+                // The core had it for that connection alone.
+                written.private = true;
+                written.begins_anew();
+            }
+            // What was asked as it started is still to be answered, or never will be.
+            written.unheard.extend(written.sent.take());
+            // What it does not have goes to it wherever the person is by now.
+            written.asked = written.is_unsure();
+            written.due = (written.asked || written.is_lost).then_some(0.0);
         }
     }
 
-    /// The window goes: what the core does not have is due, also what was written in the frame that broke.
+    /// The window goes: what the core does not have is due, also what was written in the frame that broke. The disk has
+    /// it first, since the core may take longer than the window has.
     pub fn leave(&mut self) {
-        self.boxes.values_mut().filter(|written| written.changed()).for_each(|written| written.due = Some(0.0));
-    }
-
-    /// What is to be written down now, and in how many seconds something else will be.
-    pub fn due(&mut self, now: f64) -> (Vec<(Shown, PutParams)>, Option<f64>) {
-        let mut puts = Vec::new();
-        for (shown, written) in self.boxes.iter_mut().filter(|(_, written)| !written.answers) {
-            if written.due.is_some_and(|due| due <= now) && written.sent.is_none() && written.asked {
-                written.due = None;
-                let Some(key) = key(*shown).filter(|_| written.changed()) else {
-                    continue;
-                };
-                let expected_revision = written.base.as_ref().map_or(0, |record| record.revision);
-                let value = written.value(*shown);
-                written.sent = Some(value.as_ref().map(|value| value.input.clone()).unwrap_or_default());
-                written.gone = written.leaving.len();
-                let (send_now, send_now_for) = (written.now.is_some(), written.now.take());
-                puts.push((*shown, PutParams { key, value, expected_revision, send_now, send_now_for }));
+        for written in self.boxes.values_mut().filter(|written| !written.answers) {
+            if written.is_unsure() || written.sent.is_some() {
+                (written.due, written.is_lost) = (Some(0.0), true);
             }
         }
+        self.save();
+    }
+
+    /// What is to be written down now, and in how many seconds something else will be. The disk has what the core takes
+    /// too long to answer for.
+    pub fn due(&mut self, now: f64) -> (Vec<(Letter, PutParams)>, Option<f64>) {
+        let (mut puts, mut saves) = (Vec::new(), self.unsaved.is_due(now));
+        for (shown, written) in self.boxes.iter_mut().filter(|(_, written)| !written.answers) {
+            if written.due.is_some_and(|due| due <= now) && written.sent.is_none() {
+                written.due = None;
+                let Some(key) = key(*shown).filter(|_| written.is_unsure()) else {
+                    // It may have been written, then erased.
+                    saves |= std::mem::take(&mut written.is_lost);
+                    continue;
+                };
+                // The answer says what the core has, for a box that nobody looked at yet.
+                (written.asked, written.newer) = (true, None);
+                self.letters += 1;
+                // The disk has what went too: a window that goes before the answer has to know of it.
+                saves |= written.is_lost;
+                let expected_revision = written.base.as_ref().map_or(0, |record| record.revision);
+                let value = written.value(*shown);
+                let input = value.as_ref().map(|value| value.input.clone()).unwrap_or_default();
+                let (number, link) = (self.letters, self.links);
+                written.sent = Some(Sent { number, link, revision: expected_revision, input });
+                let (send_now, send_now_for) = (written.now.is_some(), written.now.take());
+                puts.push((
+                    (*shown, self.letters),
+                    PutParams { key, value, expected_revision, send_now, send_now_for },
+                ));
+            }
+            saves |= key(*shown).is_some() && written.is_alone(now);
+        }
+        if saves {
+            self.save();
+        }
+        let looks = self.unsaved.looks(now);
         let next = self
             .boxes
             .values()
-            .filter(|written| written.sent.is_none() && !written.answers)
-            .filter_map(|written| written.due);
-        (puts, next.min_by(f64::total_cmp).map(|due| due - now))
+            .filter(|written| !written.answers)
+            .flat_map(|written| [written.due.filter(|_| written.sent.is_none()), written.for_disk()]);
+        (puts, next.flatten().chain(looks).min_by(f64::total_cmp).map(|due| due - now))
     }
 
     /// Whether the core still has to say that it has something.
@@ -314,9 +379,10 @@ impl Drafts {
         self.boxes.values().any(|written| written.sent.is_some())
     }
 
-    /// Whether a file of a box that is to be written down is not with the core yet.
+    /// Whether the core has yet to say what it calls a file of a box that is to be written down.
     pub fn is_coming(&self) -> bool {
-        self.boxes.values().any(|written| written.asked && !written.answers && written.is_coming())
+        let is_nameless = |written: &Written| written.files.iter().any(|file| file.named().is_none());
+        self.boxes.values().any(|written| written.asked && !written.answers && is_nameless(written))
     }
 
     /// Whether something is on its way to the core, or soon will be.
@@ -327,44 +393,80 @@ impl Drafts {
     /// A record as the core has it now.
     pub fn hear(&mut self, record: Record) {
         if let Some(shown) = self.place(&record) {
-            self.of(shown).take(record);
+            let written = self.of(shown);
+            if record.revision == 0 && written.base.as_ref().is_some_and(|base| base.revision > 0) {
+                written.begins_anew();
+            }
+            written.take(record);
+            // What came may leave a difference that nobody writes.
+            if written.changed() {
+                written.due.get_or_insert(0.0);
+            }
         }
     }
 
     /// What became of a box that was written down. One that is not accepted means that another device was faster. Says why
     /// the core refuses to keep it, when that is news to the person.
-    pub fn kept(&mut self, shown: Shown, answer: Result<PutAnswer, Problem>) -> Option<String> {
+    pub fn kept(&mut self, letter: Letter, answer: Result<PutAnswer, Problem>) -> Option<String> {
+        let news = self.settle(letter, answer);
+        self.save();
+        news
+    }
+
+    fn settle(&mut self, (shown, number): Letter, answer: Result<PutAnswer, Problem>) -> Option<String> {
+        // Another device may have had it begin elsewhere meanwhile.
+        let shown = self.moved(shown).unwrap_or(shown);
         let written = self.of(shown);
-        let mut news = None;
+        // Another one may have gone since, for this one was asked of a core that was not there yet.
+        let is_last = written.sent.as_ref().is_some_and(|sent| sent.number == number);
+        let is_known = !matches!(&answer, Err(problem) if problem.code == code::UNAVAILABLE);
+        let (is_told, mut news) = (answer.is_ok(), None);
         match answer {
             Ok(PutAnswer { accepted, record }) => {
                 if accepted {
-                    written.leaving.drain(..written.gone);
-                } else if let Some(sent) = &mut written.sent {
+                    written.has(number);
+                } else {
+                    // The core forgot this box, and what waited in it.
+                    let is_anew = written.base.take_if(|base| base.revision > record.revision).is_some();
                     // What was to wait there never did: the core has what it had.
-                    sent.queued = written
-                        .base
-                        .as_ref()
-                        .and_then(|record| record.value.as_ref())
-                        .map_or_else(Vec::new, |value| value.input.queued.clone());
+                    let queued = written.input().map_or_else(Vec::new, |input| input.queued.clone());
+                    let puts = written.sent.iter_mut().chain(&mut written.unheard);
+                    puts.filter(|sent| is_anew || sent.number == number)
+                        .for_each(|sent| sent.input.queued.clone_from(&queued));
                 }
                 written.refused = None;
                 written.take(record);
-                written.due = written.changed().then_some(0.0);
             }
-            Err(Problem { code, message, .. }) => {
+            // What it held is in the one that went since.
+            Err(_) if !is_last => {}
+            Err(Problem { message, data, .. }) => {
+                // Nobody comes back to a conversation that was deleted.
+                written.is_lost = data.is_none_or(|data| data["reason"] != "thread-deleted");
                 // In the order they were sent, before what was written since.
                 let back = std::mem::take(&mut written.leaving);
                 let sent = !back.is_empty();
                 back.into_iter().rev().for_each(|item| written.back(item));
-                // All of it is asked again once the core is back.
-                if code != code::UNAVAILABLE && (sent || written.refused.as_ref() != Some(&message)) {
+                if !is_known {
+                    // All of it is asked again once the core is back. The first one since it went may have reached it.
+                    let last = written.sent.take();
+                    let is_first = |last: &Sent| {
+                        written.unheard.iter().all(|sent| (sent.link, sent.revision) != (last.link, last.revision))
+                    };
+                    written.unheard.extend(last.filter(is_first));
+                } else if sent || written.refused.as_ref() != Some(&message) {
                     written.refused = Some(message.clone());
                     news = Some(message);
                 }
             }
         }
-        written.sent = None;
+        written.sent.take_if(|sent| sent.number == number);
+        written.unheard.retain(|sent| sent.number != number || !is_known);
+        if is_told {
+            // The core answers in the order it was asked: none before this one is on its way any more.
+            written.unheard.retain(|sent| sent.number > number);
+            written.due = written.is_unsure().then_some(0.0);
+            written.is_lost &= written.due.is_some();
+        }
         written.arrives();
         news
     }

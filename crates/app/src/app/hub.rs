@@ -119,6 +119,11 @@ impl Side {
         self.store.drafts = self.composer.drafts.entries();
     }
 
+    /// What was written there goes to its core.
+    pub(super) fn keep(&mut self, ctx: &Context) {
+        self.composer.keep(ctx, &self.link, Shown::Nothing);
+    }
+
     /// After it, what is written there and not kept yet goes on.
     fn tend(&mut self, ctx: &Context, home: &Path) {
         if self.seat != HOME {
@@ -126,7 +131,7 @@ impl Side {
             self.store.copies(ctx, &self.link, || far::folder(home, &core));
         }
         self.store.shells.sweep();
-        self.composer.keep(ctx, &self.link, Shown::Nothing);
+        self.keep(ctx);
         self.composer.drafts.prepare(&self.link, &self.store, Shown::Nothing);
         self.composer.tend(ctx, &self.link, Shown::Nothing);
     }
@@ -176,6 +181,20 @@ impl App {
             self.arrive(seat, to);
         }
         Some(done)
+    }
+
+    /// Begins the conversations whose first prompt waited for its files in a box that is not in view, on whatever machine.
+    /// Whoever left it stays where they are.
+    pub(super) fn begin_waiting(&mut self, ctx: &Context) {
+        let beside = self.hub.sides.iter().filter(|side| side.composer.begins()).map(|side| side.seat);
+        for seat in once(self.hub.seat).chain(beside).collect::<Vec<_>>() {
+            self.at(seat, |app| {
+                while let Some((shown, prompt)) = app.composer.goes(true) {
+                    app.stays.insert(prompt.id.clone());
+                    app.obey(ctx, Order::Send(shown, prompt.into(), false));
+                }
+            });
+        }
     }
 
     /// What the page that is left had asked, of whatever machine.
@@ -246,7 +265,10 @@ impl App {
     }
 
     pub(super) fn after_beside(&mut self, ctx: &Context) {
-        self.hub.sides.iter_mut().for_each(|side| side.tend(ctx, &self.folder));
+        for side in &mut self.hub.sides {
+            side.tend(ctx, &self.folder);
+            side.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));
+        }
         if self.hub.seat != HOME {
             let core = self.store.core.clone();
             self.store.copies(ctx, &self.link, || far::folder(&self.folder, &core));
@@ -287,7 +309,9 @@ impl App {
             self.face(HOME);
             self.land();
         }
-        for side in self.hub.sides.extract_if(.., |side| gone(side.store())) {
+        for mut side in self.hub.sides.extract_if(.., |side| gone(side.store())) {
+            // It has yet to take some of what was written there, and may come back.
+            side.composer.drafts.leave();
             far::forget(&self.folder, &side.store.core);
         }
         for machine in others {

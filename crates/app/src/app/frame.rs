@@ -67,6 +67,9 @@ impl App {
             self.hear(ctx, news);
         }
         self.hear_beside(ctx);
+        if is_hidden {
+            self.keep_written(ctx);
+        }
         self.webs.types(ctx);
         self.follow_group(ctx);
         self.stand_in(ctx);
@@ -102,6 +105,7 @@ impl App {
             for order in orders {
                 self.obey(&ctx, order);
             }
+            self.keep_written(&ctx);
             return;
         }
         bar::ground(ui, self.desk.frame, &mut orders);
@@ -145,7 +149,9 @@ impl App {
             self.obey(&ctx, order);
             ctx.request_repaint();
         }
+        self.begin_waiting(&ctx);
         self.composer.keep(&ctx, &self.link, self.shown);
+        self.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));
         self.composer.drafts.prepare(&self.link, &self.store, self.shown);
         self.settle_carried(&ctx);
         let zoom = ctx.zoom_factor();
@@ -171,6 +177,13 @@ impl App {
         pictures::sweep(&ctx);
         self.surfs(&ctx, native);
         self.steps(&ctx);
+    }
+
+    /// Has the cores and the disk have what was written, when no box is drawn.
+    fn keep_written(&mut self, ctx: &Context) {
+        self.begin_waiting(ctx);
+        self.composer.keep(ctx, &self.link, Shown::Nothing);
+        self.hub.sides.iter_mut().for_each(|side| side.keep(ctx));
     }
 
     /// What is written down once a person goes elsewhere.

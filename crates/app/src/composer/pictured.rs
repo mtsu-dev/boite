@@ -90,10 +90,13 @@ impl Composer {
         // It may have gone to another box with the rest since it was given.
         let Some(shown) = self.drafts.home(number) else { return };
         let caret = self.selected(ctx, shown).end;
-        if let Some(written) = self.drafts.holding(number).filter(|written| written.is_other(number, is_picture)) {
-            let caret = written.knows(number, is_picture, caret.min(written.text.len()));
-            self.puts(ctx, shown, caret);
-        }
+        self.follows(shown, |composer| {
+            let written = composer.drafts.of(shown);
+            if written.is_other(number, is_picture) {
+                let caret = written.knows(number, is_picture, caret.min(written.text.len()));
+                composer.puts(ctx, shown, caret);
+            }
+        });
     }
 
     /// Has the pictures go with the text that is copied, and come with it where it is pasted.
@@ -158,12 +161,6 @@ impl Composer {
         ctx.request_discard("the name of a picture went");
     }
 
-    /// Has the core keep what came back here and that it forgot meanwhile.
-    pub(super) fn asks_again(&mut self, shown: Shown) -> Vec<Order> {
-        let files = self.drafts.of(shown).files.iter_mut();
-        files.filter_map(|file| Some(Order::Resend((shown, file.number), file.asks()?))).collect()
-    }
-
     /// Lights the name under the pointer and the tile of its picture, which a press opens.
     pub(super) fn points(&mut self, ui: &Ui, theme: &Theme, shown: Shown, drawn: &TextEditOutput) -> Option<Order> {
         let written = self.drafts.of(shown);
@@ -222,6 +219,7 @@ impl Clip {
             let own = (1..=written.pictures()).find(|own| written.picture(*own).is_some_and(|own| own.is_same(file)));
             if own.is_none() {
                 written.files.extend(file.again());
+                written.joined = true;
             }
             to.push((*number, own.unwrap_or(written.pictures())));
         }

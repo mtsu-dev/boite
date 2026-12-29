@@ -123,7 +123,7 @@ impl Road {
         self.ways.lock().unwrap().drain(..).for_each(|way| drop(way.shutdown(Shutdown::Both)));
     }
 
-    fn join(&self) {
+    pub(super) fn join(&self) {
         self.open.store(true, Ordering::SeqCst);
     }
 }
