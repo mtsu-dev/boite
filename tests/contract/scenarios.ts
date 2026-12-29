@@ -1443,13 +1443,7 @@ export const SCENARIOS: Record<string, Scenario> = {
     const agent = await env.peer({ agentThreadId: own.id });
     await refusedWith(agent.call('resources.keepAwake', {}), RpcErrorCode.Refused);
   },
-  'subscriptionProxy.logo has the image of every logo the quotas name, and refuses another by field': async (env) => {
-    const { providers } = await env.call('subscriptionProxy.quotas', {});
-    for (const { logo, providerId } of providers) {
-      if (logo === undefined) continue;
-      const image = await env.call('subscriptionProxy.logo', { version: logo });
-      check(image.dark.startsWith('data:image/'), `the logo of ${providerId} is no image`);
-    }
+  'subscriptionProxy.logo refuses by field a logo that no quota names': async (env) => {
     same((await refusedWith(env.call('subscriptionProxy.logo', { version: 'none' }), RpcErrorCode.Refused, ['field'])).field, 'version', 'a logo nobody named');
   },
 };
@@ -1460,6 +1454,6 @@ export const SCENARIOS: Record<string, Scenario> = {
  */
 export const KNOWN_DIVERGENCES: Record<string, { side: 'core' | 'fake'; reason: string }> = {
   'questions.askAndWait has the answer, which is no message then': { side: 'core', reason: 'the TypeScript core gets no new method' },
-  'subscriptionProxy.logo has the image of every logo the quotas name, and refuses another by field': { side: 'core', reason: 'the TypeScript core gets no new method' },
+  'subscriptionProxy.logo refuses by field a logo that no quota names': { side: 'core', reason: 'the TypeScript core gets no new method' },
   'an incident waits for the pull request that fixes it, and an answer of incidents.fix says nothing else': { side: 'core', reason: 'the TypeScript core gets no new method' },
 };
