@@ -21,11 +21,12 @@ it, two pull requests green on their own can break `main` together: the ruleset
 does not require an up-to-date branch, and requiring one would rerun every open
 pull request's CI after each merge.
 
-`ci` and `PR title` also run on `merge_group`. A group runs `ci` in `queue`
+`ci`, `rust` and `PR title` also run on `merge_group`. A group runs `ci` in `queue`
 mode against the event base, which can be another queued commit. The path
 rules also select Windows and Linux x64 desktop, full E2E, stress, Docker
 and APK jobs ([pull request runs](#pull-request-runs)). The Mac and Linux
 arm64 Core and desktop jobs follow on `main` ([run modes](#run-modes-and-platforms)).
+`rust` runs its checks and the tests of Linux there ([the Rust core](#the-checks-of-the-rust-core)).
 The server still builds on both Linux architectures. `Bundle size` and `Thread transfer`
 skip there, since they compare a pull request with its base. A group's `PR
 title` checks the squash title of its last commit, the one `main` receives.
@@ -121,9 +122,9 @@ dependency is required too.
 | `telemetry/` | Full type checks and UI tests plus the existing relay behavior suite |
 | `tests/stress/`, `bench/agent-stress.ts`, `bench/lib/` | Full type checks, UI tests and stress |
 | Other `bench/` files, `scripts/architecture/`, `packages/plugin-sdk/`, `examples/plugins/` | Full type checks and UI tests; the repository checks run the SDK's tests |
-| `packages/core/` | All checks except the shell's Rust tests and the APKs |
+| `packages/core/` | All checks except the shell's Rust tests and the APKs, and the Linux jobs of `rust.yml` |
 | `packages/contracts/` | All checks except the shell's Rust tests and the Boite Server APK |
-| `crates/`, `Cargo.toml`, `Cargo.lock` | `rust.yml`; when builds pack [the Rust core](releasing.md#which-core-is-packed), also desktop/E2E, the shell's Rust tests and Docker, for all but the native window (`crates/app/`) and the tests of the crates |
+| `crates/`, `Cargo.toml`, `Cargo.lock`, and [what the core reads outside](#the-checks-of-the-rust-core) | `rust.yml`; for the first three, when builds pack [the Rust core](releasing.md#which-core-is-packed), also desktop/E2E, the shell's Rust tests and Docker, for all but the native window (`crates/app/`) and the tests of the crates |
 | Dependencies, shared builds, `ci.yml`, `desktop.yml`, `server-verify.yml`, the selection itself and unknown paths | All checks |
 | Release or manual full run | All checks, except jobs the caller replaces through explicit inputs |
 
@@ -202,14 +203,18 @@ reports its own name (`Desktop`), never the inner ones. So:
   is not part of `ci.yml`: it runs on its own on a pull request that changes
   `apps/mobile/` or the workflow, unsigned, and the nightly signs and
   publishes it. No ruleset requires it.
-- `rust.yml` checks the [Rust core](rust.md) on its own on a pull request that
-  changes `crates/`, `Cargo.*` or the workflow, or by hand; no ruleset requires
-  it. The nightly and the release candidate call it on the commit they publish,
-  and publish nothing when it fails, whichever core they pack. The tests of each
-  system run in parts at once: `scripts/ci/rust-part.sh` gives each module of the
-  program tests to the part with the fewest. Its two last jobs
-  run the end-to-end suite and the TypeScript core's own tests on the Rust core
-  (`scripts/port/suite.ts`, `tests.ts`). They print what fails and never fail.
+- `rust.yml` checks the [Rust core](rust.md) on its own on every pull request and
+  group, or by hand. It has no path filter: a workflow that does not start
+  reports nothing, and a required name would wait forever. Its `Rust core (plan)`
+  (`scripts/ci/rust-plan.sh`) skips the other jobs when a change leaves alone
+  `crates/`, what the core is built with and what it reads elsewhere, such as
+  the contract. The nightly and the release candidate call it on the commit they
+  publish, and publish nothing when it fails, whichever core they pack. The
+  tests of each system run in parts at once: `scripts/ci/rust-part.sh` gives each
+  module of the program tests to the part with the fewest. Its two last jobs run
+  the end-to-end suite and the TypeScript core's own tests on the Rust core
+  (`scripts/port/suite.ts`, `tests.ts`). They print what fails and never fail, so
+  no ruleset requires these two.
 - CodeQL reports alerts separately from the required checks. `codeql.yml`
   scans Actions, C/C++, JavaScript/TypeScript and Rust on pull requests and
   pushes to main. `codeql-android.yml` traces both Android builds on changes
@@ -244,6 +249,8 @@ and blocks nothing.
 
 - Adding a job: merge the pull request, then add its name to the ruleset in
   the same sitting; until then main's run fails and the new job is unguarded.
+  A pull request that was open before never reported that name, and a rerun
+  keeps the workflow it began with: push to it, or close it and open it again.
 - Renaming or removing a job: a required name no pull request reports blocks
   every pull request. Keep the old job and add the new one, merge, add the new
   name to the ruleset, then remove the old job and its name once no open pull
@@ -258,12 +265,23 @@ and blocks nothing.
 The [Rust core](rust.md) is what the builds pack, and two workflows look at it:
 
 - `rust.yml` tests the program itself. A pull request that changes `crates/`,
-  `.cargo/`, `Cargo.*` or the workflow runs it, and so does a run by hand. The
-  nightly and the release candidate call it on the commit they publish and
-  publish nothing when it fails. The release candidate leaves out the tests of the
-  native window (`crates/app/`), which only [a Nightly
-  packs](releasing.md#which-window-is-packed). No ruleset requires it and the
-  merge queue does not run it, so read it on a pull request before queueing.
+  `vendor/`, `.cargo/`, `Cargo.*`, the workflow or its scripts runs all of it on
+  the three systems, and the ruleset requires it. So does one that changes what
+  the core or its tests read outside: `packages/contracts/`, a few files of
+  `packages/core/` and of the interface, the icons of the app (`READS` in
+  `scripts/ci/rust-plan.sh`; a test finds what the sources name). A change of the
+  rest of `packages/core/` runs the checks and the tests of Linux alone, where a
+  server of the TypeScript core becomes this one. So does the merge queue, on top
+  of `main`: a head enters it once the other systems have passed. There a test
+  that failed runs once more by its name, as in the other suites, and a warning
+  says which. A pull request made for another branch than `main` answers for that
+  branch too, since moving it to `main` starts no run. Clippy and the format have
+  a version of Rust of their own (`CHECKED_WITH`): a new one brings new rules, so
+  raise it in a pull request. The nightly and the release
+  candidate call it on the commit they publish and publish nothing when it fails.
+  The release candidate leaves out the tests of the native window
+  (`crates/app/`), which only [a Nightly
+  packs](releasing.md#which-window-is-packed).
 - `ci.yml` tests what the builds make of it. A change of `crates/` that reaches
   the program selects the desktop jobs, which pack it and open the installed
   package, the server images, `Bundle size`, and the E2E shards and the stress
@@ -274,13 +292,13 @@ of `packages/core`, the way back. Green there says nothing of the core that ship
 
 | Work of `rust.yml` | Where | What it holds back |
 | --- | --- | --- |
-| `Rust core (checks)`: `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets` with no warning allowed, on Linux, for the program that draws the window's pages there (`boite-page`), and for `aarch64-linux-android`, the target of Boite Server on Android | Linux x64 | a release |
-| `Rust core (Windows x64 checks)`: the same clippy there | Windows x64 | a release |
-| `cargo test --workspace`: the crates, on Linux with a screen and `boite-page`, and the whole program at work with a data folder of its own, in the parts that `scripts/ci/rust-part.sh` makes | Linux x64 (2), Windows x64 (3), macOS arm64 (2) | a release |
-| `scripts/port/wire.ts`: all that these tests heard, against `packages/contracts` | Linux x64 | a release |
-| `scripts/port/update.ts`: a server of the TypeScript core updates itself to this one, and goes back | Linux x64 | a release |
-| `bun test scripts/dev` with this core: `bun run dev:instance`, which `ci.yml` tests with the TypeScript one | Linux x64 | a release |
-| The program asks for no Visual C++ runtime, which a clean Windows does not have | Windows x64 | a release |
+| `Rust core (checks)`: `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets` with no warning allowed, on Linux, for the program that draws the window's pages there (`boite-page`), and for `aarch64-linux-android`, the target of Boite Server on Android | Linux x64 | a merge and a release |
+| `Rust core (Windows x64 checks)`: the same clippy there | Windows x64 | a merge and a release |
+| `cargo test --workspace`: the crates, on Linux with a screen and `boite-page`, and the whole program at work with a data folder of its own, in the parts that `scripts/ci/rust-part.sh` makes | Linux x64 (2), Windows x64 (3), macOS arm64 (2) | a merge and a release |
+| `scripts/port/wire.ts`: all that these tests heard, against `packages/contracts` | Linux x64 | a merge and a release |
+| `scripts/port/update.ts`: a server of the TypeScript core updates itself to this one, and goes back | Linux x64 | a merge and a release |
+| `bun test scripts/dev` with this core: `bun run dev:instance`, which `ci.yml` tests with the TypeScript one | Linux x64 | a merge and a release |
+| The program asks for no Visual C++ runtime, which a clean Windows does not have | Windows x64 | a merge and a release |
 | `Rust core (end-to-end)`: the end-to-end suite on this core (`scripts/port/suite.ts`) | Linux x64 | nothing: it prints what fails in the summary of the job |
 | `Rust core (TypeScript tests)`: the TypeScript core's own tests on this core (`scripts/port/tests.ts`) | Linux x64 | nothing, the same way |
 
