@@ -145,7 +145,13 @@ fn a_conversation_that_goes_to_work_stays_in_the_list() {
     window.wait();
     assert!(window.lists("Garden 0"), "the one on screen went into the part of those at work");
     window.click("Garden 1");
-    window.lets("the other one folded", |window| !window.lists("Garden 0"));
+    window.wait();
+    assert!(window.lists("Garden 0"), "it folded because the person went to another one");
+    // It folds with the part of those at work.
+    window.click("Garden: 1 working");
+    window.wait();
+    window.click("Garden: 1 working");
+    window.lets("the part folded with it", |window| !window.lists("Garden 0"));
     // What a person opens stays so, in the next window too.
     window.click("Garden: 1 working");
     window.lets("the part of those at work", |window| window.lists("Garden 0"));

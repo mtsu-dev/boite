@@ -317,6 +317,11 @@ impl Page {
         self.goal = Some(key.into());
     }
 
+    #[cfg(test)]
+    pub fn goal(&self) -> Option<&str> {
+        self.goal.as_deref()
+    }
+
     /// Puts the keyboard back in a row whose details took the place of the list.
     pub fn wants(&mut self, key: String) {
         self.wanted = Some(key);

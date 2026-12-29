@@ -22,6 +22,7 @@ pub mod rollup;
 mod shelf;
 mod side;
 mod slide;
+mod stays;
 
 use crate::{
     app::{Order, Seat, View},
@@ -45,6 +46,7 @@ use mochis::Mochis;
 use pieces::{first, melts, unlisted};
 use prompt::{Prompt, Renamed};
 use slide::Slide;
+use stays::Stays;
 use std::{collections::HashSet, hash::Hash};
 
 /// How much of a card its head takes, with the air over it.
@@ -101,6 +103,7 @@ pub struct Sidebar {
     /// The projects where all is at work, when those are a part of the list.
     busy: HashSet<ProjectId>,
     made: Option<Made>,
+    stays: Stays,
 }
 
 impl Sidebar {
@@ -153,6 +156,7 @@ impl Sidebar {
             twin: card.twin,
             moves: self.kept.display.own_order && !self.kept.display.recent && card.part.is_none(),
             grouped: self.kept.display.group_working,
+            under: card.project.is_some_and(|project| self.stays.lines.contains(&project)),
             working: has(Counted::Working),
             done: has(Counted::Done),
             archived: has(Counted::Archived),

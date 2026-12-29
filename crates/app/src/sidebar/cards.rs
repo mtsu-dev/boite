@@ -147,6 +147,7 @@ impl Sidebar {
         ui.set_clip_rect(clip);
         if asked.more {
             toggle(&mut self.whole, project.id);
+            self.folds(card, self.whole.contains(&project.id));
         }
         self.over(ui, view, card, (still, whole));
         self.offers(ui, view, card, place);
@@ -178,7 +179,8 @@ impl Sidebar {
             if folded && self.is_at_work(view, card) && drafts::of(view, id).next().is_none() {
                 self.kept.working.insert(id);
             }
-            return toggle(&mut self.kept.folded, id);
+            toggle(&mut self.kept.folded, id);
+            return self.folds(card, folded);
         };
         // In a card that was folded, the count opens its part, whatever it was.
         let shown = self.has_open(id, part);
@@ -187,7 +189,10 @@ impl Sidebar {
         }
         if !(folded && shown) {
             match part {
-                Counted::Working => toggle(&mut self.kept.working, id),
+                Counted::Working => {
+                    toggle(&mut self.kept.working, id);
+                    self.folds(card, self.kept.working.contains(&id));
+                }
                 _ => toggle(&mut self.parts, (id, part)),
             }
         }

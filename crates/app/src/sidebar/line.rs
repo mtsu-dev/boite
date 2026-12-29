@@ -2,7 +2,7 @@
 
 use super::{LINE, SMALL, Sidebar};
 use crate::{
-    app::{Reached, Shown, View},
+    app::{Reached, View},
     card::head::Room,
     drafts,
     order::{Card, Part, Row, State},
@@ -76,7 +76,7 @@ impl Sidebar {
             lines.extend(drafts::of(view, project.id).map(Line::Unsent));
             self.own(card, view, &mut lines);
             lines.extend(people::under(view, project.id).into_iter().map(Line::Shared));
-            let is_told = room.has_working() || counts.needs() == 0;
+            let is_told = room.has_working() || counts.needs() == 0 && !open.under;
             lines.extend(
                 (open.grouped && counts.working > 0 && !is_told)
                     .then_some(Line::Count(Counted::Working, counts.working)),
@@ -107,18 +107,19 @@ impl Sidebar {
     /// Its conversations, without those at work that are a part of their own.
     fn own<'a>(&'a self, card: &'a Card, view: &View<'a>, lines: &mut Vec<Line<'a>>) {
         let open = self.open(card);
-        // The one on screen does not leave the list because it was sent something.
-        let is_here = |row: &Row| view.shown == Shown::Thread(row.thread);
+        // One that was on screen does not leave the list because it was sent something, or because it was left.
+        let is_here = |row: &Row| self.stays.rows.contains(&row.thread);
         let is_folded = |row: &Row| is_quietly_busy(view, row) && !is_here(row);
         let is_apart = |row: &Row| open.grouped && if open.working { row.state.is_busy() } else { is_folded(row) };
         let shown: Vec<_> = card.rows.iter().filter(|row| !is_apart(row)).collect();
+        let whole = card.project.is_some_and(|project| self.whole.contains(&project));
         // Down to the last one that is not quiet: no row is missing between two of them, and none is folded alone.
+        // Where all are shown, the line that folds them is there whatever they are: a click that reads one leaves it.
         let live = |row: &&Row| {
             let pinned = || view.store.thread(row.thread).is_some_and(|thread| thread.pinned);
             row.state != State::Rests || is_here(row) || pinned()
         };
-        let whole = card.project.is_some_and(|project| self.whole.contains(&project));
-        let first = shown.iter().rposition(live).map_or(FIRST, |last| FIRST.max(last + 1));
+        let first = if whole { None } else { shown.iter().rposition(live) }.map_or(FIRST, |last| FIRST.max(last + 1));
         let folded = if shown.len() > first + 1 { shown.len() - first } else { 0 };
         let count = if whole { shown.len() } else { shown.len() - folded };
         lines.extend(shown.into_iter().take(count).flat_map(|row| self.with_crew(row)));
