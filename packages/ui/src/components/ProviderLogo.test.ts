@@ -1,7 +1,9 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import ProviderLogo from './ProviderLogo.svelte';
+import type { Client } from '../lib/client';
 import { providerLogos } from '../lib/provider-logos';
+import { askQuotaLogos } from '../lib/quota-logos.svelte';
 
 /**
  * The rail draws providers and nothing else, so a mark that fails to draw has to
@@ -27,21 +29,47 @@ function pathsOf(providerId: string) {
   return logo;
 }
 
-test('every agent Boite ships and each gateway service has a mark, and only those', () => {
-  expect(Object.keys(providerLogos).sort()).toEqual(['antigravity', 'claude', 'codex', 'dsh', 'grok', 'muse', 'nexus', 'opencode', 'openrouter', 'pi', 'vibe']);
+test('every agent Boite ships has a mark, and nothing else does', () => {
+  expect(Object.keys(providerLogos).sort()).toEqual(['antigravity', 'claude', 'codex', 'dsh', 'grok', 'muse', 'opencode', 'pi', 'vibe']);
 });
 
-test('a gateway name for a shipped agent draws that agent, not an initial', () => {
-  draw('opencode_go');
-  expect(document.querySelector('[data-initial]')).toBeNull();
-  expect(document.querySelector('svg')).not.toBeNull();
+const DARK = 'data:image/svg+xml;base64,PHN2Zy8+';
+const LIGHT = 'data:image/png;base64,iVBORw0KGgo=';
+
+function given(version: string, answer: () => Promise<unknown>): void {
+  askQuotaLogos({ call: answer } as unknown as Client, [version]);
+  running = mount(ProviderLogo, { target: document.body, props: { providerId: 'claude', name: 'Studio', logo: version } });
+  flushSync();
+}
+
+test('the logo a gateway gives is drawn as it comes, over the mark of an agent with the same id', async () => {
+  given('both', async () => ({ dark: DARK, light: LIGHT }));
+  // Nothing until it is here: a mark that another replaces at once is a flash.
+  expect(document.querySelector('svg, img, [data-initial]')).toBeNull();
+  await vi.waitFor(() => expect([...document.querySelectorAll('img')].map((image) => [image.getAttribute('src'), image.className.includes('dark'), image.className.includes('light')]))
+    .toEqual([[DARK, true, false], [LIGHT, false, true]]));
+  expect(document.querySelector('svg')).toBeNull();
 });
 
-test('the Meta quota from Douane draws the Muse logo', () => {
-  draw('meta');
+test('a logo that does not come or does not decode leaves the mark or the initial', async () => {
+  given('refused', () => Promise.reject(new Error('gone')));
+  await vi.waitFor(() => expect(document.querySelector('svg[data-logo=claude]')).not.toBeNull());
+  if (running) unmount(running, { outro: false });
+  given('elsewhere', async () => ({ dark: 'https://example.com/logo.png' }));
+  await vi.waitFor(() => expect(document.querySelector('svg[data-logo=claude]')).not.toBeNull());
+  if (running) unmount(running, { outro: false });
+  given('undecodable', async () => ({ dark: DARK }));
+  await vi.waitFor(() => expect(document.querySelector('img')).not.toBeNull());
+  document.querySelector('img')!.dispatchEvent(new Event('error'));
+  flushSync();
+  expect(document.querySelector('img')).toBeNull();
+  expect(document.querySelector('svg[data-logo=claude]')).not.toBeNull();
+});
 
-  expect(document.querySelector('svg[data-logo=meta] path')?.getAttribute('d')).toBe(pathsOf('muse').paths[0]?.d);
-  expect(document.querySelector('[data-initial=meta]')).toBeNull();
+test('the group of a gateway that gives no logo shows the initial of its name', () => {
+  running = mount(ProviderLogo, { target: document.body, props: { providerId: 'openrouter', name: 'Studio keys' } });
+  flushSync();
+  expect(document.querySelector('[data-initial=openrouter]')?.textContent?.trim()).toBe('S');
 });
 
 test('a mark in one colour draws its path at the size it was given, in that colour', () => {

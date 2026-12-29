@@ -62,6 +62,49 @@ pub fn drop_sent(db: &Db, key: &Key, input: &mut Input) -> Result<()> {
     Ok(())
 }
 
+/// What a prompt is remembered by that was taken out of its queue.
+fn taken_out(id: &str) -> String {
+    format!("out/{id}")
+}
+
+fn has(value: Option<&Value>, id: &str) -> bool {
+    value.is_some_and(|value| value.input.queued.iter().any(|item| item.id == id))
+}
+
+/// Remembers the prompts that a person takes out of a queue, for a client that is away and may put them again.
+pub fn take_out(tx: &mut Tx, was: Option<&Value>, now: Option<&Value>) -> Result<()> {
+    for item in was.map_or(&[][..], |was| &was.input.queued).iter().filter(|item| !has(now, &item.id)) {
+        remember_once(tx, &taken_out(&item.id), &item.id)?;
+    }
+    Ok(())
+}
+
+fn remember_once(tx: &mut Tx, name: &str, made: impl ToString) -> Result<()> {
+    match turns::made::<String>(tx, Some(name))? {
+        Some(_) => Ok(()),
+        None => turns::remember(tx, Some(name), made.to_string()),
+    }
+}
+
+/// Drops what was taken out since its client sent it, which has yet to hear that it was here at all. One that a person
+/// puts back they have heard of.
+pub fn drop_taken_out(db: &Db, was: Option<&Value>, unheard: &[String], input: &mut Input) -> Result<()> {
+    let mut gone = vec![];
+    for id in unheard.iter().filter(|id| !has(was, id)) {
+        gone.extend(turns::made::<String>(db, Some(&taken_out(id)))?);
+    }
+    input.queued.retain(|item| !gone.contains(&item.id));
+    Ok(())
+}
+
+/// Remembers what goes from a draft to its conversation: a client that did not hear of it puts it in the draft again.
+pub(super) fn hand_on(tx: &mut Tx, draft: &Key, thread: ThreadId, queued: &[Queued]) -> Result<()> {
+    for item in queued {
+        remember_once(tx, &request_of(item, &draft.id), thread)?;
+    }
+    Ok(())
+}
+
 /// Says on each prompt what it is for, if its client did not: the person may choose something else before it leaves.
 /// One of a terminal, which chose nothing, runs on what its conversation is on by then.
 pub fn choose(tx: &Tx, key: &Key, value: &mut Value) -> Result<()> {

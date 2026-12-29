@@ -5,6 +5,7 @@ import { announceProviders, probe } from './provider-catalog';
 import { sessionStatus } from './checks';
 import { DATA_DIR } from './shared';
 import { quotaReadBlocked } from './policy';
+import { groupLogo, quotaLogoMethods } from './quota-logos';
 import type { FakeContext, FakeMethods } from './context';
 
 /** What OpenCode's menu looks like once the command is typed: the capture shows the real thing's shape. */
@@ -32,35 +33,35 @@ export function gatewayQuotas(ctx: FakeContext): SubscriptionProxyQuotas {
   const entry = (id: string, label: string, plan: string | null, windows: QuotaWindow[], more: Partial<GatewayQuotaEntry> = {}): GatewayQuotaEntry =>
     ({ id, label, plan, accounts: 1, status: 'ready', error: null, updatedAt: now, windows, credits: [], ...more });
   return { status: 'ready', nativeMuse: true, updatedAt: now, checkedAt: now, error: null, providers: [
-    { providerId: 'claude', name: 'Claude', display: 'accounts', entries: [
+    { providerId: 'claude', name: 'Claude', ...groupLogo('claude'), display: 'accounts', entries: [
       entry('claude-1', 'Claude Max x20 · chris@…', 'Max 20x', [window('five-hour', '5 hours', 11, 2), window('seven-day', 'Weekly', 64, 70, 40)]),
       entry('claude-2', 'Claude Pro · work@…', 'Pro', [window('five-hour', '5 hours', 100, 1), window('seven-day', 'Weekly', 82, 30)], { status: 'cooldown' }),
     ] },
-    { providerId: 'codex', name: 'Codex', display: 'accounts', entries: [
+    { providerId: 'codex', name: 'Codex', ...groupLogo('codex'), display: 'accounts', entries: [
       entry('codex-1', 'ChatGPT Plus · chris@…', 'Plus', [window('five-hour', '5 hours', 37, 3)],
         { credits: [{ id: 'codex-credits', label: 'Credits', unit: 'credits', remaining: 62500, limit: null, used: null }] }),
     ] },
-    { providerId: 'antigravity', name: 'Antigravity', display: 'average', entries: [
+    { providerId: 'antigravity', name: 'Antigravity', ...groupLogo('antigravity'), display: 'average', entries: [
       entry('antigravity', 'Antigravity · 10 comptes', null, [window('gemini-pro', 'Gemini Pro', 42, 4), window('claude', 'Claude', 18, 4)], { accounts: 10 }),
     ] },
-    { providerId: 'meta', name: 'Muse Code', display: 'accounts', entries: [
+    { providerId: 'meta', name: 'Muse Code', ...groupLogo('meta'), display: 'accounts', entries: [
       entry('meta-1', 'Muse Code subscription', null, []),
     ] },
     // API keys, grouped by the route their owner named: Douane names such a group after the service, with the route when it differs (`Mistral (mistral-studio)`).
     // A monthly budget counted in percent, a spending cap in dollars and a daily request allowance.
-    { providerId: 'mistral-studio', name: 'Mistral (mistral-studio)', display: 'accounts', entries: [
+    { providerId: 'mistral-studio', name: 'Mistral (mistral-studio)', ...groupLogo('mistral-studio'), display: 'accounts', entries: [
       entry('mistral-1', 'Mistral · studio key', 'Vibe', [], { credits: [
         { id: 'mistral-vibe-monthly', label: 'Vibe Code monthly quota', unit: '%', remaining: 62, limit: null, used: 38, resetsAt: now + 11 * 24 * 3600_000 },
       ] }),
     ] },
-    { providerId: 'openrouter', name: 'OpenRouter', display: 'accounts', entries: [
+    { providerId: 'openrouter', name: 'OpenRouter', ...groupLogo('openrouter'), display: 'accounts', entries: [
       entry('openrouter-1', 'OpenRouter · studio key', null, [], { credits: [
         { id: 'openrouter-budget', label: 'Effective budget', unit: 'USD', remaining: 3.2, limit: 20, used: 16.8, resetsAt: now + 9 * 24 * 3600_000 },
         { id: 'openrouter-free-daily', label: 'Free models daily', unit: 'requests', remaining: 950, limit: 1000, used: 50, resetsAt: now + 7 * 3600_000 },
       ] }),
     ] },
     // A plan reached with an API key: its limits come without a reset date.
-    { providerId: 'nexus', name: 'Nexus', display: 'accounts', entries: [
+    { providerId: 'nexus', name: 'Nexus', ...groupLogo('nexus'), display: 'accounts', entries: [
       entry('nexus-1', 'Nexus · studio key', null, [window('nexus-five-hour', '5 hours', 45, null), window('nexus-monthly', 'Monthly', 82, null)]),
     ] },
   ] };
@@ -96,7 +97,7 @@ function gatewayRows(state: SubscriptionProxyQuotas): AccountQuota[] {
     accountId: `proxy:${provider.providerId}:${entry.id}`, providerId: provider.providerId, providerName: provider.name, label: entry.label, enabled: true,
     status: stale || entry.status === 'error' ? 'unavailable' : 'ready', windows: entry.windows, checkedAt: entry.updatedAt ?? state.checkedAt,
     error: stale ? state.error : entry.error,
-    gateway: { kind: 'douane', entryId: entry.id, display: provider.display, plan: entry.plan, accounts: entry.accounts, status: entry.status, credits: entry.credits },
+    gateway: { kind: 'douane', entryId: entry.id, ...(provider.logo ? { logo: provider.logo } : {}), display: provider.display, plan: entry.plan, accounts: entry.accounts, status: entry.status, credits: entry.credits },
   })));
 }
 
@@ -261,6 +262,7 @@ export function accountMethods(ctx: FakeContext) {
       if (ctx.settings.subscriptionProxy?.enabled && ctx.settings.subscriptionProxy.kind === 'douane') ctx.emit('subscriptionProxy.quotasUpdated', gatewayQuotas(ctx));
       return rows;
     },
+    ...quotaLogoMethods,
     'subscriptionProxy.quotas': async (params) => {
       if (params.refresh !== undefined && typeof params.refresh !== 'boolean') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'subscriptionProxy.quotas refresh must be a boolean' });
       return gatewayQuotas(ctx);

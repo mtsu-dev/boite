@@ -22,17 +22,20 @@ struct Lost {
     /// What went to the core before, and which one it was to take the place of: it never said whether it took it.
     #[serde(default)]
     went: Vec<(u64, Input)>,
+    /// Which prompts of those the person took back.
+    #[serde(default)]
+    withdrawn: Vec<String>,
 }
 
 impl From<Lost> for Held {
-    fn from(Lost { key, base, mut value, went }: Lost) -> Self {
+    fn from(Lost { key, base, mut value, went, withdrawn }: Lost) -> Self {
         let had = base.as_ref().and_then(|base| base.value.as_ref()).map_or(&[][..], |value| &value.input.queued);
         let is_there = |id: &str| had.iter().any(|item| item.id == id);
         // What the core did not have was sent, and has yet to go.
         let queued = value.as_mut().map(|value| std::mem::take(&mut value.input.queued)).unwrap_or_default();
         let (waits, leaving) = queued.into_iter().partition(|item| is_there(&item.id));
         value.iter_mut().for_each(|value| value.input.queued.clone_from(&waits));
-        Self::found(key, base, value, (leaving, went))
+        Self::found(key, base, value, (leaving, went, withdrawn))
     }
 }
 

@@ -46,9 +46,12 @@ impl App {
     }
 
     /// Asks again for the conversations whose answer was lost. The core makes none of them twice.
-    pub(super) fn ask_again(&mut self) {
+    pub(super) fn ask_again(&mut self, ctx: &Context) {
         for (shown, prompt, asked) in mem::take(&mut self.cut) {
-            self.make(shown, *prompt, *asked);
+            match asked {
+                Some(asked) => self.make(shown, *prompt, *asked),
+                None => self.begin(ctx, shown, *prompt),
+            }
         }
     }
 

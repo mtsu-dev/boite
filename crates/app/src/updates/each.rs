@@ -1,13 +1,16 @@
 //! The updates of each machine: where they stand, what holds one back, and which releases its Boite follows.
 
 use super::{
-    ALL, At, BUSY, brings,
+    ALL, At, BUSY, asks, brings,
     card::{CHANNEL, NIGHTLY, RELEASE},
-    everything, known, of_agent, of_boite, of_desktop, parts,
+    everything, is_free, known, of_agent, of_app, of_boite, of_desktop, parts,
 };
 use crate::{
     app::{HOME, Machines, Order, Reached, Seat, Shown, View},
-    desk::Wish,
+    desk::{
+        Wish,
+        update::{self as own, Step, channel_of},
+    },
     facts::Mark,
     form::Form,
     pages::{OURS, policy, roster::sign_of, versions::CURRENT},
@@ -21,14 +24,16 @@ use api::{
     Empty, Refresh, ThreadId,
     installs::{AgentUpdate, UpdateState, Updates},
     policy::Rule,
-    update::{self, AppPhase, Channel, FollowParams, MoveInstall, Phase, Status},
+    update::{self, AppPhase, AppStatus, Channel, FollowParams, Mode, MoveInstall, Phase, Status},
 };
 use egui::{Rect, Sense, Ui, pos2, vec2};
+use semver::Version;
 
 const EACH: Text = Text("On each machine", "Sur chaque machine");
 const UPDATE_FAILED: Text = Text("Update failed", "Mise à jour échouée");
 const AVAILABLE: Text = Text("Update available", "Mise à jour disponible");
 pub const CHECKING: Text = Text("Checking", "Vérification");
+const THERE: Text = Text("Update to install on that computer", "Mise à jour à installer sur cet ordinateur-là");
 const WHEN_FREE: Text = Text(
     "Installs automatically when conversations are free",
     "Installation automatique dès que les conversations se libèrent",
@@ -69,7 +74,8 @@ impl Stand {
     }
 }
 
-/// Where Boite, its app and the agents of a machine stand. Nothing before it said so.
+/// Where Boite, its app and the agents of a machine stand. Nothing before it said so, nor when nobody looked for a newer
+/// Boite.
 pub fn stand(store: &Store) -> Option<Stand> {
     let boite = store.facts.known::<update::Get>().map(|status| status.phase);
     let agents = store.facts.known::<Updates>().map_or(&[][..], |all| all);
@@ -81,8 +87,14 @@ pub fn stand(store: &Store) -> Option<Stand> {
     let is_busy = is(Phase::Downloading) || is(Phase::Waiting) || is(Phase::Installing);
     let parts = parts(store, Words::of("en"));
     let has = |at: fn(At) -> bool| parts.iter().any(|part| at(part.at));
-    let looks = store.facts.known::<update::GetApp>().and_then(Option::as_ref);
-    let looks = looks.is_some_and(|app| app.phase == AppPhase::Checking);
+    let app = store.facts.known::<update::GetApp>().and_then(Option::as_ref).map(|app| app.phase);
+    let own = store.update.as_ref().map(|own| own.phase);
+    let looks = app == Some(AppPhase::Checking) || own == Some(own::Phase::Checking);
+    let is_current = match own {
+        Some(own) => own == own::Phase::Current,
+        None if is_by_hand(store) => app == Some(AppPhase::Current),
+        None => boite == Some(Phase::Current),
+    };
     Some(if is(Phase::Error) || one(UpdateState::Failed) || has(|at| at == At::Failed) {
         Stand::Failed
     } else if is_busy || has(At::goes_on) {
@@ -91,9 +103,17 @@ pub fn stand(store: &Store) -> Option<Stand> {
         Stand::Available
     } else if is(Phase::Checking) || one(UpdateState::Checking) || looks {
         Stand::Checking
-    } else {
+    } else if is_current {
         Stand::Current
+    } else {
+        return None;
     })
+}
+
+/// Whether the Boite of a machine looks for nothing newer by itself: its window does, when it has one.
+fn is_by_hand(store: &Store) -> bool {
+    let status = store.facts.known::<update::Get>();
+    status.is_some_and(|status| matches!(status.mode, Mode::Manual | Mode::Docker))
 }
 
 /// The conversations that an update waits for, by their titles.
@@ -138,11 +158,67 @@ fn has_news(store: &Store) -> bool {
     agents.iter().any(|agent| agent.state == UpdateState::Failed || held(store, agent).next().is_some())
 }
 
-/// A line for each machine of the group, with what a person can do about its updates.
+/// The newer Boite that only a person at another computer can install, and what becomes of it there. Its own window says
+/// so, or another machine runs it already.
+fn there(status: &Status, app: Option<&AppStatus>, seen: &[&str]) -> Option<(String, Text)> {
+    if let Some((phase, version)) = app.and_then(|app| Some((app.phase, app.version.clone()?))) {
+        match phase {
+            AppPhase::Idle | AppPhase::Current => {}
+            AppPhase::Downloading | AppPhase::Waiting | AppPhase::Installing => return Some((version, BUSY)),
+            AppPhase::Error => return Some((version, UPDATE_FAILED)),
+            AppPhase::Checking | AppPhase::Available | AppPhase::Ready => return Some((version, THERE)),
+        }
+    }
+    let channel = app.map_or_else(|| channel_of(&status.current_version), |app| app.channel);
+    // One that somebody built is no release, and becomes none.
+    let is_release = |version: &Version| !version.pre.starts_with("dev");
+    let current = Version::parse(&status.current_version).ok().filter(is_release)?;
+    let seen = seen.iter().filter(|version| channel_of(version) == channel);
+    let newest = seen.filter_map(|version| Version::parse(version).ok()).filter(is_release).max()?;
+    (newest > current).then(|| (newest.to_string(), THERE))
+}
+
+/// The Boite that a machine runs.
+fn runs(store: &Store) -> Option<&str> {
+    let own = store.update.as_ref().map(|own| &*own.current);
+    own.or_else(|| store.facts.known::<update::Get>().map(|status| &*status.current_version))
+}
+
+/// What stands under the name of a machine: the Boite it runs, the one it goes to, and where its updates are. The machines
+/// of the group run those that were `seen`.
+fn under(store: &Store, seen: &[&str], words: &Words) -> String {
+    let status = store.facts.known::<update::Get>();
+    let part = match store.update.as_ref() {
+        Some(own) => of_app(own, is_free(store), words),
+        None => status.and_then(of_boite).or_else(|| of_desktop(store)),
+    };
+    let app = store.facts.known::<update::GetApp>().and_then(Option::as_ref);
+    let may = store.update.is_none() && is_by_hand(store) && !policy::forbids(store, Rule::UpdatesApp);
+    let by_hand = status.filter(|_| part.is_none() && may);
+    let (newer, word) = match (part, by_hand.and_then(|status| there(status, app, seen))) {
+        (Some(part), _) => (Some(part.to), None),
+        (None, there) => there.unzip(),
+    };
+    let boite = runs(store).map(|runs| match newer {
+        Some(newer) => format!("Boite {runs} → {newer}"),
+        None => format!("Boite {runs}"),
+    });
+    let word = word.or_else(|| stand(store).map(Stand::word)).map(|word| words.say(word).to_string());
+    boite.into_iter().chain(word).collect::<Vec<_>>().join(" · ")
+}
+
+/// Whether this program has something newer that a button brings.
+fn brings_own(store: &Store, words: &Words) -> bool {
+    let part = store.update.as_ref().and_then(|own| of_app(own, is_free(store), words));
+    part.is_some_and(|part| part.at.begins()) && !policy::forbids(store, Rule::UpdatesApp)
+}
+
+/// A line for each machine of the group, with what a person can do about its updates. A computer that is alone has its own
+/// card for that.
 pub fn show(form: &mut Form) {
     let (words, all) = (form.view.set.words, form.view.machines);
-    let shown: Vec<_> = all.all().into_iter().filter(|(seat, store)| *seat != HOME || has_news(store)).collect();
-    if shown.is_empty() {
+    let shown = all.all();
+    if shown.len() == 1 && !shown.iter().any(|(_, store)| has_news(store)) {
         return;
     }
     form.card(words.say(EACH), |form| {
@@ -162,22 +238,26 @@ fn machine(form: &mut Form, all: Machines, seat: Seat) {
         return;
     }
     let status = store.facts.known::<update::Get>().filter(|_| seat != HOME);
-    let version = status.map(|status| match of_boite(status).or_else(|| of_desktop(store)) {
-        Some(newer) => format!("Boite {} → {}", newer.from.as_ref().unwrap_or(&status.current_version), newer.to),
-        None => format!("Boite {}", status.current_version),
-    });
-    let stand = stand(store).map(|stand| words.say(stand.word()).to_string());
-    let under = version.into_iter().chain(stand).collect::<Vec<_>>().join(" · ");
-    let place = form.told(&name, "", &under, 200.0);
+    // Nobody has to go anywhere for that of this computer.
+    let seen: Vec<_> = all.all().into_iter().filter_map(|(_, store)| runs(store)).filter(|_| seat != HOME).collect();
+    let goes_on = status.is_some_and(|status| matches!(status.phase, Phase::Downloading | Phase::Waiting));
+    let (newer, own) = (everything(store), brings_own(store, words));
+    let (does, is_narrow) = (goes_on || own || newer.is_some(), form.ui.available_width() < 480.0);
+    let wide = if does && !is_narrow { 200.0 } else { 0.0 };
+    let mut place = form.told(&name, "", &under(store, &seen, words), wide);
+    if does && is_narrow {
+        place = form.more(44.0);
+    }
     let (mut right, middle) = (place.right(), place.center().y);
-    if status.is_some_and(|status| matches!(status.phase, Phase::Downloading | Phase::Waiting)) {
+    if goes_on {
         if form.end(&mut right, middle, (None, words.say(CANCEL)), Look::Outline).clicked() {
             form.orders.push(Order::tell::<update::Cancel>(Empty {}));
         }
-    } else if let Some(all) = everything(store)
+    } else if (own || newer.is_some())
         && form.end(&mut right, middle, (Some(icon::DOWNLOAD), words.say(ALL)), Look::Outline).clicked()
     {
-        form.orders.push(brings(Mark::next(), all));
+        form.orders.extend(own.then(|| asks(Step::Bring)));
+        form.orders.extend(newer.map(|newer| brings(Mark::next(), newer)));
     }
     status.into_iter().for_each(|status| boite(form, status));
     known(store).1.iter().for_each(|one| agent(form, one));
@@ -258,19 +338,22 @@ fn agent(form: &mut Form, agent: &AgentUpdate) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Stand, held, stand, update};
-    use crate::{facts::Fact, store::Store};
-    use api::installs::{AgentUpdate, Updates};
-    use serde_json::json;
+    use super::{Stand, brings_own, held, own, stand, under, update};
+    use crate::{desk::update::State, facts::Fact, store::Store, words::Words};
+    use api::{
+        installs::{AgentUpdate, Updates},
+        policy,
+    };
+    use serde_json::{Value, json};
 
-    fn of(agents: &[serde_json::Value]) -> Store {
+    fn of(agents: &[Value]) -> Store {
         let agents: Vec<AgentUpdate> = agents.iter().map(|one| serde_json::from_value(one.clone()).unwrap()).collect();
         let mut store = Store::default();
         store.facts.keep(Fact::of::<Updates>(Ok(agents)));
         store
     }
 
-    fn agent(state: &str, pending: bool) -> serde_json::Value {
+    fn agent(state: &str, pending: bool) -> Value {
         json!({
             "providerId": "claude", "name": "Claude", "route": "self", "current": "1.0.0", "latest": "1.1.0",
             "pending": pending, "skipped": null, "state": state, "message": null, "checkedAt": null,
@@ -283,7 +366,7 @@ mod tests {
         let at = |all: &[(&str, bool)]| {
             stand(&of(&all.iter().map(|(state, pending)| agent(state, *pending)).collect::<Vec<_>>()))
         };
-        assert_eq!(at(&[("idle", false)]), Some(Stand::Current));
+        assert_eq!(at(&[("idle", false)]), None, "nobody said that its Boite is the last one");
         assert_eq!(at(&[("idle", true), ("checking", false)]), Some(Stand::Available));
         assert_eq!(at(&[("idle", true), ("updating", false)]), Some(Stand::Updating));
         assert_eq!(at(&[("updating", false), ("failed", true)]), Some(Stand::Failed));
@@ -296,6 +379,91 @@ mod tests {
         });
         there.facts.keep(Fact::of::<update::GetApp>(Ok(serde_json::from_value(app).unwrap())));
         assert_eq!(stand(&there), Some(Stand::Available));
+    }
+
+    /// The Boite of another computer, and what its window says of a newer one.
+    fn by_hand(runs: &str, app: Value) -> Store {
+        let mut there = runs_as("manual", "idle", runs);
+        there.facts.keep(Fact::of::<update::GetApp>(Ok(serde_json::from_value(app).unwrap())));
+        there
+    }
+
+    fn runs_as(mode: &str, phase: &str, runs: &str) -> Store {
+        let mut there = Store { os: "macos".into(), ..Store::default() };
+        let status = json!({
+            "mode": mode, "phase": phase, "currentVersion": runs, "version": null, "channel": "stable",
+            "choosesChannel": false, "movedToRelease": null, "pendingMove": null, "publishedAt": null, "checkedAt": null,
+            "received": 0, "total": null, "error": null,
+        });
+        there.facts.keep(Fact::of::<update::Get>(Ok(serde_json::from_value(status).unwrap())));
+        there
+    }
+
+    #[test]
+    fn a_boite_that_nobody_updates_from_here_says_when_it_is_behind() {
+        let [old, next, last] = ["2.2.0-nightly.20260104.1", "2.2.0-nightly.20260105.1", "2.2.0-nightly.20260105.10"];
+        let says = |runs, app, seen: &[&str]| under(&by_hand(runs, app), seen, Words::of("en"));
+        let window = |phase: &str, version: Option<&str>, channel: &str| {
+            json!({
+                "phase": phase, "currentVersion": old, "version": version, "channel": channel, "received": 0,
+                "total": null, "error": null,
+            })
+        };
+        // Nobody looked: it is not said to be up to date.
+        assert_eq!(says(old, Value::Null, &[old, "2.3.0", "a build"]), format!("Boite {old}"));
+        assert_eq!(says("2.2.0", Value::Null, &["3.0.0-dev"]), "Boite 2.2.0");
+        assert_eq!(says("3.0.0-dev", Value::Null, &["3.0.0"]), "Boite 3.0.0-dev");
+        assert_eq!(says(old, window("current", None, "nightly"), &[old]), format!("Boite {old} · Up to date"));
+        let behind = format!("Boite {old} → {last} · Update to install on that computer");
+        assert_eq!(says(old, Value::Null, &[next, last, old]), behind);
+        // What its own window offers comes there, of the releases it follows.
+        let offered = says(old, window("available", Some("2.2.0"), "stable"), &[last]);
+        assert_eq!(offered, format!("Boite {old} → 2.2.0 · Update to install on that computer"));
+        assert_eq!(says(old, window("current", None, "stable"), &[last]), format!("Boite {old} · Up to date"));
+        let comes = says(old, window("downloading", Some(next), "nightly"), &[last]);
+        assert_eq!(comes, format!("Boite {old} → {next} · Updating"));
+        assert_eq!(says(old, window("error", None, "nightly"), &[old]), format!("Boite {old}"));
+        // Nobody can install it there either.
+        let mut locked = by_hand(old, Value::Null);
+        let policy = json!({
+            "file": "", "present": true, "values": { "updates": { "app": false } }, "locked": ["updates.app"],
+            "problems": [], "failedClosed": false, "readAt": 0,
+        });
+        locked.facts.keep(Fact::of::<policy::Get>(Ok(serde_json::from_value(policy).unwrap())));
+        assert_eq!(under(&locked, &[last], Words::of("en")), format!("Boite {old}"));
+        // One that updates itself has looked, or has not.
+        let alone = |phase| under(&runs_as("systemd", phase, old), &[last], Words::of("en"));
+        assert_eq!([alone("idle"), alone("blocked")], [(); 2].map(|()| format!("Boite {old}")));
+        assert_eq!(alone("current"), format!("Boite {old} · Up to date"));
+    }
+
+    #[test]
+    fn this_computer_says_what_its_own_card_does() {
+        let here = |phase, version: Option<&str>| {
+            let mut here = by_hand("2.0.0", Value::Null);
+            here.update = Some(State {
+                phase,
+                current: "2.0.0".into(),
+                version: version.map(Into::into),
+                channel: update::Channel::Stable,
+                received: 0,
+                total: None,
+                why: None,
+                checked: None,
+                moved: None,
+            });
+            here
+        };
+        let says = |phase, version| under(&here(phase, version), &[], Words::of("en"));
+        let has_button = |phase, version| brings_own(&here(phase, version), Words::of("en"));
+        // It could not look: its card says why.
+        assert_eq!(says(own::Phase::Failed, None), "Boite 2.0.0");
+        assert_eq!(says(own::Phase::Failed, Some("2.1.0")), "Boite 2.0.0 → 2.1.0 · Update failed");
+        assert_eq!(says(own::Phase::Idle, None), "Boite 2.0.0");
+        assert_eq!(says(own::Phase::Current, None), "Boite 2.0.0 · Up to date");
+        assert_eq!(says(own::Phase::Available, Some("2.1.0")), "Boite 2.0.0 → 2.1.0 · Update available");
+        assert!(has_button(own::Phase::Available, Some("2.1.0")) && has_button(own::Phase::Failed, Some("2.1.0")));
+        assert!(!has_button(own::Phase::Failed, None) && !has_button(own::Phase::Installing, Some("2.1.0")));
     }
 
     #[test]

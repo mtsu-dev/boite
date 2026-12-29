@@ -76,6 +76,8 @@ pub struct Written {
     pub(super) withdrawn: Vec<String>,
     /// The same for those that are not wanted any more, here or anywhere.
     pub(super) dropped: Vec<String>,
+    /// Those of what is leaving that were taken back once and wait again: the core is not to take them for deleted.
+    pub(super) resent: Vec<String>,
     /// What waits for the conversation to be free, as the core has it.
     pub queued: Vec<Queued>,
     /// Sent, and here until it can leave.
@@ -173,12 +175,20 @@ impl Written {
         (self.alone, self.due) = (None, None);
     }
 
-    /// The core took what went that time. What was to wait or to go with it did.
-    pub(super) fn has(&mut self, number: u64) {
+    /// The core took what went that time, and has this now. What was to wait or to go with it did: one that does not wait
+    /// there had started.
+    pub(super) fn has(&mut self, number: u64, record: &Record) {
         let Some(sent) = self.sent.iter().chain(&self.unheard).find(|sent| sent.number == number) else { return };
-        self.leaving.retain(|item| sent.input.queued.iter().all(|sent| sent.id != item.id));
-        // What was written since is no newer for it.
-        if self.sent.as_ref().is_none_or(|last| last.number == number) {
+        let went = |item: &Queued| sent.input.queued.iter().any(|sent| sent.id == item.id);
+        self.leaving.retain(|item| !went(item));
+        let leaving = &self.leaving;
+        self.resent.retain(|id| leaving.iter().any(|item| item.id == *id));
+        let waits = |item: &Queued| {
+            record.value.as_ref().is_some_and(|value| value.input.queued.iter().any(|one| one.id == item.id))
+        };
+        self.queued.retain(|item| waits(item) || !went(item));
+        // What was written since is no newer for it. A file that is still on its way was not in it.
+        if !self.has_flight() && self.sent.as_ref().is_none_or(|last| last.number == number) {
             self.alone = self.newer;
         }
     }
@@ -334,9 +344,24 @@ impl Written {
         self.due = Some(0.0);
     }
 
-    /// The last of those that wait, for the core or for the conversation.
+    /// Those that the core may take for deleted by another device, should it have had them. With something in its box it
+    /// is not told: that may be one that the other device took back to change it, whose words left the box here.
+    pub(super) fn unheard_of(&self) -> Vec<String> {
+        let is_bare = |input: &Input| {
+            input.text.trim().is_empty() && input.attachments.is_empty() && points::read(&input.more).is_empty()
+        };
+        let new = self.leaving.iter().filter(|item| !self.resent.contains(&item.id));
+        new.filter(|_| self.input().is_none_or(is_bare)).map(|item| item.id.clone()).collect()
+    }
+
+    /// The last of those that wait, for the core or for the conversation, and that can be taken back.
     pub fn last(&self) -> Option<&Queued> {
-        self.leaving.last().or(self.queued.last())
+        self.leaving.iter().rfind(|item| !self.is_put(&item.id)).or(self.queued.last())
+    }
+
+    /// Whether some wait, those on their way to the core included.
+    pub fn has_some_waiting(&self) -> bool {
+        !self.leaving.is_empty() || !self.queued.is_empty()
     }
 
     /// How many pictures go with it.
@@ -412,6 +437,11 @@ impl Written {
     /// Whether that one is here.
     pub fn has_file(&self, number: u64) -> bool {
         self.files.iter().chain(&self.owed).chain(self.out()).any(|file| file.number == number)
+    }
+
+    /// Whether that one is in the box itself.
+    pub fn is_in_box(&self, number: u64) -> bool {
+        self.files.iter().any(|file| file.number == number)
     }
 
     /// Whether that one goes with what was sent, and has yet to be given.
@@ -568,9 +598,13 @@ impl Written {
 
     /// Takes out one that has not left, unless it is on its way. The core may say yet that it had it before it went away.
     fn unsend(&mut self, id: &str) -> Option<Queued> {
-        let goes = self.sent.iter().flat_map(|sent| &sent.input.queued).any(|item| item.id == id);
-        let at = self.leaving.iter().position(|item| item.id == id).filter(|_| !goes)?;
+        let at = self.leaving.iter().position(|item| item.id == id).filter(|_| !self.is_put(id))?;
         Some(self.leaving.remove(at))
+    }
+
+    /// Whether this one is on its way to the core.
+    fn is_put(&self, id: &str) -> bool {
+        self.sent.iter().flat_map(|sent| &sent.input.queued).any(|item| item.id == id)
     }
 
     /// The same for one that goes on in the box.
@@ -728,7 +762,7 @@ impl Written {
         let same_points = points::values(self.points.all()) == points::values(&known);
         let is_in = now.text.contains(&*self.text);
         let anew = self.anew(&before.queued, &now.queued);
-        let mut queued = self.waiting(&before.queued, (&now.queued, record.revision), own.map(|sent| &*sent.queued));
+        let mut queued = self.waiting(&before.queued, &now.queued);
         let (mut points, mut more) = (self.points.clone(), points::read(&now.more));
         let (mut ours, mut given) = (self.text.clone(), now.text.clone());
         let had: Vec<_> = self.files.iter().filter(|file| file.named().is_some()).map(|file| file.number).collect();
@@ -738,6 +772,11 @@ impl Written {
         let back = before.queued.iter().filter(is_back).flat_map(|item| names(&item.attachments));
         let back: Vec<_> = back.filter(|id| !mine && now.attachments.iter().any(|file| file.asset_id == *id)).collect();
         let is_renumbered = !back.is_empty() || names(&was.attachments) != names(&now.attachments);
+        // Something else went from here since the box had what it has again, and names pictures that nobody can number.
+        let has_pictures = |sent: &Sent| sent.input.attachments.iter().any(|file| file.kind == Kind::Image);
+        let is_other = |sent: &Sent| sent.input.text != was.text && has_pictures(sent);
+        let unsure = untouched && !mine && is_renumbered && self.puts().any(is_other);
+        let untouched = untouched && !unsure;
         if is_renumbered {
             let pictures =
                 names(&was.attachments.iter().filter(|file| file.kind == Kind::Image).cloned().collect::<Vec<_>>());
@@ -751,7 +790,7 @@ impl Written {
                 self.numbered(file.number)
             });
         }
-        let joined = if as_it_was { None } else { self.joined(&first, &ours, &given, is_renumbered) };
+        let joined = if as_it_was || unsure { None } else { self.joined(&first, &ours, &given, is_renumbered) };
         let mut is_after = false;
         let text = match joined {
             Some(whole) => whole,
@@ -818,7 +857,8 @@ impl Written {
         }
         // What went from here may have been taken, and changed there since. Nobody says so: it may not lose a word. Its
         // pictures have the numbers of then.
-        let sent = self.puts().filter(|_| !is_renumbered).map(|sent| &*sent.input.text);
+        let has_none = |sent: &&Sent| sent.input.attachments.iter().all(|file| file.kind != Kind::Image);
+        let sent = self.puts().filter(|sent| !is_renumbered || has_none(sent)).map(|sent| &*sent.input.text);
         let sent = sent.filter(|sent| is_longer(sent, theirs));
         sent.chain([was]).filter(|was| !was.trim().is_empty()).find_map(|was| both(was, ours, theirs))
     }

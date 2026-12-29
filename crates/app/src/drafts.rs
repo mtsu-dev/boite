@@ -362,10 +362,11 @@ impl Drafts {
                 let input = value.as_ref().map(|value| value.input.clone()).unwrap_or_default();
                 let (number, link, now) = (self.letters, self.links, written.now.take());
                 let (send_now, send_now_for) = (now.is_some(), now.clone());
+                let unheard = written.unheard_of();
                 written.sent = Some(Sent { number, link, revision: expected_revision, input, now });
                 puts.push((
                     (*shown, self.letters),
-                    PutParams { key, value, expected_revision, send_now, send_now_for },
+                    PutParams { key, value, expected_revision, send_now, send_now_for, unheard },
                 ));
             }
             if key(*shown).is_some() {
@@ -459,6 +460,7 @@ impl Drafts {
     fn passes_on(&mut self, from: Shown, to: Shown, record: &Record) {
         let Some(left) = self.boxes.get_mut(&from) else { return };
         let (mut leaving, owed) = (std::mem::take(&mut left.leaving), std::mem::take(&mut left.owed));
+        let resent = std::mem::take(&mut left.resent);
         let gone = (std::mem::take(&mut left.withdrawn), std::mem::take(&mut left.dropped));
         let has = record.value.as_ref().map_or(&[][..], |value| &value.input.queued);
         leaving.retain(|item| has.iter().all(|known| known.id != item.id));
@@ -466,6 +468,7 @@ impl Drafts {
             let written = self.of(to);
             written.leaving.extend(leaving);
             written.owed.extend(owed);
+            written.resent.extend(resent);
             written.due = Some(0.0);
         }
         // The core may have passed on some that were taken back or deleted in the draft just then.
@@ -490,13 +493,17 @@ impl Drafts {
         let written = self.of(shown);
         // Another one may have gone since, for this one was asked of a core that was not there yet.
         let is_last = written.sent.as_ref().is_some_and(|sent| sent.number == number);
-        let is_unasked = matches!(&answer, Err(problem) if link::is_unasked(problem));
+        // A core that is there and too busy took none of it either.
+        let is_unasked = matches!(
+            &answer,
+            Err(problem) if link::is_unasked(problem) || problem.code == code::UNAVAILABLE && !link::is_cut(problem)
+        );
         let is_known = is_unasked || !matches!(&answer, Err(problem) if problem.code == code::UNAVAILABLE);
         let (is_told, mut news) = (answer.is_ok(), None);
         match answer {
             Ok(PutAnswer { accepted, record }) => {
                 if accepted {
-                    written.has(number);
+                    written.has(number, &record);
                 } else {
                     if is_last {
                         written.insists();
@@ -548,7 +555,7 @@ impl Drafts {
             // The core answers in the order it was asked: none before this one is on its way any more.
             written.unheard.retain(|sent| sent.number > number);
             written.due = written.is_unsure().then_some(0.0);
-            written.is_lost &= written.due.is_some();
+            written.is_lost &= written.due.is_some() || written.has_flight();
         }
         written.arrives();
         news

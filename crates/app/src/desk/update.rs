@@ -30,6 +30,7 @@ use api::{
     update::{AppPhase, AppStatus, Channel},
 };
 use release::Offer;
+pub use release::channel_of;
 use std::time::Duration;
 
 /// Where the releases of this program come from, and whose they are.
@@ -124,7 +125,7 @@ impl State {
 
     /// The channel that the program itself is of.
     pub fn own(&self) -> Channel {
-        release::channel_of(&self.current)
+        channel_of(&self.current)
     }
 
     /// The same for the owner's other machines, which have a word for all but one of these.

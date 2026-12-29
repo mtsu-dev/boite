@@ -11,7 +11,7 @@ use api::{Empty, devices, group};
 use app::notices::Heard;
 use client::Client;
 use egui::{Key, Modifiers, accesskit::Role};
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -221,6 +221,11 @@ fn the_list_has_what_every_machine_has() {
     window.see("Shed");
 }
 
+/// A prompt and its answer, and not the button of the prompt.
+fn said(text: &str) -> By<'_> {
+    By::new().role(Role::Label).label_contains(text)
+}
+
 #[test]
 fn a_machine_that_goes_away_says_so_and_comes_back() {
     let Some(core) = Core::paced("away", 0) else { return };
@@ -238,6 +243,14 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     window.until("what becomes of a message", |window| {
         window.get_by_role(Role::MultilineTextInput).accesskit_node().placeholder() == Some("Sends when Attic is back")
     });
+    // What is sent meanwhile waits over the box, where the person can still think again.
+    window.write("Not this one");
+    window.see("Waiting for Attic");
+    window.click("Delete this pending message");
+    window.gone("Waiting for Attic");
+    window.write("Sent from the tunnel");
+    window.see("Waiting for Attic");
+    assert_eq!(window.text(), "");
     // A file waits as the words do.
     fs::write(core.folder.join("site/notes.md"), "# Notes").unwrap();
     give(&mut window, &core, "notes.md");
@@ -248,14 +261,36 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     window.see("Hello from there");
     window.click("Here");
     window.ask("Still here");
+    // One that begins a conversation is with those that wait to be sent, or on the screen when it leaves no trace.
+    window.click("There");
+    window.key(Modifiers::COMMAND, Key::N);
+    window.see("Project: site");
+    window.write("A new one");
+    window.see("A new one");
+    window.click("Project: site");
+    // Those of the machine in front come first.
+    let drafts = || By::new().role(Role::Button).label("Drafts");
+    window.hit("its drafts", |window| window.query_all(drafts()).next().map(|line| line.rect()));
+    window.see("Project: Drafts");
+    window.click("Incognito");
+    window.see("are erased when you leave it");
+    window.at_the_box();
+    window.write("Between us");
+    window.until("what was sent", |window| window.query_all(said("Between us")).count() == 1);
+    window.wait();
+    assert_eq!(window.harness.query_all(said("Between us")).count(), 1, "nobody can answer it");
     other.returns();
     window.until("the machine again", |window| window.query_all_by_label_contains("Attic is offline").next().is_none());
+    window.until("its answer", |window| window.query_all(said("Between us")).count() == 2);
+    window.until("the new one", |_| other.threads().iter().any(|thread| thread.title.contains("A new one")));
     window.click("There");
+    window.until("what was sent, and its answer", |window| window.query_all(said("Sent from the tunnel")).count() == 2);
     window.until("the file with its words", |window| {
         ["Read them", "notes.md"].iter().all(|said| window.query_all_by_label_contains(said).next().is_some())
     });
     window.gone("Stop");
     window.ask("Back again");
+    assert!(window.harness.query_by_label_contains("Not this one").is_none());
 }
 
 /// What was on its way when it was cut can be refused. What a person asks after that is done once the line is back.
@@ -296,7 +331,10 @@ fn a_machine_that_ended_its_keys_lets_this_one_in_again_by_itself() {
     window.see("Hello from there");
     let before = other.guests();
     other.sends_all_away();
+    window.write("In the meantime");
     // As when its address changes. The two are still of one group, and nobody has anything to do.
     window.until("a new key", |_| other.guests().iter().any(|guest| !before.contains(guest)));
+    window.until("what was sent, and its answer", |window| window.query_all(said("In the meantime")).count() == 2);
+    window.gone("Stop");
     window.ask("In again");
 }

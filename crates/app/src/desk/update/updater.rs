@@ -254,6 +254,10 @@ impl Updater {
                 // What is here can still be installed.
                 state.phase = if self.ready.is_some() { Phase::Ready } else { Phase::Failed };
                 state.why = Some(why);
+                // Nothing brings one that this Boite could not take.
+                if self.offer.is_none() {
+                    state.version = None;
+                }
                 self.wanted = None;
                 return;
             }

@@ -72,6 +72,8 @@ struct Core {
     record: Record,
     /// What each prompt that started says.
     begun: Vec<(String, Vec<u32>)>,
+    /// The prompts that were taken out of its queue.
+    out: HashSet<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -87,6 +89,8 @@ enum Way {
     Goes,
     Waits,
     Refused,
+    /// The core is there, and has no time for it.
+    Busy,
     Away,
 }
 
@@ -98,6 +102,8 @@ struct World {
     /// When each word was written or erased the last time, and on which device.
     when: HashMap<u32, (usize, f64)>,
     erased: HashSet<u32>,
+    /// The same, with every device that did.
+    erasers: HashSet<(u32, usize)>,
     /// Those that may be lost, there twice or back: the window was killed just then, or what became of them is not known.
     doubt: HashSet<u32>,
     /// Those that may be there twice or back, and are never lost: the disk was behind when the window was killed.
@@ -106,6 +112,8 @@ struct World {
     changed: HashSet<u32>,
     /// The prompts that nobody wants any more: who deleted each, and when. Not those that another device has yet to send.
     dropped: HashMap<String, (usize, f64)>,
+    /// Whether the conversation is free: the first prompt that is put there starts before the core answers.
+    is_free: bool,
     /// Everything that happened, for whoever reads why it failed.
     story: Vec<String>,
 }
@@ -144,6 +152,12 @@ fn of_file(file: &File) -> u32 {
 fn here(written: &Written) -> HashSet<u32> {
     let pins = written.points.all().iter().map(|pin| pin.id.parse().unwrap());
     words(&written.text).into_iter().chain(pins).chain(written.files.iter().map(of_file)).collect()
+}
+
+/// The same, with what waits.
+fn all_here(written: &Written) -> HashSet<u32> {
+    let waits = written.queued.iter().chain(&written.leaving).flat_map(of);
+    here(written).into_iter().chain(waits).collect()
 }
 
 /// All of a file that the core is given now.
@@ -252,12 +266,20 @@ impl Core {
             let unknown: Vec<_> = files.filter(|file| word(&file.asset_id).is_none()).collect();
             assert!(unknown.is_empty(), "the core knows none of {unknown:?}");
         }
+        let waited = self.record.value.as_ref().map_or_else(Vec::new, |value| value.input.queued.clone());
         if value.is_none() && self.record.value.is_none() {
             return PutAnswer { accepted: true, record: self.record.clone() };
         }
         if let Some(value) = &mut value {
-            value.input.queued.retain(|item| self.begun.iter().all(|(id, _)| *id != item.id));
+            // One that was taken out does not come back from who has yet to hear that it was here.
+            let is_out = |id: &String| {
+                self.out.contains(id) && asked.unheard.contains(id) && !waited.iter().any(|item| item.id == *id)
+            };
+            value.input.queued.retain(|item| self.begun.iter().all(|(id, _)| *id != item.id) && !is_out(&item.id));
         }
+        let stays = value.as_ref().map_or(&[][..], |value| &value.input.queued);
+        let gone = waited.into_iter().filter(|item| stays.iter().all(|one| one.id != item.id));
+        self.out.extend(gone.map(|item| item.id));
         self.changes();
         self.record.value = value;
         PutAnswer { accepted: true, record: self.record.clone() }
@@ -293,14 +315,16 @@ impl World {
         };
         let mut world = Self {
             shown,
-            cores: shown.map(|shown| Core { record: record(shown), begun: Vec::new() }),
+            cores: shown.map(|shown| Core { record: record(shown), begun: Vec::new(), out: HashSet::new() }),
             devices: (0..count).map(device).collect(),
             when: HashMap::new(),
             erased: HashSet::new(),
+            erasers: HashSet::new(),
             doubt: HashSet::new(),
             stale: HashSet::new(),
             changed: HashSet::new(),
             dropped: HashMap::new(),
+            is_free: false,
             story: Vec::new(),
         };
         (0..count).for_each(|at| world.joins(at));
@@ -349,6 +373,8 @@ impl World {
             if written.sent.is_some() && written.base.as_ref().is_some_and(|base| base.revision > core.record.revision)
             {
                 self.stale.extend(here(written));
+                // The core may count up to the same number with it, and what waits in it is then as if known here.
+                self.doubt.extend(written.leaving.iter().flat_map(of));
             }
             let Some(base) = &written.base else { continue };
             if base.revision == core.record.revision && base.updated_at != core.record.updated_at {
@@ -368,7 +394,7 @@ impl World {
         device.is_cut = false;
         for said in std::mem::take(&mut device.said) {
             if let Said::Answer(letter, _) | Said::Refusal(letter) = said {
-                device.drafts.kept(letter, Err(Problem { code: code::UNAVAILABLE, ..refusal("away") }));
+                device.drafts.kept(letter, Err(link::away()));
             }
         }
         device.drafts.again();
@@ -385,8 +411,11 @@ impl World {
 
     fn answers(&mut self, at: usize, letter: Letter, asked: PutParams) {
         let on = usize::from(letter.0 == self.shown[1]);
-        let answer = self.cores[on].put(asked);
+        let mut answer = self.cores[on].put(asked);
         if answer.accepted {
+            if self.is_free && self.starts(on) {
+                answer.record = self.cores[on].record.clone();
+            }
             self.tells(on, Some(at));
             // What was left is still to be read, and is by now of a box that went on without it: both may say the same.
             if self.devices[at].left.is_some() {
@@ -435,8 +464,12 @@ impl World {
                     device.held.push((letter, asked));
                 }
                 Way::Refused => device.said.push_back(Said::Refusal(letter)),
+                Way::Busy => {
+                    device.drafts.kept(letter, Err(Problem { code: code::UNAVAILABLE, ..refusal("busy") }));
+                    device.drafts.retry();
+                }
                 Way::Away => {
-                    let why = Problem { code: code::UNAVAILABLE, ..refusal("away") };
+                    let why = link::away();
                     device.drafts.kept(letter, Err(why));
                 }
             }
@@ -450,29 +483,56 @@ impl World {
         match device.said.pop_front_if(|_| !device.is_cut) {
             Some(Said::Record(record)) => device.drafts.hear(*record),
             Some(Said::Answer(letter, answer)) => drop(device.drafts.kept(letter, Ok(*answer))),
-            Some(Said::Refusal(letter)) => drop(device.drafts.kept(letter, Err(refusal("too much")))),
+            Some(Said::Refusal(letter)) => {
+                let had = all_here(device.drafts.of(letter.0));
+                device.drafts.kept(letter, Err(refusal("too much")));
+                // What comes back in the box takes the place of what was changed there, which waits again.
+                let here = all_here(device.drafts.of(letter.0));
+                let now = device.now;
+                self.are_back(at, here.into_iter().filter(|word| !had.contains(word)).collect(), now);
+            }
             None => return false,
         }
         true
     }
 
-    /// The first prompt that waits starts.
     fn begins(&mut self, on: usize) {
+        if self.starts(on) {
+            self.tells(on, None);
+        }
+    }
+
+    /// The first prompt that waits starts, if there is one.
+    fn starts(&mut self, on: usize) -> bool {
         let core = &mut self.cores[on];
-        let Some(Value { input: Input { queued, .. }, .. }) = &mut core.record.value else { return };
-        if !queued.is_empty() {
+        let Some(Value { input: Input { queued, .. }, .. }) = &mut core.record.value else { return false };
+        let waits = !queued.is_empty();
+        if waits {
             let item = queued.remove(0);
-            // Who took it back did so before the core knew.
+            // Who took it back did so before the core knew, maybe in a window whose disk is still to be read.
             let waits = |device: &mut Device| {
+                let is_read = device.left.is_none();
                 let written = device.drafts.of(self.shown[on]);
-                written.queued.iter().chain(&written.leaving).any(|one| one.id == item.id)
+                is_read && written.queued.iter().chain(&written.leaving).any(|one| one.id == item.id)
             };
             if !self.devices.iter_mut().all(waits) {
                 self.stale.extend(of(&item));
             }
             core.begun.push((item.id.clone(), of(&item)));
             core.changes();
-            self.tells(on, None);
+        }
+        waits
+    }
+
+    /// What was erased here is in a message that waits again.
+    fn are_back(&mut self, at: usize, words: Vec<u32>, now: f64) {
+        for word in words {
+            // Another device may have deleted it since, with a message that it went with.
+            self.when.insert(word, (at, now));
+            self.erasers.remove(&(word, at));
+            if self.erasers.iter().all(|(one, _)| *one != word) {
+                self.erased.remove(&word);
+            }
         }
     }
 
@@ -510,6 +570,7 @@ impl World {
     fn does(&mut self, dice: &mut Dice, last: &mut u32) {
         let (at, what) = (dice.below(self.devices.len() as u64) as usize, dice.below(53));
         let on = usize::from(dice.below(5) == 0);
+        self.is_free = dice.below(4) == 0;
         let shown = self.shown[on];
         let (now, is_cut) = (self.devices[at].now, self.devices[at].is_cut);
         let mut sent = Vec::new();
@@ -530,6 +591,7 @@ impl World {
                     written.typed(now);
                     self.when.insert(word, (at, now));
                     self.erased.insert(word);
+                    self.erasers.insert((word, at));
                     // One sent before may have the others too in what is still to be read: then both are there.
                     if self.devices[at].left.is_some() {
                         self.stale.extend(here(self.devices[at].drafts.of(shown)));
@@ -602,6 +664,7 @@ impl World {
                     written.take_out(number, 0);
                     self.when.insert(name, (at, now));
                     self.erased.insert(name);
+                    self.erasers.insert((name, at));
                 }
                 "takes a file out"
             }
@@ -620,6 +683,7 @@ impl World {
                     written.typed(now);
                     self.when.insert(pin.parse().unwrap(), (at, now));
                     self.erased.insert(pin.parse().unwrap());
+                    self.erasers.insert((pin.parse().unwrap(), at));
                 }
                 "takes a pin out"
             }
@@ -628,7 +692,10 @@ impl World {
                 let begun = |item: &&Queued| self.cores[on].begun.iter().any(|(id, _)| *id == item.id);
                 let waits = written.queued.iter().chain(&written.leaving);
                 self.stale.extend(waits.filter(begun).flat_map(of));
+                let had = all_here(written);
                 written.cancel();
+                let new = all_here(written).into_iter().filter(|word| !had.contains(word)).collect();
+                self.are_back(at, new, now);
                 "takes back what waits"
             }
             39 => {
@@ -645,14 +712,16 @@ impl World {
                         self.stale.extend(here(written));
                     }
                     // What waited there may have started, for all that is known of it.
-                    self.doubt.extend(written.queued.iter().chain(&written.leaving).flat_map(of));
+                    self.stale.extend(written.queued.iter().chain(&written.leaving).flat_map(of));
                     self.joins(at);
                     while self.hears(at) {}
                     // All that is in the box is only here now.
                     let written = self.devices[at].drafts.of(shown);
                     let knows = written.base.as_ref().is_none_or(|base| base.revision == 0);
-                    let here = written.value(shown).map(|value| value.input);
-                    let words = here.map(|here| all(&here.text, &here.attachments, &here.more)).unwrap_or_default();
+                    let words = written.value(shown).map(|value| value.input).map_or_else(Vec::new, |here| {
+                        let waits = here.queued.iter().flat_map(of);
+                        all(&here.text, &here.attachments, &here.more).into_iter().chain(waits).collect()
+                    });
                     if knows {
                         self.when.extend(words.into_iter().map(|word| (word, (at, now))));
                     } else {
@@ -661,6 +730,10 @@ impl World {
                     }
                 }
                 "is forgotten by the core"
+            }
+            48 => {
+                self.writes_down(at, Way::Busy);
+                "finds the core busy"
             }
             40 | 41 => {
                 self.reads(at);
@@ -689,6 +762,7 @@ impl World {
                     for word in of(&item).into_iter().filter(|_| !is_here) {
                         self.when.insert(word, (at, now));
                         self.erased.insert(word);
+                        self.erasers.insert((word, at));
                         if is_begun {
                             self.stale.insert(word);
                         }
@@ -704,22 +778,30 @@ impl World {
                 "drops one that waits"
             }
             49 | 50 => {
-                let last = written.last().cloned();
-                if let Some(item) = last {
+                let waits: Vec<_> = written.queued.iter().chain(&written.leaving).cloned().collect();
+                if !waits.is_empty() {
+                    let item = &waits[dice.below(waits.len() as u64) as usize];
+                    let had = all_here(written);
                     written.grant(Wish::Change(item.id.clone()));
-                    self.changed.extend(of(&item));
+                    // The one that was changed before waits again.
+                    let new = all_here(written).into_iter().filter(|word| !had.contains(word)).collect();
+                    self.changed.extend(of(item));
                     if self.cores[on].begun.iter().any(|(id, _)| *id == item.id) {
-                        self.stale.extend(of(&item));
+                        self.stale.extend(of(item));
                     }
+                    self.are_back(at, new, now);
                 }
                 "takes one back to change it"
             }
             51 | 52 => {
-                if matches!(written.instead, Some(Instead::Waiting(..))) {
+                if let Some(Instead::Waiting(waited)) = &written.instead {
+                    let id = waited.item.id.clone();
                     let had = here(written);
                     let ids: HashSet<_> =
                         written.queued.iter().chain(&written.leaving).map(|item| item.id.clone()).collect();
                     written.let_go();
+                    let is_it = |item: &Queued| item.id == id;
+                    assert!(written.queued.iter().chain(&written.leaving).any(is_it), "what was changed waits no more");
                     // It may wait already, from another device.
                     let mut waits: Vec<_> = written.queued.iter().chain(&written.leaving).collect();
                     let new = waits.iter().position(|item| !ids.contains(&item.id));
@@ -729,13 +811,9 @@ impl World {
                     for word in had.iter().filter(|word| !again.contains(word)) {
                         self.when.insert(*word, (at, now));
                         self.erased.insert(*word);
+                        self.erasers.insert((*word, at));
                     }
-                    for word in again.into_iter().filter(|word| !had.contains(word)) {
-                        // Another device may have deleted it since, with a message that it went with.
-                        if self.when.insert(word, (at, now)).is_none_or(|(by, _)| by == at) {
-                            self.erased.remove(&word);
-                        }
-                    }
+                    self.are_back(at, again.into_iter().filter(|word| !had.contains(word)).collect(), now);
                 }
                 "leaves it as it was"
             }
@@ -769,6 +847,7 @@ impl World {
 
     /// Everybody is there and nobody writes, until nothing is on its way.
     fn rests(&mut self) -> bool {
+        self.is_free = false;
         for at in 0..self.devices.len() {
             self.devices[at].disk = Disk::Takes;
             self.devices[at].writes();
@@ -802,11 +881,14 @@ impl World {
         let mut has = Vec::new();
         for core in &self.cores {
             has.extend(core.begun.iter().flat_map(|(_, words)| words));
-            if let Some(Value { input, .. }) = &core.record.value {
-                has.extend(input.queued.iter().flat_map(of));
-                has.extend(all(&input.text, &input.attachments, &input.more));
-            }
+            has.extend(core.record.value.iter().flat_map(|value| &value.input.queued).flat_map(of));
         }
+        // One that was erased as a message was changed is there again once that waits as it was, and only there.
+        self.changed.retain(|word| has.contains(word));
+        let boxes = self.cores.iter().filter_map(|core| Some(&core.record.value.as_ref()?.input));
+        let boxes: Vec<_> = boxes.flat_map(|input| all(&input.text, &input.attachments, &input.more)).collect();
+        self.changed.retain(|word| !boxes.contains(word));
+        has.extend(boxes);
         let mut wrong = Vec::new();
         for word in (1..=last).filter(|word| !self.doubt.contains(word)) {
             let count = has.iter().filter(|one| **one == word).count();
@@ -816,7 +898,6 @@ impl World {
             }
             // What two of them went on with may be there for each.
             let is_alone = self.devices.len() == 1 && !self.stale.contains(&word);
-            // One that was erased as a message was changed is there again once that waits as it was.
             if is_alone && count > usize::from(!is_erased || self.changed.contains(&word)) {
                 wrong.push(format!("<{word}> is there {count} times, erased: {is_erased}"));
             }

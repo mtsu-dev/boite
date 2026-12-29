@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { secureId } from './secure-id';
 import { errorText } from './errors';
 import { RpcErrorCode, providerEnabled, type Account, type AccountQuota, type CoreInfo, type QuotaAlertPeriod, type ProviderSummary, type SubscriptionProxyQuotas } from '@boite/contracts';
@@ -7,6 +8,7 @@ import type { Store } from './store.svelte';
 import { chipChoice } from './composer-choice';
 import { pinnedQuotaRows } from './pinned-quota-target';
 import { accountName } from './account-name';
+import { askQuotaLogos } from './quota-logos.svelte';
 
 /**
  * Subscription limits as every view shows them: the last reading stays on
@@ -147,6 +149,8 @@ export class QuotaReader {
   #hold: ReturnType<typeof setTimeout> | undefined;
   readonly #key: string;
   #latest = 0;
+  /** The core of the last read, which has the logos its rows name. */
+  #client: Client | null = null;
 
   /** What a view shows as reading: `loading`, or a refresh still inside its minimum. */
   get busy(): boolean {
@@ -166,6 +170,11 @@ export class QuotaReader {
   accept(rows: AccountQuota[]): void {
     this.rows = rows;
     remember(this.#key, rows);
+    this.#askLogos();
+  }
+
+  #askLogos(): void {
+    if (this.#client) askQuotaLogos(this.#client, (this.rows ?? []).map((row) => row.gateway?.logo));
   }
 
   /** A mutation's fresh account wins over any list that began before it. */
@@ -184,6 +193,8 @@ export class QuotaReader {
     const requestId = secureId();
     this.completed = [];
     this.loading = true;
+    this.#client = client;
+    untrack(() => this.#askLogos());
     if (refresh) {
       clearTimeout(this.#hold);
       this.#held = true;

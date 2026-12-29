@@ -92,6 +92,85 @@ fn what_is_sent_leaves_the_box_and_comes_back_when_nobody_took_it() {
 }
 
 #[test]
+fn all_that_is_sent_while_the_core_is_away_goes_in_its_order() {
+    let (folder, shown) = (Folder::new(), Shown::Thread(ThreadId::new()));
+    let mut drafts = folder.next();
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(record(&key, 1, ""));
+    for text in ["First", "Not that", "Say it better", "Last"] {
+        drafts.of(shown).send(item(text.into(), Vec::new()), false);
+        assert_eq!(drafts.due(0.0).0.len(), 1);
+        assert!(hears(&mut drafts, shown, Err(link::away())).is_none());
+        assert_eq!(drafts.of(shown).text, "", "it was sent, as far as the person knows");
+    }
+    let id = |drafts: &Drafts, at: usize| drafts.get(shown).unwrap().waits(None, Some(&[]))[at].id.clone();
+    // The person can still think again.
+    let (better, dropped) = (id(&drafts, 2), id(&drafts, 1));
+    drafts.of(shown).grant(Wish::Drop(dropped));
+    drafts.of(shown).grant(Wish::Change(better));
+    assert_eq!(std::mem::take(&mut drafts.of(shown).text), "Say it better");
+    let (first, last) = (id(&drafts, 0), id(&drafts, 1));
+    let goes = |drafts: &mut Drafts| {
+        drafts.again();
+        let (mut puts, _) = drafts.due(1.0);
+        let value = puts.remove(0).1.value;
+        let queued = &value.as_ref().unwrap().input.queued;
+        assert_eq!(queued.iter().map(|item| item.id.clone()).collect::<Vec<_>>(), [&*first, &*last]);
+        value
+    };
+    goes(&mut drafts);
+
+    // The window goes before the answer, and the next one has the same to send: the core takes each of them once.
+    folder.leaves(&mut drafts);
+    let mut drafts = folder.next();
+    assert_eq!(drafts.of(shown).text, "");
+    let value = goes(&mut drafts);
+    let kept = Record { value, ..record(&key, 2, "") };
+    hears(&mut drafts, shown, Ok(PutAnswer { accepted: true, record: kept }));
+    assert_eq!(waits(&mut drafts, shown), ["First", "Last"]);
+    folder.keeps(&mut drafts, 9.0);
+    assert!(!folder.has_some());
+}
+
+#[test]
+fn what_was_taken_back_does_not_go_once_the_window_opens_again() {
+    let (folder, shown) = (Folder::new(), Shown::Thread(ThreadId::new()));
+    let mut drafts = folder.next();
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(record(&key, 1, ""));
+    drafts.of(shown).send(item("Not that".into(), Vec::new()), false);
+    // The core has it, and the line is cut before its answer.
+    let taken = drafts.due(0.0).0.remove(0).1.value;
+    hears(&mut drafts, shown, Err(link::away()));
+    let id = drafts.of(shown).leaving[0].id.clone();
+    drafts.of(shown).grant(Wish::Drop(id));
+    folder.leaves(&mut drafts);
+
+    let mut drafts = folder.next();
+    drafts.hear(answer(&key, 2, taken, true).unwrap().record);
+    assert!(waits(&mut drafts, shown).is_empty());
+    assert!(drafts.due(1.0).0.remove(0).1.value.is_none(), "the core hears of it");
+}
+
+#[test]
+fn what_comes_back_in_the_box_does_not_go_too() {
+    let shown = Shown::Thread(ThreadId::new());
+    let mut drafts = Drafts::default();
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(record(&key, 1, ""));
+    drafts.of(shown).send(item("Look".into(), Vec::new()), false);
+    let taken = drafts.due(0.0).0.remove(0).1.value;
+    hears(&mut drafts, shown, Err(link::away()));
+    // It has it already, and refuses the box as it is now.
+    drafts.again();
+    assert_eq!(drafts.due(1.0).0.remove(0).1.unheard.len(), 1);
+    hears(&mut drafts, shown, Err(refusal("Refused")));
+    assert_eq!(drafts.of(shown).text, "Look");
+    drafts.hear(answer(&key, 2, taken, true).unwrap().record);
+    assert!(waits(&mut drafts, shown).is_empty(), "it would be there twice");
+}
+
+#[test]
 fn the_files_of_an_answer_stay_written_down_until_it_is_taken() {
     let shown = Shown::Thread(ThreadId::new());
     let mut drafts = Drafts::default();
@@ -171,7 +250,7 @@ fn what_was_to_go_at_once_still_does_when_the_core_did_not_take_it() {
     // One that waits is wanted now, and the connection is cut: by the time the answer would come, then before.
     drafts.of(shown).grant(Wish::Now);
     assert_eq!(asks(&mut drafts).0, id);
-    hears(&mut drafts, shown, Err(Problem { code: code::UNAVAILABLE, ..refusal("Not there") }));
+    hears(&mut drafts, shown, Err(link::away()));
     drafts.again();
     assert_eq!(asks(&mut drafts).0, id);
     drafts.again();
@@ -309,9 +388,11 @@ fn what_leaves_for_a_core_that_is_slow_to_answer_waits_on_the_screen() {
     let said = |talk: Talk| talk.says("one", "user", 0, &[text("Look here")]);
     let at = |status: &str, talk: Talk| talk.turn("one", None, &json!({ "status": status }));
     let (works, rests) = (at("running", Talk::default()).open(), at("done", said(Talk::default())).open());
-    let waits = |drafts: &Drafts, open| drafts.get(shown).unwrap().waits(open, false).len();
+    let waits = |drafts: &Drafts, open| drafts.get(shown).unwrap().waits(open, None).len();
     assert_eq!([waits(&drafts, Some(&works)), waits(&drafts, Some(&rests)), waits(&drafts, None)], [1, 0, 0]);
-    assert_eq!(drafts.get(shown).unwrap().waits(Some(&rests), true).len(), 1, "the core is away");
+    // With no core it does so whatever the agent does, unless it shows as said.
+    let alone = |open| drafts.get(shown).unwrap().waits(open, Some(&[])).len();
+    assert_eq!([alone(Some(&works)), alone(Some(&rests)), alone(None)], [1, 1, 1]);
     assert!(drafts.going(shown, None).is_empty(), "nothing says that it begins a turn");
 
     // One for an agent at rest shows as said, until the conversation has it: the same words from before are not it.
@@ -319,10 +400,13 @@ fn what_leaves_for_a_core_that_is_slow_to_answer_waits_on_the_screen() {
     drafts.of(shown).goes(id, Some(rests.messages[0].head.id));
     let written = drafts.get(shown).unwrap();
     assert_eq!([written.going(None).count(), written.going(Some(&rests)).count()], [1, 1]);
+    let going = drafts.going(shown, Some(&rests));
+    assert_eq!(written.waits(Some(&rests), Some(&going)).len(), 0);
     let again = at("running", said(at("done", said(Talk::default())))).open();
     drafts.of(shown).went[0].after = Some(again.messages[0].head.id);
     let written = drafts.get(shown).unwrap();
-    assert_eq!([written.going(Some(&again)).count(), written.waits(Some(&again), false).len()], [0, 0]);
+    assert_eq!([written.going(Some(&again)).count(), written.waits(Some(&again), None).len()], [0, 0]);
+    assert_eq!(written.waits(Some(&again), Some(&[])).len(), 0, "it began, and the line was cut before the answer");
 }
 
 /// A message sent once the core was away, after it heard of its words as they were written.
@@ -331,14 +415,14 @@ fn cut(drafts: &mut Drafts, shown: Shown) -> (Key, Problem) {
     drafts.hear(record(&key, 1, "Look here"));
     let item = drafts.of(shown).leave();
     drafts.of(shown).send(item, false);
-    let away = Problem { code: code::UNAVAILABLE, ..refusal("Closed") };
+    let away = link::away();
     assert_eq!(drafts.due(0.0).0.len(), 1);
     assert!(hears(drafts, shown, Err(away.clone())).is_none(), "the window says itself that the machine is away");
     (key, away)
 }
 
 fn left(drafts: &Drafts, shown: Shown) -> Vec<&str> {
-    drafts.get(shown).unwrap().waits(None, true).iter().map(|item| &*item.text).collect()
+    drafts.get(shown).unwrap().waits(None, Some(&[])).iter().map(|item| &*item.text).collect()
 }
 
 /// What waits, and what is in the box.
@@ -361,7 +445,7 @@ fn what_is_sent_while_the_core_is_away_goes_once_it_is_back() {
     assert_eq!((&*input.text, &*input.queued[0].text, puts[0].1.expected_revision), ("", "Look here", 1));
 
     // It heard, and went away before it could say so.
-    hears(&mut drafts, shown, Err(Problem { code: code::UNAVAILABLE, ..refusal("Closed") }));
+    hears(&mut drafts, shown, Err(link::away()));
     drafts.again();
     drafts.missing(shown);
     drafts.hear(answer(&key, 2, value, true).unwrap().record);
@@ -371,7 +455,7 @@ fn what_is_sent_while_the_core_is_away_goes_once_it_is_back() {
 /// What was sent came back in the box: the core had its words from before, as this window had written them down.
 #[test]
 fn words_that_the_core_got_as_it_went_away_do_not_come_back() {
-    let away = || Problem { code: code::UNAVAILABLE, ..refusal("Closed") };
+    let away = || link::away();
     let writes = || {
         let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
         let key = drafts.missing(shown).unwrap();

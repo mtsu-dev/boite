@@ -1,6 +1,6 @@
 //! What waits in a box for its conversation to be free, when the core and the person both changed it.
 
-use super::written::{Sent, Written, failure};
+use super::written::{Written, failure};
 use api::composer::Queued;
 use std::mem;
 
@@ -13,29 +13,19 @@ pub(super) fn failed(queued: &[Queued]) -> bool {
 }
 
 impl Written {
-    /// What waits now, with what the person did here to what waited before. `own` is what this window sent, if that is
-    /// what comes back as this `revision`.
-    pub(super) fn waiting(
-        &self,
-        was: &[Queued],
-        (now, revision): (&[Queued], u64),
-        own: Option<&[Queued]>,
-    ) -> Vec<Queued> {
+    /// What waits now, with what the person did here to what waited before.
+    pub(super) fn waiting(&self, was: &[Queued], now: &[Queued]) -> Vec<Queued> {
         let has = |list: &[Queued], item: &Queued| list.iter().any(|one| one.id == item.id);
         // The person may have taken one back before the core had it.
         let is_wanted = |item: &&Queued| !self.withdrawn.contains(&item.id) && !self.dropped.contains(&item.id);
-        // One that was in the box as that left, and was put here again since: the core has yet to hear of it.
-        let again = |item: &Queued| own.is_some_and(|sent| ids(sent) == ids(now) && !has(sent, item));
+        // One that was in the box as something left, and was put here again since: the core may have yet to hear of it.
+        let again = |item: &Queued| self.puts().any(|sent| !has(&sent.input.queued, item));
         if !self.queued.iter().any(again) && ids(&self.queued) == ids(was) && failed(&self.queued) == failed(was) {
             return now.iter().filter(is_wanted).cloned().collect();
         }
-        // Those that left were sent, but for one put back here that the core never had. The new ones are after.
-        // What went from here to be this very one was refused when another device wrote it.
-        let gone = |item: &Queued| {
-            let may_be = |sent: &&Sent| own.is_some() || sent.revision + 1 < revision;
-            self.puts().filter(may_be).any(|sent| has(&sent.input.queued, item))
-        };
-        let stays = |item: &&Queued| has(now, item) || again(item) || !has(was, item) && !gone(item);
+        // Those that left were sent, but for one put back here that the core never had. The new ones are after. Nobody
+        // knows what became of one that went from here: it stays until the core says so, which drops one that it sent.
+        let stays = |item: &&Queued| has(now, item) || again(item) || !has(was, item);
         let here = self.queued.iter().filter(stays);
         let new = now.iter().filter(|item| !has(was, item) && !has(&self.queued, item)).filter(is_wanted);
         here.chain(new).cloned().collect()

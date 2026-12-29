@@ -55,7 +55,7 @@ pub struct Side {
     pages: Pages,
     sheet: Option<Sheet>,
     early: Vec<(Shown, Box<Queued>, bool)>,
-    cut: Vec<(Shown, Box<Queued>, Box<CreateParams>)>,
+    cut: Vec<(Shown, Box<Queued>, Option<Box<CreateParams>>)>,
     stays: HashSet<String>,
     looks: Looks,
     known: Known,

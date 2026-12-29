@@ -64,6 +64,31 @@ async fn what_waits_leaves_by_itself_and_once() {
     core.stop().await;
 }
 
+/// A client sent it and lost the line, and the person deleted it on another device meanwhile.
+#[tokio::test]
+async fn what_was_taken_out_is_not_put_back_by_a_client_that_did_not_hear_of_it() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let input = key(Section::Inputs, thread.id);
+    let running = core.busy(thread.id).await;
+    let both = || written("", json!([item("a", "One"), item("b", "Two")]));
+    let sent = put(&core.client, &input, 0, both()).await;
+    let left = put(&core.client, &input, sent.revision, written("", json!([item("b", "Two")]))).await;
+    let asked = |unheard: Value| {
+        json!({ "section": "inputs", "id": thread.id, "expectedRevision": left.revision, "value": both(),
+            "unheard": unheard })
+    };
+    let again = core.ask::<composer::Put>(asked(json!(["a", "b"]))).await.record;
+    assert_eq!(waiting(&again).0, ["Two"]);
+    // Who takes it out to change it, and lets it wait after all, knows of it.
+    let back = put(&core.client, &input, again.revision, both()).await;
+    assert_eq!(waiting(&back).0, ["One", "Two"]);
+    core.stop_turn(&running).await;
+    core.queue(&input, &[]).await;
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn what_cannot_leave_stays_and_says_why() {
     let folder = Folder::new();

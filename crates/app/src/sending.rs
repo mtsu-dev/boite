@@ -186,8 +186,8 @@ impl Composer {
             }
             Heard::Read(place, mut read) => {
                 let written = self.drafts.holding(place.1);
-                let (private, is_sent) =
-                    written.map_or((false, false), |written| (written.private, written.is_owed(place.1)));
+                let (private, is_here) =
+                    written.map_or((false, false), |written| (written.private, written.is_in_box(place.1)));
                 self.learns(ctx, place, read.file.kind == Kind::Image);
                 // One that was taken out goes no further.
                 let file = self.file(place.1)?;
@@ -197,11 +197,11 @@ impl Composer {
                     let upload =
                         Upload { place, file: read.file, bytes: whole.into(), id: String::new(), at: 0, link: 0 };
                     self.begin(link, is_there, upload);
-                } else if is_sent {
-                    // The prompt that it goes with left the box.
-                    self.put(link, is_there, place, (read.file.into(), bytes), private);
-                } else {
+                } else if is_here {
                     file.comes(read.file, private);
+                } else {
+                    // The prompt that it goes with left the box, or it was taken out of what is changed there.
+                    self.put(link, is_there, place, (read.file.into(), bytes), private);
                 }
                 self.give_all(link, is_there);
             }
@@ -230,8 +230,10 @@ impl Composer {
             }
             Heard::Lighter(made) => {
                 for (number, made) in made {
+                    let is_here = self.drafts.holding(number).is_some_and(|written| written.is_in_box(number));
                     if let Some(file) = self.file(number) {
-                        file.lightens(made);
+                        // The prompt that it went with again names the one that was there.
+                        file.lightens(made.filter(|_| is_here));
                     }
                 }
                 self.give_all(link, is_there);
@@ -510,7 +512,7 @@ impl Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desk::Desk;
+    use crate::{desk::Desk, waiting::Wish};
     use api::{ThreadId, attachments::LARGEST};
     use std::fs;
 
@@ -591,6 +593,25 @@ mod tests {
     }
 
     #[test]
+    fn a_core_that_starts_is_not_given_what_can_still_be_taken_back() {
+        let folder = std::env::temp_dir().join(format!("boite-given-starts-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let link = Link::new(&Desk::plain(folder.clone()), || {}).unwrap();
+        let (mut composer, shown) = (Composer::default(), Shown::Thread(ThreadId::new()));
+        let written = composer.drafts.of(shown);
+        written.text = "Not that".into();
+        let prompt = written.leave();
+        written.send(prompt, false);
+        composer.keep(&Context::default(), (&link, false), Shown::Nothing);
+        assert!(!composer.drafts.waits());
+        composer.again(&link);
+        composer.keep(&Context::default(), (&link, true), Shown::Nothing);
+        assert!(composer.drafts.waits());
+        drop(link);
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn a_file_waits_in_its_box_for_a_core_that_went_away() {
         let folder = std::env::temp_dir().join(format!("boite-given-late-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
@@ -656,6 +677,49 @@ mod tests {
         }
         let sent = composer.drafts.due(f64::MAX).0.remove(0).1.value.unwrap().input.queued.remove(0);
         assert_eq!(sent.attachments[0].asset_id, "light");
+        drop(link);
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    /// What was being done with its file as the prompt was changed in the box ends once that is elsewhere: the core was
+    /// never given it, and nothing left that box any more.
+    #[test]
+    fn a_prompt_that_waits_again_goes_with_a_file_that_was_still_worked_on() {
+        let folder = std::env::temp_dir().join(format!("boite-given-again-{}", std::process::id()));
+        let link = Link::new(&Desk::plain(folder.clone()), || {}).unwrap();
+        let ctx = Context::default();
+        let file = |size: usize| {
+            let (kind, mime_type) = (Kind::Image, "image/jpeg".into());
+            Attachment { kind, mime_type, data: BASE64_STANDARD.encode(vec![1; size]), name: Some("site".into()) }
+        };
+        let named = Named { kind: Kind::Image, mime_type: "image/jpeg".into(), name: None, asset_id: "site".into() };
+        for is_read in [true, false] {
+            let (mut composer, shown) = (Composer::default(), Shown::Thread(ThreadId::new()));
+            let place = composer.expect(shown, &named);
+            composer.hear(&ctx, (&link, false), Heard::Read(place, Box::new(Read::sent(file(4000)))));
+            let written = composer.drafts.of(shown);
+            let item = written.leave();
+            let id = item.id.clone();
+            written.send(item, false);
+            written.grant(Wish::Change(id));
+            if is_read {
+                composer.late.clear();
+                composer.drafts.of(shown).take_out(place.1, 0);
+                composer.hear(&ctx, (&link, false), Heard::Read(place, Box::new(Read::sent(file(4000)))));
+                composer.drafts.of(shown).let_go();
+            } else {
+                composer.drafts.of(shown).let_go();
+                composer.hear(&ctx, (&link, false), Heard::Lighter(vec![(place.1, Some(file(1000)))]));
+            }
+            for late in mem::take(&mut composer.late) {
+                let Late::File(place, _, bytes) = late else { panic!("it is a file") };
+                composer.hear(&ctx, (&link, true), Heard::File(place, named.clone(), bytes));
+            }
+            let mut puts = composer.drafts.due(f64::MAX).0;
+            assert_eq!(puts.len(), 1, "nothing leaves this box, read: {is_read}");
+            let sent = puts.remove(0).1.value.unwrap().input.queued.remove(0);
+            assert_eq!(sent.attachments.iter().map(|file| &*file.asset_id).collect::<Vec<_>>(), ["site"]);
+        }
         drop(link);
         let _ = fs::remove_dir_all(folder);
     }

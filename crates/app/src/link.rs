@@ -447,7 +447,7 @@ const CUT: &str = "cut";
 /// The same for what never left, as there was no connection.
 const UNASKED: &str = "unasked";
 
-fn away() -> Problem {
+pub fn away() -> Problem {
     let message = "The connection to Boite is closed.".into();
     Problem { code: code::UNAVAILABLE, message, data: Some(CUT.into()) }
 }

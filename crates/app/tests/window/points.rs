@@ -82,17 +82,18 @@ fn what_a_person_pointed_at_goes_with_its_name() {
 /// The keys that go on elsewhere sent it all the same.
 #[test]
 fn a_goal_that_names_something_of_a_page_goes_with_no_key() {
-    let Some(core) = Core::paced("points-goal", 0) else { return };
-    let thread = core.conversation("Change the shop", "Here");
-    core.rests(thread);
-    let bounds = json!({ "x": 10, "y": 20.5, "width": 80, "height": 24 });
-    let one = json!({ "id": "one", "url": "https://bikes.example/shop", "selector": "#buy-button", "text": "Buy now",
-        "bounds": bounds, "mention": { "start": 6, "end": 14 } });
-    let input = json!({ "text": "/goal @Buy now bigger", "attachments": [], "queued": [], "paused": false,
-        "previewReferences": [one] });
-    let written = json!({ "section": "inputs", "id": thread, "expectedRevision": 0, "value": { "input": input } });
-    assert!(core.does::<Put>(written).accepted);
     for modifiers in [Modifiers::NONE, Modifiers::COMMAND] {
+        // One core each: the next window of the same one may open the conversation by itself.
+        let Some(core) = Core::paced("points-goal", 0) else { return };
+        let thread = core.conversation("Change the shop", "Here");
+        core.rests(thread);
+        let bounds = json!({ "x": 10, "y": 20.5, "width": 80, "height": 24 });
+        let one = json!({ "id": "one", "url": "https://bikes.example/shop", "selector": "#buy-button",
+            "text": "Buy now", "bounds": bounds, "mention": { "start": 6, "end": 14 } });
+        let input = json!({ "text": "/goal @Buy now bigger", "attachments": [], "queued": [], "paused": false,
+            "previewReferences": [one] });
+        let written = json!({ "section": "inputs", "id": thread, "expectedRevision": 0, "value": { "input": input } });
+        assert!(core.does::<Put>(written).accepted);
         let mut window = core.window();
         window.click("Change the shop");
         holds(&mut window, "/goal @Buy now bigger");

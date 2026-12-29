@@ -21,7 +21,7 @@ pub struct Waited {
     /// Its place among the others, and whether the core had yet to hear of it.
     at: usize,
     is_leaving: bool,
-    item: Queued,
+    pub(super) item: Queued,
     /// What the box calls each of its files.
     files: Vec<u64>,
     /// Those of them that were taken out of the box since: it goes with them when it waits again.
@@ -87,6 +87,8 @@ impl Written {
             *named = file.goes_along().unwrap_or_else(|| named.clone());
             self.owed.extend(Some(file).filter(File::is_kept));
         }
+        // The core may have had it, and heard that it was taken out.
+        self.resent.push(item.id.clone());
         self.leaving.insert(at.min(self.leaving.len()), item);
         self.due = Some(0.0);
     }

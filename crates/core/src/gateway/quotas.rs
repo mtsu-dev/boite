@@ -6,22 +6,25 @@ mod said;
 use super::{Address, MUSE, address};
 use crate::{
     App, accounts,
-    error::Result,
+    error::{Result, refuse},
     limits::{self, FRESH, Haste},
     shared::{Shared, Turnstile},
-    store::{Db, Tx},
+    store::{Db, Tx, View},
 };
 use api::{
     Time,
     accounts::{Limits, Quota, QuotaGateway, QuotaStatus},
-    gateway::{EntryStatus, Pool, PoolEntry, PoolStatus, Pools, PoolsUpdated},
+    gateway::{EntryStatus, LogoImage, LogoParams, Pool, PoolEntry, PoolStatus, Pools, PoolsUpdated},
     settings::ProxyKind,
 };
 use said::Reader;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 const DOCUMENT: &str = "gateway.quotas";
+/// The images its pools name. They have a place of their own, for the rest is read at each turn of an agent.
+const LOGOS: &str = "gateway.logos";
 
 /// The readings under way: one for those who look, and one for those who asked for a new one, which comes after.
 #[derive(Default)]
@@ -58,6 +61,19 @@ pub fn kept(db: &Db) -> Result<Pools> {
         Some(_) => Pools { status: PoolStatus::Unsupported, ..Pools::default() },
         None => Pools::default(),
     })
+}
+
+/// The image that a pool of its last answer names.
+pub fn logo(view: &View, LogoParams { version }: LogoParams) -> Result<LogoImage> {
+    let is_named = kept(view)?.providers.iter().any(|pool| pool.logo.as_ref() == Some(&version));
+    let mut logos: BTreeMap<String, LogoImage> = view.document(LOGOS)?;
+    let Some(image) = logos.remove(&version).filter(|_| is_named) else {
+        refuse!(
+            { "field": "version", "version": version, "expected": "a logo that subscriptionProxy.quotas names" },
+            "subscriptionProxy.logo: the gateway gives none of its quotas this logo now; read subscriptionProxy.quotas again"
+        );
+    };
+    Ok(image)
 }
 
 /// Whether it said that a plan of Meta pays for Muse there.
@@ -100,6 +116,12 @@ fn keep(tx: &mut Tx, to: &Address, found: Result<Option<(Value, bool)>>) -> Resu
     let kept = last(tx, to)?;
     if address(tx)?.is_none_or(|now| now.route() != kept.route) {
         return Ok(kept.pools);
+    }
+    if let Ok(found) = &found {
+        let logos = found.as_ref().map(|(said, _)| said::logos(said)).unwrap_or_default();
+        if logos != tx.document(LOGOS)? {
+            tx.put_document(LOGOS, &logos)?;
+        }
     }
     let pools = match found {
         Ok(Some((said, is_muse))) => {
@@ -168,6 +190,7 @@ fn row(pools: &Pools, pool: &Pool, entry: &PoolEntry) -> Quota {
         gateway: Some(QuotaGateway {
             kind: ProxyKind::Douane,
             entry_id: entry.id.clone(),
+            logo: pool.logo.clone(),
             display: pool.display,
             plan: entry.plan.clone(),
             accounts: entry.accounts,

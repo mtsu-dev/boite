@@ -61,6 +61,9 @@ pub struct Held {
     /// The same for those that are not wanted any more.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     dropped: Vec<String>,
+    /// Those of `leaving` that were taken back once, and wait again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    resent: Vec<String>,
     /// The files of the box that it was given since `base`, by the names that it has for them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     given: Vec<String>,
@@ -78,11 +81,11 @@ impl Held {
         key: Key,
         base: Option<Record>,
         value: Option<Value>,
-        (leaving, went): (Vec<Queued>, Vec<(u64, Input)>),
+        (leaving, went, withdrawn): (Vec<Queued>, Vec<(u64, Input)>, Vec<String>),
     ) -> Self {
         let (window, nth) = Default::default();
-        let (withdrawn, dropped, given, files) = Default::default();
-        Self { window, nth, key, base, value, leaving, went, withdrawn, dropped, given, files }
+        let (dropped, resent, given, files) = Default::default();
+        Self { window, nth, key, base, value, leaving, went, withdrawn, dropped, resent, given, files }
     }
 
     fn stamp(&self) -> Stamp {
@@ -376,6 +379,7 @@ impl Written {
             went,
             withdrawn: self.withdrawn.clone(),
             dropped: self.dropped.clone(),
+            resent: self.resent.clone(),
             given: self
                 .files
                 .iter()
@@ -408,9 +412,9 @@ impl Written {
 
     /// The box as it was in the window that wrote this down, and what is to be read of its files.
     fn of_before(held: Held) -> (Self, Vec<(u64, Given)>) {
-        let Held { key, base, value, leaving, went, withdrawn, dropped, given, files, .. } = held;
+        let Held { key, base, value, leaving, went, withdrawn, dropped, resent, given, files, .. } = held;
         let own = Record { value, ..empty(key) };
-        let mut before = Self { base, leaving, withdrawn, dropped, ..Self::default() };
+        let mut before = Self { base, leaving, withdrawn, dropped, resent, ..Self::default() };
         (before.choice, before.worktree) = (Self::chosen(Some(&own)), Self::isolated(Some(&own)));
         // The last one is the first to be looked at.
         let went = went.into_iter().rev();
@@ -515,6 +519,7 @@ impl Written {
             }
         }
         let waits: Vec<_> = self.queued.iter().chain(&self.leaving).map(|item| item.id.clone()).collect();
+        self.resent.extend(before.resent);
         // They were sent before those of this window.
         self.leaving.splice(0..0, before.leaving.into_iter().filter(|item| !waits.contains(&item.id)));
         for file in before.owed {

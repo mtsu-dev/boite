@@ -283,6 +283,7 @@ mod tests {
         let of = |provider: &str, entries| Pool {
             provider_id: provider.into(),
             name: provider.into(),
+            logo: None,
             display: Display::Accounts,
             entries,
         };

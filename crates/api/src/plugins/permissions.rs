@@ -91,7 +91,7 @@ permissions! {
     /// How this machine is doing, and what is left of the plans.
     StatusRead = "status.read",
         "resources.usage resources.machine scheduler.get usage.get usage.history quotas.list subscriptionProxy.quotas
-         providers.list settings.get keybindings.get",
+         subscriptionProxy.logo providers.list settings.get keybindings.get",
         "scheduler.updated quotas.updated quotas.progress quotas.alerted subscriptionProxy.quotasUpdated
          settings.updated keybindings.updated providers.updated providers.installProgress providers.probed
          providers.catalogsDropped";

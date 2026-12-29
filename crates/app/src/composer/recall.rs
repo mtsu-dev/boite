@@ -98,7 +98,7 @@ impl Composer {
             return false;
         }
         let waited = matches!(written.instead, Some(Instead::Waiting(..)));
-        if self.walk.is_none() && (waited || written.last().is_some()) {
+        if self.walk.is_none() && (waited || written.has_some_waiting()) {
             if pressed(Key::ArrowUp) {
                 // One that was erased here is among them again.
                 written.part();

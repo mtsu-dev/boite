@@ -364,7 +364,7 @@ fn head(
 ) {
     let theme = set.theme;
     let middle = place.top() + 13.0;
-    logo::show(ui, set, &quota.provider_id, &quota.provider_name, pos2(place.left() + 14.0, middle), 20.0);
+    logo::of(ui, set, quota, pos2(place.left() + 14.0, middle), 20.0);
     let chevron = set.icon(if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }, 12.0, theme.subtle);
     ui.painter().galley(pos2(place.right() - 18.0, middle - chevron.size().y / 2.0), chevron, theme.subtle);
     let ink = first(quota).map_or(theme.foreground, |window| Tone::shown(window, state).text(theme));

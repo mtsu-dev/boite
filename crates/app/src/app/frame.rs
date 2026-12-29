@@ -150,10 +150,10 @@ impl App {
         self.keys(ui, &set, &mut orders);
         self.store.look_at(self.shown);
         self.store.unsent = self.composer.drafts.unsent();
-        // While the core is away, what was sent to a conversation waits over the box.
-        let goes = self.store.connected || self.shown.thread().is_none();
-        self.store.going =
-            if goes { self.composer.drafts.going(self.shown, self.store.open.as_ref()) } else { Vec::new() };
+        // What waits for a machine that is away shows over the box, but for what has no conversation yet.
+        let is_over = self.shown.thread().is_some() && Reached::of(&self.store).is_away();
+        let going = (!is_over).then(|| self.composer.drafts.going(self.shown, self.store.open.as_ref()));
+        self.store.going = going.unwrap_or_default();
         self.store.drafts = self.composer.drafts.entries();
         self.store.people.beside = self.sidebar.kept.contacts;
         self.before_beside();

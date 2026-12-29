@@ -216,8 +216,8 @@ pub struct App {
     census: Census,
     /// What was sent before the core said which agents it has.
     early: Vec<(Shown, Box<Queued>, bool)>,
-    /// Conversations that the core may have made before the connection was lost.
-    cut: Vec<(Shown, Box<Queued>, Box<CreateParams>)>,
+    /// Conversations that the core may have made before the connection was lost, or was yet to be asked for.
+    cut: Vec<(Shown, Box<Queued>, Option<Box<CreateParams>>)>,
     /// The prompts whose conversations, being created, are not to be gone to.
     stays: HashSet<String>,
     late: late::Late,
