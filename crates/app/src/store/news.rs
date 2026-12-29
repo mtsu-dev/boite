@@ -12,6 +12,7 @@ use crate::{
     facts::{Fact, Mark},
     imports,
     kept::copy::Copy,
+    logo,
     mochis::{What, moves},
     notices, panel,
     pictures::{Came, Picture, kept::Stored},
@@ -118,8 +119,8 @@ pub enum News {
     Created(Box<Thread>, Option<(Shown, Queued)>),
     /// The folders of the conversations of no project are there: one can begin, with its prompt.
     Apart(Project, Shown, Queued),
-    /// The connection was lost before the core said that it made this conversation.
-    Cut(Shown, Box<Queued>, Box<CreateParams>),
+    /// The connection was lost before the core said that it made this conversation, or was asked for it.
+    Cut(Shown, Box<Queued>, Option<Box<CreateParams>>),
     /// A prompt the core did not take: it goes back where it was typed.
     NotSent(Shown, Queued, String),
     /// What becomes of a message for a conversation that its provider forgot.
@@ -186,6 +187,8 @@ pub enum News {
     /// One for the clipboard, nothing when it is in the downloads, or why it is in neither.
     Taken(Result<Option<egui::ColorImage>, String>),
     Portrait(String, Option<egui::ColorImage>),
+    /// The one that a gateway gives to what it has: nothing when it did not come, or came and makes no picture.
+    Logo(logo::Given, Option<Option<egui::ColorImage>>),
     /// The folders in one of the machine.
     Browsed(Browsed),
     /// For the dialog that brings in a conversation from outside.

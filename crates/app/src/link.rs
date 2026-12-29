@@ -88,6 +88,8 @@ impl Ask {
         let told = (self.post)(client);
         match (told, self.then) {
             (Ok(id), Some(then)) => drop(waiting.insert(id, then)),
+            // The connection may have ended a moment ago, and nobody said so yet.
+            (Err(problem), Some(then)) if problem.code == code::UNAVAILABLE => news.tell(then(Err(away()))),
             (Err(problem), Some(then)) => news.tell(then(Err(problem))),
             (_, None) => {}
         }
@@ -413,7 +415,7 @@ async fn talk(
 /// What stands beside a refusal that is the end of the connection. Its words are in the language of the window.
 const CUT: &str = "cut";
 
-fn away() -> Problem {
+pub fn away() -> Problem {
     let message = "The connection to Boite is closed.".into();
     Problem { code: code::UNAVAILABLE, message, data: Some(CUT.into()) }
 }

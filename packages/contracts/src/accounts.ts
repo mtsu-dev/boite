@@ -210,9 +210,18 @@ export interface GatewayQuotaEntry {
 export interface GatewayQuotaProvider {
   /** The gateway's provider id: `claude`, `codex`, `antigravity` or another of its own. */
   providerId: string;
+  /** What the gateway calls this group: Boite shows it as it comes. */
   name: string;
+  /** The logo the gateway gives it, as the version `subscriptionProxy.logo` answers. Absent when it gives none. */
+  logo?: string;
   display: 'accounts' | 'average';
   entries: GatewayQuotaEntry[];
+}
+
+/** A gateway's logo as `data:` URLs (SVG, PNG or WebP), `light` when a light theme has its own. */
+export interface GatewayLogo {
+  dark: string;
+  light?: string;
 }
 
 /** What the subscription gateway said about its own accounts' limits. */
@@ -261,6 +270,8 @@ export interface AccountQuota extends QuotaReading {
 export interface AccountQuotaGateway {
   kind: SubscriptionProxy['kind'];
   entryId: string;
+  /** Its group's logo (`GatewayQuotaProvider.logo`). */
+  logo?: GatewayQuotaProvider['logo'];
   display: GatewayQuotaProvider['display'];
   plan: string | null;
   accounts: number;

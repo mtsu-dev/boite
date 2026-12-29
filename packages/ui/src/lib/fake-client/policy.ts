@@ -170,6 +170,7 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   },
   'subscriptionProxy.setEnabled': (values, params, ctx) => params.enabled === true ? gatewayBlockOf(values, ctx.settings.subscriptionProxy?.baseUrl ?? null) : null,
   'subscriptionProxy.quotas': when('gateway', gatewayOff),
+  'subscriptionProxy.logo': when('gateway', gatewayOff),
   'subscriptionProxy.move': when('gateway', gatewayOff),
   'subscriptionProxy.movePlan': when('gateway', gatewayOff),
   'quotas.reset': when('quotaReads', values => values.quotaReads === false),

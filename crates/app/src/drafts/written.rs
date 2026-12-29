@@ -210,7 +210,8 @@ impl Written {
         self.due = Some(0.0);
     }
 
-    fn withdraw(&mut self) {
+    /// What was sent does not go any more, should the core have it after all.
+    pub(super) fn withdraw(&mut self) {
         self.withdrawn.extend(self.leaving.iter().map(|item| item.id.clone()));
     }
 
@@ -425,7 +426,15 @@ impl Written {
 
     fn drop(&mut self, id: &str) {
         self.queued.retain(|item| item.id != id);
+        self.take_leaving(id);
         self.due = Some(0.0);
+    }
+
+    /// One that the core may not have yet does not go any more.
+    pub(super) fn take_leaving(&mut self, id: &str) -> Option<Queued> {
+        let at = self.leaving.iter().position(|item| item.id == id)?;
+        self.withdrawn.push(id.into());
+        Some(self.leaving.remove(at))
     }
 
     /// Puts one that waits in the place of another.

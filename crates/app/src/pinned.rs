@@ -70,7 +70,7 @@ fn head(ui: &Ui, view: &View, place: Rect, first: Option<&Quota>, orders: &mut V
     let mark = pos2(place.left() + 13.0, middle);
     let name = match first {
         Some(row) => {
-            logo::show(ui, set, &row.provider_id, &row.provider_name, mark, 18.0);
+            logo::of(ui, set, row, mark, 18.0);
             &*row.provider_name
         }
         None => {

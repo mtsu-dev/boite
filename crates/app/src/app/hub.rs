@@ -54,7 +54,7 @@ pub struct Side {
     pages: Pages,
     sheet: Option<Sheet>,
     early: Vec<(Shown, Box<Queued>, bool)>,
-    cut: Vec<(Shown, Box<Queued>, Box<CreateParams>)>,
+    cut: Vec<(Shown, Box<Queued>, Option<Box<CreateParams>>)>,
     stays: HashSet<String>,
     looks: Looks,
     known: Known,
@@ -121,7 +121,7 @@ impl Side {
 
     /// What was written there goes to its core.
     pub(super) fn keep(&mut self, ctx: &Context) {
-        self.composer.keep(ctx, &self.link, Shown::Nothing);
+        self.composer.keep(ctx, &self.link, self.store.connected, Shown::Nothing);
     }
 
     /// After it, what is written there and not kept yet goes on.

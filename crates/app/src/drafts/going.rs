@@ -49,10 +49,14 @@ impl Written {
     }
 
     /// What waits, in its order. While an agent is at work in the conversation, also what the core has yet to hear of: over
-    /// a slow link that is seconds, in which it would be nowhere.
-    pub fn waits(&self, open: Option<&Conversation>) -> Vec<&Queued> {
-        let at_work = open.filter(|open| open.running().is_some());
-        let leaves = |item: &&Queued| at_work.is_some_and(|open| !self.is_there(item, open));
+    /// a slow link that is seconds, in which it would be nowhere. With no core, all of that but for what is `going`.
+    pub fn waits(&self, open: Option<&Conversation>, going: Option<&[Queued]>) -> Vec<&Queued> {
+        let at_work = open.is_some_and(|open| open.running().is_some());
+        let is_shown = |item: &Queued| match going {
+            Some(going) => going.iter().any(|going| going.id == item.id),
+            None => !at_work,
+        };
+        let leaves = |item: &&Queued| !is_shown(item) && open.is_none_or(|open| !self.is_there(item, open));
         self.queued.iter().chain(self.leaving.iter().filter(leaves)).collect()
     }
 }
