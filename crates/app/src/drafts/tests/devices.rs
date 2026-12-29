@@ -2,7 +2,7 @@
 //! word, file or pin is ever lost, no prompt starts twice, and with one device nothing is there twice or comes back.
 
 use super::{super::*, Folder, refusal};
-use crate::{files::File, web::points};
+use crate::{files::File, waiting::Wish, web::points};
 use api::{
     ThreadId, Time,
     composer::{Input, Named, Value},
@@ -48,6 +48,8 @@ struct Core {
     record: Record,
     /// What each prompt that started says.
     begun: Vec<(String, Vec<u32>)>,
+    /// The prompts that were taken out of its queue.
+    out: HashSet<String>,
 }
 
 /// What becomes of what a device writes down.
@@ -68,6 +70,8 @@ struct World {
     erased: HashSet<u32>,
     /// Those that may be lost, there twice or back: the window was killed just then, or what became of them is not known.
     doubt: HashSet<u32>,
+    /// The prompts that a person took back, or has back in the box.
+    returned: HashSet<String>,
     /// Everything that happened, for whoever reads why it failed.
     story: Vec<String>,
 }
@@ -110,12 +114,19 @@ impl Core {
             return PutAnswer { accepted: false, record: self.record.clone() };
         }
         let mut value = asked.value;
+        let waited = self.record.value.as_ref().map_or_else(Vec::new, |value| value.input.queued.clone());
+        let has = |queued: &[Queued], id: &str| queued.iter().any(|item| item.id == id);
         if value.is_none() && self.record.value.is_none() {
             return PutAnswer { accepted: true, record: self.record.clone() };
         }
         if let Some(value) = &mut value {
-            value.input.queued.retain(|item| self.begun.iter().all(|(id, _)| *id != item.id));
+            let is_back = |item: &Queued| {
+                self.out.contains(&item.id) && asked.unheard.contains(&item.id) && !has(&waited, &item.id)
+            };
+            value.input.queued.retain(|item| self.begun.iter().all(|(id, _)| *id != item.id) && !is_back(item));
         }
+        let stays = value.as_ref().map_or(&[][..], |value| &value.input.queued);
+        self.out.extend(waited.iter().filter(|item| !has(stays, &item.id)).map(|item| item.id.clone()));
         self.record.revision += 1;
         self.record.value = value;
         PutAnswer { accepted: true, record: self.record.clone() }
@@ -140,37 +151,26 @@ impl World {
         };
         let mut world = Self {
             shown,
-            core: Core { record, begun: Vec::new() },
+            core: Core { record, begun: Vec::new(), out: HashSet::new() },
             devices: (0..count).map(device).collect(),
             when: HashMap::new(),
             erased: HashSet::new(),
             doubt: HashSet::new(),
+            returned: HashSet::new(),
             story: Vec::new(),
         };
         (0..count).for_each(|at| world.joins(at));
         world
     }
 
-    /// Nobody will know whether the core has what is on its way to it.
-    fn doubts(&mut self, at: usize) {
-        let device = &mut self.devices[at];
-        if device.said.iter().any(|said| matches!(said, Said::Answer(..))) || !device.held.is_empty() {
-            let leaving = &device.drafts.of(self.shown).leaving;
-            self.doubt.extend(leaving.iter().flat_map(of));
-        }
-    }
-
     /// The device is connected again. The answers that were on their way to it are lost, and what waited for the core goes
     /// first.
     fn joins(&mut self, at: usize) {
-        if self.devices[at].said.iter().any(|said| matches!(said, Said::Answer(..))) {
-            self.doubts(at);
-        }
         let device = &mut self.devices[at];
         device.is_cut = false;
         for said in std::mem::take(&mut device.said) {
             if let Said::Answer(letter, _) | Said::Refusal(letter) = said {
-                device.drafts.kept(letter, Err(Problem { code: code::UNAVAILABLE, ..refusal("away") }));
+                device.drafts.kept(letter, Err(link::away()));
             }
         }
         device.drafts.again();
@@ -201,9 +201,6 @@ impl World {
 
     /// Time passes, and what is due goes.
     fn writes_down(&mut self, at: usize, way: Way) {
-        if way == Way::Away {
-            self.doubts(at);
-        }
         let device = &mut self.devices[at];
         device.now += 1.0;
         device.is_cut |= way == Way::Away;
@@ -220,8 +217,7 @@ impl World {
                 }
                 Way::Refused => device.said.push_back(Said::Refusal(letter)),
                 Way::Away => {
-                    let why = Problem { code: code::UNAVAILABLE, ..refusal("away") };
-                    device.drafts.kept(letter, Err(why));
+                    device.drafts.kept(letter, Err(link::away()));
                 }
             }
         }
@@ -232,10 +228,23 @@ impl World {
         match device.said.pop_front_if(|_| !device.is_cut) {
             Some(Said::Record(record)) => device.drafts.hear(*record),
             Some(Said::Answer(letter, answer)) => drop(device.drafts.kept(letter, Ok(*answer))),
-            Some(Said::Refusal(letter)) => drop(device.drafts.kept(letter, Err(refusal("too much")))),
+            Some(Said::Refusal(letter)) => {
+                let before = device.drafts.of(self.shown).leaving.clone();
+                device.drafts.kept(letter, Err(refusal("too much")));
+                if device.drafts.of(self.shown).leaving.is_empty() {
+                    self.returned.extend(before.into_iter().map(|item| item.id));
+                    self.doubts();
+                }
+            }
             None => return false,
         }
         true
+    }
+
+    /// Those of them that started all the same, before the core heard of it, may be there twice.
+    fn doubts(&mut self) {
+        let is_back = |(id, _): &&(String, Vec<u32>)| self.returned.contains(id);
+        self.doubt.extend(self.core.begun.iter().filter(is_back).flat_map(|(_, words)| words));
     }
 
     /// The first prompt that waits starts.
@@ -245,13 +254,13 @@ impl World {
             let item = queued.remove(0);
             self.core.begun.push((item.id.clone(), of(&item)));
             self.core.record.revision += 1;
+            self.doubts();
             self.tells(None);
         }
     }
 
     /// The window goes, `killed` or not, and another one opens.
     fn opens_again(&mut self, at: usize, killed: bool) {
-        self.doubts(at);
         let device = &mut self.devices[at];
         if killed {
             let is_new = |(_, (by, when)): &(&u32, &(usize, f64))| *by == at && device.now - when < SOON;
@@ -266,7 +275,7 @@ impl World {
     }
 
     fn does(&mut self, dice: &mut Dice, last: &mut u32) {
-        let (at, what) = (dice.below(self.devices.len() as u64) as usize, dice.below(42));
+        let (at, what) = (dice.below(self.devices.len() as u64) as usize, dice.below(44));
         let now = self.devices[at].now;
         let written = self.devices[at].drafts.of(self.shown);
         let story = match what {
@@ -366,11 +375,28 @@ impl World {
                 "takes a pin out"
             }
             38 => {
-                // Those that started, or may have, are there twice: the core did not say so yet.
                 let waits = written.queued.iter().chain(&written.leaving);
-                self.doubt.extend(waits.flat_map(of));
+                self.returned.extend(waits.map(|item| item.id.clone()));
                 written.cancel();
+                self.doubts();
                 "takes back what waits"
+            }
+            42 | 43 => {
+                // One of a box that is empty waits again as it was, should all of it be erased there.
+                let is_changed = what == 42 && !written.is_empty();
+                let waits: Vec<_> = written.queued.iter().chain(&written.leaving).cloned().collect();
+                if let Some(item) = waits.last() {
+                    self.returned.insert(item.id.clone());
+                    if is_changed {
+                        written.grant(Wish::Change(item.id.clone()));
+                    } else {
+                        written.grant(Wish::Drop(item.id.clone()));
+                        self.erased.extend(of(item));
+                    }
+                    self.when.extend(of(item).into_iter().map(|word| (word, (at, now))));
+                    self.doubts();
+                }
+                if is_changed { "takes one back" } else { "drops one" }
             }
             39 => {
                 // The box of one that is alone, and knows all that the core has of it.
@@ -461,6 +487,9 @@ impl World {
         let ids: HashSet<_> = self.core.begun.iter().map(|(id, _)| id).collect();
         if ids.len() < self.core.begun.len() {
             wrong.push("one started twice".into());
+        }
+        if ids.iter().any(|id| self.core.out.contains(*id)) {
+            wrong.push("one started that was taken out".into());
         }
         for device in &mut self.devices {
             let written = device.drafts.of(self.shown);

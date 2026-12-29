@@ -38,6 +38,9 @@ struct Lost {
     /// What went to the core before, and which one it was to take the place of: it never said whether it took it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     went: Vec<(u64, Input)>,
+    /// Which prompts of those the person took back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    withdrawn: Vec<String>,
 }
 
 /// The file, as it was written the last time.
@@ -210,7 +213,8 @@ impl Drafts {
         let lost = self.boxes.iter().filter(|(_, written)| written.is_lost && written.is_for_disk());
         let lost = lost.filter_map(|(shown, written)| {
             let went = written.puts().map(|sent| (sent.revision, sent.input.clone())).collect();
-            Some(Lost { key: key(*shown)?, base: written.base.clone(), value: written.value(*shown), went })
+            let (base, value, withdrawn) = (written.base.clone(), written.value(*shown), written.withdrawn.clone());
+            Some(Lost { key: key(*shown)?, base, value, went, withdrawn })
         });
         let mut lost: Vec<_> = lost.collect();
         lost.sort_by(|one, other| one.key.id.cmp(&other.key.id));
@@ -230,30 +234,30 @@ impl Written {
         !self.is_private() && !self.answers && (self.is_unsure() || self.sent.is_some())
     }
 
-    /// Is again what it was when the window went. A prompt that was to wait comes back in the box: whether it went is not
-    /// known, and a person can see it.
-    fn returns(&mut self, Lost { base, value, went, .. }: Lost) {
+    /// Is again what it was when the window went. What was sent still goes: the core takes each prompt once, should it have
+    /// this one already.
+    fn returns(&mut self, Lost { base, value, went, withdrawn, .. }: Lost) {
         let revision = base.as_ref().map_or(0, |base| base.revision);
         base.into_iter().for_each(|base| self.take(base));
         // The core may have taken this one too as the window went.
         let last = (revision, value.as_ref().map(|value| value.input.clone()).unwrap_or_default());
         let went = went.into_iter().rev().chain([last]);
         self.unheard = went.map(|(revision, input)| Sent { number: 0, link: 0, revision, input, now: None }).collect();
+        self.withdrawn = withdrawn;
         let known = std::mem::take(&mut self.queued);
         self.clear();
         let (input, draft, choice) =
             value.map_or_else(Default::default, |value| (value.input, value.draft, value.choice.flatten()));
         let Input { text, attachments, queued, more, .. } = input;
-        let (waits, back): (Vec<_>, Vec<_>) =
+        let (waits, leaving): (Vec<_>, Vec<_>) =
             queued.into_iter().partition(|item| known.iter().any(|known| known.id == item.id));
-        self.queued = waits;
+        (self.queued, self.leaving) = (waits, leaving);
         self.points.before(points::read(&more), &text);
         self.text = text;
         self.files = attachments.into_iter().map(File::known).collect();
         self.choice = choice;
         self.dated(&more, draft.as_ref());
         self.worktree = draft.map(|draft| draft.worktree).or(self.worktree);
-        back.into_iter().rev().for_each(|item| self.back(item));
         self.typed(0.0);
         self.is_lost = true;
     }

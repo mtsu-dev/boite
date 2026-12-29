@@ -341,7 +341,7 @@ impl Composer {
     }
 
     /// Asks for the box of what is shown, and writes down those that changed.
-    pub fn keep(&mut self, ctx: &Context, link: &Link, shown: Shown) {
+    pub fn keep(&mut self, ctx: &Context, link: &Link, is_there: bool, shown: Shown) {
         if let Some(key) = self.drafts.missing(shown) {
             link.try_ask::<Get>(key, |answer| match answer {
                 Ok(record) => Heard::Kept(record).into(),
@@ -363,6 +363,11 @@ impl Composer {
         self.viewed = None;
         let (puts, next) = self.drafts.due(now);
         for (letter, params) in puts {
+            // A core that starts would have it first of all, whatever the person did with it meanwhile.
+            if !is_there {
+                self.drafts.kept(letter, Err(link::away()));
+                continue;
+            }
             link.try_ask::<Put>(params, move |answer| Heard::Put(letter, answer).into());
         }
         if let Some(seconds) = next.into_iter().chain(self.later.map(|at| at - now)).min_by(f64::total_cmp) {
@@ -491,6 +496,24 @@ mod tests {
     }
 
     #[test]
+    fn a_core_that_starts_is_not_given_what_can_still_be_taken_back() {
+        let folder = std::env::temp_dir().join(format!("boite-given-starts-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let link = Link::new(&Desk::plain(folder.clone()), || {}).unwrap();
+        let (mut composer, shown) = (Composer::default(), Shown::Thread(ThreadId::new()));
+        let written = composer.drafts.of(shown);
+        written.text = "Not that".into();
+        let prompt = written.leave();
+        written.send(prompt, false);
+        composer.keep(&Context::default(), &link, false, Shown::Nothing);
+        assert!(!composer.drafts.is_kept_soon());
+        composer.again(&link);
+        assert!(composer.drafts.is_kept_soon());
+        drop(link);
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn a_file_waits_in_its_box_for_a_core_that_went_away() {
         let folder = std::env::temp_dir().join(format!("boite-given-late-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
@@ -515,10 +538,10 @@ mod tests {
         // A core that is there and could not take one says nothing once it can.
         let place = (shown, composer.drafts.of(shown).files[0].number);
         composer.hear(&Context::default(), &link, Heard::Later(Late::Weight(place, "sizes".into())));
-        composer.keep(&Context::default(), &link, Shown::Nothing);
+        composer.keep(&Context::default(), &link, true, Shown::Nothing);
         assert!(!composer.late.is_empty() && composer.later.is_some());
         composer.later = Some(0.0);
-        composer.keep(&Context::default(), &link, Shown::Nothing);
+        composer.keep(&Context::default(), &link, true, Shown::Nothing);
         assert!(composer.late.is_empty() && composer.later.is_none());
         drop(link);
         let _ = fs::remove_dir_all(folder);

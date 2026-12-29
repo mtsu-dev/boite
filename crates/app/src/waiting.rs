@@ -2,7 +2,7 @@
 //! takes back to change it, puts before another, or drops.
 
 use crate::{
-    app::{Order, View},
+    app::{Order, Reached, View},
     drafts::{Written, failure},
     menu,
     motion::{Arrival, arrive, entered},
@@ -17,7 +17,7 @@ use api::{
     messages::Kind,
 };
 use egui::{
-    CornerRadius, Galley, Id, Pos2, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextFormat, Ui,
+    Align2, CornerRadius, Galley, Id, Pos2, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextFormat, Ui,
     UiBuilder, Vec2, WidgetInfo,
     epaint::{RoundedRect, tessellator::path::rounded_rectangle},
     pos2, vec2,
@@ -39,6 +39,16 @@ const NOW_HINT: Text = Text(
 const AGAIN_HINT: Text = Text(
     "Sends all pending messages together again. Enter in the empty composer does the same.",
     "Renvoie tous les messages en attente ensemble. Entrée dans le champ vide fait de même.",
+);
+/// Of what its machine is not there to take.
+const WAITS_FOR: Text = Text("Waiting for {}", "En attente de {}");
+const KEPT: Text = Text(
+    "Kept on this device and sent in order, once each",
+    "Gardés sur cet appareil, envoyés dans l'ordre, une seule fois chacun",
+);
+const STARTS: Text = Text(
+    "Kept on this device: the conversation starts once {} is back",
+    "Gardé sur cet appareil : la conversation démarre dès le retour de {}",
 );
 const SEND_AGAIN: Text = Text("Send again", "Renvoyer");
 const A_FILE: Text = Text("Attached file", "Fichier joint");
@@ -116,9 +126,9 @@ impl<'a> Bubble<'a> {
         Self { item, text, name, said, pictures, files, pins, size: size + PAD * 2.0 }
     }
 
-    fn draw(&self, ui: &Ui, view: &View, place: Rect, is_heard: bool, orders: &mut Vec<Order>) {
+    fn draw(&self, ui: &Ui, view: &View, place: Rect, is_free: bool, orders: &mut Vec<Order>) {
         let (set, theme) = (view.set, view.set.theme);
-        let pressed = if is_heard {
+        let pressed = if is_free {
             press(ui, Id::unique(("waits", &self.item.id)), place, &self.name, Look::Drawn, theme)
         } else {
             let told = ui.interact(place, Id::unique(("leaves", &self.item.id)), Sense::hover());
@@ -126,7 +136,7 @@ impl<'a> Bubble<'a> {
             told
         };
         let edge = if failure(self.item).is_some() { theme.danger } else { theme.accent.gamma_multiply(0.6) };
-        dashed(ui, place, if is_heard && pressed.hovered() { theme.accent } else { edge });
+        dashed(ui, place, if is_free && pressed.hovered() { theme.accent } else { edge });
         let mut at = place.min + PAD;
         if let Some(said) = &self.said {
             ui.painter().galley(at, said.clone(), theme.foreground);
@@ -147,7 +157,7 @@ impl<'a> Bubble<'a> {
                 at.x += COUNT;
             }
         }
-        if is_heard && pressed.on_hover_text(set.words.say(CHANGE)).clicked() {
+        if is_free && pressed.on_hover_text(set.words.say(CHANGE)).clicked() {
             orders.push(Order::Waiting(Wish::Change(self.item.id.clone())));
         }
     }
@@ -182,13 +192,17 @@ fn shown(count: usize, room: f32) -> usize {
 
 /// Draws them on what is below. Says how much room they take.
 pub fn show(ui: &mut Ui, view: &View, written: &Written, below: Rect, orders: &mut Vec<Order>) -> f32 {
-    let waits = written.waits(view.store.open.as_ref());
+    let reached = view.machines.reached(view.seat);
+    let open = view.store.open.as_ref().filter(|open| view.shown.thread() == Some(open.thread));
+    let waits = written.waits(open, (reached != Reached::Ready).then_some(&*view.store.going));
+    // A line that is back in a moment changes nothing of what the core already has.
+    let is_kept = reached.is_away() || reached != Reached::Ready && waits.len() > written.queued.len();
     if waits.is_empty() {
         return 0.0;
     }
     let bottom = below.top() - 8.0;
     let last = Rect::from_min_max(pos2(below.left(), bottom - FOOT), pos2(below.right(), bottom));
-    foot(ui, view, written, last, orders);
+    foot(ui, view, (written, is_kept), last, orders);
     let bubbles: Vec<_> = waits.into_iter().map(|item| Bubble::of(view, item, below.width() * SHARE)).collect();
     let whole = bubbles.iter().map(|bubble| bubble.size.y + STATE + GAP).sum::<f32>();
     // Past its share of the window the list scrolls: the conversation still shows over it.
@@ -200,16 +214,17 @@ pub fn show(ui: &mut Ui, view: &View, written: &Written, below: Rect, orders: &m
             let mut at = ui.allocate_exact_size(vec2(below.width(), whole), Sense::hover()).0.min;
             for (number, bubble) in bubbles.iter().enumerate() {
                 let corner = pos2(below.right() - bubble.size.x, at.y);
-                // Nothing can be done yet with what the core has not heard of.
+                // Nothing can be done with what is on its way to the core, which may be silent for a while.
                 let is_heard = number < written.queued.len();
+                let is_free = is_heard || !view.store.connected;
                 let since = entered(ui.ctx(), Id::unique(("since", &bubble.item.id)));
                 arrive((ui.ctx(), ui.layer_id()), Arrival::SAID, since, || {
-                    bubble.draw(ui, view, Rect::from_min_size(corner, bubble.size), is_heard, orders);
+                    bubble.draw(ui, view, Rect::from_min_size(corner, bubble.size), is_free, orders);
                 });
                 at.y += bubble.size.y;
                 let state = Rect::from_min_size(pos2(below.left(), at.y), vec2(below.width(), STATE));
-                if is_heard {
-                    under(ui, view, (bubble.item, number), state, orders);
+                if is_free || is_kept {
+                    under(ui, view, (bubble.item, is_heard.then_some(number), is_free), state, orders);
                 }
                 at.y += STATE + GAP;
             }
@@ -219,7 +234,7 @@ pub fn show(ui: &mut Ui, view: &View, written: &Written, below: Rect, orders: &m
 }
 
 /// When they go, and what has them go now.
-fn foot(ui: &Ui, view: &View, written: &Written, place: Rect, orders: &mut Vec<Order>) {
+fn foot(ui: &Ui, view: &View, (written, is_kept): (&Written, bool), place: Rect, orders: &mut Vec<Order>) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let failed = written.queued.iter().any(|item| failure(item).is_some());
     let (name, hint, wish) =
@@ -230,9 +245,21 @@ fn foot(ui: &Ui, view: &View, written: &Written, place: Rect, orders: &mut Vec<O
     } else {
         word(ui, view, place.right_center(), name, || orders.push(Order::Waiting(wish)))
     };
-    let said = if failed { words.say(HELD_BACK) } else { words.say(SENT_AFTER) };
+    let said = match () {
+        () if failed => words.say(HELD_BACK).into(),
+        () if !is_kept => words.say(SENT_AFTER).into(),
+        () if view.shown.thread().is_some() => words.say(KEPT).into(),
+        () => words.fill(STARTS, view.machines.name(view.seat)),
+    };
     let said = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), place.width());
-    ui.painter().galley(pos2(left - 4.0 - said.size().x, place.center().y - said.size().y / 2.0), said, theme.muted);
+    say(ui, Id::unique("waits-foot"), pos2(left - 4.0, place.center().y), said, theme.muted);
+}
+
+/// Words that end at a point.
+fn say(ui: &Ui, id: Id, right: Pos2, said: Arc<Galley>, ink: egui::Color32) {
+    let place = Align2::RIGHT_CENTER.anchor_size(right, said.size());
+    ui.interact(place, id, Sense::hover()).widget_info(|| WidgetInfo::labeled(Role::Label, true, said.text()));
+    ui.painter().galley(place.min, said, ink);
 }
 
 /// Its words, as large as those of a message that was sent: the first lines of them.
@@ -247,7 +274,14 @@ fn clamped(view: &View, text: &str, pictures: usize, width: f32) -> Arc<Galley> 
 }
 
 /// How one stands, and what can be done with it: the buttons are on the right, under its bubble.
-fn under(ui: &Ui, view: &View, (item, number): (&Queued, usize), place: Rect, orders: &mut Vec<Order>) {
+/// The core has no place yet for one that waits for it.
+fn under(
+    ui: &Ui,
+    view: &View,
+    (item, number, is_free): (&Queued, Option<usize>, bool),
+    place: Rect,
+    orders: &mut Vec<Order>,
+) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let mut right = place.right() - 13.0;
     let mut small = |mark, name| {
@@ -256,18 +290,21 @@ fn under(ui: &Ui, view: &View, (item, number): (&Queued, usize), place: Rect, or
         right -= 26.0;
         pressed
     };
-    if small(icon::CLOSE, words.say(DROP)) {
+    if is_free && small(icon::CLOSE, words.say(DROP)) {
         orders.push(Order::Waiting(Wish::Drop(item.id.clone())));
     }
-    if number > 0 && small(icon::ARROW_UP, words.say(SOONER)) {
-        orders.push(Order::Waiting(Wish::Before(item.id.clone(), number - 1)));
+    if let Some(before) = number.and_then(|number| number.checked_sub(1))
+        && small(icon::ARROW_UP, words.say(SOONER))
+    {
+        orders.push(Order::Waiting(Wish::Before(item.id.clone(), before)));
     }
     let (said, ink) = match failure(item) {
         Some(why) => (words.fill(NOT_SENT, words.kept(why)), theme.danger),
+        None if number.is_none() => (words.fill(WAITS_FOR, view.machines.name(view.seat)), theme.muted),
         None => return,
     };
     let said = set.line(said, Theme::text(Face::Text, TEXT_META, ink), place.width() * 0.7);
-    ui.painter().galley(pos2(right + 9.0 - said.size().x, place.center().y - said.size().y / 2.0), said, ink);
+    say(ui, Id::unique(("waits-state", &item.id)), pos2(right + 9.0, place.center().y), said, ink);
 }
 
 /// A button that is only its word, ending at a point. Says where it begins.

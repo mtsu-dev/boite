@@ -1,7 +1,7 @@
 //! A frame of the window: where each surface stands. All of them are drawn from the one [`View`] made here, and what a
 //! person does in them comes back as orders.
 
-use super::{App, HOME, Machines, Order, Shown, View, regions::Region};
+use super::{App, HOME, Machines, Order, Reached, Shown, View, regions::Region};
 use crate::{
     activity,
     composer::Composer,
@@ -118,7 +118,10 @@ impl App {
         self.keys(ui, &set, &mut orders);
         self.store.look_at(self.shown);
         self.store.unsent = self.composer.drafts.unsent();
-        self.store.going = self.composer.drafts.going(self.shown, self.store.open.as_ref());
+        // What waits for a machine that is away shows over the box, but for what has no conversation yet.
+        let is_over = self.shown.thread().is_some() && Reached::of(&self.store).is_away();
+        let going = (!is_over).then(|| self.composer.drafts.going(self.shown, self.store.open.as_ref()));
+        self.store.going = going.unwrap_or_default();
         self.store.drafts = self.composer.drafts.entries();
         self.store.people.beside = self.sidebar.kept.contacts;
         self.before_beside();
@@ -150,7 +153,7 @@ impl App {
             ctx.request_repaint();
         }
         self.begin_waiting(&ctx);
-        self.composer.keep(&ctx, &self.link, self.shown);
+        self.composer.keep(&ctx, &self.link, self.store.connected, self.shown);
         self.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));
         self.composer.drafts.prepare(&self.link, &self.store, self.shown);
         self.settle_carried(&ctx);
@@ -182,7 +185,7 @@ impl App {
     /// Has the cores and the disk have what was written, when no box is drawn.
     fn keep_written(&mut self, ctx: &Context) {
         self.begin_waiting(ctx);
-        self.composer.keep(ctx, &self.link, Shown::Nothing);
+        self.composer.keep(ctx, &self.link, self.store.connected, Shown::Nothing);
         self.hub.sides.iter_mut().for_each(|side| side.keep(ctx));
     }
 

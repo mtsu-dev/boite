@@ -317,5 +317,19 @@ async fn a_draft_that_is_sent_becomes_a_conversation() {
     put(&core.client, &three, 0, value).await;
     let held = core.hear::<Updated>(|Updated(record)| record.key == three && waiting(record).1.is_some()).await.0;
     assert!(waiting(&held).1.unwrap().starts_with("Choose an agent"), "{held:?}");
+
+    // A client that lost the line before it heard of it sends all of it again. What waits there makes no other one.
+    let mut value = draft("four", "Another idea");
+    value["input"]["queued"][0]["text"] = json!("/busy No room.");
+    let four = key(Section::Drafts, "four");
+    put(&core.client, &four, 0, value.clone()).await;
+    let left = core.queue(&four, &[]).await;
+    let is_held = |threads::Updated(row): &threads::Updated| json!(row)["retry"]["kind"] == "capacity";
+    let held: Thread = core.hear::<threads::Updated>(is_held).await.0.read().unwrap();
+    let again = put(&core.client, &four, left.revision, value).await;
+    assert_eq!((waiting(&again).0.len(), text(&again)), (0, "Another idea"));
+    let stop = turns::StopParams { thread_id: held.id, expected_turn_id: None };
+    assert!(core.call::<turns::Stop>(stop).await.stopped);
+    core.queue(&key(Section::Inputs, held.id), &[]).await;
     core.stop().await;
 }

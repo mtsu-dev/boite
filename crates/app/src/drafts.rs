@@ -22,9 +22,9 @@ pub use room::Next;
 pub use rows::{Entry, LINE, STARTS_LATER, Wish, loose, of, row};
 pub use written::{Written, failure};
 
-use crate::{app::Shown, commands, files::File, kept::Carried, store::Conversation};
+use crate::{app::Shown, commands, files::File, kept::Carried, link, store::Conversation};
 use api::{
-    MessageId, Problem, ProjectId, ThreadId, code,
+    MessageId, Problem, ProjectId, ThreadId,
     composer::{Key, PutAnswer, PutParams, Queued, Record, Section},
 };
 use aside::Aside;
@@ -355,10 +355,11 @@ impl Drafts {
                 let input = value.as_ref().map(|value| value.input.clone()).unwrap_or_default();
                 let (number, link, now) = (self.letters, self.links, written.now.take());
                 let (send_now, send_now_for) = (now.is_some(), now.clone());
+                let unheard = written.leaving.iter().map(|item| item.id.clone()).collect();
                 written.sent = Some(Sent { number, link, revision: expected_revision, input, now });
                 puts.push((
                     (*shown, self.letters),
-                    PutParams { key, value, expected_revision, send_now, send_now_for },
+                    PutParams { key, value, expected_revision, send_now, send_now_for, unheard },
                 ));
             }
             saves |= key(*shown).is_some() && written.is_alone(now);
@@ -420,7 +421,7 @@ impl Drafts {
         let written = self.of(shown);
         // Another one may have gone since, for this one was asked of a core that was not there yet.
         let is_last = written.sent.as_ref().is_some_and(|sent| sent.number == number);
-        let is_known = !matches!(&answer, Err(problem) if problem.code == code::UNAVAILABLE);
+        let is_known = !answer.as_ref().is_err_and(link::is_cut);
         let (is_told, mut news) = (answer.is_ok(), None);
         match answer {
             Ok(PutAnswer { accepted, record }) => {
@@ -446,21 +447,26 @@ impl Drafts {
             Err(Problem { message, data, .. }) => {
                 // Nobody comes back to a conversation that was deleted.
                 written.is_lost = data.is_none_or(|data| data["reason"] != "thread-deleted");
-                // In the order they were sent, before what was written since.
-                let back = std::mem::take(&mut written.leaving);
-                let sent = !back.is_empty();
-                back.into_iter().rev().for_each(|item| written.back(item));
                 if !is_known {
-                    // All of it is asked again once the core is back. The first one since it went may have reached it.
+                    // All of it is asked again once the core is back, and what was sent goes then. The first one since it
+                    // went may have reached it.
                     written.insists();
                     let last = written.sent.take();
                     let is_first = |last: &Sent| {
                         written.unheard.iter().all(|sent| (sent.link, sent.revision) != (last.link, last.revision))
                     };
                     written.unheard.extend(last.filter(is_first));
-                } else if sent || written.refused.as_ref() != Some(&message) {
-                    written.refused = Some(message.clone());
-                    news = Some(message);
+                } else {
+                    // In the order they were sent, before what was written since. The core may have had some before the
+                    // line was cut.
+                    written.withdraw();
+                    let back = std::mem::take(&mut written.leaving);
+                    let sent = !back.is_empty();
+                    back.into_iter().rev().for_each(|item| written.back(item));
+                    if sent || written.refused.as_ref() != Some(&message) {
+                        written.refused = Some(message.clone());
+                        news = Some(message);
+                    }
                 }
             }
         }

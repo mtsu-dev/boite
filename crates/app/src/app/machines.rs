@@ -35,7 +35,7 @@ pub enum Reached {
 }
 
 impl Reached {
-    fn of(store: &Store) -> Self {
+    pub(super) fn of(store: &Store) -> Self {
         match store.away {
             Away::Refused => Self::Refused,
             Away::Apart => Self::Apart,
@@ -43,6 +43,11 @@ impl Reached {
             _ if store.connected => Self::Ready,
             Away::Looking | Away::Starting | Away::Importing | Away::Compacting => Self::Connecting,
         }
+    }
+
+    /// What is sent waits here, and nobody knows for how long.
+    pub const fn is_away(self) -> bool {
+        matches!(self, Self::Offline | Self::Refused | Self::Apart)
     }
 }
 
