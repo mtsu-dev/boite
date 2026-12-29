@@ -272,13 +272,14 @@ impl Dsh {
     fn compacted(&mut self, told: &Value, out: &mut Out) {
         let says = words(&told["text"]);
         if told["kind"] != "success" {
-            return self.fail(if says.is_empty() { "Expected a dsh compact command" } else { says }.into(), out);
-        }
-        if !self.turn.is_shorter {
+            // It works on all the same, and may have left something running.
+            self.turn.error = Some(if says.is_empty() { "Expected a dsh compact command" } else { says }.into());
+        } else if !self.turn.is_shorter {
             let notice = json!({ "kind": "nothing_to_compact" });
             out.event(Event::part(Part::Notice { notice, detail: says.into() }));
         }
-        self.turn.is_complete = true;
+        // It may be at something else by now, which says when it is over.
+        self.turn.is_complete |= self.state == State::Compacting;
         self.order(Asked::Wait, json!({}), out);
     }
 
