@@ -162,8 +162,10 @@ pub fn give(window: &mut Window, core: &Core, name: &str) {
 /// Sends what is written with this file, which goes once the core has it. One more click could fall on "Stop", at the
 /// same place.
 pub fn send_with(window: &mut Window, name: &str) {
+    let file = format!("Remove {name}");
+    window.see(&file);
     window.click("Send");
-    window.gone(&format!("Remove {name}"));
+    window.gone(&file);
 }
 
 #[test]
