@@ -235,9 +235,12 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, mut input }: InputPa
     if size_of(&input).is_some_and(|size| size != (aim.width, aim.height)) {
         refuse!({ "says": "page-resized" }, "the browser viewport changed; refresh before tapping");
     }
+    // Many a page changes its address at each letter written in it, and has the keyboard where it was.
+    let is_written =
+        matches!(input, Gesture::Text { .. } | Gesture::Key { .. } | Gesture::Press { .. } | Gesture::SelectAll);
     let there = {
         let page = held.tab.page();
-        page.document == aim.document && page.moves == aim.moves
+        page.document == aim.document && (is_written || page.moves == aim.moves)
     };
     // What is about the tab and not about a place in its page is done whatever it shows.
     let anywhere = matches!(

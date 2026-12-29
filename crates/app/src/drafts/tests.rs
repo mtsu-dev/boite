@@ -1,11 +1,16 @@
 //! What becomes of a box when the core answers, and of what waits there.
 
 use super::{written::item, *};
-use crate::{files::File, waiting::Wish};
+use crate::{
+    files::File,
+    said::talk::{Talk, text},
+    waiting::Wish,
+};
 use api::{
     MessageId, Problem, ProjectId, ThreadId, Time, code,
     composer::{Input, Named, Value},
 };
+use serde_json::json;
 
 fn record(key: &Key, revision: u64, text: &str) -> Record {
     let input = Input { text: text.into(), ..Input::default() };
@@ -242,8 +247,23 @@ fn what_leaves_for_a_core_that_is_slow_to_answer_waits_on_the_screen() {
     let item = written.leave();
     written.send(item, false);
     assert_eq!(drafts.due(1.0).0.len(), 1, "it is on its way");
-    let waits = |at_work| drafts.get(shown).unwrap().waits(at_work).len();
-    assert_eq!((waits(true), waits(false)), (1, 0), "one for an agent at rest begins a turn");
+
+    let said = |talk: Talk| talk.says("one", "user", 0, &[text("Look here")]);
+    let at = |status: &str, talk: Talk| talk.turn("one", None, &json!({ "status": status }));
+    let (works, rests) = (at("running", Talk::default()).open(), at("done", said(Talk::default())).open());
+    let waits = |drafts: &Drafts, open| drafts.get(shown).unwrap().waits(open).len();
+    assert_eq!([waits(&drafts, Some(&works)), waits(&drafts, Some(&rests)), waits(&drafts, None)], [1, 0, 0]);
+    assert!(drafts.going(shown, None).is_empty(), "nothing says that it begins a turn");
+
+    // One for an agent at rest shows as said, until the conversation has it: the same words from before are not it.
+    let id = drafts.get(shown).unwrap().leaving[0].id.clone();
+    drafts.of(shown).goes(id, Some(rests.messages[0].head.id));
+    let written = drafts.get(shown).unwrap();
+    assert_eq!([written.going(None).count(), written.going(Some(&rests)).count()], [1, 1]);
+    let again = at("running", said(at("done", said(Talk::default())))).open();
+    drafts.of(shown).went[0].after = Some(again.messages[0].head.id);
+    let written = drafts.get(shown).unwrap();
+    assert_eq!([written.going(Some(&again)).count(), written.waits(Some(&again)).len()], [0, 0]);
 }
 
 fn picture(id: &str) -> Named {

@@ -50,7 +50,8 @@ use api::{
     questions::AnswerParams,
     settings,
     terminals::MOST,
-    threads, turns,
+    threads::{self, CreateParams},
+    turns,
 };
 use egui::Context;
 use serde_json::Value;
@@ -79,6 +80,8 @@ pub enum Order {
     Task,
     /// A prompt, for when the conversation is free, or in the place of what runs.
     Send(Shown, Box<Queued>, bool),
+    /// The conversation of a prompt, without what was made ready for it.
+    Begin(Shown, Box<Queued>, Box<CreateParams>),
     /// What the next prompt runs on.
     Choose(Choice),
     /// Reads the models of an agent, from the agent itself when the person asks again.
@@ -268,11 +271,18 @@ impl App {
                 self.composer.called = true;
                 ctx.request_repaint();
             }
+            Order::Begin(shown, prompt, asked) => self.begin_anew(shown, *prompt, *asked),
             Order::Send(shown, prompt, _) if shown.draft().is_some() => self.begin(shown, *prompt),
             Order::Send(shown, prompt, now) => {
                 let prompt = self.keep_early(shown, prompt, now)?;
                 self.timeline.go_to_end();
-                self.composer.drafts.of(shown).send(*prompt, now);
+                let open = self.store.open.as_ref().filter(|open| Shown::Thread(open.thread) == shown);
+                let written = self.composer.drafts.of(shown);
+                // One at work has it wait over the box.
+                if let Some(open) = open.filter(|open| open.running().is_none()) {
+                    written.goes(prompt.id.clone(), open.messages.last().map(|last| last.head.id));
+                }
+                written.send(*prompt, now);
             }
             Order::Choose(choice) => self.choose(choice),
             Order::Change(wish) => self.change(wish),

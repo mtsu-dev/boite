@@ -6,7 +6,7 @@ use super::{
     apps::APP,
     browser::address,
     file::percent,
-    page::{field, field_id},
+    page::{Writes, field, field_id},
 };
 use crate::{
     app::{HOME, Order, View},
@@ -21,13 +21,7 @@ use crate::{
     web::{self, Deed, Opening, Profile, Seen, Source, seen},
     zoom,
 };
-use egui::{
-    Context, Id, Key, Modifiers, Rect, Role, Sense,
-    StrokeKind::Inside,
-    TextEdit, Ui, WidgetInfo, pos2,
-    text::{CCursor, CCursorRange},
-    vec2,
-};
+use egui::{Context, Id, Key, Modifiers, Rect, Role, Sense, StrokeKind::Inside, Ui, WidgetInfo, pos2, vec2};
 
 pub const OWN: Text = Text("Your browser", "Votre navigateur");
 const ADDRESS: Text = Text("Search or enter URL", "Rechercher ou saisir une URL");
@@ -76,14 +70,14 @@ pub struct Own {
     draft: Option<String>,
     /// It names no page.
     wrong: bool,
-    /// The address has the keyboard, and had it once.
-    writes: bool,
+    writes: Writes,
+    /// The address had the keyboard once.
     begun: bool,
 }
 
 impl Own {
     pub const fn of(page: String) -> Self {
-        Self { page, draft: None, wrong: false, writes: false, begun: false }
+        Self { page, draft: None, wrong: false, writes: Writes::OFF, begun: false }
     }
 
     /// The ways through the page, its address, its profile and how large it shows.
@@ -155,15 +149,7 @@ impl Own {
         if text != before {
             (self.draft, self.wrong) = (Some(text.clone()), false);
         }
-        let writes = ui.memory(|memory| memory.has_focus(id));
-        if writes && !self.writes {
-            // All of it, for another one to take its place.
-            let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-            let all = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()));
-            state.cursor.set_char_range(Some(all));
-            state.store(ui.ctx(), id);
-        }
-        let left = std::mem::replace(&mut self.writes, writes) && !writes;
+        let left = self.writes.follow(ui, id, &text);
         if entered {
             match address::read(&text, address::search(view.store)) {
                 Some(url) => {

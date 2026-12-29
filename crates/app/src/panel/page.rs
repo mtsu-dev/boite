@@ -7,7 +7,7 @@ mod rows;
 mod walk;
 mod whole;
 
-pub use field::{field, field_id, filter, line, pill};
+pub use field::{Writes, field, field_id, filter, line, pill};
 pub use row::dropped;
 pub use whole::nothing;
 

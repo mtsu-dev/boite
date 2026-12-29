@@ -1,15 +1,12 @@
 //! What a person asks of the browser, and what comes of it.
 
-use super::{Browser, address, over::Choice};
+use super::{Browser, address};
 use crate::panel::Asks;
 use api::{
     ThreadId,
-    browser::{
-        Action, Command, CommandParams, Gesture, Input, InputParams, PasskeyCancel, PasskeyCancelParams, Status,
-    },
+    browser::{Action, Command, CommandParams, Gesture, PasskeyCancel, PasskeyCancelParams, Status},
     threads::ThreadParams,
 };
-use std::time::Instant;
 
 pub enum Deed {
     Look(String),
@@ -79,6 +76,7 @@ impl Browser {
                 asks.ask::<Self, Command>(switch, |pane, answer, asks| {
                     pane.failed = answer.err().map(|problem| (problem, false));
                     pane.frame = None;
+                    pane.line.anew();
                     pane.anew();
                     pane.next(asks);
                 });
@@ -148,29 +146,6 @@ impl Browser {
     fn rests(&mut self, asks: &Asks) {
         self.anew();
         self.next(asks);
-    }
-
-    pub(super) fn input(&mut self, input: Gesture, asks: &Asks) {
-        let Some(frame_id) = self.frame.as_ref().map(|page| page.id.clone()) else { return };
-        // The panel says it by itself.
-        let fits = matches!(input, Gesture::Viewport { follow: Some(true), .. });
-        if !fits {
-            // The page is theirs for a while, in the tab they are in.
-            (self.tab, self.drove) = (self.watched().map(|tab| tab.tab_id.clone()), Some(Instant::now()));
-        }
-        let tapped = if let Gesture::Tap { at, .. } = &input { Some(*at) } else { None };
-        let params = InputParams { thread_id: asks.thread, frame_id, input };
-        self.copies.begins();
-        asks.ask::<Self, Input>(params, move |pane, answer, asks| {
-            match answer {
-                Ok(answer) => {
-                    pane.choice = answer.picker.zip(tapped).and_then(|(picker, at)| Choice::of(picker, at));
-                }
-                Err(problem) if !fits => pane.failed = Some((problem, true)),
-                Err(_) => {}
-            }
-            pane.reached(asks);
-        });
     }
 }
 

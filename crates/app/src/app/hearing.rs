@@ -55,6 +55,7 @@ impl App {
                 pictures::again(ctx);
                 self.connected(*core);
                 self.store.guest = principal == Principal::Session;
+                self.ask_again();
             }
             News::Refused(reason) => {
                 self.store.problems.say(reason);
@@ -156,8 +157,9 @@ impl App {
                 self.begin(shown, prompt);
             }
             News::Cold(thread, said) => drop(self.weighed(ctx, thread, said)),
+            News::Cut(shown, prompt, asked) => self.cut.push((shown, prompt, asked)),
             News::NotSent(shown, prompt, reason) => {
-                self.composer.drafts.of(shown).not_begun(prompt);
+                self.not_begun(shown, prompt);
                 self.store.problems.say(reason);
             }
             News::NotAnswered(asked, given, reason) => {
@@ -431,8 +433,12 @@ impl App {
     fn created(&mut self, thread: Thread, prompt: Option<(Shown, Queued)>) {
         let shown = Shown::Thread(thread.id);
         self.store.apply(Change::Thread(Box::new(thread)));
+        // Who went elsewhere meanwhile stays there.
+        let here = [self.shown, self.composer.drafts.named(self.shown)];
+        let is_there = prompt.as_ref().is_none_or(|(from, _)| here.contains(from));
         if let Some((from, prompt)) = &prompt {
             self.composer.drafts.of(*from).freed(&prompt.id);
+            self.composer.drafts.ready.over(&prompt.id);
         }
         let stays = prompt.as_ref().is_some_and(|(_, prompt)| self.stays.remove(&prompt.id));
         if !stays {
@@ -440,10 +446,17 @@ impl App {
                 self.composer.follow(*from, shown);
                 self.composer.drafts.aside.carry(*from, shown);
             }
-            self.visit(shown);
+            if is_there {
+                self.visit(shown);
+            } else if self.is_private(shown) {
+                // It was left before it was there.
+                return self.forget(shown);
+            }
         }
         if let Some((_, prompt)) = prompt {
-            self.composer.drafts.of(shown).send(prompt, false);
+            let written = self.composer.drafts.of(shown);
+            written.goes(prompt.id.clone(), None);
+            written.send(prompt, false);
         }
     }
 

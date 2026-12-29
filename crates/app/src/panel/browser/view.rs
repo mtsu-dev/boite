@@ -2,7 +2,7 @@
 
 use super::{
     Browser, DO, Deed, address,
-    hands::{Done, gestures, page},
+    hands::{Done, page},
     over,
     strip::STRIP,
 };
@@ -145,11 +145,19 @@ impl Browser {
         }
         let ends = [88.0, 56.0, 24.0].map(|end| pos2(bar.right() - end, middle));
         let place = Rect::from_min_max(pos2(bar.left() + 108.0, middle - 16.0), ends[0] + vec2(-20.0, 16.0));
-        if field(ui, set, place, (icon::GLOBE, words.say(ADDRESS)), &mut self.address) {
+        let entered = field(ui, set, place, (icon::GLOBE, words.say(ADDRESS)), &mut self.address);
+        let left = self.edits.follow(ui, field_id(words.say(ADDRESS)), &self.address);
+        if entered {
             match address::read(&self.address, address::search(view.store)) {
-                Some(url) => self.does(Deed::Did(Gesture::Navigate { url }), orders),
+                Some(url) => {
+                    self.address.clone_from(&url);
+                    self.does(Deed::Did(Gesture::Navigate { url }), orders);
+                }
                 None => self.failed = Some((words.say(BAD_ADDRESS).into(), false)),
             }
+        } else if left {
+            // Who leaves it gave up what they wrote.
+            self.address = self.frame.as_ref().map(|page| page.url.clone()).unwrap_or_default();
         }
         self.films(ui, view, ends[0], orders);
         self.display(ui, view, (ends[1], room), orders);
@@ -183,8 +191,12 @@ impl Browser {
         let open = set.line(words.say(OPEN), Theme::text(Face::Text, TEXT_META, ink), 120.0);
         let button = open.size().x + 22.0;
         let place = Rect::from_min_size(pos2(middle - wide / 2.0, top), vec2(wide, 36.0));
-        if std::mem::take(&mut self.draft.new) {
-            ui.memory_mut(|memory| memory.request_focus(field_id(words.say(ENTER_ADDRESS))));
+        if self.draft.new {
+            // The click that brought it takes the keyboard away from all else once more, when it was over within a frame.
+            let id = field_id(words.say(ENTER_ADDRESS));
+            self.draft.new = !ui.memory(|memory| memory.has_focus(id));
+            ui.memory_mut(|memory| memory.request_focus(id));
+            ui.ctx().request_repaint();
         }
         let before = self.draft.address.clone();
         let entered = pill(ui, set, (place, button + 12.0), words.say(ENTER_ADDRESS), &mut self.draft.address);
@@ -279,7 +291,8 @@ impl Browser {
         if self.choice.is_some() {
             return self.chooses(ui, &held, orders);
         }
-        for done in gestures(ui, &held, place, (frame.width, frame.height), self.zoom.is_none()) {
+        let size = (frame.width, frame.height);
+        for done in self.hand.does(ui, &held, place, size, self.zoom.is_none()) {
             let deed = match done {
                 Done::Did(gesture) => Deed::Did(gesture),
                 Done::Copy { cut } => Deed::Copy { cut },

@@ -167,8 +167,11 @@
 
 {#snippet routes(child: boolean)}
   {#each (child ? config!.subagents.profiles : config!.allowedRoutes) as route (route.id)}
+    {@const choice = { ...route, permissionMode: config!.defaultRoute.permissionMode }}
+    {@const levels = view.store.modelOf(choice)?.effort}
     <div class="agent-route">
-      <ModelPicker store={view.store} choice={{ ...route, permissionMode: config!.defaultRoute.permissionMode }} onpick={patch => repick(child, route, patch)} />
+      <ModelPicker store={view.store} {choice} onpick={patch => repick(child, route, patch)} />
+      {#if levels?.levels.length}<EffortSlider levels={levels.levels} active={route.effort ?? levels.default ?? null} onpick={effort => repick(child, route, { effort })} />{/if}
       <input aria-label={labels.name} bind:value={route.name} required maxlength="80" {...typed(save, child ? 'subagents' : 'allowed')} />
       <button type="button" class="ghost icon" aria-label={labels.removeRoute} title={labels.removeRoute} onclick={() => remove(child, route.id)}><X size={14} /></button>
     </div>

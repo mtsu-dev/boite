@@ -44,8 +44,8 @@ const HEAD: f32 = 47.0;
 pub struct Picker {
     /// The agent whose models are shown, when it is not the one in use.
     agent: Option<String>,
-    /// The models with a star are shown, whatever their agent.
-    starred: bool,
+    /// The models with a star are shown, whatever their agent. A card opens on them when there are some.
+    starred: Option<bool>,
     query: String,
     /// The older models are shown too.
     old: bool,
@@ -65,9 +65,15 @@ impl Picker {
         }
     }
 
+    fn stars(&self) -> bool {
+        self.starred == Some(true)
+    }
+
     fn show(&mut self, ui: &mut Ui, view: &View, choice: &Choice, orders: &mut Vec<Order>) {
         let card = ui.allocate_response(SIZE, Sense::hover()).rect;
         let store = view.store;
+        // The last star that goes leaves the person where they are.
+        self.starred.get_or_insert(!store.favorites.is_empty());
         let agent = self.agent.as_deref().unwrap_or(&choice.provider_id);
         let Some(agent) = store.provider(agent).or_else(|| store.providers.first()) else {
             return;
@@ -109,20 +115,22 @@ impl Picker {
                         let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
                         (place.center(), pressed.on_hover_text(name).clicked())
                     };
-                    if self.starred || !view.store.favorites.is_empty() {
-                        let (center, clicked) = tile(ui, words.say(FAVORITES), self.starred);
+                    if self.stars() || !view.store.favorites.is_empty() {
+                        let (center, clicked) = tile(ui, words.say(FAVORITES), self.stars());
                         let mark = set.icon(icon::STAR, 18.0, theme.muted);
                         ui.painter().galley(center - mark.size() / 2.0, mark, theme.muted);
-                        self.starred |= clicked;
+                        if clicked {
+                            self.starred = Some(true);
+                        }
                     }
                     for one in view.store.offered(&agent.id) {
-                        let (center, clicked) = tile(ui, &one.name, !self.starred && one.id == agent.id);
+                        let (center, clicked) = tile(ui, &one.name, !self.stars() && one.id == agent.id);
                         ui.scope(|ui| {
                             ui.multiply_opacity(if one.available { 1.0 } else { 0.45 });
                             logo::show(ui, set, &one.id, &one.name, center, 28.0);
                         });
                         if clicked {
-                            *self = Self { agent: Some(one.id.clone()), ..Self::default() };
+                            *self = Self { agent: Some(one.id.clone()), starred: Some(false), ..Self::default() };
                             orders.push(Order::Models(one.id.clone(), false));
                         }
                     }
@@ -152,7 +160,11 @@ impl Picker {
     fn head(&mut self, ui: &mut Ui, view: &View, head: Rect, (agent, choice): (&Provider, &Choice)) -> bool {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
         let from = pos2(head.left() + 12.0, head.center().y);
-        if self.starred {
+        if self.stars() {
+            // The arrows go down the list from there, and no letter goes to the box behind.
+            let ground = Id::unique("starred models");
+            ui.interact(head, ground, Sense::focusable_noninteractive());
+            takes_keys(ui, ground);
             let name = set.line(words.say(FAVORITES), Theme::text(Face::Medium, TEXT_BODY, theme.foreground), 180.0);
             ui.painter().galley(from - vec2(0.0, name.size().y / 2.0), name, theme.foreground);
             return false;
@@ -181,30 +193,29 @@ impl Picker {
         let entered = ui.memory(|memory| memory.has_focus(id))
             && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
         ui.place(inside, edit.desired_width(inside.width()));
-        if ui.memory(|memory| memory.focused()).is_none_or(|focused| focused == crate::composer::field()) {
-            ui.memory_mut(|memory| memory.request_focus(id));
-        }
+        takes_keys(ui, id);
         entered
     }
 
     /// Takes a model. Another agent begins a new session, which a conversation that has begun is asked about first.
-    fn take(&mut self, view: &View, choice: &Choice, agent: &Provider, model: &Model, orders: &mut Vec<Order>) {
+    fn take(
+        &mut self,
+        view: &View,
+        choice: &Choice,
+        agent: &Provider,
+        (id, model): (&str, Option<&Model>),
+        orders: &mut Vec<Order>,
+    ) {
         let same = agent.id == choice.provider_id;
         let account = view.store.account(&agent.id).map(|account| account.id);
         let account = self.account.or(if same { Some(choice.account_id) } else { account });
         let Some(account_id) = account else { return };
         // The effort stays when the other model has it.
-        let has =
-            |level: &String| model.effort.as_ref().is_some_and(|known| known.levels.iter().any(|one| one.id == *level));
+        let levels = model.and_then(|model| model.effort.as_ref()).map(|known| &known.levels);
+        let has = |level: &String| levels.is_some_and(|levels| levels.iter().any(|one| one.id == *level));
         let (provider_id, effort) = (agent.id.clone(), choice.effort.clone().filter(has));
-        let taken = Choice {
-            provider_id,
-            account_id,
-            model: Some(model.id.clone()),
-            effort,
-            speed: Some(None),
-            ..choice.clone()
-        };
+        let taken =
+            Choice { provider_id, account_id, model: Some(id.into()), effort, speed: Some(None), ..choice.clone() };
         if same || !matches!(view.shown, Shown::Thread(_)) {
             orders.push(Order::Choose(taken));
         } else {
@@ -243,5 +254,12 @@ impl Picker {
         }
         ui.painter().galley(inside.min, title, theme.foreground);
         ui.painter().galley(below, body, theme.subtle);
+    }
+}
+
+/// The keyboard goes there from the box behind the card, or from what is gone.
+fn takes_keys(ui: &Ui, to: Id) {
+    if ui.memory(|memory| memory.focused()).is_none_or(|focused| focused == crate::composer::field()) {
+        ui.memory_mut(|memory| memory.request_focus(to));
     }
 }

@@ -1,9 +1,14 @@
 //! A person in the browser of a conversation, with a real Chrome that has no window, on pages this test serves.
 
 use super::{Core, STUCK, Window, speed::left_alone};
+use api::{
+    threads::{Thread, ThreadStatus},
+    turns,
+};
 use app::App;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
+use serde_json::json;
 use std::{
     env, fs,
     io::{Read, Write},
@@ -27,6 +32,15 @@ const LONG: &str = "<!doctype html><title>Long</title><style>body{margin:0}</sty
 /// One that never rests, and says what went wrong.
 const TICKS: &str = "<!doctype html><title>Ticks</title><p>0</p><script>console.error('No bikes left');\
     setInterval(()=>document.querySelector('p').textContent++,100)</script>";
+
+/// A field that changes the address as many a search does, a place that says what the mouse does over it, and a link that
+/// opens a tab.
+const HAND: &str = "<!doctype html><title>Hand</title><style>body{margin:0}input,div,a{display:block;width:300px;height:60px;\
+    box-sizing:border-box}input{caret-color:transparent}</style><script>\
+    const did=what=>{if(!document.title.includes(what))document.title+=' '+what}</script>\
+    <input oninput='document.title=this.value;history.replaceState(0,\"\")'>\
+    <div onmousemove='did(event.buttons?\"dragged\":\"over\")' onmouseup='did(\"up\")'></div>\
+    <a href=gone target=_blank>More bikes</a>";
 
 /// Whether the page that takes its time still does.
 static SLOW: AtomicBool = AtomicBool::new(true);
@@ -58,6 +72,8 @@ fn answer(mut stream: TcpStream) {
         ("200 OK", LONG)
     } else if is("ticks") {
         ("200 OK", TICKS)
+    } else if is("hand") {
+        ("200 OK", HAND)
     } else if is("slow") {
         while SLOW.load(Relaxed) {
             thread::sleep(Duration::from_millis(5));
@@ -289,10 +305,6 @@ fn a_person_tests_a_page_and_keeps_a_video_of_it() {
     rests(&mut window, "a page that is paused");
     window.click("Resume");
     window.gone("Paused");
-    window.click("Stop watching and cover the view again");
-    window.see("Nothing streams to this device until you show it.");
-    rests(&mut window, "a page under its cover");
-    window.click("Show");
     window.until("the page once more", |window| page(window).is_some());
     let hides = |window: &mut Window, on: bool| {
         let root = window.harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default();
@@ -303,6 +315,159 @@ fn a_person_tests_a_page_and_keeps_a_video_of_it() {
     rests(&mut window, "a window nobody sees");
     hides(&mut window, false);
     window.until("pictures again", |window| page(window).is_some());
+}
+
+/// As in any other browser: a new tab, what is typed in a page, the mouse over it, a link that opens a tab and the bar.
+#[test]
+fn a_person_uses_a_page_by_hand() {
+    let Some(core) = Core::among("hand", 0, own) else { return };
+    core.conversation("Look at the bikes", "Here");
+    let site = serve();
+    let mut window = core.window();
+    if !window.browses() {
+        return;
+    }
+    let shows = |window: &Harness<App>, name: &str| {
+        let page = window.query_by_role_and_label(Role::Image, name).map(|page| page.rect());
+        page.filter(|page| page.width() > 200.0)
+    };
+    window.enters("Enter an address", &site);
+    window.until("the first page", |window| shows(window, "Bikes").is_some());
+
+    // A click that is over within a frame. What was written for the tab before is gone.
+    let plus = window.harness.get_by_role_and_label(Role::Button, "New tab").rect().center();
+    window.tap(plus);
+    window.harness.step();
+    let field = window.harness.get_by_role_and_label(Role::TextInput, "Enter an address");
+    assert_eq!(field.value().unwrap_or_default(), "");
+    window.harness.event(Event::Text(format!("{site}/hand")));
+    window.harness.step();
+    window.key(Modifiers::NONE, Key::Enter);
+    window.until("the second page", |window| shows(window, "Hand").is_some());
+    window.wait();
+    let at = shows(&window.harness, "Hand").unwrap().min;
+
+    // Each letter leaves before the core answered the one before.
+    window.tap(at + egui::vec2(20.0, 20.0));
+    for letter in "bonjour à tous!".chars() {
+        window.harness.event(Event::Text(letter.into()));
+        window.harness.step();
+    }
+    window.key(Modifiers::NONE, Key::ArrowLeft);
+    window.key(Modifiers::NONE, Key::Delete);
+    window.until("what was typed, in order", |window| shows(window, "bonjour à tous").is_some());
+
+    // The page follows the mouse, with its button down or not. A hand never holds it still, and the address changed with
+    // the last letter: the core takes nothing over the page until the picture that came after it.
+    let (start, mut right) = (Instant::now(), false);
+    while shows(&window.harness, "bonjour à tous over").is_none() {
+        assert!(start.elapsed() < STUCK, "the mouse never came over the page: {:#?}", window.harness.root());
+        window.harness.event(Event::PointerMoved(at + egui::vec2(if right { 100.0 } else { 99.0 }, 90.0)));
+        right = !right;
+        window.harness.step();
+        let _ = window.woken.recv_timeout(Duration::from_millis(50));
+    }
+    let mut moves = |to: f32, button: Option<bool>, says: &str| {
+        let pos = at + egui::vec2(to, 90.0);
+        window.harness.event(Event::PointerMoved(pos));
+        if let Some(pressed) = button {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            window.harness.event(Event::PointerButton { pos, button, pressed, modifiers });
+        }
+        window.harness.step();
+        if !says.is_empty() {
+            window.until(says, |window| shows(window, says).is_some());
+        }
+    };
+    moves(100.0, Some(true), "");
+    moves(200.0, None, "bonjour à tous over dragged");
+    moves(200.0, Some(false), "bonjour à tous over dragged up");
+
+    window.tap(at + egui::vec2(20.0, 130.0));
+    window.until("the page of the link", |window| shows(window, "Gone").is_some());
+    let bar = |window: &Harness<App>| {
+        window.query_by_role_and_label(Role::TextInput, "Address of the page").map(|field| field.rect())
+    };
+    window.hit("the address", bar);
+    window.harness.event(Event::Text(site.clone()));
+    window.harness.step();
+    window.key(Modifiers::NONE, Key::Enter);
+    window.until("the page of the address", |window| shows(window, "Bikes").is_some());
+    assert_eq!(window.in_box().0, "", "it went to the agent");
+
+    // A tab that a click opens does not come over the address of another one, which is being written by then.
+    window.enters("Address of the page", &format!("{site}/hand"));
+    window.until("the page with the link", |window| shows(window, "Hand").is_some());
+    window.wait();
+    let plus = window.harness.get_by_role_and_label(Role::Button, "New tab").rect().center();
+    window.tap(at + egui::vec2(20.0, 130.0));
+    window.tap(plus);
+    window.harness.event(Event::Text("half".into()));
+    window.harness.step();
+    window.until("the tab of the link", |window| window.query_all_by_label_contains("Gone").next().is_some());
+    window.harness.run_steps(3);
+    let field = window.harness.get_by_role_and_label(Role::TextInput, "Enter an address");
+    assert_eq!(field.value().unwrap_or_default(), "half");
+}
+
+/// The end of an answer has the panel ask again for all that it shows: what is on its way to the page still goes there.
+#[test]
+fn what_is_typed_in_a_page_while_answers_end_is_all_there() {
+    let Some(core) = Core::among("hand-turns", 10, own) else { return };
+    let thread = core.conversation("Look at the bikes", "Here");
+    let site = serve();
+    let mut window = core.window();
+    if !window.browses() {
+        return;
+    }
+    let page = |window: &Harness<App>, name: &str| {
+        let page = window.query_by_role_and_label(Role::Image, name).map(|page| page.rect());
+        page.filter(|page| page.width() > 200.0)
+    };
+    window.enters("Enter an address", &format!("{site}/hand"));
+    window.until("the page", |window| page(window, "Hand").is_some());
+    window.wait();
+    let at = page(&window.harness, "Hand").unwrap().min;
+    window.tap(at + egui::vec2(20.0, 20.0));
+    let mut typed = String::new();
+    for _ in 0..4 {
+        core.does::<turns::Start>(json!({ "threadId": thread, "prompt": "More" }));
+        let runs = |thread: &Thread| thread.status != ThreadStatus::Idle;
+        while core.threads().iter().any(runs) {
+            for letter in ["a", "b", "c"] {
+                typed.push_str(letter);
+                window.harness.event(Event::Text(letter.into()));
+                window.harness.step();
+            }
+        }
+    }
+    // The name of a tab is the whole of it.
+    window.until("all that was typed, in order", |window| window.query_all_by_label(&typed).next().is_some());
+}
+
+/// What goes from one machine to another waits until somebody wants it. On this computer nothing is in the way.
+#[test]
+fn a_page_of_another_machine_comes_when_a_person_shows_it() {
+    let (Some(core), Some(other)) = (Core::paced("cover", 0), Core::among("cover-other", 0, own)) else { return };
+    core.joins(&other);
+    core.calls(&other, "Attic");
+    other.conversation("Look at the bikes", "Here");
+    let site = serve();
+    let mut window = core.window();
+    if !window.browses() {
+        return;
+    }
+    window.enters("Enter an address", &site);
+    let page = |window: &Harness<App>| window.query_by_role_and_label(Role::Image, "Bikes").is_some();
+    window.until("the page", page);
+    window.click("Stop watching and cover the view again");
+    window.see("Nothing streams to this device until you show it.");
+    window.wait();
+    // The limits are read once more a little after a turn.
+    let rests = (0..3).any(|_| left_alone(&mut window, Duration::from_secs(3)) <= 1);
+    assert!(rests, "a page under its cover asks for frames");
+    window.click("Show");
+    window.until("the page once more", page);
 }
 
 /// A page that changes ten times a second, for as long as somebody looks at it.

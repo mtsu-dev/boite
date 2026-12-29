@@ -410,8 +410,17 @@ async fn talk(
     Some(())
 }
 
+/// What stands beside a refusal that is the end of the connection. Its words are in the language of the window.
+const CUT: &str = "cut";
+
 fn away() -> Problem {
-    Problem { code: code::UNAVAILABLE, message: "The connection to Boite is closed.".into(), data: None }
+    let message = "The connection to Boite is closed.".into();
+    Problem { code: code::UNAVAILABLE, message, data: Some(CUT.into()) }
+}
+
+/// Whether the answer was lost with the connection: the core may have done what it was asked.
+pub fn is_cut(problem: &Problem) -> bool {
+    problem.data.as_ref().is_some_and(|data| data == CUT)
 }
 
 /// Where the core of this folder listens.

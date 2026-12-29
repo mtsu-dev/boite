@@ -73,6 +73,18 @@ test('a model picked for an agent is saved without a Save button and is still th
   expect(status()!.textContent).toContain('Saved');
 });
 
+test('each allowed model has its effort beside it, since the list of models only picks one', async () => {
+  const { client, agent } = await open();
+  const route = document.querySelector<HTMLElement>('.agent-route')!;
+  route.querySelector<HTMLButtonElement>('[data-testid=composer-effort]')!.click();
+  await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-effort-menu] [data-dot=low]')!.click();
+  await idle();
+  const config = await client.call('agents.runtime.get', { agentId: agent().id });
+  expect(config.allowedRoutes.map(one => [one.model, one.effort])).toEqual([['claude-opus-5-5', 'low']]);
+  expect(status()?.dataset.state).toBe('saved');
+});
+
 test('picks made while a save is in flight are written once after it, in order, on the revision it returned', async () => {
   const { client, agent } = await open();
   const real = client.call.bind(client);

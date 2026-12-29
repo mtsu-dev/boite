@@ -81,7 +81,7 @@ use api::{
     ProjectId, ThreadId,
     composer::Queued,
     questions::Question,
-    threads::{Remove, ThreadParams},
+    threads::{CreateParams, Remove, ThreadParams},
 };
 use egui::Context;
 use std::{
@@ -140,7 +140,7 @@ impl Shown {
     }
 
     /// Nothing of it is kept.
-    const fn is_private(self) -> bool {
+    pub const fn is_private(self) -> bool {
         matches!(self, Self::Unsent(Unsent { incognito: true, .. }))
     }
 }
@@ -215,6 +215,8 @@ pub struct App {
     census: Census,
     /// What was sent before the core said which agents it has.
     early: Vec<(Shown, Box<Queued>, bool)>,
+    /// Conversations that the core may have made before the connection was lost.
+    cut: Vec<(Shown, Box<Queued>, Box<CreateParams>)>,
     /// The prompts whose conversations, being created, are not to be gone to.
     stays: HashSet<String>,
     late: late::Late,
@@ -288,6 +290,7 @@ impl App {
             visit: None,
             census: Census::default(),
             early: Vec::new(),
+            cut: Vec::new(),
             stays: HashSet::new(),
             late: late::Late::default(),
             regions: regions::Regions::new(),

@@ -389,20 +389,6 @@
     return seat ? { providerId, accountId: seat.id } : null;
   }
 
-  /**
-   * The current model's levels sit under its row, so the model and its effort
-   * are set in one place: a level is picked there without closing the picker.
-   * Another model's row only marks that it has levels, naming them on hover.
-   */
-  function activeLevel(model: ModelInfo): string | null {
-    const id = choice?.effort ?? model.effort?.default ?? null;
-    return model.effort?.levels.some(level => level.id === id) ? id : null;
-  }
-
-  function pickLevel(level: string) {
-    if (!disabled && !pickPending) onpick({ effort: level });
-  }
-
   /** It hangs off its own chip, its start edge on the chip's. In the composer it opens up over the chip, as the
    * effort and permission menus do; elsewhere (a setting's picker) under it, room allowing. */
   const anchorBox = (): HTMLElement | null => root() ?? null;
@@ -471,7 +457,7 @@
         {#if model.badge === 'new'}
           <span class="badge ui-label-box"><span class="ui-label">{strings.composer.newBadge}</span></span>
         {/if}
-        {#if model.effort?.levels.length && !isCurrentModel(model)}
+        {#if model.effort?.levels.length}
           <span class="levels-mark" data-testid="model-levels-mark" title={fill(strings.composer.modelLevels, { levels: model.effort.levels.map(levelName).join(', ') })}><Zap size={12} /></span>
         {/if}
       </button>
@@ -481,18 +467,6 @@
         <span class="favorite-button favorite-mark" aria-hidden="true"><Star size={14} fill="currentColor" /></span>
       {/if}
       </div>
-      {#if isCurrentModel(model)}
-        {#if model.effort?.levels.length}
-          <div class="levels" role="group" aria-label={strings.composer.effortTitle} data-testid="model-levels">
-            <span class="levels-label"><Zap size={12} /><span class="ui-label">{strings.composer.effortTitle}</span></span>
-            {#each model.effort.levels as level (level.id)}
-              <button type="button" class="ghost small level" class:active={activeLevel(model) === level.id} aria-pressed={activeLevel(model) === level.id} data-level={level.id} title={level.description} disabled={disabled || pickPending} onclick={() => pickLevel(level.id)}><span class="ui-label">{levelName(level)}</span></button>
-            {/each}
-          </div>
-        {:else}
-          <p class="levels none subtle" data-testid="model-levels-none">{strings.composer.modelNoLevels}</p>
-        {/if}
-      {/if}
     {/snippet}
 
     {#if favoritesOpen}
@@ -640,12 +614,6 @@
   .favorite-button[aria-pressed='true'] { color: var(--color-foreground); }
   /** A paired device reads the owner's stars without changing them. */
   .favorite-mark { display: inline-flex; align-items: center; justify-content: center; color: var(--color-foreground); }
-  /* The current model's effort levels, under its row: one line of small chips, wrapping on a narrow column. */
-  .levels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 8px 6px 30px; margin: 0; }
-  .levels-label { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
-  /* The level in use reads in the ink on the accent's tint: the accent itself on its own tint was the faintest word of the row. */
-  .levels .level.active { background: var(--color-accent-soft); color: var(--color-foreground); }
-  .levels.none { font-size: var(--text-xs); }
   .levels-mark { display: inline-flex; margin-left: auto; padding-left: 8px; color: var(--color-muted-foreground); }
   .account-label { margin-left: 8px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .row.favorite-row { min-height: 42px; }
@@ -884,12 +852,11 @@
   }
 
   /* A finger's sizes on a phone held either way: turned sideways it keeps the desktop popover, never its hit
-     sizes. The rows, the star, the levels and the refresh take a full touch target like every other control;
+     sizes. The rows, the star and the refresh take a full touch target like every other control;
      Show all and Legacy models are rows a finger takes like any other. */
   @media (max-width: 720px), (pointer: coarse) {
     .row { min-height: 48px; padding: 8px 10px; font-size: var(--text-reading); }
     .favorite-button { width: var(--touch-target); height: var(--touch-target); }
-    .levels .level { height: var(--touch-target); padding: 0 14px; }
     .refresh { width: var(--touch-target); height: var(--touch-target); }
     .fold { min-height: 48px; }
   }

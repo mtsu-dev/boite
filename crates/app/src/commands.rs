@@ -134,6 +134,11 @@ pub fn read(view: &View, text: &str, queued: bool) -> Option<Result<Order, Text>
     beside(view.store, view.shown.thread()?, text)
 }
 
+/// Whether a prompt shows as a message: a goal, a loop and a compaction have their own place.
+pub fn is_said(text: &str) -> bool {
+    !["/goal", "/loop", "/compact"].contains(&text.split_whitespace().next().unwrap_or_default())
+}
+
 /// What is asked beside the turn, when a text begins so.
 pub fn question(text: &str) -> Option<&str> {
     let rest = text.trim().strip_prefix("/btw")?;

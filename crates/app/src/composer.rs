@@ -114,9 +114,9 @@ pub struct Composer {
     over: f32,
 }
 
-/// The box of a new conversation has more air around it, and grows down.
+/// The box of a new conversation has more air around it, and grows down, until its first prompt is sent.
 fn tall(view: &View) -> bool {
-    !matches!(view.shown, Shown::Thread(_))
+    !matches!(view.shown, Shown::Thread(_)) && view.store.going.is_empty()
 }
 
 /// Where the parts of the box are.

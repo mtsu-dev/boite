@@ -33,7 +33,7 @@ use api::{
     Json, MailboxId, ProjectId, ThreadId,
     accounts::{Account, AccountStatus, Login},
     activity::ActivityKind,
-    composer::Choice,
+    composer::{Choice, Queued},
     core::{CoreInfo, Endpoint},
     group::Machine,
     mcp::SignIn,
@@ -112,12 +112,16 @@ pub struct Store {
     pub follows: bool,
     /// The agents whose models were asked for: those of the list are only what they are known for.
     pub asked: HashSet<String>,
+    /// Those of them that answered: a model that is not in their list is gone.
+    pub whole: HashSet<String>,
     /// The keys of its commands.
     pub chords: Chords,
     /// The project of what is on screen.
     pub here: Option<ProjectId>,
     /// The conversations in whose box something waits to be sent.
     pub unsent: HashSet<ThreadId>,
+    /// What the person just sent from what is in view, until it shows there as what they said.
+    pub going: Vec<Queued>,
     /// The conversations that are written and not sent, the newest first.
     pub drafts: Vec<Entry>,
     /// What this machine was told of the window last.
