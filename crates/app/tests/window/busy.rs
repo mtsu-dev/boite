@@ -20,7 +20,8 @@ fn a_mochi_at_work_says_its_step_and_opens_on_its_last_calls() {
     window.write("/tool one\n/tool two\n/tool three\n/tool four\n/tool five\n/pause 600000");
     window.see("5 steps so far");
     window.until("the head of what it does", |window| window.query_by_label("Now").is_some());
-    // The conversation tells its calls too.
+    // The conversation tells its calls too, and folds the first ones once more have come.
+    window.wait();
     let before = ["echo one", "echo two", "echo five"].map(|call| count(&window, call));
     window.click("5 steps so far");
     window.until("its last calls", |window| {

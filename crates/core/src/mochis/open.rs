@@ -23,6 +23,7 @@ use api::{
 };
 use jiff::civil::Date;
 use std::{
+    mem::replace,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -206,15 +207,22 @@ impl List {
         Ok((item, format!("- {} closed {}{how}", schedule::today(), &written(&kept)[2..])))
     }
 
-    /// Marks those that nobody touched for so long, and names them with the day since when.
+    /// Marks those that nobody touched for so long, and names them with the day since when. One is left as it is when a
+    /// full list has no room for the mark: nothing else that was to be written is lost for it.
     pub fn mark_stale(&mut self, after: Duration) -> Vec<(String, String)> {
         let mut marked = vec![];
-        for line in &mut self.lines {
-            let Some(item) = parsed(line).filter(|item| item.stale.is_none()) else { continue };
+        for at in 0..self.lines.len() {
+            let Some(item) = parsed(&self.lines[at]).filter(|item| item.stale.is_none()) else { continue };
             let since = touched(&item).to_string();
-            if schedule::start_of(&since).is_some_and(|since| Time::now() - since > after) {
-                marked.push((item.id.clone(), since));
-                *line = written(&Item { stale: Some(true), ..item });
+            if schedule::start_of(&since).is_none_or(|since| Time::now() - since <= after) {
+                continue;
+            }
+            let id = item.id.clone();
+            let line = replace(&mut self.lines[at], written(&Item { stale: Some(true), ..item }));
+            if self.is_too_full() {
+                self.lines[at] = line;
+            } else {
+                marked.push((id, since));
             }
         }
         marked
@@ -226,11 +234,13 @@ impl List {
         Ok(new_id(&format!("{archive}\n{}", self.lines.join("\n"))))
     }
 
-    /// Whether it holds more than it may. One that was full may still get shorter.
+    /// Whether it holds more than it may. One that a person wrote beyond that may stay as it is, and get shorter.
     pub fn is_too_full(&self) -> bool {
-        let file = self.file();
-        let long = file.chars().count();
-        long > self.before.chars().count() && (items(&file).len() > ITEMS || long > CHARACTERS)
+        let is_over = |now: usize, was: usize, most: usize| now > was.max(most);
+        let long = |file: &str| file.chars().count();
+        // Written with an end of line, that a person may leave out.
+        let (now, was) = (self.file(), format!("{}\n", self.before.strip_suffix('\n').unwrap_or(&self.before)));
+        is_over(items(&now).len(), items(&was).len(), ITEMS) || is_over(long(&now), long(&was), CHARACTERS)
     }
 
     fn file(&self) -> String {

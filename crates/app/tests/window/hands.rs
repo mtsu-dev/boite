@@ -142,6 +142,16 @@ impl Window<'_> {
         self.harness.step();
     }
 
+    /// Clicks a picture of an answer once it is drawn at its own size: its place is another one until then.
+    #[track_caller]
+    pub(super) fn opens_picture(&mut self, picture: &str, size: egui::Vec2) {
+        let place = |window: &Harness<App>| {
+            let all = window.query_all_by_role_and_label(Role::Button, picture).map(|button| button.rect());
+            all.max_by(|one, other| one.area().total_cmp(&other.area())).filter(|place| place.size() == size)
+        };
+        self.hit(picture, place);
+    }
+
     /// A key asks for no frame by itself here.
     #[track_caller]
     pub(super) fn key(&mut self, with: Modifiers, key: Key) {
