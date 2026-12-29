@@ -25,7 +25,7 @@ use crate::{
     gateway, hooks, limits,
     logs::story,
     providers::models,
-    store::{Row, Tx},
+    store::{Db, Row, Tx},
     tasks, threads, token,
 };
 use agents::{Ask, Cached, Codec, Command, Env, Event, Out, Protocol, Reply, Session};
@@ -267,6 +267,17 @@ impl Run {
         }
     }
 
+    /// Whether something of it runs, or will by itself, that ends when it does.
+    const fn holds(&self) -> bool {
+        !self.background.is_empty() || !self.jobs.is_empty()
+    }
+
+    /// The process that a conversation keeps for what it left running, and the words of Boite that it was started with.
+    pub fn kept(db: &Db, thread: ThreadId) -> Result<Option<(ChildId, String)>> {
+        let run = db.find::<Self>(thread)?.filter(Self::holds);
+        Ok(run.map(|run| (run.child, run.session.instructions)))
+    }
+
     /// Whether this process can take a prompt that wants such a session: the one it has, or one it can be told to
     /// move to.
     pub fn takes(
@@ -277,11 +288,14 @@ impl Run {
     ) -> bool {
         let mut wanted = session.running();
         // What it left running would go with it.
-        let holds = !self.background.is_empty() || !self.jobs.is_empty();
+        let holds = self.holds() || !codec.lost().is_empty();
         if holds {
-            // Another edition of its program, or other words of Boite, are for the next one.
+            // Another edition of its program, or other words of Boite, are for the next one, and so is what an agent
+            // only hears as it starts.
             wanted.edition.clone_from(&self.session.edition);
             wanted.instructions.clone_from(&self.session.instructions);
+            let Session { suggests, sums_up, is_brief, .. } = self.session;
+            (wanted.suggests, wanted.sums_up, wanted.is_brief) = (suggests, sums_up, is_brief);
         }
         self.has_marks(&env);
         let (env, key) = marks(&env);

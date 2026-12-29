@@ -102,9 +102,10 @@ async fn a_job_that_goes_away_with_its_program_is_told() {
     let script =
         [vec![Say::Call("CronCreate", job)], vec![Say::Text("Every morning.")], vec![Say::Text("It is gone.")]];
     let Some(mut scene) = scene(script).await else { return };
+    scene.choose(json!({ "model": "claude-fable-5-2" })).await;
     assert_eq!(scene.said("Read my mail every morning").await.status, TurnStatus::Done);
-    // Its instructions are given to a program when it starts.
-    scene.core.set(json!({ "shortAnswers": true })).await;
+    // Only a program that was started so is fast.
+    scene.choose(json!({ "speed": "fast" })).await;
     scene.said("And now?").await;
     let heard = super::told(scene.stage.asked().last().unwrap());
     assert!(heard.contains("scheduled job: Look at the mail"), "{heard}");
