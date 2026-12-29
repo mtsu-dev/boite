@@ -119,6 +119,8 @@ fn a_person_has_a_server_follow_nightly() {
     window.page("Machines and updates");
     window.take(Role::Tab, "Updates");
     window.see("On each machine");
+    // This computer is one of them.
+    window.see("(This computer)");
     window.take(Role::RadioButton, "Nightly");
     // It is asked once more, and nothing changes before.
     window.click("Stay on Release");
