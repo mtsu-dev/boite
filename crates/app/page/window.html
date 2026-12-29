@@ -454,11 +454,15 @@
           // Until the function that it gives is called, and what was asked before that is done, no other tab has it. One
           // that sleeps with it is not waited for.
           holds: (name) => new Promise((given) => {
-            if (!navigator.locks) return given();
+            if (!navigator.locks) return given(() => {});
             const kept = () => new Promise((ends) => given(() => last.then(ends, ends)));
             navigator.locks.request(`boite.window.${name}`, { signal: AbortSignal.timeout(2000) }, kept).catch(() => given());
           }),
-          forget: (name) => next(async ({ base, of }) => drops(base, [name, ...(await asks(of('ages', 'readonly').getAllKeys(inside(name))))])).catch(() => {}),
+          names: (folder) => next(({ of }) => asks(of('ages', 'readonly').getAllKeys(inside(folder)))),
+          remove: (name) => next(async ({ base, of }) => drops(base, [name, ...(await asks(of('ages', 'readonly').getAllKeys(inside(name))))])),
+          forget(name) {
+            this.remove(name).catch(() => {});
+          },
         };
       })();
       const paste = {};
@@ -491,7 +495,7 @@
       const opens = window.open.bind(window);
       window.open = (address, target) => opens(address, target, target === '_blank' ? 'noopener' : '');
       window.boite = {
-        vault: vault ?? { read: async () => undefined, write: async () => {}, holds: async () => {}, forget() {} },
+        vault: vault ?? { read: async () => undefined, write: async () => {}, holds: async () => () => {}, names: async () => [], remove: async () => {}, forget() {} },
         lit: () => (canLight ? lamp.state : 'none'),
         lights(wanted) {
           if (!canLight || wanted === lamp.wanted) return;

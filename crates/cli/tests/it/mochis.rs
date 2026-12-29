@@ -342,6 +342,34 @@ async fn a_mochi_that_spent_its_budget_wakes_no_more_and_still_answers() {
 }
 
 #[tokio::test]
+async fn what_it_cost_today_counts_all_that_works_for_it() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (_, thread) = born(&mut core, &folder, "Pixel").await;
+    let (child, deep, other) =
+        (core.thread(&folder).await.id, core.thread(&folder).await.id, core.thread(&folder).await.id);
+    for id in [child, child, deep, other] {
+        core.turn(id, "/say Done.").await;
+    }
+    // The child works for the mochi, and the deep one for the child. A rewind took the turn of the deep one out of it,
+    // and the first turn of the child was over two days ago.
+    let change = format!(
+        "UPDATE threads SET data = json_set(data, '$.parentThreadId', '{thread}') WHERE id = '{child}';
+         UPDATE threads SET data = json_set(data, '$.parentThreadId', '{child}') WHERE id = '{deep}';
+         UPDATE turns SET data = json_set(data, '$.execution.effectiveModel', 'of no price',
+           '$.usage', json_object('inputTokens', 1, 'outputTokens', 1, 'cacheReadTokens', 0, 'cacheWriteTokens', 0,
+                                  'costUsdEquivalent', 1)) WHERE thread IN ('{child}', '{deep}', '{other}');
+         UPDATE turns SET data = json_set(data, '$.finishedAt', finished - 172800000)
+           WHERE rowid = (SELECT min(rowid) FROM turns WHERE thread = '{child}');
+         UPDATE turns SET data = json_set(data, '$.threadId', 'out:{deep}') WHERE thread = '{deep}';"
+    );
+    let core = back_later(core, &folder, &change).await;
+    let cost = snapshot(&core).await.status[0].today.cost_usd;
+    assert_eq!(format!("{cost:.0}"), "2");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn it_adds_a_project_once_it_may() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;

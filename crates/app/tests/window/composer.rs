@@ -199,6 +199,39 @@ fn a_message_that_cannot_be_sent_again_comes_back_with_its_file() {
     window.see("Remove notes.md");
 }
 
+/// Enter waits for a file that is still on its way, and so does the key that goes on with another conversation.
+#[cfg(unix)]
+#[test]
+fn a_message_goes_with_its_file_once_its_person_is_elsewhere() {
+    let Some(core) = Core::paced("file-and-away", 0) else { return };
+    let thread = core.conversation("With a file", "Ready");
+    core.rests(thread);
+    let file = core.folder.join("site/notes.md");
+    fs::write(&file, "# Notes").unwrap();
+    let mut window = core.window();
+    window.click("With a file");
+    window.see("Ready");
+    window.gone("Stop");
+    core.stalled(|| {
+        window.harness.input_mut().dropped_files.push(Arc::new(Dropped(file)));
+        window.harness.get_by_role(Role::MultilineTextInput).type_text("Look at my notes");
+        window.harness.run_steps(3);
+        window.key(Modifiers::COMMAND, Key::Enter);
+        window.see("Start a conversation in");
+        assert_eq!(window.text(), "", "the next one begins with nothing");
+    });
+    window.until("its answer", |_| {
+        let open = core.does::<api::threads::Get>(json!({ "threadId": thread })).read().unwrap();
+        open.shown.messages.last().unwrap().text().contains("Look at my notes")
+    });
+    window.see("Start a conversation in");
+    window.click("With a file");
+    let said = || kittest::By::new().role(Role::Label).label_contains("Look at my notes");
+    window.until("the question and its answer", |window| window.query_all(said()).count() == 2);
+    window.see("Open notes.md");
+    assert_eq!(window.text(), "", "nothing of it is left to send");
+}
+
 /// A file as the system of a person gives it.
 #[derive(Debug)]
 pub struct Dropped(pub PathBuf);

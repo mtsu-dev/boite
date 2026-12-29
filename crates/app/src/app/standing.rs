@@ -8,15 +8,23 @@ use crate::{
     drafts::Drafts,
     kept::{copy::Copy, talks},
     link::Link,
+    pictures,
     store::{Change, News},
     vault,
 };
 use api::ThreadId;
 use egui::Context;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{sync::mpsc, thread, time::Duration};
 
+/// How long a disk may take as the window goes.
+#[cfg(not(target_arch = "wasm32"))]
+const DISK: Duration = Duration::from_secs(20);
 /// What was written and not sent.
 const UNSENT: &str = "unsent.json";
+/// The same in the app of before, for this computer beside the rest and for another one in its folder.
+const OLD: &str = "window-unsaved.json";
 
 /// Where what is known of a machine is kept. This computer has nothing of its own core there.
 pub(super) fn folder(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf> {
@@ -36,11 +44,9 @@ pub(super) fn recall(link: &Link, home: &Path, of: (Seat, &str), drafts: &Drafts
         });
     }
     let Some(file) = unsent(home, of) else { return };
+    let old = if of.0 == HOME { home.join(OLD) } else { file.with_file_name(OLD) };
     let left = drafts.left();
-    link.later(move || async move {
-        let held = left.read(&file).await;
-        if held.is_empty() { News::Inside } else { News::Held(held) }
-    });
+    link.later(move || async move { News::Held(left.read(&file, Some(&old)).await) });
 }
 
 impl Composer {
@@ -48,23 +54,37 @@ impl Composer {
     pub(super) fn hold(&mut self, ctx: &Context, now: f64, (link, is_away): (&Link, bool), file: Option<PathBuf>) {
         let Some(file) = file else { return };
         match self.drafts.holds(now, is_away) {
-            // One that did not go through wakes the window, which has it done again.
-            Ok(keep) => {
-                link.later(move || async move { if keep.write(&file).await { News::Inside } else { News::Done } })
-            }
+            // One that did not go through wakes the window, which has it done again. What nobody sees waits to be woken.
+            Ok(keep) => link.later(move || async move {
+                if keep.write(&file).await || now == f64::MAX { News::Inside } else { News::Done }
+            }),
             Err(Some(seconds)) => ctx.request_repaint_after_secs(seconds as f32),
             Err(None) => {}
         }
     }
 
-    /// The same as the window goes, which waits for the disk. A core that is there may not have answered in time.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn hold_last(&mut self, file: Option<PathBuf>) {
-        if let (Some(file), Ok(keep)) = (file, self.drafts.holds(f64::MAX, true))
-            && let Ok(runtime) = tokio::runtime::Builder::new_current_thread().build()
+    /// The same as the window goes, or lets go of a machine. A program waits for the disk.
+    pub(super) fn hold_last(&mut self, link: &Link, file: Option<PathBuf>) {
+        self.drafts.writes_again();
+        let (Some(file), Ok(keep)) = (file, self.drafts.holds(f64::MAX, true)) else { return };
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            runtime.block_on(keep.write(&file));
+            let _ = link;
+            let (says, is_over) = mpsc::channel();
+            thread::spawn(move || {
+                if let Ok(runtime) = tokio::runtime::Builder::new_current_thread().build() {
+                    runtime.block_on(keep.write(&file));
+                }
+                let _ = says.send(());
+            });
+            // One that never answers, as a folder of the network that is gone, does not hold the window for ever.
+            let _ = is_over.recv_timeout(DISK);
         }
+        #[cfg(target_arch = "wasm32")]
+        link.later(move || async move {
+            keep.write(&file).await;
+            News::Inside
+        });
     }
 }
 
@@ -84,9 +104,10 @@ impl App {
         }
     }
 
-    pub(super) fn stood_open(&mut self, open: Box<crate::store::Conversation>) {
+    pub(super) fn stood_open(&mut self, ctx: &Context, mut open: Box<crate::store::Conversation>) {
         let is_late = self.store.open.as_ref().is_some_and(|known| known.thread == open.thread);
         if self.shown == Shown::Thread(open.thread) && !is_late {
+            open.shapes = pictures::sizes(ctx);
             self.store.open(*open);
             self.timeline.reopened();
         }
@@ -98,7 +119,12 @@ impl App {
             self.store.copies(ctx, &self.link, || Some(folder.clone()));
             self.store.talks(ctx, &self.link, || Some(folder.clone()));
         }
-        let now = ctx.input(|input| input.time);
+        self.hold_front(ctx);
+    }
+
+    /// Writes down what it has yet to hear of.
+    pub(super) fn hold_front(&mut self, ctx: &Context) {
+        let now = self.composer.now(ctx);
         let file = unsent(&self.folder, (self.hub.seat, &self.store.core));
         self.composer.hold(ctx, now, (&self.link, !self.store.connected), file);
     }

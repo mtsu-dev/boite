@@ -41,16 +41,22 @@ fn a_picture_of_shapes_is_seen_in_its_answer() {
     maps(&core);
     let run = "/run boite attach map.svg\n/run boite attach deep.svg\n/tool ok";
     core.conversation("What it drew", &format!("{run}\nThe city:\n\n![The city](city.svg)\n\nThat is all."));
+    core.conversation("What it wrote", "Nothing is drawn here.");
     let mut window = core.window();
-    window.click("What it drew");
-    // The other one is a file as any that is no picture, and says why.
-    window.see(UNSEEN);
-    window.see("Open deep.svg");
-    // At its own size, which nothing said before it was drawn. One that came while the page stands higher up is under it,
-    // and the first is over the last.
-    for (key, name) in [(Key::PageDown, "city.svg"), (Key::PageUp, "map.svg")] {
-        let is_drawn = |at: Rect| at.size() == vec2(400.0, 200.0);
-        window.pages_until(key, name, |window| place(&window.harness, name).is_some_and(is_drawn));
+    // Who looks elsewhere for a moment finds all of it as it was.
+    for _ in 0..3 {
+        window.click("What it drew");
+        // The other one is a file as any that is no picture, and says why.
+        window.see(UNSEEN);
+        window.see("Open deep.svg");
+        // At its own size, which nothing said before it was drawn. One that came while the page stands higher up is under it,
+        // and the first is over the last.
+        for (key, name) in [(Key::PageDown, "city.svg"), (Key::PageUp, "map.svg")] {
+            let is_drawn = |at: Rect| at.size() == vec2(400.0, 200.0);
+            window.pages_until(key, name, |window| place(&window.harness, name).is_some_and(is_drawn));
+        }
+        window.click("What it wrote");
+        window.see("Nothing is drawn here.");
     }
 }
 

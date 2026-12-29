@@ -31,9 +31,12 @@ history still shows their names and sizes. Attach a file again on the new
 computer if you need it there.
 
 Boite shrinks photos before sending them. Files sent inside the message
-are limited to 5 MB each and 10 MB together. These limits also apply on older
-hosts, in incognito conversations where drafts stay in memory, and in
-shared jobs where Boite checks file contents for secrets.
+are limited to 5 MB each and 10 MB together. Pictures that are over that
+together are made lighter until they fit. A GIF stays as it is. When the
+files still do not fit, the message is not sent: it stays in the box, and
+Boite says how much they weigh. These limits also apply on older hosts, in
+incognito conversations where drafts stay in memory, and in shared jobs where
+Boite checks file contents for secrets.
 A PDF you attached shows its preview in the message, as one the agent sends:
 click its name or Preview. Some agents take no images: the
 composer says so, and [supported agents](supported-agents.md) lists them.

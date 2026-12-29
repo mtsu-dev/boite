@@ -81,6 +81,9 @@ impl App {
             self.hear(ctx, news);
         }
         self.hear_beside(ctx);
+        if is_hidden {
+            self.keep_written(ctx);
+        }
         self.webs.types(ctx);
         self.follow_group(ctx);
         self.stand_in(ctx);
@@ -127,12 +130,14 @@ impl App {
             for order in orders {
                 self.obey(&ctx, order);
             }
+            self.keep_written(&ctx);
             return;
         }
         #[cfg(target_arch = "wasm32")]
         if crate::browser::pairing::is_due(view) {
             crate::browser::pairing::show(ui, &set);
             crate::over::rest(&ctx, theme.frame);
+            self.keep_written(&ctx);
             return;
         }
         bar::ground(ui, self.desk.frame, &mut orders);
@@ -181,7 +186,9 @@ impl App {
             self.obey(&ctx, order);
             ctx.request_repaint();
         }
+        self.begin_waiting(&ctx);
         self.composer.keep(&ctx, (&self.link, self.store.connected), self.shown);
+        self.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));
         self.composer.drafts.prepare(&self.link, &self.store, self.shown);
         self.settle_carried(&ctx);
         let zoom = ctx.zoom_factor();
@@ -214,6 +221,14 @@ impl App {
             crate::browser::screen::tend(&self.store, self.shown, is_in && !self.is_covered(&ctx));
         }
         crate::over::rest(&ctx, theme.frame);
+    }
+
+    /// Has the cores and the disk have what was written, when no box is drawn.
+    fn keep_written(&mut self, ctx: &Context) {
+        self.begin_waiting(ctx);
+        self.composer.keep(ctx, (&self.link, self.store.connected), Shown::Nothing);
+        self.hold_front(ctx);
+        self.hub.sides.iter_mut().for_each(|side| side.keep(ctx, &self.folder));
     }
 
     /// What is written down once a person goes elsewhere.
@@ -372,6 +387,8 @@ impl App {
             Shown::People => crate::people::show(ui, view, page, orders),
             Shown::Settings(on) => self.pages.show(ui, view, page, on, orders),
         }
+        // It is of no use where no box was drawn, and nobody asks for it later.
+        self.composer.enters = false;
         let kept = &mut self.sidebar.kept;
         if let Some(drawer) = drawer {
             self.drawer.show(ui, view, &mut kept.shells, drawer, orders);

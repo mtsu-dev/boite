@@ -1,5 +1,6 @@
 //! A film that is read on a thread of its own, by something that waits as long as it likes. When it says nothing it is
-//! left there, and another one goes on from the same place: what a system decodes with may stop for good.
+//! left there, and another one goes on from the same place: what a system decodes with may stop for good. So it does
+//! when a film that was read until there cannot be read any more: that may be taken away, as when a computer sleeps.
 
 use super::{Frame, Head, Reel, SLOW};
 use std::{
@@ -89,7 +90,10 @@ impl<R: Reel + 'static> Apart<R> {
         if let Some(why) = &self.lost {
             return Err(why.clone());
         }
-        let told = self.told(ask, self.patience[0]).unwrap_or_else(|| self.again(ask));
+        let told = match self.told(ask, self.patience[0]) {
+            Some(Ok(told)) => Ok(told),
+            Some(Err(_)) | None => self.again(ask),
+        };
         if let Err(why) = &told {
             self.lost = Some(why.clone());
         }
@@ -137,44 +141,50 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-    /// Ten pictures, one a second. The first `stops` that are opened say nothing more after so many answers.
+    const GONE: &str = "Cannot Decode";
+
+    /// Ten pictures, one a second. The first `stops` that are opened give nothing more after so many answers.
     struct Counts {
         next: usize,
         answers: Option<usize>,
+        /// Whether it then says so.
+        fails: bool,
     }
 
     impl Counts {
-        fn answer(&mut self) {
+        fn answer(&mut self) -> Result<(), String> {
             match &mut self.answers {
+                Some(0) if self.fails => return Err(GONE.into()),
                 Some(0) => loop {
                     thread::park();
                 },
                 Some(left) => *left -= 1,
                 None => {}
             }
+            Ok(())
         }
     }
 
     impl Reel for Counts {
         fn next(&mut self) -> Told {
-            self.answer();
+            self.answer()?;
             let at = self.next as f64;
             self.next += 1;
             Ok((at < 10.0).then(|| Frame { at, size: [1, 1], rgba: vec![0; 4] }))
         }
 
         fn to(&mut self, second: f64) -> Result<(), String> {
-            self.answer();
+            self.answer()?;
             self.next = second as usize;
             Ok(())
         }
     }
 
-    fn film(stops: usize, answers: usize) -> Apart<Counts> {
+    fn film(stops: usize, answers: usize, fails: bool) -> Apart<Counts> {
         let opened = AtomicUsize::new(0);
         let open = move || {
             let answers = (opened.fetch_add(1, Relaxed) < stops).then_some(answers);
-            Ok((Head { size: [1, 1], seconds: 10.0 }, Counts { next: 0, answers }))
+            Ok((Head { size: [1, 1], seconds: 10.0 }, Counts { next: 0, answers, fails }))
         };
         Apart::open(open, [Duration::from_millis(50), Duration::from_secs(5)]).unwrap().1
     }
@@ -185,20 +195,20 @@ mod tests {
 
     #[test]
     fn a_film_whose_reader_stops_goes_on_from_the_same_picture() {
-        for answers in 0..12 {
-            assert_eq!(rest(&mut film(1, answers)), (0..10).collect::<Vec<_>>(), "after {answers} answers");
+        for (answers, fails) in (0..12).flat_map(|answers| [(answers, false), (answers, true)]) {
+            assert_eq!(rest(&mut film(1, answers, fails)), (0..10).collect::<Vec<_>>(), "after {answers}, {fails}");
         }
     }
 
     #[test]
     fn a_film_whose_reader_stops_goes_where_it_was_to_go() {
         // It stops as it goes there, then before and after its first picture.
-        for answers in 2..5 {
-            let mut film = film(1, answers);
+        for (answers, fails) in (2..5).flat_map(|answers| [(answers, false), (answers, true)]) {
+            let mut film = film(1, answers, fails);
             film.next().unwrap();
             film.next().unwrap();
             film.to(6.5).unwrap();
-            assert_eq!(rest(&mut film), [6, 7, 8, 9], "after {answers} answers");
+            assert_eq!(rest(&mut film), [6, 7, 8, 9], "after {answers}, {fails}");
         }
     }
 
@@ -219,7 +229,7 @@ mod tests {
         let counted = opened.clone();
         let open = move || {
             counted.fetch_add(1, Relaxed);
-            Ok((Head { size: [1, 1], seconds: 10.0 }, Late(Counts { next: 0, answers: None })))
+            Ok((Head { size: [1, 1], seconds: 10.0 }, Late(Counts { next: 0, answers: None, fails: false })))
         };
         let mut film = Apart::open(open, [Duration::from_millis(50), Duration::from_secs(5)]).unwrap().1;
         while film.next().unwrap().is_some() {}
@@ -228,10 +238,12 @@ mod tests {
 
     #[test]
     fn a_film_that_no_reader_reads_says_so() {
-        let mut film = film(usize::MAX, 1);
-        film.patience[1] = Duration::from_millis(50);
-        film.next().unwrap();
-        assert_eq!(film.next().map(|_| ()), Err(SLOW.into()));
-        assert_eq!(film.to(1.0), Err(SLOW.into()));
+        for (fails, why) in [(false, SLOW), (true, GONE)] {
+            let mut film = film(usize::MAX, 1, fails);
+            film.patience[1] = Duration::from_millis(50);
+            film.next().unwrap();
+            assert_eq!(film.next().map(|_| ()), Err(why.into()));
+            assert_eq!(film.to(1.0), Err(why.into()));
+        }
     }
 }

@@ -1,6 +1,7 @@
 //! What is written in one box, and what waits there to be sent.
 
 use super::{
+    both::{both, is_longer},
     early::Early,
     going::Went,
     instead::Instead,
@@ -20,7 +21,7 @@ use api::{
     messages::Kind,
     references::PreviewReference,
 };
-use serde_json::Value as Any;
+use serde_json::{Map, Value as Any};
 use std::ops::Range;
 
 /// How long after the last letter it is written down, in seconds.
@@ -31,6 +32,21 @@ const REST: f64 = 1.5;
 const CREATED: &str = "createdAt";
 /// Where a box says when what it holds was begun: a question that is older can be what it answers.
 const BEGAN: &str = "beganAt";
+/// How long something may be with nobody else, in seconds: a core that starts or tidies its journal takes minutes.
+pub(super) const ALONE: f64 = 3.0;
+
+/// What went to the core to be written down.
+pub(super) struct Sent {
+    /// Which time that was: the answer may come after another one went. Zero for a window from before.
+    pub number: u64,
+    /// Which connection it went on.
+    pub link: u64,
+    /// The one it was to take the place of.
+    pub revision: u64,
+    pub input: Input,
+    /// Which prompt of it was to go at once.
+    pub now: Option<String>,
+}
 
 /// The box of one conversation.
 #[derive(Default)]
@@ -41,6 +57,10 @@ pub struct Written {
     pub files: Vec<File>,
     /// Those of what was sent while the core was away: it leaves once that has them.
     pub(super) owed: Vec<File>,
+    /// Some came from elsewhere beside others: all of them together may be too much for one prompt.
+    pub joined: bool,
+    /// Those that were made as light as they can be together.
+    pub(super) tried: Vec<u64>,
     /// What an undo can bring back.
     pub(super) undone: Vec<Past>,
     /// All of them show, and not only those that fit on a line.
@@ -52,6 +72,10 @@ pub struct Written {
     pub choice: Option<Choice>,
     /// Whether it begins in a worktree of its own, once that is known.
     pub worktree: Option<bool>,
+    /// Taken back here, and the core may still say that it has it.
+    pub(super) withdrawn: Vec<String>,
+    /// The same for those that are not wanted any more, here or anywhere.
+    pub(super) dropped: Vec<String>,
     /// What waits for the conversation to be free, as the core has it.
     pub queued: Vec<Queued>,
     /// Sent, and here until it can leave.
@@ -67,7 +91,7 @@ pub struct Written {
     /// When to write it down.
     pub(super) due: Option<f64>,
     /// When the person last wrote here.
-    wrote: Option<f64>,
+    pub(super) wrote: Option<f64>,
     pub(super) asked: bool,
     /// When something was first written here, for a draft: the list has the newest first.
     pub(super) since: i64,
@@ -75,13 +99,21 @@ pub struct Written {
     pub(super) began: i64,
     /// Its files leave no trace either.
     pub private: bool,
-    /// What is on its way to the core. One that is asked for as the core goes away may wait for the next connection.
-    pub(super) sent: Option<Input>,
-    /// What left for the core before that went away: nobody knows whether it has it.
-    pub(super) lost: Vec<Input>,
+    /// What is on its way to the core.
+    pub(super) sent: Option<Sent>,
+    /// The same of before the core went or came back: whether it took those is not known.
+    pub(super) unheard: Vec<Sent>,
     /// Why the core would not keep it the last time.
     pub(super) refused: Option<String>,
-    /// An answer took what was here: the core gives its files only as long as they are written down.
+    /// Since when something here is with nobody else, neither the core nor the disk.
+    pub(super) alone: Option<f64>,
+    /// When the person first wrote something that was not in what went to the core last.
+    pub(super) newer: Option<f64>,
+    /// The core did not take what is here: until it does, `held` has it.
+    pub(super) is_lost: bool,
+    /// Its conversation was deleted: nobody comes back to it.
+    pub(super) is_gone: bool,
+    /// Another machine takes what was here: the core gives its files only as long as they are written down.
     pub(super) answers: bool,
 }
 
@@ -95,6 +127,7 @@ impl Written {
 
     pub fn typed(&mut self, now: f64) {
         (self.due, self.wrote) = (Some(now + PAUSE), Some(now));
+        self.newer.get_or_insert(now);
         self.points.follow(&self.text);
         if self.since == 0 {
             self.since = Time::now().0;
@@ -110,9 +143,60 @@ impl Written {
         };
     }
 
+    /// Was begun when a record says so.
+    pub(super) fn dated(&mut self, more: &Map<String, Any>, draft: Option<&Draft>) {
+        self.began = more.get(BEGAN).and_then(Any::as_i64).unwrap_or_default();
+        self.since = draft.and_then(|draft| draft.more.get(CREATED)?.as_i64()).unwrap_or_default();
+    }
+
+    /// When the disk is to have what is here, should the core not have it by then.
+    pub(super) fn for_disk(&self) -> Option<f64> {
+        self.alone.map(|since| since + ALONE)
+    }
+
+    /// Whether the disk is to have it now. A core that is away is given no file.
+    pub(super) fn is_alone(&mut self, now: f64, is_there: bool) -> bool {
+        if self.due.is_none() && self.sent.is_none() && !(is_there && self.has_flight()) {
+            self.alone = None;
+            return false;
+        }
+        self.alone.get_or_insert(now);
+        let is_long = self.for_disk().is_some_and(|due| due <= now);
+        if is_long {
+            (self.alone, self.is_lost) = (Some(now), true);
+        }
+        is_long
+    }
+
+    /// The disk has it, and the core is away: nothing more is to be done with it until one of them is back.
+    pub(super) const fn rests(&mut self) {
+        (self.alone, self.due) = (None, None);
+    }
+
+    /// The core took what went that time. What was to wait or to go with it did.
+    pub(super) fn has(&mut self, number: u64) {
+        let Some(sent) = self.sent.iter().chain(&self.unheard).find(|sent| sent.number == number) else { return };
+        self.leaving.retain(|item| sent.input.queued.iter().all(|sent| sent.id != item.id));
+        // What was written since is no newer for it.
+        if self.sent.as_ref().is_none_or(|last| last.number == number) {
+            self.alone = self.newer;
+        }
+    }
+
     /// When the person began what is here.
     pub fn began(&self) -> Option<Time> {
         (self.began != 0).then_some(Time(self.began))
+    }
+
+    /// Whether it leaves no trace, here or there.
+    pub(super) fn is_private(&self) -> bool {
+        self.private || self.base.as_ref().is_some_and(|base| base.private_mode.is_some())
+    }
+
+    /// The core forgot it, its pictures too: it is given all of it again.
+    pub(super) fn begins_anew(&mut self) {
+        (self.base, self.due) = (None, Some(0.0));
+        self.files = std::mem::take(&mut self.files).into_iter().map(File::forgotten).collect();
     }
 
     /// Whether the core said what it has of this box, be it nothing.
@@ -138,6 +222,7 @@ impl Written {
     /// Takes back what was sent and did not begin.
     pub fn cancel(&mut self) {
         self.part();
+        self.withdrawn.extend(self.queued.iter().chain(&self.leaving).map(|item| item.id.clone()));
         let waiting: Vec<_> = self.queued.drain(..).chain(self.leaving.drain(..)).collect();
         waiting.into_iter().rev().for_each(|item| self.back(item));
         self.due = Some(0.0);
@@ -145,6 +230,7 @@ impl Written {
 
     pub fn delete(&mut self) {
         self.owed.clear();
+        self.dropped.extend(self.queued.iter().chain(&self.leaving).map(|item| item.id.clone()));
         self.queued.clear();
         self.leaving.clear();
         self.clear();
@@ -188,14 +274,15 @@ impl Written {
 
     /// The same while the core is away, which has yet to be given some of it.
     pub fn can_wait(&self) -> bool {
-        let is_here = |file: &File| file.named().is_some() || file.is_waiting();
-        !self.is_empty() && !self.is_going() && self.files.iter().all(is_here)
+        let is_here = |file: &File| file.is_there() || file.is_waiting() && !file.works();
+        let is_weighed = !self.joined && !self.is_unweighed();
+        !self.is_empty() && !self.is_going() && is_weighed && self.files.iter().all(is_here)
     }
 
     /// Empties the box: what was in it, to be sent.
     pub fn leave(&mut self) -> Queued {
         let pictures = self.pictures();
-        let attachments = self.files.iter().filter_map(|file| file.named().or_else(|| file.meanwhile())).collect();
+        let attachments = self.files.iter().filter_map(File::goes_as).collect();
         self.owed.extend(self.files.drain(..).filter(File::is_kept));
         (self.due, self.instead, self.began) = (Some(0.0), None, 0);
         self.undone.clear();
@@ -218,16 +305,24 @@ impl Written {
         self.names().iter().all(|name| kept.iter().any(|file| file.asset_id == *name))
     }
 
-    /// Empties the box into an answer. Its files stay written down until [`Self::answered`].
+    /// Empties the box into an answer. All of it stays written down until it is [`freed`](Self::freed).
     pub fn answer(&mut self) -> Queued {
         let given = self.leave();
-        self.answers = !given.attachments.is_empty();
+        self.hold(&given);
         given
     }
 
-    pub fn answered(&mut self) {
+    /// The other machine has all that was here.
+    pub fn is_handed(&mut self) {
         self.answers = false;
         self.due = Some(0.0);
+    }
+
+    /// The core may not have done what went to it last: what was to go at once still is, before what is since.
+    pub(super) fn insists(&mut self) {
+        let before = self.sent.as_mut().and_then(|sent| sent.now.take());
+        let waits = |id: &String| self.queued.iter().chain(&self.leaving).any(|item| item.id == *id);
+        self.now = before.filter(waits).or(self.now.take());
     }
 
     /// Has the core send this once the conversation is free, or in the place of what runs.
@@ -270,22 +365,24 @@ impl Written {
     }
 
     /// The core has this file, or will not take it: then the prompt that waited for it is back in the box, without it.
-    pub fn settles(&mut self, number: u64, named: Option<Named>) {
+    pub fn settles(&mut self, number: u64, named: Option<(Named, Option<u64>)>) {
         if let Some(file) = self.files.iter_mut().find(|file| file.number == number) {
-            named.into_iter().for_each(|named| file.keep(named));
+            named.into_iter().for_each(|(named, bytes)| file.keep(named, bytes));
             return;
         }
-        let Some(at) = self.owed.iter().position(|file| file.number == number) else { return };
+        let is_same = |file: &File| named.as_ref().is_none_or(|(_, bytes)| file.bytes() == *bytes);
+        let at = self.owed.iter().position(|file| file.number == number && is_same(file));
+        let Some(at) = at else { return };
         let file = self.owed.remove(at);
         let is_it = |one: &Named| file.stands_for(&one.asset_id);
         let sent = self.leaving.iter_mut().chain(self.early.iter_mut().map(|early| &mut early.item));
         let Some(item) = sent.into_iter().find(|item| item.attachments.iter().any(is_it)) else { return };
-        if let Some(named) = named {
+        if let Some((named, _)) = named {
             item.attachments.iter_mut().filter(|one| is_it(one)).for_each(|one| *one = named.clone());
         } else {
             item.attachments.retain(|one| !is_it(one));
             let id = item.id.clone();
-            self.unsend(&id).into_iter().for_each(|item| self.back(item));
+            self.withdraws(&id).into_iter().for_each(|item| self.back(item));
         }
         self.due = Some(0.0);
     }
@@ -295,8 +392,14 @@ impl Written {
         self.files.iter_mut().chain(&mut self.owed).find(|file| file.number == number)
     }
 
-    pub fn has(&self, number: u64) -> bool {
+    /// Whether that one is here.
+    pub fn has_file(&self, number: u64) -> bool {
         self.files.iter().chain(&self.owed).any(|file| file.number == number)
+    }
+
+    /// Whether that one goes with what was sent, and has yet to be given.
+    pub fn is_owed(&self, number: u64) -> bool {
+        self.owed.iter().any(|file| file.number == number)
     }
 
     /// The file that a prompt names so, while the core has yet to be given it.
@@ -337,6 +440,7 @@ impl Written {
     pub fn bring(&mut self, files: Vec<File>) {
         let (count, more) = (self.pictures(), files.iter().filter(|file| file.is_picture).count());
         self.text = numbered::again(&self.text, count, |number| Some(number + more));
+        self.joined |= !self.files.is_empty() && !files.is_empty();
         drop(self.files.splice(0..0, files));
     }
 
@@ -350,18 +454,33 @@ impl Written {
         self.due = Some(0.0);
     }
 
-    /// Whether a file of it is not with the core yet.
+    /// Whether a file of it is not with the core yet, as it is to go.
     pub fn is_coming(&self) -> bool {
-        self.files.iter().any(|file| file.named().is_none())
+        self.joined || self.is_unweighed() || !self.files.iter().all(File::is_there)
     }
 
-    /// The same, without those that wait until the core is back.
+    /// Whether some of it is only here, with bytes that the core has yet to take.
+    pub(super) fn has_bytes(&self) -> bool {
+        self.files.iter().chain(&self.owed).any(File::is_kept)
+    }
+
+    /// Whether the core has yet to say that it took a file that it was given.
+    pub(super) fn has_flight(&self) -> bool {
+        self.files.iter().any(File::is_flying)
+    }
+
+    /// Whether a file is still being read here: nothing else knows of it.
+    pub(super) fn is_reading(&self) -> bool {
+        self.files.iter().any(|file| file.named().is_none() && !file.is_waiting() && !file.is_flying())
+    }
+
+    /// Whether a file has yet to be named, without those that wait until the core is back.
     pub fn is_on_its_way(&self) -> bool {
         self.files.iter().any(|file| file.named().is_none() && !file.is_waiting())
     }
 
     /// Empties the box for another machine: its text, and its files as the core here names them. Not while some of it is on
-    /// its way, or waits to be sent from here. The files stay written down until [`Self::answered`].
+    /// its way, or waits to be sent from here. The files stay written down until [`Self::is_handed`].
     pub fn hand_over(&mut self) -> Option<(String, Vec<Named>)> {
         if self.is_empty() || !self.is_free() || self.is_going() || self.is_coming() {
             return None;
@@ -405,17 +524,30 @@ impl Written {
         self.restores(&item.text, points::read(&item.more));
     }
 
-    fn drop(&mut self, id: &str) {
-        self.queued.retain(|item| item.id != id);
-        let gone = self.unsend(id).map_or_else(Vec::new, |item| item.attachments);
+    pub(super) fn drop(&mut self, id: &str) {
+        // It says so again when it forgot what it had, and is given what went before that.
+        let had = self.queued.extract_if(.., |item| item.id == id).count() > 0;
+        let gone = self.unsend(id);
+        if had || gone.is_some() {
+            self.dropped.push(id.into());
+        }
+        let gone = gone.map_or_else(Vec::new, |item| item.attachments);
         self.owed.retain(|file| !gone.iter().any(|named| file.stands_for(&named.asset_id)));
         self.due = Some(0.0);
     }
 
-    /// Takes out one that has not left, unless it is on its way.
-    pub(super) fn unsend(&mut self, id: &str) -> Option<Queued> {
-        let at = self.leaving.iter().position(|item| item.id == id).filter(|_| self.sent.is_none())?;
+    /// Takes out one that has not left, unless it is on its way. The core may say yet that it had it before it went away.
+    fn unsend(&mut self, id: &str) -> Option<Queued> {
+        let goes = self.sent.iter().flat_map(|sent| &sent.input.queued).any(|item| item.id == id);
+        let at = self.leaving.iter().position(|item| item.id == id).filter(|_| !goes)?;
         Some(self.leaving.remove(at))
+    }
+
+    /// The same for one that goes on in the box.
+    pub(super) fn withdraws(&mut self, id: &str) -> Option<Queued> {
+        let item = self.unsend(id)?;
+        self.withdrawn.push(id.into());
+        Some(item)
     }
 
     /// Puts one that waits in the place of another.
@@ -472,7 +604,12 @@ impl Written {
             && self.files.iter().all(|file| file.named().is_none() && !file.is_kept())
     }
 
-    /// Whether the box is not what the core has.
+    /// Whether the core may have something else than what is here: it never said whether it took what went before.
+    pub(super) fn is_unsure(&self) -> bool {
+        self.changed() || !self.unheard.is_empty()
+    }
+
+    /// Whether the box is not what the core last said it has.
     pub(super) fn changed(&self) -> bool {
         let none = Input::default();
         let kept = self.input().unwrap_or(&none);
@@ -492,9 +629,13 @@ impl Written {
         self.named().map(|file| file.asset_id).collect()
     }
 
-    /// Takes the files of a record in the order they have there, unless other ones were given or taken out here since:
-    /// `merges` says so. Those that are not with the core yet come after. Returns which one here is each picture of it.
-    fn gather(&mut self, now: &[Named], merges: bool) -> Vec<Option<u64>> {
+    /// Takes the files of a record in the order they have there, unless other ones were given or taken out here since the
+    /// box had those of `was`. What was given here since comes after. Returns which one here is each picture of it.
+    fn gather(&mut self, was: &[String], now: &[Named]) -> Vec<Option<u64>> {
+        let here: Vec<_> = self.files.iter().filter(|file| file.named().is_some()).collect();
+        let merges = here.len() == was.len() && here.iter().zip(was).all(|(file, id)| file.was(id));
+        let went = self.puts().flat_map(|sent| &sent.input.attachments).map(|file| &file.asset_id);
+        let known: Vec<_> = was.iter().chain(went).cloned().collect();
         let (mut gone, mut theirs) = (self.gone_with(), Vec::new());
         let order: Vec<_> = self.files.iter().map(|file| file.number).collect();
         let mut left = std::mem::take(&mut self.files);
@@ -503,8 +644,9 @@ impl Written {
                 gone.swap_remove(at);
                 None
             } else {
-                let here = left.iter().position(|file| file.is(&named.asset_id)).map(|at| left.remove(at));
-                let file = here.or_else(|| merges.then(|| File::known(named.clone())));
+                let here = left.iter().position(|file| file.was(&named.asset_id)).map(|at| left.remove(at));
+                // One that is not here any more was taken out here.
+                let file = here.or_else(|| (!known.contains(&named.asset_id)).then(|| File::known(named.clone())));
                 let number = file.as_ref().map(|file| file.number);
                 self.files.extend(file);
                 number
@@ -513,12 +655,23 @@ impl Written {
                 theirs.push(number);
             }
         }
-        if merges {
-            left.retain(|file| file.named().is_none());
-        }
+        // One that was given again, by the name that the box had it by before, was not taken out there.
+        let stays = |file: &File| file.named().is_none() || file.is_given || !was.iter().any(|id| file.was(id));
+        left.retain(stays);
         self.files.extend(left);
+        let is_there = |file: &File| now.iter().any(|named| file.is(&named.asset_id));
+        self.files.iter_mut().for_each(|file| file.is_given &= !is_there(file));
         if !merges {
-            self.files.sort_by_key(|file| order.iter().position(|number| *number == file.number));
+            // One that is new here stays behind the one that it comes after there.
+            let mut last = None;
+            let place = |file: File| {
+                let own = order.iter().position(|number| *number == file.number);
+                last = own.or(last);
+                ((last, own.is_none()), file)
+            };
+            let mut placed: Vec<_> = self.files.drain(..).map(place).collect();
+            placed.sort_by_key(|(place, _)| *place);
+            self.files.extend(placed.into_iter().map(|(_, file)| file));
         }
         theirs
     }
@@ -533,46 +686,65 @@ impl Written {
         let (before, now) =
             (self.input().unwrap_or(&empty), record.value.as_ref().map_or(&empty, |value| &value.input));
         // What this window wrote down comes back, and the box may have been emptied since: that is the last word.
-        let own = |sent: &&Input| sent.text == now.text && names(&sent.attachments) == names(&now.attachments);
-        let own = self.sent.iter().chain(&self.lost).find(own);
+        let pointed = |input: &Input| points::values(&points::read(&input.more));
+        let own = |sent: &&Sent| {
+            let Input { text, attachments, .. } = &sent.input;
+            let same = *text == now.text && names(attachments) == names(&now.attachments);
+            same && sent.revision < record.revision && pointed(&sent.input) == pointed(now)
+        };
+        let own = self.puts().find(own).map(|sent| &sent.input);
         let (was, mine) = (own.unwrap_or(before), own.is_some());
         let (as_it_was, untouched) = (now.text == was.text, self.text == was.text);
-        let same_points = points::values(self.points.all()) == points::values(&points::read(&was.more));
+        let (mut first, known) = (was.text.clone(), points::read(&was.more));
+        let same_points = points::values(self.points.all()) == points::values(&known);
         let is_in = now.text.contains(&*self.text);
-        let queued = self.waiting(&before.queued, &now.queued, own.map(|sent| &*sent.queued));
+        let mut queued = self.waiting(&before.queued, &now.queued, own.map(|sent| &*sent.queued));
         let (mut points, mut more) = (self.points.clone(), points::read(&now.more));
         let (mut ours, mut given) = (self.text.clone(), now.text.clone());
-        if names(&was.attachments) != names(&now.attachments) {
-            let merges = self.names() == names(&was.attachments);
+        let had: Vec<_> = self.files.iter().filter(|file| file.named().is_some()).map(|file| file.number).collect();
+        let is_renumbered = names(&was.attachments) != names(&now.attachments);
+        if is_renumbered {
+            let pictures =
+                names(&was.attachments.iter().filter(|file| file.kind == Kind::Image).cloned().collect::<Vec<_>>());
             let mine: Vec<_> = self.files.iter().filter(|file| file.is_picture).map(|file| file.number).collect();
-            let theirs = self.gather(&now.attachments, merges);
+            let theirs = self.gather(&names(&was.attachments), &now.attachments);
             // Each text names the pictures as they were numbered where it was written.
             ours = points.renumbered(&ours, mine.len(), |number| self.numbered(mine[number - 1]));
             given = points::renumber(&mut more, &given, theirs.len(), |number| self.numbered(theirs[number - 1]?));
+            first = points::renumber(&mut known.clone(), &first, pictures.len(), |number| {
+                let file = self.files.iter().find(|file| file.was(&pictures[number - 1]))?;
+                self.numbered(file.number)
+            });
         }
-        let text = if as_it_was {
+        let joined = if as_it_was { None } else { self.joined(&first, &ours, &given, is_renumbered) };
+        let mut is_after = false;
+        let text = match joined {
+            Some(whole) => whole,
             // Only what goes with it changed elsewhere.
-            if same_points {
-                points.clear();
-                points.before(more, &given);
+            None if as_it_was && !untouched => ours.clone(),
+            None if as_it_was || untouched || is_in => given.clone(),
+            None if self.text.contains(&now.text) => ours.clone(),
+            None => {
+                is_after = true;
+                format!("{given}\n{ours}")
             }
-            if untouched { given } else { ours }
-        } else if untouched || is_in {
+        };
+        if same_points {
             points.clear();
             points.before(more, &given);
-            given
-        } else if self.text.contains(&now.text) {
-            ours
-        } else {
-            let whole = format!("{given}\n{ours}");
+            points.follow(&text);
+        } else if is_after {
             points.follow(&ours);
-            points.before(more, &whole);
-            whole
-        };
-        // The core heard of these before it went away, and nobody heard that it had.
-        if self.sent.is_none() || !self.lost.is_empty() {
-            let heard = ids(&now.queued);
-            self.leaving.retain(|item| !heard.contains(&&*item.id));
+            points.before(more, &text);
+        } else {
+            points.join(&ours, (more, &given), &known, &text);
+        }
+        let is_there = |pin: &PreviewReference| points.all().iter().any(|one| one.id == pin.id);
+        let is_less = !is_longer(&ours, &text)
+            || had.iter().any(|number| self.files.iter().all(|file| file.number != *number))
+            || !self.points.all().iter().all(is_there);
+        if is_less {
+            self.waits_after_all(&now.queued, &mut queued);
         }
         // What this one is to begin with may have left the box since it was written down.
         if !mine && self.choice == Self::chosen(self.base.as_ref()) {
@@ -592,18 +764,51 @@ impl Written {
             (None, 0) => record.updated_at.0,
             (began, own) => began.map_or(own, |began| began.min(own)),
         };
+        let is_there = |id: &String| now.queued.iter().any(|item| item.id == *id);
+        let may_be = |id: &String| self.sent.is_some() || !self.unheard.is_empty() || is_there(id);
+        self.withdrawn.retain(may_be);
+        self.dropped.retain(may_be);
+        // The core has it, though its answer was lost on the way: it would have it twice.
+        self.leaving.retain(|item| !is_there(&item.id));
+        // Those that would take the place of an earlier one are refused from now on.
+        self.unheard.retain(|sent| sent.revision >= record.revision);
         self.base = Some(record);
-        self.lost.clear();
+    }
+
+    /// The text with what was changed here and what was changed elsewhere, both since the same one. Not once all of it
+    /// went elsewhere: what is still being written here stays whole.
+    fn joined(&self, was: &str, ours: &str, theirs: &str, is_renumbered: bool) -> Option<String> {
+        if theirs.is_empty() {
+            return None;
+        }
+        // What went from here may have been taken, and changed there since. Nobody says so: it may not lose a word. Its
+        // pictures have the numbers of then.
+        let sent = self.puts().filter(|_| !is_renumbered).map(|sent| &*sent.input.text);
+        let sent = sent.filter(|sent| is_longer(sent, theirs));
+        sent.chain([was]).filter(|was| !was.trim().is_empty()).find_map(|was| both(was, ours, theirs))
+    }
+
+    /// What went to the core and may be what it has, the last one first.
+    pub(super) fn puts(&self) -> impl Iterator<Item = &Sent> {
+        // Not one that was to take the place of an earlier one: it is refused.
+        let since = self.base.as_ref().map_or(0, |base| base.revision);
+        self.sent.iter().filter(move |sent| sent.revision >= since).chain(self.unheard.iter().rev())
     }
 
     /// The whole of what the core is to keep. A box that is empty is nothing.
     pub(super) fn value(&self, shown: Shown) -> Option<Value> {
+        (!self.is_bare()).then(|| self.valued(shown))
+    }
+
+    /// The same, with a file that the core has yet to take to say that there is something.
+    pub(super) fn value_here(&self, shown: Shown) -> Option<Value> {
+        (!self.is_bare() || self.has_flight()).then(|| self.valued(shown))
+    }
+
+    fn valued(&self, shown: Shown) -> Value {
         let kept = self.base.as_ref().and_then(|record| record.value.clone());
         let attachments = self.named().collect();
         let queued: Vec<_> = self.queued.iter().chain(&self.leaving).cloned().collect();
-        if self.is_bare() {
-            return None;
-        }
         let mut value = kept.unwrap_or_else(|| Value {
             input: Input::default(),
             draft: None,
@@ -630,7 +835,7 @@ impl Written {
             more.insert(points::FIELD.into(), points.into());
         }
         value.input = Input { text: self.whole(), attachments, queued, paused, more };
-        Some(value)
+        value
     }
 }
 

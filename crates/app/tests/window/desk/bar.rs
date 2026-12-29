@@ -80,9 +80,7 @@ fn a_person_moves_the_window_by_its_bar_and_has_its_buttons() {
     // Long enough after the click on the button, which would make it a third one.
     window.harness.run_steps(5);
     point(&mut window, EMPTY);
-    for pressed in [true, false, true, false] {
-        pointer(&mut window, EMPTY, pressed);
-    }
+    window.clicks_twice(EMPTY);
     assert!(asked(&window.harness, &ViewportCommand::Maximized(true)));
     window.harness.input_mut().viewports.entry(ViewportId::ROOT).or_default().maximized = Some(true);
     window.click("Restore");

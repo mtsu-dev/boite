@@ -39,6 +39,7 @@ impl Written {
             self.files.extend(here.map(|at| left.remove(at)).or_else(|| picture.again()));
         }
         self.files.extend(left.into_iter().filter(|file| !file.is_picture));
+        self.joined = true;
         true
     }
 }

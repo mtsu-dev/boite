@@ -397,7 +397,7 @@ impl Kept {
 }
 
 /// Reads a file that another program may hold for a moment, as an antivirus does with one that just changed.
-fn patient<T>(read: impl Fn() -> io::Result<T>) -> io::Result<T> {
+pub fn patient<T>(read: impl Fn() -> io::Result<T>) -> io::Result<T> {
     // No other program is at the storage of a page, which has no other thread to wait on.
     if cfg!(target_arch = "wasm32") {
         return read();

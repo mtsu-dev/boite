@@ -128,7 +128,7 @@ impl App {
     /// Asks the core in front for the next file: it alone has it, and the other one needs it before the prompt leaves.
     fn fetch(&mut self, handed: Handed) {
         let Some((_, file)) = handed.left.first() else {
-            return self.composer.drafts.of(handed.from.1).answered();
+            return self.composer.drafts.of(handed.from.1).is_handed();
         };
         self.link.try_ask::<AssetGet>(Asset { asset_id: file.asset_id.clone() }, move |answer| {
             News::Then(Box::new(Order::Handed(handed.into(), answer.map_err(|problem| problem.message))))

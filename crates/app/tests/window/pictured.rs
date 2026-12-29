@@ -1,8 +1,10 @@
 //! The pictures that go with a prompt, from the box to the message, and what comes instead of a person.
 
 use super::{Core, Window};
+use api::{ThreadId, messages, threads};
 use egui::{ColorImage, Event, Key, Modifiers, Rect, accesskit::Role};
 use egui_kittest::kittest::{self, NodeT, Queryable};
+use serde_json::{from_value, json};
 use std::sync::Arc;
 
 /// Pastes a picture of this size.
@@ -106,6 +108,102 @@ fn pictures_are_sent_on_a_line_and_each_opens() {
     window.hit("the name of the second", |window| window.query_all(named()).next().map(|name| name.rect()));
     window.see("300 × 900");
     window.see("2 of 3");
+}
+
+/// Pastes a picture of a screen that weighs a lot however it is written: each small square has its own color.
+fn paste_heavy(window: &mut Window, seed: u32) {
+    let ([width, height], square) = ([1600, 1000], 2);
+    let mut last = 0x9e37_79b9_u32 ^ seed;
+    let colors: Vec<_> = std::iter::repeat_with(|| {
+        last ^= last << 13;
+        last ^= last >> 17;
+        last ^= last << 5;
+        let [red, green, blue, _] = last.to_le_bytes();
+        egui::Color32::from_rgb(red, green, blue)
+    })
+    .take(width / square * height / square)
+    .collect();
+    let pixels = (0..width * height).map(|at| colors[at / width / square * (width / square) + at % width / square]);
+    let picture = ColorImage::new([width, height], pixels.collect());
+    window.harness.event(Event::PasteImage(Arc::new(picture)));
+    window.harness.step();
+}
+
+/// How many pictures the agent that repeats was given with each prompt of this conversation that had some.
+fn given(core: &Core, thread: ThreadId) -> Vec<usize> {
+    let asked = from_value(json!({ "threadId": thread, "from": 0, "limit": 100 })).unwrap();
+    let page = core.runtime.block_on(core.client.call::<messages::List>(&asked)).unwrap();
+    let said = serde_json::to_value(page).unwrap()["messages"].as_array().unwrap().clone();
+    let counts = said.iter().map(|message| message.to_string().matches("[image image/").count());
+    counts.filter(|count| *count > 0).collect()
+}
+
+#[test]
+fn pictures_that_are_too_heavy_together_are_made_lighter_and_go() {
+    let Some(core) = Core::paced("heavy", 0) else { return };
+    // The first ones are for the one that is not in view any more.
+    let boxes = [("With pictures", 10), ("Elsewhere", 1)];
+    let threads = boxes.map(|(title, count)| (core.conversation(title, &format!("Ready {title}")), count));
+    let mut window = core.window();
+    for (title, count) in boxes {
+        window.click(title);
+        window.see(&format!("Ready {title}"));
+        window.gone("Stop");
+        puts(&mut window, "See");
+        (0..count).for_each(|seed| paste_heavy(&mut window, seed));
+        // Nobody waits for them, nor stays there until they are gone.
+        window.key(Modifiers::NONE, Key::Enter);
+        assert!(boxed(&window).starts_with("See [Image 1]"), "they are not read yet");
+    }
+    for (thread, count) in threads {
+        window.until("all of them with the agent", |window| {
+            let says = |words| window.query_all_by_label_contains(words).next().is_some();
+            assert!(!says("one turn may carry"), "the core refused them");
+            given(&core, thread).last() == Some(&(count as usize))
+        });
+    }
+    window.wait();
+    threads.into_iter().for_each(|(thread, count)| assert_eq!(given(&core, thread), [count as usize], "it went once"));
+}
+
+#[test]
+fn a_window_that_closes_while_its_pictures_are_made_lighter_keeps_them() {
+    let Some(core) = Core::paced("heavy-closed", 0) else { return };
+    core.conversation("With pictures", "Ready");
+    let mut window = core.window();
+    window.click("With pictures");
+    window.see("Ready");
+    window.gone("Stop");
+    let count = 10;
+    (0..count).for_each(|seed| paste_heavy(&mut window, seed));
+    window.leaves();
+    let mut window = core.window();
+    (1..=count as usize).for_each(|number| kept(&mut window, number));
+    // They are as heavy as they were given: they are made lighter now, and go.
+    window.at_the_box();
+    window.key(Modifiers::NONE, Key::Enter);
+    window.until("all of them with the agent", |window| {
+        let mut said = window.query_all_by_role(Role::Label).filter_map(|label| label.accesskit_node().value());
+        said.any(|said| said.matches("[image image/").count() == count as usize)
+    });
+}
+
+#[test]
+fn a_conversation_begins_though_the_window_hides_while_its_picture_is_read() {
+    let Some(core) = Core::paced("heavy-hidden", 0) else { return };
+    let mut window = core.window();
+    window.see("Project: Drafts");
+    window.at_the_box();
+    puts(&mut window, "See");
+    (0..2).for_each(|seed| paste_heavy(&mut window, seed));
+    window.key(Modifiers::NONE, Key::Enter);
+    assert!(boxed(&window).starts_with("See [Image 1]"), "they are not read yet");
+    let begun = || {
+        let all = core.does::<threads::List>(json!({})).read().unwrap();
+        all.iter().map(|thread| thread.id).collect::<Vec<_>>()
+    };
+    window
+        .hides_until("the pictures with the agent", || matches!(begun()[..], [thread] if given(&core, thread) == [2]));
 }
 
 #[test]

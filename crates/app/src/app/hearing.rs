@@ -32,9 +32,6 @@ use api::{
 use client::Told;
 use egui::Context;
 
-/// When the core is given again what it was too busy for, in seconds.
-const AGAIN: f64 = 3.0;
-
 impl App {
     pub(super) fn hear(&mut self, ctx: &Context, news: News) {
         match news {
@@ -175,7 +172,7 @@ impl App {
                 self.composer.not_answered(asked, given);
                 self.store.problems.say(reason);
             }
-            News::Answered(shown) => self.composer.drafts.of(shown).answered(),
+            News::Answered(shown, id) => drop(self.composer.drafts.of(shown).freed(&id)),
             News::NotSentAgain(thread, prompt, files, reason) => {
                 self.give_back(ctx, Shown::Thread(thread), prompt, files);
                 self.store.problems.say(reason);
@@ -195,8 +192,8 @@ impl App {
                 }
             }
 
-            News::Opened(open) => drop(self.opened(open)),
-            News::Stood(open) => self.stood_open(open),
+            News::Opened(open) => drop(self.opened(ctx, open)),
+            News::Stood(open) => self.stood_open(ctx, open),
             News::Held(held) => {
                 self.composer.held(&self.link, held);
                 self.shown = self.composer.drafts.named(self.shown);
@@ -208,8 +205,8 @@ impl App {
             }
             News::Turned(thread) if self.shown == Shown::Thread(thread) => self.open(thread, None),
             News::TakenBack(open, prompt, files) => self.taken_back(ctx, open, prompt, files),
-            News::Replaced(thread, message, prompt, answer) => self.replaced(thread, message, *prompt, answer),
-            News::Again(open, prompt, files) => self.again(open, prompt, files),
+            News::Replaced(thread, message, prompt, answer) => self.replaced(ctx, thread, message, *prompt, answer),
+            News::Again(open, prompt, files) => self.again(ctx, open, prompt, files),
             News::Stirred(thread) if self.shown == Shown::Thread(thread) => {
                 self.panel.again();
                 self.team(thread);
@@ -222,10 +219,6 @@ impl App {
             }
 
             News::Box(heard) => {
-                // Once it is away, all of it goes when it is back.
-                if heard.is_later() && self.store.connected {
-                    self.composer.again = Some(ctx.input(|input| input.time) + AGAIN);
-                }
                 let problem = self.composer.hear(ctx, (&self.link, self.store.connected), *heard);
                 problem.into_iter().for_each(|why| self.store.problems.say(why));
                 self.shown = self.composer.drafts.named(self.shown);
@@ -355,8 +348,7 @@ impl App {
         self.name_machine(&core);
         self.store.connected(core);
         self.stood();
-        self.composer.drafts.again();
-        self.composer.gives_files(&self.link);
+        self.composer.again(&self.link);
         self.panel.again();
         self.drawer.again();
         self.store.shells.again(&self.link);
@@ -497,7 +489,10 @@ impl App {
             }
         }
         if let Some((_, prompt)) = prompt {
+            let private = self.is_private(shown);
             let written = self.composer.drafts.of(shown);
+            // Nobody may see it before it goes.
+            written.private = private;
             written.goes(prompt.id.clone(), None);
             written.send(prompt, false);
         }

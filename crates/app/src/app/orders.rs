@@ -27,7 +27,6 @@ use crate::{
     runs::Fold,
     search::Sought,
     secret,
-    sending::Place,
     shown::{Want, Which, Word, film},
     sidebar::prompt::Prompt,
     store::{Change, News, Request, Said},
@@ -55,7 +54,7 @@ use api::{
 };
 use egui::Context;
 use serde_json::Value;
-use std::{mem, sync::Arc};
+use std::mem;
 
 /// What a person asked for, wherever they did.
 #[derive(Clone, Debug)]
@@ -111,8 +110,6 @@ pub enum Order {
     Mention(String),
     /// Writes something under what is being written.
     Write(String),
-    /// Gives the core again a file that came back in a box.
-    Resend(Place, Arc<Attachment>),
     TakeOut(u64),
     Waiting(Wish),
     /// Looks for the files of a project.
@@ -312,7 +309,6 @@ impl App {
             Order::People(wish) => self.contacts(ctx, wish),
             Order::Files { folder } => self.composer.choose(&self.link, self.shown, folder),
             Order::Attach(given) => self.composer.attach(ctx, &self.link, self.shown, given),
-            Order::Resend(place, file) => self.composer.resend(&self.link, place, Attachment::clone(&file)),
             Order::TakeOut(number) => self.composer.take_out(ctx, number),
             Order::Waiting(wish) => self.composer.drafts.of(self.shown).grant(wish),
             Order::Find(project, query) => Composer::find(&self.link, project, query),

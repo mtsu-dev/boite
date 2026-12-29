@@ -13,5 +13,8 @@ pub fn write_own(path: &Path, bytes: &[u8]) -> Result<()> {
     file.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
-    file.open(path)?.write_all(bytes)
+    let mut file = file.open(path)?;
+    file.write_all(bytes)?;
+    // What takes its name next is there after a power cut too.
+    if cfg!(test) { Ok(()) } else { file.sync_all() }
 }

@@ -3,6 +3,7 @@
 use super::{
     Core, STUCK, Window, commands,
     composer::{give, throw},
+    kept::Road,
 };
 use api::{
     branches::Fork,
@@ -176,11 +177,11 @@ fn a_picture_that_was_just_given_is_there_after_the_window_closes() {
 }
 
 #[test]
-fn a_box_that_the_core_refuses_says_so() {
-    let Some(core) = Core::start("unlost-refused") else { return };
+fn what_is_written_beside_pictures_that_are_too_heavy_is_kept() {
+    let Some(core) = Core::start("unlost-heavy") else { return };
     core.conversation("Heavy", "Ready");
-    // Each may go, and not the three of them.
-    let names = ["one.png", "two.png", "three.png"];
+    // Each may go, and not the three of them. What moves cannot be made lighter.
+    let names = ["one.gif", "two.gif", "three.gif"];
     for (shade, name) in (0..).zip(names) {
         let file = core.folder.join("site").join(name);
         image::RgbImage::from_pixel(20, 20, image::Rgb([shade; 3])).save(&file).unwrap();
@@ -192,9 +193,92 @@ fn a_box_that_the_core_refuses_says_so() {
     window.gone("Stop");
     names.into_iter().for_each(|name| give(&mut window, &core, name));
     types(&mut window, "Read them");
-    window.see("the attachments weigh");
     // Each picture came with its name.
-    holds(&mut window, "[Image 1] [Image 2] [Image 3] Read them");
+    let whole = "[Image 1] [Image 2] [Image 3] Read them";
+    holds(&mut window, whole);
+    // The text is there before the last picture, and nothing goes without them all.
+    let files = |record: serde_json::Value| record["value"]["input"]["attachments"].as_array().map_or(0, Vec::len);
+    let start = Instant::now();
+    while files(kept(&core, &mut window, whole)) < names.len() {
+        assert!(start.elapsed() < STUCK, "not every picture went");
+    }
+    // It is no less there once the core said why it does not go.
+    window.key(Modifiers::NONE, Key::Enter);
+    window.see("the attachments weigh");
+    holds(&mut window, whole);
+    window.leaves();
+    let mut window = core.window();
+    names.into_iter().for_each(|name| window.see(&format!("Remove {name}")));
+    holds(&mut window, whole);
+}
+
+#[test]
+fn what_the_core_never_had_is_there_when_the_window_opens_again() {
+    let Some(core) = Core::start("unlost-away") else { return };
+    core.conversation("Far away", "Ready");
+    let road = Road::of(&core);
+    let mut window = core.window();
+    window.click("Far away");
+    window.see("Ready");
+    window.gone("Stop");
+    types(&mut window, "Begun");
+    kept(&core, &mut window, "Begun");
+    road.part();
+    types(&mut window, " and a long thought");
+    let file = core.folder.join("data/machines/home/unsent.json");
+    window.until("the text on the disk", |_| file.exists());
+    // Nothing tells this one that it goes.
+    drop(window);
+
+    road.join();
+    let mut window = core.window();
+    holds(&mut window, "Begun and a long thought");
+    kept(&core, &mut window, "Begun and a long thought");
+    window.until("the end of the file", |_| !file.exists());
+}
+
+#[test]
+fn what_is_written_as_the_window_hides_is_kept() {
+    let Some(core) = Core::start("unlost-hidden") else { return };
+    core.conversation("Hidden", "Ready");
+    let road = Road::of(&core);
+    let mut window = core.window();
+    window.click("Hidden");
+    window.see("Ready");
+    window.gone("Stop");
+    types(&mut window, "Begun");
+    let has = |record: &Record| record.value.as_ref().is_some_and(|value| value.input.text == "Begun");
+    let records = || core.does::<List>(json!({})).read().unwrap();
+    window.hides_until("the text in the core", || records().iter().any(has));
+    // It is shown again, and the core is away as it hides once more.
+    window.wait();
+    road.part();
+    types(&mut window, " and a long thought");
+    let file = core.folder.join("data/machines/home/unsent.json");
+    window.hides_until("the text on the disk", || file.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_core_that_stands_still_was_given_is_there_when_the_window_opens_again() {
+    let Some(core) = Core::start("unlost-still") else { return };
+    core.conversation("Still", "Ready");
+    let mut window = core.window();
+    window.click("Still");
+    window.see("Ready");
+    window.gone("Stop");
+    types(&mut window, "Begun");
+    kept(&core, &mut window, "Begun");
+    super::voice::holds(&core, "-STOP");
+    types(&mut window, " and a long thought");
+    let file = core.folder.join("data/machines/home/unsent.json");
+    window.until("the text on the disk", |_| file.exists());
+    drop(window);
+    super::voice::holds(&core, "-CONT");
+    let mut window = core.window();
+    holds(&mut window, "Begun and a long thought");
+    kept(&core, &mut window, "Begun and a long thought");
+    window.until("the end of the file", |_| !file.exists());
 }
 
 #[test]

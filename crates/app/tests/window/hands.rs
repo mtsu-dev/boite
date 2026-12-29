@@ -4,7 +4,7 @@
 use super::Core;
 use super::{STUCK, Window};
 use app::App;
-use egui::{Event, Key, Modifiers, PointerButton, Rect, accesskit::Role};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, accesskit::Role};
 use egui_kittest::{
     Harness,
     kittest::{self, Queryable},
@@ -56,6 +56,27 @@ impl Window<'_> {
         while start.elapsed() < Duration::from_secs(1) {
             let _ = self.woken.recv_timeout(Duration::from_millis(50));
             self.harness.step();
+        }
+    }
+
+    /// Lives as one that is minimized does: nothing is drawn, and it wakes when it asked to.
+    #[track_caller]
+    pub(super) fn hides_until(&mut self, what: &str, done: impl Fn() -> bool) {
+        let ctx = self.harness.ctx.clone();
+        let mut input = egui::RawInput::default();
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().minimized = Some(true);
+        let mut frame = eframe::Frame::_new_kittest();
+        let start = Instant::now();
+        let mut next = Some(start);
+        while !done() {
+            assert!(start.elapsed() < STUCK, "{what} never came");
+            if let Ok(after) = self.woken.recv_timeout(Duration::from_millis(50)) {
+                next = next.into_iter().chain(Instant::now().checked_add(after)).min();
+            }
+            if next.take_if(|at| *at <= Instant::now()).is_some() {
+                let app = self.harness.state_mut();
+                drop(ctx.run_logic(&input, |ctx| eframe::App::logic(app, ctx, &mut frame)));
+            }
         }
     }
 
@@ -119,6 +140,19 @@ impl Window<'_> {
             self.harness.event(Event::PointerButton { pos, button, pressed, modifiers });
         }
         self.harness.step();
+    }
+
+    /// Clicks there two times in a row. A frame that egui draws again at once counts as one more for the clock of a test,
+    /// and would put the clicks too far from each other: each has its own time.
+    pub(super) fn clicks_twice(&mut self, pos: Pos2) {
+        let start = self.harness.ctx.input(|input| input.time);
+        for (nth, pressed) in (1_i32..).zip([true, false, true, false]) {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            self.harness.event(Event::PointerButton { pos, button, pressed, modifiers });
+            self.harness.input_mut().time = Some(start + 0.05 * f64::from(nth));
+            self.harness.step();
+        }
+        self.harness.input_mut().time = None;
     }
 
     /// A key asks for no frame by itself here.

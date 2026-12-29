@@ -1,5 +1,6 @@
 //! What a session was told of all that Boite says, by an agent that takes it with a prompt alone. The session keeps it, so
-//! each part comes again only once it changed, or when the turn that brought it did not come to its end.
+//! each part comes again only once it changed, or when the turn that brought it did not come to its end. One that is told
+//! as its process starts hears in a prompt what changed since, as long as that process is kept for what it left running.
 
 use super::{Part, parts};
 use crate::{
@@ -7,13 +8,14 @@ use crate::{
     error::Result,
     store::{Document, Tx},
     token,
+    turns::Run,
 };
-use agents::Protocol;
 use api::{
     ThreadId, TurnId,
     threads::Thread,
     turns::{Turn, TurnStatus},
 };
+use host::ChildId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -22,6 +24,8 @@ use std::collections::BTreeMap;
 #[serde(default)]
 struct Told {
     generation: u64,
+    /// The process that was started with the rest, for an agent that is told as it starts.
+    child: Option<ChildId>,
     parts: BTreeMap<Part, Held>,
     /// Until its first prompt here says which of our words it stands for.
     former: Option<Former>,
@@ -64,20 +68,23 @@ impl Former {
 
 /// What a turn has to tell its session, if the agent takes it nowhere else.
 pub(super) fn given(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<String> {
-    let protocol = tx.app.providers.get(&thread.provider_id)?.protocol;
-    if protocol.is_none_or(Protocol::takes_instructions) {
+    let Some(protocol) = tx.app.providers.get(&thread.provider_id)?.protocol else { return Ok(String::new()) };
+    let started = if protocol.takes_instructions() { Run::kept(tx, thread.id)? } else { None };
+    if protocol.takes_instructions() && started.is_none() {
+        // The next process is started with all of it.
         return Ok(String::new());
     }
-    let (mut told, generation) = (Told::of(tx, thread.id)?, thread.session_generation);
-    if thread.session_id.is_none() || told.generation != generation {
-        told = Told { generation, ..Told::default() };
+    let ((child, words), generation) = (started.unzip(), thread.session_generation);
+    let mut told = Told::of(tx, thread.id)?;
+    if thread.session_id.is_none() || told.generation != generation || told.child != child {
+        told = Told { generation, child, ..Told::default() };
     }
     let (former, mut given) = (told.former.take(), String::new());
     for (part, text) in parts(tx.app, tx, thread)? {
         let hash = token::hash(&text);
         let is_there = match told.parts.get(&part) {
             Some(held) => held.hash == hash && is_kept(tx, held)?,
-            None => false,
+            None => words.as_ref().is_some_and(|words| words.contains(&text)),
         };
         if text.is_empty() || is_there {
             continue;

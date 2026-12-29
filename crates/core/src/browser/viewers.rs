@@ -20,6 +20,7 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use std::{
     collections::{HashMap, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
+    sync::{Arc, atomic::AtomicU64},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -80,6 +81,11 @@ impl Aim {
         Some(Self { tab, document, moves, shown, width, height })
     }
 
+    /// Where its page was.
+    pub const fn place(&self) -> (u64, u64) {
+        (self.document, self.moves)
+    }
+
     /// What a client is told of it before its pictures.
     pub fn page(&self, held: &Held, drawn: u64) -> browser::Page {
         let page = held.tab.page();
@@ -103,6 +109,9 @@ pub struct Viewers(pub HashMap<(ClientId, ThreadId), Viewer>);
 pub struct Viewer {
     /// Its last stream: an earlier one ends.
     pub stream: watch::Sender<String>,
+    /// How many pages its streams told it of. Two of them never have the same name: what is done in a page that shows
+    /// would be of one from before.
+    pub told: Arc<AtomicU64>,
     asked: Option<Instant>,
     /// The pages it was shown before, and when another took the place of each.
     before: VecDeque<(String, Instant)>,
@@ -138,7 +147,7 @@ pub fn admit(app: &'static App, client: ClientId, thread: ThreadId) -> Result<()
         }
         viewers.0.insert(
             (client, thread),
-            Viewer { stream: watch::Sender::default(), asked: None, before: VecDeque::new() },
+            Viewer { stream: watch::Sender::default(), told: Arc::default(), asked: None, before: VecDeque::new() },
         );
     }
     Ok(())
@@ -212,7 +221,8 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, mut input }: InputPa
     admit(app, client, thread_id)?;
     let (viewer, done) = ((client, thread_id), InputAnswer { ok: true, picker: None });
     let is_up = matches!(input, Gesture::Pointer { action: PointerAction::Up, .. });
-    let Some((aim, held)) = aimed(app, viewer, &frame_id)? else {
+    let is_of_tab = is_of_tab(&input);
+    let Some((aim, held)) = aimed(app, viewer, &frame_id, is_of_tab)? else {
         // The link of a viewer may stall while they drag: the page is let go of all the same.
         let press = if is_up { app.browsers.presses.lock().lift(viewer) } else { None };
         let Some(press) = press else {
@@ -242,27 +252,10 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, mut input }: InputPa
         let page = held.tab.page();
         page.document == aim.document && (is_written || page.moves == aim.moves)
     };
-    // What is about the tab and not about a place in its page is done whatever it shows.
-    let anywhere = matches!(
-        input,
-        Gesture::Viewport { .. }
-            | Gesture::ResetViewport
-            | Gesture::Navigate { .. }
-            | Gesture::History { .. }
-            | Gesture::Reload
-            | Gesture::Pointer { action: PointerAction::Up, .. }
-    );
-    if !there && !anywhere {
+    if !there && !is_of_tab && !is_up {
         refuse!({ "says": "page-changed" }, "the page changed; wait for a fresh frame before interacting");
     }
-    if matches!(
-        input,
-        Gesture::Viewport { .. }
-            | Gesture::ResetViewport
-            | Gesture::Navigate { .. }
-            | Gesture::History { .. }
-            | Gesture::Reload
-    ) {
+    if is_of_tab {
         held.tab.show_again();
     }
     let picker = held.tab.gesture(&input, aim.width, aim.height).await.map_err(failed)?;
@@ -270,13 +263,31 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, mut input }: InputPa
     Ok(InputAnswer { ok: true, picker })
 }
 
-/// The page of a picture, while what is done in that picture still counts.
-fn aimed(app: &'static App, (client, thread): (ClientId, ThreadId), id: &str) -> Result<Option<(Aim, Held)>> {
-    let is_past = app.browsers.viewers.lock().is_past(client, thread, id);
+/// The page of a picture, while what is done in that picture still counts. What is about its tab always does.
+fn aimed(
+    app: &'static App,
+    (client, thread): (ClientId, ThreadId),
+    id: &str,
+    is_of_tab: bool,
+) -> Result<Option<(Aim, Held)>> {
+    let is_past = !is_of_tab && app.browsers.viewers.lock().is_past(client, thread, id);
     let Some(aim) = Aim::read(id).filter(|_| !is_past) else { return Ok(None) };
     let held = app.browsers.held(thread, Some(&aim.tab))?;
-    let is_shown = held.tab.page().shown == aim.shown;
+    let is_shown = is_of_tab || held.tab.page().shown == aim.shown;
     Ok(is_shown.then_some((aim, held)))
+}
+
+/// Whether it is about the tab and not about a place in its page: it is done whatever the page shows, and however old
+/// the picture is that the person had before them.
+fn is_of_tab(input: &Gesture) -> bool {
+    matches!(
+        input,
+        Gesture::Viewport { .. }
+            | Gesture::ResetViewport
+            | Gesture::Navigate { .. }
+            | Gesture::History { .. }
+            | Gesture::Reload
+    )
 }
 
 /// The size of the picture that a point is in.
@@ -305,7 +316,7 @@ async fn selection(
     SelectionParams { thread_id, frame_id }: SelectionParams,
 ) -> Result<SelectionAnswer> {
     admit(app, client, thread_id)?;
-    let aimed = aimed(app, (client, thread_id), &frame_id)?;
+    let aimed = aimed(app, (client, thread_id), &frame_id, false)?;
     let Some((_, held)) = aimed else { refuse!({ "says": "page-stale" }, "refresh the live browser before copying") };
     timeout(FIRST, held.tab.selection()).await.map_err(anyhow::Error::from)?.map_err(failed)
 }

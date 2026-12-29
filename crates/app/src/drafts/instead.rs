@@ -38,6 +38,7 @@ impl Written {
 
     fn wait_again(&mut self, instead: Option<Instead>) {
         if let Some(Instead::Waiting(at, item)) = instead {
+            self.withdrawn.retain(|id| *id != item.id);
             self.queued.insert(at.min(self.queued.len()), *item);
             self.due = Some(0.0);
         }
@@ -48,8 +49,9 @@ impl Written {
         self.part();
         let queued = self.queued.iter().position(|item| item.id == id);
         let found = queued.map(|at| (at, self.queued.remove(at)));
+        self.withdrawn.extend(found.iter().map(|(_, item)| item.id.clone()));
         // The core may not have heard of it yet: it is the last of them there.
-        if let Some((at, item)) = found.or_else(|| Some((self.queued.len(), self.unsend(id)?))) {
+        if let Some((at, item)) = found.or_else(|| Some((self.queued.len(), self.withdraws(id)?))) {
             let blank = self.is_empty() && !self.is_going();
             let kept = Box::new(item.clone());
             self.back(item);
@@ -98,12 +100,10 @@ impl Written {
         if !self.is_going() {
             let brought = mem::take(&mut self.brought);
             let instead = self.instead.take();
-            let theirs = |file: &File| match (&instead, file.named()) {
-                (Some(Instead::Sent(..)), _) => brought.contains(&file.number),
-                (Some(Instead::Waiting(_, item)), Some(named)) => {
-                    item.attachments.iter().any(|file| file.asset_id == named.asset_id)
-                }
-                _ => false,
+            let theirs = |file: &File| match &instead {
+                Some(Instead::Sent(..)) => brought.contains(&file.number),
+                Some(Instead::Waiting(_, item)) => item.attachments.iter().any(|one| file.was(&one.asset_id)),
+                None => false,
             };
             self.files.retain(|file| !theirs(file));
             self.wait_again(instead);

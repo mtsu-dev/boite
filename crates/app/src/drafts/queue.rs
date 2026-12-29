@@ -2,6 +2,7 @@
 
 use super::written::{Written, failure};
 use api::composer::Queued;
+use std::mem;
 
 pub(super) fn ids(queued: &[Queued]) -> Vec<&str> {
     queued.iter().map(|item| &*item.id).collect()
@@ -16,15 +17,30 @@ impl Written {
     /// what comes back.
     pub(super) fn waiting(&self, was: &[Queued], now: &[Queued], own: Option<&[Queued]>) -> Vec<Queued> {
         let has = |list: &[Queued], item: &Queued| list.iter().any(|one| one.id == item.id);
+        // The person may have taken one back before the core had it.
+        let is_wanted = |item: &&Queued| !self.withdrawn.contains(&item.id) && !self.dropped.contains(&item.id);
         // One that was in the box as that left, and was put here again since: the core has yet to hear of it.
         let again = |item: &Queued| own.is_some_and(|sent| ids(sent) == ids(now) && !has(sent, item));
         if !self.queued.iter().any(again) && ids(&self.queued) == ids(was) && failed(&self.queued) == failed(was) {
-            return now.to_vec();
+            return now.iter().filter(is_wanted).cloned().collect();
         }
         // Those that left were sent, but for one put back here that the core never had. The new ones are after.
-        let gone = |item: &Queued| self.sent.as_ref().is_some_and(|sent| has(&sent.queued, item));
+        let gone = |item: &Queued| self.puts().any(|sent| has(&sent.input.queued, item));
         let stays = |item: &&Queued| has(now, item) || again(item) || !has(was, item) && !gone(item);
         let here = self.queued.iter().filter(stays);
-        here.chain(now.iter().filter(|item| !has(was, item) && !has(&self.queued, item))).cloned().collect()
+        let new = now.iter().filter(|item| !has(was, item) && !has(&self.queued, item)).filter(is_wanted);
+        here.chain(new).cloned().collect()
+    }
+
+    /// Some of what is in the box left it elsewhere: what was taken back here and sent there may only be in what waits.
+    pub(super) fn waits_after_all(&mut self, now: &[Queued], queued: &mut Vec<Queued>) {
+        let (gone, stays): (Vec<_>, Vec<_>) =
+            mem::take(&mut self.withdrawn).into_iter().partition(|id| now.iter().any(|item| item.id == *id));
+        self.withdrawn = stays;
+        if gone.is_empty() {
+            return;
+        }
+        queued.extend(now.iter().filter(|item| gone.contains(&item.id)).cloned());
+        queued.sort_by_key(|item| now.iter().position(|one| one.id == item.id).unwrap_or(usize::MAX));
     }
 }

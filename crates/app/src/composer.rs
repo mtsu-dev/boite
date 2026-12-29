@@ -12,6 +12,7 @@ mod ghost;
 mod mention;
 mod pictured;
 mod pins;
+mod pressed;
 mod question;
 mod recall;
 
@@ -34,6 +35,7 @@ use crate::{
     motion, ongoing, over,
     panel::dropped,
     phone, secret,
+    sending::Late,
     sheet::{Look, press},
     spell::Spell,
     stopped,
@@ -51,8 +53,10 @@ use cold::Cold;
 use egui::{Color32, Context, Event, ImeEvent, Key, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use field::{hint, lit, reading, write};
 use pictured::Clip;
+use pressed::Pressed;
 use recall::Walk;
-use std::{collections::HashSet, mem, time::Duration};
+use std::{collections::HashSet, mem};
+use web_time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct Composer {
@@ -88,10 +92,20 @@ pub struct Composer {
     /// Where the card of a question was the last time.
     card: Option<Rect>,
     walk: Option<Walk>,
-    /// When to give the core again what it was too busy for.
-    pub again: Option<f64>,
     /// Given ones that are still being read for their files.
     pub folders: usize,
+    /// What the clock of the window says since when.
+    pub drawn: Option<(f64, Instant)>,
+    /// What the core went away before.
+    pub late: Vec<Late>,
+    /// When a core that is there is asked for them again.
+    pub later: Option<f64>,
+    /// The window goes: the files are given as they are.
+    pub leaves: bool,
+    /// The prompts that go once their files are with the core.
+    pressed: Vec<Pressed>,
+    /// Whose box is in view.
+    pub viewed: Option<Shown>,
     /// What was copied out of a box with its pictures.
     clip: Option<Clip>,
     /// The file whose name the pointer is over.
@@ -106,6 +120,8 @@ pub struct Composer {
     pub landed: bool,
     /// The keyboard comes here once the box is in view: what lies over it takes a frame to go.
     pub called: bool,
+    /// Another key asks for what Enter does.
+    pub enters: bool,
     /// What the box and what is above it needed the last time: the conversation ends there.
     pub height: f32,
     /// The card of a call that waits is out of sight.
@@ -153,6 +169,10 @@ impl Composer {
     pub fn trade(&mut self, other: &mut Self) {
         mem::swap(&mut self.drafts, &mut other.drafts);
         mem::swap(&mut self.folders, &mut other.folders);
+        mem::swap(&mut self.late, &mut other.late);
+        mem::swap(&mut self.later, &mut other.later);
+        mem::swap(&mut self.pressed, &mut other.pressed);
+        mem::swap(&mut self.viewed, &mut other.viewed);
         mem::swap(&mut self.asked, &mut other.asked);
         mem::swap(&mut self.secret, &mut other.secret);
         mem::swap(&mut self.aside, &mut other.aside);
@@ -211,6 +231,7 @@ impl Composer {
         let View { set, store, shown, .. } = *view;
         let theme = set.theme;
         let thread = store.open.as_ref().map(|open| open.thread).filter(|thread| Shown::Thread(*thread) == shown);
+        let enters = self.enters;
         if mem::take(&mut self.called) {
             ui.memory_mut(|memory| memory.request_focus(field()));
         }
@@ -322,6 +343,7 @@ impl Composer {
         orders.extend(files::show(ui, view, (files, unfolded), places.files, self.lit));
         pins::show(ui, view, &self.drafts.of(shown).points, places.files, orders);
         let entered = self.text(ui, view, asked, &places, orders);
+        self.viewed = Some(shown);
         heard.into_iter().for_each(|heard| heard.draw(ui, places.heard));
         let end = places.end;
         let speak = voice::button(ui, view, (self.voice.as_ref(), &self.ear), end - vec2(send, 0.0), orders);
@@ -332,7 +354,7 @@ impl Composer {
         if busy {
             round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), false);
         } else {
-            self.act(ui, view, asked, (end, entered), orders);
+            self.act(ui, view, asked, (end, entered || enters), orders);
         }
         self.asks(ui, view, orders);
         self.seen.take_if(|seen| !seen.show(ui, view));
@@ -453,7 +475,6 @@ impl Composer {
         let (entered, drawn) =
             write(ui, view.set, at.text, (((view.seat, view.shown), &mut written.text), points, hint, tab));
         self.wholes(ui.ctx(), view.shown, typed);
-        orders.extend(self.asks_again(view.shown));
         orders.extend(self.points(ui, view.set.theme, view.shown, &drawn));
         let written = self.drafts.of(view.shown);
         let entered = entered && !composed;

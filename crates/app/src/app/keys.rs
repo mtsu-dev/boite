@@ -271,22 +271,33 @@ impl App {
 
     /// Sends what is written, and begins another conversation in the same project.
     fn send_and_go(&mut self, ctx: &Context) -> Option<()> {
-        // One that is private is erased when it is left: it is sent as by Enter, and stays on screen.
-        let leaves = !self.is_private(self.shown);
+        if self.composer.cold.is_some() || self.late.is_on() {
+            return None;
+        }
+        // One that is private is erased when it is left. An answer or a command is not work to leave behind either.
+        let set = Setter { ctx, theme: &Theme::of(ctx), words: self.words };
+        if self.is_private(self.shown) || !self.composer.is_prompt(&self.view(&set)) {
+            // The box takes it once it is drawn.
+            (self.composer.enters, self.sheet) = (true, None);
+            return Some(());
+        }
+        if let Some(may_leave) = self.composer.sends_later(&self.store, self.shown) {
+            return if may_leave { self.go_on(self.shown) } else { Some(()) };
+        }
         let written = self.composer.drafts.of(self.shown);
-        if !written.is_ready() || self.composer.cold.is_some() || self.late.is_on() {
+        if !written.is_ready() {
             return None;
         }
         if let Some(mut cold) = Cold::of(&self.store, self.shown, written) {
-            cold.goes = leaves;
+            cold.goes = true;
             return self.cold(ctx, cold::Wish::Weigh(cold.into()));
         }
         let (prompt, from) = (written.leave(), self.shown);
-        if leaves && from.draft().is_some() {
+        if from.draft().is_some() {
             self.stays.insert(prompt.id.clone());
         }
         self.obey(ctx, Order::Send(from, prompt.into(), false));
-        if leaves { self.go_on(from) } else { Some(()) }
+        self.go_on(from)
     }
 
     /// Opens another draft in the project of what was just sent.

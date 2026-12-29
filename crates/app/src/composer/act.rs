@@ -2,7 +2,7 @@
 
 use super::{
     Composer,
-    buttons::{DECLINE_SEND, round, worded},
+    buttons::{DECLINE_SEND, disc, round, worded},
     cold::{Cold, Wish},
 };
 use crate::{
@@ -10,13 +10,13 @@ use crate::{
     asks::answers,
     commands,
     drafts::{Instead, Written},
-    sheet::Look,
+    sheet::{Look, spinner},
     store::{Conversation, Request},
     texts::{ANSWER, SEND, STOP, Text},
     theme::icon,
 };
 use api::{messages::Decision, permissions, threads::ThreadStatus};
-use egui::{Pos2, Ui};
+use egui::{Pos2, Ui, vec2};
 
 const WAITING_FIRST: Text = Text(
     "Send or remove the queued messages before replacing a sent message.",
@@ -36,6 +36,16 @@ pub(super) fn goes_now(view: &View, written: &Written) -> bool {
 }
 
 impl Composer {
+    /// Whether Enter sends what is in the box to the agent as a prompt: it answers nothing, changes nothing that was sent
+    /// and is no command of this window.
+    pub fn is_prompt(&self, view: &View) -> bool {
+        let Some(written) = self.drafts.get(view.shown) else { return false };
+        let asked = view.shown.thread().and_then(|thread| self.asked(view.store, thread));
+        let own =
+            || commands::read(view, &written.text, !written.queued.is_empty()).filter(|_| written.files.is_empty());
+        asked.is_none() && written.instead.is_none() && own().is_none()
+    }
+
     /// The button at the end of the box, and what it or Enter asks for: to answer, to stop or to send.
     pub(super) fn act(
         &mut self,
@@ -46,6 +56,7 @@ impl Composer {
         orders: &mut Vec<Order>,
     ) {
         let View { set, store, shown, .. } = *view;
+        let entered = self.presses(view, asked, entered);
         let picks = shown.thread().filter(|_| entered && asked.and_then(Request::question).is_none());
         let picks = picks.and_then(|thread| self.picks(store, thread));
         let written = self.drafts.of(shown);
@@ -118,11 +129,18 @@ impl Composer {
         // It waits with its files for a machine that is away. What leaves no trace is written down nowhere.
         let ready = ready || !view.store.connected && !shown.is_private() && written.can_wait();
         let ready = ready && self.cold.is_none();
-        if (round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), ready) || entered) && ready {
+        let sends = round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), ready) || entered;
+        if sends && ready {
             if let Some(cold) = Cold::of(store, shown, written) {
                 return orders.push(Order::Cold(Wish::Weigh(cold.into())));
             }
             orders.push(Order::Send(shown, written.leave().into(), false));
+        } else if sends {
+            self.presses(view, asked, true);
+        }
+        if self.is_pressed(shown) {
+            let half = disc(ui.ctx()) / 2.0;
+            spinner(ui, end - vec2(half, 0.0), half + 2.0, set.theme.accent);
         }
     }
 }

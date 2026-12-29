@@ -2,6 +2,7 @@
 //! the core are short.
 
 use crate::{
+    brain::told,
     core::{Core, Folder, runs, script, sh, soon},
     providers::describe,
 };
@@ -268,6 +269,30 @@ async fn what_ends_as_it_leaves_is_read_by_the_next_one() {
         // Nobody asks for anything else.
         reads_late((builds(BUILT), "false".into(), late(":")), None),
     );
+}
+
+/// An update of Boite changes them, and so does a setting. The one that works on hears of it once in a prompt, and the
+/// next one is started with them.
+#[tokio::test]
+async fn other_words_of_boite_leave_what_an_agent_left_running() {
+    let ends = format!(r#"[ -n "$left" ] && case "$line" in *"And now?"*) {BUILT};; esac"#);
+    let first = format!(r#"if [ "$kind" = new ] && [ -z "$left" ]; then {BUILDS}; else {ends}; fi"#);
+    let (folder, mut core, thread) = played(Plays { first: first.leak(), ..PLAYS }).await;
+    core.keep_agents().await;
+    is_done(&core.turn(thread, "Build it.").await);
+    core.set(json!({ "incidents": true, "promptSuggestions": false, "toolSummaries": true, "shortAnswers": true }))
+        .await;
+    for asked in ["How far is it?", "And now?"] {
+        is_done(&core.turn(thread, asked).await);
+    }
+    let resumed = || read(&folder, "notes").iter().filter(|kind| *kind == "resumed").count();
+    assert_eq!(resumed(), 0, "its work would go with it");
+    let hears = |line: &String| line.contains("keeps a private incident list");
+    assert_eq!(read(&folder, "notes.told").iter().map(hears).collect::<Vec<_>>(), [false, true, false]);
+    is_done(&core.turn(thread, "What else?").await);
+    assert_eq!(resumed(), 1, "nothing of it runs any more");
+    assert!(hears(&told(&folder, thread)) && !read(&folder, "notes.told").last().is_some_and(hears));
+    core.stop().await;
 }
 
 #[tokio::test]
