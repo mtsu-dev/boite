@@ -1,17 +1,27 @@
 //! What a page of Douane says of its accounts, field by field: a row that breaks its form is left out, and a text is
 //! no longer than what a screen can show.
 
+use crate::{
+    attachments::{measure, reader},
+    token,
+};
 use api::{
     Time,
     accounts::Window,
-    gateway::{Display, EntryStatus, Pool, PoolCredit, PoolEntry},
+    gateway::{Display, EntryStatus, LogoImage, Pool, PoolCredit, PoolEntry},
 };
+use base64::prelude::{BASE64_STANDARD, Engine};
+use image::ImageFormat;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// What a gateway can have of each before the rest is left out.
 const POOLS: usize = 32;
 const ENTRIES: usize = 1024;
 const LINES: usize = 16;
+/// The longest address of an image, and its longest side: a few kilobytes of pixels can unfold to gigabytes.
+const IMAGE: usize = 48 << 10;
+const SIDE: u32 = 2048;
 /// What an older one gives as the error of an account that is only used up.
 const SPENT: [&str; 2] = ["upstream quota exceeded", "websocket upstream quota exceeded"];
 
@@ -32,6 +42,37 @@ fn word(value: &Value, most: usize) -> Option<String> {
 fn is_id(text: &str) -> bool {
     let is_plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
     text.len() <= 32 && text.starts_with(|c: char| c.is_ascii_alphanumeric()) && text.chars().all(is_plain)
+}
+
+/// Whether every client can draw what an address holds, and for a small price.
+fn is_image(address: &&str) -> bool {
+    let parts = address.strip_prefix("data:image/").and_then(|rest| rest.split_once(";base64,"));
+    let Some((kind, data)) = parts.filter(|_| address.len() <= IMAGE) else { return false };
+    let Ok(bytes) = BASE64_STANDARD.decode(data) else { return false };
+    let format = reader(&bytes).ok().and_then(|reader| reader.format());
+    match (kind, format) {
+        // A client looks at the bytes: these must not be pixels under the name of shapes.
+        ("svg+xml", None) => !bytes.is_empty(),
+        ("png", Some(ImageFormat::Png)) | ("webp", Some(ImageFormat::WebP)) => {
+            measure(data).is_some_and(|(width, height)| width.max(height) <= SIDE)
+        }
+        _ => false,
+    }
+}
+
+/// The logo of a pool, by what stands for its images.
+fn logo(row: &Value) -> Option<(String, LogoImage)> {
+    let image = |theme: &str| row["logo"][theme].as_str().filter(is_image).map(String::from);
+    let dark = image("dark")?;
+    let light = image("light").filter(|light| *light != dark);
+    let mut version = token::hash(format!("{dark} {}", light.as_deref().unwrap_or_default()));
+    version.truncate(16);
+    Some((version, LogoImage { dark, light }))
+}
+
+/// Those of a page, each once.
+pub fn logos(said: &Value) -> BTreeMap<String, LogoImage> {
+    said["providers"].as_array().into_iter().flatten().filter_map(logo).collect()
 }
 
 /// The first `most` rows that read, each of its own `id`.
@@ -77,6 +118,7 @@ impl Reader<'_> {
         let name = word(&row["name"], 80).or_else(|| (self.name)(&provider_id));
         Some(Pool {
             name: name.unwrap_or_else(|| provider_id.clone()),
+            logo: logo(row).map(|(version, _)| version),
             display,
             entries: rows(&row["entries"], ENTRIES, |row| self.entry(row, display), |entry| &entry.id),
             provider_id,
@@ -166,6 +208,7 @@ fn keep(entry: &mut PoolEntry, before: &PoolEntry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{ExtendedColorType, codecs::webp::WebPEncoder};
     use serde_json::json;
 
     fn read(said: &Value, before: &[Pool]) -> Vec<Pool> {
@@ -208,6 +251,49 @@ mod tests {
             entry.windows.iter().map(|w| (&*w.id, w.used_percent, w.primary, w.outside_percent)).collect();
         assert_eq!(windows, [("primary", 100.0, None, None), ("left", 75.0, Some(true), None)]);
         assert_eq!((entry.credits[0].remaining, entry.credits[0].resets_at), (None, Some(Time(9))));
+    }
+
+    #[test]
+    fn a_pool_has_the_logo_that_the_page_gives_it() {
+        let png = |kind: &str, side: u32| {
+            let mut head = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            head.extend([side.to_be_bytes(); 2].concat());
+            format!("data:image/{kind};base64,{}", BASE64_STANDARD.encode(head))
+        };
+        let webp = |side: u32| {
+            let (mut file, pixels) = (Vec::new(), vec![0; side as usize * 4]);
+            WebPEncoder::new_lossless(&mut file).encode(&pixels, side, 1, ExtendedColorType::Rgba8).unwrap();
+            format!("data:image/webp;base64,{}", BASE64_STANDARD.encode(file))
+        };
+        let (svg, fine) = ("data:image/svg+xml;base64,PHN2Zy8+", png("png", SIDE));
+        let row = |id: &str, logo: Value| json!({ "provider": id, "name": id, "logo": logo, "entries": [] });
+        let long = format!("{svg}{}", "A".repeat(IMAGE));
+        let said = json!({ "providers": [
+            row("both", json!({ "dark": svg, "light": fine })),
+            row("one", json!({ "dark": svg })),
+            row("same", json!({ "dark": svg, "light": svg })),
+            row("half", json!({ "dark": svg, "light": "https://example.com/logo.png" })),
+            row("none", Value::Null),
+            row("away", json!({ "dark": "https://example.com/logo.png" })),
+            row("words", json!({ "dark": "data:image/svg+xml;utf8,<svg/>" })),
+            row("long", json!({ "dark": long })),
+            row("large", json!({ "dark": png("png", SIDE + 1) })),
+            row("hidden", json!({ "dark": png("svg+xml", 8) })),
+            row("other", json!({ "dark": png("webp", 8) })),
+            row("webp", json!({ "dark": webp(SIDE) })),
+            row("wide", json!({ "dark": webp(SIDE + 1) })),
+            json!({ "provider": "older", "entries": [] }),
+        ] });
+        let (pools, logos) = (read(&said, &[]), logos(&said));
+        let of = |id: &str| pools.iter().find(|pool| pool.provider_id == id).unwrap().logo.as_ref();
+        let image = |light: Option<&str>| LogoImage { dark: svg.into(), light: light.map(String::from) };
+        assert_eq!(logos[of("both").unwrap()], image(Some(&fine)));
+        assert_eq!(logos[of("one").unwrap()], image(None));
+        assert_eq!([of("same"), of("half")], [of("one"); 2], "the same image is one");
+        assert_eq!(logos[of("webp").unwrap()].dark, webp(SIDE));
+        assert_eq!((logos.len(), of("one").unwrap().len()), (3, 16));
+        let left = ["none", "away", "words", "long", "large", "hidden", "other", "wide", "older"];
+        assert_eq!(left.map(of), [None; 9]);
     }
 
     #[test]

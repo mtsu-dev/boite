@@ -41,6 +41,8 @@ fn a_picture_of_shapes_is_seen_in_its_answer() {
     core.conversation("What it drew", &format!("{run}\nThe city:\n\n![The city](city.svg)\n\nThat is all."));
     core.conversation("What it wrote", "Nothing is drawn here.");
     let mut window = core.window();
+    // Tall enough for all of it: one that nobody saw yet, over or under what is in view, is not drawn.
+    window.harness.set_size(vec2(1280.0, 2000.0));
     // Who looks elsewhere for a moment finds all of it as it was.
     for _ in 0..3 {
         window.click("What it drew");
@@ -51,8 +53,12 @@ fn a_picture_of_shapes_is_seen_in_its_answer() {
         // The other one is a file as any that is no picture, and says why.
         window.see(UNSEEN);
         window.see("Open deep.svg");
+        window.see("Worked for");
+        window.harness.set_size(vec2(1280.0, 800.0));
         window.click("What it wrote");
         window.see("Nothing is drawn here.");
+        // Its pictures are let go meanwhile, and one that is out of view later is not asked for again.
+        window.harness.run_steps(130);
     }
 }
 

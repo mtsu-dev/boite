@@ -140,7 +140,7 @@ a Bearer token, refuses redirects and gives up after 15 seconds. A body over
 field by field: strings are bounded and stripped of control characters, and a
 row that breaks the contract is dropped. An error names the HTTP status or the
 failure. It never quotes the body, which can echo a credential.
-`packages/core/src/subscription-proxy-quotas.ts` holds the reader.
+`crates/core/src/gateway/quotas/said.rs` holds the reader.
 
 - Each entry becomes a `quotas.list` row with the id `proxy:<provider>:<entry>`
   and a `gateway` field: the plan, the entry's status (ready, cooldown, error
@@ -148,10 +148,22 @@ failure. It never quotes the body, which can echo a credential.
   popup, the sidebar glance and the quota order therefore show them like any
   account. While Douane is enabled, the list holds only its entries: the
   machine's own logins, whatever their provider, are neither listed nor read.
-  The gateway also reports a provider under its own id (`opencode_go`, `xai`),
-  which draws that provider's mark.
   `quotas.configure` refuses a `proxy:` id, because the gateway decides what it
   reports.
+- The gateway alone decides which groups there are, what each is called and what
+  it looks like. `name` is shown as it comes, and `logo` holds one or two images,
+  `dark` and an optional `light`: `data:` URLs of an SVG, PNG or WebP, at most
+  48 KiB and 2048 pixels a side each. Anything else is dropped. A new service
+  therefore needs no change here, and nothing in the interfaces names one. A
+  group without a logo, as from a Douane that sends none, keeps the mark of the
+  agent its id names, else the initial of its name.
+- The lists carry no image, because `quotas.updated` goes to every client at
+  each reading. The core keeps the images apart (`gateway.logos`) and puts a
+  `logo` on the group and on each row: a version made from the image.
+  `subscriptionProxy.logo` answers that version, to a paired device too. The web
+  interface asks once per version (`lib/quota-logos.svelte.ts`), the window once
+  per version, size and theme (`crates/app/src/logo.rs`). An image that changes
+  has another version.
 - A window's `outside_percent`, when Douane sends it, becomes `outsidePercent`:
   the points of that account-wide window no call through Douane explains. A
   value outside 0 to 100 is dropped rather than clamped, and a missing one stays

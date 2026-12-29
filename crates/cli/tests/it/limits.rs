@@ -217,8 +217,9 @@ async fn a_reset_is_spent_once() {
 #[tokio::test]
 async fn an_account_of_the_gateway_tells_when_it_is_nearly_used_up() {
     let machine = Machine::new().await;
+    let image = "data:image/svg+xml;base64,PHN2Zy8+";
     let pools = |used: f64| {
-        json!({ "updated_at": "2026-12-22T00:00:00Z", "providers": [{ "provider": "claude", "name": "Claude", "display": "accounts",
+        json!({ "updated_at": "2026-12-22T00:00:00Z", "providers": [{ "provider": "claude", "name": "Team plan", "display": "accounts", "logo": { "dark": image },
             "entries": [{ "id": "a", "label": "me@example.com · Work", "plan": "max", "accounts": 1, "status": "ready", "error": null,
                 "updated_at": "2026-12-22T00:00:00Z", "credits": [],
                 "windows": [{ "id": "seven_day", "label": "Weekly", "used_percent": used, "reset_at": "2099-01-01T00:00:00Z", "primary": true }] }] }] })
@@ -232,6 +233,12 @@ async fn an_account_of_the_gateway_tells_when_it_is_nearly_used_up() {
     let [row] = &quotas[..] else { panic!("{quotas:?}") };
     assert_eq!((&*row.account_id, used(row)), ("proxy:claude:a", vec![("Weekly", 40.0)]));
     assert_eq!(machine.asked("oauth"), 0, "the gateway answers for the accounts of this machine");
+    // It says how it is called and what it looks like. The image comes apart from the list.
+    let version = row.gateway.as_ref().unwrap().logo.clone().unwrap();
+    assert_eq!(row.provider_name, "Team plan");
+    let logo = gateway::LogoParams { version };
+    let drawn = core.client.call::<gateway::Logo>(&logo).await.unwrap();
+    assert_eq!(drawn, gateway::LogoImage { dark: image.into(), light: None });
 
     let alert = |thresholds| accounts::SetAlertParams {
         account_id: row.account_id.clone(),
@@ -265,6 +272,8 @@ async fn an_account_of_the_gateway_tells_when_it_is_nearly_used_up() {
     assert!(look(&core).await.is_empty());
     let pools = core.call::<gateway::Quotas>(api::Refresh::default()).await;
     assert_eq!(pools.status, gateway::PoolStatus::Unsupported);
+    let refused = core.client.call::<gateway::Logo>(&logo).await.unwrap_err();
+    assert_eq!(refused.data.unwrap()["field"], "version", "it went with the gateway that had it");
     core.stop().await;
 }
 

@@ -173,7 +173,7 @@
       {#if gatewayNative}
         {#each gatewayGroups as group (group.providerId)}
           <section class="gateway-group" data-testid="gateway-quotas" data-provider={group.providerId}>
-            <h2 class="group-head"><ProviderLogo providerId={group.providerId} name={group.name} size={16} /><span class="ui-label">{group.name}</span><small class="ui-label">{fill(strings.subscriptionProxy.via, { name: proxyName })}</small></h2>
+            <h2 class="group-head"><ProviderLogo providerId={group.providerId} name={group.name} logo={group.rows[0]?.gateway?.logo} size={16} /><span class="ui-label">{group.name}</span><small class="ui-label">{fill(strings.subscriptionProxy.via, { name: proxyName })}</small></h2>
             <UsageLimits rows={group.rows} {store} loading={reader.busy} completed={reader.landed} onalert={alert} />
           </section>
         {/each}

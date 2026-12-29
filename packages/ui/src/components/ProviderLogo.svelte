@@ -1,27 +1,45 @@
 <script lang="ts">
   import { providerLogoOf } from '../lib/provider-logos';
+  import { quotaLogo } from '../lib/quota-logos.svelte';
 
   /**
    * The provider's own mark in its own colours, or its initial in
    * `currentColor` when nothing is drawn for that id. The tile around it
-   * carries the name. `name` is what a gateway calls the service behind a
-   * route whose id is its owner's own word: it picks the mark, or the initial.
+   * carries the name. A gateway names and draws its own quota groups: `name`
+   * is the word it uses, and `logo` the version of the image it gives, shown
+   * as it comes. The mark or the initial stands in when it gives none.
    */
   let {
     providerId,
     name,
+    logo: version,
     size = 18
   }: {
     providerId: string;
     name?: string;
+    logo?: string;
     size?: number;
   } = $props();
 
-  let logo = $derived(providerLogoOf(providerId, name));
+  let given = $derived(quotaLogo(version));
+  /** The one that did not decode: a broken picture is never shown. */
+  let broken = $state<string | undefined>(undefined);
+  let logo = $derived(providerLogoOf(providerId));
   let initial = $derived(((name ?? providerId).trim()[0] ?? '?').toUpperCase());
 </script>
 
-{#if logo}
+{#snippet image(url: string, theme?: 'dark' | 'light')}
+  <img class="given {theme ?? ''}" src={url} width={size} height={size} alt="" aria-hidden="true" draggable="false" decoding="async"
+    data-logo={providerId} onerror={() => (broken = version)} />
+{/snippet}
+
+{#if given && broken !== version}
+  <!-- The stylesheet picks one of the two, as it does for a mark of our own. -->
+  {@render image(given.dark, given.light ? 'dark' : undefined)}
+  {#if given.light}{@render image(given.light, 'light')}{/if}
+{:else if given === null}
+  <span class="awaited" style="width: {size}px; height: {size}px" aria-hidden="true"></span>
+{:else if logo}
   <svg
     class="logo"
     width={size}
@@ -67,6 +85,26 @@
 
 <style>
   .logo {
+    display: block;
+    flex: none;
+  }
+
+  .given {
+    display: block;
+    flex: none;
+    object-fit: contain;
+  }
+
+  .given.light,
+  :global(:root[data-theme='light']) .given.dark {
+    display: none;
+  }
+
+  :global(:root[data-theme='light']) .given.light {
+    display: block;
+  }
+
+  .awaited {
     display: block;
     flex: none;
   }

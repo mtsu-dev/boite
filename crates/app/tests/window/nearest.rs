@@ -2,7 +2,7 @@
 
 use super::{Core, Window, read::apart, written::text_of};
 use egui::{Event, Key, Modifiers, Popup, accesskit::Role};
-use egui_kittest::kittest::{By, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use std::fs;
 
@@ -52,10 +52,7 @@ fn escape_and_save_are_for_what_is_nearest() {
     window.see("Stop");
 
     // A picture covers all of it.
-    window.hit("the picture", |window| {
-        let all = window.query_all(By::new().role(Role::Button).label("shed.png"));
-        all.map(|button| button.rect()).max_by(|one, other| one.area().total_cmp(&other.area()))
-    });
+    window.opens_picture("shed.png", egui::vec2(200.0, 60.0));
     window.see("200 × 60");
     window.saves();
     window.see("Saved in Downloads");

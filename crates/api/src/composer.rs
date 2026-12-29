@@ -245,6 +245,9 @@ pub struct PutParams {
     /// The prompt that was said about.
     #[serde(default, skip_serializing_if = "none")]
     pub send_now_for: Option<String>,
+    /// The prompts that this client sent and has yet to hear of. One that was taken out since is not put back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unheard: Vec<String>,
 }
 
 /// The record as it is now, whether it was written or somebody else was faster.

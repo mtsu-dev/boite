@@ -927,6 +927,13 @@ brings it back without a duplicate turn: the owning core reads the receipt of
 that request ID, drops the entry when it already took it and starts it once
 when it never did.
 
+The native window sends such a prompt again in the queue of its box, and names
+it in `unheard` of `composer.put`. The core drops one that became a turn, one
+that went from a draft to its conversation, and one that another device took
+out of the queue since. A prompt that a person takes out to change it and puts
+back is not named there, and waits again. Nothing is put while the window
+looks for its core: what was sent can still be taken back then.
+
 Incognito records use the same queue RPCs with connection-owned memory storage;
 their assets and device sync metadata never enter the durable composer cache.
 Older cores without `composerPersistence` refuse queue admission with an update

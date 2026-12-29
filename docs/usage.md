@@ -125,9 +125,9 @@ signed-in accounts, such as 5 hours and Weekly, with their reset times.
 - With a banked Claude or Codex reset, Use reset consumes the one closest to
   expiring, after a confirmation. It cannot be undone.
 - The tray icon and the gauge beside Settings at the foot of the sidebar open the same
-  limits in a small popup. Look for the blue Meta logo to find a Muse Code
-  subscription connected through Douane. Drag a row's handle to reorder
-  accounts. The account the open conversation runs on is highlighted and tagged
+  limits in a small popup. A subscription connected through Douane has the name
+  and the logo Douane gives it, which you change in Douane's dashboard. Drag a
+  row's handle to reorder accounts. The account the open conversation runs on is highlighted and tagged
   This conversation when Boite can identify a single account.
 - The sidebar gauge shows the percentage left for that account, using the
   same period as the main figure in the popup. Hover to see the account and

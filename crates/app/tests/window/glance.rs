@@ -1,7 +1,10 @@
 //! What is left of each account, over the icon beside the clock. A test has one window, so it opens in that one.
 
-use super::{super::STUCK, Window, codex};
-use api::accounts::{Add, AddParams, Quotas, QuotasParams};
+use super::{super::STUCK, Core, Window, codex};
+use api::{
+    accounts::{Add, AddParams, Quotas, QuotasParams},
+    gateway::Configure,
+};
 use app::App;
 use app::desk::Wish;
 use egui::{Event, Key, Modifiers, PointerButton, accesskit::Role, vec2};
@@ -10,7 +13,14 @@ use egui_kittest::{
     kittest::{NodeT, Queryable},
 };
 use serde_json::json;
-use std::{fs, path::Path, time::Instant};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    path::Path,
+    thread,
+    time::Instant,
+};
 
 const ICON: [i32; 4] = [1000, 780, 1024, 800];
 const AGAIN: &str = "Refresh quotas";
@@ -101,6 +111,45 @@ fn the_page_reads_the_limits_when_it_opens_and_shows_which_account_is_still_aske
     fs::remove_file(home.join("hold")).unwrap();
     window.see("Weekly: 25% left");
     window.until("the end of the reading", |window| !is_busy(window, Role::Button, AGAIN));
+}
+
+/// What a gateway has is called as it says and looks as it says: the window knows none of its services.
+#[test]
+fn the_accounts_of_a_gateway_come_with_the_name_and_the_logo_it_gives_them() {
+    let Some(core) = Core::start("limits-logo") else { return };
+    core.quiet("site", 0);
+    // `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8H0z"/></svg>`
+    let image = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxwYXRoIGQ9Ik0wIDBoOHY4SDB6Ii8+PC9zdmc+";
+    let window = json!({ "id": "month", "label": "Monthly", "used_percent": 25 });
+    let entry = json!({ "id": "a", "label": "Shared key", "accounts": 1, "status": "ready", "windows": [window] });
+    let pool = json!({ "provider": "k1", "name": "Studio keys", "logo": { "dark": image }, "entries": [entry] });
+    let said = json!({ "providers": [pool] }).to_string();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let mut asked = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok);
+            asked.find(String::is_empty);
+            let head = format!("HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}", said.len());
+            let _ = write!(stream, "{head}\r\n\r\n{said}");
+        }
+    });
+    let proxy = json!({ "enabled": true, "kind": "douane", "baseUrl": url, "dashboardUrl": url });
+    let params = serde_json::from_value(json!({ "subscriptionProxy": proxy })).unwrap();
+    core.runtime.block_on(core.client.call::<Configure>(&params)).unwrap();
+
+    let mut window = core.window();
+    window.page("Limits");
+    window.see("Studio keys");
+    window.see("Monthly: 75% left");
+    // Drawn at the size of each place, over the group and on its card.
+    for side in [18, 22] {
+        window.until("the logo", |window| {
+            let textures = window.ctx.tex_manager();
+            let is_it = |name: &str, size| name == "quota logo" && size == [side, side];
+            textures.read().allocated().any(|(_, texture)| is_it(&texture.name, texture.resolution))
+        });
+    }
 }
 
 /// The list of many accounts has a height of its own, which a person changes by its upper edge and finds again.

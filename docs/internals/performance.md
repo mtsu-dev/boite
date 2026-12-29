@@ -1394,6 +1394,8 @@ the turn's other events, which no channel holds back.
 - A project names its icon by version or stack id only. The image, up to
   256 KB, is a `projects.icon` call made once per project and version, when a
   tile first draws it; a list never carries it ([project icons](project-icons.md)).
+- The quotas of a gateway name each logo by version only. A client keeps what
+  `subscriptionProxy.logo` answers for good ([usage](usage.md)).
 
 The timeline renders a window above 24 messages, with four extra messages on
 either side when reading history and two above the live end. It starts at

@@ -200,7 +200,7 @@ pub fn pools(form: &mut Form, hand: &mut Hand, pooled: &[&Quota]) {
         let rect = form.ui.allocate_exact_size(vec2(form.ui.available_width(), 36.0), Sense::hover()).0;
         let middle = rect.center().y;
         let mark = pos2(rect.left() + 11.0, middle);
-        logo::show(form.ui, set, &quota.provider_id, &quota.provider_name, mark, 18.0);
+        logo::of(form.ui, set, quota, mark, 18.0);
         let title = Theme::text(Face::Title, TEXT_TITLE, theme.foreground);
         let title = set.line(&quota.provider_name, title, rect.width() - 200.0);
         let via = set.line(words.fill(VIA, now.name()), Theme::text(Face::Text, TEXT_META, theme.muted), 180.0);

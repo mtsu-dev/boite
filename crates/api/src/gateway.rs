@@ -17,6 +17,8 @@ methods! {
     /// Turns the one the owner has set up on or off, and nothing else.
     SetEnabled = "subscriptionProxy.setEnabled" (SetEnabledParams) -> Settings, DEVICE;
     Quotas = "subscriptionProxy.quotas" (Refresh) -> Pools, DEVICE;
+    /// The logo that a pool names. The lists come at each reading, and carry no image.
+    Logo = "subscriptionProxy.logo" (LogoParams) -> LogoImage, DEVICE;
     /// The logins and keys of this machine that Douane could take, without their values.
     MovePlan = "subscriptionProxy.movePlan" (PlanParams) -> Plan, OWNER;
     /// Gives it those that are named.
@@ -71,13 +73,30 @@ pub enum PoolStatus {
     Off,
 }
 
+/// A group of accounts, under the name and the logo that the gateway gives it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pool {
     pub provider_id: String,
     pub name: String,
+    /// What [`Logo`] answers to. It is made of the image itself: another image has another.
+    #[serde(default, skip_serializing_if = "none")]
+    pub logo: Option<String>,
     pub display: Display,
     pub entries: Vec<PoolEntry>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LogoParams {
+    pub version: String,
+}
+
+/// An image as an address a client shows, and the one for a light theme when it is another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogoImage {
+    pub dark: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub light: Option<String>,
 }
 
 /// Whether the entries of a pool are its accounts, or a mean of them.

@@ -71,6 +71,7 @@ const CLOSED: &[(&str, Rule)] = &[
     ("speech.streamStart", Rule::Dictation),
     ("speech.transcribe", Rule::Dictation),
     ("speech.warm", Rule::Dictation),
+    ("subscriptionProxy.logo", Rule::Gateway),
     ("subscriptionProxy.quotas", Rule::Gateway),
     ("tailscale.enable", Rule::NetworkTailscaleServe),
     ("telemetry.export", Rule::Analytics),
