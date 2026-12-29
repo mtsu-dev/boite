@@ -2,7 +2,7 @@
 
 use crate::{console::is_near, kit::IDLES_WITHIN, tab::Tab};
 use anyhow::{Context, Result, bail};
-use api::browser::{ColorScheme, Direction, Reply, Sizing};
+use api::browser::{ColorScheme, Direction, Reply};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -166,18 +166,13 @@ impl Tab {
     /// Takes the place of a tab of another browser: the same address, the same size and the same colors.
     pub async fn follow_on(self: &Arc<Self>, before: &Self) -> Result<()> {
         self.wake().await?;
-        *self.fitted.lock() = *before.fitted.lock();
-        let (url, title, sizing, size, colors) = {
+        let (url, title, colors) = {
             let page = before.page();
             // A picture of the tab before is none of this one.
             self.page.send_modify(|now| now.shown = page.shown + 1);
-            (page.url.clone(), page.title.clone(), page.sizing, page.size, page.colors)
+            (page.url.clone(), page.title.clone(), page.colors)
         };
-        if size.is_some() || sizing != Sizing::Free {
-            let fitted = *self.fitted.lock();
-            self.resize(size, sizing).await?;
-            *self.fitted.lock() = fitted;
-        }
+        self.measure_as(before).await?;
         if colors != ColorScheme::System {
             self.color(colors).await?;
         }

@@ -61,7 +61,7 @@ pub struct Tab {
     /// How the questions of the page are answered.
     pub(crate) answers: Mutex<Answers>,
     pub(crate) seen: Mutex<Seen>,
-    /// The size somebody last fitted the page to, for when the agent gives it back.
+    /// The size somebody last fitted the page to, for when the agent gives it back. Held while its size changes.
     pub(crate) fitted: Mutex<Option<(u32, u32)>>,
     pub(crate) watchers: AtomicU32,
     /// When a person last acted in the page.
@@ -284,26 +284,77 @@ impl Tab {
         Ok(given(&self.session, asked).await?.read()?.given())
     }
 
-    /// Has the page measure as much as this, or as its window, by the will of somebody.
-    pub(crate) async fn resize(&self, size: Option<(u32, u32)>, sizing: Sizing) -> Result<()> {
-        if sizing == Sizing::Fit {
-            *self.fitted.lock() = size;
-        }
-        self.page.send_modify(|page| (page.sizing, page.size) = (sizing, size));
-        let (method, size) = measures(size);
-        self.session.order(method, size).await
-    }
-
-    /// Has the page measure once more what somebody chose, as Chrome lost it.
-    pub(crate) fn hold_size(&self) {
-        let (method, size) = measures(self.page().size);
-        drop(self.session.send(method, size));
+    /// Has the page measure as much as this, or as its window, by the will of somebody. A panel that only `follows` its
+    /// own size does not undo what somebody chose.
+    pub(crate) async fn resize(&self, size: Option<(u32, u32)>, sizing: Sizing, follows: bool) -> Result<()> {
+        let ordered = {
+            // Two can come together: what is known of the page and what Chrome hears stay the same.
+            let mut fitted = self.fitted.lock();
+            // Even when it is not to be now.
+            if sizing == Sizing::Fit {
+                *fitted = size;
+            }
+            if !takes(&self.page, (size, sizing), follows) {
+                return Ok(());
+            }
+            self.measures()
+        };
+        ordered.await
     }
 
     /// The agent has no use for a size any more: the panels that show the page choose again.
     pub(crate) async fn give_back(&self) -> Result<()> {
-        let fitted = *self.fitted.lock();
-        self.resize(fitted, Sizing::Free).await
+        let ordered = {
+            let fitted = self.fitted.lock();
+            takes(&self.page, (*fitted, Sizing::Free), false);
+            self.measures()
+        };
+        ordered.await
+    }
+
+    /// Has the page measure as much as another one does, that it takes the place of. It is ordered at once: what is given
+    /// waits for Chrome.
+    pub fn measure_as(&self, before: &Self) -> impl Future<Output = Result<()>> + use<> {
+        let mut fitted = self.fitted.lock();
+        let wanted = {
+            let asked = before.fitted.lock();
+            *fitted = *asked;
+            before.sized()
+        };
+        let ordered = (self.sized() != wanted).then(|| {
+            takes(&self.page, wanted, false);
+            self.measures()
+        });
+        async move {
+            match ordered {
+                Some(ordered) => ordered.await,
+                None => Ok(()),
+            }
+        }
+    }
+
+    fn sized(&self) -> (Option<(u32, u32)>, Sizing) {
+        let page = self.page();
+        (page.size, page.sizing)
+    }
+
+    /// Has the page measure once more what somebody chose, as Chrome lost it.
+    pub(crate) fn hold_size(&self) {
+        let _fitted = self.fitted.lock();
+        drop(self.measures());
+    }
+
+    /// Orders the size that the page is to have, or that of its window. While `fitted` is held, so that the last order
+    /// is the last size.
+    fn measures(&self) -> impl Future<Output = Result<()>> + use<> {
+        let (method, size) = match self.page().size {
+            Some((width, height)) => {
+                let size = json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false });
+                ("Emulation.setDeviceMetricsOverride", size)
+            }
+            None => ("Emulation.clearDeviceMetricsOverride", json!({})),
+        };
+        self.session.order_now(method, size)
     }
 
     /// The document of another site that an element of `frame` shows.
@@ -373,13 +424,99 @@ impl Tab {
     }
 }
 
-/// The order that gives a page that size, or that of its window.
-fn measures(size: Option<(u32, u32)>) -> (&'static str, Value) {
-    match size {
-        Some((width, height)) => {
-            let size = json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false });
-            ("Emulation.setDeviceMetricsOverride", size)
+/// Notes the size that a page is to have. Says whether it takes it: at one time, as a panel can ask for its own at the
+/// moment a person chooses one.
+fn takes(page: &watch::Sender<Page>, (size, sizing): (Option<(u32, u32)>, Sizing), follows: bool) -> bool {
+    page.send_if_modified(|page| {
+        let is_taken = !(follows && page.sizing == Sizing::Pinned);
+        if is_taken {
+            (page.sizing, page.size) = (sizing, size);
         }
-        None => ("Emulation.clearDeviceMetricsOverride", json!({})),
+        is_taken
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::Wire;
+    use futures_util::FutureExt;
+    use std::{iter::from_fn, sync::Barrier, thread};
+    use tokio::{
+        runtime::Handle,
+        sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    };
+
+    const PHONE: Option<(u32, u32)> = Some((375, 667));
+    const PANEL: Option<(u32, u32)> = Some((640, 700));
+
+    /// A tab of a browser that answers nothing, and what it is ordered.
+    fn tab() -> (Arc<Tab>, UnboundedReceiver<String>) {
+        let (orders, ordered) = unbounded_channel();
+        let (root, _events) = Wire::new(orders).session("");
+        (Tab::attach(&root, "view", "tab", None, None, unbounded_channel().0), ordered)
+    }
+
+    /// The width that Chrome was asked for last, 0 for that of its window.
+    fn ordered(orders: &mut UnboundedReceiver<String>) -> Option<u64> {
+        let all = from_fn(|| orders.try_recv().ok()).map(|order| serde_json::from_str::<Value>(&order).unwrap());
+        let sizes = all.filter(|order| order["method"].as_str().unwrap().ends_with("DeviceMetricsOverride"));
+        sizes.last().map(|order| order["params"]["width"].as_u64().unwrap_or(0))
+    }
+
+    #[tokio::test]
+    async fn a_size_that_a_person_chose_is_not_undone_by_a_panel() {
+        const TIMES: usize = 20_000;
+        let ((tab, mut orders), turn, here) = (tab(), Barrier::new(4), Handle::current());
+        let undone = thread::scope(|all| {
+            // Panels that ask for their own size at the moment it is chosen.
+            for _ in 0..3 {
+                all.spawn(|| {
+                    let _here = here.enter();
+                    for _ in 0..TIMES {
+                        turn.wait();
+                        tab.resize(PANEL, Sizing::Fit, true).now_or_never();
+                        turn.wait();
+                    }
+                });
+            }
+            let undone = (0..TIMES).filter(|_| {
+                tab.page.send_modify(|page| page.sizing = Sizing::Fit);
+                turn.wait();
+                tab.resize(PHONE, Sizing::Pinned, false).now_or_never();
+                turn.wait();
+                (tab.sized(), ordered(&mut orders)) != ((PHONE, Sizing::Pinned), Some(375))
+            });
+            undone.count()
+        });
+        assert_eq!(undone, 0, "of {TIMES}");
+    }
+
+    #[tokio::test]
+    async fn a_page_that_is_given_back_measures_as_the_panel_does_by_then() {
+        let (tab, mut orders) = tab();
+        tab.resize(Some((984, 700)), Sizing::Fit, true).now_or_never();
+        tab.resize(PHONE, Sizing::Pinned, false).now_or_never();
+        // The panel was made narrower while the agent had its own size.
+        tab.resize(PANEL, Sizing::Fit, true).now_or_never();
+        assert_eq!(ordered(&mut orders), Some(375));
+        tab.give_back().now_or_never();
+        assert_eq!((ordered(&mut orders), tab.page().sizing), (Some(640), Sizing::Free));
+    }
+
+    #[tokio::test]
+    async fn a_tab_of_another_profile_measures_as_the_one_before() {
+        let ((before, _), (tab, mut orders)) = (tab(), tab());
+        before.resize(PANEL, Sizing::Fit, true).now_or_never();
+        before.resize(PHONE, Sizing::Pinned, false).now_or_never();
+        tab.measure_as(&before).now_or_never();
+        assert_eq!((ordered(&mut orders), tab.page().sizing), (Some(375), Sizing::Pinned));
+        // Nobody chose another while its page came.
+        tab.measure_as(&before).now_or_never();
+        assert_eq!(ordered(&mut orders), None);
+        before.give_back().now_or_never();
+        tab.measure_as(&before).now_or_never();
+        assert_eq!((ordered(&mut orders), tab.page().sizing), (Some(640), Sizing::Free));
+        assert_eq!(*tab.fitted.lock(), PANEL);
     }
 }
