@@ -302,6 +302,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // spending a reset stay the owner's (core access.ts).
   'quotas.list',
   'subscriptionProxy.quotas',
+  // The logos of those bars, which the gateway gives with them: an image, no account.
+  'subscriptionProxy.logo',
   // When a window the device already reads notifies. It reads no provider itself:
   // the core's alert check keeps its own five-minute cadence (core access.ts).
   'quotas.alert',

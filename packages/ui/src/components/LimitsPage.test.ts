@@ -254,11 +254,13 @@ test('Douane quotas are native cards grouped by provider, with plan, status, cre
     expect(document.querySelector('[data-testid="subscription-proxy-dashboard-page"]')).toBeNull();
     const groups = [...document.querySelectorAll<HTMLElement>('[data-testid="gateway-quotas"]')];
     expect(groups.map(group => group.dataset.provider)).toEqual(['claude', 'codex', 'antigravity', 'meta', 'mistral-studio', 'openrouter', 'nexus']);
-    // A route reached with an API key carries its service's mark, on its heading and its rows, under the id its owner gave it.
-    for (const group of groups.slice(4)) {
-      expect(group.querySelectorAll('svg[data-logo]').length).toBe(1 + group.querySelectorAll('[data-testid="usage-limit-provider"]').length);
-      expect(group.querySelector('[data-initial]')).toBeNull();
-    }
+    // A group carries the logo Douane gives it, on its heading and its rows. One that has none keeps the mark of its agent.
+    const drawn = (group: HTMLElement, what: string) => group.querySelectorAll(what).length;
+    await vi.waitFor(() => { for (const group of groups) {
+      const places = 1 + drawn(group, '[data-testid="usage-limit-provider"]');
+      expect(drawn(group, group.dataset.provider === 'antigravity' ? 'svg[data-logo]' : 'img[data-logo]:not(.light)')).toBe(places);
+      expect(drawn(group, '[data-initial]')).toBe(0);
+    } });
     expect(groups[0]!.querySelector('h2')!.textContent).toContain('via Douane');
     const claude = groups[0]!.querySelectorAll('[data-testid="usage-limit-provider"]');
     expect(claude).toHaveLength(2);

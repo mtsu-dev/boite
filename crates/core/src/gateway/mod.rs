@@ -32,7 +32,7 @@ use agents::Protocol;
 use anyhow::ensure;
 use api::{
     Method,
-    gateway::{Configure, ConfigureParams, Move, MovePlan, Quotas, SetEnabled, SetEnabledParams},
+    gateway::{Configure, ConfigureParams, Logo, Move, MovePlan, Quotas, SetEnabled, SetEnabledParams},
     policy::Rule,
     settings::{ProxyKind, ProxyMode, Settings, SubscriptionProxy},
 };
@@ -124,6 +124,7 @@ pub fn routes(routes: &mut Routes) {
         quotas::read(app, haste).await?;
         app.read(|view| quotas::kept(view))
     });
+    routes.read::<Logo>(quotas::logo);
 }
 
 fn configure(tx: &mut Tx, ConfigureParams { subscription_proxy, key }: ConfigureParams) -> Result<Settings> {

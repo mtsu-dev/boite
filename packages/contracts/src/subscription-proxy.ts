@@ -1,4 +1,4 @@
-import type { SubscriptionProxyQuotas } from './accounts';
+import type { GatewayLogo, SubscriptionProxyQuotas } from './accounts';
 import type { AccountId, ProviderId } from './ids';
 import type { GatewayMoveTarget } from './plugins';
 import type { Protocol } from './providers';
@@ -173,6 +173,11 @@ export interface SubscriptionProxyRpcMethods {
   'subscriptionProxy.setEnabled': { params: { enabled: boolean }; result: Settings };
   /** Owner-only. The core reads the gateway's quotas route itself; `quotas.list` carries the same entries. */
   'subscriptionProxy.quotas': { params: { refresh?: boolean }; result: SubscriptionProxyQuotas };
+  /**
+   * The image behind a `logo` those quotas name. The version is made from the
+   * image, so a client keeps it for good and asks once. A paired phone may call it.
+   */
+  'subscriptionProxy.logo': { params: { version: string }; result: GatewayLogo };
   /** Owner-only. The logins and OpenCode keys of this machine's accounts Douane could take, without their values. */
   'subscriptionProxy.movePlan': { params: { target?: GatewayMoveTarget }; result: GatewayMovePlan };
   /**

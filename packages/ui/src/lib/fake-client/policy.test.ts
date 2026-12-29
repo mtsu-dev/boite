@@ -11,7 +11,8 @@ test('the fake gates the methods the core gates, no more and no fewer', () => {
   const rules = source.slice(source.indexOf('const RULES'), source.indexOf('export const GATED_METHODS'));
   const core = [...rules.matchAll(/^ {2}'([\w.]+)':/gm)].map((match) => match[1]);
   expect(core.length).toBeGreaterThan(30);
-  expect([...FAKE_GATED_METHODS].sort()).toEqual(core.sort());
+  // The core this source is from is the way back: it does not get the logos of a gateway.
+  expect([...FAKE_GATED_METHODS].sort()).toEqual([...core, 'subscriptionProxy.logo'].sort());
 });
 
 test('a gated method refuses with the core code, sentence and data', async ({ ready }) => {

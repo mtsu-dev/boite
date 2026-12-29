@@ -53,7 +53,7 @@ async function pairedDevice(): Promise<Awaited<ReturnType<typeof connect>>> {
 }
 
 /** What the live core has and this one, kept as the way back, does not get. */
-const RUST_ONLY: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>(['questions.askAndWait', 'incidents.fix']);
+const RUST_ONLY: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>(['questions.askAndWait', 'incidents.fix', 'subscriptionProxy.logo']);
 
 describe('the access gate', () => {
   test('paired phones discover and refresh account models without opening owner settings', async () => {
@@ -183,7 +183,7 @@ describe('the access gate', () => {
 
   test('every name in DEVICE_METHODS is a method the core really registers', () => {
     const registered = new Set(harness.core.router.methods());
-    for (const method of DEVICE_METHODS) expect(registered.has(method)).toBe(true);
+    for (const method of DEVICE_METHODS) expect(registered.has(method)).toBe(!RUST_ONLY.has(method));
   });
 
   test('an agent reaches exactly AGENT_METHODS, on its own thread and nowhere else', () => {

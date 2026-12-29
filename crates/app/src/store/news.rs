@@ -12,6 +12,7 @@ use crate::{
     facts::{Fact, Mark},
     imports,
     kept::copy::Copy,
+    logo,
     mochis::{What, moves},
     notices, panel,
     pictures::{Came, Picture, kept::Stored},
@@ -186,6 +187,8 @@ pub enum News {
     /// One for the clipboard, nothing when it is in the downloads, or why it is in neither.
     Taken(Result<Option<egui::ColorImage>, String>),
     Portrait(String, Option<egui::ColorImage>),
+    /// The one that a gateway gives to what it has: nothing when it did not come, or came and makes no picture.
+    Logo(logo::Given, Option<Option<egui::ColorImage>>),
     /// The folders in one of the machine.
     Browsed(Browsed),
     /// For the dialog that brings in a conversation from outside.

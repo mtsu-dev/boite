@@ -146,6 +146,9 @@ pub struct Quota {
 pub struct QuotaGateway {
     pub kind: ProxyKind,
     pub entry_id: String,
+    /// That of its pool.
+    #[serde(default, skip_serializing_if = "none")]
+    pub logo: Option<String>,
     pub display: Display,
     pub plan: Option<String>,
     pub accounts: u32,
