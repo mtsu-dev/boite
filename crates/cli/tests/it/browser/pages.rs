@@ -28,6 +28,10 @@ const LIVE: &str = r#"<!doctype html><title>Live</title><style>body { margin: 0 
 <body style="position: static; width: auto; height: auto"><button style="left: 0; width: 50%; height: 100%" onclick="this.style.background = 'red'; document.title = 'Clicked'">Click</button>
 <input style="top: 0"><select style="top: 40%"><option>One<option>Two</select>"#;
 
+/// A click takes it to another address of the same document a second later, and it looks the same all along.
+const STILL: &str = r#"<!doctype html><title>Still</title><style>html, body { margin: 0; height: 100% }</style>
+<body onclick="setTimeout(() => { history.pushState(0, ''); document.title += ' on' }, 1000)">Still</body>"#;
+
 /// It holds a page of another site, which Chrome runs in a process of its own.
 const AROUND: &str = r#"<!doctype html><title>Around</title>
 <button onclick="window.open('/second')">Open a window</button>
@@ -125,6 +129,7 @@ fn answer(mut stream: TcpStream) -> Option<()> {
     let (status, kind, body) = match first.split(' ').nth(1)? {
         "/form" => ("200 OK", "text/html", FORM.into()),
         "/live" => ("200 OK", "text/html", LIVE.into()),
+        "/still" => ("200 OK", "text/html", STILL.into()),
         "/second" => ("200 OK", "text/html", b"<title>Second</title><h1>Second</h1>".to_vec()),
         "/bare" => ("200 OK", "text/html", b"<h1>Bare</h1>".to_vec()),
         "/slow" => {

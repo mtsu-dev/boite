@@ -13,8 +13,14 @@ use api::{
 };
 use futures_util::{SinkExt, StreamExt};
 use hyper::{Request, Response, StatusCode, body::Incoming};
-use std::time::{Duration, Instant};
-use tokio::{sync::watch, time::interval};
+use std::{
+    sync::atomic::Ordering::Relaxed,
+    time::{Duration, Instant},
+};
+use tokio::{
+    sync::watch,
+    time::{interval, sleep_until},
+};
 use yawc::{Frame as WebFrame, HttpStream, OpCode, Options, WebSocket, close::CloseCode};
 
 const TICKET: Duration = Duration::from_secs(30);
@@ -22,6 +28,9 @@ const QUALITY: u32 = 70;
 /// How often a viewer is asked whether it still is there, and how long its silence may last.
 const PING: Duration = Duration::from_secs(25);
 const SILENCE: Duration = Duration::from_secs(70);
+/// Chrome does not always draw a page again that only went to another address, and nothing done in the picture from before
+/// counts: it is drawn again by then.
+const TURNS: Duration = Duration::from_millis(300);
 
 /// Why a socket of pictures closes, as its client understands it.
 const GONE: (u16, &str) = (stream_close::TAB_GONE, "tab closed");
@@ -97,19 +106,27 @@ async fn push(
     socket: &mut WebSocket<HttpStream>,
     mut door: watch::Receiver<()>,
 ) -> (u16, &'static str) {
-    let mut last = {
+    let (mut last, told) = {
         let viewers = app.browsers.viewers.lock();
         let Some(viewer) = viewers.0.get(&(*client, *thread)) else { return LEFT };
         viewer.stream.send_replace(id.clone());
-        viewer.stream.subscribe()
+        (viewer.stream.subscribe(), viewer.told.clone())
     };
     let Ok(mut screen) = held.tab.watch(*width, *quality).await else { return AGAIN };
     let (mut news, mut ping, mut heard) = (held.tab.changes(), interval(PING), Instant::now());
     let (mut sent, mut waiting): (Option<Picture>, Option<Picture>) = (None, None);
     let mut shown: Option<(Aim, browser::Page)> = None;
-    let mut told = 0;
+    // The place that it was last drawn again for, and when it is for the one where it is now.
+    let (mut drawn, mut turns) = (None, None);
     loop {
+        let place = held.tab.page().place();
+        let is_behind = shown.as_ref().is_some_and(|(aim, _)| aim.place() != place) && drawn != Some(place);
+        turns = turns.filter(|_| is_behind).or((is_behind && sent.is_none()).then(|| Instant::now() + TURNS));
         tokio::select! {
+            () = sleep_until(turns.unwrap_or_else(Instant::now).into()), if turns.is_some() => {
+                drawn = Some(place);
+                screen.again();
+            }
             picture = screen.next() => match picture {
                 Some(picture) => drop(waiting.replace(picture).map(|late| screen.taken(&late))),
                 // Another tab has its name, with the sign-ins of another profile.
@@ -160,11 +177,13 @@ async fn push(
             (None, Some((aim, _))) => aim.clone(),
             (None, None) => continue,
         };
-        let mut page = aim.page(held, told);
-        let is_told = shown.as_ref().is_some_and(|(_, last)| browser::Page { at: last.at, ..page.clone() } == *last);
+        let mut page = aim.page(held, 0);
+        // Its name says how many there were, and nothing of the page.
+        let is_told = shown.as_ref().is_some_and(|(before, last)| {
+            *before == aim && browser::Page { at: last.at, id: last.id.clone(), ..page.clone() } == *last
+        });
         if !is_told {
-            told += 1;
-            page.id = aim.id(told);
+            page.id = aim.id(told.fetch_add(1, Relaxed));
             let said = serde_json::to_string(&StreamTold::Page { page: page.clone() }).expect("a page is JSON");
             if socket.send(WebFrame::text(said)).await.is_err() {
                 return LEFT;

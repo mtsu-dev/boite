@@ -92,6 +92,8 @@ pub struct Page {
     pub document: u64,
     /// The one that said its title by itself.
     pub(crate) titled: Option<u64>,
+    /// What Chrome calls the next one, should it be on its way to one.
+    pub(crate) next: Option<String>,
     /// And the times it went elsewhere in the same one.
     pub moves: u64,
     /// And the times that whoever watches was to be shown it again.
@@ -138,6 +140,20 @@ pub struct Past {
 }
 
 impl Page {
+    /// Where it is: the document, and how often that went elsewhere by itself.
+    pub const fn place(&self) -> (u64, u64) {
+        (self.document, self.moves)
+    }
+
+    /// Says whether that is news.
+    fn is_at(&mut self, url: &str, title: String, is_hosted: bool) -> bool {
+        // Nobody else says that a view of the app is at another place of the same document.
+        self.moves += u64::from(is_hosted && self.url != url);
+        let moved = self.url != url || self.title != title;
+        (self.url, self.title) = (url.into(), title);
+        moved
+    }
+
     pub fn health(&self) -> Health {
         Health {
             loading: self.starting || !self.loaded,
@@ -339,15 +355,20 @@ impl Tab {
     }
 
     pub(crate) fn is_at(self: &Arc<Self>, url: &str, title: &str) {
+        self.change(|page| page.is_at(url, title.into(), self.is_hosted));
+    }
+
+    /// The same, as Chrome says it. It names a document by its address until it hears its title, and can say so, or the
+    /// title from before, once the page said its own.
+    pub(crate) fn is_named(self: &Arc<Self>, url: &str, title: &str) {
         self.change(|page| {
-            // Chrome names a document by its address until it hears its title, and can say so once the page said its own.
-            let is_known = page.url == url && page.titled == Some(page.document) && is_address(title, url);
-            let title = if is_known { page.title.clone() } else { title.to_string() };
-            let moved = page.url != url || page.title != title;
-            // Nobody else says that a view of the app is at another place of the same document.
-            page.moves += u64::from(self.is_hosted && page.url != url);
-            (page.url, page.title) = (url.into(), title);
-            moved
+            let (is_there, is_own) = (page.url == url, page.titled == Some(page.document));
+            // Of a view of the app, nobody else says each title either.
+            if is_own && (!self.is_hosted || is_there && is_address(title, url)) {
+                page.next = (!is_there).then(|| title.into());
+                return page.is_at(url, page.title.clone(), self.is_hosted);
+            }
+            page.is_at(url, title.into(), self.is_hosted)
         });
     }
 }

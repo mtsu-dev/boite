@@ -83,7 +83,8 @@ impl<'a> Panel<'a> {
                 }
             }
         };
-        timeout(PATIENCE, told).await.expect("the page is told so");
+        let told = timeout(PATIENCE, told).await;
+        assert!(told.is_ok(), "it is still told of {:?}", self.page);
     }
 
     async fn try_input(&self, id: &str, mut input: Value) -> Result<browser::InputAnswer, String> {
@@ -178,9 +179,49 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     panel.until(|page| page.title == "Second").await;
     let refused = panel.try_input(&old, json!({ "kind": "tap", "x": 0.1, "y": 0.1 })).await.unwrap_err();
     assert!(refused.contains("before interacting"), "{refused}");
+    // An address counts however old the page is that shows while somebody types it.
+    panel.try_input(&old, json!({ "kind": "navigate", "url": format!("{site}/live") })).await.unwrap();
+    panel.until(|page| page.title == "Live").await;
     act(&core, thread, json!({ "kind": "close", "manual": true })).await.unwrap();
     let ends = async { while Panel::next(&mut panel.socket).await.is_some() {} };
     timeout(PATIENCE, ends).await.expect("the pictures end with the tab");
+    core.stop().await;
+}
+
+/// It asks for its pictures again whenever the link was cut, and after each answer of the agent.
+#[tokio::test]
+async fn a_page_takes_what_is_done_in_it_after_the_panel_came_again() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let thread = core.thread(&folder).await.id;
+    act(&core, thread, json!({ "kind": "open", "url": format!("{}/live", serve()) })).await.unwrap();
+    let mut panel = Panel::open(&core, thread, 640).await;
+    panel.input(json!({ "kind": "tap", "x": 0.2, "y": 0.5 })).await;
+    panel.until(|page| page.title == "Clicked").await;
+    // What is done in the page of before is refused from then on.
+    sleep(Duration::from_millis(5500)).await;
+    let mut again = Panel::open(&core, thread, 640).await;
+    again.until(|page| page.title == "Clicked").await;
+    again.input(json!({ "kind": "tap", "x": 0.7, "y": 0.1 })).await;
+    again.input(json!({ "kind": "text", "text": "typed" })).await;
+    let written = act(&core, thread, json!({ "kind": "get", "what": "value", "selector": "input" })).await.unwrap();
+    assert_eq!(written.value, Some("typed".into()));
+    core.stop().await;
+}
+
+/// A page that went elsewhere draws nothing when it looks the same, and what is done in the picture from before is refused.
+#[tokio::test]
+async fn a_page_that_goes_elsewhere_and_looks_the_same_takes_the_next_click() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let thread = core.thread(&folder).await.id;
+    act(&core, thread, json!({ "kind": "open", "url": format!("{}/still", serve()) })).await.unwrap();
+    let mut panel = Panel::open(&core, thread, 640).await;
+    for (title, place) in [("Still on", "1"), ("Still on on", "2")] {
+        panel.input(json!({ "kind": "tap", "x": 0.2, "y": 0.5 })).await;
+        // The name of a page says which place of its document it is.
+        panel.until(|page| page.title == title && page.id.split('/').nth(2) == Some(place)).await;
+    }
     core.stop().await;
 }
 
