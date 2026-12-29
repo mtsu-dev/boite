@@ -16,15 +16,18 @@ impl Written {
     /// what comes back.
     pub(super) fn waiting(&self, was: &[Queued], now: &[Queued], own: Option<&[Queued]>) -> Vec<Queued> {
         let has = |list: &[Queued], item: &Queued| list.iter().any(|one| one.id == item.id);
+        // The person may have taken one back before the core had it.
+        let is_wanted = |item: &&Queued| !self.withdrawn.contains(&item.id);
         // One that was in the box as that left, and was put here again since: the core has yet to hear of it.
         let again = |item: &Queued| own.is_some_and(|sent| ids(sent) == ids(now) && !has(sent, item));
         if !self.queued.iter().any(again) && ids(&self.queued) == ids(was) && failed(&self.queued) == failed(was) {
-            return now.to_vec();
+            return now.iter().filter(is_wanted).cloned().collect();
         }
         // Those that left were sent, but for one put back here that the core never had. The new ones are after.
-        let gone = |item: &Queued| self.sent.as_ref().is_some_and(|sent| has(&sent.queued, item));
+        let gone = |item: &Queued| self.puts().any(|sent| has(&sent.input.queued, item));
         let stays = |item: &&Queued| has(now, item) || again(item) || !has(was, item) && !gone(item);
         let here = self.queued.iter().filter(stays);
-        here.chain(now.iter().filter(|item| !has(was, item) && !has(&self.queued, item))).cloned().collect()
+        let new = now.iter().filter(|item| !has(was, item) && !has(&self.queued, item)).filter(is_wanted);
+        here.chain(new).cloned().collect()
     }
 }

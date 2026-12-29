@@ -166,7 +166,7 @@ impl App {
                 self.composer.not_answered(asked, given);
                 self.store.problems.say(reason);
             }
-            News::Answered(shown) => self.composer.drafts.of(shown).answered(),
+            News::Answered(shown, id) => self.composer.drafts.of(shown).freed(&id),
             News::NotSentAgain(thread, prompt, files, reason) => {
                 self.give_back(ctx, Shown::Thread(thread), prompt, files);
                 self.store.problems.say(reason);
@@ -454,7 +454,10 @@ impl App {
             }
         }
         if let Some((_, prompt)) = prompt {
+            let private = self.is_private(shown);
             let written = self.composer.drafts.of(shown);
+            // Nobody may see it before it goes.
+            written.private = private;
             written.goes(prompt.id.clone(), None);
             written.send(prompt, false);
         }

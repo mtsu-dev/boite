@@ -50,7 +50,11 @@ use egui::{Color32, Context, Event, ImeEvent, Key, Pos2, Rect, Stroke, StrokeKin
 use field::{caret, hint, lit, reading, write};
 use pictured::Clip;
 use recall::Walk;
-use std::{collections::HashSet, mem, time::Duration};
+use std::{
+    collections::HashSet,
+    mem,
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
 pub struct Composer {
@@ -88,6 +92,8 @@ pub struct Composer {
     walk: Option<Walk>,
     /// Given ones that are still being read for their files.
     pub folders: usize,
+    /// What the clock of the window says since when.
+    pub drawn: Option<(f64, Instant)>,
     /// What was copied out of a box with its pictures.
     clip: Option<Clip>,
     /// The file whose name the pointer is over.

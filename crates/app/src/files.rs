@@ -276,6 +276,11 @@ impl File {
         self.whole = Some(Arc::new(whole.clone()));
     }
 
+    /// The core has it no more: it is given again, when all of it stays here.
+    pub fn forgotten(self) -> Self {
+        if self.whole.is_some() { Self { named: None, asked: false, ..self } } else { self }
+    }
+
     /// The same one in another box, or put back in this one.
     pub fn again(&self) -> Option<Self> {
         let same = match &self.whole {

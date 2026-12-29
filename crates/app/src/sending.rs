@@ -3,6 +3,7 @@
 use crate::{
     app::Shown,
     composer::Composer,
+    drafts::Letter,
     files::{self, File, Given, Read},
     link::Link,
     store::News,
@@ -35,7 +36,7 @@ pub enum Heard {
     /// Those of a folder.
     Inside(Shown, Vec<Given>),
     /// What became of a box that was written down, or why the core did not take it.
-    Put(Shown, Result<PutAnswer, Problem>),
+    Put(Letter, Result<PutAnswer, Problem>),
     Read(Place, Box<Read>),
     Piece(Box<Upload>),
     File(Place, Named),
@@ -109,7 +110,7 @@ impl Composer {
                 self.folders -= 1;
                 self.attach(ctx, link, shown, given);
             }
-            Heard::Put(shown, answer) => return self.drafts.kept(shown, answer),
+            Heard::Put(letter, answer) => return self.drafts.kept(letter, answer),
             Heard::Read(place, mut read) => {
                 let private = self.drafts.holding(place.1).is_some_and(|written| written.private);
                 self.learns(ctx, place, read.file.kind == Kind::Image);
@@ -225,29 +226,43 @@ impl Composer {
                 Err(problem) => News::Refused(problem.message),
             });
         }
-        let (puts, next) = self.drafts.due(ctx.input(|input| input.time));
-        for (shown, params) in puts {
-            link.try_ask::<Put>(params, move |answer| Heard::Put(shown, answer).into());
+        let now = self.now(ctx);
+        let (puts, next) = self.drafts.due(now);
+        for (letter, params) in puts {
+            link.try_ask::<Put>(params, move |answer| Heard::Put(letter, answer).into());
         }
         if let Some(seconds) = next {
             ctx.request_repaint_after_secs(seconds as f32);
         }
     }
 
-    /// Has the core keep now all that is written here with its files, and waits until it does: the window goes.
+    /// What time it is. The clock of the window stands still for as long as nothing is drawn.
+    fn now(&mut self, ctx: &Context) -> f64 {
+        let time = ctx.input(|input| input.time);
+        if self.drawn.is_none_or(|(last, _)| last.total_cmp(&time).is_ne()) {
+            self.drawn = Some((time, Instant::now()));
+        }
+        time + self.drawn.map_or(0.0, |(_, since)| since.elapsed().as_secs_f64())
+    }
+
+    /// Has the core keep now all that is written here with its files, and waits until it does: the window goes. What it
+    /// does not take by then is on the disk.
     pub fn leave_written(&mut self, link: &Link, until: Instant) {
         self.drafts.leave();
         // Nothing of it is seen any more, and what is seen may be what broke.
         let ctx = Context::default();
         loop {
             // One that another device changed meanwhile is written down a second time.
-            for (shown, params) in self.drafts.due(f64::MAX).0 {
-                link.try_ask::<Put>(params, move |answer| Heard::Put(shown, answer).into());
+            for (letter, params) in self.drafts.due(f64::MAX).0 {
+                link.try_ask::<Put>(params, move |answer| Heard::Put(letter, answer).into());
             }
             if self.folders == 0 && !self.drafts.waits() && !self.drafts.is_coming() {
                 return;
             }
-            let Ok(news) = link.news.recv_timeout(until.saturating_duration_since(Instant::now())) else { return };
+            let Ok(news) = link.news.recv_timeout(until.saturating_duration_since(Instant::now())) else {
+                // A file may have come meanwhile.
+                return self.drafts.leave();
+            };
             if let News::Box(heard) = news {
                 drop(self.hear(&ctx, link, *heard));
             }

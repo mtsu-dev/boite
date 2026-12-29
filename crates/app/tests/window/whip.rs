@@ -121,7 +121,10 @@ fn a_crack_over_no_conversation_counts_and_the_switch_takes_the_whip_away() {
     window.page("Appearance");
     window.flip("Whip");
     window.click("Back to conversations");
-    // It is at the foot of the list, which stays away until there is something to list or a person wants it.
+    // It is at the foot of the list, which stays away until there is something to list or a person wants it. Before the
+    // core said that there is nothing, the list is there.
+    window.see("Work in a folder of mine");
+    window.gone(THROW);
     window.key(Modifiers::COMMAND, Key::S);
     window.click(THROW);
     window.see(DROP);

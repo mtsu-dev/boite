@@ -218,10 +218,20 @@ fn check(tx: &Tx, record: &Record, value: &Value) -> Result<()> {
             return Err(Error::Invalid(format!("composer.value.previewReferences: {why}")));
         }
     }
-    for files in named(value) {
+    for (at, files) in named(value).enumerate() {
         let mut private = files.iter().filter(|file| private::is_file(&file.asset_id));
         private.try_for_each(|file| private::check_file(tx, record, &file.asset_id))?;
-        attached(tx, files).map_err(|error| match error {
+        // What is still being written is kept however much goes with it: a person would lose their words with it. What is
+        // only in memory is read once for it, since each pause of who writes comes here.
+        let checked = if at == 0 {
+            let before = record.value.as_ref().map_or(&[][..], |value| &value.input.attachments);
+            let is_read = |file: &&Named| private::is_file(&file.asset_id) && before.contains(file);
+            let new: Vec<_> = files.iter().filter(|file| !is_read(file)).cloned().collect();
+            whole(tx, &new).and_then(|files| attachments::check_each(&files).map(drop))
+        } else {
+            attached(tx, files).map(drop)
+        };
+        checked.map_err(|error| match error {
             Error::Refused(why) => Error::Invalid(format!("composer.attachments: {why}")),
             error => error,
         })?;
@@ -229,15 +239,20 @@ fn check(tx: &Tx, record: &Record, value: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The files of a prompt, those that are only in memory whole.
+/// The files of a prompt that goes.
 fn attached(tx: &Tx, files: &[Named]) -> Result<Vec<Attachment>> {
+    let files = whole(tx, files)?;
+    attachments::check(&files)?;
+    Ok(files)
+}
+
+/// These files, those that are only in memory whole.
+fn whole(tx: &Tx, files: &[Named]) -> Result<Vec<Attachment>> {
     let one = |file: &Named| match private::is_file(&file.asset_id) {
         true => private::file(tx, file),
         false => Ok(by_id(tx.app, tx, std::slice::from_ref(file))?.remove(0)),
     };
-    let files = files.iter().map(one).collect::<Result<Vec<_>>>()?;
-    attachments::check(&files)?;
-    Ok(files)
+    files.iter().map(one).collect()
 }
 
 /// The files of the box, then those of each prompt that waits.
