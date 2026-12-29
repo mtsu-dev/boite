@@ -83,16 +83,21 @@ struct Ask {
 }
 
 impl Ask {
-    /// Sends it, and keeps what to do with the answer.
-    fn post(self, client: &Client, waiting: &mut HashMap<u64, Then>, news: &Teller) {
-        let told = (self.post)(client);
-        match (told, self.then) {
+    /// Sends it, and keeps what to do with the answer. The connection may have ended a moment ago, and nobody said so
+    /// yet: it did not leave, and is given back for the next one.
+    fn post(self, client: &Client, waiting: &mut HashMap<u64, Then>, news: &Teller) -> Option<Self> {
+        let sent = (self.post)(client);
+        self.sent(sent, waiting, news)
+    }
+
+    fn sent(self, sent: Result<u64, Problem>, waiting: &mut HashMap<u64, Then>, news: &Teller) -> Option<Self> {
+        match (sent, self.then) {
+            (Err(problem), then) if problem.code == code::UNAVAILABLE => return Some(Self { then, ..self }),
             (Ok(id), Some(then)) => drop(waiting.insert(id, then)),
-            // The connection may have ended a moment ago, and nobody said so yet.
-            (Err(problem), Some(then)) if problem.code == code::UNAVAILABLE => news.tell(then(Err(away()))),
             (Err(problem), Some(then)) => news.tell(then(Err(problem))),
             (_, None) => {}
         }
+        None
     }
 
     fn refuse(self, news: &Teller) {
@@ -102,7 +107,7 @@ impl Ask {
     }
 }
 
-type Post = Box<dyn FnOnce(&Client) -> Result<u64, Problem> + Send>;
+type Post = Box<dyn Fn(&Client) -> Result<u64, Problem> + Send>;
 type Then = Box<dyn FnOnce(Result<Told, Problem>) -> News + Send>;
 
 impl Link {
@@ -291,7 +296,7 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
             Ok((client, welcome, events)) => {
                 said.take();
                 news.tell(News::Connected(Box::new(welcome.core), welcome.principal));
-                let asked = (take(&mut early), &mut asks);
+                let asked = (&mut early, &mut asks);
                 if talk(&client, events, asked, &news, &shells, &mut finder).await.is_none() {
                     return;
                 }
@@ -350,17 +355,17 @@ async fn until_restart(asks: &mut UnboundedReceiver<Asked>, news: &Teller) -> bo
     }
 }
 
-/// Until the connection ends, or `None` when the window does.
+/// Until the connection ends, or `None` when the window does. What did not leave stays in `early`.
 async fn talk(
     client: &Client,
     mut events: Events,
-    (early, asks): (Vec<Ask>, &mut UnboundedReceiver<Asked>),
+    (early, asks): (&mut Vec<Ask>, &mut UnboundedReceiver<Asked>),
     news: &Teller,
     shells: &Shells,
     finder: &mut Way,
 ) -> Option<()> {
     let mut waiting: HashMap<u64, Then> = HashMap::new();
-    early.into_iter().for_each(|ask| ask.post(client, &mut waiting, news));
+    *early = take(early).into_iter().filter_map(|ask| ask.post(client, &mut waiting, news)).collect();
     let (mut looks, mut silent) = (Instant::now() + SILENT, false);
     loop {
         tokio::select! {
@@ -383,7 +388,7 @@ async fn talk(
                 if waiting.is_empty() {
                     looks = Instant::now() + SILENT;
                 }
-                ask.post(client, &mut waiting, news);
+                early.extend(ask.post(client, &mut waiting, news));
             }
             told = events.next() => {
                 let Some(told) = told else { break };
@@ -433,4 +438,26 @@ pub fn address(folder: &Path) -> Result<String, Problem> {
 /// The data folder of the core, as the command line finds it.
 pub fn folder() -> Result<PathBuf> {
     client::folder::data(None, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a person clicked as the connection ended was refused, though it had never left.
+    #[test]
+    fn what_never_left_waits_for_the_next_connection() {
+        let (tell, heard) = channel();
+        let news = Teller { tell, wake: Arc::new(|| {}) };
+        let mut waiting = HashMap::new();
+        let ask = Ask { post: Box::new(|_| Err(away())), then: Some(Box::new(|_| News::Done)) };
+        let ended = Problem { data: None, ..away() };
+        let ask = ask.sent(Err(ended), &mut waiting, &news).expect("it is given back");
+        assert!(waiting.is_empty() && heard.try_recv().is_err(), "nobody is told");
+        assert!(ask.sent(Ok(7), &mut waiting, &news).is_none() && waiting.contains_key(&7));
+        let strange = Ask { post: Box::new(|_| Err(away())), then: waiting.remove(&7) };
+        let problem = Problem { code: code::INTERNAL, ..away() };
+        assert!(strange.sent(Err(problem), &mut waiting, &news).is_none());
+        assert!(matches!(heard.try_recv(), Ok(News::Done)), "that one would fail again");
+    }
 }
