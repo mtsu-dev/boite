@@ -42,8 +42,8 @@ pub enum Purpose {
     Routine(RoutineId),
     /// The memory learns from what was `said`. The `first` answer was too long.
     Memory { said: Vec<Said>, first: Option<String> },
-    /// The memory is put in order after a day, until then.
-    Tidy { said: Vec<Said>, until: Time },
+    /// The memory is put in order after a day, until then. The `first` answer was too long.
+    Tidy { said: Vec<Said>, until: Time, first: Option<String> },
     /// A mail is read before its mochi.
     Sort { mailbox: MailboxId, mail: SetAside },
 }

@@ -1,7 +1,7 @@
 //! What a prompt asks of the test agent.
 
 use serde_json::json;
-use std::ops::Range;
+use std::{mem, ops::Range};
 
 /// What can stand at the start of a line, after its slash.
 const DIRECTIVES: &[&str] = &[
@@ -221,7 +221,9 @@ pub fn passed(prompt: &str) -> Option<String> {
     const PASS: &str = "\"/pass ";
     let quoted = |(at, _)| serde_json::Deserializer::from_str(&prompt[at..]).into_iter::<String>().next()?.ok();
     let text = prompt.match_indices(PASS).filter_map(quoted).last()?;
-    Some(text["/pass ".len()..].replace('~', ""))
+    let mut before = ' ';
+    let is_said = |letter: &char| mem::replace(&mut before, *letter) == '~' || *letter != '~';
+    Some(text["/pass ".len()..].chars().filter(is_said).collect())
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ use crate::{
     error::{Result, log},
     messages,
     store::{Db, Document, Tx},
+    timers::{self, Timer},
     turns,
 };
 use api::{
@@ -133,19 +134,26 @@ fn seen(tx: &Tx, mochi: &Mochi, shelf: &Shelf) -> Result<Files> {
 
 /// Asks a pass that answered too long a memory for a shorter one, once. Answers whether it goes on.
 pub fn shortens(tx: &mut Tx, mochi: &Mochi, pass: &Pass, answer: &str) -> Result<bool> {
-    let Purpose::Memory { said, first: None } = &pass.purpose else { return Ok(false) };
+    let mut purpose = pass.purpose.clone();
+    let (Purpose::Memory { first, .. } | Purpose::Tidy { first, .. }) = &mut purpose else { return Ok(false) };
+    if first.is_some() {
+        return Ok(false);
+    }
     let Some(memory) = Answer::of(answer).memory.filter(|memory| memory.chars().count() > LONGEST_MEMORY) else {
         return Ok(false);
     };
+    *first = Some(answer.into());
     let name = mochi.name();
     let prompt = format!(
-        "Your rewrite of {name}'s MEMORY.md has {} characters: past {LONGEST_MEMORY} it is refused and the old file stays.\n\nAnswer again in the same shape (the SUMMARY line, then the whole file between <memory> and </memory>), under {TARGET} characters: keep every pointer (paths, addresses, ids), cut each line down to it, merge lines and drop what is finished. Do not use tools.\n\nMove the detail of its largest domains into their notebooks, in notebook blocks after </memory> as before, leaving one pointer line each; the notebook blocks you already gave are kept.\n\nYour refused rewrite, as JSON data: {}",
+        "Your rewrite of {name}'s MEMORY.md has {} characters: past {LONGEST_MEMORY} it is refused and the old file stays.\n\nAnswer again in the same shape (the SUMMARY line, then the whole file between <memory> and </memory>), under {TARGET} characters: keep every pointer (paths, addresses, ids), cut each line down to it, merge lines and drop what is finished. Do not use tools.\n\nMove the detail of its largest domains into their notebooks, in notebook blocks after </memory> as before, leaving one pointer line each. The notebook blocks, the note and the changes to the open list you already gave are kept: do not repeat them.\n\nYour refused rewrite, as JSON data: {}",
         memory.chars().count(),
         json!(memory)
     );
     let turn = turns::add_alone(tx, pass.thread, Operation::Delegation, prompt, &format!("Shorten {name}'s memory"))?;
-    let purpose = Purpose::Memory { said: said.clone(), first: Some(answer.into()) };
-    tx.put(&Pass { turn: turn.id, purpose, ..pass.clone() })?;
+    // It has as long for this one as it had for the first.
+    let (at, limit) = (tx.now, purpose.limit());
+    tx.put(&Pass { turn: turn.id, at, purpose, ..pass.clone() })?;
+    timers::set(tx, &Timer::Pass(pass.thread), at + limit)?;
     Ok(true)
 }
 
