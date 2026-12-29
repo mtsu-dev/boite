@@ -283,6 +283,8 @@ impl App {
             Shown::People => crate::people::show(ui, view, page, orders),
             Shown::Settings(on) => self.pages.show(ui, view, page, on, orders),
         }
+        // It is of no use where no box was drawn, and nobody asks for it later.
+        self.composer.enters = false;
         let kept = &mut self.sidebar.kept;
         if let Some(drawer) = drawer {
             self.drawer.show(ui, view, &mut kept.shells, drawer, orders);

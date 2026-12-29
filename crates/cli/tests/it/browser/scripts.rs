@@ -191,8 +191,18 @@ async fn a_script_that_is_killed_leaves_its_tab() {
         ran = typed.run(&words, "await page.open(args[0]); await sleep(1e8)") => panic!("{ran:?}"),
         () = soon("its page is there", async || status().await.contains(&form)) => {}
     }
-    typed.run(&["run", "-", &around], "await page.open(args[0])").await.unwrap();
-    let status: Value = serde_json::from_str(&status().await).unwrap();
-    assert_eq!(status["value"]["tabs"].as_array().map(Vec::len), Some(1), "{status}");
+    // The core hears a little later that it is gone. Until then the next one has a tab of its own.
+    soon("its tab is taken", async || {
+        typed.run(&["run", "-", &around], "await page.open(args[0])").await.unwrap();
+        let status = status().await;
+        if status.contains(&form) {
+            typed.say(&["close"]).await;
+            return false;
+        }
+        let status: Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(status["value"]["tabs"].as_array().map(Vec::len), Some(1), "{status}");
+        true
+    })
+    .await;
     core.stop().await;
 }

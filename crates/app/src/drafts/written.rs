@@ -44,6 +44,8 @@ pub(super) struct Sent {
     /// The one it was to take the place of.
     pub revision: u64,
     pub input: Input,
+    /// Which prompt of it was to go at once.
+    pub now: Option<String>,
 }
 
 /// The box of one conversation.
@@ -281,6 +283,13 @@ impl Written {
     pub fn is_handed(&mut self) {
         self.answers = false;
         self.due = Some(0.0);
+    }
+
+    /// The core may not have done what went to it last: what was to go at once still is, before what is since.
+    pub(super) fn insists(&mut self) {
+        let before = self.sent.as_mut().and_then(|sent| sent.now.take());
+        let waits = |id: &String| self.queued.iter().chain(&self.leaving).any(|item| item.id == *id);
+        self.now = before.filter(waits).or(self.now.take());
     }
 
     /// Has the core send this once the conversation is free, or in the place of what runs.

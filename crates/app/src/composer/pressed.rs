@@ -5,7 +5,7 @@ use super::{Composer, cold::Cold};
 use crate::{
     app::{Shown, View},
     drafts::Written,
-    store::{Request, Which},
+    store::{Request, Store, Which},
 };
 use api::composer::Queued;
 
@@ -38,13 +38,30 @@ impl Composer {
         if !entered || !waits || written.is_empty() || written.is_going() {
             return entered;
         }
+        self.waits(view.store, shown, which);
+        false
+    }
+
+    /// Has what is in a box go once its files are with the core. Whether it does so wherever the person is by then.
+    fn waits(&mut self, store: &Store, shown: Shown, asked: Option<Which>) -> bool {
+        let written = self.drafts.of(shown);
         let is_plain = asked.is_none()
             && written.instead.is_none()
             && !written.text.trim_start().starts_with('/')
-            && Cold::of(view.store, shown, written).is_none();
+            && Cold::of(store, shown, written).is_none();
         let files = written.files.iter().map(|file| file.number).collect();
-        self.pressed.push(Pressed { shown, asked: which, text: written.text.clone(), files, is_plain });
-        false
+        self.pressed.push(Pressed { shown, asked, text: written.text.clone(), files, is_plain });
+        is_plain
+    }
+
+    /// The same as Enter while a file is on its way, for a person who goes on elsewhere: whether they may leave it.
+    pub fn sends_later(&mut self, store: &Store, shown: Shown) -> Option<bool> {
+        let written = self.drafts.of(shown);
+        if !written.is_coming() || written.is_empty() || written.is_going() {
+            return None;
+        }
+        self.pressed.retain(|pressed| pressed.shown != shown);
+        Some(self.waits(store, shown, None))
     }
 
     /// Whether what is in the box of this one goes by itself.

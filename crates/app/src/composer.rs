@@ -121,6 +121,8 @@ pub struct Composer {
     pub landed: bool,
     /// The keyboard comes here once the box is in view: what lies over it takes a frame to go.
     pub called: bool,
+    /// Another key asks for what Enter does.
+    pub enters: bool,
     /// What the box and what is above it needed the last time: the conversation ends there.
     pub height: f32,
     /// The card of a call that waits is out of sight.
@@ -223,6 +225,7 @@ impl Composer {
         let View { set, store, shown, .. } = *view;
         let theme = set.theme;
         let thread = store.open.as_ref().map(|open| open.thread).filter(|thread| Shown::Thread(*thread) == shown);
+        let enters = self.enters;
         if mem::take(&mut self.called) {
             ui.memory_mut(|memory| memory.request_focus(field()));
         }
@@ -335,7 +338,7 @@ impl Composer {
         if busy {
             round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), false);
         } else {
-            self.act(ui, view, asked, (end, entered), orders);
+            self.act(ui, view, asked, (end, entered || enters), orders);
         }
         self.asks(ui, view, orders);
         self.seen.take_if(|seen| !seen.show(ui, view));

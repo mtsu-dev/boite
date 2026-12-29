@@ -36,6 +36,16 @@ pub(super) fn goes_now(view: &View, written: &Written) -> bool {
 }
 
 impl Composer {
+    /// Whether Enter sends what is in the box to the agent as a prompt: it answers nothing, changes nothing that was sent
+    /// and is no command of this window.
+    pub fn is_prompt(&self, view: &View) -> bool {
+        let Some(written) = self.drafts.get(view.shown) else { return false };
+        let asked = view.shown.thread().and_then(|thread| self.asked(view.store, thread));
+        let own =
+            || commands::read(view, &written.text, !written.queued.is_empty()).filter(|_| written.files.is_empty());
+        asked.is_none() && written.instead.is_none() && own().is_none()
+    }
+
     /// The button at the end of the box, and what it or Enter asks for: to answer, to stop or to send.
     pub(super) fn act(
         &mut self,

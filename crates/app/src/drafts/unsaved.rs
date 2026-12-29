@@ -238,7 +238,7 @@ impl Written {
         // The core may have taken this one too as the window went.
         let last = (revision, value.as_ref().map(|value| value.input.clone()).unwrap_or_default());
         let went = went.into_iter().rev().chain([last]);
-        self.unheard = went.map(|(revision, input)| Sent { number: 0, link: 0, revision, input }).collect();
+        self.unheard = went.map(|(revision, input)| Sent { number: 0, link: 0, revision, input, now: None }).collect();
         let known = std::mem::take(&mut self.queued);
         self.clear();
         let (input, draft, choice) =
