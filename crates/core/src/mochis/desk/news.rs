@@ -14,6 +14,7 @@ use crate::{
     store::{Db, Tx},
     threads,
     timers::{self, Timer},
+    turns,
 };
 use api::{
     MochiId, ThreadId, Time, TurnId,
@@ -194,8 +195,7 @@ pub fn silence(tx: &mut Tx, id: ThreadId) -> Result<()> {
         let is_over = matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error);
         return if is_over { Ok(()) } else { timers::set(tx, &Timer::Silence(id), last + SILENT) };
     }
-    let turn = "SELECT id FROM turns WHERE thread = ?1 AND status = 'running'";
-    let Some(turn) = tx.one::<TurnId>(turn, [id])? else { return Ok(()) };
+    let Some(Turn { id: turn, .. }) = turns::running(tx, id)? else { return Ok(()) };
     let text = format!(
         "Thread {id}, titled {}, has a running turn that produced nothing for {} minutes. Read it with boite thread show {id}; steer it with boite send, or stop it with boite thread stop {id}.",
         json!(thread.title),

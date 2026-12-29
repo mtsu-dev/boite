@@ -247,6 +247,7 @@ impl Run {
 
     /// A change that an agent makes, as long as it has its conversation: one that is deleted takes it from its agent
     /// at once, and may come back with another one before the task of the first is over.
+    #[track_caller]
     pub fn change<T>(&mut self, app: &'static App, make: impl FnOnce(&mut Self, &mut Tx) -> Result<T>) -> Result<T> {
         app.write(|tx| {
             let its = tx.one::<String>("SELECT data -> 'child' FROM runs WHERE id = ?1", [self.thread])?;

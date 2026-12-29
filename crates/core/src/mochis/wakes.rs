@@ -123,7 +123,7 @@ fn is_called(db: &Db, id: MochiId) -> Result<bool> {
 
 /// What it and those it started cost since midnight.
 pub fn spent_today(app: &App, db: &Db, thread: ThreadId, now: Time) -> Result<f64> {
-    usage::cost_since(app, db, thread, schedule::midnight(now))
+    Ok(usage::costs_since(app, db, schedule::midnight(now))?.remove(&thread).unwrap_or_default())
 }
 
 pub fn is_spent(tx: &Tx, mochi: &Mochi) -> Result<bool> {
