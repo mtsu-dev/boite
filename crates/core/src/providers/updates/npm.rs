@@ -31,6 +31,9 @@ pub struct Package {
     /// The packages beside it that run its hooks, which work with its very version alone, and the version of each.
     #[serde(default)]
     hooks: Vec<(String, Option<String>)>,
+    /// How much there was in the folder of each, the package first.
+    #[serde(default)]
+    held: Vec<usize>,
     /// What npm moves aside while it installs, and to where: the package, and its commands.
     aside: Vec<(PathBuf, PathBuf)>,
 }
@@ -71,12 +74,14 @@ impl Package {
         // Part by part: npm names what it moves aside by this path, which has one kind of slash.
         let folder = name.split('/').fold(packages.to_path_buf(), |folder, part| folder.join(part));
         let prefix = prefix.to_path_buf();
-        let mut package = Self { name, version: None, prefix, folder, commands, hooks: vec![], aside: vec![] };
+        let (version, hooks, held, aside) = (None, vec![], vec![], vec![]);
+        let mut package = Self { name, version, prefix, folder, commands, hooks, held, aside };
         // Only what npm itself puts beside its packages proves that they are its own.
         let is_npm =
             is_below || package.names().iter().any(|name| package.commands.join(format!("{name}.cmd")).exists());
         package.version = version_in(&package.folder);
         package.hooks = package.hooks();
+        package.held = package.folders().map(|(folder, _)| held_in(&folder)).collect();
         package.aside = package.aside();
         is_npm.then_some(package)
     }
@@ -184,10 +189,12 @@ impl Package {
     /// was something.
     pub fn put_back(&self) -> io::Result<bool> {
         let left: Vec<_> = self.aside.iter().filter(|(_, aside)| is_there(aside)).collect();
-        // It clears the old ones away once the new ones are whole. All of the new ones stay then: they go together.
-        let is_whole = self.folders().any(|(folder, before)| {
+        // It clears the old ones away once the new ones are whole, a file at a time. All of the new ones stay then: they
+        // go together.
+        let held = self.held.iter().copied().chain(iter::repeat(1));
+        let is_whole = self.folders().zip(held).any(|((folder, before), held)| {
             let aside = self.aside.iter().find(|(path, _)| *path == folder);
-            aside.is_some_and(|(_, aside)| version_in(aside).is_none())
+            aside.is_some_and(|(_, aside)| held_in(aside) < held)
                 && version_in(&folder).is_some_and(|now| Some(&now) != before.as_ref())
         });
         for (path, aside) in &left {
@@ -200,6 +207,11 @@ impl Package {
         }
         Ok(!is_whole && !left.is_empty())
     }
+}
+
+/// How many files and folders are in it.
+fn held_in(folder: &Path) -> usize {
+    fs::read_dir(folder).map_or(0, |all| all.count())
 }
 
 fn version_in(folder: &Path) -> Option<String> {
@@ -261,13 +273,20 @@ mod tests {
         assert_eq!(fs::read_to_string(&program).unwrap(), "old");
         assert_eq!(versions(), before);
 
-        // It was cut while it cleared the old ones away: the new ones are whole, and none of them goes back.
-        move_aside();
-        ["agent", "agent-hooks-ours", "agent-hooks-stale"].into_iter().for_each(|name| has(name, "1.3.0"));
-        fs::remove_dir_all(&moved[0].1).unwrap();
-        assert!(!package.put_back().unwrap());
-        assert_eq!(versions(), [(); 3].map(|()| Some("1.3.0".into())));
-        assert!(!moved.iter().any(|(_, aside)| is_there(aside)), "nothing is in the way of the next one");
+        // It was cut while it cleared the old ones away, in the middle of the first or after it: the new ones are whole,
+        // and none of the old ones goes back.
+        let packages = ["agent", "agent-hooks-ours", "agent-hooks-stale"];
+        for (gone, version) in [(moved[0].1.join("bin"), "1.3.0"), (moved[0].1.clone(), "1.4.0")] {
+            let package = Package::of(&program).unwrap();
+            move_aside();
+            packages.into_iter().for_each(|name| has(name, version));
+            fs::remove_dir_all(gone).unwrap();
+            assert!(!package.put_back().unwrap(), "{version}");
+            assert_eq!(versions(), [(); 3].map(|()| Some(version.into())));
+            assert!(!moved.iter().any(|(_, aside)| is_there(aside)), "nothing is in the way of the next one");
+            fs::create_dir(beside.join("agent/bin")).unwrap();
+            fs::write(&program, "new").unwrap();
+        }
         fs::remove_dir_all(made).unwrap();
     }
 
@@ -276,7 +295,8 @@ mod tests {
         let folder = PathBuf::from("/opt/npm/lib/node_modules/opencode-ai");
         let (name, version) = ("opencode-ai".into(), None);
         let (prefix, commands) = ("/opt/npm".into(), "/opt/npm/bin".into());
-        let package = Package { name, version, prefix, folder, commands, hooks: vec![], aside: vec![] };
+        let (hooks, held, aside) = (vec![], vec![], vec![]);
+        let package = Package { name, version, prefix, folder, commands, hooks, held, aside };
         // As `retirePath` of npm says it.
         assert_eq!(package.aside()[0].1, Path::new("/opt/npm/lib/node_modules/.opencode-ai-VmuMw6zS"));
     }
