@@ -257,6 +257,7 @@ impl Composer {
     /// The core is there again, or another one is.
     pub fn again(&mut self, link: &Link) {
         self.drafts.again();
+        self.suggest.again();
         self.ask_late(link);
     }
 
@@ -433,7 +434,7 @@ impl Composer {
     /// The files of a project whose name is like what is written after `@`.
     pub fn find(link: &Link, project_id: ProjectId, query: String) {
         let params = FilesParams { project_id, query: query.clone(), limit: Some(FILES) };
-        link.ask::<ListFiles>(params, move |found| Heard::Found(project_id, query, found).into());
+        link.show::<ListFiles>(params, move |found| Heard::Found(project_id, query, found).into());
     }
 }
 

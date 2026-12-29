@@ -329,8 +329,8 @@ pub fn over(shown: &mut TextureHandle, picture: ColorImage) {
 /// How large each of shapes is that was drawn. Nothing says so of one that is out of view: a conversation that comes back
 /// lays it out with this.
 pub fn sizes(ctx: &egui::Context) -> HashMap<shown::Which, Option<Vec2>> {
-    let all = ctx.data(|data| data.get_temp::<Made>(Id::NULL)).unwrap_or_default();
-    all.into_iter().map(|(which, made)| (which, Some(made))).collect()
+    let size = |(which, made): (&shown::Which, &Vec2)| (*which, Some(*made));
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<Made>(Id::NULL).iter().map(size).collect())
 }
 
 /// Lets go of what is no longer on screen.

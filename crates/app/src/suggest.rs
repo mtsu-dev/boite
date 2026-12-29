@@ -77,6 +77,11 @@ fn word(text: &str, caret: usize) -> Option<Word> {
 }
 
 impl Suggest {
+    /// What was asked of the core before may be lost with it.
+    pub fn again(&mut self) {
+        self.asked = None;
+    }
+
     /// The files that answer what was asked last. An older answer is nothing.
     pub fn found(&mut self, project: ProjectId, query: &str, Files { files, total, .. }: Files) {
         if self.asked.as_ref().is_some_and(|(of, word)| *of == project && word == query) {
