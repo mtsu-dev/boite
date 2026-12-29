@@ -320,6 +320,18 @@ pub fn over(shown: &mut TextureHandle, picture: ColorImage) {
     }
 }
 
+/// How large each of shapes is that is here. Nothing says so again of one that is not asked for again: a conversation
+/// that comes back lays it out with this.
+pub fn sizes(ctx: &egui::Context) -> HashMap<shown::Which, Option<Vec2>> {
+    let size = |(picture, (_, held)): (&Picture, &(u64, Held))| match held {
+        Held::There(_, made, Some(_)) if picture.document.is_none() => {
+            Some(((picture.message, picture.part), Some(*made)))
+        }
+        _ => None,
+    };
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<Known>(Id::NULL).iter().filter_map(size).collect())
+}
+
 /// Lets go of what is no longer on screen.
 pub fn sweep(ctx: &egui::Context) {
     let now = ctx.cumulative_pass_nr();

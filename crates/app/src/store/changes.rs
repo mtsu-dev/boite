@@ -44,6 +44,9 @@ impl Store {
             (conversation.team, conversation.told) = (open.team.take(), mem::take(&mut open.told));
             (conversation.runs, conversation.natives) = (mem::take(&mut open.runs), mem::take(&mut open.natives));
             (conversation.steps, conversation.flows) = (mem::take(&mut open.steps), open.flows);
+            // What they were drawn at is not told again. One that could not be drawn is tried once more.
+            let drawn = mem::take(&mut open.shapes).into_iter().filter(|(_, size)| size.is_some());
+            conversation.shapes.extend(drawn);
         }
         let before = before.filter(|open| ends(open) == ends(&conversation));
         conversation.taken = conversation.taken.or(before.and_then(|open| open.taken));
