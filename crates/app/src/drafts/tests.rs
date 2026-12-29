@@ -1,5 +1,6 @@
 //! What becomes of a box when the core answers, and of what waits there.
 
+mod again;
 mod devices;
 mod disk;
 
@@ -679,6 +680,20 @@ fn what_cannot_leave_yet_is_written_down_with_its_own_pictures() {
     written.hold(&item);
     (written.text, written.files) = ("[Image 1] two".into(), vec![File::known(picture("b"))]);
     assert_eq!(written.whole(), "[Image 1] one\n[Image 2] two");
+}
+
+/// The line was cut before the core said where its conversation goes, and another was sent meanwhile: it went after that
+/// one, and was in the box as well.
+#[test]
+fn what_was_to_have_its_conversation_first_waits_once_and_before_what_was_sent_since() {
+    let mut drafts = Drafts::default();
+    let written = drafts.of(Shown::Thread(ThreadId::new()));
+    let first = item("one".into(), Vec::new());
+    written.hold(&first);
+    written.send_held(item("two".into(), Vec::new()));
+    written.send_held(first);
+    assert_eq!(written.leaving.iter().map(|item| &*item.text).collect::<Vec<_>>(), ["one", "two"]);
+    assert_eq!(written.whole(), "");
 }
 
 #[test]

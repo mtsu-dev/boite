@@ -2,6 +2,8 @@
 //! word, file or pin is ever lost, no prompt starts twice or waits once it was deleted, and with one device nothing is
 //! there twice or comes back.
 
+mod sides;
+
 use super::{
     super::{
         held::{Keep, Left},
@@ -22,6 +24,7 @@ use api::{
     messages::{Attachment, Kind},
 };
 use serde_json::{Map, Value as Any, json};
+use sides::{Core, Device};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
@@ -48,32 +51,6 @@ enum Said {
     Record(Box<Record>),
     Answer(Letter, Box<PutAnswer>),
     Refusal(Letter),
-}
-
-struct Device {
-    folder: Rc<Folder>,
-    /// What the window before this one left there is still to be read.
-    left: Option<Left>,
-    /// What the disk has yet to take, for as long as it is slow, or takes nothing.
-    keeps: Vec<Keep>,
-    disk: Disk,
-    /// Since when the disk does not have all that it was given.
-    behind: Option<f64>,
-    drafts: Drafts,
-    said: VecDeque<Said>,
-    /// What was asked of a core that starts: it hears of it before all that comes after.
-    held: Vec<(Letter, PutParams)>,
-    /// Nothing goes to the core or comes from it until the device joins again.
-    is_cut: bool,
-    now: f64,
-}
-
-struct Core {
-    record: Record,
-    /// What each prompt that started says.
-    begun: Vec<(String, Vec<u32>)>,
-    /// The prompts that were taken out of its queue.
-    out: HashSet<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -177,115 +154,6 @@ pub(super) fn pin(number: u32) -> Vec<api::references::PreviewReference> {
     points::given(&[json!({ "id": id, "url": "", "selector": "", "text": "", "bounds": bounds, "design": design })])
 }
 
-impl Device {
-    /// What the window before this one left is still to be read.
-    fn opens(&mut self) {
-        self.drafts = Drafts::default();
-        self.keeps.clear();
-        self.left = Some(self.drafts.left());
-        // Nothing is written there before that.
-        self.behind = Some(self.now);
-    }
-
-    fn reads(&mut self) {
-        if let Some(left) = self.left.take() {
-            self.folder.gives(left, &mut self.drafts);
-        }
-    }
-
-    fn holds(&mut self, now: f64, is_away: bool) {
-        match self.drafts.holds(now, is_away) {
-            Ok(keep) => self.keeps.push(keep),
-            Err(None) if self.keeps.is_empty() && self.left.is_none() => self.behind = None,
-            Err(_) => {}
-        }
-        if self.disk != Disk::Slow {
-            self.writes();
-        } else if !self.keeps.is_empty() {
-            self.behind.get_or_insert(self.now);
-        }
-    }
-
-    /// The last one is there first: those before it have nothing to add.
-    fn writes(&mut self) {
-        let broken = self.folder.full();
-        let mut is_last = true;
-        for keep in std::mem::take(&mut self.keeps).into_iter().rev() {
-            // A file that is no longer needed goes from a full one too.
-            if self.disk == Disk::Fails && !keep.held.is_empty() {
-                // It says so of one that a later one made useless.
-                if !wait(keep.write(&broken)) {
-                    self.behind.get_or_insert(self.now);
-                    is_last = false;
-                }
-                assert!(!broken.exists(), "this disk is not full");
-            } else {
-                assert!(wait(keep.write(&self.folder.unsent())));
-                // The disk may take one from before after it refused the last.
-                if is_last {
-                    self.behind = None;
-                }
-            }
-        }
-    }
-
-    /// The core takes a file that waited for it, if there is one.
-    fn gives(&mut self, shown: Shown) -> Option<u32> {
-        let written = self.drafts.of(shown);
-        let file = written.files.iter().chain(&written.owed).find(|file| file.waiting(None).is_some())?;
-        let (number, bytes, name, word) = (file.number, file.bytes(), file.waiting(None)?.name, of_file(file));
-        let named = Named { asset_id: name, kind: Kind::File, mime_type: "text/plain".into(), name: None };
-        written.settles(number, Some((named, bytes)));
-        written.typed(0.0);
-        Some(word)
-    }
-
-    /// What the core was given and did not say that it took is to be given again.
-    fn waits(&mut self, shown: Shown) {
-        for file in &mut self.drafts.of(shown).files {
-            if let Some((_, _, whole)) = file.gives() {
-                file.wait(Whole { file: whole, bytes: None });
-            }
-        }
-    }
-}
-
-impl Core {
-    fn changes(&mut self) {
-        self.record.revision += 1;
-        self.record.updated_at.0 += 1;
-    }
-
-    fn put(&mut self, asked: PutParams) -> PutAnswer {
-        if asked.expected_revision != self.record.revision {
-            return PutAnswer { accepted: false, record: self.record.clone() };
-        }
-        let mut value = asked.value;
-        if let Some(Value { input, .. }) = &value {
-            let files = input.queued.iter().flat_map(|item| &item.attachments).chain(&input.attachments);
-            let unknown: Vec<_> = files.filter(|file| word(&file.asset_id).is_none()).collect();
-            assert!(unknown.is_empty(), "the core knows none of {unknown:?}");
-        }
-        let waited = self.record.value.as_ref().map_or_else(Vec::new, |value| value.input.queued.clone());
-        if value.is_none() && self.record.value.is_none() {
-            return PutAnswer { accepted: true, record: self.record.clone() };
-        }
-        if let Some(value) = &mut value {
-            // One that was taken out does not come back from who has yet to hear that it was here.
-            let is_out = |id: &String| {
-                self.out.contains(id) && asked.unheard.contains(id) && !waited.iter().any(|item| item.id == *id)
-            };
-            value.input.queued.retain(|item| self.begun.iter().all(|(id, _)| *id != item.id) && !is_out(&item.id));
-        }
-        let stays = value.as_ref().map_or(&[][..], |value| &value.input.queued);
-        let gone = waited.into_iter().filter(|item| stays.iter().all(|one| one.id != item.id));
-        self.out.extend(gone.map(|item| item.id));
-        self.changes();
-        self.record.value = value;
-        PutAnswer { accepted: true, record: self.record.clone() }
-    }
-}
-
 impl World {
     fn new(count: usize, tabs: bool) -> Self {
         let shown = [(); 2].map(|()| Shown::Thread(ThreadId::new()));
@@ -362,8 +230,8 @@ impl World {
         self.dropped.retain(|_, (by, when)| *by == at || *when < since[*by]);
         self.unread(at);
         self.devices[at].reads();
-        // A core that lost all it had, and counted up to the same number since, has another text by that number. Nothing
-        // but its date tells so, and what goes to it does not have that.
+        // A core that lost all it had, and counted up to the same number since, has another text by that number, and others that
+        // wait. Nothing but its date tells so, and what goes to it does not have that.
         for (shown, core) in self.shown.into_iter().zip(&self.cores) {
             let written = self.devices[at].drafts.of(shown);
             // The window was killed before the disk knew that one began: the core may refuse that before it says so.
@@ -377,9 +245,12 @@ impl World {
                 self.doubt.extend(written.leaving.iter().flat_map(of));
             }
             let Some(base) = &written.base else { continue };
-            if base.revision == core.record.revision && base.updated_at != core.record.updated_at {
-                let has = core.record.value.iter().map(|value| &value.input);
-                self.doubt.extend(has.flat_map(|has| all(&has.text, &has.attachments, &has.more)));
+            if base.revision == core.record.revision
+                && base.updated_at != core.record.updated_at
+                && let Some(Value { input: has, .. }) = &core.record.value
+            {
+                self.doubt.extend(all(&has.text, &has.attachments, &has.more));
+                self.doubt.extend(has.queued.iter().flat_map(of));
             }
         }
     }

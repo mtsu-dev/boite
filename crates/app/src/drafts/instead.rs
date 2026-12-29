@@ -68,7 +68,11 @@ impl Written {
         let Some(Instead::Waiting(waited)) = instead else { return };
         let Waited { at, is_leaving, mut item, files, mut out } = *waited;
         self.withdrawn.retain(|id| *id != item.id);
-        if self.queued.iter().chain(&self.leaving).any(|one| one.id == item.id) {
+        if self.leaving.iter().any(|one| one.id == item.id) {
+            // Read from the disk since: the core may have heard that it was taken out, all the same.
+            return self.resent.push(item.id);
+        }
+        if self.queued.iter().any(|one| one.id == item.id) {
             return;
         }
         // The core may have heard of it since.

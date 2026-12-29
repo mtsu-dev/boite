@@ -249,7 +249,7 @@ impl App {
         if (!self.store.connected || written.is_owing() || follows) && !shown.is_private() {
             // The core sends it by itself, once it hears of it and has its files, after what waits there already.
             written.choice = Some(choice);
-            written.send(prompt, false);
+            written.send_held(prompt);
             // The page shows what waits and goes on with its conversation. A phone has no other.
             if follows || phone::is_on(ctx) {
                 return;
