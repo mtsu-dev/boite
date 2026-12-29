@@ -328,7 +328,7 @@ impl Chrome {
             "Target.targetInfoChanged" => {
                 let now = event.read::<About>()?.target_info;
                 if let Some(tab) = self.tab(&now.target_id) {
-                    tab.is_at(&now.url, &now.title);
+                    tab.is_named(&now.url, &now.title);
                 }
             }
             "Target.targetCrashed" => {

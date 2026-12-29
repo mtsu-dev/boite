@@ -125,7 +125,7 @@ impl Tab {
                 }
                 let Moved { url } = event.read()?;
                 self.change(|page| {
-                    page.moves += 1;
+                    (page.moves, page.next) = (page.moves + 1, None);
                     std::mem::replace(&mut page.url, url.clone()) != url
                 });
             }
@@ -284,6 +284,9 @@ impl Tab {
             (page.starting, page.ready, page.loaded) = (false, false, false);
             page.failed_scripts = 0;
             page.http_error = page.calls.refusal(&url);
+            if let Some(title) = page.next.take() {
+                page.title = title;
+            }
             page.url = url;
             page.asks = None;
             true
@@ -367,4 +370,40 @@ pub fn say(session: &Session, Identity { user_agent, metadata }: &Identity) {
         identity["userAgentMetadata"] = metadata.clone();
     }
     drop(session.send("Emulation.setUserAgentOverride", identity));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::Wire;
+    use std::time::Duration;
+    use tokio::{sync::mpsc::unbounded_channel, time::timeout};
+
+    /// Chrome names it each time it goes to another address, and may have yet to hear of its title.
+    #[tokio::test]
+    async fn a_page_is_called_what_it_said_last_until_it_is_another() {
+        let (orders, _ordered) = unbounded_channel();
+        let (root, _events) = Wire::new(orders).session("");
+        let tab = Tab::attach(&root, "view", "tab", None, None, unbounded_channel().0);
+        let (one, two) = ("https://a.example/1", "https://a.example/2");
+        tab.is_named(one, "One");
+        assert_eq!(tab.page().title, "One");
+        tab.is_titled(0, "Two");
+        for url in [one, two] {
+            tab.is_named(url, "One");
+            assert_eq!((tab.page().url.as_str(), tab.page().title.as_str()), (url, "Two"));
+        }
+        let mut page = tab.page.subscribe();
+        let mut goes = async |method: &str, params: Value, met: fn(&Page) -> bool| {
+            root.hear(&json!({ "method": method, "sessionId": "view", "params": params }).to_string());
+            timeout(Duration::from_secs(5), page.wait_for(met)).await.unwrap().unwrap().title.clone()
+        };
+        let within = json!({ "frameId": "tab", "url": two });
+        assert_eq!(goes("Page.navigatedWithinDocument", within, |page| page.moves == 1).await, "Two");
+        tab.is_named("https://a.example/3", "a.example/3");
+        let other = json!({ "frame": { "id": "tab", "url": "https://a.example/3" } });
+        assert_eq!(goes("Page.frameNavigated", other, |page| page.document == 1).await, "a.example/3");
+        tab.is_named("https://a.example/3", "Three");
+        assert_eq!(tab.page().title, "Three");
+    }
 }

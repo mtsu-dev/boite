@@ -626,7 +626,8 @@ describe('pi driver', () => {
     // A `models.json` edited since the probe: pi lists `fake-b/Plain` alone, and `--model fake-b/plain` starts on it.
     process.env['PI_FAKE_CASE'] = 'only';
     try {
-      const shots = () => fakeLog().split('\n').filter(line => line.startsWith('one-shot [')).map(line => JSON.parse(line.slice('one-shot '.length)) as string[]);
+      // The title of the conversation may be asked for meanwhile, without its session.
+      const shots = () => fakeLog().split('\n').filter(line => line.startsWith('one-shot [')).map(line => JSON.parse(line.slice('one-shot '.length)) as string[]).filter(args => args.includes('--session'));
       const before = shots().length;
       const answered = client.next('thread.btw', event => event.requestId === 'side_gone');
       await client.call('threads.btw', { threadId, question: 'What did we add?', requestId: 'side_gone' });
@@ -663,7 +664,8 @@ describe('pi driver', () => {
     await runTurn(client, threadId, 'first');
     // A `models.json` edited since the probe: pi reports `fake-b/plain` as the model it runs, with other capabilities.
     process.env['PI_FAKE_GONE'] = 'fake-b/plain';
-      const shots = () => fakeLog().split('\n').filter(line => line.startsWith('one-shot [')).map(line => JSON.parse(line.slice('one-shot '.length)) as string[]);
+      // The title of the conversation may be asked for meanwhile, without its session.
+      const shots = () => fakeLog().split('\n').filter(line => line.startsWith('one-shot [')).map(line => JSON.parse(line.slice('one-shot '.length)) as string[]).filter(args => args.includes('--session'));
       const before = shots().length;
       const answered = client.next('thread.btw', event => event.requestId === 'side_custom');
       await client.call('threads.btw', { threadId, question: 'What did we add?', requestId: 'side_custom' });
