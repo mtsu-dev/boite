@@ -334,11 +334,9 @@ fn a_person_uses_a_page_by_hand() {
     window.enters("Enter an address", &site);
     window.until("the first page", |window| shows(window, "Bikes").is_some());
 
-    // The tab has its name by then, or the button moves away.
-    window.wait();
     // A click that is over within a frame. What was written for the tab before is gone.
-    let plus = window.harness.get_by_role_and_label(Role::Button, "New tab").rect().center();
-    window.tap(plus);
+    let plus = |window: &Harness<App>| window.query_by_role_and_label(Role::Button, "New tab").map(|plus| plus.rect());
+    window.hit("the button of a new tab", plus);
     window.harness.step();
     let field = window.harness.get_by_role_and_label(Role::TextInput, "Enter an address");
     assert_eq!(field.value().unwrap_or_default(), "");
