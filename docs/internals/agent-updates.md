@@ -66,7 +66,10 @@ arguments; the program owns the download. The exception is a global npm
 install of the very package `latestNpm` names: Boite already read the version
 from the registry, so it runs npm's own CLI with Node,
 `npm install -g --allow-scripts=<package> <package>@<version>`, and never asks
-the agent to look the version up again. npm 12 skips install scripts unless
+the agent to look the version up again. The packages beside it named
+`<package>-hooks-*`, which work with that version of the agent alone, are
+installed at the same version by the same command, and an update that is put
+back installs them at the earlier version again. npm 12 skips install scripts unless
 they are allowed, and Claude's script puts its native binary in place. `claude update` gives its own `npm view` five seconds; a cold
 npm on a slow laptop took longer, and every first update there failed while the
 second passed (2026-10-15).

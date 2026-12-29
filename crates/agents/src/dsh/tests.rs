@@ -1,11 +1,11 @@
 mod launch;
 
 use super::*;
-use crate::{About, Attachment, Reply, command::LATER};
+use crate::{About, Attachment, Background, Reply, command::LATER};
 use api::{
     messages::{ToolStatus, Trigger},
     questions::QuestionAnswer,
-    threads::{Breakdown, PermissionMode},
+    threads::{BackgroundKind, BackgroundState, Breakdown, PermissionMode},
 };
 
 /// A conversation with a dsh that this test plays. It goes through a save before each line, as after a restart.
@@ -366,8 +366,76 @@ fn a_conversation_is_summed_up_when_asked() {
 
     talk.tell(Command::Compact);
     let result = json!({ "execution": { "result": { "kind": "error", "text": "no model" } } });
-    let (events, _) = talk.does("session/query", result);
-    assert_eq!(events, [Event::Done(Outcome::Failed { why: Failure::Other, message: "no model".into() })]);
+    assert_eq!(talk.does("session/query", result), (vec![], vec!["session/wait".to_string()]));
+    let (events, _) = talk.does("session/wait", json!({ "entry": "2" }));
+    let failed = Event::Done(Outcome::Failed { why: Failure::Other, message: "no model".into() });
+    assert_eq!(events.last(), Some(&failed));
+    assert!(!talk.dsh.is_spent());
+}
+
+#[test]
+fn what_ends_during_a_summary_begins_a_turn_that_can_ask_and_be_stopped() {
+    let (mut talk, id) = Talk::running(&session());
+    talk.completes(&id);
+    talk.does("session/wait", json!({ "entry": "1" }));
+    let result = json!({ "execution": { "result": { "kind": "success", "text": "Shorter" } } });
+    // dsh begins it before it answers the command, or after.
+    for is_before in [true, false] {
+        talk.tell(Command::Compact);
+        if is_before {
+            assert_eq!(talk.event(&id, "turn/start", Value::Null), []);
+        }
+        talk.does("session/query", result.clone());
+        if !is_before {
+            assert_eq!(talk.event(&id, "turn/start", Value::Null), []);
+        }
+        assert!(talk.dsh.hears() && talk.dsh.steers());
+        let ask = json!({ "sessionId": id, "callId": "call-1", "toolName": "bash" });
+        let (events, _) = talk.hear(json!({ "id": 71, "method": "approval/request", "params": ask }));
+        assert!(matches!(events[..], [Event::Ask(_), ..]), "{events:?}");
+        assert_eq!(talk.tell(Command::Interrupt).1, ["boite/stop"]);
+        let (events, _) = talk.does("session/wait", json!({ "entry": "3" }));
+        assert_eq!(events.last(), Some(&Event::Done(Outcome::Stopped)));
+    }
+}
+
+#[test]
+fn what_it_left_running_is_told_and_it_goes_on_once_that_ends() {
+    let (mut talk, id) = Talk::running(&session());
+    let jobs = |talk: &mut Talk, id: &str, jobs: Value| {
+        talk.hear(json!({ "method": "boite.jobs", "params": { "sessionId": id, "jobs": jobs } })).0
+    };
+    for shell in ["pwsh", "bash"] {
+        let build = json!([{ "id": "bash-1", "kind": shell, "description": "Build it" }]);
+        let (kind, description) = (BackgroundKind::Shell, "Build it".into());
+        let left = Background { id: "bash-1".into(), kind, description, tool_id: None };
+        assert_eq!(jobs(&mut talk, &id, build), [Event::Background(vec![left])]);
+    }
+    assert_eq!(jobs(&mut talk, "another", json!([])), []);
+    talk.completes(&id);
+    let waited = json!({ "entry": "12", "tokens": 60 });
+    assert_eq!(talk.does("session/wait", waited.clone()).0.last(), Some(&Event::Done(Outcome::Done)));
+
+    // Nobody asked for anything since.
+    let over = json!({ "sessionId": id, "id": "bash-1", "status": "failed" });
+    let ended = Event::Over { id: "bash-1".into(), state: BackgroundState::Error };
+    assert_eq!(talk.hear(json!({ "method": "boite.over", "params": over })).0, [ended]);
+    assert_eq!(jobs(&mut talk, &id, json!([])), [Event::Background(vec![])]);
+    let params = json!({ "sessionId": id, "event": { "type": "turn/start" } });
+    let begins = Event::Begin { text: "Background work finished".into(), label: None, is_wake: false };
+    let (told, asked) = talk.hear(json!({ "method": "session.event", "params": params }));
+    assert_eq!((told, asked), (vec![begins], vec!["session/wait".to_string()]));
+    talk.completes(&id);
+    assert_eq!(talk.does("session/wait", waited.clone()).0.last(), Some(&Event::Done(Outcome::Done)));
+    // One that a person asked for begins no other.
+    talk.tell(prompt("and now?"));
+    talk.does("session/prompt", json!({ "messageId": "m" }));
+    assert_eq!(talk.event(&id, "turn/start", Value::Null), []);
+    // Cut short, it goes on as something else ends: how it ends then is what counts.
+    talk.event(&id, "turn/end", json!({ "reason": { "kind": "max-tokens" } }));
+    talk.event(&id, "turn/start", Value::Null);
+    talk.completes(&id);
+    assert_eq!(talk.does("session/wait", waited).0.last(), Some(&Event::Done(Outcome::Done)));
 }
 
 #[test]

@@ -87,6 +87,8 @@ struct World {
     stale: HashSet<u32>,
     /// Those of a message that waited and was taken back to be changed.
     changed: HashSet<u32>,
+    /// What was erased and is there again: where, and since when.
+    returned: HashMap<u32, (usize, f64)>,
     /// The prompts that nobody wants any more: who deleted each, and when. Not those that another device has yet to send.
     dropped: HashMap<String, (usize, f64)>,
     /// Whether the conversation is free: the first prompt that is put there starts before the core answers.
@@ -191,6 +193,7 @@ impl World {
             doubt: HashSet::new(),
             stale: HashSet::new(),
             changed: HashSet::new(),
+            returned: HashMap::new(),
             dropped: HashMap::new(),
             is_free: false,
             story: Vec::new(),
@@ -228,15 +231,24 @@ impl World {
     fn reads(&mut self, at: usize) {
         let since: Vec<_> = (0..self.devices.len()).map(|by| self.unwritten(by)).collect();
         self.dropped.retain(|_, (by, when)| *by == at || *when < since[*by]);
+        // The disk may have it as erased: this one does so with what the core has, as if somebody just had.
+        let is_new = |(_, (by, when)): &(&u32, &(usize, f64))| {
+            let is_shared = Rc::ptr_eq(&self.devices[*by].folder, &self.devices[at].folder);
+            *by != at && is_shared && *when >= since[*by]
+        };
+        self.doubt.extend(self.returned.iter().filter(is_new).map(|(word, _)| word));
         self.unread(at);
         self.devices[at].reads();
         // A core that lost all it had, and counted up to the same number since, has another text by that number, and others that
         // wait. Nothing but its date tells so, and what goes to it does not have that.
         for (shown, core) in self.shown.into_iter().zip(&self.cores) {
             let written = self.devices[at].drafts.of(shown);
-            // The window was killed before the disk knew that one began: the core may refuse that before it says so.
-            let began = |item: &&Queued| core.begun.iter().any(|(id, _)| *id == item.id);
-            self.stale.extend(written.leaving.iter().filter(began).flat_map(of));
+            // The window was killed before the disk knew that the core has one: it may refuse that before it says so.
+            let waits = core.record.value.as_ref().map_or(&[][..], |value| &value.input.queued);
+            let has = |item: &&Queued| {
+                core.begun.iter().any(|(id, _)| *id == item.id) || waits.iter().any(|one| one.id == item.id)
+            };
+            self.stale.extend(written.leaving.iter().filter(has).flat_map(of));
             // It may take as new what went before the disk was read, and is by now with what that had.
             if written.sent.is_some() && written.base.as_ref().is_some_and(|base| base.revision > core.record.revision)
             {
@@ -401,8 +413,8 @@ impl World {
             // Another device may have deleted it since, with a message that it went with.
             self.when.insert(word, (at, now));
             self.erasers.remove(&(word, at));
-            if self.erasers.iter().all(|(one, _)| *one != word) {
-                self.erased.remove(&word);
+            if self.erasers.iter().all(|(one, _)| *one != word) && self.erased.remove(&word) {
+                self.returned.insert(word, (at, now));
             }
         }
     }
@@ -439,7 +451,7 @@ impl World {
     }
 
     fn does(&mut self, dice: &mut Dice, last: &mut u32) {
-        let (at, what) = (dice.below(self.devices.len() as u64) as usize, dice.below(53));
+        let (at, what) = (dice.below(self.devices.len() as u64) as usize, dice.below(54));
         let on = usize::from(dice.below(5) == 0);
         self.is_free = dice.below(4) == 0;
         let shown = self.shown[on];
@@ -656,9 +668,13 @@ impl World {
                     written.grant(Wish::Change(item.id.clone()));
                     // The one that was changed before waits again.
                     let new = all_here(written).into_iter().filter(|word| !had.contains(word)).collect();
-                    self.changed.extend(of(item));
-                    if self.cores[on].begun.iter().any(|(id, _)| *id == item.id) {
-                        self.stale.extend(of(item));
+                    // One on its way to the core stays where it is.
+                    let is_here = written.queued.iter().chain(&written.leaving).any(|one| one.id == item.id);
+                    if !is_here {
+                        self.changed.extend(of(item));
+                        if self.cores[on].begun.iter().any(|(id, _)| *id == item.id) {
+                            self.stale.extend(of(item));
+                        }
                     }
                     self.are_back(at, new, now);
                 }

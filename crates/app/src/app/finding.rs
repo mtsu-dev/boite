@@ -36,7 +36,7 @@ impl App {
         self.search = Some(Search::of(sought, self.sidebar.projects(), here));
         // Those that were put away are found too.
         let all = threads::ListParams { project_id: None, include_archived: true };
-        self.link.learn::<threads::List>(all, |list| News::read(Ok(list), Change::PutAway));
+        self.link.show::<threads::List>(all, |list| News::read(Ok(list), Change::PutAway));
         // So are the machines of the group.
         Ask::learn::<group::Get>(Empty {}).run(&self.link);
     }

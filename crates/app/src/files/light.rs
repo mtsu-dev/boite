@@ -55,7 +55,8 @@ fn in_turn<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
 
 /// One from a file, unless it is to go as it is.
 pub fn alone(bytes: &[u8]) -> Option<Made> {
-    if bytes.len() > MOST || is_light(bytes) {
+    // What is no picture does not wait for those that are.
+    if bytes.len() > MOST || image::guess_format(bytes).is_err() || is_light(bytes) {
         return None;
     }
     in_turn(|| {

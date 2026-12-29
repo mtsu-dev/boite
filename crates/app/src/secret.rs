@@ -89,8 +89,8 @@ pub struct Card {
 }
 
 pub fn ask(link: &Link) {
-    link.learn::<Pending>(AboutParams::default(), |all| News::Secret(Heard::Waits(all)));
-    link.learn::<Held>(AboutParams::default(), |all| News::Secret(Heard::Held(all.held)));
+    link.show::<Pending>(AboutParams::default(), |all| News::Secret(Heard::Waits(all)));
+    link.show::<Held>(AboutParams::default(), |all| News::Secret(Heard::Held(all.held)));
 }
 
 /// Says whether conversations hold other keys than they did.

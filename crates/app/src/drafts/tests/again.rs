@@ -4,7 +4,7 @@ use super::{
     super::*,
     Folder, assets,
     devices::pin,
-    disk::{all_of, files, given, thread},
+    disk::{all_of, files, given, thread, writes},
     hears, item, picture, pictured, put, record, refusal,
 };
 use crate::{files::File, waiting::Wish, web::points};
@@ -418,4 +418,53 @@ fn a_file_that_the_core_was_given_again_stays_with_two_tabs_on_the_disk() {
     let mut next = folder.next();
     next.hear(record(&key(shown).unwrap(), 2, "Look"));
     assert_eq!(assets(next.of(shown)), ["a"]);
+}
+
+/// A tab made the file of the box lighter and gave that one to the core, then read a message that another tab had sent
+/// with the file as it was. Taken back, that one was held for taken out there, and the lighter one for taken out here.
+#[test]
+fn a_file_that_is_back_with_a_message_stays_when_the_core_has_a_lighter_one() {
+    let (mut drafts, shown) = (Drafts::default(), thread());
+    let key = key(shown).unwrap();
+    drafts.hear(pictured(&key, 1, "one", &["a"]));
+    let written = drafts.of(shown);
+    written.files = vec![File::known(picture("lighter"))];
+    written.typed(0.0);
+    assert_eq!(drafts.due(f64::MAX).0.len(), 1);
+    let written = drafts.of(shown);
+    written.files.clear();
+    written.leaving.push(item("two".into(), vec![picture("a")]));
+    let id = written.leaving[0].id.clone();
+    written.grant(Wish::Change(id));
+    drafts.hear(pictured(&key, 3, "one\nthree", &["lighter"]));
+    assert_eq!(assets(drafts.of(shown)), ["a"]);
+}
+
+/// The same for a pin: another tab still had the box without it, and gave that to the core.
+#[test]
+fn a_pin_that_is_back_with_a_message_stays_when_the_core_has_the_box_without_it() {
+    let (folder, shown) = (Folder::new(), thread());
+    let key = key(shown).unwrap();
+    let mut known = record(&key, 1, "Look");
+    known.value.as_mut().unwrap().input.more.insert(points::FIELD.into(), points::values(&pin(8)).into());
+    for closes in [false, true] {
+        let mut drafts = folder.next();
+        drafts.hear(known.clone());
+        let written = drafts.of(shown);
+        let sent = written.leave();
+        written.leaving.push(sent.clone());
+        written.grant(Wish::Change(sent.id));
+        writes(&mut drafts, shown, "Look here", 0.0);
+        if closes {
+            folder.leaves(&mut drafts);
+            drafts = folder.next();
+        }
+        drafts.hear(record(&key, 2, "Look"));
+        assert_eq!(drafts.of(shown).points.all().len(), 1, "closes: {closes}");
+        // Taken out by hand, it does not come back.
+        drafts.hear(Record { revision: 3, ..known.clone() });
+        drafts.of(shown).points.clear();
+        drafts.hear(Record { revision: 4, ..known.clone() });
+        assert_eq!(drafts.of(shown).points.all().len(), 0, "closes: {closes}");
+    }
 }

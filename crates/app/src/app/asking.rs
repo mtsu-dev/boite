@@ -4,7 +4,7 @@ use super::{App, PAGE, PAGE_BYTES, Shown};
 use crate::{
     ask::Ask,
     experiments::Experiment,
-    incidents,
+    incidents, link,
     mochis::{Here, Sheet},
     pages::{Page, mcp::signs, sights},
     panel, secret,
@@ -31,7 +31,7 @@ use api::{
 impl App {
     /// Asks for everything the window shows: the core is new, or was away.
     pub(super) fn greet(&mut self) {
-        self.link.ask::<projects::List>(Empty {}, News::Projects);
+        self.link.show::<projects::List>(Empty {}, News::Projects);
         self.link.keep::<projects::Categories>(Empty {}, Change::Categories);
         self.link.keep::<accounts::List>(Empty {}, Change::Accounts);
         self.link.keep::<providers::List>(Empty {}, |listing| Change::Providers(readable(&listing.loaded)));
@@ -71,9 +71,11 @@ impl App {
 
     /// What is written and not sent in every conversation, a page at a time: the list marks them.
     pub(super) fn unsent(&self, after: Option<Key>) {
-        self.link.try_ask::<ListPage>(PageParams { after }, |answer| match answer {
-            Ok(page) => News::read(Ok(page.records), |records| News::Unsent(records, page.next)),
-            Err(problem) => News::Refused(problem.message),
+        self.link.try_ask::<ListPage>(PageParams { after }, |answer| {
+            News::unless_cut(answer, |answer| match answer {
+                Ok(page) => News::read(Ok(page.records), |records| News::Unsent(records, page.next)),
+                Err(problem) => News::Refused(problem.message),
+            })
         });
     }
 
@@ -128,19 +130,21 @@ impl App {
         self.link.keep::<mochis::Get>(params, |known| Change::Mochis(Box::new(known)));
     }
 
-    /// Every conversation, with those that are put away when the list shows some of them.
+    /// Every conversation, with those that are put away when the list or a search shows some of them.
     pub(super) fn list(&self) {
         Ask::list(self.sidebar.kept.display.done).run(&self.link);
         let own = self.sidebar.put_away().into_iter().filter(|project| self.store.project(*project).is_some());
         own.for_each(|project| self.put_away(Some(project)));
-        if self.sidebar.shows_archived() {
+        if self.sidebar.shows_archived() || self.search.is_some() {
             self.put_away(None);
         }
     }
 
     pub(super) fn put_away(&self, project_id: Option<ProjectId>) {
         let params = threads::ListParams { project_id, include_archived: true };
-        self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::PutAway));
+        self.link.try_ask::<threads::List>(params, |answer| {
+            News::unless_cut(answer, |answer| News::read(answer, Change::PutAway))
+        });
     }
 
     /// Asks for something whose effect comes as events.
@@ -162,7 +166,7 @@ impl App {
         }
         self.store.steps.entry(thread_id).or_insert_with(|| {
             let params = StepsParams { thread_ids: vec![thread_id], since: None };
-            self.link.learn::<Steps>(params, |answer| Change::Steps(answer.turns).into());
+            self.link.show::<Steps>(params, |answer| Change::Steps(answer.turns).into());
             Vec::new()
         });
     }
@@ -179,9 +183,9 @@ impl App {
         self.link.try_ask::<threads::Get>(params, move |answer| match answer {
             // The person did not ask for it: the window goes elsewhere.
             Err(problem) if returns && problem.code == code::NOT_FOUND => News::ThreadGone(thread_id, false),
-            // The window says that the machine is away, and asks again once it is back.
-            Err(problem) if problem.code == code::UNAVAILABLE => News::Done,
-            answer => News::read(answer, |snapshot| News::Opened(Box::new(Conversation::from(snapshot)))),
+            answer => News::unless_cut(answer, |answer| {
+                News::read(answer, |snapshot| News::Opened(Box::new(Conversation::from(snapshot))))
+            }),
         });
         self.requests();
         self.team(thread_id);
@@ -196,7 +200,7 @@ impl App {
     /// Asks who works for a conversation.
     pub(super) fn team(&self, thread_id: ThreadId) {
         self.link
-            .learn::<team::Get>(threads::ThreadParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
+            .show::<team::Get>(threads::ThreadParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
     }
 
     /// Asks which workflows a conversation started. Those that are known stay when it cannot be read.
@@ -220,7 +224,7 @@ impl App {
             return;
         };
         let thread_ids = team.members.iter().map(|member| member.thread).collect();
-        self.link.learn::<Steps>(StepsParams { thread_ids, since: Some(team.from) }, move |works| {
+        self.link.show::<Steps>(StepsParams { thread_ids, since: Some(team.from) }, move |works| {
             News::Said(thread, Said::Worked(works.turns))
         });
     }
@@ -232,7 +236,11 @@ impl App {
         self.link.try_ask::<messages::List>(params, move |older| {
             let older =
                 older.map(|older| Older { messages: page(&older.messages), turns: older.turns, before: older.before });
-            News::Older(thread_id, before, older.map_err(|problem| problem.message))
+            News::Older(
+                thread_id,
+                before,
+                older.map_err(|problem| (!link::is_cut(&problem)).then_some(problem.message)),
+            )
         });
     }
 

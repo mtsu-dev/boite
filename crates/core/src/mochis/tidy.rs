@@ -94,7 +94,7 @@ impl Nights {
         let kept = quotes::first(&said, self.size());
         let until = said.get(kept).map_or(goal, |next| next.at);
         said.truncate(kept);
-        Purpose::Tidy { said, until }
+        Purpose::Tidy { said, until, first: None }
     }
 }
 
@@ -237,10 +237,12 @@ pub fn ended(tx: &mut Tx, mochi: &Mochi, pass: &Pass, until: Time, end: End) -> 
         let before = edit.before.as_deref().map(hash).transpose()?;
         Ok(Edit { name: edit.name.clone(), before, after: hash(&edit.after)? })
     };
+    // It was asked twice when its memory was too long.
+    let turns = tx.rows::<Turn>("WHERE thread = ?1", [pass.thread])?;
     let note = TidyNote {
         files: plan.edits.iter().map(|edit| edit.name.clone()).collect(),
         backup: (!is_same).then(|| copies::place(tx.app, id).to_string_lossy().into_owned()),
-        usage: tx.get::<Turn>(pass.turn)?.usage,
+        usage: turns.into_iter().filter_map(|turn| turn.usage).reduce(|all, more| all + more),
         ..blank(pass.at, status, note)
     };
     let night = Night { note, edits: plan.edits.iter().map(hashed).collect::<Result<_>>()? };

@@ -77,6 +77,8 @@ pub struct Written {
     pub(super) dropped: Vec<String>,
     /// Those of what is leaving that were taken back once and wait again: the core is not to take them for deleted.
     pub(super) resent: Vec<String>,
+    /// The pins that are back with a message, and in no box that the core said it has since.
+    pub(super) given_pins: Vec<String>,
     /// What waits for the conversation to be free, as the core has it.
     pub queued: Vec<Queued>,
     /// Sent, and here until it can leave.
@@ -539,9 +541,13 @@ impl Written {
             let here = self.owed.iter().position(|file| file.stands_for(&named.asset_id));
             here.map_or_else(|| File::known(named), |at| self.owed.remove(at))
         });
-        let files = files.collect();
+        // They are given here again: a box that the core has without them does not say that they were taken out.
+        let mut files: Vec<_> = files.collect();
+        files.iter_mut().for_each(|file| file.is_given = true);
         self.bring(files);
-        self.restores(&item.text, points::read(&item.more));
+        let pins = points::read(&item.more);
+        self.given_pins.extend(pins.iter().map(|pin| pin.id.clone()));
+        self.restores(&item.text, pins);
     }
 
     pub(super) fn input(&self) -> Option<&Input> {
@@ -645,6 +651,7 @@ impl Written {
         if self.base.as_ref().is_some_and(|known| known.revision >= record.revision) {
             return;
         }
+        let mut given_pins = std::mem::take(&mut self.given_pins);
         let empty = Input::default();
         let names = |files: &[Named]| files.iter().map(|file| file.asset_id.clone()).collect::<Vec<_>>();
         let (before, now) =
@@ -660,11 +667,16 @@ impl Written {
         let (was, mine) = (own.unwrap_or(before), own.is_some());
         let (as_it_was, untouched) = (now.text == was.text, self.text == was.text);
         let (mut first, mut known) = (was.text.clone(), points::read(&was.more));
-        let same_points = points::values(self.points.all()) == points::values(&known);
-        let is_in = now.text.contains(&*self.text);
+        // One that was given here again was not taken out there. What the person took out since is no such one.
+        let is_in = |all: &[PreviewReference], id: &String| all.iter().any(|pin| pin.id == *id);
+        let there = points::read(&now.more);
+        given_pins.retain(|id| is_in(self.points.all(), id));
+        let same_points = given_pins.iter().all(|id| is_in(&there, id))
+            && points::values(self.points.all()) == points::values(&known);
+        let is_part = now.text.contains(&*self.text);
         let anew = self.anew(&before.queued, &now.queued);
         let mut queued = self.waiting(&before.queued, &now.queued);
-        let (mut points, mut more) = (self.points.clone(), points::read(&now.more));
+        let (mut points, mut more) = (self.points.clone(), there.clone());
         let (mut ours, mut given) = (self.text.clone(), now.text.clone());
         let had: Vec<_> = self.files.iter().filter(|file| file.named().is_some()).map(|file| file.number).collect();
         // One that was taken back here has only what the person left of it, also once it waits again.
@@ -699,7 +711,7 @@ impl Written {
             Some(whole) => whole,
             // Only what goes with it changed elsewhere.
             None if as_it_was && !untouched => ours.clone(),
-            None if as_it_was || untouched || is_in => given.clone(),
+            None if as_it_was || untouched || is_part => given.clone(),
             None if self.text.contains(&now.text) => ours.clone(),
             None => {
                 is_after = true;
@@ -707,7 +719,8 @@ impl Written {
             }
         };
         // It left the box here with the message that is back in it: nobody took it out.
-        known.retain(|pin| !pins_back.contains(&pin.id));
+        known.retain(|pin| !pins_back.contains(&pin.id) && !given_pins.contains(&pin.id));
+        given_pins.retain(|id| !is_in(&there, id));
         if same_points {
             points.clear();
             points.before(more, &given);
@@ -736,6 +749,7 @@ impl Written {
         self.since = created.unwrap_or(self.since);
         let began = now.more.get(BEGAN).and_then(Any::as_i64);
         (self.text, self.points, self.queued) = (text, points, queued);
+        self.given_pins = given_pins;
         self.began = match (began, self.began) {
             _ if self.is_empty() => 0,
             (Some(began), 0) => began,

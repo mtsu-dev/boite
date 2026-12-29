@@ -261,8 +261,13 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     window.see("Hello from there");
     window.click("Here");
     window.ask("Still here");
-    // One that begins a conversation is with those that wait to be sent, or on the screen when it leaves no trace.
+    // What a person asks of it is refused aloud, and what the window asks by itself is not.
     window.click("There");
+    window.click("Mark done");
+    window.see("connection to Boite");
+    window.click("Close");
+    window.gone("Close");
+    // One that begins a conversation is with those that wait to be sent, or on the screen when it leaves no trace.
     window.key(Modifiers::COMMAND, Key::N);
     window.see("Project: site");
     window.write("A new one");
@@ -279,6 +284,8 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     window.until("what was sent", |window| window.query_all(said("Between us")).count() == 1);
     window.wait();
     assert_eq!(window.harness.query_all(said("Between us")).count(), 1, "nobody can answer it");
+    // The card over the page says that it is away already.
+    assert!(window.harness.query_by_label_contains("connection to Boite").is_none());
     other.returns();
     window.until("the machine again", |window| window.query_all_by_label_contains("Attic is offline").next().is_none());
     window.until("its answer", |window| window.query_all(said("Between us")).count() == 2);

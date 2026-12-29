@@ -254,7 +254,9 @@ async fn a_film_ends_with_what_shows_it() {
     sdk.remove(&format!("on/{PHONE}"));
     drop(unplugged);
     let failed = until(&core, thread, Playing::Failed).await;
-    assert!(failed.reason.unwrap().contains("device offline"));
+    // `adb` may begin once the phone is gone already, on a slow machine: it says so in other words.
+    let why = failed.reason.unwrap();
+    assert!(["device offline", "not found"].iter().any(|said| why.contains(said)), "{why}");
 
     // The failure is told for a while, unless the phone is closed and shown again.
     sdk.plug_in();

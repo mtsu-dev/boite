@@ -64,7 +64,7 @@ pub struct Held {
     /// Those of `leaving` that were taken back once, and wait again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     resent: Vec<String>,
-    /// The files of the box that it was given since `base`, by the names that it has for them.
+    /// The files of the box that it was given since `base`, by the names that it has for them, and the pins that are back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     given: Vec<String>,
     /// The files that the core was not there for, each kept beside this.
@@ -386,6 +386,7 @@ impl Written {
                 .filter(|file| file.is_given)
                 .filter_map(File::named)
                 .map(|it| it.asset_id)
+                .chain(self.given_pins.iter().cloned())
                 .collect(),
             files,
         })
@@ -433,6 +434,7 @@ impl Written {
             before.files = value.input.attachments.into_iter().map(File::known).collect();
             before.files.iter_mut().for_each(|file| file.is_given = given.iter().any(|name| file.is(name)));
             (before.text, before.queued) = (value.input.text, value.input.queued);
+            before.given_pins = given;
         }
         let mut reads = Vec::new();
         for waiting in files {
@@ -501,8 +503,11 @@ impl Written {
         let (base, has_some) = (self.base.clone(), !self.files.is_empty());
         let (withdrawn, own_dropped) = (self.withdrawn.clone(), self.dropped.clone());
         let given: Vec<_> = self.files.iter().filter(|file| file.is_given).map(|file| file.number).collect();
+        let given_pins = self.given_pins.clone();
         self.take(Record { revision, value, ..empty(key) });
         // It is the other window that names it, and not the core.
+        self.given_pins = given_pins;
+        self.given_pins.extend(before.given_pins);
         self.files.iter_mut().for_each(|file| file.is_given |= given.contains(&file.number));
         (self.base, self.sent, self.unheard) = (base, sent, unheard);
         (self.withdrawn, self.dropped) = (withdrawn, own_dropped);

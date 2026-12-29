@@ -13,7 +13,7 @@ use crate::{
     facts::{Fact, Mark},
     imports,
     kept::copy::Copy,
-    logo,
+    link, logo,
     mochis::{What, moves},
     notices, panel,
     pictures::{Came, Picture, kept::Stored},
@@ -26,7 +26,6 @@ use api::{
     accounts::{Account, Login},
     activity::{ActivityChanged, ActivityKind, Suggestion},
     asides::AsideAnswered,
-    code,
     composer::{Key, Queued, Record},
     core::{CoreInfo, Principal},
     incidents::Incident,
@@ -141,7 +140,7 @@ pub enum News {
     /// What the window before this one had in its boxes, and the core has yet to hear of.
     Held(Vec<drafts::Held>),
     /// What was said before this message, and before which there is more. Or why it did not come.
-    Older(ThreadId, MessageId, Result<Older, String>),
+    Older(ThreadId, MessageId, Result<Older, Option<String>>),
     Turn(Box<Turn>),
     /// Someone took back what was said, or gave it back, maybe from another device.
     Turned(ThreadId),
@@ -337,18 +336,14 @@ impl News {
         }
     }
 
+    /// What comes of an answer that a person did not ask for: nothing when it was lost with the connection.
+    pub fn unless_cut<T>(answer: Result<T, Problem>, news: impl FnOnce(Result<T, Problem>) -> Self) -> Self {
+        if answer.as_ref().is_err_and(link::is_cut) { Self::Done } else { news(answer) }
+    }
+
     /// What comes of an answer, or why there is none.
     pub fn or_refused<T>(answer: Result<T, Problem>, news: impl FnOnce(T) -> Self) -> Self {
         answer.map_or_else(|problem| Self::Refused(problem.message), news)
-    }
-
-    /// The same for what no person asked for: the window says by itself that the machine is away, and asks again once it
-    /// is back.
-    pub fn or_away<T>(answer: Result<T, Problem>, news: impl FnOnce(T) -> Self) -> Self {
-        match answer {
-            Err(problem) if problem.code == code::UNAVAILABLE => Self::Done,
-            answer => Self::or_refused(answer, news),
-        }
     }
 }
 
