@@ -68,18 +68,23 @@ impl Sidebar {
     }
 
     /// A conversation that comes on screen is brought in view, and kept there while the list takes its place around it,
-    /// unless a person does something else. Its place in the list may come later.
+    /// unless a person does something else. Its place in the list may come later. One that was clicked in the list is in
+    /// view: nothing moves for it.
     pub(super) fn comes(&mut self, ui: &Ui, view: &View, is_same: bool) {
         let open = view.shown.thread().map(|thread| (view.seat, thread));
         let is_new = open != self.came;
         if is_new {
-            (self.came, self.comes) = (open, Comes::Awaited);
+            (self.came, self.comes) = (open, if self.stays.in_place { Comes::Done } else { Comes::Awaited });
         }
         let Some(open) = open else { return };
         let (now, acts) = ui.input(|input| (input.time, input.events.iter().any(is_act)));
         match self.comes {
             Comes::Awaited if is_new || !is_same => {
-                if self.has_under(open) || self.rows(view).contains(&open) {
+                let is_listed = self.has_under(open) || self.rows(view).contains(&open);
+                if !is_listed && self.has_no_place(view) {
+                    self.stays.mochis.extend(self.mochis.with(open).min());
+                }
+                if is_listed || self.has_under(open) {
                     self.comes = Comes::Until(now + SETTLES);
                 }
             }
@@ -92,9 +97,17 @@ impl Sidebar {
         }
     }
 
+    /// Whether the project of what is on screen shows none of its conversations, however long one waits: it is folded, or
+    /// not of this list. A mochi that has it in hand shows it then.
+    fn has_no_place(&self, view: &View) -> bool {
+        let mut cards = self.listing.cards.iter().chain(&self.listing.idle);
+        let card = cards.find(|card| card.project.is_some() && card.project == view.store.here);
+        view.store.is_told() && card.is_none_or(|card| self.is_folded(card))
+    }
+
     /// Whether it is a line under its mochi.
-    fn has_under(&self, open: (Seat, ThreadId)) -> bool {
-        !self.kept.mochis_shut && self.mochis.has_row(open)
+    pub(super) fn has_under(&self, open: (Seat, ThreadId)) -> bool {
+        !self.kept.mochis_shut && self.mochis.has_row(open, &self.stays.mochis)
     }
 
     /// Brings in view what the keyboard goes to, if it is of this card. What is out of sight is not drawn.

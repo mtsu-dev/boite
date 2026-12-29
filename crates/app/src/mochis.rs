@@ -42,7 +42,7 @@ pub struct Mochi {
     /// What it does, or why it cannot.
     doing: Option<String>,
     wake: Option<NextWake>,
-    unread: u32,
+    pub unread: u32,
     /// When it last spoke, and the beginning of that.
     last: Option<(Time, String)>,
     pub portrait: Portrait,

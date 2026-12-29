@@ -1,18 +1,14 @@
 name: rust
 
-# The Rust core (docs/internals/rust.md). It runs on its own on a pull request
-# that changes it, and no ruleset requires it (docs/internals/ci.md#check-names).
+# The Rust core (docs/internals/rust.md). The ruleset requires its jobs, which
+# skip on a pull request that leaves the core alone: a workflow with a path
+# filter would report nothing there (docs/internals/ci.md#check-names).
 # The nightly and a release candidate run it on the commit they publish, which
 # also saves the caches that pull requests restore; so does a run by hand on main.
 
 on:
   pull_request:
-    paths:
-      - crates/**
-      - vendor/**
-      - .cargo/**
-      - Cargo.*
-      - .github/workflows/rust.yml
+  merge_group:
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -36,12 +32,39 @@ env:
   CARGO_BUILD_JOBS: 8
   # A panic names its line without it, and each program is 200 MB with it.
   CARGO_PROFILE_DEV_DEBUG: 0
-  # For scripts/ci/rust-part.sh.
+  # For scripts/ci/rust-part.sh. In the merge queue a test that failed runs once
+  # more, as those of ci.yml do.
   APART: ${{ inputs.apart }}
+  AGAIN: ${{ github.event_name == 'merge_group' && '1' || '' }}
+  # Clippy and the format hold every pull request back, and a new release brings
+  # new rules: raise it in a pull request of its own. The tests build with the
+  # newest one, as the releases do.
+  CHECKED_WITH: 1.101.0
 
 jobs:
+  plan:
+    name: Rust core (plan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.look.outputs.core }}
+      systems: ${{ steps.look.outputs.systems }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      # Whoever calls this workflow tests everything, and so does a run by hand.
+      - id: look
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: bash scripts/ci/rust-plan.sh >> "$GITHUB_OUTPUT"
+
   checks:
     name: Rust core (checks)
+    needs: plan
+    if: needs.plan.outputs.core == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -51,7 +74,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
-          toolchain: stable
+          toolchain: ${{ env.CHECKED_WITH }}
           components: clippy, rustfmt
           targets: aarch64-linux-android,wasm32-unknown-unknown
       - name: Install what the window links
@@ -81,6 +104,8 @@ jobs:
   # What only a Windows build compiles.
   checks-windows:
     name: Rust core (Windows x64 checks)
+    needs: plan
+    if: needs.plan.outputs.systems == 'true'
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -90,13 +115,15 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
-          toolchain: stable
+          toolchain: ${{ env.CHECKED_WITH }}
           components: clippy
       - run: cargo clippy --locked --quiet --workspace --all-targets -- -D warnings
 
   # The tests of each system in parts that run at once (scripts/ci/rust-part.sh).
   linux-1:
     name: Rust core (Linux x64) 1/2
+    needs: plan
+    if: needs.plan.outputs.core == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -148,6 +175,8 @@ jobs:
 
   linux-2:
     name: Rust core (Linux x64) 2/2
+    needs: plan
+    if: needs.plan.outputs.core == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -156,6 +185,8 @@ jobs:
 
   windows-1:
     name: Rust core (Windows x64) 1/3
+    needs: plan
+    if: needs.plan.outputs.systems == 'true'
     runs-on: windows-2025
     timeout-minutes: 85
     env:
@@ -203,6 +234,8 @@ jobs:
 
   windows-2:
     name: Rust core (Windows x64) 2/3
+    needs: plan
+    if: needs.plan.outputs.systems == 'true'
     runs-on: windows-2025
     timeout-minutes: 85
     env:
@@ -211,6 +244,8 @@ jobs:
 
   windows-3:
     name: Rust core (Windows x64) 3/3
+    needs: plan
+    if: needs.plan.outputs.systems == 'true'
     runs-on: windows-2025
     timeout-minutes: 85
     env:
@@ -220,18 +255,26 @@ jobs:
   # The organization has five Macs at once, and the nightly builds its packages on two.
   macos-1:
     name: Rust core (macOS arm64) 1/2
+    needs: plan
+    if: needs.plan.outputs.systems == 'true'
     runs-on: macos-15
     timeout-minutes: 85
     env:
       PART: 1/2
+      # As many as this machine has cores: with more of them its memory runs out and all wait for the disk.
+      CARGO_BUILD_JOBS: 3
     steps: *tests
 
   macos-2:
     name: Rust core (macOS arm64) 2/2
+    needs: plan
+    if: needs.plan.outputs.systems == 'true'
     runs-on: macos-15
     timeout-minutes: 85
     env:
       PART: 2/2
+      # As many as this machine has cores: with more of them its memory runs out and all wait for the disk.
+      CARGO_BUILD_JOBS: 3
     steps: *tests
 
   # What the tests of the TypeScript core and of the interface say of this one
@@ -239,6 +282,8 @@ jobs:
   # hold nothing back: a release waits for the jobs above.
   suite:
     name: Rust core (end-to-end)
+    needs: plan
+    if: needs.plan.outputs.systems == 'true'
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -279,6 +324,8 @@ jobs:
 
   tests:
     name: Rust core (TypeScript tests)
+    needs: plan
+    if: needs.plan.outputs.systems == 'true'
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 60

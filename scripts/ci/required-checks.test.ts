@@ -39,6 +39,16 @@ test('a pull request reports the same fixed check names whichever jobs run', () 
     'PR title',
     'Plan',
     'Repository checks',
+    'Rust core (Linux x64) 1/2',
+    'Rust core (Linux x64) 2/2',
+    'Rust core (Windows x64 checks)',
+    'Rust core (Windows x64) 1/3',
+    'Rust core (Windows x64) 2/3',
+    'Rust core (Windows x64) 3/3',
+    'Rust core (checks)',
+    'Rust core (macOS arm64) 1/2',
+    'Rust core (macOS arm64) 2/2',
+    'Rust core (plan)',
     'Server / verify server (amd64)',
     'Server / verify server (arm64)',
     'Stress fixtures',
@@ -163,6 +173,20 @@ test('only the plan decides which jobs run, the same way for a pull request and 
     for (const [inner, job] of Object.entries(loadWorkflow(caller.uses!.split('/').at(-1)!).jobs)) {
       expect(job.if ?? '', `${id} / ${inner}`).not.toContain('github.');
     }
+  }
+});
+
+// Each of these would leave a check of the Rust core waiting for ever, or passing without a test.
+test('the Rust core is tested on every pull request and group that its plan says', () => {
+  const rust = loadWorkflow('rust.yml') as Workflow & { on: Record<string, unknown>; env: Record<string, unknown> };
+  expect(Object.keys(rust.on)).toEqual(['pull_request', 'merge_group', 'workflow_dispatch', 'workflow_call']);
+  for (const event of ['pull_request', 'merge_group']) expect(rust.on[event], event).toBeNull();
+  expect(rust.env.AGAIN).toBe("${{ github.event_name == 'merge_group' && '1' || '' }}");
+  const inQueue = ['checks', 'linux-1', 'linux-2'];
+  expect(rust.jobs.plan).not.toHaveProperty('if');
+  for (const [id, job] of Object.entries(rust.jobs)) {
+    if (id === 'plan') continue;
+    expect(job, id).toMatchObject({ needs: 'plan', if: `needs.plan.outputs.${inQueue.includes(id) ? 'core' : 'systems'} == 'true'` });
   }
 });
 

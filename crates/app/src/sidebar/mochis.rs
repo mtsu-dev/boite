@@ -123,7 +123,7 @@ impl Sidebar {
         }
         ui.add_space(3.0);
         let mut own = std::mem::take(&mut self.mochis);
-        let entries = own.entries(view, &stores, &self.kept.mochi_order);
+        let entries = own.entries(&stores, (&self.kept.mochi_order, &self.stays.mochis));
         let asked = if entries.is_empty() {
             none(ui, view, orders);
             Asked::default()
@@ -143,6 +143,9 @@ impl Sidebar {
         drop(entries);
         if asked.all {
             own.all = !own.all;
+            if !own.all {
+                self.folds_mochis(view, &own);
+            }
         }
         if let Some(key) = asked.lifted {
             own.held = Some(Held { key, order });
@@ -187,7 +190,9 @@ impl Sidebar {
             orders.extend(seats.into_iter().map(|seat| Order::Desks.on(seat)));
         }
         let mut at = pos2(line.right() + 2.0, place.center().y);
-        if !beside && !ways.is_empty() {
+        // The last one was read by a click on it: its line stays, or what is under it would go up.
+        self.stays.ways |= !beside && !ways.is_empty();
+        if !beside && self.stays.ways {
             let under = ui.allocate_response(vec2(place.width(), face::Way::TALL + 3.0), Sense::hover()).rect;
             at = pos2(under.left() + 22.0, under.top() + face::Way::TALL / 2.0);
         }
@@ -210,7 +215,8 @@ impl Sidebar {
             if nth > 0 && entry.zone != Zone::Pinned && shown[nth - 1].zone == Zone::Pinned {
                 tall += BREAK;
             }
-            let head = card::lay(&view, entry.mochi, wide - 8.0, if entry.open { &[] } else { entry.desk });
+            let read = self.stays.replies.get(&(entry.seat, entry.mochi.id)).copied().unwrap_or_default();
+            let head = card::lay(&view, entry.mochi, wide - 8.0, (if entry.open { &[] } else { entry.desk }, read));
             let lines: Vec<_> = entry.desk.iter().filter(|_| entry.open).flat_map(|row| self.with_crew(row)).collect();
             let rows = lines.iter().map(|line| line.height(&view)).sum::<f32>();
             let own = 8.0 + head.tall + if lines.is_empty() { 0.0 } else { 2.0 + rows };

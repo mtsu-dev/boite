@@ -38,6 +38,8 @@ pub struct Open {
     pub moves: bool,
     /// Those at work are a part of it that folds.
     pub grouped: bool,
+    /// How many they are has a line of its own, and stays there once nothing needs the person.
+    pub under: bool,
     /// Another machine has one of the same name.
     pub twin: bool,
     pub working: bool,
@@ -48,7 +50,8 @@ pub struct Open {
 impl Open {
     /// Whether its head says how many work: only where no row does.
     fn tells_working(self, needs: usize, room: head::Room) -> bool {
-        (self.grouped || self.folded) && (needs == 0 || (self.grouped && !self.folded && room.has_working()))
+        let is_alone = needs == 0 && (self.folded || !self.under);
+        (self.grouped || self.folded) && (is_alone || (self.grouped && !self.folded && room.has_working()))
     }
 }
 
