@@ -276,15 +276,16 @@ impl Run {
         out: &mut Out,
     ) -> bool {
         let mut wanted = session.running();
-        if protocol == Protocol::Acp && !self.background.is_empty() {
-            // What it left running would go with it.
+        // What it left running would go with it.
+        let holds = !self.background.is_empty() || !self.jobs.is_empty();
+        if holds {
+            // Another edition of its program, or other words of Boite, are for the next one.
             wanted.edition.clone_from(&self.session.edition);
+            wanted.instructions.clone_from(&self.session.instructions);
         }
         self.has_marks(&env);
         let (env, key) = marks(&env);
-        // The key changed: the one it has is good until the gateway says otherwise, and what it left running would go
-        // with it.
-        let holds = !self.background.is_empty() || !self.jobs.is_empty();
+        // The key changed: the one it has is good until the gateway says otherwise.
         let has_key = self.key.as_ref().is_some_and(|has| holds || *has == key);
         let is_near = protocol == self.protocol && env == self.env && has_key;
         let takes =

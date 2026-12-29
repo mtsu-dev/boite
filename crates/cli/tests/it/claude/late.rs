@@ -270,6 +270,22 @@ async fn what_ends_as_it_leaves_is_read_by_the_next_one() {
     );
 }
 
+/// An update of Boite changes them, and so does a setting: the one that works on goes on with those it has.
+#[tokio::test]
+async fn other_words_of_boite_wait_for_what_an_agent_left_running() {
+    let first = format!(r#"[ "$kind" = new ] && if [ -n "$left" ]; then {BUILT}; else {BUILDS}; fi"#);
+    let (folder, mut core, thread) = played(Plays { first: first.leak(), ..PLAYS }).await;
+    core.keep_agents().await;
+    is_done(&core.turn(thread, "Build it.").await);
+    core.set(json!({ "incidents": true })).await;
+    let resumed = || read(&folder, "notes").iter().filter(|kind| *kind == "resumed").count();
+    is_done(&core.turn(thread, "How far is it?").await);
+    assert_eq!(resumed(), 0, "its work would go with it");
+    is_done(&core.turn(thread, "And now?").await);
+    assert_eq!(resumed(), 1, "nothing of it runs any more");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn one_that_ends_when_nobody_asked_it_to_fails_its_turn() {
     let (_folder, mut core, thread) = played(Plays { first: "begins; exit 3", ..PLAYS }).await;
