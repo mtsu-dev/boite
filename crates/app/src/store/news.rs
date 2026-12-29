@@ -12,7 +12,7 @@ use crate::{
     facts::{Fact, Mark},
     imports,
     kept::copy::Copy,
-    logo,
+    link, logo,
     mochis::{What, moves},
     notices, panel,
     pictures::{Came, Picture, kept::Stored},
@@ -135,7 +135,7 @@ pub enum News {
     Chosen(ThreadId, Option<String>),
     Opened(Box<Conversation>),
     /// What was said before this message, and before which there is more. Or why it did not come.
-    Older(ThreadId, MessageId, Result<Older, String>),
+    Older(ThreadId, MessageId, Result<Older, Option<String>>),
     Turn(Box<Turn>),
     /// Someone took back what was said, or gave it back, maybe from another device.
     Turned(ThreadId),
@@ -329,6 +329,11 @@ impl News {
             Self::Handed(mark, taken, news) => Self::Handed(mark, taken, Box::new(news.asked(since))),
             other => other,
         }
+    }
+
+    /// What comes of an answer that a person did not ask for: nothing when it was lost with the connection.
+    pub fn unless_cut<T>(answer: Result<T, Problem>, news: impl FnOnce(Result<T, Problem>) -> Self) -> Self {
+        if answer.as_ref().is_err_and(link::is_cut) { Self::Done } else { news(answer) }
     }
 
     /// What comes of an answer, or why there is none.
