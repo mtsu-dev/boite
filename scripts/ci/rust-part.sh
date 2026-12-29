@@ -11,8 +11,9 @@ part=${1%/*} parts=${1#*/}
 readonly UNITS=800
 
 # Runs the tests of a program that these words name, or all of them: `tests "<words>" <command>`. In the merge queue, with
-# AGAIN, those that failed run once more by their name. A program that died named none, and nothing runs again then. One that starts
-# itself for a test says its failure twice.
+# AGAIN, those that failed run once more by their name. A program that died named none, and an example of the
+# documentation has a name that cargo does not take back: nothing runs again then. One that starts itself for a test says
+# its failure twice, and can die after it: cargo says how a program ended when it is not as one with a failed test does.
 tests() {
   local words=$1 log named
   shift
@@ -20,10 +21,11 @@ tests() {
   "$@" -- $words 2>&1 | tee "$log" && return
   [ -n "${AGAIN:-}" ] || return 1
   named=$(sed $'s/\e\\[[0-9;]*m//g; s/\r$//' "$log" | awk '
-    /^failures:$/ { delete names; count = 0; lists = 1; next }
-    lists && /^    [^ ]+$/ { names[++count] = $1; next }
-    /^test result: FAILED/ { told = 1; for (one = 1; one <= count; one++) print names[one]; count = 0; lists = 0 }
+    /^failures:$/ { delete names; count = 0; unnamed = 0; lists = 1; next }
+    lists && /^    / { if (NF == 1) names[++count] = $1; else unnamed = 1; next }
+    /^test result: FAILED/ { told = 1; for (one = 1; one <= count; one++) print names[one]; died += unnamed; count = 0; lists = 0 }
     /^error: (doc)?test failed, to rerun pass/ { if (!told) died = 1; told = 0; failed = 1 }
+    /^  process didn.t exit successfully/ { died = 1 }
     END { exit died || !failed }' | sort -u) || return 1
   echo "::warning title=Failed once, run again::"$named
   "$@" -- --exact $named

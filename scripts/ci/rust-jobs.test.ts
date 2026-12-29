@@ -53,11 +53,14 @@ inBash('what failed stays failed on a pull request, and when a program died or d
     pull: part('pull', says, { again: '' }),
     died: part('died', `${says}${target}`),
     diedAndItself: part('diedAndItself', `${says}${says}${target}${target}`),
+    // Its child told its failure, then it died itself.
+    diedAfter: part('diedAfter', `${says}\nCaused by:\n  process didn't exit successfully: \`target/debug/deps/it\` (signal: 11, SIGSEGV)\n`),
+    example: part('example', says + failure('src/lib.rs - foo (line 10)') + target),
     compiles: part('compiles', 'error: could not compile `boite-cli` (test "it") due to 1 previous error\n'),
   })) expect([run.code, run.again], name).toEqual([1, '']);
 });
 
-test('the plan knows every file outside crates that the Rust sources read', () => {
+test('the plan knows every file outside crates that the Rust sources read, and what its jobs run', () => {
   const root = join(import.meta.dir, '../..');
   const plan = readFileSync(join(import.meta.dir, 'rust-plan.sh'), 'utf8');
   const reads = new RegExp(plan.match(/^readonly READS='(.*)'$/m)![1]!);
@@ -69,6 +72,10 @@ test('the plan knows every file outside crates that the Rust sources read', () =
       if (!path!.startsWith('crates/') && existsSync(at)) named.add(statSync(at).isDirectory() ? `${path}/a` : path!);
     }
   }
+  const jobs = ['.github/workflows/rust.yml', 'scripts/ci/rust-part.sh'].map((file) => readFileSync(join(root, file), 'utf8')).join('\n');
+  const run = [...jobs.matchAll(/\b(?:bash|bun) ([\w./-]+\.(?:sh|ts))\b/g)].map(([, path]) => path!);
+  expect(run).toContain('packages/core/bin/install-linux-sandbox.ts');
+  for (const path of [...run, 'packages/core/package.json']) named.add(path);
   expect(named.size).toBeGreaterThan(20);
   expect([...named].filter((path) => !reads.test(path))).toEqual([]);
   for (const path of ['README.md', 'docs/README.md', 'packages/ui/src/App.svelte', 'apps/mobile/package.json']) expect(reads.test(path), path).toBe(false);
@@ -76,7 +83,7 @@ test('the plan knows every file outside crates that the Rust sources read', () =
 
 inBash('the plan runs the Rust core when a change reaches it, and Linux alone in the queue', () => {
   const repo = join(folder, 'repo');
-  mkdirSync(join(repo, 'crates/core'), { recursive: true });
+  for (const path of ['crates/core', 'packages/core/src']) mkdirSync(join(repo, path), { recursive: true });
   const git = (...args: string[]) => {
     const run = Bun.spawnSync(['git', '-c', 'user.name=test', '-c', 'user.email=test@localhost', ...args], { cwd: repo });
     expect(run.exitCode, args.join(' ')).toBe(0);
@@ -88,8 +95,8 @@ inBash('the plan runs the Rust core when a change reaches it, and Linux alone in
     git('commit', '--quiet', '--message', file);
     return git('rev-parse', 'HEAD');
   };
-  const plan = (event: string, base = '') => Bun.spawnSync(['bash', join(import.meta.dir, 'rust-plan.sh')], {
-    cwd: repo, env: { PATH: process.env.PATH, BASE_SHA: base, GITHUB_EVENT_NAME: event },
+  const plan = (event: string, base = '', onto = 'main') => Bun.spawnSync(['bash', join(import.meta.dir, 'rust-plan.sh')], {
+    cwd: repo, env: { PATH: process.env.PATH, BASE_SHA: base, GITHUB_EVENT_NAME: event, GITHUB_BASE_REF: onto },
   }).stdout.toString();
   git('init', '--quiet', '--initial-branch', 'main');
   commit('README.md');
@@ -107,6 +114,17 @@ inBash('the plan runs the Rust core when a change reaches it, and Linux alone in
   };
   expect(pull('docs', 'GUIDE.md', 'crates/core/other.rs')).toEqual({ pull: 'core=false\nsystems=false\n', queue: 'core=false\nsystems=false\n' });
   expect(pull('core', 'crates/core/lib.rs', 'NEWS.md')).toEqual({ pull: 'core=true\nsystems=true\n', queue: 'core=true\nsystems=false\n' });
+  expect(pull('accent', 'crates/core/caf\u00e9.rs', 'NEWS.md').pull).toBe('core=true\nsystems=true\n');
+  expect(pull('takeover', 'packages/core/src/journal.ts', 'NEWS.md').pull).toBe('core=true\nsystems=false\n');
+  // One on top of another that changes the core: it can be moved to main, and no run starts then.
+  git('update-ref', 'refs/remotes/origin/main', 'main');
+  git('checkout', '--quiet', '-b', 'below');
+  commit('crates/core/below.rs');
+  git('checkout', '--quiet', '-b', 'above');
+  commit('ABOVE.md');
+  git('checkout', '--quiet', '--detach', 'below');
+  git('merge', '--quiet', '--no-ff', '--message', 'above', 'above');
+  expect(plan('pull_request', '', 'below')).toBe('core=true\nsystems=true\n');
   // A run by hand, and the workflows that call it.
   for (const event of ['workflow_dispatch', 'schedule', 'push']) expect(plan(event)).toBe('core=true\nsystems=true\n');
 });

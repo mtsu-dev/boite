@@ -26,7 +26,7 @@ mode against the event base, which can be another queued commit. The path
 rules also select Windows and Linux x64 desktop, full E2E, stress, Docker
 and APK jobs ([pull request runs](#pull-request-runs)). The Mac and Linux
 arm64 Core and desktop jobs follow on `main` ([run modes](#run-modes-and-platforms)).
-`rust` runs its Linux jobs there ([the Rust core](#the-checks-of-the-rust-core)).
+`rust` runs its checks and the tests of Linux there ([the Rust core](#the-checks-of-the-rust-core)).
 The server still builds on both Linux architectures. `Bundle size` and `Thread transfer`
 skip there, since they compare a pull request with its base. A group's `PR
 title` checks the squash title of its last commit, the one `main` receives.
@@ -122,9 +122,9 @@ dependency is required too.
 | `telemetry/` | Full type checks and UI tests plus the existing relay behavior suite |
 | `tests/stress/`, `bench/agent-stress.ts`, `bench/lib/` | Full type checks, UI tests and stress |
 | Other `bench/` files, `scripts/architecture/`, `packages/plugin-sdk/`, `examples/plugins/` | Full type checks and UI tests; the repository checks run the SDK's tests |
-| `packages/core/` | All checks except the shell's Rust tests and the APKs |
+| `packages/core/` | All checks except the shell's Rust tests and the APKs, and the Linux jobs of `rust.yml` |
 | `packages/contracts/` | All checks except the shell's Rust tests and the Boite Server APK |
-| `crates/`, `Cargo.toml`, `Cargo.lock` | `rust.yml`; when builds pack [the Rust core](releasing.md#which-core-is-packed), also desktop/E2E, the shell's Rust tests and Docker, for all but the native window (`crates/app/`) and the tests of the crates |
+| `crates/`, `Cargo.toml`, `Cargo.lock`, and [what the core reads outside](#the-checks-of-the-rust-core) | `rust.yml`; for the first three, when builds pack [the Rust core](releasing.md#which-core-is-packed), also desktop/E2E, the shell's Rust tests and Docker, for all but the native window (`crates/app/`) and the tests of the crates |
 | Dependencies, shared builds, `ci.yml`, `desktop.yml`, `server-verify.yml`, the selection itself and unknown paths | All checks |
 | Release or manual full run | All checks, except jobs the caller replaces through explicit inputs |
 
@@ -269,10 +269,15 @@ The [Rust core](rust.md) is what the builds pack, and two workflows look at it:
   the three systems, and the ruleset requires it. So does one that changes what
   the core or its tests read outside: `packages/contracts/`, a few files of
   `packages/core/` and of the interface, the icons of the app (`READS` in
-  `scripts/ci/rust-plan.sh`; a test finds what the sources name). The merge queue then runs the
-  checks and the tests of Linux, on top of `main`: a head enters it once the
-  other systems have passed. There a test that failed runs once more by its name,
-  as in the other suites, and a warning says which. The nightly and the release
+  `scripts/ci/rust-plan.sh`; a test finds what the sources name). A change of the
+  rest of `packages/core/` runs the checks and the tests of Linux alone, where a
+  server of the TypeScript core becomes this one. So does the merge queue, on top
+  of `main`: a head enters it once the other systems have passed. There a test
+  that failed runs once more by its name, as in the other suites, and a warning
+  says which. A pull request made for another branch than `main` answers for that
+  branch too, since moving it to `main` starts no run. Clippy and the format have
+  a version of Rust of their own (`CHECKED_WITH`): a new one brings new rules, so
+  raise it in a pull request. The nightly and the release
   candidate call it on the commit they publish and publish nothing when it fails.
   The release candidate leaves out the tests of the native window
   (`crates/app/`), which only [a Nightly
