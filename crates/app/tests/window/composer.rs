@@ -10,7 +10,6 @@ use egui_kittest::{
 };
 use serde_json::json;
 use std::{
-    cell::Cell,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -160,18 +159,11 @@ pub fn give(window: &mut Window, core: &Core, name: &str) {
     window.see(&format!("Remove {name}"));
 }
 
-/// Sends what is written with this file, once the core has it.
+/// Sends what is written with this file, which goes once the core has it. One more click could fall on "Stop", at the
+/// same place.
 pub fn send_with(window: &mut Window, name: &str) {
-    let clicked = Cell::new(false);
-    window.until("the file with the core", |window| {
-        let held = window.query_by_label(&format!("Remove {name}")).is_some();
-        // The frame that takes a click still shows the file. One more click could fall on "Stop", at the same place.
-        clicked.set(held && !clicked.get());
-        if clicked.get() {
-            window.get_by_role_and_label(Role::Button, "Send").click();
-        }
-        !held
-    });
+    window.click("Send");
+    window.gone(&format!("Remove {name}"));
 }
 
 #[test]
