@@ -492,7 +492,9 @@ impl Composer {
                 );
                 drop(self.hear(&ctx, (link, is_there), *heard));
                 if is_of_files {
-                    until = until.max(Instant::now() + wait);
+                    // What was found may have more to be read.
+                    let is_reading = self.folders > 0 || self.drafts.is_reading();
+                    until = until.max(Instant::now() + if is_reading { wait.max(READS) } else { wait });
                 }
             }
         }

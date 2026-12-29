@@ -54,7 +54,7 @@ impl Shelf {
             "Notebooks: the detail of one domain (a project, a person, a field) goes in {FOLDER}/<name>.md of {name}'s brain, read only when that subject comes up; MEMORY.md keeps one line pointing to each.
 - When MEMORY.md holds several lines on one domain, move them into its notebook and leave one pointer line: \"<domain>: {FOLDER}/<name>.md, <what it holds>\".{over}
 - Reconcile rather than pile up: update a notebook's section in place, merge repeats, keep dated reports as written, drop what is finished.
-- A name is lowercase letters, digits, - or _; at most {MOST} notebooks of {LONGEST} characters.
+- A name is lowercase letters, digits, - or _; at most {MOST} notebooks of {LONGEST} characters. What a full one has no room for goes to an archive that nobody reads: give it to another notebook.
 - A notebook shown whole below comes back whole. For any other, listed or new, give only the lines to add at its end; a new one starts with \"# <name>: <what it covers>\"."
         );
         let mut data = vec![];
@@ -82,9 +82,17 @@ pub fn lost_most(before: usize, after: usize) -> bool {
     before > 1_500 && after * 10 < before * 3
 }
 
-/// What the notebooks named in an answer are to hold, by file, with what they held. Nothing is written yet.
-pub fn plan(brain: &Path, blocks: &[(String, String)], shown: &Files) -> Result<Vec<Edit>> {
-    let (mut count, mut edits) = (all(brain)?.len(), Vec::<Edit>::new());
+/// What an answer makes of the notebooks. Nothing is written yet.
+#[derive(Default)]
+pub struct Planned {
+    /// What they are to hold, by file, with what they held.
+    pub edits: Vec<Edit>,
+    /// The new lines that one has no room for, by file. It stays as it was.
+    pub left: Vec<(String, Vec<String>)>,
+}
+
+pub fn plan(brain: &Path, blocks: &[(String, String)], shown: &Files) -> Result<Planned> {
+    let (mut count, mut planned) = (all(brain)?.len(), Planned::default());
     for (typed, text) in blocks {
         let name = match named(typed) {
             Ok(name) => name,
@@ -93,10 +101,10 @@ pub fn plan(brain: &Path, blocks: &[(String, String)], shown: &Files) -> Result<
         let file = file(&name);
         let before = folder::held(&brain.join(&file))?;
         let was = before.as_deref().unwrap_or_default();
-        let planned = edits.iter().position(|edit| edit.name == file).map(|at| edits.remove(at).after);
-        let now = planned.unwrap_or_else(|| was.into());
+        let earlier = planned.edits.iter().position(|edit| edit.name == file);
+        let now = earlier.map_or_else(|| was.into(), |at| planned.edits.remove(at).after);
         let lines: Vec<_> = text.lines().map(str::trim_end).collect();
-        let after = if let Some(seen) = shown.get(&file) {
+        let mut after = if let Some(seen) = shown.get(&file) {
             if hash(was) != *seen {
                 refuse!("{file} changed during the pass");
             }
@@ -108,19 +116,27 @@ pub fn plan(brain: &Path, blocks: &[(String, String)], shown: &Files) -> Result<
         } else {
             added(&name, &now, &lines)
         };
-        let long = after.chars().count();
-        if long > LONGEST {
-            refuse!("{file} would hold {long} of {LONGEST} characters");
-        }
-        count += usize::from(now.is_empty() && !after.is_empty());
-        if count > MOST {
-            refuse!("A new notebook {name} would pass the {MOST} a mochi keeps");
+        let is_new = before.is_none() && now.is_empty() && !after.is_empty();
+        if after != now && (after.chars().count() > LONGEST || is_new && count >= MOST) {
+            let earlier = planned.left.iter().position(|(other, _)| *other == file);
+            let mut left = earlier.map_or_else(Vec::new, |at| planned.left.remove(at).1);
+            let known: HashSet<&str> = now.lines().map(str::trim).collect();
+            for line in lines.iter().map(|line| line.trim()) {
+                let says_nothing = line.is_empty() || line == format!("# {name}");
+                if !says_nothing && !known.contains(line) && !left.iter().any(|one| one == line) {
+                    left.push(line.into());
+                }
+            }
+            planned.left.push((file.clone(), left));
+            after = now;
+        } else {
+            count += usize::from(is_new);
         }
         if after != was {
-            edits.push(Edit { name: file, before, after });
+            planned.edits.push(Edit { name: file, before, after });
         }
     }
-    Ok(edits)
+    Ok(planned)
 }
 
 /// Lines at the end of a notebook, each of them once.
@@ -150,8 +166,31 @@ mod tests {
         fs::write(brain.join(file("lab")), "# lab\n\nGrey.\n").unwrap();
         let blocks = [("lab".into(), "Blue.".into())];
         let whole = Files::from([(file("lab"), hash("# lab\n\nGrey.\n"))]);
-        let after = |shown: &Files| plan(&brain, &blocks, shown).unwrap().remove(0).after;
+        let after = |shown: &Files| plan(&brain, &blocks, shown).unwrap().edits.remove(0).after;
         assert_eq!([after(&Files::new()), after(&whole)], ["# lab\n\nGrey.\nBlue.\n", "Blue.\n"]);
+        fs::remove_dir_all(brain).unwrap();
+    }
+
+    #[test]
+    fn what_has_no_room_is_left_and_the_rest_is_planned() {
+        let brain = env::temp_dir().join(format!("boite-full-shelf-{}", process::id()));
+        fs::create_dir_all(brain.join(FOLDER)).unwrap();
+        fs::write(brain.join(file("lab")), "x".repeat(LONGEST)).unwrap();
+        // One more notebook has room, and not two. One that is empty is there.
+        (2..MOST).for_each(|at| fs::write(brain.join(file(&format!("n{at}"))), "").unwrap());
+        let blocks = [
+            ("lab", "Blue."),
+            ("ink", "Black."),
+            ("shop", "# shop\n\n## Hours: 9 to 17"),
+            ("n2", "Here."),
+            ("lab", "Blue.\nRed."),
+        ];
+        let planned = plan(&brain, &blocks.map(|(name, text)| (name.into(), text.into())), &Files::new()).unwrap();
+        let names: Vec<_> = planned.edits.iter().map(|edit| edit.name.clone()).collect();
+        assert_eq!(names, [file("ink"), file("n2")]);
+        let left =
+            |name: &str, lines: &[&str]| (file(name), lines.iter().map(|line| String::from(*line)).collect::<Vec<_>>());
+        assert_eq!(planned.left, [left("shop", &["## Hours: 9 to 17"]), left("lab", &["Blue.", "Red."])]);
         fs::remove_dir_all(brain).unwrap();
     }
 

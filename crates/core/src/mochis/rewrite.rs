@@ -8,8 +8,9 @@ use super::{
     notebooks, open,
     pass::{End, Pass, Purpose},
     quotes::{Checked, Said, plain},
-    schedule, shelf,
-    words::start,
+    schedule,
+    shelf::{self, Planned},
+    words::{joined, start},
 };
 use crate::{
     error::{Result, refuse},
@@ -104,7 +105,7 @@ pub struct Plan {
     pub edits: Vec<Edit>,
     /// What the pass says it did.
     pub told: Option<String>,
-    /// What it had wrong.
+    /// What it had wrong, and what had no room.
     pub wrong: Option<String>,
     /// What became of the open list.
     followed: Vec<String>,
@@ -146,19 +147,35 @@ impl Plan {
             refuse!("MEMORY.md changed during the pass");
         }
         let long = |text: &str| text.chars().count();
-        let memory = answer.memory.map(|text| words.text(&text, &current)).filter(|text| *text != current);
+        let Planned { mut edits, left } = shelf::plan(&mochi.brain, &answer.notebooks, seen)?;
+        // A line that moves from one file to another was asked about when it was written.
+        let known = [&*current].into_iter().chain(edits.iter().map(Edit::before)).collect::<Vec<_>>().join("\n");
+        let memory = answer.memory.map(|text| words.text(&text, &known)).filter(|text| *text != current);
         if memory.as_ref().is_some_and(|text| long(text) > LONGEST_MEMORY) {
             refuse!("The rewritten MEMORY.md ran past {LONGEST_MEMORY} characters");
         }
-        let mut edits = shelf::plan(&mochi.brain, &answer.notebooks, seen)?;
         for edit in &mut edits {
-            edit.after = words.text(&edit.after, edit.before());
+            edit.after = words.text(&edit.after, &known);
         }
         let settled = followed::settle(mochi, answer.changes, &mut words, tidies)?;
         let (mut archived, mut put_away) = (settled.archived, 0);
+        // They may be gone from the memory, as what a full list has no room for.
+        let (mut unplaced, mut wrong) = (0, vec![]);
+        for (file, lines) in left {
+            let mut lines: Vec<_> = lines.iter().map(|line| words.text(line, &known)).collect();
+            lines.retain(|line| !line.is_empty());
+            let s = match lines.len() {
+                0 => continue,
+                1 => "",
+                _ => "s",
+            };
+            wrong.push(Some(format!("{file} had no room for {} line{s}, kept in {ARCHIVE}.", lines.len())));
+            unplaced += lines.iter().map(|line| long(line)).sum::<usize>();
+            archived.extend(lines.iter().map(|line| away(&format!("not in {file}, which was full"), line)));
+        }
         if let Some(memory) = &memory {
             let grown = |edit: &Edit| long(&edit.after).saturating_sub(long(edit.before()));
-            let moved = edits.iter().map(grown).sum::<usize>() + settled.added;
+            let moved = edits.iter().map(grown).sum::<usize>() + settled.added + unplaced;
             if shelf::lost_most(long(&current).min(LONGEST_MEMORY), long(memory) + moved) {
                 refuse!("The rewrite dropped most of MEMORY.md");
             }
@@ -179,7 +196,9 @@ impl Plan {
             }
         }
         let note = answer.note.map(|note| start(&words.text(&note, ""), 1_200));
-        Ok(Self { edits, told: note.or(answer.summary), wrong: words.note(), followed: settled.done, put_away })
+        wrong.insert(0, words.note());
+        let wrong = Some(joined(wrong, " ")).filter(|wrong| !wrong.is_empty());
+        Ok(Self { edits, told: note.or(answer.summary), wrong, followed: settled.done, put_away })
     }
 
     /// What changed, as its person reads it.
@@ -210,11 +229,13 @@ fn out_of(before: &str, after: &str, kept: &str) -> Vec<String> {
         let words = plain(line);
         !line.starts_with('#') && !words.trim().is_empty() && !same.contains(line) && !kept.contains(&words)
     };
-    let line = |line: &str| {
-        let words = line.strip_prefix("- ").or(line.strip_prefix("* ")).unwrap_or(line);
-        format!("- {} out of MEMORY.md: {words}", schedule::today())
-    };
-    before.lines().map(str::trim).filter(is_gone).map(line).collect()
+    before.lines().map(str::trim).filter(is_gone).map(|line| away("out of MEMORY.md", line)).collect()
+}
+
+/// A line for the archive, with its day and why it is there.
+fn away(why: &str, line: &str) -> String {
+    let words = line.strip_prefix("- ").or(line.strip_prefix("* ")).unwrap_or(line);
+    format!("- {} {why}: {words}", schedule::today())
 }
 
 #[cfg(test)]

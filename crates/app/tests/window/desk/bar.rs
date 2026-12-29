@@ -77,10 +77,14 @@ fn a_person_moves_the_window_by_its_bar_and_has_its_buttons() {
         window.click(name);
         assert!(asked(&window.harness, &command), "{name}");
     }
+    // A frame that egui lays out twice takes two steps of the clock here, which can part the clicks of a double one.
+    window.harness.ctx.options_mut(|options| options.input_options.max_double_click_delay = 1.0);
     // Long enough after the click on the button, which would make it a third one.
-    window.harness.run_steps(5);
+    window.harness.run_steps(12);
     point(&mut window, EMPTY);
-    window.clicks_twice(EMPTY);
+    for pressed in [true, false, true, false] {
+        pointer(&mut window, EMPTY, pressed);
+    }
     assert!(asked(&window.harness, &ViewportCommand::Maximized(true)));
     window.harness.input_mut().viewports.entry(ViewportId::ROOT).or_default().maximized = Some(true);
     window.click("Restore");
@@ -179,14 +183,11 @@ fn a_folder_that_is_dropped_becomes_a_project() {
 fn the_buttons_of_a_picture_are_not_under_those_of_the_window() {
     let Some(core) = Core::paced("under-bar", 0) else { return };
     image::RgbImage::from_pixel(200, 60, image::Rgb([40, 90, 160])).save(core.folder.join("site/street.png")).unwrap();
-    core.conversation("What it saw", "/run boite attach street.png\nHere it is.");
+    // Its picture moves under the answer once the turn is over.
+    core.rests(core.conversation("What it saw", "/run boite attach street.png\nHere it is."));
     let mut window = ours(&core, "en");
     window.click("What it saw");
-    let street = || kittest::By::new().role(Role::Button).label("street.png");
-    window.hit("the picture", |window| {
-        let all = window.query_all(street()).map(|button| button.rect());
-        all.max_by(|one, other| one.area().total_cmp(&other.area()))
-    });
+    window.opens_picture("street.png", egui::vec2(200.0, 60.0));
     window.see("200 × 60");
     for wide in [1280.0, 700.0] {
         window.harness.set_size(egui::vec2(wide, 700.0));

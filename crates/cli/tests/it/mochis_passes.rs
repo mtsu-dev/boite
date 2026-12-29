@@ -475,16 +475,33 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
     let mut core = alone(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let path = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await.path;
-    let old = "- [abc] waits other: The shop delivers | opened 2020-01-01\n";
-    fs::write(format!("{path}/OPEN.md"), old).unwrap();
-    fs::write(format!("{path}/MEMORY.md"), "# Printer\n- It is grey.\n- The ink is low.\n").unwrap();
-    let night =
-        "SUMMARY: In order.\n<memory>\n# Printer\n- It is grey.\n</memory>\n<note>\nThe ink was bought.\n</note>";
-    core.turn(thread, &pass(night)).await;
+    // More items than a list keeps, room for one more mark and not for two, and no end of line: written by hand.
+    let line = |id: &str| format!("- [{id}] waits other: The shop delivers {id} | opened 2020-01-01\n");
+    let more = (100..140).map(|id| format!("- [{id}] doing: Paint | opened 2999-01-01\n")).collect::<String>();
+    let old = line("abc") + &line("def") + &more;
+    let old = old.clone() + &"x".repeat(7_990 - old.len());
+    fs::write(format!("{path}/OPEN.md"), &old).unwrap();
+    // Nor has a notebook any room for most of the memory. What was quoted there long ago is not asked about again.
+    let ink = || fs::read_to_string(format!("{path}/notebooks/ink.md")).unwrap();
+    let full = format!("# ink\n\n{}\n", "x".repeat(31_980));
+    fs::create_dir_all(format!("{path}/notebooks")).unwrap();
+    fs::write(format!("{path}/notebooks/ink.md"), &full).unwrap();
+    let archive = || fs::read_to_string(format!("{path}/memories-archive.md")).unwrap_or_default();
+    let unplaced = || archive().matches("not in notebooks/ink.md, which was full: The shop is on the corner.").count();
+    let shop =
+        format!("- The shop is on the corner.{}\n- user said \"always black\" (2020-01-01)\n", "y".repeat(1_480));
+    let known = format!("# Printer\n- It is grey.\n- The ink is low.\n{shop}");
+    fs::write(format!("{path}/MEMORY.md"), &known).unwrap();
+    let night = format!(
+        "SUMMARY: In order.\n<memory>\n# Printer\n- It is grey.\n</memory>\n<notebook name=\"ink\">\n{shop}- user said \"never grey\" (2020-01-01)\n</notebook>\n<note>\nThe ink was bought.\n</note>"
+    );
+    core.turn(thread, &pass(&night)).await;
     until(&mut core, |shown| shown.status[0].memory.as_ref().is_some_and(|last| last.status != PassStatus::Running))
         .await;
+    assert_eq!((&*memory(&path), ink() == full, unplaced()), ("# Printer\n- It is grey.\n", true, 1));
+    let before = archive();
     // Yesterday, as far as the night knows.
-    fs::write(format!("{path}/MEMORY.md"), "# Printer\n- It is grey.\n- The ink is low.\n").unwrap();
+    fs::write(format!("{path}/MEMORY.md"), &known).unwrap();
     let day = 24 * 60 * 60 * 1_000;
     let yesterday = format!(
         "UPDATE messages SET data = json_set(data, '$.createdAt', (data ->> 'createdAt') - {day});
@@ -504,8 +521,13 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
         "{note:?}"
     );
     assert!(note.note.contains("marked stale [abc]") && note.note.contains("1 line out of MEMORY.md kept"), "{note:?}");
+    assert!(!note.note.contains("[def]"), "{note:?}");
+    assert!(note.note.contains("notebooks/ink.md had no room for 2 lines"), "{note:?}");
+    assert_eq!((ink() == full, unplaced()), (true, 2));
+    assert!(archive().contains("always black") && !archive().contains("never grey"), "{}", archive());
+    let list = || fs::read_to_string(format!("{path}/OPEN.md")).unwrap();
+    assert_eq!(list(), old.replacen("2020-01-01\n", "2020-01-01 | stale\n", 1) + "\n");
     assert_eq!(memory(&path), "# Printer\n- It is grey.\n");
-    let archive = || fs::read_to_string(format!("{path}/memories-archive.md")).unwrap_or_default();
     assert!(archive().contains("out of MEMORY.md: The ink is low."), "{}", archive());
 
     // Undone unless somebody wrote there since.
@@ -516,8 +538,8 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
     let said = core.last_words(thread).await;
     let restored = r#""restored":["MEMORY.md","OPEN.md","memories-archive.md"]"#;
     assert!(said.contains(restored) && said.contains("\"undone\":\"20"), "{said}");
-    assert_eq!(memory(&path), "# Printer\n- It is grey.\n- The ink is low.\n");
-    assert_eq!((fs::read_to_string(format!("{path}/OPEN.md")).unwrap(), archive()), (old.into(), String::new()));
+    assert_eq!(memory(&path), known);
+    assert_eq!((list(), archive()), (old + "\n", before));
     core.stop().await;
 }
 

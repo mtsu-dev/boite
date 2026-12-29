@@ -98,11 +98,11 @@ impl Composer {
             return false;
         }
         let waited = matches!(written.instead, Some(Instead::Waiting(..)));
-        if self.walk.is_none() && (waited || !written.queued.is_empty()) {
+        if self.walk.is_none() && (waited || written.last().is_some()) {
             if pressed(Key::ArrowUp) {
                 // One that was erased here is among them again.
                 written.part();
-                orders.extend(written.queued.last().map(|last| Order::Waiting(Wish::Change(last.id.clone()))));
+                orders.extend(written.last().map(|last| Order::Waiting(Wish::Change(last.id.clone()))));
             }
             return false;
         }

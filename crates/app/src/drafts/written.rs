@@ -334,6 +334,11 @@ impl Written {
         self.due = Some(0.0);
     }
 
+    /// The last of those that wait, for the core or for the conversation.
+    pub fn last(&self) -> Option<&Queued> {
+        self.leaving.last().or(self.queued.last())
+    }
+
     /// How many pictures go with it.
     pub fn pictures(&self) -> usize {
         self.files.iter().filter(|file| file.is_picture).count()
@@ -366,8 +371,16 @@ impl Written {
 
     /// The core has this file, or will not take it: then the prompt that waited for it is back in the box, without it.
     pub fn settles(&mut self, number: u64, named: Option<(Named, Option<u64>)>) {
-        if let Some(file) = self.files.iter_mut().find(|file| file.number == number) {
-            named.into_iter().for_each(|(named, bytes)| file.keep(named, bytes));
+        if !self.is_owed(number) {
+            match (named, &mut self.instead) {
+                (Some((named, bytes)), _) => {
+                    if let Some(file) = self.file(number) {
+                        file.keep(named, bytes);
+                    }
+                }
+                (None, Some(Instead::Waiting(waited))) => waited.is_without(number),
+                (None, _) => {}
+            }
             return;
         }
         let is_same = |file: &File| named.as_ref().is_none_or(|(_, bytes)| file.bytes() == *bytes);
@@ -389,17 +402,30 @@ impl Written {
 
     /// One of its files, or of what was sent from here, by the number it has.
     pub fn file(&mut self, number: u64) -> Option<&mut File> {
-        self.files.iter_mut().chain(&mut self.owed).find(|file| file.number == number)
+        let out = match &mut self.instead {
+            Some(Instead::Waiting(waited)) => &mut *waited.out,
+            _ => &mut [],
+        };
+        self.files.iter_mut().chain(&mut self.owed).chain(out).find(|file| file.number == number)
     }
 
     /// Whether that one is here.
     pub fn has_file(&self, number: u64) -> bool {
-        self.files.iter().chain(&self.owed).any(|file| file.number == number)
+        self.files.iter().chain(&self.owed).chain(self.out()).any(|file| file.number == number)
     }
 
     /// Whether that one goes with what was sent, and has yet to be given.
     pub fn is_owed(&self, number: u64) -> bool {
         self.owed.iter().any(|file| file.number == number)
+    }
+
+    /// Whether one of those that wait has yet to have this file here: each has its own.
+    pub(super) fn lacks(&self, file: &File) -> bool {
+        let is_it = |one: &&Named| file.stands_for(&one.asset_id);
+        let waits = self.leaving.iter().chain(self.early.iter().map(|early| &early.item));
+        let (named, kept) = (waits.flat_map(|item| &item.attachments).filter(is_it).count(), file.goes_as());
+        let is_same = |own: &&File| kept.as_ref().is_some_and(|kept| own.stands_for(&kept.asset_id));
+        self.owed.iter().filter(is_same).count() < named
     }
 
     /// The file that a prompt names so, while the core has yet to be given it.
@@ -409,7 +435,8 @@ impl Written {
 
     pub fn take_out(&mut self, file: u64, caret: usize) -> usize {
         let caret = self.unname(file, caret);
-        self.files.retain(|one| one.number != file);
+        let gone: Vec<_> = self.files.extract_if(.., |one| one.number == file).collect();
+        self.keeps_out(gone);
         self.typed(0.0);
         caret
     }
@@ -471,7 +498,7 @@ impl Written {
 
     /// Whether a file is still being read here: nothing else knows of it.
     pub(super) fn is_reading(&self) -> bool {
-        self.files.iter().any(|file| file.named().is_none() && !file.is_waiting() && !file.is_flying())
+        self.files.iter().any(|file| file.named().is_none() && !file.is_kept() && !file.is_flying())
     }
 
     /// Whether a file has yet to be named, without those that wait until the core is back.
@@ -531,8 +558,11 @@ impl Written {
         if had || gone.is_some() {
             self.dropped.push(id.into());
         }
-        let gone = gone.map_or_else(Vec::new, |item| item.attachments);
-        self.owed.retain(|file| !gone.iter().any(|named| file.stands_for(&named.asset_id)));
+        // Another one that waits may have the same file: that one keeps its own.
+        for named in gone.map_or_else(Vec::new, |item| item.attachments) {
+            let at = self.owed.iter().position(|file| file.stands_for(&named.asset_id));
+            at.into_iter().for_each(|at| drop(self.owed.remove(at)));
+        }
         self.due = Some(0.0);
     }
 
@@ -630,12 +660,13 @@ impl Written {
     }
 
     /// Takes the files of a record in the order they have there, unless other ones were given or taken out here since the
-    /// box had those of `was`. What was given here since comes after. Returns which one here is each picture of it.
-    fn gather(&mut self, was: &[String], now: &[Named]) -> Vec<Option<u64>> {
+    /// box had those of `was`, or before they went with a prompt that is `back`. What was given here since comes after.
+    /// Returns which one here is each picture of it.
+    fn gather(&mut self, was: &[String], back: &[String], now: &[Named]) -> Vec<Option<u64>> {
         let here: Vec<_> = self.files.iter().filter(|file| file.named().is_some()).collect();
         let merges = here.len() == was.len() && here.iter().zip(was).all(|(file, id)| file.was(id));
         let went = self.puts().flat_map(|sent| &sent.input.attachments).map(|file| &file.asset_id);
-        let known: Vec<_> = was.iter().chain(went).cloned().collect();
+        let known: Vec<_> = was.iter().chain(went).filter(|id| !back.contains(id)).cloned().collect();
         let (mut gone, mut theirs) = (self.gone_with(), Vec::new());
         let order: Vec<_> = self.files.iter().map(|file| file.number).collect();
         let mut left = std::mem::take(&mut self.files);
@@ -659,8 +690,6 @@ impl Written {
         let stays = |file: &File| file.named().is_none() || file.is_given || !was.iter().any(|id| file.was(id));
         left.retain(stays);
         self.files.extend(left);
-        let is_there = |file: &File| now.iter().any(|named| file.is(&named.asset_id));
-        self.files.iter_mut().for_each(|file| file.is_given &= !is_there(file));
         if !merges {
             // One that is new here stays behind the one that it comes after there.
             let mut last = None;
@@ -698,16 +727,22 @@ impl Written {
         let (mut first, known) = (was.text.clone(), points::read(&was.more));
         let same_points = points::values(self.points.all()) == points::values(&known);
         let is_in = now.text.contains(&*self.text);
-        let mut queued = self.waiting(&before.queued, &now.queued, own.map(|sent| &*sent.queued));
+        let anew = self.anew(&before.queued, &now.queued);
+        let mut queued = self.waiting(&before.queued, (&now.queued, record.revision), own.map(|sent| &*sent.queued));
         let (mut points, mut more) = (self.points.clone(), points::read(&now.more));
         let (mut ours, mut given) = (self.text.clone(), now.text.clone());
         let had: Vec<_> = self.files.iter().filter(|file| file.named().is_some()).map(|file| file.number).collect();
-        let is_renumbered = names(&was.attachments) != names(&now.attachments);
+        // One that was taken back here has only what the person left of it, also once it waits again.
+        let is_back =
+            |item: &&Queued| !self.withdrawn.contains(&item.id) && now.queued.iter().all(|one| one.id != item.id);
+        let back = before.queued.iter().filter(is_back).flat_map(|item| names(&item.attachments));
+        let back: Vec<_> = back.filter(|id| !mine && now.attachments.iter().any(|file| file.asset_id == *id)).collect();
+        let is_renumbered = !back.is_empty() || names(&was.attachments) != names(&now.attachments);
         if is_renumbered {
             let pictures =
                 names(&was.attachments.iter().filter(|file| file.kind == Kind::Image).cloned().collect::<Vec<_>>());
             let mine: Vec<_> = self.files.iter().filter(|file| file.is_picture).map(|file| file.number).collect();
-            let theirs = self.gather(&names(&was.attachments), &now.attachments);
+            let theirs = self.gather(&names(&was.attachments), &back, &now.attachments);
             // Each text names the pictures as they were numbered where it was written.
             ours = points.renumbered(&ours, mine.len(), |number| self.numbered(mine[number - 1]));
             given = points::renumber(&mut more, &given, theirs.len(), |number| self.numbered(theirs[number - 1]?));
@@ -735,17 +770,17 @@ impl Written {
             points.follow(&text);
         } else if is_after {
             points.follow(&ours);
-            points.before(more, &text);
+            points.since(more, &text, &known);
         } else {
             points.join(&ours, (more, &given), &known, &text);
         }
+        let has = |file: &File| now.attachments.iter().any(|named| file.is(&named.asset_id));
+        self.files.iter_mut().for_each(|file| file.is_given &= !has(file));
         let is_there = |pin: &PreviewReference| points.all().iter().any(|one| one.id == pin.id);
         let is_less = !is_longer(&ours, &text)
             || had.iter().any(|number| self.files.iter().all(|file| file.number != *number))
             || !self.points.all().iter().all(is_there);
-        if is_less {
-            self.waits_after_all(&now.queued, &mut queued);
-        }
+        self.waits_after_all(&now.queued, &mut queued, |id| is_less || anew.contains(id));
         // What this one is to begin with may have left the box since it was written down.
         if !mine && self.choice == Self::chosen(self.base.as_ref()) {
             self.choice = Self::chosen(Some(&record));
@@ -792,7 +827,7 @@ impl Written {
     pub(super) fn puts(&self) -> impl Iterator<Item = &Sent> {
         // Not one that was to take the place of an earlier one: it is refused.
         let since = self.base.as_ref().map_or(0, |base| base.revision);
-        self.sent.iter().filter(move |sent| sent.revision >= since).chain(self.unheard.iter().rev())
+        self.sent.iter().chain(self.unheard.iter().rev()).filter(move |sent| sent.revision >= since)
     }
 
     /// The whole of what the core is to keep. A box that is empty is nothing.

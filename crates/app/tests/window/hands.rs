@@ -4,7 +4,7 @@
 use super::Core;
 use super::{STUCK, Window};
 use app::App;
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, accesskit::Role};
+use egui::{Event, Key, Modifiers, PointerButton, Rect, accesskit::Role};
 use egui_kittest::{
     Harness,
     kittest::{self, Queryable},
@@ -142,17 +142,14 @@ impl Window<'_> {
         self.harness.step();
     }
 
-    /// Clicks there two times in a row. A frame that egui draws again at once counts as one more for the clock of a test,
-    /// and would put the clicks too far from each other: each has its own time.
-    pub(super) fn clicks_twice(&mut self, pos: Pos2) {
-        let start = self.harness.ctx.input(|input| input.time);
-        for (nth, pressed) in (1_i32..).zip([true, false, true, false]) {
-            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
-            self.harness.event(Event::PointerButton { pos, button, pressed, modifiers });
-            self.harness.input_mut().time = Some(start + 0.05 * f64::from(nth));
-            self.harness.step();
-        }
-        self.harness.input_mut().time = None;
+    /// Clicks a picture of an answer once it is drawn at its own size: its place is another one until then.
+    #[track_caller]
+    pub(super) fn opens_picture(&mut self, picture: &str, size: egui::Vec2) {
+        let place = |window: &Harness<App>| {
+            let all = window.query_all_by_role_and_label(Role::Button, picture).map(|button| button.rect());
+            all.max_by(|one, other| one.area().total_cmp(&other.area())).filter(|place| place.size() == size)
+        };
+        self.hit(picture, place);
     }
 
     /// A key asks for no frame by itself here.

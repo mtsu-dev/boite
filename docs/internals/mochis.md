@@ -1090,9 +1090,11 @@ them would add up to 30 × 32,000 characters to every pass for notebooks the
 exchange never touched. A notebook it read comes back whole in a `<notebook
 name="...">` block after `</memory>`; for any other, or a new one, the block
 holds the lines to add at its end, lines it already has dropped. Every block
-is checked before anything is written (the name, both caps, a notebook it read
-that changed meanwhile, a rewrite that drops most of one), and one refusal
-refuses the whole pass. What moved into notebooks counts toward the size check
+is checked before anything is written (the name, a notebook it read that
+changed meanwhile, a rewrite that drops most of one), and one refusal refuses
+the whole pass. What would pass one of the two caps leaves its notebook as it
+was: the new lines go to `memories-archive.md`, the summary counts them, and
+the rest is written. What moved into notebooks counts toward the size check
 of MEMORY.md, so moving a domain out is no loss. The notebooks are written
 first, MEMORY.md last.
 
@@ -1194,7 +1196,8 @@ first run on a brain without a list moves MEMORY.md's follow-ups into it.
 Before anything is written, everything is checked as for the memory pass
 (MEMORY.md unchanged meanwhile, caps, notebooks, the list, the user's words,
 a rewrite that drops most of the map), and items unchanged for
-`AGENT_OPEN_STALE_DAYS` (14) are marked `stale`, never removed. A line that
+`AGENT_OPEN_STALE_DAYS` (14) are marked `stale`, never removed; in a full list,
+only those whose mark still fits. A line that
 leaves MEMORY.md and is held by no notebook, item or the new map goes to
 `memories-archive.md` as `- <day> out of MEMORY.md: <line>`, so nothing is
 lost. Each file it rewrites is first copied to

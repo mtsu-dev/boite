@@ -6,7 +6,7 @@ use crate::over;
 #[cfg(target_arch = "wasm32")]
 use egui::Context;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use web_time::Duration;
+use web_time::{Duration, Instant};
 
 /// How long a core may take to say that it has the text, before the window goes. It waits as long for its own journal,
 /// which another program may hold.
@@ -36,9 +36,14 @@ impl App {
             let file = file(app);
             app.composer.drafts.leave();
             app.composer.hold_last(&app.link, file);
+            // They take it at the same time.
+            app.composer.hands(&app.link, f64::MAX);
         });
+        let until = Instant::now() + WRITES;
         self.each(|app| {
-            let (file, wait) = (file(app), if app.store.connected { WRITES } else { RETURNS });
+            // One that never answers leaves little to those after it.
+            let left = until.saturating_duration_since(Instant::now()).max(RETURNS);
+            let (file, wait) = (file(app), if app.store.connected { left } else { RETURNS });
             app.composer.leave_written(&app.link, app.store.connected, wait);
             app.composer.hold_last(&app.link, file);
         });

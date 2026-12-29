@@ -28,6 +28,12 @@ const ONGOING: Text = Text(
     "Les références ne sont pas disponibles avec /goal ou /loop. Envoyez un message ordinaire ou retirez les références.",
 );
 
+/// Whether what is said again and again names something of a page, which it cannot.
+fn is_mixed(written: &Written) -> bool {
+    let is_ongoing = ["/goal", "/loop"].iter().any(|own| written.text.trim_start().starts_with(own));
+    is_ongoing && !written.points.all().is_empty()
+}
+
 /// Whether what waits to be sent goes at once, in the place of what runs. An agent that waits for the person is not
 /// stopped for it.
 pub(super) fn goes_now(view: &View, written: &Written) -> bool {
@@ -43,7 +49,7 @@ impl Composer {
         let asked = view.shown.thread().and_then(|thread| self.asked(view.store, thread));
         let own =
             || commands::read(view, &written.text, !written.queued.is_empty()).filter(|_| written.files.is_empty());
-        asked.is_none() && written.instead.is_none() && own().is_none()
+        asked.is_none() && written.instead.is_none() && !is_mixed(written) && own().is_none()
     }
 
     /// The button at the end of the box, and what it or Enter asks for: to answer, to stop or to send.
@@ -119,8 +125,7 @@ impl Composer {
             }
             return;
         }
-        let is_ongoing = ["/goal", "/loop"].iter().any(|own| written.text.trim_start().starts_with(own));
-        if ready && is_ongoing && !written.points.all().is_empty() {
+        if ready && is_mixed(written) {
             if round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), true) || entered {
                 orders.push(Order::Say(ONGOING));
             }

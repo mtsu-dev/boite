@@ -402,6 +402,12 @@ impl File {
         })
     }
 
+    /// The same for one that goes with its prompt from now on, be it on its way to the core.
+    pub fn goes_along(&mut self) -> Option<Named> {
+        self.waits = self.waits.take().or(self.flight.take());
+        self.goes_as()
+    }
+
     /// Draws its picture where the prompt that has it waits.
     pub fn paint(&self, ui: &Ui, place: Rect) {
         match &self.picture {

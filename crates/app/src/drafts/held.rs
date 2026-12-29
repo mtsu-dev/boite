@@ -162,7 +162,8 @@ impl Left {
             let _ = sweep(file).await;
         }
         let of_old = match old {
-            Some(old) => unsaved::moves(old, file).await.unwrap_or_default(),
+            // It stays there, and a person can look into it.
+            Some(old) => unsaved::moves(old, file).await.unwrap_or_else(|_| Some(old.to_owned())),
             None => None,
         };
         let (all, unread) = read(file).await.unwrap_or_default();
@@ -513,16 +514,16 @@ impl Written {
                 None => reads.retain(|(number, _)| *number != file.number),
             }
         }
-        for file in before.owed {
-            if self.owed.iter().any(|own| file.goes_as().is_some_and(|named| own.stands_for(&named.asset_id))) {
-                reads.retain(|(number, _)| *number != file.number);
-            } else {
-                self.owed.push(file);
-            }
-        }
         let waits: Vec<_> = self.queued.iter().chain(&self.leaving).map(|item| item.id.clone()).collect();
         // They were sent before those of this window.
         self.leaving.splice(0..0, before.leaving.into_iter().filter(|item| !waits.contains(&item.id)));
+        for file in before.owed {
+            if self.lacks(&file) {
+                self.owed.push(file);
+            } else {
+                reads.retain(|(number, _)| *number != file.number);
+            }
+        }
         // Taken back in one window, and still to be sent by the other: that one has the words.
         let waits: Vec<_> = self.queued.iter().chain(&self.leaving).map(|item| &item.id).collect();
         self.withdrawn.retain(|id| !waits.contains(&id));
@@ -873,6 +874,7 @@ mod tests {
         let (place, given) = next.held(wait(read(&file)).unwrap().0).remove(0);
         next.of(shown).asked = true;
         assert!(next.due(f64::MAX).0.is_empty(), "the core has yet to be given the file");
+        assert!(!next.is_reading(), "a window that closes waits for what is on the disk");
         next.of(shown).file(place.1).unwrap().wait(given.read().unwrap());
         let named = Named { asset_id: "there".into(), ..item.attachments[0].clone() };
         next.holding(place.1).unwrap().settles(place.1, Some((named, None)));

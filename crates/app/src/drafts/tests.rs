@@ -499,9 +499,9 @@ fn what_waits_for_a_core_that_is_away_can_be_changed_or_dropped() {
     drafts.of(shown).grant(Wish::Change(id));
     assert!(left(&drafts, shown).is_empty() && drafts.of(shown).text == "Look here");
     drafts.of(shown).let_go();
-    assert_eq!(stands(&mut drafts, shown), ("Look here".into(), "".into()));
+    assert_eq!(drafts.of(shown).leaving[0].text, "Look here");
 
-    let id = drafts.of(shown).queued[0].id.clone();
+    let id = drafts.of(shown).leaving[0].id.clone();
     drafts.of(shown).grant(Wish::Drop(id));
     assert!(left(&drafts, shown).is_empty());
 
@@ -650,6 +650,13 @@ struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
         Self(std::env::temp_dir().join(format!("boite-drafts-{}", ThreadId::new())))
+    }
+
+    /// One where nothing can be written: a folder is where the vault first writes the whole.
+    fn full(&self) -> PathBuf {
+        let folder = self.0.join("full");
+        fs::create_dir_all(folder.join("unsent.new.json/in")).unwrap();
+        folder.join("unsent.json")
     }
 
     /// Whether something waits there for the next window.
@@ -923,6 +930,10 @@ fn what_the_app_of_before_left_comes_back_once() {
         assert!(next.of(emptied).is_blank() && next.of(emptied).changed(), "the core has yet to hear of it");
     }
     assert_eq!(fs::read_to_string(folder.0.join("window-unsaved.unread.json")).unwrap(), all.to_string());
+    // One that cannot be read stays, and is told.
+    fs::create_dir(folder.old()).unwrap();
+    let said = folder.next().trouble(words);
+    assert!(said.len() == 1 && said[0].contains("window-unsaved.json"), "{said:?}");
 }
 
 fn put(drafts: &mut Drafts, revision: u64, key: &Key) -> Record {

@@ -2,11 +2,14 @@
 
 use super::{
     super::{held::Left, *},
-    Folder, put, record, refusal,
+    Folder, assets,
+    devices::pin,
+    hears, item, picture, pictured, put, record, refusal,
 };
 use crate::{
     files::{File, Given},
     waiting::Wish,
+    web::points,
     words::Words,
 };
 use api::{
@@ -258,6 +261,55 @@ fn a_message_whose_file_cannot_be_read_waits_for_the_person() {
     assert_eq!(has(&mut drafts, shown), (Vec::new(), "Look".into()));
 }
 
+/// It waited again without its file: the core was given a name that nobody knows.
+#[test]
+fn a_message_that_is_not_changed_after_all_keeps_its_file() {
+    type Leaves = fn(&mut Written);
+    let ways: [(Leaves, bool); 5] = [
+        (Written::let_go, false),
+        (|written| drop(written.put_aside()), false),
+        // The core takes the file while it is in the box.
+        (Written::let_go, true),
+        // All of it is erased.
+        (
+            |written| {
+                written.text.clear();
+                written.take_out(written.files[0].number, 0);
+                written.part();
+            },
+            false,
+        ),
+        (
+            |written| {
+                written.take_out(written.files[0].number, 0);
+                written.let_go();
+            },
+            true,
+        ),
+    ];
+    for (leaves, is_taken) in ways {
+        let (mut drafts, shown) = (Drafts::default(), thread());
+        drafts.of(shown).files.push(given("a.txt"));
+        let number = drafts.of(shown).files[0].number;
+        writes(&mut drafts, shown, "Look", 0.0);
+        sends(&mut drafts, shown);
+        let id = drafts.of(shown).leaving[0].id.clone();
+        let written = drafts.of(shown);
+        written.grant(Wish::Change(id));
+        assert_eq!((&*written.text, written.files.len(), written.leaving.len()), ("Look", 1, 0));
+        let named = Named { asset_id: "there".into(), kind: Kind::File, mime_type: "text/plain".into(), name: None };
+        let named = Some((named, written.files[0].bytes()));
+        if is_taken {
+            written.settles(number, named.clone());
+        }
+        leaves(written);
+        assert!(written.is_empty() && written.is_owing() != is_taken);
+        written.settles(number, named);
+        let sent = drafts.due(f64::MAX).0.remove(0).1.value.unwrap().input.queued.remove(0);
+        assert_eq!((&*sent.text, &*sent.attachments[0].asset_id, sent.attachments.len()), ("Look", "there", 1));
+    }
+}
+
 /// The core has the file, and takes its time for the prompt.
 #[test]
 fn a_prompt_whose_file_the_core_just_took_is_on_the_disk() {
@@ -444,7 +496,7 @@ fn what_was_taken_back_in_one_tab_only_still_goes() {
         let mut next = folder.next();
         next.hear(known);
         let sent = put(&mut next, 2, &key(shown).unwrap());
-        super::hears(&mut next, shown, Ok(PutAnswer { accepted: true, record: sent.clone() }));
+        hears(&mut next, shown, Ok(PutAnswer { accepted: true, record: sent.clone() }));
         next.hear(Record { revision: 3, ..sent });
         let written = next.of(shown);
         let is_there = written.text.contains("Look") || written.queued.iter().any(|item| item.text == "Look");
@@ -467,7 +519,7 @@ fn what_one_tab_takes_back_and_the_other_sends_is_there() {
     let text = format!("{} and tell", other.of(shown).text);
     writes(&mut other, shown, &text, 0.0);
     let from_other = put(&mut other, 2, &key(shown).unwrap());
-    super::hears(&mut other, shown, Ok(PutAnswer { accepted: true, record: from_other.clone() }));
+    hears(&mut other, shown, Ok(PutAnswer { accepted: true, record: from_other.clone() }));
     one.hear(from_other);
     for (revision, text) in [(3, " and tell"), (4, " and tell me")] {
         writes(&mut one, shown, text, 0.0);
@@ -555,4 +607,225 @@ fn the_person_is_told_once_that_the_disk_does_not_take_it() {
         told.extend(drafts.trouble(words));
     }
     assert_eq!(told.len(), 1, "{told:?}");
+}
+
+/// It went with a prompt that another tab took back to change it: here it was taken for one that the person took out, as
+/// the box had it before.
+#[test]
+fn a_file_of_a_prompt_that_is_taken_back_elsewhere_is_there() {
+    let shown = Shown::Thread(ThreadId::new());
+    let key = key(shown).unwrap();
+    for is_sent_here in [true, false] {
+        let mut drafts = Drafts::default();
+        drafts.hear(pictured(&key, 1, "", &["a"]));
+        let prompt = if is_sent_here {
+            sends(&mut drafts, shown);
+            drafts.of(shown).leaving[0].clone()
+        } else {
+            writes(&mut drafts, shown, "Here", 0.0);
+            put(&mut drafts, 2, &key);
+            item("Look".into(), vec![picture("a")])
+        };
+        // The other one was given the same again.
+        let mut waits = pictured(&key, 2, "", if is_sent_here { &["a"] } else { &[] });
+        waits.value.as_mut().unwrap().input.queued = vec![prompt];
+        drafts.again();
+        drafts.hear(waits);
+        drafts.hear(pictured(&key, 3, "", &["a"]));
+        assert_eq!(assets(drafts.of(shown)), ["a"], "{is_sent_here}");
+    }
+}
+
+/// One tab took it back to change it, and left it as it was after another one read the change: that one let go of it, as
+/// if its box had all the words.
+#[test]
+fn what_waits_again_after_another_tab_read_the_change_still_waits() {
+    let (folder, shown) = (Folder::new(), thread());
+    let key = key(shown).unwrap();
+    let mut waits = record(&key, 1, "");
+    waits.value.as_mut().unwrap().input.queued = vec![item("Look there".into(), Vec::new())];
+    let [mut drafts, mut other] = [(); 2].map(|()| Drafts::default());
+    [&mut drafts, &mut other].into_iter().for_each(|drafts| drafts.hear(waits.clone()));
+    let id = waits.value.as_ref().unwrap().input.queued[0].id.clone();
+    drafts.of(shown).grant(Wish::Change(id));
+    writes(&mut drafts, shown, "Look", 0.0);
+    folder.holds(&mut drafts, f64::MAX, true);
+    folder.gives_back(&mut other);
+    let changed = put(&mut other, 2, &key);
+    other.hear(changed.clone());
+    assert!(other.of(shown).queued.is_empty());
+    let mut again = Record { revision: 3, ..changed };
+    again.value.as_mut().unwrap().input.queued = waits.value.unwrap().input.queued;
+    other.hear(again);
+    assert_eq!(other.of(shown).queued[0].text, "Look there");
+}
+
+/// The core took it while it was in the box to be changed, and it was left as it was: the core having it was taken for the
+/// person deleting it.
+#[test]
+fn what_the_core_took_while_it_was_changed_waits_once_it_is_left_as_it_was() {
+    let (mut drafts, shown) = (Drafts::default(), thread());
+    let key = key(shown).unwrap();
+    drafts.hear(record(&key, 1, ""));
+    writes(&mut drafts, shown, "Look there", 0.0);
+    sends(&mut drafts, shown);
+    let taken = put(&mut drafts, 2, &key);
+    // Its answer was lost.
+    drafts.again();
+    let id = drafts.of(shown).leaving[0].id.clone();
+    drafts.of(shown).grant(Wish::Change(id));
+    drafts.hear(taken.clone());
+    assert_eq!(drafts.of(shown).text, "Look there");
+    drafts.of(shown).let_go();
+    let mut more = Record { revision: 3, ..taken };
+    more.value.as_mut().unwrap().input.text = "Then".into();
+    drafts.hear(more);
+    let written = drafts.of(shown);
+    let waits: Vec<_> = written.queued.iter().chain(&written.leaving).map(|item| &*item.text).collect();
+    assert_eq!((waits, &*written.text), (vec!["Look there"], "Then"));
+}
+
+/// The core has it as it was: it was named as it is kept here, which nobody else knows.
+#[test]
+fn what_waits_there_keeps_its_file_when_that_was_made_lighter_in_the_box() {
+    let (mut drafts, shown) = (Drafts::default(), thread());
+    let mut waits = record(&key(shown).unwrap(), 1, "");
+    waits.value.as_mut().unwrap().input.queued = vec![item("Look".into(), vec![picture("a")])];
+    drafts.hear(waits);
+    let written = drafts.of(shown);
+    written.grant(Wish::Change(written.queued[0].id.clone()));
+    written.files[0].lightens(Some(all_of("a.txt")));
+    written.let_go();
+    assert_eq!((&*written.queued[0].attachments[0].asset_id, written.is_owing()), ("a", false));
+}
+
+/// One tab took a prompt back and sent it anew, and the other still had it: both wait for the same file, which was there
+/// once in the next window. Only the first of them learned what the core calls it.
+#[test]
+fn each_prompt_that_waits_for_the_same_file_has_it() {
+    let settle = |written: &mut Written| {
+        while let Some(file) = written.owed.first().map(|file| (file.number, file.bytes())) {
+            let named =
+                Named { asset_id: "there".into(), kind: Kind::File, mime_type: "text/plain".into(), name: None };
+            written.settles(file.0, Some((named, file.1)));
+        }
+    };
+    for is_dropped in [false, true] {
+        let (folder, shown) = (Folder::new(), thread());
+        let mut drafts = Drafts::default();
+        drafts.of(shown).files.push(given("a.txt"));
+        writes(&mut drafts, shown, "Look", 0.0);
+        sends(&mut drafts, shown);
+        folder.holds(&mut drafts, f64::MAX, true);
+        let mut other = folder.next();
+        let id = drafts.of(shown).leaving[0].id.clone();
+        other.of(shown).grant(Wish::Change(id.clone()));
+        folder.holds(&mut other, f64::MAX, true);
+        folder.gives_back(&mut drafts);
+        assert_eq!(drafts.of(shown).files.len(), 1, "it has what the other one goes on with");
+        writes(&mut drafts, shown, "Look there", 0.0);
+        sends(&mut drafts, shown);
+        folder.holds(&mut drafts, f64::MAX, true);
+        let mut next = folder.next();
+        let written = next.of(shown);
+        assert_eq!(written.leaving.len(), 2);
+        if is_dropped {
+            written.grant(Wish::Drop(id));
+        }
+        settle(written);
+        let names: Vec<_> =
+            written.leaving.iter().flat_map(|item| &item.attachments).map(|file| &*file.asset_id).collect();
+        assert_eq!(names, vec!["there"; written.leaving.len()], "{is_dropped}");
+    }
+}
+
+/// It went with a prompt, and the next window had another one before it knew: it was in the box too.
+#[test]
+fn a_pin_that_went_with_a_prompt_is_not_in_the_box_of_the_next_window() {
+    let (folder, shown) = (Folder::new(), thread());
+    let mut waits = record(&key(shown).unwrap(), 1, "");
+    waits.value.as_mut().unwrap().input.more.insert(points::FIELD.into(), points::values(&pin(1)).into());
+    let mut drafts = Drafts::default();
+    drafts.hear(waits);
+    sends(&mut drafts, shown);
+    writes(&mut drafts, shown, "Then", 0.0);
+    folder.holds(&mut drafts, f64::MAX, true);
+    let mut next = Drafts::default();
+    next.of(shown).points.before(pin(2), "");
+    writes(&mut next, shown, "Now", 0.0);
+    folder.gives_back(&mut next);
+    let written = next.of(shown);
+    let pins: Vec<_> = written.points.all().iter().map(|pin| &*pin.id).collect();
+    assert_eq!((&*written.text, written.leaving.len(), pins), ("Then\nNow", 1, vec!["2"]));
+}
+
+/// Another device wrote first, and that is heard before the core refuses what went from here: what went was taken for
+/// what the core has, and the prompt for one that began.
+#[test]
+fn what_waits_again_does_so_when_another_device_was_faster() {
+    let (mut drafts, shown) = (Drafts::default(), thread());
+    let key = key(shown).unwrap();
+    let mut waits = record(&key, 1, "");
+    waits.value.as_mut().unwrap().input.queued = vec![item("Look there".into(), Vec::new())];
+    drafts.hear(waits);
+    let id = drafts.of(shown).queued[0].id.clone();
+    drafts.of(shown).grant(Wish::Change(id));
+    let there = put(&mut drafts, 2, &key);
+    hears(&mut drafts, shown, Ok(PutAnswer { accepted: true, record: there }));
+    drafts.of(shown).let_go();
+    assert_eq!(drafts.due(f64::MAX).0.len(), 1);
+    drafts.hear(record(&key, 3, "Look there, and here"));
+    let written = drafts.of(shown);
+    assert_eq!(written.queued.iter().map(|item| &*item.text).collect::<Vec<_>>(), ["Look there"]);
+}
+
+/// Another device had it wait again meanwhile: it was there twice, by one name.
+#[test]
+fn what_waits_already_does_so_once_when_it_is_left_as_it_was() {
+    let (mut drafts, shown) = (Drafts::default(), thread());
+    let mut waits = record(&key(shown).unwrap(), 1, "");
+    waits.value.as_mut().unwrap().input.queued = vec![item("Look there".into(), Vec::new())];
+    drafts.hear(waits.clone());
+    let written = drafts.of(shown);
+    written.grant(Wish::Change(written.queued[0].id.clone()));
+    written.queued = waits.value.unwrap().input.queued;
+    written.let_go();
+    assert_eq!((written.queued.len(), &*written.text), (1, ""));
+}
+
+/// It had been given here, and stayed for good once the core had it: two windows could write it down in turn without end.
+#[test]
+fn a_file_that_was_given_here_goes_when_another_device_takes_it_out() {
+    let (mut drafts, shown) = (Drafts::default(), thread());
+    let key = key(shown).unwrap();
+    drafts.hear(record(&key, 1, ""));
+    let written = drafts.of(shown);
+    written.files.push(given("a.txt"));
+    let (number, bytes) = (written.files[0].number, written.files[0].bytes());
+    written.settles(number, Some((picture("a"), bytes)));
+    written.typed(0.0);
+    let there = put(&mut drafts, 2, &key);
+    drafts.hear(there);
+    assert_eq!(assets(drafts.of(shown)), ["a"]);
+    drafts.hear(record(&key, 3, ""));
+    assert!(drafts.of(shown).files.is_empty());
+}
+
+/// What had been refused already was still taken for what the core may have, after a cut: a word of another device that it
+/// had too was then one that had been erased here.
+#[test]
+fn a_word_of_another_device_stays_when_what_went_was_refused_before_the_cut() {
+    let (mut drafts, shown) = (Drafts::default(), thread());
+    let key = key(shown).unwrap();
+    drafts.hear(record(&key, 1, "one"));
+    drafts.of(shown).text = "one two".into();
+    drafts.of(shown).typed(0.0);
+    assert_eq!(drafts.due(f64::MAX).0.len(), 1);
+    drafts.of(shown).text = "one".into();
+    drafts.hear(record(&key, 2, "three"));
+    drafts.of(shown).text = "three four".into();
+    drafts.again();
+    drafts.hear(record(&key, 3, "one two three five"));
+    let text = &drafts.of(shown).text;
+    assert!(["one", "two", "three", "four", "five"].iter().all(|word| text.contains(word)), "{text}");
 }

@@ -11,7 +11,7 @@ use api::{
     messages, projects, settings, shared, talk, turns,
 };
 use app::App;
-use egui::{Event, Key, Modifiers, accesskit::Role};
+use egui::{Event, Key, Modifiers, PointerButton, accesskit::Role};
 use egui_kittest::{
     Harness,
     kittest::{By, Queryable},
@@ -162,8 +162,11 @@ impl Window<'_> {
         self.until(name, |window| window.query_by_role_and_label(Role::Button, name).is_some());
         let pos = self.harness.get_by_role_and_label(Role::Button, name).rect().center();
         self.harness.event(Event::PointerMoved(pos));
+        for pressed in [true, false, true, false] {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            self.harness.event(Event::PointerButton { pos, button, pressed, modifiers });
+        }
         self.harness.step();
-        self.clicks_twice(pos);
     }
 
     /// Opens a menu and takes a line of it, which the list has a project of the same name as.
