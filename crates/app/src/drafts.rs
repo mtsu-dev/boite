@@ -314,6 +314,7 @@ impl Drafts {
                 written.begins_anew();
             }
             // What was asked as it started is still to be answered, or never will be.
+            written.insists();
             written.unheard.extend(written.sent.take());
             // What it does not have goes to it wherever the person is by now.
             written.asked = written.is_unsure();
@@ -352,9 +353,9 @@ impl Drafts {
                 let expected_revision = written.base.as_ref().map_or(0, |record| record.revision);
                 let value = written.value(*shown);
                 let input = value.as_ref().map(|value| value.input.clone()).unwrap_or_default();
-                let (number, link) = (self.letters, self.links);
-                written.sent = Some(Sent { number, link, revision: expected_revision, input });
-                let (send_now, send_now_for) = (written.now.is_some(), written.now.take());
+                let (number, link, now) = (self.letters, self.links, written.now.take());
+                let (send_now, send_now_for) = (now.is_some(), now.clone());
+                written.sent = Some(Sent { number, link, revision: expected_revision, input, now });
                 puts.push((
                     (*shown, self.letters),
                     PutParams { key, value, expected_revision, send_now, send_now_for },
@@ -426,6 +427,9 @@ impl Drafts {
                 if accepted {
                     written.has(number);
                 } else {
+                    if is_last {
+                        written.insists();
+                    }
                     // The core forgot this box, and what waited in it.
                     let is_anew = written.base.take_if(|base| base.revision > record.revision).is_some();
                     // What was to wait there never did: the core has what it had.
@@ -448,6 +452,7 @@ impl Drafts {
                 back.into_iter().rev().for_each(|item| written.back(item));
                 if !is_known {
                     // All of it is asked again once the core is back. The first one since it went may have reached it.
+                    written.insists();
                     let last = written.sent.take();
                     let is_first = |last: &Sent| {
                         written.unheard.iter().all(|sent| (sent.link, sent.revision) != (last.link, last.revision))

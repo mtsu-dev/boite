@@ -137,6 +137,47 @@ fn what_is_sent_as_it_is_written_down_does_not_come_back() {
 }
 
 #[test]
+fn what_was_to_go_at_once_still_does_when_the_core_did_not_take_it() {
+    let shown = Shown::Thread(ThreadId::new());
+    let mut drafts = Drafts::default();
+    let key = drafts.missing(shown).unwrap();
+    let urgent = ["Stop, not that", "Nor this"].map(|text| item(text.into(), Vec::new()));
+    let id = urgent[0].id.clone();
+    let [first, second] = urgent;
+    drafts.of(shown).send(first, true);
+    let asks = |drafts: &mut Drafts| {
+        let (puts, _) = drafts.due(0.0);
+        let put = puts[0].1.clone();
+        let first = put.value.as_ref().map(|value| value.input.queued[0].id.clone());
+        assert!(put.send_now && put.send_now_for == first, "only the first of them can go at once");
+        (put.send_now_for.unwrap(), put.value)
+    };
+    assert_eq!(asks(&mut drafts).0, id);
+    // Another device wrote meanwhile, and so did the person.
+    drafts.of(shown).send(second, true);
+    hears(&mut drafts, shown, Ok(PutAnswer { accepted: false, record: record(&key, 1, "Of the phone") }));
+    let (went, value) = asks(&mut drafts);
+    assert_eq!(went, id);
+    let has = |revision, value: &Option<Value>| Record { value: value.clone(), ..record(&key, revision, "") };
+    hears(&mut drafts, shown, Ok(PutAnswer { accepted: true, record: has(2, &value) }));
+    // Once it did, what is written next is only kept.
+    drafts.of(shown).text.push_str(" and more");
+    drafts.of(shown).typed(0.0);
+    let (puts, _) = drafts.due(9.0);
+    assert!(!puts[0].1.send_now && puts[0].1.send_now_for.is_none());
+    hears(&mut drafts, shown, Ok(PutAnswer { accepted: true, record: has(3, &puts[0].1.value) }));
+
+    // One that waits is wanted now, and the connection is cut: by the time the answer would come, then before.
+    drafts.of(shown).grant(Wish::Now);
+    assert_eq!(asks(&mut drafts).0, id);
+    hears(&mut drafts, shown, Err(Problem { code: code::UNAVAILABLE, ..refusal("Not there") }));
+    drafts.again();
+    assert_eq!(asks(&mut drafts).0, id);
+    drafts.again();
+    assert_eq!(asks(&mut drafts).0, id);
+}
+
+#[test]
 fn what_is_sent_while_another_is_on_its_way_goes_after_it() {
     let shown = Shown::Thread(ThreadId::new());
     let mut drafts = Drafts::default();

@@ -238,6 +238,30 @@ fn half_an_answer_is_one_after_a_start() {
     window.until("the answer", |_| core.still_asks(thread).is_empty());
 }
 
+/// The key that sends and goes on is Enter where there is nothing to go on from, also while a file is on its way.
+#[cfg(unix)]
+#[test]
+fn an_answer_is_one_by_the_key_that_goes_on() {
+    let Some(core) = Core::paced("answers-on", 0) else { return };
+    fs::write(core.folder.join("site/notes.md"), "# Notes").unwrap();
+    let thread = core.conversation("Asks", "/wonder Which shelf?\n/pause 60000");
+    let mut window = core.window();
+    window.click("Asks");
+    window.see("Skip question");
+    core.stalled(|| {
+        give(&mut window, &core, "notes.md");
+        window.harness.get_by_role(Role::MultilineTextInput).type_text("The left one");
+        window.harness.run_steps(3);
+        window.key(Modifiers::COMMAND, Key::Enter);
+        window.harness.run_steps(3);
+    });
+    window.until("the answer", |_| core.still_asks(thread).is_empty());
+    window.until("an empty box", |window| text(window).is_empty());
+    window.see("The left one");
+    assert!(window.harness.query_by_label_contains("Start a conversation in").is_none(), "its turn is left alone");
+    assert!(core.is_at_work(thread) && !core.has_box(|input| !input.queued.is_empty()), "it waits as a message");
+}
+
 #[test]
 fn a_message_is_still_one_after_a_start() {
     let Some(core) = Core::paced("answers-message", 0) else { return };
