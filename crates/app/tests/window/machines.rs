@@ -66,11 +66,10 @@ impl Core {
         all.into_iter().map(|one| one.id).collect()
     }
 
-    /// The keys that this machine gave are worth nothing any longer.
+    /// The keys that this machine gave are worth nothing any longer. It gives others when its network changes, and may
+    /// have none at that moment.
     pub(super) fn sends_all_away(&self) {
-        let all = self.guests();
-        assert!(!all.is_empty());
-        for session_id in all {
+        for session_id in self.guests() {
             let params = devices::RevokeParams { session_id };
             self.runtime.block_on(self.client.call::<devices::Revoke>(&params)).unwrap();
         }

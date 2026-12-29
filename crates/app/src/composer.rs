@@ -225,7 +225,7 @@ impl Composer {
         let View { set, store, shown, .. } = *view;
         let theme = set.theme;
         let thread = store.open.as_ref().map(|open| open.thread).filter(|thread| Shown::Thread(*thread) == shown);
-        let enters = mem::take(&mut self.enters);
+        let enters = self.enters;
         if mem::take(&mut self.called) {
             ui.memory_mut(|memory| memory.request_focus(field()));
         }

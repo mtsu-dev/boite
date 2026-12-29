@@ -127,6 +127,7 @@ fn a_message_that_waits_goes_before_what_is_picked_while_the_agent_works() {
     window.click("Blue one");
     window.enter();
     window.until("the message to leave", |_| !waits(&core));
+    window.gone("Edit this waiting message: And the red ones?");
     assert_eq!(core.still_asks(thread), ["Which bike?"], "one thing leaves at a time");
     window.enter();
     window.until("the answer", |_| core.still_asks(thread).is_empty());
@@ -260,6 +261,40 @@ fn an_answer_is_one_by_the_key_that_goes_on() {
     window.see("The left one");
     assert!(window.harness.query_by_label_contains("Start a conversation in").is_none(), "its turn is left alone");
     assert!(core.is_at_work(thread) && !core.has_box(|input| !input.queued.is_empty()), "it waits as a message");
+}
+
+/// It is for the box, and for who sees it and writes there.
+#[test]
+fn the_key_that_goes_on_does_nothing_elsewhere() {
+    let Some(core) = Core::paced("answers-elsewhere", 0) else { return };
+    let thread = core.conversation("Asks", "/wonder Which shelf?");
+    let mut window = core.window();
+    window.click("Asks");
+    window.see("Skip question");
+    window.starts_writing("The left one");
+    let goes_on = |window: &mut Window| {
+        window.key(Modifiers::COMMAND, Key::Enter);
+        window.harness.run_steps(3);
+    };
+    // A menu, and the page that it opens.
+    window.click("New mochi");
+    window.see("Engine settings");
+    goes_on(&mut window);
+    window.press("New mochi");
+    window.see("Back to the conversation");
+    goes_on(&mut window);
+    window.click("Back to the conversation");
+    window.see("Skip question");
+    window.key(Modifiers::COMMAND, Key::F);
+    window.until("the search", |window| window.query_by_role(Role::TextInput).is_some());
+    window.harness.run_steps(2);
+    goes_on(&mut window);
+    window.key(Modifiers::NONE, Key::Escape);
+    window.wait();
+    assert_eq!(core.still_asks(thread), ["Which shelf?"]);
+    assert_eq!(text(&window.harness), "The left one");
+    goes_on(&mut window);
+    window.until("the answer", |_| core.still_asks(thread).is_empty());
 }
 
 #[test]

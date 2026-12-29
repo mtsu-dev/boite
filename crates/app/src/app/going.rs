@@ -27,16 +27,22 @@ impl Due {
 }
 
 impl App {
-    /// Whether the keys may do this now. What asks something over the window has them all, and what goes along the list
-    /// leaves the arrows to what has them.
+    /// Whether the keys may do this now. What asks something over the window has them all, what goes along the list
+    /// leaves the arrows to what has them, and those of the box are for who sees it and writes nowhere else.
     pub(super) fn may(&self, ctx: &Context) -> impl Fn(&str) -> bool + use<> {
         let covered = self.is_covered(ctx);
         // These lie over the window too, and ask nothing.
         let is_open = self.search.is_some() || self.looked.is_some() || self.large.is_some() || self.sheet.is_some();
         let asks = self.sure.is_some() || self.folders.is_some() || self.imports.is_some() || covered && !is_open;
         let writes = ctx.text_edit_focused() && !ctx.memory(|memory| memory.has_focus(composer::field()));
-        let taken = covered || writes || self.composer.suggest.open || Popup::is_any_open(ctx);
-        move |id| !asks && !(taken && ALONG.contains(&id)) && !(covered && id == "focus-composer")
+        let lists = Popup::is_any_open(ctx);
+        let (taken, away) = (covered || writes || self.composer.suggest.open || lists, writes || is_open || lists);
+        move |id| {
+            !asks
+                && !(taken && ALONG.contains(&id))
+                && !(covered && id == "focus-composer")
+                && !(away && matches!(id, "stash" | "send-and-draft"))
+        }
     }
 
     /// Whether a page is on screen, in the place of a conversation.

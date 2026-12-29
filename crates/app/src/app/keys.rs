@@ -277,7 +277,8 @@ impl App {
         // One that is private is erased when it is left. An answer or a command is not work to leave behind either.
         let set = Setter { ctx, theme: &Theme::of(ctx), words: self.words };
         if self.is_private(self.shown) || !self.composer.is_prompt(&self.view(&set)) {
-            self.composer.enters = true;
+            // The box takes it once it is drawn.
+            (self.composer.enters, self.sheet) = (true, None);
             return Some(());
         }
         if let Some(may_leave) = self.composer.sends_later(&self.store, self.shown) {
