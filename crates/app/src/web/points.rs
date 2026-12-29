@@ -272,15 +272,40 @@ impl Points {
                 self.all.retain(|own| own.id != one.id);
                 self.all.insert(0, one);
             }
-            // The words of the others stay.
-            let (mut count, mut pins) = (0, 0);
-            self.all.retain(|one| {
-                count += usize::from(one.mention.is_some());
-                pins += usize::from(is_pin(one));
-                if is_pin(one) { pins <= PINS } else { one.mention.is_none() || count <= MOST }
-            });
+            self.fit();
         }
         self.text = whole.into();
+    }
+
+    /// Follows a text that was put together with another one, and takes what that one names. What it had before, `known`,
+    /// and that is no more here was taken out here.
+    pub fn join(
+        &mut self,
+        ours: &str,
+        (more, theirs): (Vec<PreviewReference>, &str),
+        known: &[PreviewReference],
+        whole: &str,
+    ) {
+        self.follow(ours);
+        let has = |all: &[PreviewReference], one: &PreviewReference| all.iter().any(|other| other.id == one.id);
+        let mut others = Self { text: theirs.into(), ..Self::of(more) };
+        others.follow(whole);
+        self.follow(whole);
+        self.all.retain(|one| has(&others.all, one) || !has(known, one));
+        let mut new = others.all;
+        new.retain(|one| !has(&self.all, one) && !has(known, one));
+        self.all.splice(0..0, new);
+        self.fit();
+    }
+
+    /// No more of them than go with one prompt. The words of the others stay.
+    fn fit(&mut self) {
+        let (mut count, mut pins) = (0, 0);
+        self.all.retain(|one| {
+            count += usize::from(one.mention.is_some());
+            pins += usize::from(is_pin(one));
+            if is_pin(one) { pins <= PINS } else { one.mention.is_none() || count <= MOST }
+        });
     }
 
     /// Gives those of a text that leaves without the blanks around it.

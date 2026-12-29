@@ -126,8 +126,8 @@ pub enum News {
     Cold(ThreadId, cold::Said),
     /// The same, for one that was taken back and did not leave again.
     NotSentAgain(ThreadId, Prompt, Vec<Attachment>, String),
-    /// The core took what was written there as an answer.
-    Answered(Shown),
+    /// The core took what was written there as an answer, by the id it left with.
+    Answered(Shown, String),
     /// The core did not take the answer to this question: its words go back where they were written.
     NotAnswered(QuestionId, Option<(Shown, Queued)>, String),
     /// The core took what was chosen for a conversation, or says why not.

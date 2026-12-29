@@ -94,12 +94,10 @@ impl Written {
         if !self.is_going() {
             let brought = mem::take(&mut self.brought);
             let instead = self.instead.take();
-            let theirs = |file: &File| match (&instead, file.named()) {
-                (Some(Instead::Sent(..)), _) => brought.contains(&file.number),
-                (Some(Instead::Waiting(_, item)), Some(named)) => {
-                    item.attachments.iter().any(|file| file.asset_id == named.asset_id)
-                }
-                _ => false,
+            let theirs = |file: &File| match &instead {
+                Some(Instead::Sent(..)) => brought.contains(&file.number),
+                Some(Instead::Waiting(_, item)) => item.attachments.iter().any(|one| file.was(&one.asset_id)),
+                None => false,
             };
             self.files.retain(|file| !theirs(file));
             self.wait_again(instead);

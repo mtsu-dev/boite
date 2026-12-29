@@ -11,6 +11,16 @@ pub fn check(files: &[Attachment]) -> Result<()> {
     if files.len() > MOST {
         refuse!("a turn carries at most {MOST} attachments, this one has {}", files.len());
     }
+    let total = check_each(files)?;
+    if total > LARGEST_TURN {
+        let most = LARGEST_TURN >> 20;
+        refuse!("the attachments weigh {} MB together, over the {most} MB one turn may carry", megabytes(total));
+    }
+    Ok(())
+}
+
+/// The same for files that do not go yet, be there too many of them. Gives what they weigh together.
+pub fn check_each(files: &[Attachment]) -> Result<u64> {
     let mut total = 0;
     for (index, file) in files.iter().enumerate() {
         if file.name.as_ref().is_some_and(|name| name.encode_utf16().count() > 255) {
@@ -32,11 +42,7 @@ pub fn check(files: &[Attachment]) -> Result<()> {
         }
         total += bytes;
     }
-    if total > LARGEST_TURN {
-        let most = LARGEST_TURN >> 20;
-        refuse!("the attachments weigh {} MB together, over the {most} MB one turn may carry", megabytes(total));
-    }
-    Ok(())
+    Ok(total)
 }
 
 /// How much of a turn a file takes that the core keeps. An agent opens a file where it is, however large, and is given an
@@ -110,5 +116,8 @@ mod tests {
                 (made, wanted) => panic!("{made:?} where {wanted:?} was due"),
             }
         }
+        // One of them alone may still go: the person has yet to take the others out.
+        let three = vec![file(Kind::File, "a/b", &heavy); 3];
+        assert_eq!(check_each(&three).unwrap(), 3 * check_each(&three[..1]).unwrap());
     }
 }

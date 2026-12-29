@@ -59,6 +59,27 @@ impl Window<'_> {
         }
     }
 
+    /// Lives as one that is minimized does: nothing is drawn, and it wakes when it asked to.
+    #[track_caller]
+    pub(super) fn hides_until(&mut self, what: &str, done: impl Fn() -> bool) {
+        let ctx = self.harness.ctx.clone();
+        let mut input = egui::RawInput::default();
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().minimized = Some(true);
+        let mut frame = eframe::Frame::_new_kittest();
+        let start = Instant::now();
+        let mut next = Some(start);
+        while !done() {
+            assert!(start.elapsed() < STUCK, "{what} never came");
+            if let Ok(after) = self.woken.recv_timeout(Duration::from_millis(50)) {
+                next = next.into_iter().chain(Instant::now().checked_add(after)).min();
+            }
+            if next.take_if(|at| *at <= Instant::now()).is_some() {
+                let app = self.harness.state_mut();
+                drop(ctx.run_logic(&input, |ctx| eframe::App::logic(app, ctx, &mut frame)));
+            }
+        }
+    }
+
     /// Lets the window live until it asks for no more frames. A computer that is busy draws few of them in a second.
     #[track_caller]
     pub(super) fn lies_still(&mut self) {

@@ -39,7 +39,7 @@ fn gather(params: AnswerParams, mut left: Vec<Named>, back: (Shown, Queued)) -> 
     let id = params.question_id;
     if left.is_empty() {
         return Order::Ask(Ask::of::<Answer>(params, move |answer| match answer {
-            Ok(_) => News::Answered(back.0),
+            Ok(_) => News::Answered(back.0, back.1.id.clone()),
             Err(problem) => News::NotAnswered(id, Some(back.clone()), problem.message),
         }));
     }

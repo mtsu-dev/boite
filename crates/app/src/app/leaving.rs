@@ -3,7 +3,7 @@
 use super::App;
 use std::{
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// How long a core may take to say that it has the text, before the window goes. It waits as long for its own journal,
@@ -28,10 +28,9 @@ impl App {
         if self.sidebar.kept != self.written || self.unwritten.is_some() {
             self.remember();
         }
-        let now = Instant::now();
         self.each(|app| {
             let wait = if app.store.connected { WRITES } else { RETURNS };
-            app.composer.leave_written(&app.link, now + wait);
+            app.composer.leave_written(&app.link, wait);
         });
     }
 }

@@ -123,7 +123,7 @@ pub struct Input {
 }
 
 /// A file, by the id its bytes have.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Named {
     pub kind: Kind,

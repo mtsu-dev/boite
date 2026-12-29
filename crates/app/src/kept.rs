@@ -395,7 +395,7 @@ impl Kept {
 }
 
 /// Reads a file that another program may hold for a moment, as an antivirus does with one that just changed.
-fn patient<T>(read: impl Fn() -> io::Result<T>) -> io::Result<T> {
+pub fn patient<T>(read: impl Fn() -> io::Result<T>) -> io::Result<T> {
     let began = Instant::now();
     loop {
         match read() {
