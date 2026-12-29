@@ -33,7 +33,7 @@ impl Window<'_> {
     }
 
     /// What the box holds, and what it says while it holds nothing.
-    fn in_box(&self) -> (String, String) {
+    pub(super) fn in_box(&self) -> (String, String) {
         let field = self.harness.get_by_role(Role::MultilineTextInput);
         let hint = field.accesskit_node().placeholder().unwrap_or_default().to_string();
         (field.value().unwrap_or_default(), hint)

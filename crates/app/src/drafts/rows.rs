@@ -56,7 +56,7 @@ impl Drafts {
     pub fn entries(&self) -> Vec<Entry> {
         let private = |shown: &Shown| matches!(shown, Shown::Unsent(Unsent { incognito: true, .. }));
         let all = self.boxes.iter().filter(|(shown, _)| shown.draft().is_some() && !private(shown));
-        let written = all.filter(|(_, written)| !written.is_vacant());
+        let written = all.filter(|(_, written)| !written.is_blank());
         let mut entries: Vec<_> = written.map(|(shown, written)| Entry::of(*shown, written)).collect();
         entries.sort_by(|one, other| (other.since, &one.text).cmp(&(one.since, &other.text)));
         entries

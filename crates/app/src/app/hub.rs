@@ -28,6 +28,7 @@ use api::{
     Empty, ProjectId, ThreadId,
     composer::Queued,
     group::{Get, Group, Machine},
+    threads::CreateParams,
 };
 use egui::{Context, Event, PointerButton};
 use std::{collections::HashSet, iter::once, mem, path::Path, time::Instant};
@@ -53,6 +54,7 @@ pub struct Side {
     pages: Pages,
     sheet: Option<Sheet>,
     early: Vec<(Shown, Box<Queued>, bool)>,
+    cut: Vec<(Shown, Box<Queued>, Box<CreateParams>)>,
     stays: HashSet<String>,
     looks: Looks,
     known: Known,
@@ -125,6 +127,7 @@ impl Side {
         }
         self.store.shells.sweep();
         self.composer.keep(ctx, &self.link, Shown::Nothing);
+        self.composer.drafts.prepare(&self.link, &self.store, Shown::Nothing);
         self.composer.tend(ctx, &self.link, Shown::Nothing);
     }
 }
@@ -213,6 +216,7 @@ impl App {
         mem::swap(&mut self.pages, &mut side.pages);
         mem::swap(&mut self.sheet, &mut side.sheet);
         mem::swap(&mut self.early, &mut side.early);
+        mem::swap(&mut self.cut, &mut side.cut);
         mem::swap(&mut self.stays, &mut side.stays);
         mem::swap(&mut self.looks, &mut side.looks);
         mem::swap(&mut self.notices.known, &mut side.known);
@@ -338,6 +342,7 @@ impl App {
             pages: Pages::default(),
             sheet: None,
             early: Vec::new(),
+            cut: Vec::new(),
             stays: HashSet::new(),
             looks: Looks::default(),
             known: Known::default(),

@@ -6,7 +6,9 @@ use egui::{Context, Id};
 /// As the last frame left it, or nothing when the page was left since, or shows another machine.
 pub fn hand<T: Clone + Default + Send + Sync + 'static>(ctx: &Context, store: &Store, id: Id) -> T {
     let kept = ctx.data(|data| data.get_temp::<(String, u64, T)>(id));
-    let kept = kept.filter(|(core, age, _)| *core == store.core && *age == store.facts.age);
+    // What was in hand before the machine said its name is of the one that says it.
+    let is_same = |core: &str| core.is_empty() || core == store.core;
+    let kept = kept.filter(|(core, age, _)| is_same(core) && *age == store.facts.age);
     kept.map(|(.., hand)| hand).unwrap_or_default()
 }
 
@@ -27,5 +29,12 @@ mod tests {
         assert_eq!(here.facts.age, there.facts.age);
         keep(&ctx, &here, id, 7);
         assert_eq!((hand::<i32>(&ctx, &here, id), hand::<i32>(&ctx, &there, id)), (7, 0));
+    }
+
+    #[test]
+    fn what_is_in_hand_before_the_machine_says_its_name_stays() {
+        let (ctx, id) = (Context::default(), Id::unique("a page"));
+        keep(&ctx, &Store::default(), id, 7);
+        assert_eq!(hand::<i32>(&ctx, &Store { core: "here".into(), ..Store::default() }, id), 7);
     }
 }

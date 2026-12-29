@@ -182,7 +182,7 @@ fn shown(count: usize, room: f32) -> usize {
 
 /// Draws them on what is below. Says how much room they take.
 pub fn show(ui: &mut Ui, view: &View, written: &Written, below: Rect, orders: &mut Vec<Order>) -> f32 {
-    let waits = written.waits(view.store.open.as_ref().is_some_and(|open| open.running().is_some()));
+    let waits = written.waits(view.store.open.as_ref());
     if waits.is_empty() {
         return 0.0;
     }

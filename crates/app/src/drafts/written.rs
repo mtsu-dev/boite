@@ -2,6 +2,7 @@
 
 use super::{
     early::Early,
+    going::Went,
     instead::Instead,
     queue::{failed, ids},
     undone::Past,
@@ -55,6 +56,8 @@ pub struct Written {
     pub(super) early: Vec<Early>,
     /// Sent, and not in what the core has yet.
     pub(super) leaving: Vec<Queued>,
+    /// Those of them that begin a turn, for as long as they do not show in the conversation.
+    pub(super) went: Vec<Went>,
     /// How many of them are on their way to it.
     pub(super) gone: usize,
     /// The one that goes in the place of what runs.
@@ -113,8 +116,13 @@ impl Written {
         self.wrote.map_or(0.0, |wrote| (wrote + REST - now).max(0.0))
     }
 
-    /// Nothing is written here, and nothing waits.
+    /// Nothing is written here, and nothing waits, nor shows as what its conversation begins with.
     pub fn is_vacant(&self) -> bool {
+        self.is_blank() && self.early.is_empty()
+    }
+
+    /// Nothing is written here, and nothing waits.
+    pub(super) fn is_blank(&self) -> bool {
         self.is_empty() && self.is_free()
     }
 
@@ -134,12 +142,6 @@ impl Written {
 
     pub fn is_empty(&self) -> bool {
         self.text.trim().is_empty() && self.files.is_empty() && self.points.pins().next().is_none()
-    }
-
-    /// What waits, in its order. While an agent is `at_work`, also what the core has yet to hear of: over a slow link that
-    /// is seconds, in which it would be nowhere.
-    pub fn waits(&self, at_work: bool) -> Vec<&Queued> {
-        self.queued.iter().chain(self.leaving.iter().filter(|_| at_work)).collect()
     }
 
     /// Whether nothing waits here and nothing is replaced.

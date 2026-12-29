@@ -2,10 +2,10 @@
 //! they click and write.
 
 pub(super) mod address;
-mod copy;
 mod deeds;
 mod display;
 mod hands;
+mod line;
 mod over;
 mod report;
 mod stream;
@@ -18,7 +18,11 @@ pub use hands::is_in_page;
 pub use over::{ground, paused};
 pub use takes::Film;
 
-use super::{Asks, Layout, Pane, Wish, cover::lifted, page::Page};
+use super::{
+    Asks, Layout, Pane, Wish,
+    cover::lifted,
+    page::{Page, Writes},
+};
 use crate::{
     app::{Order, View},
     pictures,
@@ -47,6 +51,8 @@ const LARGEST: u32 = 2048;
 const NARROWEST: u32 = 160;
 /// For how long after they did something in a page an agent does not take a person to another one.
 const HOLD: Duration = Duration::from_secs(15);
+/// For how long after a click a tab that comes is of that one.
+const LEADS: Duration = Duration::from_secs(5);
 /// How long after a picture the next one is asked for, of a tab that has no stream: once it changed, and when it did not.
 const APART: Duration = Duration::from_millis(150);
 const STILL: Duration = Duration::from_millis(1500);
@@ -74,6 +80,7 @@ pub struct Browser {
     came: Option<ColorImage>,
     shown: Option<TextureHandle>,
     address: String,
+    edits: Writes,
     /// The size the page was given to fill the panel.
     fits: Option<(u32, u32)>,
     /// How much larger than its points the page shows. As large as the panel without one.
@@ -85,6 +92,8 @@ pub struct Browser {
     deeds: Vec<Deed>,
     /// When they last did something in the page.
     drove: Option<Instant>,
+    /// When they did last what may open a tab.
+    led: Option<Instant>,
     /// Why the last thing was not done, and whether it was in the page, whose next picture says that it is past.
     failed: Option<(String, bool)>,
     /// What of that shows over the page, and until when.
@@ -93,7 +102,8 @@ pub struct Browser {
     choice: Option<Choice>,
     /// What to put on the clipboard, and whether that is not all of it.
     copied: Option<(String, bool)>,
-    copies: copy::Copies,
+    hand: hands::Hand,
+    line: line::Line,
     /// The tab the strip was moved to last.
     strip: Option<String>,
     /// Whether the person asked to see the pages. Not read yet without one.
@@ -197,7 +207,7 @@ impl Browser {
             let Some(answer) = answer else { return pane.again(asks) };
             let wait = if answer.is_some() { APART } else { STILL };
             if let Some((image, page)) = answer {
-                pane.frames(Some(image), page);
+                pane.frames(Some(image), page, asks);
             }
             pane.later(wait, asks, Self::pull);
         });
@@ -226,9 +236,10 @@ impl Browser {
     }
 
     /// What is seen from now on. Without a picture, the last one stays, on a page that has another title.
-    fn frames(&mut self, image: Option<ColorImage>, page: browser::Page) {
+    fn frames(&mut self, image: Option<ColorImage>, page: browser::Page, asks: &Asks) {
         let before = self.frame.as_ref();
-        if before.is_none_or(|before| before.url != page.url) {
+        // Who writes another one there goes on.
+        if !self.edits.on && before.is_none_or(|before| before.url != page.url) {
             self.address.clone_from(&page.url);
         }
         // A list belongs to the page it was opened on.
@@ -239,12 +250,14 @@ impl Browser {
         self.failures = 0;
         self.came = image.or(self.came.take());
         self.frame = Some(page);
+        self.goes(asks);
     }
 
     /// Begins with the pictures of the tab in view, if that is another one than `before`.
     fn turns(&mut self, before: Option<String>, asks: &Asks) {
         if before != self.watched().map(|tab| tab.tab_id.clone()) {
             (self.frame, self.fits, self.choice, self.report, self.paused) = (None, None, None, None, false);
+            self.line.anew();
             self.anew();
         }
         self.next(asks);
@@ -274,8 +287,8 @@ impl Browser {
 impl Pane for Browser {
     fn ask(&mut self, asks: &Asks) {
         self.thread = Some(asks.thread);
+        // It asks again whenever an answer ends: what a person is doing in the page goes on.
         self.anew();
-        self.copies = copy::Copies::default();
         // What came of the page that was opening was said while another surface was in front. The core has it as the
         // current one: it shows, unless a person chose another tab since.
         if std::mem::take(&mut self.draft.opens) && self.draft.on {
@@ -306,7 +319,15 @@ impl Pane for Browser {
             }
             let known = self.tabs.as_ref().and_then(|tabs| tabs.as_ref().ok());
             let (available, reason) = known.map_or((true, None), |tabs| (tabs.available, tabs.reason.clone()));
+            let is_new = |tab: &&Tab| self.live().iter().all(|one| one.tab_id != tab.tab_id);
+            let came = tabs.iter().find(is_new).map(|tab| tab.tab_id.clone());
             self.put(Ok(Tabs { live, tabs, available, reason }), asks);
+            // What a click of theirs opens is in front, as in any browser.
+            let led = self.led.is_some_and(|at| at.elapsed() < LEADS);
+            if came.is_some() && !show && led {
+                self.led = None;
+                self.look(came, asks);
+            }
         }
     }
 
@@ -317,6 +338,12 @@ impl Pane for Browser {
     /// Nobody looks at it any more: no picture comes until it asks again.
     fn leave(&mut self) {
         self.anew();
+        self.line.anew();
+    }
+
+    /// What was done in the page and has no answer yet holds back the rest.
+    fn is_patient(&self) -> bool {
+        self.line.is_held()
     }
 
     fn flip(&mut self, key: &str, asks: &Asks) {
@@ -335,7 +362,8 @@ impl Pane for Browser {
             return over::dark(ui, view.set);
         }
         self.widen(ui);
-        let lifted = lifted(ui.ctx(), Id::unique("browser seen").with(self.thread), self.seen);
+        // From a browser of this computer nothing goes anywhere: there is no cover to lift.
+        let lifted = lifted(ui.ctx(), Id::unique("browser seen").with(self.thread), self.seen) || !view.store.afar;
         if self.seen.is_none() {
             self.seen = Some(lifted);
             if lifted {

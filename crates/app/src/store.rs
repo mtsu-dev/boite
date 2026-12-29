@@ -33,7 +33,7 @@ use api::{
     Json, MailboxId, ProjectId, ThreadId,
     accounts::{Account, AccountStatus, Login},
     activity::ActivityKind,
-    composer::Choice,
+    composer::{Choice, Queued},
     core::{CoreInfo, Endpoint},
     group::Machine,
     mcp::SignIn,
@@ -118,6 +118,8 @@ pub struct Store {
     pub here: Option<ProjectId>,
     /// The conversations in whose box something waits to be sent.
     pub unsent: HashSet<ThreadId>,
+    /// What the person just sent from what is in view, until it shows there as what they said.
+    pub going: Vec<Queued>,
     /// The conversations that are written and not sent, the newest first.
     pub drafts: Vec<Entry>,
     /// What this machine was told of the window last.

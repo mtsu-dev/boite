@@ -156,7 +156,6 @@ export const strings = {
     /** The effort chip and its slider: one short word, the levels say the rest. */
     /** In the model picker: a model's mark that it has reasoning levels, and the line under the current model that has none. */
     modelLevels: 'Effort levels: {levels}',
-    modelNoLevels: 'This model has no effort levels',
     effortTitle: 'Effort',
     /** After the effort chip's level in its tooltip: what the level changes. */
     effortHint: 'How long the agent thinks before it answers: higher is slower and uses more quota.',

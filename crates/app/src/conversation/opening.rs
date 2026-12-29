@@ -1,9 +1,12 @@
 //! A conversation on its way: the outline of one, for the page not to look empty.
 
-use super::Timeline;
+use super::{Timeline, goes, wide};
 use crate::{
-    app::Shown,
+    app::{Order, Shown},
+    motion::{Arrival, arrive},
+    said,
     sheet::{Setter, meta},
+    store::Store,
     texts::Text,
     theme::{RADIUS_BUBBLE, Theme},
 };
@@ -15,8 +18,17 @@ const OPENING: Text = Text("Loading the conversation", "Chargement de la convers
 const QUIET: f64 = 0.2;
 
 impl Timeline {
-    /// Draws it once it was waited for long enough.
-    pub fn wait(&mut self, ui: &Ui, set: &Setter, shown: Shown) {
+    /// Draws it once it was waited for long enough. What the person just sent there is known already, and what begins with
+    /// it has nothing else.
+    pub fn wait(&mut self, ui: &Ui, set: &Setter, store: &Store, shown: Shown, orders: &mut Vec<Order>) {
+        if let Some(since) = goes(ui.ctx(), store) {
+            let view = ui.max_rect();
+            let width = wide(ui, view);
+            let sheet = said::going(set, &store.going, (width, self.wave), true);
+            let at = pos2(view.center().x - width / 2.0, view.top() + said::TOP);
+            let id = ui.scope_id().with("goes");
+            return arrive((ui.ctx(), ui.layer_id()), Arrival::SAID, since, || sheet.draw(ui, id, at, orders));
+        }
         let Some(thread) = shown.thread() else { return };
         let now = ui.input(|input| input.time);
         let since = self.since(thread, now);

@@ -90,6 +90,12 @@ fn sending_and_going_on_asks_as_well() {
     said_twice(&mut window, "the answer", "Go on");
 }
 
+fn lower(window: &mut Window) {
+    window.click("Effort: High");
+    window.until("its slider", |window| window.query_by_role(Role::Slider).is_some_and(|it| it.is_focused()));
+    window.key(Modifiers::NONE, Key::ArrowLeft);
+}
+
 /// The same of a long one that is still remembered, when what it runs on changes.
 #[test]
 fn a_change_that_has_a_long_conversation_read_again_is_asked_about() {
@@ -102,14 +108,12 @@ fn a_change_that_has_a_long_conversation_read_again_is_asked_about() {
     window.see("Long words");
     window.gone("Stop");
     let effort = || core.threads()[0].effort.clone();
-    window.click("Model: Echo");
-    window.click("Low");
+    lower(&mut window);
     window.see(REBUILDS);
     window.click("Keep as is");
     window.gone(REBUILDS);
     assert_eq!(effort(), None);
-    window.click("Model: Echo");
-    window.click("Low");
+    lower(&mut window);
     window.see(REBUILDS);
     window.click("Change");
     window.gone(REBUILDS);

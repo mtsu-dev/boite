@@ -4,8 +4,10 @@
 mod aside;
 mod came;
 mod early;
+mod going;
 mod instead;
 mod queue;
+pub mod ready;
 mod rows;
 mod undone;
 mod written;
@@ -16,12 +18,13 @@ pub use instead::Instead;
 pub use rows::{Entry, LINE, STARTS_LATER, Wish, loose, of, row};
 pub use written::{Written, failure};
 
-use crate::{app::Shown, kept::Carried};
+use crate::{app::Shown, commands, kept::Carried, store::Conversation};
 use api::{
     MessageId, Problem, ProjectId, ThreadId, code,
-    composer::{Key, PutAnswer, PutParams, Record, Section},
+    composer::{Key, PutAnswer, PutParams, Queued, Record, Section},
 };
 use aside::Aside;
+use ready::Ready;
 use std::{
     collections::{HashMap, HashSet},
     hash::{Hash, Hasher},
@@ -88,6 +91,8 @@ pub struct Drafts {
     pub aside: Aside,
     /// What the app that came before this window left.
     pub carried: Carried,
+    /// The conversation that is made ready for what is being written.
+    pub ready: Ready,
 }
 
 /// Where the core keeps the box of what is shown.
@@ -112,6 +117,16 @@ impl Drafts {
 
     pub fn get(&self, shown: Shown) -> Option<&Written> {
         self.boxes.get(&shown)
+    }
+
+    /// What was just sent from what is in view and does not show in it yet: a person sees it leave at once.
+    pub fn going(&self, shown: Shown, open: Option<&Conversation>) -> Vec<Queued> {
+        let Some(written) = self.get(shown) else { return Vec::new() };
+        let all: Vec<_> = match shown {
+            Shown::Thread(thread) => written.going(open.filter(|open| open.thread == thread)).collect(),
+            _ => written.starting().collect(),
+        };
+        all.into_iter().filter(|item| commands::is_said(&item.text)).cloned().collect()
     }
 
     /// The conversations where something is written and not sent.
@@ -257,6 +272,7 @@ impl Drafts {
 
     /// The core is new, or was away: what it has may be older or newer than this.
     pub fn again(&mut self) {
+        self.ready = Ready::default();
         for written in self.boxes.values_mut() {
             (written.asked, written.sent, written.answers) = (false, None, false);
             written.due = written.changed().then_some(0.0);
@@ -349,6 +365,7 @@ impl Drafts {
             }
         }
         written.sent = None;
+        written.arrives();
         news
     }
 }

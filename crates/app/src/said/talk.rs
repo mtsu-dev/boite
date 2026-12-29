@@ -21,14 +21,14 @@ use std::collections::{HashMap, HashSet};
 pub(super) const MOCHI: Reads = Reads { mochi: true, grouped: true };
 pub(super) const AGENT: Reads = Reads { mochi: false, grouped: true };
 
-pub(super) struct Talk {
+pub struct Talk {
     thread: ThreadId,
     ids: HashMap<String, TurnId>,
     pub turns: Vec<Turn>,
     pub messages: Vec<Message>,
 }
 
-pub(super) fn text(said: &str) -> Value {
+pub fn text(said: &str) -> Value {
     json!({ "type": "text", "text": said })
 }
 

@@ -1,8 +1,12 @@
 //! What a person does with the box they write in.
 
 use super::{Core, Window};
+use app::App;
 use egui::{DroppedFile, Event, ImeEvent, Key, Modifiers, accesskit::Role};
-use egui_kittest::kittest::{self, Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{self, Queryable},
+};
 use std::{
     cell::Cell,
     fs,
@@ -215,12 +219,9 @@ fn a_person_chooses_a_model_its_effort_and_what_is_allowed() {
     window.click("A choice");
     // The box of a new conversation has the same controls elsewhere.
     window.see("Hello");
-    window.click("Model: Echo");
-    window.click("Low");
+    window.click("Effort: High");
+    window.harness.key_press(Key::Home);
     window.see("Effort: Low");
-    window.harness.key_press(Key::Escape);
-    window.harness.step();
-    window.click("Effort: Low");
     window.harness.key_press(Key::End);
     window.see("Effort: High");
     window.harness.key_press(Key::ArrowLeft);
@@ -236,6 +237,35 @@ fn a_person_chooses_a_model_its_effort_and_what_is_allowed() {
     let mut other = core.window();
     other.see("Effort: Low");
     other.see("Permission: Edit freely");
+}
+
+#[test]
+fn the_card_of_the_models_opens_on_the_favorites_and_one_press_takes_one() {
+    let Some(core) = Core::paced("favorites", 0) else { return };
+    core.conversation("A choice", "Hello");
+    let mut window = core.window();
+    window.click("A choice");
+    window.see("Hello");
+    window.click("Model: Echo");
+    // Nothing has a star yet: it opens on the agent in use, whose models are searched.
+    let searched = |window: &Harness<App>| window.query_all_by_role(Role::TextInput).count();
+    window.until("the models of the agent", |window| searched(window) == 1);
+    window.click("Add to favorites");
+    window.see("Remove from favorites");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.gone("Remove from favorites");
+    window.click("Model: Echo");
+    window.see("Remove from favorites");
+    window.see("Favorites");
+    assert_eq!(searched(&window.harness), 0, "it opened on the agent");
+    // The model has levels of effort, which are not here: nothing is left to do once it is taken.
+    window.gone("Low");
+    // The agent has the same name, on its tile at the left.
+    window.hit("the model", |window| {
+        let named = window.query_all_by_role_and_label(Role::Button, "Echo").map(|button| button.rect());
+        named.max_by(|one, other| one.left().total_cmp(&other.left()))
+    });
+    window.gone("Remove from favorites");
 }
 
 /// What one conversation may do is not what the next one may.
