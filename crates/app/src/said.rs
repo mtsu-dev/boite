@@ -8,6 +8,7 @@ mod checked;
 pub mod choices;
 mod folded;
 mod foot;
+mod going;
 mod hidden;
 mod line;
 mod marker;
@@ -18,7 +19,7 @@ mod sent;
 mod spent;
 mod tail;
 #[cfg(test)]
-mod talk;
+pub mod talk;
 mod went;
 mod woken;
 mod words;
@@ -35,7 +36,7 @@ use crate::{
     theme::{COLUMN, Face, LEADING_READING, RADIUS_BUBBLE, TEXT_META, TEXT_READING, Theme, icon},
     tiles::{self},
     times::local,
-    web::points,
+    web::points::{self, Points},
 };
 use apart::{divider, event, unread, wrong};
 use api::{
@@ -44,14 +45,16 @@ use api::{
     messages::{Part, Role},
     threads::Thread,
 };
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Vec2, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Galley, Pos2, Rect, Vec2, pos2, vec2};
 pub use folded::{How, Shape, Shapes};
 use foot::{end, name};
+pub use going::going;
 pub use hidden::Reads;
 use std::{
     collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     rc::Rc,
+    sync::Arc,
 };
 pub use tail::tail;
 
@@ -59,7 +62,7 @@ const EDIT: Text = Text("Edit and send again from here", "Modifier et renvoyer d
 const COMPACTED: Text =
     Text("Older messages summarized to make room", "Anciens messages résumés pour faire de la place");
 /// Over the first message.
-const TOP: f32 = 20.0;
+pub const TOP: f32 = 20.0;
 /// Under a prompt, where its tools are, and under an answer, where its own are: those of the last one end the page.
 const AFTER_PROMPT: f32 = 21.0;
 /// How much further they go for a finger, each way.
@@ -206,6 +209,34 @@ fn given(open: &Conversation, message: &Message) -> bool {
     open.before.is_none() && open.messages.first().is_some_and(|first| first.head.id == message.head.id)
 }
 
+/// How wide the words of a prompt are at most.
+fn room(set: &Setter, width: f32) -> f32 {
+    (width * 0.85).min(prose(Theme::column(set.ctx))) - PAD.x * 2.0
+}
+
+/// The words of a prompt, with what they name.
+fn reads(set: &Setter, words: &str, named: &Points, room: f32) -> Arc<Galley> {
+    let mut format = Theme::text(Face::Text, TEXT_READING, set.theme.foreground);
+    format.line_height = Some(LEADING_READING);
+    let mut job = points::paint(words, named, &format, set.theme.accent_text, room);
+    if points::command(words).is_some() {
+        job.sections[0].format.font_id.family = Face::Title.into();
+    }
+    set.job(job)
+}
+
+/// The bubble of the person around this, and where it is.
+fn bubble(theme: &Theme, within: &Sheet, width: f32) -> (Sheet, Rect) {
+    let size = within.size + PAD * 2.0;
+    let place = Rect::from_min_size(pos2(width - size.x, 0.0), size);
+    let corners = CornerRadius { se: 6, ..CornerRadius::same(RADIUS_BUBBLE) };
+    let mut sheet = Sheet::default();
+    sheet.shape(theme.rest(place, corners));
+    sheet.fill(place, corners, theme.said, theme.accent_edge);
+    sheet.place(within, place.min.to_vec2() + PAD);
+    (sheet, place)
+}
+
 /// What the person said, in a bubble on their side, with what they sent under their words.
 fn asked(scene: &Scene, message: &Message) -> Sheet {
     let Scene { set, open, width, wave, .. } = *scene;
@@ -213,16 +244,10 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
     let texts: Vec<_> =
         message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text) } else { None }).collect();
     let words = texts.iter().map(|text| points::shown(text)).collect::<Vec<_>>().join("\n");
-    let mut format = Theme::text(Face::Text, TEXT_READING, theme.foreground);
-    format.line_height = Some(LEADING_READING);
-    let room = (width * 0.85).min(prose(Theme::column(set.ctx))) - PAD.x * 2.0;
+    let room = room(set, width);
     let named = texts.first().map(|text| points::read(&text.more)).unwrap_or_default();
     let named = pinned::read(scene, message, named).with(sent::pictures(message).count());
-    let mut job = points::paint(&words, &named, &format, theme.accent_text, room);
-    if points::command(&words).is_some() {
-        job.sections[0].format.font_id.family = Face::Title.into();
-    }
-    let galley = set.job(job);
+    let galley = reads(set, &words, &named, room);
     let pins: Vec<_> = named.pins().collect();
     let mut within = Sheet::default();
     if !words.is_empty() {
@@ -237,13 +262,7 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
         within.place(part, vec2(0.0, top));
         within.size = vec2(wide, top + part.size.y);
     }
-    let size = within.size + PAD * 2.0;
-    let bubble = Rect::from_min_size(pos2(width - size.x, 0.0), size);
-    let corners = CornerRadius { se: 6, ..CornerRadius::same(RADIUS_BUBBLE) };
-    let mut sheet = Sheet::default();
-    sheet.shape(theme.rest(bubble, corners));
-    sheet.fill(bubble, corners, theme.said, theme.accent_edge);
-    sheet.place(&within, bubble.min.to_vec2() + PAD);
+    let (mut sheet, bubble) = bubble(theme, &within, width);
 
     let mut tools = Sheet::default();
     let finger = if phone::is_on(set.ctx) { FINGER } else { 0.0 };
@@ -388,7 +407,7 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
         Part::WindowConsent(asked) => event(set, &asks::looked(set.words, asked)?, width),
         Part::WindowCapture(taken) => captured::card(set, taken, from, width),
         Part::Council { topic, .. } => event(set, &set.words.fill(COUNCIL, topic), width),
-        Part::Question { .. } => asked::question(scene, message, index, width)?,
+        Part::Question { .. } => asked::question(scene, message, index, width, laid)?,
         part @ Part::SecretRequest { .. } => secret::line(set, scene.store, part, width)?,
         // What waits has its own card.
         _ => return None,

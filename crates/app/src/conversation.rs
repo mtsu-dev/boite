@@ -14,7 +14,7 @@ use crate::{
     app::Order,
     edits, lit,
     mochis::Here,
-    motion::{Arrival, arrive},
+    motion::{Arrival, arrive, entered},
     phone,
     rail::{Rail, WIDE},
     runs::Fold,
@@ -28,7 +28,7 @@ use crate::{
     tool,
 };
 use api::{MessageId, ThreadId, TurnId, threads::Phase};
-use egui::{EventFilter, Id, Key, Pos2, Rect, Role::Label, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Context, EventFilter, Id, Key, Pos2, Rect, Role::Label, Sense, Ui, WidgetInfo, pos2, vec2};
 use finger::Finger;
 use marks::{Marks, Spots};
 use place::{Place, arrange};
@@ -56,6 +56,18 @@ pub fn landing() -> Id {
 /// What a hand lights as one: all that is said in it.
 fn own(thread: ThreadId) -> Id {
     Id::unique(("said", thread))
+}
+
+/// How wide what is said is, in a view.
+fn wide(ui: &Ui, view: Rect) -> f32 {
+    // A phone has no rail.
+    let beside = if phone::is_on(ui.ctx()) { 27.0 } else { WIDE + 4.0 };
+    (view.width() - 2.0 * beside).min(Theme::column(ui.ctx()))
+}
+
+/// Since when what the person just sent is on its way, if something is.
+fn goes(ctx: &Context, store: &Store) -> Option<f64> {
+    Some(entered(ctx, Id::unique(("goes", &store.going.first()?.id))))
 }
 
 #[derive(Default)]
@@ -97,6 +109,8 @@ pub struct Timeline {
     /// The last message of the frame before, and those that came since a moment ago, which rise into their place.
     last: Option<MessageId>,
     came: Vec<(MessageId, f64)>,
+    /// Since when what the person just sent is on its way under them all.
+    goes: Option<f64>,
     /// The messages whose turn had all of its changes asked for, and what was done by then.
     whole: HashMap<MessageId, u64>,
     /// The message to show, once it is known.
@@ -222,9 +236,7 @@ impl Timeline {
         let Some(open) = &store.open else { return };
         self.waits = None;
         let view = ui.max_rect();
-        // A phone has no rail.
-        let beside = if phone::is_on(ui.ctx()) { 27.0 } else { WIDE + 4.0 };
-        let width = (view.width() - 2.0 * beside).min(Theme::column(ui.ctx()));
+        let width = wide(ui, view);
         if self.thread != Some(open.thread) {
             let score = self.score.as_ref().map(|_| Score::default());
             let (atlas, wave, goal) = (self.atlas, self.wave, self.goal);
@@ -287,6 +299,7 @@ impl Timeline {
         self.turn_to(&shown, view.height());
         let was = self.place;
         self.meet(ui, open);
+        self.goes = goes(ui.ctx(), store);
         let mut place = was;
         let seen = arrange(&mut place, moved, count, view.height(), |item| self.height(&shown, item));
         self.place = place;
@@ -439,7 +452,11 @@ impl Timeline {
             at.y += strip.tall;
         }
         if laid.is_none() {
-            tail.draw(ui, ui.scope_id().with("tail"), at, orders);
+            let mut draw = || tail.draw(ui, ui.scope_id().with("tail"), at, orders);
+            match self.goes {
+                Some(since) => arrive((ui.ctx(), ui.layer_id()), Arrival::SAID, since, draw),
+                None => draw(),
+            }
         }
     }
 
@@ -465,6 +482,8 @@ impl Timeline {
         self.last = last;
         self.came.retain(|(_, since)| now - since < 1.0);
         if let Some(known) = known.filter(|_| self.place == Place::End) {
+            // What the person said rose as it left the box, and does not a second time.
+            let now = self.goes.unwrap_or(now);
             self.came.extend(open.messages[known + 1..].iter().map(|one| (one.head.id, now)));
         }
     }

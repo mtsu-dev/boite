@@ -36,6 +36,9 @@ mod apps;
 #[cfg(unix)]
 #[path = "window/asked.rs"]
 mod asked;
+#[cfg(unix)]
+#[path = "window/at_once.rs"]
+mod at_once;
 #[path = "window/back.rs"]
 mod back;
 #[path = "window/brain.rs"]
@@ -391,11 +394,15 @@ impl Core {
 
     /// One that this was done to before it opened.
     fn window_of(&self, dress: impl FnOnce(App) -> App) -> Window<'_> {
+        self.window_in("en", dress)
+    }
+
+    fn window_in(&self, language: &str, dress: impl FnOnce(App) -> App) -> Window<'_> {
         let folder = self.folder.join("data");
         let harness = Harness::builder()
             .with_size([1280.0, 800.0])
             .with_step_dt(0.1)
-            .build_eframe(|cc| dress(App::new(&cc.egui_ctx, folder, Words::of("en")).unwrap()));
+            .build_eframe(|cc| dress(App::new(&cc.egui_ctx, folder, Words::of(language)).unwrap()));
         let (wake, woken) = channel();
         // The news that came before this line woke nobody.
         wake.send(Duration::ZERO).unwrap();

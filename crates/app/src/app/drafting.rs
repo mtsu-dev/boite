@@ -5,8 +5,9 @@ use crate::{
     ask::Ask,
     choices,
     composer::change::{Change, Risk, Wish as Wishes},
-    drafts::{Unsent, Wish},
+    drafts::{Unsent, Wish, ready},
     files::{File, Given},
+    link,
     naming::same,
     phone,
     sending::{Heard, Place},
@@ -267,33 +268,35 @@ impl App {
 
     fn create(&mut self, shown: Shown, project_id: ProjectId, choice: Choice, prompt: Queued) {
         let isolated = self.composer.drafts.of(shown).begins(&prompt.id);
-        let worktree = isolated.then(threads::NewWorktree::default);
-        let Choice { provider_id, account_id, permission_mode, model, effort, speed } = choice;
-        let params = threads::CreateParams {
-            project_id,
-            provider_id,
-            account_id,
-            title: None,
-            cwd: None,
-            worktree,
-            model,
-            effort,
-            speed: speed.flatten(),
-            permission_mode: Some(permission_mode),
-            incognito: shown.is_private(),
-            context: None,
-            client_request_id: None,
-            preparation_id: None,
-            subscribe: false,
-            first: None,
-        };
-        self.link.try_ask::<threads::Create>(params, move |answer| {
-            let made = answer.map_err(|problem| problem.message);
-            match made.and_then(|thread| thread.read().map_err(|error| error.to_string())) {
+        let asked = ready::asked(shown, project_id, choice, isolated);
+        let preparation_id = self.composer.drafts.ready.take(&self.link, &asked, &prompt.id);
+        let first = ready::first(&prompt);
+        // The core knows by its name one that comes again.
+        let client_request_id = Some(prompt.id.clone());
+        self.make(shown, prompt, threads::CreateParams { preparation_id, first, client_request_id, ..asked });
+    }
+
+    pub(super) fn make(&self, shown: Shown, prompt: Queued, asked: threads::CreateParams) {
+        let again = asked.clone();
+        self.link.try_ask::<threads::Create>(asked, move |answer| match answer {
+            Ok(thread) => match thread.read() {
                 Ok(thread) => News::Created(Box::new(thread), Some((shown, prompt))),
-                Err(reason) => News::NotSent(shown, prompt, reason),
+                Err(error) => News::NotSent(shown, prompt, error.to_string()),
+            },
+            Err(problem) if link::is_cut(&problem) => News::Cut(shown, prompt.into(), again.into()),
+            Err(problem) if again.preparation_id.is_some() && ready::is_lost(&problem) => {
+                News::Then(Order::Begin(shown, prompt.into(), again.into()).into())
             }
+            Err(problem) => News::NotSent(shown, prompt, problem.message),
         });
+    }
+
+    /// What was made ready for this one is not there any more: it begins as any other.
+    pub(super) fn begin_anew(&self, shown: Shown, prompt: Queued, mut asked: threads::CreateParams) {
+        if let Some(lost) = asked.preparation_id.take() {
+            ready::give_back(&self.link, lost);
+        }
+        self.make(shown, prompt, asked);
     }
 }
 

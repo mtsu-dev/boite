@@ -82,7 +82,7 @@ use api::{
     ProjectId, ThreadId,
     composer::Queued,
     questions::Question,
-    threads::{Remove, ThreadParams},
+    threads::{CreateParams, Remove, ThreadParams},
 };
 use egui::Context;
 use std::{
@@ -216,6 +216,8 @@ pub struct App {
     census: Census,
     /// What was sent before the core said which agents it has.
     early: Vec<(Shown, Box<Queued>, bool)>,
+    /// Conversations that the core may have made before the connection was lost.
+    cut: Vec<(Shown, Box<Queued>, Box<CreateParams>)>,
     /// The prompts whose conversations, being created, are not to be gone to.
     stays: HashSet<String>,
     late: late::Late,
@@ -290,6 +292,7 @@ impl App {
             visit: None,
             census: Census::default(),
             early: Vec::new(),
+            cut: Vec::new(),
             stays: HashSet::new(),
             late: late::Late::default(),
             regions: regions::Regions::new(),
@@ -331,7 +334,7 @@ impl App {
         }
         app.try_out();
         app.settle(ctx)?;
-        standing::recall(&app.link, &app.folder, (app.hub.seat, &app.store.core));
+        standing::recall(&app.link, &app.folder, (app.hub.seat, &app.store.core), &app.composer.drafts);
         app.start(ctx);
         app.shown.thread().into_iter().for_each(|thread| app.recall_thread(thread));
         Ok(app)

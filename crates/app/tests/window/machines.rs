@@ -15,7 +15,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
@@ -29,12 +29,14 @@ use std::{
 #[derive(Default)]
 pub(super) struct Door {
     pub is_shut: AtomicBool,
+    /// What the core says is lost on its way, as on a line that is about to be cut.
+    pub is_deaf: AtomicBool,
     through: Mutex<Vec<TcpStream>>,
 }
 
 impl Door {
     /// Ends what goes through, as a line that is cut for an instant.
-    fn cuts(&self) {
+    pub(super) fn cuts(&self) {
         self.through.lock().unwrap().drain(..).for_each(|line| drop(line.shutdown(Shutdown::Both)));
     }
 }
@@ -93,8 +95,8 @@ impl Core {
         thread::spawn(move || {
             for window in listener.incoming().flatten() {
                 own.through.lock().unwrap().extend(window.try_clone());
-                let (core, is_shut) = (core.clone(), own.is_shut.load(Relaxed));
-                thread::spawn(move || pass(window, &core, is_shut));
+                let (core, own) = (core.clone(), own.clone());
+                thread::spawn(move || pass(window, &core, &own));
             }
         });
         door
@@ -102,17 +104,21 @@ impl Core {
 }
 
 /// Passes on what the window and the core say to each other.
-fn pass(mut window: TcpStream, core: &str, is_shut: bool) -> io::Result<()> {
+fn pass(mut window: TcpStream, core: &str, door: &Arc<Door>) -> io::Result<()> {
     let mut core = TcpStream::connect(core)?;
     let (mut asks, mut line) = (BufReader::new(window.try_clone()?), String::new());
     asks.read_line(&mut line)?;
-    if let Some((before, path)) = line.split_once("/group/relay/").filter(|_| is_shut) {
+    if let Some((before, path)) = line.split_once("/group/relay/").filter(|_| door.is_shut.load(Relaxed)) {
         line = format!("{before}/{}", path.split_once('/').unwrap().1);
     }
     core.write_all(line.as_bytes())?;
-    let mut answers = core.try_clone()?;
+    let (mut answers, door, mut said) = (core.try_clone()?, door.clone(), [0; 4096]);
     thread::spawn(move || {
-        let _ = io::copy(&mut answers, &mut window);
+        while let Ok(count @ 1..) = answers.read(&mut said) {
+            if !door.is_deaf.load(Relaxed) && window.write_all(&said[..count]).is_err() {
+                break;
+            }
+        }
         window.shutdown(Shutdown::Both)
     });
     io::copy(&mut asks, &mut core)?;

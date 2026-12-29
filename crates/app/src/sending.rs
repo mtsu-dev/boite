@@ -262,7 +262,7 @@ impl Composer {
     }
 
     /// Asks for the box of what is shown, and writes down those that changed.
-    pub fn keep(&mut self, ctx: &Context, link: &Link, shown: Shown) {
+    pub fn keep(&mut self, ctx: &Context, (link, is_there): (&Link, bool), shown: Shown) {
         let beside = self.drafts.missing_beside();
         for key in self.drafts.missing(shown).into_iter().chain(beside) {
             link.try_ask::<Get>(key, |answer| match answer {
@@ -277,7 +277,8 @@ impl Composer {
             self.drafts.leave();
             self.gives_files(link);
         }
-        let next = [self.hands(link, now), self.again.map(|at| at - now)];
+        let next = if is_there { self.hands(link, now) } else { self.drafts.stays(now) };
+        let next = [next, self.again.map(|at| at - now)];
         if let Some(seconds) = next.into_iter().flatten().min_by(f64::total_cmp) {
             ctx.request_repaint_after_secs(seconds as f32);
         }

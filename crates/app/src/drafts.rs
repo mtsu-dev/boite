@@ -4,26 +4,29 @@
 mod aside;
 mod came;
 mod early;
+mod going;
 mod held;
 mod instead;
 mod queue;
+pub mod ready;
 mod rows;
 mod undone;
 mod written;
 
 pub use aside::DRAFTS;
 pub use came::bring;
-pub use held::{Held, read};
+pub use held::Held;
 pub use instead::Instead;
 pub use rows::{Entry, STARTS_LATER, Wish, loose, of, row, tall};
 pub use written::{Written, failure};
 
-use crate::{app::Shown, kept::Carried};
+use crate::{app::Shown, commands, kept::Carried, link, store::Conversation};
 use api::{
     MessageId, Problem, ProjectId, ThreadId, code,
-    composer::{Key, PutAnswer, PutParams, Record, Section},
+    composer::{Key, PutAnswer, PutParams, Queued, Record, Section},
 };
 use aside::Aside;
+use ready::Ready;
 use std::{
     collections::{HashMap, HashSet},
     hash::{Hash, Hasher},
@@ -94,6 +97,8 @@ pub struct Drafts {
     kept_here: held::Mark,
     /// The conversations that the core made of drafts that waited for it.
     begun: Vec<(Shown, ThreadId)>,
+    /// The conversation that is made ready for what is being written.
+    pub ready: Ready,
 }
 
 /// Where the core keeps the box of what is shown.
@@ -118,6 +123,16 @@ impl Drafts {
 
     pub fn get(&self, shown: Shown) -> Option<&Written> {
         self.boxes.get(&shown)
+    }
+
+    /// What was just sent from what is in view and does not show in it yet: a person sees it leave at once.
+    pub fn going(&self, shown: Shown, open: Option<&Conversation>) -> Vec<Queued> {
+        let Some(written) = self.get(shown) else { return Vec::new() };
+        let all: Vec<_> = match shown {
+            Shown::Thread(thread) => written.going(open.filter(|open| open.thread == thread)).collect(),
+            _ => written.starting().collect(),
+        };
+        all.into_iter().filter(|item| commands::is_said(&item.text)).cloned().collect()
     }
 
     /// The conversations where something is written and not sent.
@@ -279,8 +294,9 @@ impl Drafts {
 
     /// The core is new, or was away: what it has may be older or newer than this.
     pub fn again(&mut self) {
+        self.ready = Ready::default();
         for written in self.boxes.values_mut() {
-            (written.asked, written.sent, written.answers) = (false, None, false);
+            (written.asked, written.answers) = (false, false);
             written.due = written.changed().then_some(0.0);
         }
     }
@@ -302,7 +318,6 @@ impl Drafts {
                 let expected_revision = written.base.as_ref().map_or(0, |record| record.revision);
                 let value = written.value(*shown);
                 written.sent = Some(value.as_ref().map(|value| value.input.clone()).unwrap_or_default());
-                written.gone = written.leaving.len();
                 let (send_now, send_now_for) = (written.now.is_some(), written.now.take());
                 puts.push((*shown, PutParams { key, value, expected_revision, send_now, send_now_for }));
             }
@@ -313,6 +328,14 @@ impl Drafts {
             .filter(|written| written.sent.is_none() && written.can_leave())
             .filter_map(|written| written.due);
         (puts, next.min_by(f64::total_cmp).map(|due| due - now))
+    }
+
+    /// The same while the core is away: nothing leaves, so that the person can still change it. All of it is due once the
+    /// core is [back](Self::again).
+    pub fn stays(&mut self, now: f64) -> Option<f64> {
+        let (puts, next) = self.due(now);
+        puts.into_iter().for_each(|(shown, _)| self.of(shown).sent = None);
+        next
     }
 
     /// Whether the core still has to say that it has something.
@@ -355,7 +378,6 @@ impl Drafts {
     /// What was sent in the draft since, or that nobody heard was there, goes after what the conversation has.
     fn passes_on(&mut self, from: Shown, to: Shown, record: &Record) {
         let Some(left) = self.boxes.get_mut(&from) else { return };
-        left.gone = 0;
         let (mut leaving, owed) = (std::mem::take(&mut left.leaving), std::mem::take(&mut left.owed));
         let has = record.value.as_ref().map_or(&[][..], |value| &value.input.queued);
         leaving.retain(|item| has.iter().all(|known| known.id != item.id));
@@ -376,12 +398,15 @@ impl Drafts {
     /// What became of a box that was written down. One that is not accepted means that another device was faster. Says why
     /// the core refuses to keep it, when that is news to the person.
     pub fn kept(&mut self, shown: Shown, answer: Result<PutAnswer, Problem>) -> Option<String> {
+        // Another device may have had it begin elsewhere since it left.
+        let shown = self.moved(shown).unwrap_or(shown);
         let written = self.of(shown);
         let mut news = None;
         match answer {
             Ok(PutAnswer { accepted, record }) => {
                 if accepted {
-                    written.leaving.drain(..written.gone);
+                    let sent = written.sent.as_ref().map_or(&[][..], |sent| &sent.queued);
+                    written.leaving.retain(|item| sent.iter().all(|heard| heard.id != item.id));
                 } else if let Some(sent) = &mut written.sent {
                     // What was to wait there never did: the core has what it had.
                     sent.queued = written
@@ -395,7 +420,11 @@ impl Drafts {
                 written.due = written.changed().then_some(0.0);
             }
             // All of it is asked again once the core is back, which drops what it had heard of.
-            Err(Problem { code: code::UNAVAILABLE, .. }) => {}
+            Err(problem) if problem.code == code::UNAVAILABLE => {
+                if !link::is_unasked(&problem) {
+                    written.lost.extend(written.sent.take());
+                }
+            }
             Err(Problem { message, .. }) => {
                 // In the order they were sent, before what was written since.
                 let back = std::mem::take(&mut written.leaving);
@@ -408,6 +437,7 @@ impl Drafts {
             }
         }
         written.sent = None;
+        written.arrives();
         news
     }
 }

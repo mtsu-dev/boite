@@ -1,7 +1,7 @@
 //! The fields of a surface: one that is sent, and one that narrows a list as it is typed.
 
 use crate::{
-    phone,
+    naming, phone,
     sheet::Setter,
     theme::{RADIUS_MD, Theme},
 };
@@ -12,6 +12,36 @@ use egui::{
 /// Where the field with this hint has the keyboard.
 pub fn field_id(hint: &str) -> Id {
     Id::unique(("panel field", hint))
+}
+
+/// Whether the keyboard is in an address.
+pub struct Writes {
+    pub on: bool,
+    /// All of it is still to be chosen.
+    chooses: bool,
+}
+
+impl Writes {
+    pub const OFF: Self = Self { on: false, chooses: false };
+
+    /// Follows it once the field was drawn, and says when the keyboard left it. All of the address is chosen when it
+    /// comes, for another one to take its place: a click puts the caret somewhere in it for as long as it lasts.
+    pub fn follow(&mut self, ui: &Ui, id: Id, text: &str) -> bool {
+        let on = ui.memory(|memory| memory.has_focus(id));
+        let was = std::mem::replace(&mut self.on, on);
+        self.chooses = on && (self.chooses || !was);
+        if self.chooses && !ui.input(|input| input.pointer.any_down()) {
+            self.chooses = false;
+            naming::take(ui.ctx(), id, text);
+        }
+        was && !on
+    }
+}
+
+impl Default for Writes {
+    fn default() -> Self {
+        Self::OFF
+    }
 }
 
 /// A field on one line at the edge of a surface. Says when Enter was pressed in it, with something written.

@@ -1,11 +1,16 @@
 //! What becomes of a box when the core answers, and of what waits there.
 
 use super::{written::item, *};
-use crate::{files::File, waiting::Wish};
+use crate::{
+    files::File,
+    said::talk::{Talk, text},
+    waiting::Wish,
+};
 use api::{
     MessageId, Problem, ProjectId, ThreadId, Time, code,
     composer::{Input, Named, Value},
 };
+use serde_json::json;
 
 fn record(key: &Key, revision: u64, text: &str) -> Record {
     let input = Input { text: text.into(), ..Input::default() };
@@ -230,6 +235,11 @@ fn the_first_draft_of_a_project_begins_where_another_device_wants() {
     assert_eq!((now.draft(), &*drafts.of(now).text), (Some(there), "Some words"));
     let next = drafts.vacant(here);
     assert!(next != first && next.draft() == Some(here), "what the core has under that name is the other one");
+
+    // What left before that was known is answered by the name it had.
+    drafts.of(now).sent = Some(Input::default());
+    drafts.kept(first, answer(&key, 2, None, true));
+    assert!(!drafts.waits() && drafts.is_vacant(first), "it stays in one place, and the next one can leave");
     drafts.hear(answer(&key, 3, None, true).unwrap().record);
     assert!(drafts.entries().is_empty(), "it was sent from there");
 }
@@ -242,8 +252,24 @@ fn what_leaves_for_a_core_that_is_slow_to_answer_waits_on_the_screen() {
     let item = written.leave();
     written.send(item, false);
     assert_eq!(drafts.due(1.0).0.len(), 1, "it is on its way");
-    let waits = |at_work| drafts.get(shown).unwrap().waits(at_work).len();
-    assert_eq!((waits(true), waits(false)), (1, 0), "one for an agent at rest begins a turn");
+
+    let said = |talk: Talk| talk.says("one", "user", 0, &[text("Look here")]);
+    let at = |status: &str, talk: Talk| talk.turn("one", None, &json!({ "status": status }));
+    let (works, rests) = (at("running", Talk::default()).open(), at("done", said(Talk::default())).open());
+    let waits = |drafts: &Drafts, open| drafts.get(shown).unwrap().waits(open, false).len();
+    assert_eq!([waits(&drafts, Some(&works)), waits(&drafts, Some(&rests)), waits(&drafts, None)], [1, 0, 0]);
+    assert_eq!(drafts.get(shown).unwrap().waits(Some(&rests), true).len(), 1, "the core is away");
+    assert!(drafts.going(shown, None).is_empty(), "nothing says that it begins a turn");
+
+    // One for an agent at rest shows as said, until the conversation has it: the same words from before are not it.
+    let id = drafts.get(shown).unwrap().leaving[0].id.clone();
+    drafts.of(shown).goes(id, Some(rests.messages[0].head.id));
+    let written = drafts.get(shown).unwrap();
+    assert_eq!([written.going(None).count(), written.going(Some(&rests)).count()], [1, 1]);
+    let again = at("running", said(at("done", said(Talk::default())))).open();
+    drafts.of(shown).went[0].after = Some(again.messages[0].head.id);
+    let written = drafts.get(shown).unwrap();
+    assert_eq!([written.going(Some(&again)).count(), written.waits(Some(&again), false).len()], [0, 0]);
 }
 
 /// A message sent once the core was away, after it heard of its words as they were written.
@@ -259,7 +285,7 @@ fn cut(drafts: &mut Drafts, shown: Shown) -> (Key, Problem) {
 }
 
 fn left(drafts: &Drafts, shown: Shown) -> Vec<&str> {
-    drafts.get(shown).unwrap().waits(true).iter().map(|item| &*item.text).collect()
+    drafts.get(shown).unwrap().waits(None, true).iter().map(|item| &*item.text).collect()
 }
 
 /// What waits, and what is in the box.
@@ -288,6 +314,49 @@ fn what_is_sent_while_the_core_is_away_goes_once_it_is_back() {
     drafts.missing(shown);
     drafts.hear(answer(&key, 2, value, true).unwrap().record);
     assert_eq!(left(&drafts, shown), ["Look here"], "once, and not twice");
+}
+
+/// What was sent came back in the box: the core had its words from before, as this window had written them down.
+#[test]
+fn words_that_the_core_got_as_it_went_away_do_not_come_back() {
+    let away = || Problem { code: code::UNAVAILABLE, ..refusal("Closed") };
+    let writes = || {
+        let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+        let key = drafts.missing(shown).unwrap();
+        drafts.hear(Record { value: None, ..record(&key, 0, "") });
+        drafts.of(shown).text = "Look".into();
+        drafts.of(shown).typed(0.0);
+        assert_eq!(drafts.due(1.0).0.len(), 1);
+        (drafts, shown, key)
+    };
+    let sends = |drafts: &mut Drafts, shown| {
+        let item = drafts.of(shown).leave();
+        drafts.of(shown).send(item, false);
+        drafts.of(shown).text = "Then that".into();
+    };
+    let is_right = |drafts: &mut Drafts, shown| {
+        assert_eq!(stands(drafts, shown), ("Look".into(), "Then that".into()));
+        let input = drafts.due(0.0).0.remove(0).1.value.unwrap().input;
+        assert_eq!((&*input.text, input.queued.len()), ("Then that", 1));
+    };
+
+    // It got them, and nobody heard that it did.
+    let (mut drafts, shown, key) = writes();
+    drafts.kept(shown, Err(away()));
+    sends(&mut drafts, shown);
+    drafts.again();
+    drafts.missing(shown);
+    drafts.hear(record(&key, 1, "Look"));
+    is_right(&mut drafts, shown);
+
+    // They were on their way as it went, and get there once it is back.
+    let (mut drafts, shown, key) = writes();
+    sends(&mut drafts, shown);
+    drafts.again();
+    drafts.missing(shown);
+    assert!(drafts.due(0.0).0.is_empty(), "one at a time");
+    drafts.kept(shown, Ok(PutAnswer { accepted: true, record: record(&key, 1, "Look") }));
+    is_right(&mut drafts, shown);
 }
 
 /// The core had made a conversation of the first by then: the second began another one.
@@ -350,6 +419,8 @@ fn what_waits_for_a_core_that_is_away_can_be_changed_or_dropped() {
     let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
     cut(&mut drafts, shown);
     let id = drafts.of(shown).leaving[0].id.clone();
+    drafts.of(shown).due = Some(0.0);
+    assert!(drafts.stays(0.0).is_none(), "nothing leaves, and it is asked once");
     drafts.of(shown).grant(Wish::Change(id));
     assert!(left(&drafts, shown).is_empty() && drafts.of(shown).text == "Look here");
     drafts.of(shown).let_go();

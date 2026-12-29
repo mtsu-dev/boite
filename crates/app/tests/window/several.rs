@@ -33,7 +33,7 @@ impl Window<'_> {
     }
 
     /// What the box holds, and what it says while it holds nothing.
-    fn in_box(&self) -> (String, String) {
+    pub(super) fn in_box(&self) -> (String, String) {
         let field = self.harness.get_by_role(Role::MultilineTextInput);
         let hint = field.accesskit_node().placeholder().unwrap_or_default().to_string();
         (field.value().unwrap_or_default(), hint)
@@ -132,6 +132,23 @@ fn a_question_that_the_box_leaves_is_answered_on_its_card() {
     window.click("Answer");
     window.until("the answer", |_| core.still_asks(thread).is_empty());
     assert_eq!(window.in_box().0, "And the red ones?", "it is still there to be sent");
+}
+
+/// A question that is a text of its own scrolls on its card, beside the button that folds it.
+#[test]
+fn a_question_longer_than_its_room_is_still_folded() {
+    let Some(core) = Core::paced("several-long", 0) else { return };
+    let thread = core.conversation("Asks", "Hello");
+    core.rests(thread);
+    // The most that a question may hold.
+    let text = "Which of the shelves along this wall do we keep, and ".repeat(37);
+    core.call::<questions::Ask>(json!({ "threadId": thread, "text": text, "options": ["The left one"] }));
+    let mut window = core.window();
+    window.click("Asks");
+    window.see("Skip question");
+    window.wait();
+    window.click("Fold the question and write a message");
+    window.gone("Skip question");
 }
 
 #[test]

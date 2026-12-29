@@ -41,17 +41,17 @@ to approve two requests, approve the other conversation first.
 
 ## Pick a model
 
-1. Open the agent chip under the message box (Provider and model).
+1. Open the agent chip under the message box (Provider and model). It opens
+   on your favorites when you have some.
 2. Choose an agent on the left, or across the top on a phone. Choose an
    account if the agent has more than one.
 3. Type part of a name or ID in Search models. Open Legacy models if you
-   need an older entry. Select the model you want.
-4. Set the effort under the chosen model: its Effort row lists the model's
-   levels, and a pick keeps the list open. A lightning mark on another model
-   says it has levels, and its tooltip names them. The effort chip beside the
-   agent chip sets the same level, and its lightning button cycles the
-   Response speed. Its tooltip says what the level changes: a higher one
-   thinks longer, answers slower and uses more quota.
+   need an older entry. One click on a model picks it.
+4. Set the effort with the chip beside the agent chip: it lists the model's
+   levels, and its lightning button cycles the Response speed. Its tooltip
+   says what the level changes: a higher one thinks longer, answers slower
+   and uses more quota. In the list, a lightning mark on a model says it has
+   levels, and its tooltip names them.
 
 ![Search and favorite controls in the model picker](images/model-picker.png)
 

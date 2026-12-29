@@ -139,6 +139,7 @@ pub const BLOCK: Text = Text("Block", "Bloc");
 pub const OF_ALL: Text = Text("{} of {all}", "{} sur {all}");
 pub const CHOOSE: Text = Text("Choose", "Choisir");
 pub const COMES: Text = Text("Downloading {}", "Téléchargement de {}");
+pub const DOWNLOADING: Text = Text("Downloading", "Téléchargement");
 pub const DURATION: Text = Text("Duration", "Durée");
 pub const APPLY: Text = Text("Apply", "Appliquer");
 pub const SYSTEM: Text = Text("System", "Système");

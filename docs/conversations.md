@@ -360,8 +360,9 @@ folder, stay.
 
 ## Worktrees
 
-A new worktree conversation starts from the project's default branch. Boite
-checks the remote for its latest commit. Offline, it uses the cached remote
+A new worktree conversation starts from the project's default branch. In the
+desktop app its folder is made while you write the first message, and goes if
+you never send it. Boite checks the remote for its latest commit. Offline, it uses the cached remote
 branch if it is ahead of the local one or the local branch is missing.
 If the branches have diverged it keeps the local commits. In the conversation
 menu you can copy the starting commit and see which branch Boite used offline.

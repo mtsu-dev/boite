@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import type { QuestionAnswer } from '@boite/contracts';
+import Prose from './Prose.svelte';
 import QuestionCard from './QuestionCard.svelte';
 import { appCss } from '../test/app-css';
 
@@ -483,6 +484,43 @@ test('an answer given with files lists them, and a files-only answer says how ma
   expect(query('.answer-detail').textContent).toContain('Files given: IMG_0042.jpg, trace.txt');
 });
 
+test('a question of several sentences is its first one, with the steps under it as a list; the choices still answer', () => {
+  const sent = vi.fn();
+  const text = 'The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time. 1) Open `orders`. 2) Wait 1 minute. 3) Press **Send**.';
+  // As its owners do.
+  const explains = createRawSnippet((body: () => string) => ({
+    render: () => '<div></div>',
+    setup: target => {
+      const prose = mount(Prose, { target, props: { text: body() } });
+      return () => void unmount(prose);
+    }
+  }));
+  const props = { text, explains, options: [{ id: 'yes', label: 'Done' }, { id: 'no', label: 'Another error' }], allowText: true, multiple: false, answer: null, pending: true, docked: true, submit: sent };
+  running = mount(QuestionCard, { target: document.body, props });
+  flushSync();
+  expect(query('[data-testid=question-text]').textContent).toBe('The first half of the test ran whole, at 60 orders a minute, and the second half is left to run without a restart this time.');
+  const body = query('[data-testid=question-body]');
+  expect(Array.from(body.querySelectorAll('ol > li')).map(step => step.textContent)).toEqual(['Open orders.', 'Wait 1 minute.', 'Press Send.']);
+  expect(body.querySelector('code')?.textContent).toBe('orders');
+  expect(body.querySelector('strong')?.textContent).toBe('Send');
+  options()[1]!.click();
+  flushSync();
+  query<HTMLButtonElement>('[data-testid=question-submit]').click();
+  expect(sent).toHaveBeenCalledWith(['no']);
+
+  // Folded, the question alone is left. Answered, its receipt opens on both.
+  void unmount(running);
+  running = mount(QuestionCard, { target: document.body, props: { ...props, folded: true } });
+  flushSync();
+  expect(document.querySelector('[data-testid=question-body]')).toBeNull();
+  void unmount(running);
+  running = mount(QuestionCard, { target: document.body, props: { ...props, docked: false, pending: false, answer: { optionIds: ['yes'] } } });
+  flushSync();
+  query<HTMLButtonElement>('[data-testid=question-toggle]').click();
+  flushSync();
+  expect(query('.answer-detail').querySelectorAll('ol > li')).toHaveLength(3);
+});
+
 test('code an agent quotes in backticks reads as code in the question and its options, nothing else changes', () => {
   running = mount(QuestionCard, {
     target: document.body,
@@ -519,6 +557,42 @@ function layout(room: string, squeezed: number) {
     })
   ];
 }
+
+test('the text under a question keeps three lines in sight once its card squeezed it, and the choices give the rest', () => {
+  // A card of 400 px holds a head and a pair of 60 px, eight rows of 40 px, and a text that the browser shrank to nothing first.
+  const card = document.createElement('div');
+  card.dataset.testid = 'thread-decision';
+  document.body.append(card);
+  const tall = (options: number, body: number) => function (this: HTMLElement) {
+    return this.classList.contains('options') ? options : this.classList.contains('body') ? body : this === card ? 400 : 0;
+  };
+  const computed = window.getComputedStyle;
+  const restore = [
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element) => element === card ? ({ maxHeight: '400px' } as CSSStyleDeclaration) : computed(element)),
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(tall(320, 600)),
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(tall(340, 0)),
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const top = (this as HTMLElement).dataset.option ? Array.from(this.parentElement!.children).indexOf(this) * 40 : 0;
+      return { top, bottom: top + 40, left: 0, right: 300, width: 300, height: 40, x: 0, y: top, toJSON() {} } as DOMRect;
+    })
+  ];
+  try {
+    const explains = createRawSnippet((body: () => string) => ({ render: () => `<p>${body()}</p>` }));
+    running = mount(QuestionCard, {
+      target: card,
+      props: {
+        text: 'Which one?\n\nA long text.', explains,
+        options: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => ({ id, label: id.toUpperCase() })),
+        allowText: true, multiple: false, answer: null, pending: true, docked: true, submit: () => true
+      }
+    });
+    flushSync();
+    // 400 less 60, the 36 px of the count and the 80 px that the text keeps: 224 px, five whole rows.
+    expect(query<HTMLElement>('.options').style.maxHeight).toBe('200px');
+  } finally {
+    for (const spy of restore) spy.mockRestore();
+  }
+});
 
 test('a docked list taller than its room stops under its last whole row, counts the rest, and the line scrolls to the first of them', () => {
   // A 100 px room holds two 40 px rows whole: the list ends at 80 px, never on half of the third.

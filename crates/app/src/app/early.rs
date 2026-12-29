@@ -45,7 +45,34 @@ impl App {
         }
     }
 
-    /// The core does not say it: what was sent is in its box again.
+    /// Asks again for the conversations whose answer was lost. The core makes none of them twice.
+    pub(super) fn ask_again(&mut self) {
+        for (shown, prompt, asked) in mem::take(&mut self.cut) {
+            self.make(shown, *prompt, *asked);
+        }
+    }
+
+    /// The conversation of this prompt was not made: it is in its box again.
+    pub(super) fn not_begun(&mut self, shown: Shown, prompt: Queued) {
+        self.composer.drafts.ready.over(&prompt.id);
+        self.composer.drafts.of(shown).not_begun(prompt);
+        let here = self.composer.drafts.named(self.shown);
+        if here == shown {
+            return;
+        }
+        if self.is_private(shown) {
+            // It was left, and nothing of it stays.
+            return self.forget(shown);
+        }
+        // Who is before an empty box has the words back in it. Who is on another machine stays there.
+        let is_empty = !self.is_private(here) && self.composer.drafts.is_vacant(here);
+        if !self.is_beside() && is_empty && here.draft().is_some() && here.draft() == shown.draft() {
+            self.visit(shown);
+        }
+    }
+
+    /// The core does not say it: what was sent is in its box again. A conversation whose answer was lost is not of them: it
+    /// may be there already.
     pub(super) fn give_up_early(&mut self) {
         for (shown, prompt, _) in mem::take(&mut self.early).into_iter().rev() {
             let written = self.composer.drafts.of(shown);

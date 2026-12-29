@@ -14,7 +14,7 @@ use crate::{
     desk::{
         Desk,
         away::Away,
-        far::{Way, is_back, is_cut},
+        far::{self, Way, is_back},
     },
     facts::{Fact, Mark},
     kept_words,
@@ -92,6 +92,8 @@ impl Ask {
         let told = (self.post)(client);
         match (told, self.then) {
             (Ok(id), Some(then)) => drop(waiting.insert(id, then)),
+            // The connection ended, and nobody heard of it yet.
+            (Err(problem), Some(then)) if problem.code == code::UNAVAILABLE => news.tell(then(Err(unasked()))),
             (Err(problem), Some(then)) => news.tell(then(Err(problem))),
             (_, None) => {}
         }
@@ -99,7 +101,7 @@ impl Ask {
 
     fn refuse(self, news: &Teller) {
         if let Some(then) = self.then {
-            news.tell(then(Err(away())));
+            news.tell(then(Err(unasked())));
         }
     }
 }
@@ -388,7 +390,7 @@ async fn talk(
     let mut waiting: HashMap<u64, Then> = HashMap::new();
     early.into_iter().for_each(|ask| ask.post(client, &mut waiting, news));
     let (mut looks, mut silent) = (Instant::now() + SILENT, false);
-    let mut cut = pin!(is_cut(client.clone()));
+    let mut cut = pin!(far::is_cut(client.clone()));
     loop {
         tokio::select! {
             () = sleep_until(looks), if !waiting.is_empty() => {
@@ -440,8 +442,28 @@ async fn talk(
     Some(())
 }
 
+/// What stands beside a refusal that is the end of the connection. Its words are in the language of the window.
+const CUT: &str = "cut";
+/// The same for what never left, as there was no connection.
+const UNASKED: &str = "unasked";
+
 fn away() -> Problem {
-    Problem { code: code::UNAVAILABLE, message: "The connection to Boite is closed.".into(), data: None }
+    let message = "The connection to Boite is closed.".into();
+    Problem { code: code::UNAVAILABLE, message, data: Some(CUT.into()) }
+}
+
+fn unasked() -> Problem {
+    Problem { data: Some(UNASKED.into()), ..away() }
+}
+
+/// Whether there is no answer for want of a connection: the core may have done what it was asked.
+pub fn is_cut(problem: &Problem) -> bool {
+    problem.data.as_ref().is_some_and(|data| data == CUT || data == UNASKED)
+}
+
+/// Whether the core was never asked.
+pub fn is_unasked(problem: &Problem) -> bool {
+    problem.data.as_ref().is_some_and(|data| data == UNASKED)
 }
 
 /// Where the core of this folder listens.

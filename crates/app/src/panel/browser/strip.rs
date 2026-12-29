@@ -105,23 +105,27 @@ impl Browser {
                 self.failed = Some((view.set.words.fill(TAB_LIMIT, MOST.to_string()), false));
             } else {
                 (self.draft.on, self.draft.new, self.failed) = (true, true, None);
+                self.draft.address.clear();
             }
         }
     }
 
-    /// Stops the pictures where they are, or altogether. Says where that begins.
+    /// Stops the pictures where they are, or altogether when they come from elsewhere. Says where that begins.
     fn rest(&mut self, ui: &Ui, view: &View, right: egui::Pos2, orders: &mut Vec<Order>) -> f32 {
         let (set, words) = (view.set, view.set.words);
-        let [hides, pauses] = [18.0, 50.0].map(|end| right - vec2(end, 0.0));
-        if menu::small(ui, set, Id::unique("cover pages"), hides, icon::EYE_OFF, words.say(COVERS)).clicked() {
-            self.does(Deed::Watch(false), orders);
+        let mut pauses = right - vec2(18.0, 0.0);
+        if view.store.afar {
+            if menu::small(ui, set, Id::unique("cover pages"), pauses, icon::EYE_OFF, words.say(COVERS)).clicked() {
+                self.does(Deed::Watch(false), orders);
+            }
+            pauses.x -= 32.0;
         }
         let (mark, name) = if self.paused { (icon::PLAY, RESUME) } else { (icon::PAUSE, PAUSE) };
         let pressed = menu::small(ui, set, Id::unique("pause pages"), pauses, mark, words.say(name));
         if taken(ui, &pressed, mark) {
             self.does(Deed::Pause(!self.paused), orders);
         }
-        right.x - 66.0
+        pauses.x - 16.0
     }
 
     /// The arrows go from one tab to the next and show it, from the last to the first.

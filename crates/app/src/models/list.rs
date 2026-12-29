@@ -3,18 +3,16 @@
 use super::Picker;
 use crate::{
     app::{Order, View},
-    choices,
-    effort::Levels,
-    logo, phone,
+    choices, logo, phone,
     sheet::{Look, icon_button, press},
-    texts::{EFFORT, Text},
-    theme::{CONTROL_HEAD, Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
+    texts::Text,
+    theme::{CONTROL_HEAD, Face, RADIUS_SM, TEXT_META, Theme, icon},
 };
 use api::{
     composer::Choice,
     providers::{Model, Provider},
 };
-use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
+use egui::{Color32, Sense, Ui, pos2, vec2};
 
 const FAVORITE: Text = Text("Add to favorites", "Ajouter aux favoris");
 const UNFAVORITE: Text = Text("Remove from favorites", "Retirer des favoris");
@@ -26,7 +24,6 @@ const NO_MODELS_AT_ALL: Text = Text(
     "L'agent n'a renvoyé aucun modèle. Actualisez pour réessayer.",
 );
 const OLD_MODELS: Text = Text("Legacy models", "Anciens modèles");
-const NO_LEVELS: Text = Text("This model has no effort levels", "Ce modèle n'a pas de niveaux d'effort");
 const LINE: f32 = 34.0;
 /// The same for a finger.
 const FINGER: f32 = 48.0;
@@ -40,7 +37,7 @@ struct Entry<'a> {
     agent: &'a Provider,
     id: &'a str,
     name: &'a str,
-    /// The model itself, when its agent still has it.
+    /// The model itself, when its agent said that it has it.
     model: Option<&'a Model>,
     on: bool,
 }
@@ -57,11 +54,14 @@ impl Picker {
     ) {
         let words = view.set.words;
         let used = choices::model(view.store, choice).map(|model| &model.id);
-        if self.starred {
+        if self.stars() {
             for star in &view.store.favorites {
                 let Some(agent) = view.store.provider(&star.provider_id.0) else {
                     continue;
                 };
+                if !view.store.asked.contains(&agent.id) && view.store.account(&agent.id).is_some() {
+                    orders.push(Order::Models(agent.id.clone(), false));
+                }
                 let model = agent.models.iter().find(|model| model.id == star.model.id.0);
                 let on = agent.id == choice.provider_id && Some(&star.model.id.0) == used;
                 self.entry(
@@ -84,7 +84,7 @@ impl Picker {
         let (old, new): (Vec<_>, Vec<_>) =
             agent.models.iter().filter(found).partition(|model| model.legacy && !current(model));
         if entered && let Some(first) = new.first().or(old.first()) {
-            self.take(view, choice, agent, first, orders);
+            self.take(view, choice, agent, (&first.id, Some(first)), orders);
             ui.close();
         }
         self.accounts(ui, view, (agent, choice), orders);
@@ -115,7 +115,7 @@ impl Picker {
         }
     }
 
-    /// A model with its star and, under the one in use, its levels of effort.
+    /// A model with its star. One press takes it: how long it thinks is set beside it, once it is chosen.
     fn entry(&mut self, ui: &mut Ui, view: &View, choice: &Choice, entry: &Entry, orders: &mut Vec<Order>) {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
         let place = ui.allocate_response(vec2(ui.available_width(), high(ui)), Sense::hover()).rect;
@@ -129,19 +129,20 @@ impl Picker {
                 ui.painter().rect_filled(place, RADIUS_SM, if entry.on { theme.accent_soft } else { theme.hover });
             }
             let sign = pos2(place.left() + 15.0, place.center().y);
-            if self.starred {
+            if self.stars() {
                 logo::show(ui, set, &entry.agent.id, &entry.agent.name, sign, 16.0);
             } else if entry.on {
                 let check = set.icon(icon::CHECK, 14.0, theme.accent_text);
                 ui.painter().galley(sign - check.size() / 2.0, check, theme.accent_text);
             }
-            let name = set.line(
-                entry.name,
-                Theme::text(Face::Text, phone::grown(ui.ctx()).1, theme.foreground),
-                line.width() - 56.0,
-            );
-            ui.painter().galley(pos2(place.left() + 30.0, sign.y - name.size().y / 2.0), name, theme.foreground);
-            if !entry.on && entry.model.is_some_and(|model| model.effort.is_some()) {
+            // One with a star may be there no more, which only the whole list of its agent says.
+            let is_there = entry.model.is_some() || !view.store.whole.contains(&entry.agent.id);
+            let is_there = is_there && entry.agent.available;
+            let ink = if is_there { theme.foreground } else { theme.subtle };
+            let named = Theme::text(Face::Text, phone::grown(ui.ctx()).1, ink);
+            let name = set.line(entry.name, named, line.width() - 56.0);
+            ui.painter().galley(pos2(place.left() + 30.0, sign.y - name.size().y / 2.0), name, ink);
+            if entry.model.is_some_and(|model| model.effort.is_some()) {
                 let zap = set.icon(icon::ZAP, 12.0, theme.muted);
                 ui.painter().galley(pos2(line.right() - 14.0, sign.y - zap.size().y / 2.0), zap, theme.muted);
             }
@@ -153,50 +154,13 @@ impl Picker {
                     orders.push(Order::Star(entry.agent.id.clone(), entry.id.into(), entry.name.into()));
                 }
             });
-            if pressed.on_hover_text(entry.id).clicked()
-                && let Some(model) = entry.model
-            {
-                self.take(view, choice, entry.agent, model, orders);
+            if pressed.on_hover_text(entry.id).clicked() && is_there {
+                self.take(view, choice, entry.agent, (entry.id, entry.model), orders);
                 if self.asks.is_none() {
                     ui.close();
                 }
             }
         }
-        if let Some(model) = entry.model.filter(|_| entry.on) {
-            levels(ui, view, model, choice, orders);
-        }
-    }
-}
-
-/// The levels of effort of the model in use, each a small button.
-pub(super) fn levels(ui: &mut Ui, view: &View, model: &Model, choice: &Choice, orders: &mut Vec<Order>) {
-    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    let Some(levels) = Levels::of(model, choice) else {
-        return note(ui, view, words.say(NO_LEVELS));
-    };
-    let line = ui.allocate_response(vec2(ui.available_width(), high(ui)), Sense::hover()).rect;
-    let is_phone = phone::is_on(ui.ctx());
-    let middle = if is_phone { line.center().y } else { line.top() + 15.0 };
-    // Half of its height, and the air at its sides.
-    let (half, air) = if is_phone { (22.0, 14.0) } else { (13.0, 10.0) };
-    let zap = set.icon(icon::ZAP, 12.0, theme.muted);
-    ui.painter().galley(pos2(line.left() + 30.0, middle - zap.size().y / 2.0), zap, theme.muted);
-    let of = set.line(words.say(EFFORT), Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
-    let mut left = line.left() + 46.0 + of.size().x + 8.0;
-    ui.painter().galley(pos2(line.left() + 46.0, middle - of.size().y / 2.0), of, theme.muted);
-    for (at, level) in levels.all.iter().enumerate() {
-        let on = levels.at == Some(at);
-        let name = words.level(level);
-        let said = set.line(name, Theme::text(Face::Medium, TEXT_META, theme.foreground), f32::INFINITY);
-        let place = Rect::from_min_size(pos2(left, middle - half), vec2(said.size().x + 2.0 * air, 2.0 * half));
-        left = place.right() + 2.0;
-        if on {
-            ui.painter().rect_filled(place, RADIUS_MD, theme.accent_soft);
-        }
-        if press(ui, ui.scope_id().with(("level", at)), place, name, Look::Bare, theme).clicked() {
-            orders.push(Order::Choose(Choice { effort: Some(level.id.clone()), ..choice.clone() }));
-        }
-        ui.painter().galley(place.center() - said.size() / 2.0, said, theme.foreground);
     }
 }
 

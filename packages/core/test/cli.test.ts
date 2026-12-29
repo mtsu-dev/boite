@@ -354,6 +354,13 @@ test('a mochi is free to act from its own thread: it reaches threads, asks, draw
   }
 });
 
+test('a question keeps its line breaks, from the command to what it reads back', async () => {
+  const text = 'Which bike?\n\nThere are **2** left:\n1. The red one\n2. The blue one';
+  await (await harness.connect()).call('turns.start', { threadId, prompt: 'hello [sleep:500]' });
+  expect((await boite(['ask', text])).code).toBe(0);
+  expect((await boite(['ask', 'list'])).out).toContain(text);
+});
+
 describe('usage', () => {
   test('a bare call and a bad flag exit 2, help exits 0', async () => {
     const bare = await boite([]);

@@ -6,6 +6,7 @@
   import { exactTime } from '../../lib/format';
   import { secureId } from '../../lib/secure-id';
   import { fill, strings } from '../../lib/strings';
+  import EffortSlider from '../EffortSlider.svelte';
   import InfoTip from '../InfoTip.svelte';
   import ModelPicker from '../ModelPicker.svelte';
   let { store, scope, project }: { store: Store; scope: SharedProjectScope; project: SharedProjectView } = $props();
@@ -71,7 +72,13 @@
     {#if store.owner}
       <label class="row"><span>{strings.shared.reviewer}<InfoTip topic={strings.shared.reviewer} text={strings.shared.reviewTip} /></span><input type="checkbox" role="switch" aria-label={strings.shared.reviewer} checked={config.enabled} disabled={busy || !choice} data-testid="shared-review-consent"
         onchange={e => void review(e.currentTarget.checked && choice ? {enabled: true, providerId: choice.providerId, accountId: choice.accountId, model: choice.model, effort: choice.effort, revokeOnViolation: false} : {enabled: false})} /></label>
-      {#if choice}<ModelPicker {store} {choice} disabled={busy} onpick={pick} />{/if}
+      {#if choice}
+        {@const effort = store.modelOf(choice)?.effort}
+        <div class="reviewer">
+          <ModelPicker {store} {choice} disabled={busy} onpick={patch => pick({ effort: null, ...patch })} />
+          {#if effort?.levels.length}<EffortSlider levels={effort.levels} active={choice.effort ?? effort.default ?? null} disabled={busy} onpick={id => pick({effort: id})} />{/if}
+        </div>
+      {/if}
       {#if config.enabled}<label class="row"><span>{strings.shared.autoRevoke}</span><input type="checkbox" role="switch" checked={config.revokeOnViolation} disabled={busy} data-testid="shared-review-revoke" onchange={e => { if (config.enabled) void review({...config, revokeOnViolation: e.currentTarget.checked}); }} /></label>{/if}
       <details class="disclosure"><summary>{strings.shared.exceptions}</summary>
         <ul>{#each overrides.filter(o => !o.revokedAt) as override (override.id)}<li data-testid="shared-override"><span>{override.path} · {override.reason} · {exactTime(override.expiresAt)}</span><button type="button" class="ghost small" disabled={busy} onclick={() => void revoke(override.id)}>{strings.shared.revokeException}</button></li>{/each}</ul>
@@ -98,6 +105,7 @@
   .summary, small { color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.5; }
   summary { padding: 8px 0; cursor: pointer; font-size: var(--text-sm); }
   .row, .row > span { display: flex; align-items: center; gap: 8px; } .row { justify-content: space-between; padding-block: 8px; font-size: var(--text-sm); }
+  .reviewer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   form, form label { display: grid; gap: 8px; font-size: var(--text-sm); } form { margin-block: 12px; } form input { width: 100%; }
   form label.check { display: flex; align-items: center; } .check input { width: auto; } form button { justify-self: start; }
   ul { list-style: none; padding: 0; margin: 8px 0; } li { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; padding-block: 8px; border-top: 1px solid var(--color-border); font-size: var(--text-xs); overflow-wrap: anywhere; } small { display: block; }

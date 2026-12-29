@@ -4,6 +4,7 @@ import { projectName } from './format';
 import { fill, strings } from './strings';
 import { describeTool, permissionSentence } from './tool-summary';
 import { allowedOnItsCard } from './permission-choice';
+import { questionHead } from './question-text';
 
 /**
  * Activity, as triage: what needs the user (asks, permissions, failures to
@@ -92,7 +93,7 @@ export function feedQuestion(owner: Pick<Requests, 'pendingQuestions'>, threadId
 /** Why the thread waits on the user, in a few words, and since when; null when its request is not known here. */
 function waitingReason(owner: Requests, thread: ThreadSummary): { text: string; since: number } | null {
   const question = owner.pendingQuestions.find(q => q.threadId === thread.id);
-  if (question) return { text: question.text.trim().split('\n')[0]!.trim(), since: question.createdAt };
+  if (question) return { text: questionHead(question.text), since: question.createdAt };
   const permission = owner.pendingPermissions.find(p => p.threadId === thread.id);
   if (permission) {
     // A command reads whole under its row (`feedOperation`); the line only says what is asked.

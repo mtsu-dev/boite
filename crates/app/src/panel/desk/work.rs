@@ -21,7 +21,7 @@ use api::{
     Time,
     mochis::{Checks, Origin, PullState, PutOnDesk, Watch, WatchParams, WatchState, WatchedPull, Who},
     notebooks::{Item, ItemState},
-    questions::{Answer, AnswerParams, QuestionAnswer},
+    questions::{Answer, AnswerParams, QuestionAnswer, told},
     threads::ThreadStatus,
 };
 use egui::{Align2, Color32, Galley, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
@@ -238,12 +238,14 @@ fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
     if let Some(asked) = &watch.question {
         let mut format = Theme::text(Face::Text, TEXT_META, theme.foreground);
         format.line_height = Some(TEXT_META * 1.5);
-        let text = set.text(&asked.text, format, right - TEXT);
+        let answers: Vec<_> =
+            answers(view, watch).into_iter().filter_map(|(name, order)| Some((name, there(order)?))).collect();
+        // Who answers from here reads all of it.
+        let text = if answers.is_empty() { told::head(&asked.text) } else { asked.text.clone() };
+        let text = set.text(text, format, right - TEXT);
         let tall = text.size().y;
         said.text(pos2(TEXT, bottom + GAP), text);
         bottom += GAP + tall;
-        let answers: Vec<_> =
-            answers(view, watch).into_iter().filter_map(|(name, order)| Some((name, there(order)?))).collect();
         if !answers.is_empty() {
             bottom = options(&mut said, set, answers, (bottom + 8.0, right));
         }

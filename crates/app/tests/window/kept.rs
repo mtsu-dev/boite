@@ -36,6 +36,8 @@ fn a_page_opens_as_any_other_file() {
     core.conversation("What it built", "/run boite attach bikes.html\nHere it is.");
     let mut window = core.window();
     window.click("What it built");
+    // The end of the turn draws its files again, somewhere else.
+    window.see("Worked for");
     let home = env::home_dir().unwrap();
     let saved = home.join("Downloads/bikes.html");
     for times in 1..=2 {
@@ -52,6 +54,7 @@ fn a_page_opens_as_any_other_file() {
         fs::write(core.folder.join("site/wheels.html"), "<title>Wheels</title>Two").unwrap();
         core.conversation("What it drew", "/run boite view wheels.html\nHere it is.");
         window.click("What it drew");
+        window.see("Worked for");
         window.finds_button("Wheels", vec2(-20.0, 20.0));
         window.until("the page, saved", |_| home.join("Downloads/wheels.html").exists());
     }
@@ -128,10 +131,15 @@ impl Road {
 impl Window<'_> {
     /// Goes up a page at a time until that is so.
     fn climb(&mut self, what: &str, done: impl Fn(&Window) -> bool) {
+        self.pages_until(Key::PageUp, what, done);
+    }
+
+    /// Goes a page at a time, up or down by that key, until that is so.
+    pub(super) fn pages_until(&mut self, key: Key, what: &str, done: impl Fn(&Window) -> bool) {
         let start = Instant::now();
         while !done(self) {
             assert!(start.elapsed() < STUCK, "never seen: {what}, in {:#?}", self.harness.root());
-            self.key(Modifiers::NONE, Key::PageUp);
+            self.key(Modifiers::NONE, key);
             let _ = self.woken.recv_timeout(Duration::from_millis(50));
             self.harness.step();
         }

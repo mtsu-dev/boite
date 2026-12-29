@@ -217,7 +217,7 @@ fn ways(ui: &Ui, view: &View, place: Rect, orders: &mut Vec<Order>) -> f32 {
     let left = limits::gauge(ui, view, gear.left_center() - vec2(2.0, 0.0), orders);
     let has_whip = whip::button(ui, view.set, view.store.whip, pos2(left - 18.0, gear.center().y), orders);
     let left = if has_whip { left - 34.0 } else { left };
-    let has_news = updates::show(ui, view, pos2(left - 18.0, gear.center().y), orders);
+    let has_news = updates::show(ui, view, pos2(left - 18.0, gear.center().y), true, orders);
     if has_news { left - 36.0 } else { left }
 }
 
@@ -230,7 +230,7 @@ pub fn above(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) -> f32 {
         orders.push(to_activity(view));
     }
     let next = place.center() - vec2(TALL + 2.0, 0.0);
-    if updates::show(ui, view, next, orders) { next.x - TALL - 2.0 } else { next.x }
+    if updates::show(ui, view, next, false, orders) { next.x - TALL - 2.0 } else { next.x }
 }
 
 fn to_activity(view: &View) -> Order {

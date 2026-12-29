@@ -28,6 +28,7 @@ use api::{
     Empty, ProjectId, ThreadId,
     composer::Queued,
     group::{Get, Group, Machine},
+    threads::CreateParams,
 };
 use egui::{Context, Event, PointerButton};
 use std::{collections::HashSet, iter::once, mem, path::Path};
@@ -54,6 +55,7 @@ pub struct Side {
     pages: Pages,
     sheet: Option<Sheet>,
     early: Vec<(Shown, Box<Queued>, bool)>,
+    cut: Vec<(Shown, Box<Queued>, Box<CreateParams>)>,
     stays: HashSet<String>,
     looks: Looks,
     known: Known,
@@ -130,7 +132,8 @@ impl Side {
         let file = standing::unsent(home, (self.seat, &self.store.core));
         self.composer.hold(ctx, now, (&self.link, !self.store.connected), file);
         self.store.shells.sweep();
-        self.composer.keep(ctx, &self.link, Shown::Nothing);
+        self.composer.keep(ctx, (&self.link, self.store.connected), Shown::Nothing);
+        self.composer.drafts.prepare(&self.link, &self.store, Shown::Nothing);
         self.composer.tend(ctx, &self.link, Shown::Nothing);
     }
 }
@@ -219,6 +222,7 @@ impl App {
         mem::swap(&mut self.pages, &mut side.pages);
         mem::swap(&mut self.sheet, &mut side.sheet);
         mem::swap(&mut self.early, &mut side.early);
+        mem::swap(&mut self.cut, &mut side.cut);
         mem::swap(&mut self.stays, &mut side.stays);
         mem::swap(&mut self.looks, &mut side.looks);
         mem::swap(&mut self.notices.known, &mut side.known);
@@ -316,7 +320,7 @@ impl App {
         let mut composer = Composer::default();
         let own = far::folder(&self.folder, &machine.core_id);
         composer.drafts = own.as_deref().map_or_else(Drafts::default, Drafts::new);
-        standing::recall(&link, &self.folder, (Seat(self.hub.last), &machine.core_id));
+        standing::recall(&link, &self.folder, (Seat(self.hub.last), &machine.core_id), &composer.drafts);
         let store = Store {
             core: machine.core_id.clone(),
             machine: machine.name.clone(),
@@ -338,6 +342,7 @@ impl App {
             pages: Pages::default(),
             sheet: None,
             early: Vec::new(),
+            cut: Vec::new(),
             stays: HashSet::new(),
             looks: Looks::default(),
             known: Known::default(),

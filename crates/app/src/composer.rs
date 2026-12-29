@@ -24,9 +24,10 @@ pub use mention::{DROP, offer, takes};
 use crate::{
     app::{Order, Shown, View},
     aside::Aside,
-    asks::answers,
+    asks::{self, answers},
     chip, choices,
     context::{self, shape::Seen},
+    cut,
     drafts::{Drafts, Instead, Written},
     files::{self},
     models::Picker,
@@ -117,9 +118,10 @@ pub struct Composer {
     over: f32,
 }
 
-/// The box of a new conversation has more air around it, and grows down. On a phone it stays at the foot.
+/// The box of a new conversation has more air around it, and grows down, until its first prompt is sent. On a phone it
+/// stays at the foot.
 fn tall(view: &View) -> bool {
-    !matches!(view.shown, Shown::Thread(_)) && !phone::is_on(view.set.ctx)
+    !matches!(view.shown, Shown::Thread(_)) && view.store.going.is_empty() && !phone::is_on(view.set.ctx)
 }
 
 /// Where the parts of the box are.
@@ -228,7 +230,7 @@ impl Composer {
         }
         self.drafts.of(shown).private = view.is_private();
         let answers = asked.and_then(Request::question).is_some();
-        let mut pager = 0.0;
+        let (mut pager, mut body) = (0.0, None);
         let card = thread.zip(over).and_then(|(thread, over)| Some((thread, over, over.question()?)));
         let deck = card.map(|(thread, over, question)| {
             let mut sheet = asked::pager(set, store, (thread, over), area.width());
@@ -236,7 +238,9 @@ impl Composer {
             let replaces = self.drafts.get(shown).is_some_and(|written| written.instead.is_some());
             let picked = self.asked.picked(question.id);
             let state = deck::State { picked, folded: self.is_folded(thread), answers, replaces };
-            sheet.place(&deck::card(view, question, &state, area.width()), vec2(0.0, pager));
+            let (card, under) = deck::card(view, question, &state, area.width());
+            sheet.place(&card, vec2(0.0, pager));
+            body = under;
             sheet
         });
         let open = store.open.as_ref().filter(|open| Shown::Thread(open.thread) == shown);
@@ -291,6 +295,13 @@ impl Composer {
         let from = rect.min + vec2(0.0, pager);
         if let Some((thread, _, question)) = card {
             self.card = Some(rect.with_max_y(rect.top() + deck_tall));
+            if let Some(asks::Body { sheet, room }) = body {
+                let room = room.translate(from.to_vec2());
+                if above::unfolded(ui, &format!("body {}", question.id), &sheet, room, orders) {
+                    cut::foot(ui, room, theme.seen(ui.ctx(), Ground::Box, room.left_bottom()));
+                }
+            }
+            // Over what is scrolled, which begins beside it.
             self.fold(ui, view, (thread, question, answers), (from, rect.width()));
         }
         if under > 0.0 {

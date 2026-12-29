@@ -55,6 +55,11 @@ impl Written {
         isolated
     }
 
+    /// What was sent from a conversation that is not there yet.
+    pub(super) fn starting(&self) -> impl Iterator<Item = &Queued> {
+        self.early.iter().map(|early| &early.item)
+    }
+
     /// It could not be made: the prompt is here again, with what its conversation was to begin with.
     pub fn not_begun(&mut self, item: Queued) {
         if let Some(On { choice, worktree }) = self.take_early(&item.id).and_then(|early| early.on) {

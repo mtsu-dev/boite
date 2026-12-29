@@ -6,6 +6,7 @@
   import { ago, exactTime } from '../../lib/format';
   import type { Store } from '../../lib/store.svelte';
   import { fill, strings } from '../../lib/strings';
+  import { questionHead } from '../../lib/question-text';
   import Elapsed from '../Elapsed.svelte';
   import Spinner from '../Spinner.svelte';
   import ProjectTile from '../ProjectTile.svelte';
@@ -90,7 +91,8 @@
     {/if}
     {#if watch.question}
       <div class="desk-question" data-testid="desk-question">
-        <p>{watch.question.text}</p>
+        <!-- Who answers from here reads all of it. -->
+        <p>{onanswer && watch.question.options.length ? watch.question.text : questionHead(watch.question.text)}</p>
         {#if onanswer && watch.question.options.length}
           <div class="desk-options">
             {#each watch.question.options as option (option)}

@@ -127,6 +127,8 @@ fn one_that_is_sent_while_the_core_is_away_begins_once_that_is_back() {
     let road = Road::of(&core);
     let mut window = core.window();
     window.see("Project: site");
+    // What it begins with is known.
+    window.see("Model: Echo");
     road.part();
     window.see("Looking for Boite");
     throw(&mut window, &core, "plan.txt");
@@ -154,6 +156,8 @@ fn one_that_begins_while_another_is_on_screen_keeps_what_was_written_since() {
     let road = Road::of(&core);
     let mut window = core.window();
     window.see("Project: site");
+    // What it begins with is known.
+    window.see("Model: Echo");
     road.part();
     window.see("Looking for Boite");
     types(&mut window, "Begin with this");

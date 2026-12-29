@@ -73,6 +73,7 @@ impl App {
         self.panel.rest(is_hidden);
         if is_hidden {
             self.composer.cover(&self.link);
+            self.composer.drafts.prepare(&self.link, &self.store, Shown::Nothing);
             self.pages.voice.input.stop();
         }
         self.grant_all(ctx);
@@ -144,6 +145,10 @@ impl App {
         self.keys(ui, &set, &mut orders);
         self.store.look_at(self.shown);
         self.store.unsent = self.composer.drafts.unsent();
+        // While the core is away, what was sent to a conversation waits over the box.
+        let goes = self.store.connected || self.shown.thread().is_none();
+        self.store.going =
+            if goes { self.composer.drafts.going(self.shown, self.store.open.as_ref()) } else { Vec::new() };
         self.store.drafts = self.composer.drafts.entries();
         self.store.people.beside = self.sidebar.kept.contacts;
         self.before_beside();
@@ -176,7 +181,8 @@ impl App {
             self.obey(&ctx, order);
             ctx.request_repaint();
         }
-        self.composer.keep(&ctx, &self.link, self.shown);
+        self.composer.keep(&ctx, (&self.link, self.store.connected), self.shown);
+        self.composer.drafts.prepare(&self.link, &self.store, self.shown);
         self.settle_carried(&ctx);
         let zoom = ctx.zoom_factor();
         self.place = ctx.input(|input| Place::now(self.place, input.viewport(), zoom));
@@ -337,7 +343,11 @@ impl App {
             Shown::Nothing | Shown::Draft(_) | Shown::Unsent(_) => {
                 self.regions.push((Region::Box, page));
                 let page = page.with_min_y(page.top() + tabs::show(ui, view, page, orders));
-                home::show(ui, view, page, (&mut self.composer, &mut self.backdrop), orders);
+                if view.store.going.is_empty() {
+                    home::show(ui, view, page, (&mut self.composer, &mut self.backdrop), orders);
+                } else {
+                    conversation(ui, view, page, (&mut self.timeline, &mut self.composer), orders);
+                }
             }
             Shown::Thread(_) if place.covers() => {}
             Shown::Thread(_) => {
@@ -461,8 +471,8 @@ fn conversation(
     let place = Rect::from_min_max(page.min + vec2(1.0, 1.0), above);
     ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("timeline"), |ui| {
         ui.set_clip_rect(ui.clip_rect().intersect(place));
-        if view.store.open.is_none() {
-            timeline.wait(ui, view.set, view.shown);
+        if view.shown.thread().is_none() || view.store.open.is_none() {
+            return timeline.wait(ui, view.set, view.store, view.shown, orders);
         }
         timeline.show(ui, view.set, view.store, orders);
     });

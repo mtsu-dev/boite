@@ -5,7 +5,7 @@ use super::{App, HOME, Seat, Shown};
 use crate::{
     composer::Composer,
     desk::far,
-    drafts,
+    drafts::Drafts,
     kept::{copy::Copy, talks},
     link::Link,
     store::{Change, News},
@@ -29,15 +29,16 @@ pub(super) fn unsent(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf>
 }
 
 /// Reads its list, and what was written there.
-pub(super) fn recall(link: &Link, home: &Path, of: (Seat, &str)) {
+pub(super) fn recall(link: &Link, home: &Path, of: (Seat, &str), drafts: &Drafts) {
     if let Some(from) = folder(home, of) {
         link.later(move || async move {
             Copy::read(&from).await.map_or(News::Inside, |copy| Change::Copy(copy.into()).into())
         });
     }
     let Some(file) = unsent(home, of) else { return };
+    let left = drafts.left();
     link.later(move || async move {
-        let held = drafts::read(&file).await;
+        let held = left.read(&file).await;
         if held.is_empty() { News::Inside } else { News::Held(held) }
     });
 }

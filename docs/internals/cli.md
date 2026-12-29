@@ -1063,7 +1063,15 @@ reads one of them. `ask help` shows usage.
 A core restart keeps it too: an open card is read back from the journal at
 startup, for as long as events are kept (30 days).
 Each extra argument is an option label; with none the question takes free
-text, and `--multiple` lets the user pick several. `--open <url>` adds an Open
+text, and `--multiple` lets the user pick several.
+The first line of the question is its title; the lines under it show below the
+title as Markdown, steps as `1.` lines. A question written in one run is cut
+after its first sentence, or after the question that closely follows it, and
+"1) ... 2) ..." in it becomes a list, on the card alone: the core keeps the
+text, and what an agent reads back is whole. Where a question is told in a line
+(a folded card, a list, a notification) only the title shows; Activity keeps all
+of it, with Show all. `crates/api/src/questions/told.rs` and
+`packages/ui/src/lib/question-text.ts` hold that cut, on one table of cases. `--open <url>` adds an Open
 button for a page the user must sign in to (docs/internals/browser.md). The answer reaches the agent
 as a message that quotes the question, `> question` then the answer: steered
 into the running turn when the agent takes steering (including Codex, pi,

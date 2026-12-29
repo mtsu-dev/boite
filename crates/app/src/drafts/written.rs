@@ -2,6 +2,7 @@
 
 use super::{
     early::Early,
+    going::Went,
     instead::Instead,
     queue::{failed, ids},
     undone::Past,
@@ -57,8 +58,8 @@ pub struct Written {
     pub(super) early: Vec<Early>,
     /// Sent, and not in what the core has yet.
     pub(super) leaving: Vec<Queued>,
-    /// How many of them are on their way to it.
-    pub(super) gone: usize,
+    /// Those of them that begin a turn, for as long as they do not show in the conversation.
+    pub(super) went: Vec<Went>,
     /// The one that goes in the place of what runs.
     pub(super) now: Option<String>,
     /// The record this was last the same as.
@@ -74,8 +75,10 @@ pub struct Written {
     pub(super) began: i64,
     /// Its files leave no trace either.
     pub private: bool,
-    /// What is on its way to the core.
+    /// What is on its way to the core. One that is asked for as the core goes away may wait for the next connection.
     pub(super) sent: Option<Input>,
+    /// What left for the core before that went away: nobody knows whether it has it.
+    pub(super) lost: Vec<Input>,
     /// Why the core would not keep it the last time.
     pub(super) refused: Option<String>,
     /// An answer took what was here: the core gives its files only as long as they are written down.
@@ -122,8 +125,13 @@ impl Written {
         self.wrote.map_or(0.0, |wrote| (wrote + REST - now).max(0.0))
     }
 
-    /// Nothing is written here, and nothing waits.
+    /// Nothing is written here, and nothing waits, nor shows as what its conversation begins with.
     pub fn is_vacant(&self) -> bool {
+        self.is_blank() && self.early.is_empty()
+    }
+
+    /// Nothing is written here, and nothing waits.
+    pub(super) fn is_blank(&self) -> bool {
         self.is_empty() && self.is_free()
     }
 
@@ -144,12 +152,6 @@ impl Written {
 
     pub fn is_empty(&self) -> bool {
         self.text.trim().is_empty() && self.files.is_empty() && self.points.pins().next().is_none()
-    }
-
-    /// What waits, in its order. While an agent is at work or the core away, also what that has yet to hear of, which is
-    /// `late`: over a slow link that is seconds, in which it would be nowhere.
-    pub fn waits(&self, late: bool) -> Vec<&Queued> {
-        self.queued.iter().chain(self.leaving.iter().filter(|_| late)).collect()
     }
 
     /// Whether nothing waits here and nothing is replaced.
@@ -532,7 +534,7 @@ impl Written {
             (self.input().unwrap_or(&empty), record.value.as_ref().map_or(&empty, |value| &value.input));
         // What this window wrote down comes back, and the box may have been emptied since: that is the last word.
         let own = |sent: &&Input| sent.text == now.text && names(&sent.attachments) == names(&now.attachments);
-        let own = self.sent.as_ref().filter(own);
+        let own = self.sent.iter().chain(&self.lost).find(own);
         let (was, mine) = (own.unwrap_or(before), own.is_some());
         let (as_it_was, untouched) = (now.text == was.text, self.text == was.text);
         let same_points = points::values(self.points.all()) == points::values(&points::read(&was.more));
@@ -568,7 +570,7 @@ impl Written {
             whole
         };
         // The core heard of these before it went away, and nobody heard that it had.
-        if self.sent.is_none() {
+        if self.sent.is_none() || !self.lost.is_empty() {
             let heard = ids(&now.queued);
             self.leaving.retain(|item| !heard.contains(&&*item.id));
         }
@@ -591,6 +593,7 @@ impl Written {
             (began, own) => began.map_or(own, |began| began.min(own)),
         };
         self.base = Some(record);
+        self.lost.clear();
     }
 
     /// The whole of what the core is to keep. A box that is empty is nothing.

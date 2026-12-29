@@ -1017,51 +1017,23 @@ test('opened from the message box on the favorites, which have no search field, 
   expect(query('[data-testid=composer-picker]').getAttribute('aria-expanded')).toBe('false');
 });
 
-test('a level picked on a thread keeps the focus in the picker while it applies, so Escape still closes it', async () => {
-  await mountAt('recent');
-  const thread = store.openThread!;
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  const update = store.update.bind(store);
-  vi.spyOn(store, 'update').mockImplementation(async (...args) => { await held; return update(...args); });
-  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
-  await waitFor(() => document.querySelector('[data-testid=model-levels] [data-level]') !== null);
-  const levels = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=model-levels] [data-level]')];
-  const other = levels.find(button => button.getAttribute('aria-pressed') !== 'true')!;
-  other.focus();
-  other.click();
-  flushSync();
-  // The pick shows at once while the thread saves it: the level stays live and keeps the focus, never the page.
-  await waitFor(() => other.getAttribute('aria-pressed') === 'true');
-  expect([other.disabled, document.activeElement === other]).toEqual([false, true]);
-  release();
-  await waitFor(() => store.openThread?.effort === other.dataset['level']);
-  expect(store.openThread?.id).toBe(thread.id);
-  expect(document.activeElement).toBe(other);
-  key(other, 'Escape');
-  expect(query('[data-testid=composer-picker]').getAttribute('aria-expanded')).toBe('false');
-});
-
-test('the current model shows its effort levels under its row: a pick sets the effort and keeps the picker open', async () => {
+test('one click takes a model and closes the picker, which has no level of effort to choose', async () => {
   await mountAt('recent');
   document.querySelector<HTMLButtonElement>('[data-testid=new-thread]')!.click();
   await waitFor(() => store.draft !== null);
-  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
-  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
   const choice = store.draftChoice ?? store.defaultChoice()!;
-  document.querySelector<HTMLButtonElement>(`[data-testid=composer-picker-menu] [data-provider=${choice.providerId}]`)?.click();
-  await waitFor(() => document.querySelector('[data-testid=model-levels], [data-testid=model-levels-none]') !== null);
-  const current = store.modelOf(choice)!;
-  expect(current.effort?.levels.length).toBeGreaterThan(1);
-  const levels = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=model-levels] [data-level]')];
-  expect(levels.map(button => button.dataset['level'])).toEqual(current.effort!.levels.map(level => level.id));
-  const other = current.effort!.levels.find(level => level.id !== (choice.effort ?? current.effort!.default))!;
-  levels.find(button => button.dataset['level'] === other.id)!.click();
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
+  query<HTMLButtonElement>(`[data-testid=composer-picker-menu] [data-provider=${choice.providerId}]`).click();
+  const others = () => document.querySelectorAll<HTMLButtonElement>('[data-testid=composer-picker-menu] [data-model]:not([aria-current])');
+  await waitFor(() => others().length > 0);
+  const other = others()[0]!;
+  // The model in use has levels, named on its row as on any other and set from the control beside the picker.
+  expect(store.modelOf(choice)!.effort?.levels.length).toBeGreaterThan(1);
+  expect(query<HTMLElement>('[data-model][aria-current=true] [data-testid=model-levels-mark]').title).toContain(', ');
+  expect(document.querySelector('[data-testid=composer-picker-menu] [data-level]')).toBeNull();
+  other.click();
   flushSync();
-  await waitFor(() => store.draftChoice?.effort === other.id);
-  expect(document.querySelector('[data-testid=composer-picker]')!.getAttribute('aria-expanded')).toBe('true');
-  await waitFor(() => document.querySelector(`[data-testid=model-levels] [data-level="${other.id}"]`)?.getAttribute('aria-pressed') === 'true');
-  // Another model with levels names them on its row.
-  const marked = document.querySelector<HTMLElement>('[data-testid=composer-picker-menu] [data-model] [data-testid=model-levels-mark]');
-  if (marked) expect(marked.title).toContain(', ');
+  await waitFor(() => store.draftChoice?.model === other.dataset['model']);
+  expect(query('[data-testid=composer-picker]').getAttribute('aria-expanded')).toBe('false');
 });

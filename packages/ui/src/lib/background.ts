@@ -1,5 +1,6 @@
 import { rowAsks, threadActive, threadState, type BackgroundTask, type PermissionRequest, type QuestionRequest, type RowSource, type ThreadSummary, type WorkingChildren } from '@boite/contracts';
 import { pullRequestWait, watchDetails, watchStatus } from './pull-request-watch';
+import { questionHead } from './question-text';
 import { fill, strings } from './strings';
 
 /** `1 shell still running`, `2 shells, 1 monitor still running`; empty for no task. */
@@ -29,7 +30,7 @@ type Requests = { pendingQuestions: QuestionRequest[]; pendingPermissions: Permi
 export function pendingWait(store: Requests, threadId: string | null | undefined): { what: string; since: number } | null {
   if (!threadId) return null;
   const question = store.pendingQuestions.find(request => request.threadId === threadId);
-  if (question) return { what: question.text.split('\n')[0]!.trim(), since: question.createdAt };
+  if (question) return { what: questionHead(question.text), since: question.createdAt };
   const permission = store.pendingPermissions.find(request => request.threadId === threadId);
   return permission ? { what: permission.description ?? permission.toolName, since: permission.createdAt } : null;
 }

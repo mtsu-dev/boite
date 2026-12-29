@@ -1,6 +1,7 @@
 import { SvelteSet } from 'svelte/reactivity';
 import type { PermissionAlways } from '../permission-choice';
 import { RpcErrorCode, requestExcerpt, requestKind, type Attachment, type PermissionRequest, type QuestionRequest, type RequestId, type SecretHeld, type SecretRequest, type Thread, type ThreadId, type ThreadSummary } from '@boite/contracts';
+import { questionHead } from '../question-text';
 import { mergeRequests, requestsOf, type RequestScope } from '../requests';
 import { needsUser } from '../thread-state';
 import type { StoreContext } from './context';
@@ -82,7 +83,9 @@ export class Requests {
 
   /** One notice per request, whichever way this page learnt of it. */
   announce(request: PermissionRequest | QuestionRequest): void {
-    this.ctx.layout.notify(requestKind(request), request.threadId, requestExcerpt(request) || null, 'request-' + request.id, request.id);
+    // Of a question, only what it asks: a notification has no room for what explains it.
+    const told = 'text' in request ? { text: questionHead(request.text) } : request;
+    this.ctx.layout.notify(requestKind(request), request.threadId, requestExcerpt(told) || null, 'request-' + request.id, request.id);
   }
 
   /**

@@ -1,6 +1,6 @@
 //! What follows the last message of a conversation.
 
-use super::{APART, GAP, IN, NAME, Scene, marker, opener::at_work, went};
+use super::{APART, GAP, IN, NAME, Scene, going, marker, opener::at_work, went};
 use crate::{
     agents,
     app::Order,
@@ -31,6 +31,10 @@ pub fn tail(scene: &Scene, phase: Option<&str>) -> Sheet {
     let Scene { set, store, open, width, .. } = *scene;
     let mut sheet = Sheet::default();
     agents::put(scene, open.messages.len(), &mut sheet, (GAP, APART));
+    if !store.going.is_empty() {
+        let top = sheet.size.y;
+        sheet.place(&going(set, &store.going, (width, scene.wave), false), vec2(0.0, top));
+    }
     if !scene.wave {
         at_work(scene, phase, &mut sheet);
     }

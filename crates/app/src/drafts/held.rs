@@ -56,10 +56,28 @@ pub(super) struct Mark {
 struct Shared {
     /// The last one did not go through.
     lost: AtomicBool,
+    /// What the window before this one left there is being read.
+    reading: AtomicBool,
     /// What was read there, which is this window's from then on.
     read: Mutex<Vec<Key>>,
     /// Which was the last, and the boxes that this window has there. One at a time writes.
     last: tokio::sync::Mutex<(u64, Vec<Key>)>,
+}
+
+/// What the window before this one left, to be read. This one writes nothing there before that is done: on a slow disk it
+/// would take its own for that of the other, and put what was sent since back in the box.
+pub struct Left(Arc<Shared>);
+
+impl Left {
+    pub async fn read(self, file: &Path) -> Vec<Held> {
+        read(file).await
+    }
+}
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.reading.store(false, Relaxed);
+    }
 }
 
 /// All that this window has to write down.
@@ -104,7 +122,7 @@ async fn list(file: &Path) -> io::Result<Vec<Held>> {
 }
 
 /// What a file holds, with the files of each box.
-pub async fn read(file: &Path) -> Vec<Held> {
+async fn read(file: &Path) -> Vec<Held> {
     let mut all = list(file).await.unwrap_or_default();
     for waiting in all.iter_mut().flat_map(|one| &mut one.files) {
         waiting.bytes = vault::read(&bytes(file, &waiting.kept)).await.ok().flatten();
@@ -198,7 +216,7 @@ impl Written {
             .as_ref()
             .and_then(|record| record.value.as_ref())
             .map_or_else(String::new, |value| value.input.text.clone());
-        if self.base.is_none() && self.is_vacant() {
+        if self.base.is_none() && self.is_blank() {
             self.queued = input.map_or_else(Vec::new, |input| input.queued.clone());
             (self.choice, self.worktree) = (Self::chosen(Some(&own)), Self::isolated(Some(&own)));
             self.base = base;
@@ -230,6 +248,13 @@ impl Written {
 }
 
 impl Drafts {
+    /// What is there of the window before this one.
+    pub fn left(&self) -> Left {
+        let file = &self.kept_here.file;
+        file.reading.store(true, Relaxed);
+        Left(file.clone())
+    }
+
     /// What to write down now, or in how many seconds that is. Nothing is there to be written while the core hears of all
     /// of it as it is written.
     pub fn holds(&mut self, now: f64, is_away: bool) -> Result<Keep, Option<f64>> {
@@ -250,6 +275,10 @@ impl Drafts {
         let due = *self.kept_here.due.get_or_insert(now + SOON);
         if now < due {
             return Err(Some(due - now));
+        }
+        // The window that goes has no other time for it.
+        if self.kept_here.file.reading.load(Relaxed) && now < f64::MAX {
+            return Err(Some(SOON));
         }
         let held = self.boxes.iter().filter(counts).filter_map(|(shown, written)| written.held(*shown)).collect();
         let mark = &mut self.kept_here;
@@ -354,6 +383,24 @@ mod tests {
         assert!(wait(keep(&Arc::default(), 1, &[one("a", 1)]).write(&file)));
         assert_eq!(there(&file), [("a".into(), 1)]);
         assert_eq!(fs::read_to_string(folder.join("unsent.unread.json")).unwrap(), "[{\"of\":\"a later version\"}]");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A message that was sent while the core was away left once it was back, and was in the box again too.
+    #[test]
+    fn a_window_does_not_take_its_own_for_what_the_one_before_left() {
+        let folder = folder("left");
+        let file = folder.join("unsent.json");
+        let mut drafts = Drafts::default();
+        let left = drafts.left();
+        let written = drafts.of(Shown::Thread(api::ThreadId::new()));
+        written.text = "Begin with this".into();
+        written.typed(0.0);
+        assert_eq!(drafts.holds(0.0, true).err(), Some(Some(SOON)));
+        assert_eq!(drafts.holds(1.0, true).err(), Some(Some(SOON)), "it is still being read");
+        assert!(wait(left.read(&file)).is_empty());
+        assert!(wait(drafts.holds(2.0, true).ok().unwrap().write(&file)));
+        assert_eq!(there(&file).len(), 1);
         fs::remove_dir_all(folder).unwrap();
     }
 

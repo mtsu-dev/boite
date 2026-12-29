@@ -49,7 +49,7 @@ impl Viewer {
             then: Box::new(move |pane, asks| {
                 let Some(pane) = pane.downcast_mut::<Browser>().filter(|pane| pane.run == run) else { return };
                 match shown {
-                    Some((image, page)) => pane.frames(image, page),
+                    Some((image, page)) => pane.frames(image, page, asks),
                     None => pane.again(asks),
                 }
                 let _ = took.send(());
