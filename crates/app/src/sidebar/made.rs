@@ -59,6 +59,7 @@ impl Sidebar {
     pub(super) fn refresh<'a>(&mut self, ui: &Ui, view: &View<'a>, area: Rect) {
         let minute = ui.input(|input| (input.time / 60.0) as u64);
         let held = self.holds(ui, area);
+        self.stays(ui, view, held);
         // Which projects are folded also goes with what is on screen, and with what is written and not sent.
         let parts =
             |store: &Store| (store.version, store.is_told(), store.here, store.unsent.len(), store.drafts.len());
@@ -81,7 +82,7 @@ impl Sidebar {
             let told = |all: &[(Seat, &'a Store)]| {
                 all.iter().filter(|(_, store)| store.is_told()).copied().collect::<Vec<_>>()
             };
-            let mut listing = Listing::of_all(&told(&machines), from.1);
+            let mut listing = Listing::of_all(&told(&machines), from.1, &self.stays.projects);
             if from.1.own_order {
                 listing.sort(
                     &self.kept.order,
@@ -91,11 +92,13 @@ impl Sidebar {
             self.mochis.read(view, &machines, &listing.crews);
             self.listing = if still { listing.held(&self.listing) } else { listing };
             self.known = if from.1.only.is_some() || from.2.is_some() {
-                known(&Listing::of_all(&told(&view.machines.all()), Display { only: None, ..from.1 }))
+                let all = Display { only: None, ..from.1 };
+                known(&Listing::of_all(&told(&view.machines.all()), all, &HashSet::new()))
             } else {
                 known(&self.listing)
             };
             self.name_hands(view);
+            self.keep_cards(view);
             for card in &mut self.listing.idle {
                 card.part = card.rows.is_empty().then_some(Part::Bare);
             }

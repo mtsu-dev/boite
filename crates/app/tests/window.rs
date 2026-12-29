@@ -55,6 +55,8 @@ mod categories;
 mod category;
 #[path = "window/changes.rs"]
 mod changes;
+#[path = "window/clicks.rs"]
+mod clicks;
 #[path = "window/cold.rs"]
 mod cold;
 #[path = "window/comes.rs"]
@@ -380,10 +382,13 @@ impl Core {
         self.runtime.block_on(self.client.call::<accounts::Remove>(&named)).unwrap();
     }
 
-    /// Waits for the end of an answer.
+    /// Waits for the end of an answer, also of one that failed.
+    #[track_caller]
     fn rests(&self, id: ThreadId) {
-        let runs = |thread: &Thread| thread.id == id && thread.status != ThreadStatus::Idle;
-        while self.threads().iter().any(runs) {
+        let ended = |thread: &Thread| matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error);
+        let start = Instant::now();
+        while self.threads().iter().any(|thread| thread.id == id && !ended(thread)) {
+            assert!(start.elapsed() < STUCK, "the answer never ends");
             std::thread::sleep(Duration::from_millis(2));
         }
     }

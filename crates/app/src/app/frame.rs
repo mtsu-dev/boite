@@ -126,6 +126,7 @@ impl App {
         self.store.people.beside = self.sidebar.kept.contacts;
         self.before_beside();
         self.tours();
+        self.sidebar.uses(&ctx);
         self.first_visit(&ctx);
         self.keep_tabs();
         let done = self.sidebar.kept.display.done;

@@ -100,11 +100,14 @@ impl Councils {
         });
     }
 
-    /// Someone who reads the end goes on reading it as more comes. For anyone else nothing moves.
+    /// Someone who reads the end goes on reading it as more comes. For anyone else nothing moves, nor for who waits to
+    /// see their own words come: an answer of another that comes before them would take their place.
     fn take(&mut self, council: Council, mut posts: Vec<Post>) {
         posts.sort_by_key(|post| post.seq);
         let before = self.posts.get(&council.id).map_or(0, Vec::len);
-        if posts.len() > before && self.page.is_at_end() {
+        let sends = self.written.as_ref().is_some_and(|(id, said)| *id == council.id && said.sent.is_some());
+        let waits = sends && self.problem.is_none();
+        if posts.len() > before && !waits && self.page.is_at_end() {
             posts.last().into_iter().for_each(|post| self.page.reach(&post.id));
         }
         self.posts.insert(council.id, posts);
@@ -227,5 +230,45 @@ fn lay(rows: &mut Rows, view: &View, (council, posts): (&Council, Option<&Vec<Po
         None => rows.wait(),
         Some(posts) if posts.is_empty() => rows.none(view.set.words.say(EMPTY)),
         Some(posts) => room::lay(rows, view, (council, posts), bodies),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{from_value, json};
+
+    #[test]
+    fn who_writes_sees_their_words_come_whatever_comes_with_them() {
+        let (id, thread) = (CouncilId::new(), api::ThreadId::new());
+        let council = || -> Council {
+            from_value(json!({
+                "id": id, "request": "Is it good?", "parentThreadId": thread, "salonThreadId": thread, "round": 1,
+                "roundsDone": 0, "status": "running", "members": [], "timeoutMinutes": 5, "note": null,
+                "delivered": false, "roundDeadline": null, "warnings": [], "createdAt": 1, "updatedAt": 1,
+                "finishedAt": null, "version": 1,
+            }))
+            .unwrap()
+        };
+        let post = |id_of: &str, seq: u32| -> Post {
+            from_value(json!({
+                "id": id_of, "councilId": id, "seq": seq, "round": 1, "author": "small", "text": "Yes", "to": null,
+                "inReplyTo": null, "createdAt": 1,
+            }))
+            .unwrap()
+        };
+        let mut room = Councils::default();
+        room.take(council(), vec![post("first", 1)]);
+        assert_eq!(room.page.goal(), Some("first"));
+        room.written = Some((id, Said { text: "Look".into(), sent: Some(("own".into(), "Look".into())) }));
+        room.page.reach("own");
+        room.take(council(), vec![post("first", 1), post("second", 2)]);
+        room.take(council(), vec![post("first", 1), post("second", 2), post("own", 3), post("third", 4)]);
+        assert_eq!(room.page.goal(), Some("own"));
+        // What was refused does not come, and the answers are followed again.
+        room.problem = Some("The council ended".into());
+        let all = [("first", 1), ("second", 2), ("own", 3), ("third", 4), ("fourth", 5)];
+        room.take(council(), all.map(|(id, seq)| post(id, seq)).into());
+        assert_eq!(room.page.goal(), Some("fourth"));
     }
 }

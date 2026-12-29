@@ -38,12 +38,15 @@ fn projects_at_rest_fold_under_what_they_are() {
     window.gone("asleep 0");
     window.click("Inactive · 1");
 
-    // What a person looks at, or wrote in, is not at rest.
+    // What a person looks at stays where they clicked it. Once they wrote in it, it is not at rest.
     window.click("asleep 0");
     window.harness.event(egui::Event::PointerGone);
-    window.gone("Inactive · 1");
+    window.see("Back to the asleep conversations");
+    window.wait();
+    assert!(window.harness.query_by_label("Inactive · 1").is_some());
     window.harness.get_by_role(Role::MultilineTextInput).type_text("Not sent yet");
     window.harness.step();
+    window.gone("Inactive · 1");
     window.click("Asks");
     window.harness.event(egui::Event::PointerGone);
     window.wait();

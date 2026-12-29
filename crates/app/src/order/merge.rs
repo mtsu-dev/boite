@@ -2,7 +2,7 @@
 
 use super::{Card, Display, Listing, Part, Row, shelved, spoken};
 use crate::{app::Seat, store::Store};
-use api::{Time, projects::Category};
+use api::{ProjectId, Time, projects::Category};
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -59,10 +59,10 @@ impl Row {
 
 impl Listing {
     /// What the list shows of these machines.
-    pub fn of_all(machines: &[(Seat, &Store)], display: Display) -> Self {
+    pub fn of_all(machines: &[(Seat, &Store)], display: Display, stay: &HashSet<ProjectId>) -> Self {
         let mut all = Self::default();
         for (seat, store) in machines {
-            let mut one = Self::of(store, display);
+            let mut one = Self::of(store, display, stay);
             if machines.len() == 1 && *seat == Seat::default() {
                 return one.wake();
             }

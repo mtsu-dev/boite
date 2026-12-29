@@ -99,19 +99,18 @@ fn soon(words: &Words, at: Time) -> String {
     }
 }
 
-/// Lays one out, in a card this wide. `rows` are the conversations it hides.
-pub fn lay(view: &View, mochi: &Mochi, wide: f32, rows: &[Row]) -> Head {
+/// Lays one out, in a card this wide. `rows` are the conversations it hides, and `read` how many replies it had when it
+/// was opened: with their room gone what it says would take fewer lines, and all under it would go up.
+pub fn lay(view: &View, mochi: &Mochi, wide: f32, (rows, read): (&[Row], u32)) -> Head {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let id = Id::unique(("mochi", view.seat, mochi.id));
     let mut room = wide - TEXT - 6.0;
-    let unread = match unread(view, mochi) {
-        0 => None,
-        count => {
-            let count = if count > 99 { "99+".into() } else { count.to_string() };
-            Some(set.line(count, Theme::text(Face::Title, TEXT_META, theme.background), 60.0))
-        }
+    let count = |count: u32| {
+        let said = if count > 99 { "99+".into() } else { count.to_string() };
+        (count > 0).then(|| set.line(said, Theme::text(Face::Title, TEXT_META, theme.background), 60.0))
     };
-    room -= unread.as_ref().map_or(0.0, |count| pill(count) + 9.0);
+    let unread = count(unread(view, mochi));
+    room -= unread.clone().or_else(|| count(read)).map_or(0.0, |count| pill(&count) + 9.0);
     let wake = mochi.wake.as_ref().map(|wake| meta(set, soon(words, wake.at), theme.muted));
     let wake = wake.filter(|wake| room - wake.size().x - 9.0 > LEAST);
     room -= wake.as_ref().map_or(0.0, |wake| wake.size().x + 9.0);
