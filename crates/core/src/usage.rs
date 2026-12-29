@@ -22,7 +22,10 @@ use api::{
 };
 use host::task::spawn_blocking;
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 use sums::{Models, Sorted, Sums, Total, add, over, total, used};
 
 pub fn routes(routes: &mut Routes) {
@@ -77,14 +80,34 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.execute(&format!("DELETE FROM turns WHERE {OF}"), [thread]).map(drop)
 }
 
-/// What a conversation and all that work for it cost since a moment.
-pub fn cost_since(app: &App, db: &Db, thread: ThreadId, since: Time) -> Result<f64> {
-    let family = "finished >= ?2 AND thread IN (WITH RECURSIVE family (id) AS (
-        SELECT ?1 UNION SELECT threads.id FROM threads JOIN family ON parent = family.id)
-        SELECT id FROM family UNION ALL SELECT 'out:' || id FROM family)";
-    let (mut models, mut sums, prices) = (Models::default(), Sorted::new(), prices::known(app));
-    over(db, family, (thread, since), |turn| add(&mut sums, models.number(turn), turn.used))?;
-    Ok(total(&models.ran(&prices), &sums, None).cost())
+/// What the conversations cost since a moment, each with all that work for it. Those that are not here did nothing.
+///
+/// It goes from the turns up to those they worked for: a mochi has thousands of conversations, and a few had a turn.
+pub fn costs_since(app: &App, db: &Db, since: Time) -> Result<HashMap<ThreadId, f64>> {
+    // Always added in one order: the last digit may say that a budget is spent.
+    let (mut models, mut ran) = (Models::default(), BTreeMap::<String, Sorted>::new());
+    over(db, "finished >= ?1", [since], |turn| {
+        let number = models.number(turn);
+        match ran.get_mut(turn.thread) {
+            Some(sums) => add(sums, number, turn.used),
+            None => add(ran.entry(turn.thread.into()).or_default(), number, turn.used),
+        }
+    })?;
+    let above = "WITH RECURSIVE above (id) AS (
+        SELECT ?1 UNION SELECT parent FROM threads JOIN above ON threads.id = above.id WHERE parent IS NOT NULL)
+        SELECT id FROM above";
+    let (prices, mut costs) = (prices::known(app), HashMap::new());
+    let models = models.ran(&prices);
+    for (thread, sums) in &ran {
+        let cost = total(&models, sums, None).cost();
+        for id in db.all(above, [thread], |row| row.get::<_, String>(0))? {
+            // Those of a conversation that is gone count in none.
+            if let Ok(id) = id.parse() {
+                *costs.entry(id).or_default() += cost;
+            }
+        }
+    }
+    Ok(costs)
 }
 
 /// Which turn it was, when it was over, what ran it, and what it said it used.

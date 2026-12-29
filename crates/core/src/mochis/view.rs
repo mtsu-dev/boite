@@ -1,8 +1,8 @@
 //! The mochis as their person sees them.
 
 use super::{
-    Household, Mochi, afar, desk, given, household, mail, memory, merge, pass, remote, root, routines,
-    state::{activity, problem, state, unread},
+    Household, Mochi, afar, desk, given, household, mail, memory, merge, pass, remote, root, routines, schedule,
+    state::{Offers, activity, problem, state, unread},
     triggers, wakes,
     words::{line, start},
 };
@@ -10,14 +10,24 @@ use crate::{
     error::Result,
     messages, moves,
     store::{Db, View},
+    usage,
 };
 use api::{
-    MochiId, Time,
+    MochiId, ThreadId, Time,
     mochis::{GetParams, NextWake, Said, Snapshot, State, Status, Today, Who},
     routines::Routine,
     threads::Thread,
     turns::Turn,
 };
+use std::collections::HashMap;
+
+/// What each status is made with, read once for all of them.
+struct Shared {
+    now: Time,
+    all_paused: bool,
+    costs: HashMap<ThreadId, f64>,
+    offers: Offers,
+}
 
 pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
     let now = Time::now();
@@ -44,9 +54,11 @@ pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
         triggers: vec![],
         mailboxes: vec![],
     };
+    let costs = usage::costs_since(view.app, view, schedule::midnight(now))?;
+    let mut shared = Shared { now, all_paused: limits.paused, costs, offers: Offers::new() };
     for mochi in mochis {
         let own = routines::of(view, mochi.profile.id)?;
-        shown.status.push(status(view, &mochi, &own, limits.paused, now)?);
+        shown.status.push(status(view, &mochi, &own, &mut shared)?);
         shown.routines.extend(own);
         shown.triggers.extend(triggers::of(view, mochi.profile.id)?);
         shown.mailboxes.extend(mail::of(view, mochi.profile.id)?);
@@ -64,13 +76,13 @@ pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
     Ok(shown)
 }
 
-fn status(view: &View, mochi: &Mochi, routines: &[Routine], all_paused: bool, now: Time) -> Result<Status> {
+fn status(view: &View, mochi: &Mochi, routines: &[Routine], shared: &mut Shared) -> Result<Status> {
     let thread = view.find::<Thread>(mochi.thread())?;
     let next = routines.iter().filter(|routine| routine.enabled).filter_map(|routine| {
         Some(NextWake { at: routine.next_at?, routine_id: routine.id, label: routine.name.clone() })
     });
-    let problem = problem(view, mochi, thread.as_ref())?;
-    let state = state(view, mochi, thread.as_ref(), all_paused, problem.is_some())?;
+    let problem = problem(view, mochi, thread.as_ref(), &mut shared.offers)?;
+    let state = state(view, mochi, thread.as_ref(), shared.all_paused, problem.is_some())?;
     Ok(Status {
         agent_id: mochi.profile.id,
         thread_id: thread.as_ref().map(|thread| thread.id),
@@ -80,7 +92,7 @@ fn status(view: &View, mochi: &Mochi, routines: &[Routine], all_paused: bool, no
         next_wake: next.min_by_key(|next| next.at),
         unread: thread.as_ref().map_or(Ok(0), |thread| unread(view, thread))?,
         last: last(view, mochi)?,
-        today: today(view, mochi, now)?,
+        today: today(view, mochi, shared)?,
         memory: memory::last(view, mochi.profile.id)?,
         passes: pass::shown(&pass::of(view, mochi.profile.id)?),
         leaving: moves::leaving(view, mochi.thread())?,
@@ -103,13 +115,13 @@ fn last(db: &Db, mochi: &Mochi) -> Result<Option<Said>> {
     Ok(None)
 }
 
-fn today(view: &View, mochi: &Mochi, now: Time) -> Result<Today> {
+fn today(view: &View, mochi: &Mochi, &Shared { now, ref costs, .. }: &Shared) -> Result<Today> {
     let sql = "WHERE thread = ?1 AND queued >= ?2 AND data ->> 'startedAt' IS NOT NULL";
-    let turns = view.rows::<Turn>(sql, (mochi.thread(), super::schedule::midnight(now)))?;
+    let turns = view.rows::<Turn>(sql, (mochi.thread(), schedule::midnight(now)))?;
     Ok(Today {
         turns: turns.len() as u32,
         wakes: wakes::woken_today(view, mochi.thread(), now)?,
         quiet: turns.iter().filter(|turn| turn.quiet == Some(true)).count() as u32,
-        cost_usd: wakes::spent_today(view.app, view, mochi.thread(), now)?,
+        cost_usd: costs.get(&mochi.thread()).copied().unwrap_or_default(),
     })
 }

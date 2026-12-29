@@ -7,16 +7,19 @@ use crate::{
     messages,
     providers::models,
     store::{Db, Document, Tx, View},
+    turns,
 };
 use api::{
-    ThreadId, TurnId,
+    AccountId, ThreadId, TurnId,
     accounts::Account,
     messages::Tool,
     mochis::{Standing, State},
+    providers::Model,
     threads::{Phase, Thread, ThreadStatus},
     turns::{Operation, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, hash_map::Entry};
 
 pub fn state(view: &View, mochi: &Mochi, thread: Option<&Thread>, paused: bool, has_problem: bool) -> Result<State> {
     let status = thread.map(|thread| thread.status);
@@ -46,8 +49,7 @@ pub fn activity(view: &View, thread: &Thread) -> Result<Option<String>> {
     if let Some(asked) = asks::permissions(view, Some(thread.id))?.first() {
         return Ok(Some(format!("Waiting for your permission to use {}", asked.tool_name)));
     }
-    let running = "WHERE thread = ?1 AND status = 'running'";
-    let Some(turn) = view.rows::<Turn>(running, [thread.id])?.pop() else { return Ok(None) };
+    let Some(turn) = turns::running(view, thread.id)? else { return Ok(None) };
     if let Some(call) = messages::at_work(view, turn.id)? {
         return Ok(Some(named(&call)));
     }
@@ -72,8 +74,11 @@ fn named(call: &Tool) -> String {
     }
 }
 
+/// What each account offers. A list is long to read, and most mochis are on the same account.
+pub type Offers = HashMap<AccountId, Option<Vec<Model>>>;
+
 /// Why it cannot run, in a sentence that says what to do.
-pub fn problem(view: &View, mochi: &Mochi, thread: Option<&Thread>) -> Result<Option<String>> {
+pub fn problem(view: &View, mochi: &Mochi, thread: Option<&Thread>, offers: &mut Offers) -> Result<Option<String>> {
     let (name, own) = (mochi.name(), &mochi.profile.own.selection);
     let Some(thread) = thread else {
         return Ok(Some("Its conversation was deleted. Open it to begin a new one.".into()));
@@ -104,13 +109,18 @@ pub fn problem(view: &View, mochi: &Mochi, thread: Option<&Thread>) -> Result<Op
     let provider = view.app.providers.get(&own.provider_id)?;
     if let Some(model) = &own.model
         && !provider.models.is_empty()
-        && let Some(listed) = models::offered(view, &provider, own.account_id)?
-        && !listed.iter().any(|one| one.id == *model || provider.id == "antigravity" && is_level(&one.id, model))
     {
-        return Ok(Some(format!(
-            "{} no longer lists {model}; choose another model for {name} in its settings.",
-            provider.name
-        )));
+        let listed = match offers.entry(own.account_id) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => new.insert(models::offered(view, &provider, own.account_id)?),
+        };
+        let is_it = |one: &Model| one.id == *model || provider.id == "antigravity" && is_level(&one.id, model);
+        if listed.as_ref().is_some_and(|listed| !listed.iter().any(is_it)) {
+            return Ok(Some(format!(
+                "{} no longer lists {model}; choose another model for {name} in its settings.",
+                provider.name
+            )));
+        }
     }
     Ok(None)
 }
