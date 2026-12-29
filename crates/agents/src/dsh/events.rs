@@ -1,14 +1,14 @@
 //! What dsh tells while a turn runs. The module of Boite leaves out what nobody draws.
 
-use super::{Dsh, State, WINDOW};
+use super::{Asked, Dsh, State, WINDOW};
 use crate::{
-    Event, Out,
+    Background, Event, Out,
     read::{list, string, text, words},
 };
 use api::{
     hooks::{Outcome, Ran},
     messages::{Part, Tool, ToolStatus, Trigger},
-    threads::{Breakdown, Phase},
+    threads::{BackgroundKind, BackgroundState, Breakdown, Phase},
     turns::Usage,
 };
 use serde_json::{Value, json};
@@ -18,10 +18,15 @@ const SUMMARY: usize = 180;
 
 impl Dsh {
     pub(super) fn notice(&mut self, method: &str, told: &Value, out: &mut Out) {
-        if !matches!(self.state, State::Starting | State::Running | State::Compacting)
-            || self.id.as_deref() != told["sessionId"].as_str()
-        {
+        if self.id.as_deref() != told["sessionId"].as_str() {
             return;
+        }
+        match method {
+            "boite.jobs" => return out.event(Event::Background(list(&told["jobs"]).map(left).collect())),
+            "boite.over" => return out.event(Event::Over { id: text(&told["id"]), state: ended(&told["status"]) }),
+            _ if self.state == State::Ready && told["event"]["type"] == "turn/start" => return self.goes_on_alone(out),
+            _ if !matches!(self.state, State::Starting | State::Running | State::Compacting) => return,
+            _ => {}
         }
         self.is_heard = true;
         match (method, words(&told["type"])) {
@@ -32,6 +37,13 @@ impl Dsh {
             ("session.event", _) => self.happened(words(&told["event"]["type"]), &told["event"]["data"], out),
             _ => {}
         }
+    }
+
+    /// Something that it left running ended, and it answers that by itself.
+    fn goes_on_alone(&mut self, out: &mut Out) {
+        self.state = State::Running;
+        out.event(Event::Begin { text: "Background work finished".into(), label: None, is_wake: false });
+        self.order(Asked::Wait, json!({}), out);
     }
 
     fn shortened(&mut self, told: &Value, out: &mut Out) {
@@ -52,6 +64,16 @@ impl Dsh {
 
     fn happened(&mut self, kind: &str, data: &Value, out: &mut Out) {
         match kind {
+            // More of the turn: what it left running ended beside it, or while it summed up the conversation.
+            "turn/start" => {
+                self.turn.is_complete = false;
+                if self.state == State::Compacting {
+                    self.state = State::Running;
+                } else {
+                    // How this one ends is how all of it does.
+                    self.turn.error = None;
+                }
+            }
             "assistant/message" => {
                 let used = self.uses(&data["usage"], out).filter(|used| used.tokens() > 0);
                 if let Some(used) = used {
@@ -115,6 +137,22 @@ impl Dsh {
         let output = texts.collect::<Vec<_>>().join("\n");
         let status = if told["isError"] == true { ToolStatus::Error } else { ToolStatus::Done };
         out.event(Event::tool(Tool { status, output: (!output.is_empty()).then_some(output), ..call }));
+    }
+}
+
+/// A job that no turn waits for.
+fn left(told: &Value) -> Background {
+    // Windows has the other one.
+    let is_shell = matches!(words(&told["kind"]), "bash" | "pwsh");
+    let kind = if is_shell { BackgroundKind::Shell } else { BackgroundKind::Other };
+    Background { id: text(&told["id"]), kind, description: text(&told["description"]), tool_id: None }
+}
+
+fn ended(status: &Value) -> BackgroundState {
+    match words(status) {
+        "completed" => BackgroundState::Completed,
+        "killed" => BackgroundState::Cancelled,
+        _ => BackgroundState::Error,
     }
 }
 

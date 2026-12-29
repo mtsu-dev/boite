@@ -61,6 +61,7 @@ function project(event) {
       return { type, seq, data: { message: { toolCallId, isError, content: text } } };
     }
     case 'compaction/summary': return { type, seq, data: { usage: data.usage } };
+    case 'turn/start': return { type, seq };
     case 'turn/end':
     case 'tool/call':
     case 'hook/result':
@@ -88,6 +89,17 @@ export function apply(ctx, config) {
     if (frame.type !== 'chunk') return;
     const { type, text } = frame.chunk;
     if (type === 'text-delta' || type === 'reasoning-delta') rpc.notify('boite.delta', { sessionId: agent.session.id, type, text });
+  });
+  // What it left running ends with this process, and the agent goes on by itself after that. A command that a turn still
+  // waits for is no part of it.
+  ctx.inject(['jobs'], ctx => {
+    ctx.jobs.events?.subscribe({ owners: 'all' }, ({ type, job }) => {
+      if (!job?.owner || job.attached || !['registered', 'detached', 'settled'].includes(type)) return;
+      if (type === 'settled') rpc.notify('boite.over', { sessionId: job.owner, id: job.id, status: job.status });
+      const jobs = ctx.jobs.list(job.owner).filter(job => job.owner && !job.attached && !job.finishedAt)
+        .map(({ id, kind, label, description }) => ({ id, kind, description: description || label }));
+      rpc.notify('boite.jobs', { sessionId: job.owner, jobs });
+    });
   });
   const cuts = new Map();
   ctx.on('session/event', (session, event) => {
@@ -118,14 +130,16 @@ export function apply(ctx, config) {
       if (method === 'boite/steer') return steer(ctx, agent, p.contentBlocks);
       if (method === 'boite/effort') { agent.model.select(p.selection); return {}; }
     }
-    const result = await server.handleRequest(method, p);
-    if (method === 'session/wait') {
-      const session = ctx.agents.get(p.sessionId)?.session;
-      if (!session) throw Error('Unknown dsh session');
+    if (method !== 'session/wait') return server.handleRequest(method, p);
+    for (;;) {
+      await server.handleRequest(method, p);
       await ctx.sessionPersistence.flush();
-      return { entry: String(session.seq - 1), tokens: ctx.tokenMeter.measure(session).totalTokens };
+      const agent = ctx.agents.get(p.sessionId);
+      if (!agent) throw Error('Unknown dsh session');
+      // A job that ended as this was written has it at work again, which is of the same turn.
+      if (agent.status !== 'idle') continue;
+      return { entry: String(agent.session.seq - 1), tokens: ctx.tokenMeter.measure(agent.session).totalTokens };
     }
-    return result;
   });
   ctx.effect(() => {
     rpc.start();
