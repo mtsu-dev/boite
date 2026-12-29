@@ -12,7 +12,7 @@ use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    env, fs, io,
+    env, fs, io, iter,
     path::{Path, PathBuf},
 };
 use tokio::time::timeout;
@@ -28,6 +28,9 @@ pub struct Package {
     folder: PathBuf,
     /// Where the commands of its packages are.
     commands: PathBuf,
+    /// The packages beside it that run its hooks, which work with its very version alone, and the version of each.
+    #[serde(default)]
+    hooks: Vec<(String, Option<String>)>,
     /// What npm moves aside while it installs, and to where: the package, and its commands.
     aside: Vec<(PathBuf, PathBuf)>,
 }
@@ -65,12 +68,15 @@ impl Package {
         let first = inside.next()?;
         let name = if first.starts_with('@') { format!("{first}/{}", inside.next()?) } else { first.into_owned() };
         let commands = if is_below { prefix.join("bin") } else { prefix.to_path_buf() };
-        let (prefix, folder) = (prefix.to_path_buf(), packages.join(&name));
-        let mut package = Self { name, version: None, prefix, folder, commands, aside: vec![] };
+        // Part by part: npm names what it moves aside by this path, which has one kind of slash.
+        let folder = name.split('/').fold(packages.to_path_buf(), |folder, part| folder.join(part));
+        let prefix = prefix.to_path_buf();
+        let mut package = Self { name, version: None, prefix, folder, commands, hooks: vec![], aside: vec![] };
         // Only what npm itself puts beside its packages proves that they are its own.
         let is_npm =
             is_below || package.names().iter().any(|name| package.commands.join(format!("{name}.cmd")).exists());
-        package.version = package.about()["version"].as_str().map(String::from);
+        package.version = version_in(&package.folder);
+        package.hooks = package.hooks();
         package.aside = package.aside();
         is_npm.then_some(package)
     }
@@ -78,6 +84,27 @@ impl Package {
     fn about(&self) -> Value {
         let about = fs::read(self.folder.join("package.json")).ok();
         about.and_then(|about| serde_json::from_slice(&about).ok()).unwrap_or_default()
+    }
+
+    /// The packages of its hooks, which have its publisher and its name. One that somebody linked there is theirs.
+    fn hooks(&self) -> Vec<(String, Option<String>)> {
+        let Some((_, name)) = self.name.split_once('/') else { return vec![] };
+        let begins = format!("{name}-hooks-");
+        let beside = self.folder.parent().and_then(|packages| fs::read_dir(packages).ok());
+        let found = beside.into_iter().flatten().flatten();
+        let found = found.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).filter_map(|entry| {
+            let name = entry.file_name().into_string().ok().filter(|name| name.starts_with(&begins))?;
+            Some((name, version_in(&entry.path())))
+        });
+        let mut found: Vec<_> = found.collect();
+        found.sort();
+        found
+    }
+
+    /// Its folder and those of its hooks, with the version that was in each.
+    fn folders(&self) -> impl Iterator<Item = (PathBuf, &Option<String>)> {
+        let hooks = self.hooks.iter().map(|(name, version)| (self.folder.with_file_name(name), version));
+        iter::once((self.folder.clone(), &self.version)).chain(hooks)
     }
 
     /// The commands it has.
@@ -129,20 +156,20 @@ impl Package {
 
     /// `npm` is its program.
     pub fn install(&self, npm: &Path, version: &str) -> Call {
-        let wanted = format!("{}@{version}", self.name);
-        Call {
-            program: npm.to_string_lossy().into_owned(),
-            // Newer ones run the scripts of a package only if they are told to, and some agents need theirs.
-            args: vec!["install".into(), "-g".into(), format!("--allow-scripts={}", self.name), wanted.clone()],
-            env: self.env(),
-            label: format!("npm install -g {wanted}"),
-        }
+        let scope = self.name.split('/').next().unwrap_or_default();
+        let hooks = self.hooks.iter().map(|(name, _)| format!("{scope}/{name}@{version}"));
+        let wanted: Vec<_> = iter::once(format!("{}@{version}", self.name)).chain(hooks).collect();
+        let label = format!("npm install -g {}", wanted.join(" "));
+        // Newer ones run the scripts of a package only if they are told to, and some agents need theirs.
+        let args = ["install".into(), "-g".into(), format!("--allow-scripts={}", self.name)];
+        let args = args.into_iter().chain(wanted).collect();
+        Call { program: npm.to_string_lossy().into_owned(), args, env: self.env(), label }
     }
 
     fn aside(&self) -> Vec<(PathBuf, PathBuf)> {
         let commands =
             self.names().into_iter().flat_map(|name| Self::shims(&name)).map(|shim| self.commands.join(shim));
-        let all = [self.folder.clone()].into_iter().chain(commands).map(|path| {
+        let all = self.folders().map(|(folder, _)| folder).chain(commands).map(|path| {
             let hash = BASE64_STANDARD.encode(digest(&SHA1_FOR_LEGACY_USE_ONLY, path.to_string_lossy().as_bytes()));
             let hash: String = hash.chars().filter(char::is_ascii_alphanumeric).take(8).collect();
             let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -157,12 +184,27 @@ impl Package {
     /// was something.
     pub fn put_back(&self) -> io::Result<bool> {
         let left: Vec<_> = self.aside.iter().filter(|(_, aside)| is_there(aside)).collect();
+        // It clears the old ones away once the new ones are whole. All of the new ones stay then: they go together.
+        let is_whole = self.folders().any(|(folder, before)| {
+            let aside = self.aside.iter().find(|(path, _)| *path == folder);
+            aside.is_some_and(|(_, aside)| version_in(aside).is_none())
+                && version_in(&folder).is_some_and(|now| Some(&now) != before.as_ref())
+        });
         for (path, aside) in &left {
-            remove(path)?;
-            fs::rename(aside, path)?;
+            if is_whole {
+                remove(aside)?;
+            } else {
+                remove(path)?;
+                fs::rename(aside, path)?;
+            }
         }
-        Ok(!left.is_empty())
+        Ok(!is_whole && !left.is_empty())
     }
+}
+
+fn version_in(folder: &Path) -> Option<String> {
+    let about: Value = serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()?;
+    about["version"].as_str().map(String::from)
 }
 
 /// Whom a core runs as, for a refusal that is about what they may write.
@@ -187,18 +229,45 @@ mod tests {
         fs::write(&program, "old").unwrap();
         let about = r#"{"name":"@some/agent","version":"1.2.0","bin":{"some":"bin/it"}}"#;
         fs::write(made.join("lib/node_modules/@some/agent/package.json"), about).unwrap();
+        let beside = made.join("lib/node_modules/@some");
+        let has = |name: &str, version: &str| {
+            fs::create_dir_all(beside.join(name)).unwrap();
+            fs::write(beside.join(name).join("package.json"), format!(r#"{{"version":"{version}"}}"#)).unwrap();
+        };
+        has("agent-hooks-ours", "1.2.0");
+        has("agent-hooks-stale", "1.1.0");
+        has("agents", "1.2.0");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(beside.join("agents"), beside.join("agent-hooks-linked")).unwrap();
         let program = host::real(program).unwrap().to_string_lossy().into_owned();
         let package = Package::of(&program).unwrap();
         assert_eq!((&*package.name, package.version.as_deref()), ("@some/agent", Some("1.2.0")));
+        assert_eq!(package.folder.as_os_str(), host::real(beside.join("agent")).unwrap().as_os_str());
         assert!(package.has(&program) && !package.has("/bin/sh"));
         assert!(!package.put_back().unwrap());
+        // Its hooks go to its new version with it, and one that an update left behind too.
+        let call = package.install(Path::new("npm"), "1.3.0");
+        let wanted = ["@some/agent@1.3.0", "@some/agent-hooks-ours@1.3.0", "@some/agent-hooks-stale@1.3.0"];
+        assert_eq!(call.args[3..], wanted);
 
-        // It was cut between the two: the old one is aside, and half of the new one in its place.
-        let (folder, aside) = package.aside[0].clone();
-        fs::rename(&folder, aside).unwrap();
-        fs::create_dir(&folder).unwrap();
+        // It was cut between the two: the old ones are aside, and half of a new one in its place.
+        let moved = &package.aside[..3];
+        let move_aside = || moved.iter().for_each(|(folder, aside)| fs::rename(folder, aside).unwrap());
+        let versions = || ["agent", "agent-hooks-ours", "agent-hooks-stale"].map(|name| version_in(&beside.join(name)));
+        let before = versions();
+        move_aside();
+        fs::create_dir(&moved[0].0).unwrap();
         assert!(package.put_back().unwrap());
         assert_eq!(fs::read_to_string(&program).unwrap(), "old");
+        assert_eq!(versions(), before);
+
+        // It was cut while it cleared the old ones away: the new ones are whole, and none of them goes back.
+        move_aside();
+        ["agent", "agent-hooks-ours", "agent-hooks-stale"].into_iter().for_each(|name| has(name, "1.3.0"));
+        fs::remove_dir_all(&moved[0].1).unwrap();
+        assert!(!package.put_back().unwrap());
+        assert_eq!(versions(), [(); 3].map(|()| Some("1.3.0".into())));
+        assert!(!moved.iter().any(|(_, aside)| is_there(aside)), "nothing is in the way of the next one");
         fs::remove_dir_all(made).unwrap();
     }
 
@@ -207,7 +276,7 @@ mod tests {
         let folder = PathBuf::from("/opt/npm/lib/node_modules/opencode-ai");
         let (name, version) = ("opencode-ai".into(), None);
         let (prefix, commands) = ("/opt/npm".into(), "/opt/npm/bin".into());
-        let package = Package { name, version, prefix, folder, commands, aside: vec![] };
+        let package = Package { name, version, prefix, folder, commands, hooks: vec![], aside: vec![] };
         // As `retirePath` of npm says it.
         assert_eq!(package.aside()[0].1, Path::new("/opt/npm/lib/node_modules/.opencode-ai-VmuMw6zS"));
     }
