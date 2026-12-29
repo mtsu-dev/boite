@@ -11,6 +11,7 @@ use api::{
     gateway::{Display, EntryStatus, LogoImage, Pool, PoolCredit, PoolEntry},
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
+use image::ImageFormat;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -48,11 +49,13 @@ fn is_image(address: &&str) -> bool {
     let parts = address.strip_prefix("data:image/").and_then(|rest| rest.split_once(";base64,"));
     let Some((kind, data)) = parts.filter(|_| address.len() <= IMAGE) else { return false };
     let Ok(bytes) = BASE64_STANDARD.decode(data) else { return false };
-    let is_pixels = reader(&bytes).is_ok_and(|reader| reader.format().is_some());
-    match kind {
+    let format = reader(&bytes).ok().and_then(|reader| reader.format());
+    match (kind, format) {
         // A client looks at the bytes: these must not be pixels under the name of shapes.
-        "svg+xml" => !is_pixels && !bytes.is_empty(),
-        "png" | "webp" => is_pixels && measure(data).is_some_and(|(width, height)| width.max(height) <= SIDE),
+        ("svg+xml", None) => !bytes.is_empty(),
+        ("png", Some(ImageFormat::Png)) | ("webp", Some(ImageFormat::WebP)) => {
+            measure(data).is_some_and(|(width, height)| width.max(height) <= SIDE)
+        }
         _ => false,
     }
 }
@@ -205,6 +208,7 @@ fn keep(entry: &mut PoolEntry, before: &PoolEntry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{ExtendedColorType, codecs::webp::WebPEncoder};
     use serde_json::json;
 
     fn read(said: &Value, before: &[Pool]) -> Vec<Pool> {
@@ -256,6 +260,11 @@ mod tests {
             head.extend([side.to_be_bytes(); 2].concat());
             format!("data:image/{kind};base64,{}", BASE64_STANDARD.encode(head))
         };
+        let webp = |side: u32| {
+            let (mut file, pixels) = (Vec::new(), vec![0; side as usize * 4]);
+            WebPEncoder::new_lossless(&mut file).encode(&pixels, side, 1, ExtendedColorType::Rgba8).unwrap();
+            format!("data:image/webp;base64,{}", BASE64_STANDARD.encode(file))
+        };
         let (svg, fine) = ("data:image/svg+xml;base64,PHN2Zy8+", png("png", SIDE));
         let row = |id: &str, logo: Value| json!({ "provider": id, "name": id, "logo": logo, "entries": [] });
         let long = format!("{svg}{}", "A".repeat(IMAGE));
@@ -270,6 +279,9 @@ mod tests {
             row("long", json!({ "dark": long })),
             row("large", json!({ "dark": png("png", SIDE + 1) })),
             row("hidden", json!({ "dark": png("svg+xml", 8) })),
+            row("other", json!({ "dark": png("webp", 8) })),
+            row("webp", json!({ "dark": webp(SIDE) })),
+            row("wide", json!({ "dark": webp(SIDE + 1) })),
             json!({ "provider": "older", "entries": [] }),
         ] });
         let (pools, logos) = (read(&said, &[]), logos(&said));
@@ -278,8 +290,10 @@ mod tests {
         assert_eq!(logos[of("both").unwrap()], image(Some(&fine)));
         assert_eq!(logos[of("one").unwrap()], image(None));
         assert_eq!([of("same"), of("half")], [of("one"); 2], "the same image is one");
-        assert_eq!((logos.len(), of("one").unwrap().len()), (2, 16));
-        assert!(["none", "away", "words", "long", "large", "hidden", "older"].iter().all(|id| of(id).is_none()));
+        assert_eq!(logos[of("webp").unwrap()].dark, webp(SIDE));
+        assert_eq!((logos.len(), of("one").unwrap().len()), (3, 16));
+        let left = ["none", "away", "words", "long", "large", "hidden", "other", "wide", "older"];
+        assert_eq!(left.map(of), [None; 9]);
     }
 
     #[test]
