@@ -205,6 +205,7 @@ mod tests {
         app.store.heard = [true; 3];
         app.store.listed = true;
         app.store.settings.extend([("window".into(), json!(1)), ("theme".into(), json!(2))]);
+        (app.store.reading.outside, app.store.follows, app.store.designs) = (true, true, true);
         let version = app.store.version;
         app.composer.drafts.of(app.shown).text = "Only for the first".into();
         app.begins_elsewhere();
@@ -218,6 +219,7 @@ mod tests {
         assert!(app.store.shells.get(shell).is_some());
         // What is of the window stays.
         assert_eq!(app.store.settings, serde_json::Map::from_iter([("window".into(), json!(1))]));
+        assert!(app.store.reading.outside && app.store.follows && app.store.designs);
         drop(app);
         let _ = std::fs::remove_dir_all(folder);
     }
