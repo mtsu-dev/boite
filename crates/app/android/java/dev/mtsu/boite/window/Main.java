@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -38,8 +39,6 @@ import java.net.URLConnection;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
@@ -58,8 +57,6 @@ public final class Main extends NativeActivity {
     private static final int LARGEST = 64 << 20;
     /** How long a window without a picture is waited for, in milliseconds. */
     private static final int WAITS = 5000;
-    /** What was saved among the downloads, by the name that it has there. */
-    private static final Map<String, Uri> SAVED = new ConcurrentHashMap<>();
 
     private Keys keys;
     /** The bars follow the keyboard while it moves. */
@@ -346,12 +343,23 @@ public final class Main extends NativeActivity {
         }
     }
 
-    /** Opens what was saved under this name, or shows the downloads where it is. */
-    void views(String name, int shows) {
-        Uri there = SAVED.get(name);
-        if (there == null) {
-            return;
+    private static Uri saved(long number) {
+        return ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, number);
+    }
+
+    /** Whether what was saved with this number is still there. */
+    boolean keeps(long number) {
+        String[] about = {MediaStore.MediaColumns.IS_TRASHED};
+        try (Cursor row = getContentResolver().query(saved(number), about, null, null, null)) {
+            return row != null && row.moveToFirst() && row.getInt(0) == 0;
+        } catch (RuntimeException none) {
+            return false;
         }
+    }
+
+    /** Opens what was saved with this number, or shows the downloads where it is. */
+    void views(long number, int shows) {
+        Uri there = saved(number);
         Intent all = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
         Intent one = new Intent(Intent.ACTION_VIEW, there).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         runOnUiThread(() -> {
@@ -366,7 +374,7 @@ public final class Main extends NativeActivity {
         });
     }
 
-    /** Puts a file among the downloads of the phone. Gives the name that it has there, or nothing. */
+    /** Puts a file among the downloads of the phone. Gives its number there and its name, or nothing. */
     String saves(String path, String name) {
         ContentResolver all = getContentResolver();
         String kind = URLConnection.guessContentTypeFromName(name);
@@ -383,9 +391,7 @@ public final class Main extends NativeActivity {
             about.clear();
             about.put(MediaStore.MediaColumns.IS_PENDING, 0);
             all.update(there, about, null, null);
-            String saved = called(there);
-            SAVED.put(saved, there);
-            return saved;
+            return ContentUris.parseId(there) + "/" + called(there);
         } catch (IOException | RuntimeException error) {
             Log.w("boite", "a file was not saved", error);
             if (there != null) {

@@ -14,8 +14,19 @@ pub const fn kind(_: &Path, _: bool) -> Kind {
     Kind::Missing
 }
 
-/// Whether the system has what was saved, at no place of the disk that the window can look at.
-pub const KEEPS: bool = cfg!(target_os = "android");
+/// Whether the system still has what was saved, at no place of the disk that the window can look at.
+#[cfg(target_os = "android")]
+pub use crate::browser::java::{keeps, told};
+
+#[cfg(target_arch = "wasm32")]
+pub const fn keeps(_: &Path) -> bool {
+    false
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn told(file: &Path) -> String {
+    file.display().to_string()
+}
 
 #[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a browser has it, and says so itself"))]
 pub fn open(_: &Link, _: &'static Words, path: PathBuf) {

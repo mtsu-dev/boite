@@ -43,7 +43,7 @@ impl App {
             // A film that is being saved is fetched for itself.
             Some(Held::Coming(_)) if want != Want::Film => return None,
             Some(Held::There(path))
-                if want != Want::Keep && !view && (path.exists() || outside::KEEPS && want.leaves()) =>
+                if want != Want::Keep && !view && (path.exists() || want.leaves() && outside::keeps(path)) =>
             {
                 let path = path.clone();
                 return self.had(ctx, thread, which, want, Step::There(path));

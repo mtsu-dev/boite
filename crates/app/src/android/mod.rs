@@ -15,7 +15,7 @@ pub mod screen;
 mod ways;
 
 pub use java::{copied, copies, follow};
-pub use keys::{hears as laid, says};
+pub use keys::{asks, hears as laid, says};
 pub use page::{downloads, keep_as as keep, kept, typed};
 use ways::{ORIGIN, TOKEN};
 

@@ -116,21 +116,36 @@ pub fn chooses(kind: &str, several: bool) -> bool {
     asked.is_some()
 }
 
-/// Opens a file that [`saves`] put among the downloads, or shows them.
-pub fn views(file: &Path, shows: bool) {
-    // Another path is one of the machine that the conversation is on.
-    if file.parent() != Some(Path::new(DOWNLOADS)) {
-        return;
-    }
-    let name = file.file_name().unwrap_or_default().to_string_lossy();
-    ask(|env, activity| {
-        let name = JString::from_str(env, &name)?;
-        let given = [JValue::Object(&name), JValue::Int(shows.into())];
-        env.call_method(activity, jni_str!("views"), jni_sig!("(Ljava/lang/String;I)V"), &given).map(drop)
-    });
+/// The number that the phone gave to a file that [`saves`] put among the downloads. Another path is one of the machine
+/// that the conversation is on.
+fn number(file: &Path) -> Option<i64> {
+    file.strip_prefix(DOWNLOADS).ok()?.parent()?.to_str()?.parse().ok()
 }
 
-/// Puts a file of this app among the downloads of the phone, where the person finds it, and says where it is there.
+/// Whether that file is still there.
+pub fn keeps(file: &Path) -> bool {
+    let asks = |number| {
+        let given = [JValue::Long(number)];
+        ask(|env, activity| env.call_method(activity, jni_str!("keeps"), jni_sig!("(J)Z"), &given)?.z())
+    };
+    number(file).and_then(asks).unwrap_or(false)
+}
+
+/// Where a file is, as a person knows it.
+pub fn told(file: &Path) -> String {
+    let name = file.file_name().filter(|_| number(file).is_some());
+    name.map_or_else(|| file.into(), |name| Path::new(DOWNLOADS).join(name)).display().to_string()
+}
+
+/// Opens it, or shows the downloads.
+pub fn views(file: &Path, shows: bool) {
+    let Some(number) = number(file) else { return };
+    let given = [JValue::Long(number), JValue::Int(shows.into())];
+    ask(|env, activity| env.call_method(activity, jni_str!("views"), jni_sig!("(JI)V"), &given).map(drop));
+}
+
+/// Puts a file of this app among the downloads of the phone, where the person finds it, and says where it is there: with
+/// the number that it has, for two of them can have had one name.
 pub fn saves(file: &Path) -> io::Result<PathBuf> {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let saved = ask(|env, activity| {

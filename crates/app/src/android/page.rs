@@ -408,13 +408,18 @@ pub fn rest(ctx: &Context, ground: Color32) {
         java::bars(is_light);
     }
     // The first picture is on its way to the screen once the next one is drawn.
-    thread_local!(static DRAWN: Cell<u8> = const { Cell::new(0) });
-    match DRAWN.get() {
-        0 => ctx.request_repaint(),
-        1 => java::drawn(),
+    thread_local!(static FIRST: Cell<Option<u64>> = const { Cell::new(None) });
+    thread_local!(static DRAWN: Cell<bool> = const { Cell::new(false) });
+    let frame = ctx.cumulative_frame_nr();
+    match FIRST.get() {
+        None => {
+            FIRST.set(Some(frame));
+            ctx.request_repaint();
+        }
+        // One frame can be drawn several times before any of it shows.
+        Some(first) if frame > first && !DRAWN.replace(true) => java::drawn(),
         _ => {}
     }
-    DRAWN.set(DRAWN.get().saturating_add(1).min(2));
     keys::rest(ctx);
     // Nothing in the window had a use for the step back.
     if STEP.replace(false) {

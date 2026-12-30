@@ -11,8 +11,8 @@ use super::{
 };
 use crate::{app::late, composer};
 use egui::{
-    Context, Event, IMEPurpose, Id, ImeEvent, Key, Modifiers, OutputCommand, RawInput, Role, output::IMEOutput,
-    text_edit::TextEditState,
+    Context, Event, IMEPurpose, Id, ImeEvent, Key, Modifiers, OutputCommand, PlatformOutput, RawInput, Role,
+    output::IMEOutput, text_edit::TextEditState,
 };
 use std::{cell::RefCell, collections::VecDeque, ops::Range, sync::Mutex};
 
@@ -349,20 +349,25 @@ impl Keys {
     }
 }
 
-/// Ends a frame: the keyboard hears what the window left in the field, and the system what it was asked for.
+/// Has the system do what the window asked of it, once all of a frame is there.
+pub fn asks(output: &mut PlatformOutput) {
+    output.commands.retain(|ask| {
+        match ask {
+            OutputCommand::CopyText(text) => copies(text),
+            OutputCommand::OpenUrl(to) => java::follow(&to.url),
+            _ => return true,
+        }
+        false
+    });
+}
+
+/// Ends a frame: the keyboard hears what the window left in the field.
 pub fn rest(ctx: &Context) {
-    let (asked, said, asks) = ctx.output_mut(|output| {
+    let (asked, said) = ctx.output_mut(|output| {
         let said = output.events.iter().map(|event| event.widget_info()).filter(|info| info.role == Role::TextInput);
         let said = said.filter_map(|info| info.current_text_value.clone()).next_back();
         // The keyboard is opened here, and not by winit.
-        (output.ime.take(), said, std::mem::take(&mut output.commands))
+        (output.ime.take(), said)
     });
-    for ask in asks {
-        match ask {
-            OutputCommand::CopyText(text) => copies(&text),
-            OutputCommand::OpenUrl(to) => java::follow(&to.url),
-            _ => {}
-        }
-    }
     ALL.with_borrow_mut(|keys| keys.rest(ctx, asked, said));
 }
