@@ -9,13 +9,14 @@ const MINUTE = 60_000;
 /**
  * `?retry=capacity` shows a running thread waiting for its second try after
  * the model was at capacity, `?retry=usage-limit` a failed thread that resumes
- * once its usage window resets, `?retry=usage-unknown` one whose reset time is
+ * once its usage window resets, `?retry=usage-retry` one waiting for a second
+ * try after the reset still refused, `?retry=usage-unknown` one whose reset time is
  * unknown, which only a switch resumes, `?retry=auto-continue` a failed thread
  * that resumes by itself in a minute: the core's automatic retries, for captures.
  */
 export function seedRetry(ctx: FakeContext): void {
   const kind = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('retry');
-  if (kind !== 'capacity' && kind !== 'usage-limit' && kind !== 'usage-switch' && kind !== 'usage-unknown' && kind !== 'auto-continue') return;
+  if (kind !== 'capacity' && kind !== 'usage-limit' && kind !== 'usage-retry' && kind !== 'usage-switch' && kind !== 'usage-unknown' && kind !== 'auto-continue') return;
   const thread = ctx.threads.get(kind === 'capacity' ? 't-scheduler' : 't-trace');
   const turn = thread?.turns.at(-1);
   if (!thread || !turn) return;
@@ -26,7 +27,9 @@ export function seedRetry(ctx: FakeContext): void {
     : kind === 'auto-continue'
       ? { kind, turnId: turn.id, at: now + MINUTE, attempt: 1, attempts: 2, resetsAt: null }
       : kind === 'usage-unknown' ? null
-        : { kind: 'usage-limit', turnId: turn.id, at: kind === 'usage-switch' ? now : now + 95 * MINUTE, attempt: 1, attempts: 1, resetsAt: kind === 'usage-switch' ? null : now + 94 * MINUTE };
+        : kind === 'usage-retry'
+          ? { kind: 'usage-limit', turnId: turn.id, at: now + 2 * MINUTE, attempt: 2, attempts: 4, resetsAt: now - MINUTE }
+          : { kind: 'usage-limit', turnId: turn.id, at: kind === 'usage-switch' ? now : now + 95 * MINUTE, attempt: 1, attempts: kind === 'usage-switch' ? 1 : 4, resetsAt: kind === 'usage-switch' ? null : now + 94 * MINUTE };
   // As the core plans it: after a failure, which the answer's card draws, and with the turn offered for a manual resume.
   if (retry?.kind === 'auto-continue') {
     failLastTurn(ctx, thread.id, 'API Error: 502 Bad Gateway');
@@ -42,7 +45,7 @@ export function seedRetry(ctx: FakeContext): void {
     // As `LimitResumes.plan`: a reset nobody reported plans nothing, and says why.
     thread.recovery = retry === null
       ? { kind: 'usage-limit', turnId: turn.id, resetsAt: null, detail: 'the quota reset time is unknown' }
-      : { kind: 'usage-limit', turnId: retry.turnId, resetsAt: retry.resetsAt };
+      : { kind: 'usage-limit', turnId: retry.turnId, resetsAt: retry.resetsAt !== null && retry.resetsAt > now ? retry.resetsAt : null };
   }
 }
 
