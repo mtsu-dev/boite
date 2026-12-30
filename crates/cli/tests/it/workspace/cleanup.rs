@@ -134,6 +134,29 @@ async fn what_only_a_worktree_has_is_not_lost_with_it() {
 }
 
 #[tokio::test]
+async fn a_bare_repository_in_an_ignored_folder_stays() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, ".gitignore", "build/\n");
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "ignore what is built"]);
+    let core = Core::start(&folder).await;
+    let [bare] = &on_branches(&core, &path, ["bare"]).await;
+    let mirror = Path::new(&bare.cwd).join("build/mirror.git");
+    fs::create_dir_all(&mirror).unwrap();
+    git(&mirror, &["init", "--bare", "-q"]);
+    archive(&core, bare.id).await;
+    long_ago(&folder);
+
+    let item = weighed(&core, true, &bare.cwd).await;
+    assert_eq!(item.action, Action::Keep, "{item:?}");
+    assert!(item.reason.contains("holds a git repository"), "{item:?}");
+    assert!(git(&path, &["worktree", "list"]).contains(&bare.cwd), "{item:?}");
+    assert!(mirror.join("HEAD").exists(), "automatic cleanup deleted bare repository");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_file_that_the_repository_lost_stays_in_its_worktree() {
     let folder = Folder::new();
     let path = repository(&folder);

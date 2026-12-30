@@ -231,35 +231,32 @@ fn nested_worktree<'a>(one: &Listed, all: &'a [Listed]) -> Option<&'a Listed> {
 
 /// Another git repository or worktree sitting in a tracked folder, gitlink, ignored folder or untracked folder of `folder`.
 async fn nested_repository(folder: &str, left: &Leftovers, staged: emptied::Staged) -> Result<Inside> {
-    let names: Vec<PathBuf> =
-        staged.gitlinks.into_iter().chain(left.ignored.iter().cloned()).chain(left.untracked.iter().cloned()).collect();
-    if staged.dirs.is_empty() && names.is_empty() {
+    if staged.dirs.is_empty() && staged.gitlinks.is_empty() && left.ignored.is_empty() && left.untracked.is_empty() {
         return Ok(Inside::None);
     }
+    let extra: Vec<PathBuf> = left.ignored.iter().chain(&left.untracked).cloned().collect();
     let root = PathBuf::from(folder);
     spawn_blocking(move || {
-        let mut real = HashSet::from([PathBuf::new()]);
-        for dir in staged.dirs {
+        let mut real = HashSet::from([Path::new("")]);
+        for dir in &staged.dirs {
             let parent = dir.parent().unwrap_or(Path::new(""));
             if !real.contains(parent) {
                 continue;
             }
-            let path = files::plain(&root.join(&dir));
+            let path = files::plain(&root.join(dir));
             if !std::fs::symlink_metadata(&path).is_ok_and(|found| found.is_dir()) {
                 continue;
             }
-            if std::fs::symlink_metadata(path.join(".git")).is_ok() {
+            if emptied::is_repository(&path, !staged.tracks_bare(dir)) {
                 return Ok(Inside::Repository(path));
             }
-            real.insert(dir);
+            real.insert(dir.as_path());
         }
         let mut room = emptied::SEARCHED;
-        for name in names {
+        for name in staged.gitlinks.into_iter().chain(extra) {
             match emptied::repository_in(&files::plain(&root.join(name)), &mut room)? {
                 Inside::None => {}
-                Inside::Repository(marker) => {
-                    return Ok(Inside::Repository(marker.parent().unwrap_or(&marker).into()));
-                }
+                Inside::Repository(found) => return Ok(Inside::Repository(found)),
                 Inside::TooMany => return Ok(Inside::TooMany),
             }
         }
@@ -398,10 +395,14 @@ mod tests {
         let inside = base.join("cache").join("node_modules").join("inner");
         fs::create_dir_all(inside.join(".git")).unwrap();
         let mut room = 100;
-        assert_eq!(
-            emptied::repository_in(&base.join("cache"), &mut room).unwrap(),
-            Inside::Repository(inside.join(".git"))
-        );
+        assert_eq!(emptied::repository_in(&base.join("cache"), &mut room).unwrap(), Inside::Repository(inside));
+
+        let bare = base.join("mirrors").join("bare.git");
+        fs::create_dir_all(bare.join("objects")).unwrap();
+        fs::create_dir_all(bare.join("refs")).unwrap();
+        fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let mut room = 100;
+        assert_eq!(emptied::repository_in(&base.join("mirrors"), &mut room).unwrap(), Inside::Repository(bare));
 
         let mut tiny = 1;
         assert_eq!(emptied::repository_in(&base.join("cache"), &mut tiny).unwrap(), Inside::TooMany);

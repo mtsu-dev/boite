@@ -23,7 +23,7 @@ pub(super) const SEARCHED: usize = 200_000;
 #[derive(Debug, PartialEq)]
 pub(super) enum Inside {
     None,
-    /// The `.git` marker of another worktree or repository.
+    /// Another worktree or git repository (standard or bare).
     Repository(PathBuf),
     /// Too many entries to check all of them.
     TooMany,
@@ -157,6 +157,17 @@ fn drop_all(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Whether `folder` is a git repository (`.git` entry, or when `bare` is true, a bare repository with `HEAD`,
+/// `objects/`, and `refs/`). Never follows symbolic links.
+pub(super) fn is_repository(folder: &Path, bare: bool) -> bool {
+    if fs::symlink_metadata(folder.join(".git")).is_ok() {
+        return true;
+    }
+    bare && fs::symlink_metadata(folder.join("HEAD")).is_ok_and(|found| found.is_file())
+        && fs::symlink_metadata(folder.join("objects")).is_ok_and(|found| found.is_dir())
+        && fs::symlink_metadata(folder.join("refs")).is_ok_and(|found| found.is_dir())
+}
+
 /// Another repository in a folder that git ignores or leaves untracked: that is somebody's work.
 pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
     let mut folders = vec![folder.to_path_buf()];
@@ -164,9 +175,8 @@ pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
         if !fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir()) {
             continue;
         }
-        let marker = folder.join(".git");
-        if fs::symlink_metadata(&marker).is_ok() {
-            return Ok(Inside::Repository(marker));
+        if is_repository(&folder, true) {
+            return Ok(Inside::Repository(folder));
         }
         let entries = match fs::read_dir(&folder) {
             Ok(entries) => entries,
@@ -184,7 +194,7 @@ pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
             };
             *room = left;
             if is_git_marker(&entry.file_name()) {
-                return Ok(Inside::Repository(entry.path()));
+                return Ok(Inside::Repository(folder));
             }
             let kind = match entry.file_type() {
                 Ok(kind) => kind,
@@ -199,18 +209,29 @@ pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
     Ok(Inside::None)
 }
 
-/// Tracked folders and gitlinks (mode `160000`) read from the index.
+/// Tracked folders, tracked files, and gitlinks (mode `160000`) read from the index.
 pub(super) struct Staged {
     pub dirs: std::collections::BTreeSet<PathBuf>,
+    pub files: HashSet<PathBuf>,
     pub gitlinks: Vec<PathBuf>,
+}
+
+impl Staged {
+    /// Whether `dir` already tracks `HEAD`, `objects/...`, and `refs/...` in the outer index (for example, a
+    /// committed bare-repository test fixture).
+    pub fn tracks_bare(&self, dir: &Path) -> bool {
+        self.files.contains(&dir.join("HEAD"))
+            && self.dirs.contains(&dir.join("objects"))
+            && self.dirs.contains(&dir.join("refs"))
+    }
 }
 
 pub(super) async fn staged(git: &Git) -> Result<Staged> {
     let output = git.run(["ls-files", "--stage", "-z"]).await?;
-    let (mut dirs, mut gitlinks) = (std::collections::BTreeSet::new(), Vec::new());
+    let (mut dirs, mut files, mut gitlinks) = (std::collections::BTreeSet::new(), HashSet::new(), Vec::new());
     for record in records(&output) {
         let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
-        let path = path_from_bytes(&record[tab + 1..]);
+        let path = files::plain(&path_from_bytes(&record[tab + 1..]));
         let mut parent = path.parent();
         while let Some(dir) = parent.filter(|dir| !dir.as_os_str().is_empty()) {
             if !dirs.insert(dir.to_path_buf()) {
@@ -220,9 +241,11 @@ pub(super) async fn staged(git: &Git) -> Result<Staged> {
         }
         if record.starts_with(b"160000 ") {
             gitlinks.push(path);
+        } else {
+            files.insert(path);
         }
     }
-    Ok(Staged { dirs, gitlinks })
+    Ok(Staged { dirs, files, gitlinks })
 }
 
 fn is_git_marker(name: &OsStr) -> bool {

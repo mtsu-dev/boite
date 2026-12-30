@@ -366,6 +366,73 @@ async fn nested_removal(linked: bool) {
 }
 
 #[tokio::test]
+async fn manual_removal_keeps_a_bare_repository() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, ".git/info/exclude", "/cache/\n");
+    git(&path, &["worktree", "add", "-b", "outer", "../Outer"]);
+    let outer = folder.path().join("Outer");
+    let ignored = outer.join("cache").join("bare.git");
+    git(&path, &["init", "--bare", "-q", ignored.to_str().unwrap()]);
+    assert_eq!(git(&outer, &["status", "--porcelain"]), "");
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+
+    for force in [false, true] {
+        let removal = json!({ "projectId": project.id, "path": outer, "force": force });
+        let problem = core.refused::<worktrees::Remove>(removal).await;
+        assert!(ignored.join("HEAD").exists(), "lost ignored bare repository (force={force})");
+        let data = problem.data.unwrap();
+        assert_eq!(data["says"], "worktree-nested");
+        assert_eq!(data["nested"], json!(ignored));
+    }
+
+    host::remove_folder(&outer.join("cache")).unwrap();
+    let untracked = outer.join("sub").join("bare.git");
+    git(&path, &["init", "--bare", "-q", untracked.to_str().unwrap()]);
+    for force in [false, true] {
+        let removal = json!({ "projectId": project.id, "path": outer, "force": force });
+        let problem = core.refused::<worktrees::Remove>(removal).await;
+        assert!(untracked.join("HEAD").exists(), "lost untracked bare repository (force={force})");
+        let data = problem.data.unwrap();
+        assert_eq!(data["says"], "worktree-nested");
+        assert_eq!(data["nested"], json!(untracked));
+    }
+
+    host::remove_folder(&outer.join("sub")).unwrap();
+    let tracked = outer.join("src");
+    git(&path, &["init", "--bare", "-q", tracked.to_str().unwrap()]);
+    for force in [false, true] {
+        let removal = json!({ "projectId": project.id, "path": outer, "force": force });
+        let problem = core.refused::<worktrees::Remove>(removal).await;
+        assert!(tracked.join("HEAD").exists(), "lost bare repository inside tracked folder (force={force})");
+        let data = problem.data.unwrap();
+        assert_eq!(data["says"], "worktree-nested");
+        assert_eq!(data["nested"], json!(tracked));
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn manual_removal_allows_a_tracked_bare_fixture() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, "fixtures/bare/HEAD", "ref: refs/heads/main\n");
+    write(&path, "fixtures/bare/objects/keep", "");
+    write(&path, "fixtures/bare/refs/keep", "");
+    git(&path, &["add", "fixtures"]);
+    git(&path, &["commit", "-qm", "bare fixture"]);
+    git(&path, &["worktree", "add", "-b", "outer", "../Outer"]);
+    let outer = folder.path().join("Outer");
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    core.ask::<worktrees::Remove>(json!({ "projectId": project.id, "path": outer, "force": false })).await;
+    assert!(!outer.exists(), "worktree with tracked bare fixture should be removed");
+    assert!(worktrees(&core, &project).await.is_empty());
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn manual_removal_leaves_a_linked_sibling_alone() {
     let folder = Folder::new();
     let path = repository(&folder);
