@@ -173,6 +173,18 @@ final class Keys extends View {
             Main.written(text.toString(), from, to, began, ended, serial);
         }
 
+        /** What was written within a change that goes on comes before what is pressed or pasted in it. */
+        private void tellsFirst() {
+            if (changed) {
+                tells();
+            }
+        }
+
+        private void presses(int code) {
+            tellsFirst();
+            Main.pressed(code, serial);
+        }
+
         @Override
         public boolean beginBatchEdit() {
             within++;
@@ -209,7 +221,7 @@ final class Keys extends View {
 
         @Override
         public boolean setComposingText(CharSequence given, int caret) {
-            return did(super.setComposingText(given, caret));
+            return did(super.setComposingText(fits(given), caret));
         }
 
         @Override
@@ -245,7 +257,7 @@ final class Keys extends View {
                 return false;
             }
             for (int at = 0; at < before; at++) {
-                Main.pressed(KeyEvent.KEYCODE_DEL, serial);
+                presses(KeyEvent.KEYCODE_DEL);
             }
             return true;
         }
@@ -258,7 +270,7 @@ final class Keys extends View {
         @Override
         public boolean performEditorAction(int action) {
             finishComposingText();
-            Main.pressed(KeyEvent.KEYCODE_ENTER, serial);
+            presses(KeyEvent.KEYCODE_ENTER);
             return true;
         }
 
@@ -271,6 +283,7 @@ final class Keys extends View {
             } else if (asked == android.R.id.paste || asked == android.R.id.pasteAsPlainText) {
                 // What is pasted comes after the word, and not in its place.
                 finishComposingText();
+                tellsFirst();
                 Main.pasted(main.clip(), serial);
                 return true;
             } else if ((asked == android.R.id.copy || asked == android.R.id.cut) && from < to && kind != SECRET) {
@@ -305,13 +318,15 @@ final class Keys extends View {
                     break;
                 case KeyEvent.KEYCODE_FORWARD_DEL:
                     return from == to ? deleteSurroundingTextInCodePoints(0, 1) : commitText("", 1);
+                case KeyEvent.KEYCODE_TAB:
+                    break;
                 default:
                     // An accent that waits for its letter is less than nothing.
                     if (letter > 0 && !event.isCtrlPressed()) {
                         return commitText(new String(Character.toChars(letter)), 1);
                     }
             }
-            Main.pressed(event.getKeyCode(), serial);
+            presses(event.getKeyCode());
             return true;
         }
 

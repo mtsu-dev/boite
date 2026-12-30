@@ -264,7 +264,7 @@ impl Keys {
         let is_box = id == composer::field();
         let laid = laid.filter(|_| is_box).map(|(text, _)| text);
         let known = self.known.take().filter(|(of, _)| *of == id).map(|(_, text)| text);
-        let Some(text) = said.or(laid).or(known).or(is_shell.then(String::new)) else {
+        let Some(text) = is_shell.then(String::new).or(said).or(laid).or(known) else {
             // What is written next is not for the field before it.
             if !is_open && self.field.is_some() {
                 self.opens(None);

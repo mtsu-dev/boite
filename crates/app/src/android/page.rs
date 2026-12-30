@@ -148,8 +148,11 @@ pub fn grant() -> Option<(String, String)> {
 /// Changes several of them at once.
 fn turns(change: impl FnOnce(&mut BTreeMap<String, String>)) {
     let Ok(mut kept) = KEPT.lock() else { return };
+    let had = kept.all.clone();
     change(&mut kept.all);
-    if let Err(error) = kept.write() {
+    if kept.all != had
+        && let Err(error) = kept.write()
+    {
         say(&format!("this phone keeps nothing: {error}"));
     }
 }
@@ -231,12 +234,15 @@ pub fn cores() -> Vec<String> {
     kept.all.keys().filter_map(|name| Some(name.strip_prefix(TOKEN)?.strip_prefix('.')?.into())).collect()
 }
 
-/// Keeps what lets this phone in from now on. There is no way back to the machine before.
-pub fn keep(token: &str) {
-    if has_before() {
-        turns(ways::stays);
-    }
-    keep_as(TOKEN, Some(token));
+/// Keeps what lets this phone in at this address from now on, unless it went to another one. There is no way back to the
+/// machine before.
+pub fn keep(origin: &str, token: &str) {
+    turns(|all| {
+        if all.get(ORIGIN).is_some_and(|now| now == origin) {
+            ways::stays(all);
+            all.insert(TOKEN.into(), token.into());
+        }
+    });
 }
 
 /// Lets go of this one, which lets nobody in any more.

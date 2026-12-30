@@ -6,6 +6,7 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     net::{IpAddr, SocketAddr, TcpStream},
     sync::Arc,
+    thread,
     time::Duration,
 };
 use tokio::{
@@ -87,13 +88,16 @@ pub async fn open(url: &str) -> io::Result<Box<dyn Speaks>> {
     Ok(Box::new(TlsConnector::from(config()?).connect(named(name)?, stream).await?))
 }
 
-/// The same for a thread that waits.
+/// The same for a thread that waits. That one may do so for a runtime of its own, which lets no other one in.
 fn connects(at: String, is_secret: bool) -> io::Result<TcpStream> {
-    let runtime = runtime::Builder::new_current_thread().enable_all().build()?;
-    let answers = async { timeout(ANSWERS, reach(at, is_secret)).await? };
-    let stream = runtime.block_on(answers)?.into_std()?;
-    stream.set_nonblocking(false)?;
-    Ok(stream)
+    let connects = move || {
+        let runtime = runtime::Builder::new_current_thread().enable_all().build()?;
+        let answers = async { timeout(ANSWERS, reach(at, is_secret)).await? };
+        let stream = runtime.block_on(answers)?.into_std()?;
+        stream.set_nonblocking(false)?;
+        Ok(stream)
+    };
+    thread::Builder::new().spawn(connects)?.join().unwrap_or_else(|_| Err(ErrorKind::Other.into()))
 }
 
 /// The same for a thread that waits, and that gives up once nothing came for so long.
@@ -106,4 +110,31 @@ pub fn still(url: &str, silent: Duration) -> io::Result<Box<dyn Still>> {
     }
     let secret = ClientConnection::new(config()?, named(name)?).map_err(io::Error::other)?;
     Ok(Box::new(StreamOwned::new(secret, stream)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// A file is fetched by a thread that waits within a runtime, which panics when another one begins there.
+    #[tokio::test]
+    async fn a_thread_that_waits_reaches_a_machine_from_within_a_runtime() {
+        let machine = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = machine.local_addr().unwrap();
+        thread::spawn(move || machine.accept().unwrap().0.write_all(b"all of it"));
+        let mut said = String::new();
+        still(&format!("http://{at}"), ANSWERS).unwrap().read_to_string(&mut said).unwrap();
+        assert_eq!(said, "all of it");
+    }
+
+    #[test]
+    fn only_an_address_of_ones_own_network_is_near() {
+        for near in ["127.0.0.1", "10.1.2.3", "192.168.1.4", "100.64.0.1", "::1", "fd00::1", "fe80::1"] {
+            assert!(is_near(near.parse().unwrap()), "{near}");
+        }
+        for far in ["1.1.1.1", "100.128.0.1", "172.32.0.1", "2001:db8::1"] {
+            assert!(!is_near(far.parse().unwrap()), "{far}");
+        }
+    }
 }

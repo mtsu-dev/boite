@@ -69,21 +69,22 @@ impl Far {
     }
 
     async fn find(&self) -> Result<Found, Away> {
-        let here = browser::token().ok_or(Away::Off)?;
+        let (origin, here, _) = known();
+        let here = (&*origin, &*here.ok_or(Away::Off)?);
         let key = page::key(&self.core);
         let had_one = key.is_some();
-        let mut found = self.reach(&here, key).await;
+        let mut found = self.reach(here, key).await;
         // The other machine ends the keys it gave when its address changes. Whoever the group still lets in has a new one.
         if had_one && matches!(found, Err(Away::Refused)) {
-            found = self.reach(&here, None).await;
+            found = self.reach(here, None).await;
         }
-        if matches!(found, Err(Away::Refused)) {
+        if matches!(found, Err(Away::Refused)) && browser::origin() == origin {
             forget(&self.home, &self.core);
         }
         found
     }
 
-    async fn reach(&self, here: &str, key: Option<String>) -> Result<Found, Away> {
+    async fn reach(&self, here: (&str, &str), key: Option<String>) -> Result<Found, Away> {
         let (joins, late) = (pin!(self.join(here, key)), pin!(tasks::sleep(GREETS)));
         select! {
             joined = joins => joined.map_err(|error| match away(&error) {
@@ -94,31 +95,42 @@ impl Far {
         }
     }
 
-    /// Says hello with the key it has, or else with what lets it in once.
-    async fn join(&self, here: &str, key: Option<String>) -> anyhow::Result<Found> {
+    /// Says hello with the key it has, or else with what lets it in once. Another link may be given meanwhile: what lets
+    /// this page in goes to its own core only.
+    async fn join(&self, (origin, here): (&str, &str), key: Option<String>) -> anyhow::Result<Found> {
         let ticket = if key.is_none() {
             // What this machine has against it is no refusal of the other one.
-            Some(self.ticket(here).await.map_err(|error| anyhow::anyhow!("{error:#}"))?)
+            Some(self.ticket((origin, here)).await.map_err(|error| anyhow::anyhow!("{error:#}"))?)
         } else {
             None
         };
         let hello = Hello { token: key, ticket, ..hello() };
-        let address = format!("{}/group/relay/{}", browser::origin(), self.core);
+        let address = format!("{origin}/group/relay/{}", self.core);
         let (client, mut welcome, events) = Client::open(&address, &Passed { hello, relay: here }).await?;
         // The next one says hello with what this one was given.
-        if let Some(session) = welcome.session.take() {
+        if let Some(session) = welcome.session.take().filter(|_| browser::origin() == origin) {
             page::keep_of(&self.core, &session.token);
         }
         Ok((client, welcome, events))
     }
 
     /// What lets this page in there, once.
-    async fn ticket(&self, here: &str) -> anyhow::Result<String> {
+    async fn ticket(&self, (origin, here): (&str, &str)) -> anyhow::Result<String> {
         let hello = Hello { token: Some(here.into()), ..hello() };
-        let (client, ..) = Client::open(&browser::origin(), &hello).await.context("the core of this page")?;
+        let (client, ..) = Client::open(origin, &hello).await.context("the core of this page")?;
         let ticket = client.call::<GetTicket>(&TicketParams { core_id: self.core.clone(), url: None }).await;
         client.close().await;
         Ok(ticket?.ticket)
+    }
+}
+
+/// Where the core of this page is, with what lets the page in there. A link may name another one between two of these.
+fn known() -> (String, Option<String>, Option<(String, String)>) {
+    loop {
+        let read = (browser::origin(), browser::token(), page::grant());
+        if browser::origin() == read.0 {
+            return read;
+        }
     }
 }
 
@@ -177,13 +189,7 @@ impl Way {
     }
 
     async fn try_here(home: &Path) -> Result<Found, Away> {
-        // What a link gives is for its own machine, which it may name between two of these.
-        let (origin, token, grant) = loop {
-            let read = (browser::origin(), browser::token(), page::grant());
-            if browser::origin() == read.0 {
-                break read;
-            }
-        };
+        let (origin, token, grant) = known();
         let granted = || grant.iter().for_each(|(grant, _)| page::granted(grant));
         let mut found = Err(Away::Refused);
         if let Some((grant, nonce)) = grant.clone() {
@@ -197,8 +203,8 @@ impl Way {
         match &found {
             Ok((_, welcome, _)) => {
                 // A phone may have gone to another machine meanwhile, which is not to have the key of this one.
-                if let Some(session) = welcome.session.as_ref().filter(|_| browser::origin() == origin) {
-                    page::keep(&session.token);
+                if let Some(session) = &welcome.session {
+                    page::keep(&origin, &session.token);
                 }
                 granted();
             }

@@ -225,8 +225,8 @@ pub fn cores() -> Vec<String> {
     names.filter_map(|name| Some(name.strip_prefix(super::TOKEN)?.strip_prefix('.')?.into())).collect()
 }
 
-/// Keeps what lets this page in from now on.
-pub fn keep(token: &str) {
+/// Keeps what lets this page in from now on, at the one address it has.
+pub fn keep(_: &str, token: &str) {
     if let Some(storage) = storage() {
         let _ = storage.set_item(super::TOKEN, token);
     }

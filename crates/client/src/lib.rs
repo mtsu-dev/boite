@@ -7,14 +7,14 @@
 //! ```
 
 /// The core goes to the servers of others the same way.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", all(test, not(target_arch = "wasm32"))))]
 #[path = "../../core/src/web/first.rs"]
 mod first;
 pub mod folder;
 pub mod pictures;
 #[cfg(target_arch = "wasm32")]
 mod socket;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", all(test, not(target_arch = "wasm32"))))]
 pub mod way;
 
 #[cfg(not(target_arch = "wasm32"))]
