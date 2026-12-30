@@ -293,7 +293,7 @@ export const strings = {
     mochis: {
       heading: 'Mochis',
       /** The category's tooltip: what it gathers and in which order. */
-      hint: 'Your mochis: the ones that need you first, then the ones at work. Each lists the conversations it still handles.',
+      hint: 'Your mochis: the ones that need you first, then the ones at work. Under each, a press unfolds the conversations it still handles.',
       /** Under the category before the first mochi: what one is, since the tour does not show them. */
       none: 'No mochis yet. A mochi keeps its name, memory and routines, and works on its own.',
       /** The fold under the cards shown: the mochis at rest past the fourth. */
@@ -305,6 +305,10 @@ export const strings = {
       yourTurnMany: '{count} mochis need you',
       /** The spoken name of the threads listed under a card. */
       desk: 'Conversations {name} handles',
+      /** Those threads stacked in one line under the card: how many, then in the spoken name what they do ("Basil: 3 conversations, Needs you 1, Working 2"). */
+      stack: '{name}: {what}',
+      stackOne: '1 conversation',
+      stackMany: '{count} conversations',
       /** The header's two ways in, folded or open: the mochis that ask something, those with replies not read yet. */
       toDo: 'To do',
       toRead: 'To read',

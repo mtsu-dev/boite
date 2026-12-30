@@ -36,7 +36,7 @@ use api::{
     threads::{BackgroundRecord, Context, Phase, Progress, Thread},
     turns::{Turn, Usage},
 };
-use host::ChildId;
+use host::{ChildId, Outbound};
 pub use leaving::Leaves;
 use leaving::Unread;
 use named::Early;
@@ -65,6 +65,12 @@ pub struct Run {
     env: String,
     #[serde(default)]
     key: Option<String>,
+    /// The outbound source addresses of this machine when the process opened. `None` for runs saved by an older core.
+    #[serde(default)]
+    pub outbound: Option<Outbound>,
+    /// The machine's outbound source address changed since this process opened, even if it later moved back.
+    #[serde(default)]
+    pub outbound_moved: bool,
     /// The codec, as it [saved](agents::Codec::save) itself.
     pub codec: Box<RawValue>,
     /// How much of its output the journal has.
@@ -203,6 +209,8 @@ impl Run {
             session: session.running(),
             env,
             key: Some(key),
+            outbound: None,
+            outbound_moved: false,
             codec,
             read: 0,
             skips: false,
@@ -279,12 +287,28 @@ impl Run {
         Ok(run.map(|run| (run.child, run.session.instructions)))
     }
 
+    /// Compares the machine's current outbound addresses against what this process opened with, latching a change so
+    /// switching away and back still reopens it once it rests.
+    pub fn note_outbound(&mut self, now: impl FnOnce() -> Outbound) {
+        // Muse can run background work without emitting background or job events; never close it on a network change.
+        if self.protocol == Protocol::Muse || self.outbound_moved {
+            return;
+        }
+        let now = now();
+        match &mut self.outbound {
+            Some(opened) if opened.changed_to(now) => self.outbound_moved = true,
+            Some(opened) => opened.learn(now),
+            None => self.outbound = Some(now),
+        }
+    }
+
     /// Whether this process can take a prompt that wants such a session: the one it has, or one it can be told to
     /// move to.
     pub fn takes(
         &mut self,
         codec: &mut dyn Codec,
         (protocol, session, env): (Protocol, Session, Env),
+        outbound: impl FnOnce() -> Outbound,
         out: &mut Out,
     ) -> bool {
         let mut wanted = session.running();
@@ -302,7 +326,15 @@ impl Run {
         let (env, key) = marks(&env);
         // The key changed: the one it has is good until the gateway says otherwise.
         let has_key = self.key.as_ref().is_some_and(|has| holds || *has == key);
-        let is_near = protocol == self.protocol && env == self.env && has_key;
+        self.note_outbound(outbound);
+        // An idle process whose outbound source address changed may still hold a dead socket, so another resumes its
+        // session. A private conversation has no session to resume: what this one knows, no other would.
+        let rests = self.turn.is_none()
+            && !holds
+            && !self.session.private
+            && !codec.may_wake()
+            && !codec.may_have_unseen_work();
+        let is_near = protocol == self.protocol && env == self.env && has_key && !(rests && self.outbound_moved);
         let takes =
             is_near && !codec.is_spent() && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
         if takes {
@@ -491,6 +523,51 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use api::threads::{BackgroundKind, BackgroundState, BackgroundTask};
+    use std::net::Ipv4Addr;
+
+    #[derive(Default)]
+    struct StubCodec {
+        lost: Vec<String>,
+        may_wake: bool,
+        adapted: bool,
+    }
+
+    impl Codec for StubCodec {
+        fn line(&mut self, _: &str, _: &mut Out) {}
+        fn command(&mut self, _: Command, _: &mut Out) {}
+        fn adapt(&mut self, _: &Session, _: &Session, _: &mut Out) -> bool {
+            self.adapted = true;
+            true
+        }
+        fn may_wake(&self) -> bool {
+            self.may_wake
+        }
+        fn lost(&self) -> Vec<String> {
+            self.lost.clone()
+        }
+        fn save(&self) -> Box<RawValue> {
+            RawValue::from_string("{}".into()).unwrap()
+        }
+    }
+
+    fn sample_run(outbound: Option<Outbound>) -> Run {
+        let (env, key) = marks(&Env::new());
+        let mut saved = json!({
+            "thread": ThreadId::new(), "child": 1, "generation": 0, "protocol": "claude-sdk",
+            "session": Session::default(), "env": env, "key": key,
+            "outbound": outbound, "codec": {}, "read": 0, "written": 0, "unsure": "",
+            "seen": 0, "interrupted": false, "context_shown": 0,
+        });
+        for name in ["turn", "writing", "usage", "last", "context", "resume_at"] {
+            saved[name] = Value::Null;
+        }
+        api::from_value(&saved).unwrap()
+    }
+
+    fn v4(d: u8) -> Outbound {
+        Outbound { v4: Some(Ipv4Addr::new(198, 18, d, 2)), v6: None }
+    }
 
     #[test]
     fn the_run_of_an_older_core_learns_which_key_it_has() {
@@ -512,5 +589,205 @@ mod tests {
             run.has_marks(&env(key));
             assert_eq!((run.env, run.key.is_some()) == (marks(&env(key)).0, true), is_known, "{key}");
         }
+    }
+
+    #[test]
+    fn rejects_idle_run_when_outbound_changes_without_adapting() {
+        let mut run = sample_run(Some(v4(1)));
+        let mut codec = StubCodec::default();
+        let mut out = Out::default();
+
+        assert!(run.takes(&mut codec, (Protocol::Claude, Session::default(), vec![]), || v4(1), &mut out));
+
+        let wanted = Session { model: Some("other".into()), ..Session::default() };
+        assert!(!run.takes(&mut codec, (Protocol::Claude, wanted, vec![]), || v4(2), &mut out));
+        assert!(!codec.adapted, "must not adapt a process that is about to close");
+    }
+
+    #[test]
+    fn keeps_busy_or_legacy_run_when_outbound_changes() {
+        let bg = |thread_id| BackgroundRecord {
+            task: BackgroundTask {
+                id: "b1".into(),
+                kind: BackgroundKind::Shell,
+                description: "dev server".into(),
+                tool_id: None,
+                started_at: Time::default(),
+            },
+            thread_id,
+            provider_id: "claude".into(),
+            session_generation: 0,
+            parent_turn_id: None,
+            checkpoint_turn_id: None,
+            state: BackgroundState::Running,
+            observed_at: Time::default(),
+            finished_at: None,
+            reason: None,
+        };
+
+        // Active turn: kept while busy, and once it finishes even switching back to A still rejects.
+        let mut run = sample_run(Some(v4(1)));
+        run.turn = Some(TurnId::new());
+        assert!(run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(2),
+            &mut Out::default()
+        ));
+        assert!(run.outbound_moved);
+        run.turn = None;
+        assert!(!run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(1),
+            &mut Out::default()
+        ));
+
+        // Background command / server: kept while running, then rejected once resting even back on A.
+        let mut run = sample_run(Some(v4(1)));
+        run.background.push(bg(run.thread));
+        assert!(run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(2),
+            &mut Out::default()
+        ));
+        run.background.clear();
+        assert!(!run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(1),
+            &mut Out::default()
+        ));
+
+        // Scheduled jobs.
+        let mut run = sample_run(Some(v4(1)));
+        run.jobs.push("cron-1".into());
+        assert!(run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(2),
+            &mut Out::default()
+        ));
+
+        // Codec work that would be lost if closed (e.g. Codex/ACP/Pi background command or subagent).
+        let mut run = sample_run(Some(v4(1)));
+        let mut codec = StubCodec { lost: vec!["npm run dev".into()], ..StubCodec::default() };
+        assert!(run.takes(&mut codec, (Protocol::Claude, Session::default(), vec![]), || v4(2), &mut Out::default()));
+
+        // Codec that may still wake for unconfirmed scheduled jobs.
+        let mut run = sample_run(Some(v4(1)));
+        let mut codec = StubCodec { may_wake: true, ..StubCodec::default() };
+        assert!(run.takes(&mut codec, (Protocol::Claude, Session::default(), vec![]), || v4(2), &mut Out::default()));
+
+        // Private conversation: its session is written nowhere, so another process would only have its messages.
+        let mut run = sample_run(Some(v4(1)));
+        let private = Session { private: true, ..Session::default() };
+        run.session = private.clone().running();
+        assert!(run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, private, vec![]),
+            || v4(2),
+            &mut Out::default()
+        ));
+
+        // Legacy run saved by an older core without `outbound` learns its baseline, then catches later moves.
+        let mut run = sample_run(None);
+        assert!(run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(2),
+            &mut Out::default()
+        ));
+        assert_eq!(run.outbound, Some(v4(2)));
+        assert!(!run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(3),
+            &mut Out::default()
+        ));
+    }
+
+    #[test]
+    fn skips_muse_and_learns_late_address_family() {
+        // Muse can run background work without emitting background/job events, so never close it on network change.
+        let mut muse = sample_run(Some(v4(1)));
+        muse.protocol = Protocol::Muse;
+        assert!(muse.takes(
+            &mut StubCodec::default(),
+            (Protocol::Muse, Session::default(), vec![]),
+            || v4(2),
+            &mut Out::default()
+        ));
+        assert!(!muse.outbound_moved);
+
+        // Late IPv6 arrival keeps the idle run and records the family so a later IPv6 loss reopens it.
+        let dual = Outbound { v4: v4(1).v4, v6: Some("2001:db8:1::2".parse().unwrap()) };
+        let mut run = sample_run(Some(v4(1)));
+        assert!(run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || dual,
+            &mut Out::default()
+        ));
+        assert_eq!(run.outbound, Some(dual));
+        assert!(!run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(1),
+            &mut Out::default()
+        ));
+    }
+
+    #[test]
+    fn keeps_acp_with_unseen_delegated_work_and_reopens_idle_acp() {
+        let drive = |title: &str| {
+            let session = Session { program: "hermes".into(), args: vec!["acp".into()], ..Session::default() };
+            let mut out = Out::default();
+            let mut codec = Protocol::Acp.open(&session, &mut out);
+            let last_id = |out: &Out| {
+                out.stdin
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter_map(|msg| msg["id"].as_u64())
+                    .next_back()
+                    .unwrap()
+            };
+            let init_id = last_id(&out);
+            let prompt = agents::Prompt { text: "go".into(), ..Default::default() };
+            codec.command(Command::Prompt(prompt), &mut out);
+            out.stdin.clear();
+            let can = json!({ "loadSession": true });
+            codec.line(
+                &json!({ "id": init_id, "result": { "agentInfo": {}, "agentCapabilities": can } }).to_string(),
+                &mut out,
+            );
+            let new_id = last_id(&out);
+            out.stdin.clear();
+            codec.line(&json!({ "id": new_id, "result": { "sessionId": "s" } }).to_string(), &mut out);
+            let prompt_id = last_id(&out);
+            let update =
+                json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": title, "status": "completed" });
+            codec.line(
+                &json!({ "method": "session/update", "params": { "sessionId": "s", "update": update } }).to_string(),
+                &mut out,
+            );
+            codec.line(&json!({ "id": prompt_id, "result": { "stopReason": "end_turn" } }).to_string(), &mut out);
+            let mut run = sample_run(Some(v4(1)));
+            run.protocol = Protocol::Acp;
+            run.session = session.clone().running();
+            (run, codec, session)
+        };
+
+        // Delegated task may still run after the turn: keep the process even when outbound changes.
+        let (mut run, mut codec, session) = drive("delegate_task: tests");
+        assert!(codec.may_have_unseen_work());
+        assert!(run.takes(&mut *codec, (Protocol::Acp, session, vec![]), || v4(2), &mut Out::default()));
+        assert!(run.outbound_moved);
+
+        // Ordinary completed tool call leaves no unseen work: reopen when outbound changes.
+        let (mut run, mut codec, session) = drive("ls");
+        assert!(!codec.may_have_unseen_work());
+        assert!(!run.takes(&mut *codec, (Protocol::Acp, session, vec![]), || v4(2), &mut Out::default()));
     }
 }

@@ -47,7 +47,7 @@ fn a_person_applies_the_setting_that_an_agent_suggests() {
     for said in [WHY, "Short answers", "On → Off", "Conversations › Agent replies"] {
         window.see(said);
     }
-    assert!(!window.is_named(Role::Button, "Send"), "it has its own buttons");
+    assert!(!window.is_named(Role::Button, "Answer"), "the box answers what has its own buttons");
     window.click("Apply");
     window.until("the setting", |_| !core.settings().short_answers);
     window.see("Applied: Short answers → Off");

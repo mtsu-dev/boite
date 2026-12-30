@@ -2,15 +2,16 @@
 //! says. The words are checked one by one, for another program reads them.
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, soon, words},
     team::spawn,
+    turns::turns,
 };
 use api::{
     ThreadId, code,
-    messages::{Part, Role},
+    messages::{Part, PartChanged, Role},
     questions::Asked,
     talk, team, threads,
-    turns::{Finished, Operation, Stop, Turn},
+    turns::{Finished, Operation, Stop, Turn, TurnStatus},
     wakes::{JobWake, Outcome},
 };
 use serde_json::json;
@@ -100,6 +101,35 @@ async fn jobs_that_end_during_a_turn_are_told_together_after_it() {
     let expected = "2 BoiteOS jobs this thread started ended; BoiteOS has marked them read. Act on their results, or \
         end your turn if you already have them.\n\nJob j1:\ntests passed\n\nJob j2:\nbuild failed: exit 2";
     assert_eq!(said, expected);
+    core.stop().await;
+}
+
+/// The one is told of what cut it, the other of what it had started: neither takes the place of the other.
+#[tokio::test]
+async fn jobs_that_end_around_a_crash_are_told_once_the_work_goes_on() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let cut = core.prompt(thread, "/slow 60000\nfar away").await.id;
+    core.hear::<PartChanged>(|_| true).await;
+    assert_eq!(wake(&core, thread, "j1", "tests passed").await, Outcome::Queued);
+    core.crash().await;
+    folder.goes_down();
+
+    let core = Core::reopen(&folder, thread).await;
+    wake(&core, thread, "j2", "build failed: exit 2").await;
+    soon("it is told of both", async || {
+        let ended = turns(&core, thread).await;
+        ended.len() == 3 && ended.iter().all(|turn| !matches!(turn.status, TurnStatus::Queued | TurnStatus::Running))
+    })
+    .await;
+    let ran = turns(&core, thread).await;
+    let kinds: Vec<_> = ran.iter().map(|turn| turn.execution.operation).collect();
+    assert_eq!((ran[0].id, &kinds[1..]), (cut, &[Some(Operation::Resume), Some(Operation::Background)][..]));
+    let said = core.messages(thread).await;
+    let read = said.iter().filter(|it| it.head.role == Role::System).map(|it| words(&it.parts)).collect::<Vec<_>>();
+    assert!(read[0].starts_with("Boite stopped unexpectedly and restarted."), "{read:?}");
+    assert!(read[1].contains("Job j1:\ntests passed\n\nJob j2:\nbuild failed: exit 2"), "{read:?}");
     core.stop().await;
 }
 

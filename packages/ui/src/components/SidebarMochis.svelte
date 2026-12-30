@@ -23,7 +23,9 @@
   import { railOrder } from '../lib/rail-order.svelte';
   import { projectThreadView } from '../lib/project-threads.svelte';
   import { deskInHand, DESK_UNDER_MOCHI, mochiGroup, mochiLine, moveInGroup, orderMochis, restingLabel, wakeFull, wakeShort, type MochiEntry } from '../lib/sidebar-mochis';
-  import { deskRollup, deskThreads, holdsOpen, type DeskThread } from '../lib/mochi-desk';
+  import { deskThreads, DrawnDesks, holdsOpen, type DeskThread } from '../lib/mochi-desk';
+  import { mochiStacks } from '../lib/mochi-stacks.svelte';
+  import type { ProjectHold } from '../lib/project-hold.svelte';
   import { SteadyAfter } from '../lib/steady-after';
   import FoldHeader from './FoldHeader.svelte';
   import FoldMore from './FoldMore.svelte';
@@ -36,14 +38,13 @@
    * the ones the user pinned first, in their place whatever they do, then the ones that need the user, then the ones at
    * work, then the rest, each group in the order the user dragged
    * (lib/rail-order.svelte.ts), the arrow keys, Home and End moving a focused card within its group. Under a card, the
-   * threads its mochi still handles (MochiDeskRows.svelte), which its project's card lists as well: folded, its line
-   * saying their most urgent state, until its conversation or one of them is on screen, one card at a time. Past four cards at
-   * rest without threads, the others fold under "N more at rest". A right click or a long press gives the menu the
+   * threads its mochi still handles, which its project's card lists as well: stacked in one line (MochiStack.svelte)
+   * until the user unfolds them, and nothing else does. Past four cards at rest without threads, the others fold under "N more at rest". A right click or a long press gives the menu the
    * mochi lists share (``agentMenuItems``), and the "+" makes a mochi. Folded or open, the
    * header keeps two ways in: To do lists the mochis that ask something, To read the ones with replies not read; a
    * conversation can be in both, and listing them marks nothing read.
    */
-  let { store }: { store: Store } = $props();
+  let { store, hold }: { store: Store; /** Keeps the rows in place while the mouse is over the list. */ hold?: ProjectHold } = $props();
 
   const labels = $derived(strings.sidebar.mochis);
   const machines = $derived(workspace.machinesOr(store));
@@ -73,22 +74,13 @@
   function botKey(machine: Machine, id: string): string { return `${machine.id}:bot:${id}`; }
 
   /** The threads each mochi still handles, from its machine's desks (read while the category is open), each on the machine that holds it. */
+  const drawnDesks = new DrawnDesks();
   const desks = $derived(new Map(entries.map(entry => [entry.key, deskOf(entry)])));
   function deskOf(entry: MochiEntry): DeskThread[] {
     if (!DESK_UNDER_MOCHI) return [];
     const watches = deskInHand(agentDirectory(entry.bot.machine.store).snapshot?.watches ?? [], entry.bot.row.profile.id);
-    return deskThreads(entry.bot.machine, watches, machines);
+    return drawnDesks.of(entry.key, deskThreads(entry.bot.machine, watches, machines), mochiStacks.open.includes(entry.key), machines, hold);
   }
-  /**
-   * The one card whose threads show: the mochi whose conversation is on screen, else the one that handles the thread
-   * on screen. Opening another mochi or another thread folds it again.
-   */
-  const unfolded = $derived.by(() => {
-    const picked = entries.find(entry => selectedOf(entry));
-    if (picked) return picked.key;
-    const open = store.openThread?.id;
-    return entries.find(entry => holdsOpen(desks.get(entry.key) ?? [], store, open))?.key ?? null;
-  });
   // Every machine's snapshot carries every desk while the open category lists them, none otherwise. One reader per
   // machine: a machine that joins the group takes its own without the others reading again, one that leaves gives it back.
   const deskReaders = new Map<Store, () => void>();
@@ -123,24 +115,18 @@
   /**
    * The category heads the project cards: a card that folds away or comes out as a turn ends or starts leaves them
    * where they are on screen (lib/steady-after.ts). What the user does in it opens under the hand, as before: opening
-   * or folding the category or the cards at rest, moving a card, and the threads of a card opened from here unfolding
-   * once its conversation is on screen. A pre effect runs as it is made: it comes after every value it reads.
+   * or folding the category, the cards at rest or the threads of a card, and moving a card. A pre effect runs as it is
+   * made: it comes after every value it reads.
    */
   const steady = new SteadyAfter(root => root.closest<HTMLElement>('.scroll'));
-  /** The card opened from here, until its conversation is on screen or the Mochis page is left. */
-  let opening: string | null = null;
-  let asked: { open: boolean; resting: boolean; unfolded: string | null; order: readonly string[]; dragging: string | null } | null = null;
+  let asked: { open: boolean; resting: boolean; unfolded: readonly string[]; order: readonly string[]; dragging: string | null } | null = null;
   $effect.pre(() => {
-    const now = { open, resting: restingOpen, unfolded, order: reorder.draft ?? railOrder.current, dragging: reorder.dragging };
-    const away = store.page !== 'agents';
+    const now = { open, resting: restingOpen, unfolded: mochiStacks.open, order: reorder.draft ?? railOrder.current, dragging: reorder.dragging };
     untrack(() => {
       const was = asked;
       asked = now;
-      if (away) opening = null;
       if (!was) return;
-      const opened = opening !== null && now.unfolded !== was.unfolded;
-      if (now.unfolded === opening) opening = null;
-      if (opened || now.open !== was.open || now.resting !== was.resting || now.order !== was.order || now.dragging !== was.dragging) steady.hold();
+      if (now.unfolded !== was.unfolded || now.open !== was.open || now.resting !== was.resting || now.order !== was.order || now.dragging !== was.dragging) steady.hold();
     });
   });
 
@@ -245,7 +231,6 @@
   }
 
   function openEntry(entry: MochiEntry) {
-    opening = entry.key;
     workspace.showAgents(entry.bot.machine.store, entry.bot.row.profile.id);
   }
 
@@ -283,7 +268,7 @@
    * name field: Rename opens its settings on the Name field.
    */
   async function pickBot(machine: Machine, agent: AgentProfile, action: string) {
-    const show = (pane?: AgentPane) => { opening = botKey(machine, agent.id); workspace.showAgents(machine.store, agent.id, pane); };
+    const show = (pane?: AgentPane) => workspace.showAgents(machine.store, agent.id, pane);
     if (action === 'open') return show();
     if (action === 'rename') askName(agent.id);
     if (action === 'edit' || action === 'rename') return show('settings');
@@ -331,11 +316,9 @@
   {@const line = lineOf(entry)}
   {@const wake = wakeOf(entry)}
   {@const desk = desks.get(entry.key) ?? []}
-  {@const threadsShown = unfolded === entry.key}
-  {@const rollup = threadsShown ? null : deskRollup(desk)}
-  {@const rollupWords = rollup ? fill(rollup.count === 1 ? strings.sidebar.rollupOne : strings.sidebar.rollupMany, { count: String(rollup.count), state: strings.sidebar.state[rollup.kind] }) : null}
-  <MochiCard {entry} selected={selectedOf(entry)} {unread} {line} label={partsOf(entry, unread, rollupWords ? `${line.text}, ${rollupWords}` : line.text, wake?.full).join(', ')}
-    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : nameOf(entry)} {wake} pinned={pinnedOf(entry)} {desk} unfolded={threadsShown} {rollup}
+  <MochiCard {entry} selected={selectedOf(entry)} {unread} {line} label={partsOf(entry, unread, line.text, wake?.full).join(', ')}
+    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : nameOf(entry)} {wake} pinned={pinnedOf(entry)} {desk}
+    unfolded={mochiStacks.open.includes(entry.key)} holds={holdsOpen(desk, store, store.openThread?.id)} onunfold={() => mochiStacks.toggle(entry.key)}
     dragging={reorder.dragging === entry.key} onopen={() => openEntry(entry)} onmenu={(event) => menu(event, entry)}
     onkeydown={(event) => keys(event, entry)} onpointerdown={(event) => reorder.start(event, entry.key)} />
 {/snippet}

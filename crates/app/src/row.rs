@@ -48,10 +48,10 @@ pub fn id(thread: ThreadId) -> Id {
     Id::unique(("row", thread))
 }
 
-/// The same for this one: a conversation that a mochi has in hand has a row under the mochi and one in its project.
+/// The same for this one: a conversation has a row in its project, and one under each mochi that has it in hand.
 pub fn id_of(row: &Row) -> Id {
     let id = id(row.thread);
-    if row.desk { id.with("desk") } else { id }
+    row.desk.map_or(id, |mochi| id.with(mochi))
 }
 
 /// Says whether its subagents are to be shown under it, or not any more.
@@ -135,7 +135,7 @@ fn drawn(
         pos2(rect.left() + 14.0, middle),
         14.0,
     );
-    let (asked, right) = end::crew(ui, view, thread, (row, open), pos2(rect.right() - 11.0, middle));
+    let (asked, right) = end::crew(ui, view, (row, open), pos2(rect.right() - 11.0, middle));
     let end = if busy {
         let at = if row.crew > 0 { right - vec2(14.0, 0.0) } else { right - vec2(8.0, 0.0) };
         if quick::are_asked(ui, thread, id) {

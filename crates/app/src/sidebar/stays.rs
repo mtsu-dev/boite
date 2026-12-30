@@ -1,7 +1,7 @@
 //! What keeps its place while a person uses the window: a click on a conversation opens it, and moves nothing in the
 //! list. What has no reason to be in view any more is folded once nobody uses the window.
 
-use super::{Sidebar, mochis::Mochis};
+use super::Sidebar;
 use crate::{
     app::{Reached, Seat, Shown, View},
     order::{Card, Part},
@@ -29,7 +29,7 @@ pub(super) struct Stays {
     pub rows: HashSet<(Seat, ThreadId)>,
     /// The projects where how many are at work has its own line, as others there needed the person.
     pub lines: HashSet<(Seat, ProjectId)>,
-    /// The mochis whose conversation was on screen: their cards are open.
+    /// The mochis whose conversation was on screen, which are not folded for being at rest.
     pub mochis: HashSet<(Seat, MochiId)>,
     /// How many replies these had to read when their conversation came on screen: the card keeps the room of that.
     pub replies: HashMap<(Seat, MochiId), u32>,
@@ -100,12 +100,10 @@ impl Sidebar {
         // What a person chooses to see is shown at once. Under the pointer the list stays as it was, however long it rests
         // there.
         if mem::take(&mut self.stays.due) && !held || is_other {
-            let open = view.shown.thread().map(|thread| (view.seat, thread));
-            let hands = open.into_iter().flat_map(|open| self.mochis.with(open));
-            let mochis = hands.filter(|mochi| self.stays.mochis.contains(mochi)).collect();
             let (used, clicked) = (self.stays.used, self.stays.clicked);
-            (self.stays, self.made) = (Stays { used, clicked, mochis, ..Stays::default() }, None);
+            (self.stays, self.made) = (Stays { used, clicked, ..Stays::default() }, None);
             self.mochis.forgets_seen();
+            self.mochis.ranks.clear();
         }
         let last = (view.seat, view.shown, view.store.here);
         let before = self.stays.last.replace(last);
@@ -146,7 +144,8 @@ impl Sidebar {
 
     /// Whether it is under a mochi, or one of the subagents under a row.
     fn has_line(&self, view: &View, thread: ThreadId) -> bool {
-        self.has_under((view.seat, thread)) || self.listing.crews.values().flatten().any(|row| row.thread == thread)
+        self.unfolded(view, (view.seat, thread)).is_some()
+            || self.listing.crews.values().flatten().any(|row| row.thread == thread)
     }
 
     /// A person folded a part of this card, or opened it. What stayed in view there is folded with it, but for what is
@@ -164,10 +163,10 @@ impl Sidebar {
         }
     }
 
-    /// The same for the mochis at rest. One that has something in hand is never folded.
-    pub(super) fn folds_mochis(&mut self, view: &View, mochis: &Mochis) {
+    /// The same for the mochis at rest.
+    pub(super) fn folds_mochis(&mut self, view: &View) {
         let own = own(view).map(|(own, _)| own);
-        self.stays.mochis.retain(|mochi| Some(*mochi) == own || mochis.has_desk(mochi));
+        self.stays.mochis.retain(|mochi| Some(*mochi) == own);
     }
 
     /// Once the list is made: the projects that are cards in it stay cards. They all are until a machine has said its

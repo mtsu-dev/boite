@@ -273,7 +273,12 @@ impl Pass {
             if is_claimed(&heads, branch, remotes) { Err(Error::Refused(linked(branch))) } else { Ok(()) }
         };
         let gone = removal::remove(self.app, &settled, late).await;
-        let branch_deleted = gone.map_err(|error| format!("the removal refused: {}", error.problem().message))?;
+        let branch_deleted = gone.map_err(|error| {
+            if matches!(error, Error::Internal(_)) {
+                log!("the removal of {} failed: {error:?}", one.path);
+            }
+            format!("the removal refused: {}", error.problem().message)
+        })?;
         log!(
             Info,
             "{} the worktree {} ({why}), branch {branch} {}",

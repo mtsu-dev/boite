@@ -13,7 +13,7 @@ use egui::{Id, Pos2, Rect, Ui, pos2, vec2};
 
 /// How many subagents did not end, up to that point. A press shows each of them under the row. Says whether it
 /// was pressed, and where what comes before it ends.
-pub fn crew(ui: &Ui, view: &View, thread: &Thread, (row, open): (&Row, bool), right: Pos2) -> (bool, Pos2) {
+pub fn crew(ui: &Ui, view: &View, (row, open): (&Row, bool), right: Pos2) -> (bool, Pos2) {
     let (set, theme) = (view.set, view.set.theme);
     if row.crew == 0 || is_stale(view, row) {
         return (false, right);
@@ -23,7 +23,7 @@ pub fn crew(ui: &Ui, view: &View, thread: &Thread, (row, open): (&Row, bool), ri
     let place = Rect::from_min_max(right - vec2(count.size().x + 23.0, 8.0), right + vec2(0.0, 8.0));
     let said = set.words.crews(row.crew, row.asking);
     // What it takes is taller than what is seen of it.
-    let pressed = press(ui, Id::unique(("crew", thread.id)), place.expand2(vec2(2.0, 6.0)), &said, Look::Drawn, theme);
+    let pressed = press(ui, super::id_of(row).with("crew"), place.expand2(vec2(2.0, 6.0)), &said, Look::Drawn, theme);
     let pressed = pressed.on_hover_text(&said);
     let strength = if open || pressed.hovered() { 0.26 } else { 0.14 };
     ui.painter().rect_filled(place, RADIUS_SM, ink.gamma_multiply(strength));
