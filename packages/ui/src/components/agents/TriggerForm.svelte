@@ -214,6 +214,8 @@
 
   /** Its save answers a secret, which a plain link does not carry. */
   const makesSecret = $derived(kind === 'webhook' && !initial?.hasSecret);
+  /** A client pasted but not sent yet goes first: Save never drops it. */
+  const sendsClient = $derived(kind === 'mail' && askClient && mailbox !== undefined && mailbox.status !== 'connected' && !!clientId.trim() && !!clientSecret.trim());
 
   async function save() {
     if (!filled || cooldownSeconds === undefined) return;
@@ -226,8 +228,7 @@
       source = { kind, projectId: selectedProjectId, events };
     } else if (kind === 'mail' && mailbox) {
       if (sorting && !triage) return;
-      // A client pasted but not sent yet goes first: Save never drops it.
-      if (askClient && mailbox.status !== 'connected' && clientId.trim() && clientSecret.trim() && !await connect()) return;
+      if (sendsClient && !await connect()) return;
       source = { kind, mailboxId: mailbox.id, filter, ...(sorting && triage ? { triage } : {}) };
     } else if (kind !== 'webhook') return;
     if (initial?.hasSecret && kind !== 'webhook') {
@@ -375,7 +376,7 @@
   </label>
   {#if makesSecret}<LinkNote link={view.store.link} typed={false} />{/if}
   <div class="agent-actions">
-    <button type="submit" class="primary small" disabled={view.pending || !filled || (makesSecret && view.store.link === 'plain') || (kind === 'incidents' && !experimentOn('incidents')) || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
+    <button type="submit" class="primary small" disabled={view.pending || !filled || ((makesSecret || sendsClient) && view.store.link === 'plain') || (kind === 'incidents' && !experimentOn('incidents')) || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
     <button type="button" class="ghost small" onclick={() => void cancel()}>{strings.common.cancel}</button>
   </div>
   {#if kind === 'mail' && !mailbox}<p class="hint" data-testid="trigger-save-hint">{t.saveNeedsMailbox}</p>{/if}

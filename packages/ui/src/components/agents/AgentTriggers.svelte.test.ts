@@ -469,7 +469,7 @@ test('Save waits until the trigger form holds what the core accepts, instead of 
   } finally { await unmount(component); view.close(); }
 });
 
-test('over a link others can read, a new webhook rests, since its secret would cross it, and a file trigger does not', async ({ ready }) => {
+test('over a link others can read, Save rests when a secret would cross it: a new webhook\'s, or a mail client not sent yet', async ({ ready }) => {
   const { store } = await ready({ delayMs: 0, agentsDemo: true, link: 'plain' });
   const view = new AgentsView(store);
   await view.refresh();
@@ -489,6 +489,19 @@ test('over a link others can read, a new webhook rests, since its secret would c
     expect(element('link-note').textContent).toContain(strings.mcp.plainLinkSecrets);
     flushSync(() => element('trigger-kind-file').click());
     expect(element('link-note')).toBeNull();
+    expect(save.disabled).toBe(false);
+    flushSync(() => element('trigger-kind-mail').click());
+    flushSync(() => element('trigger-mail-connect').click());
+    await vi.waitFor(() => expect(element('trigger-mail-client-hint')).not.toBeNull());
+    // The mailbox is there from this first try on: Save alone would send its client.
+    await view.refresh();
+    flushSync();
+    expect(save.disabled).toBe(false);
+    set('trigger-mail-client-id', '123456789012-uitestclient0001.apps.googleusercontent.com');
+    set('trigger-mail-client-secret', 'GOCSPX-ui-test-only-0001');
+    expect(save.disabled).toBe(true);
+    expect(element('link-note').textContent).toContain(strings.mcp.plainLinkSecrets);
+    set('trigger-mail-client-secret', '');
     expect(save.disabled).toBe(false);
   } finally { await unmount(component); view.close(); }
 });

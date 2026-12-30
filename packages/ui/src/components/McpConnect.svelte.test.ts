@@ -17,7 +17,7 @@ const type = (selector: string, value: string) => {
   flushSync();
 };
 
-async function gmail(endpointUrl?: string, link: ClientLink = 'encrypted'): Promise<{ client: FakeClient; store: Store; server: McpServer }> {
+async function gmail(endpointUrl?: string, link: ClientLink | null = 'encrypted', listed?: ClientLink): Promise<{ client: FakeClient; store: Store; server: McpServer }> {
   const client = new FakeClient({ delayMs: 0, link });
   const store = new Store();
   store.attach(client);
@@ -26,7 +26,7 @@ async function gmail(endpointUrl?: string, link: ClientLink = 'encrypted'): Prom
   const server = await client.call('mcp.save', { name: 'Gmail', transport: 'http', url: GMAIL_MCP_URL, enabled: true, scope: 'global', projectIds: [], oauth: {} });
   // Google registers no client: the first Connect asks for the owner's.
   await client.call('mcp.oauth.start', { id: server.id });
-  const view = mount(McpConnect, { target: document.body, props: { store, server } });
+  const view = mount(McpConnect, { target: document.body, props: { store, server, ...(listed ? { link: listed } : {}) } });
   cleanup = () => unmount(view);
   await vi.waitFor(() => expect(document.querySelector('[data-testid=mcp-sign-in-client-id]')).not.toBeNull());
   return { client, store, server };
@@ -42,8 +42,10 @@ test('a server that takes no client without its secret asks for it: no Optional,
   await settle();
 });
 
-test.each([['private', 'someone on your network', false], ['plain', 'encrypted connection', true]] as const)('over a %s link the client form says who could read the secret, and sends none from outside', async (link, says, stays) => {
-  await gmail(undefined, link);
+test.each([
+  ['private', undefined, 'someone on your network', false], ['plain', undefined, 'encrypted connection', true], [null, 'plain', 'encrypted connection', true],
+] as const)('over a link said %s by the hello and %s by the list, the client form says who could read the secret, and sends none from outside', async (link, listed, says, stays) => {
+  await gmail(undefined, link, listed);
   expect(text('[data-testid=link-note]')).toContain(says);
   type('[data-testid=mcp-sign-in-client-id]', 'owner.apps.googleusercontent.com');
   type('[data-testid=mcp-sign-in-client-secret]', 'secret');

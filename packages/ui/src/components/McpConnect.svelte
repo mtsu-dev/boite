@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, ExternalLink, LoaderCircle, LogIn, LogOut, RotateCw } from '@lucide/svelte';
-  import { GMAIL_MCP_URL, RpcErrorCode, type McpAuthStatus, type McpServer } from '@boite/contracts';
+  import { GMAIL_MCP_URL, RpcErrorCode, type ClientLink, type McpAuthStatus, type McpServer } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import { errorText } from '../lib/errors';
   import { besideCore } from '../lib/gateway-dashboard';
@@ -16,7 +16,12 @@
    * Tokens never reach this view. Nothing shows for a server that does not sign
    * in, or a core without these methods. The owner's alone, as the servers are.
    */
-  let { store, server, compact = false }: { store: Store; server: McpServer; compact?: boolean } = $props();
+  let { store, server, compact = false, link: listed }: {
+    store: Store; server: McpServer; compact?: boolean;
+    /** Who can read this connection as the servers' list tells it, for an older core whose hello does not. */
+    link?: ClientLink;
+  } = $props();
+  const link = $derived(store.link ?? listed ?? null);
   const t = $derived(strings.mcp.signIn);
   const id = $derived(server.id);
   const signsIn = $derived(server.transport === 'http' && server.oauth !== undefined);
@@ -158,9 +163,9 @@
           <input id="{uid}-client" bind:value={clientId} autocomplete="off" spellcheck="false" data-testid="mcp-sign-in-client-id" />
           <label class="field" for="{uid}-secret">{t.clientSecret}{#if !status.needsSecret} <span class="optional">({strings.mcp.optional})</span>{/if}</label>
           <input id="{uid}-secret" type="password" bind:value={clientSecret} autocomplete="off" data-testid="mcp-sign-in-client-secret" />
-          <LinkNote link={store.link} />
+          <LinkNote {link} />
           <div class="row">
-            <button type="submit" class={compact ? 'primary small' : 'primary'} disabled={busy !== '' || !clientId.trim() || (store.link === 'plain' && !!clientSecret) || (status.needsSecret && !clientSecret)} aria-label={fill(t.connectServer, { name: server.name })} data-testid="mcp-sign-in-connect">
+            <button type="submit" class={compact ? 'primary small' : 'primary'} disabled={busy !== '' || !clientId.trim() || (link === 'plain' && !!clientSecret) || (status.needsSecret && !clientSecret)} aria-label={fill(t.connectServer, { name: server.name })} data-testid="mcp-sign-in-connect">
               {#if busy === 'start'}<LoaderCircle class="mcp-sign-in-spinner" size={14} />{t.starting}{:else}<LogIn size={14} />{t.connect}{/if}
             </button>
           </div>

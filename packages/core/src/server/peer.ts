@@ -128,15 +128,17 @@ function isLocalName(name: string): boolean {
  * Both are asked, since a container's gateway dials for a client of the
  * internet too. So are the page and the clients the proxy speaks for
  * (`forwardedFor`): it may ask for the core by a name of its own. That name may
- * be a loopback one, which then proves nothing. Takes the parameters of
- * `encryptedLink`.
+ * be a loopback one, which then proves nothing. Nor does any name behind a page
+ * opened in plain, the HTTPS public address included, unless that page is at
+ * the tailnet address. Takes the parameters of `encryptedLink`.
  */
 export function linkOf(address: string | null, host: string | null, origin: string | null, relayedLink: string | null = null, onTailnet = true, encryptedHosts: readonly string[] = [], machineAddresses: readonly string[] = [], forwardedFor: string | null = null): ClientLink {
   if (address === null || (relayedLink !== null && relayedLink !== 'encrypted' && relayedLink !== 'private')) return 'plain';
   const clients = (forwardedFor ?? '').split(',').map((client) => client.trim()).filter((client) => client !== '');
   const page = origin?.toLowerCase().startsWith('http://') ? origin.slice(7) : null;
-  const passed = clients.length > 0 || (page !== null && !isLoopbackHost(page) && hostName(page) !== 'tauri.localhost');
-  const encrypted = encryptedLink(address, passed && isLoopbackHost(host) ? null : host, origin, null, onTailnet, encryptedHosts, machineAddresses);
+  const plainPage = page !== null && !isLoopbackHost(page) && hostName(page) !== 'tauri.localhost' ? hostName(page) : null;
+  const proves = isLoopbackHost(host) ? clients.length === 0 && plainPage === null : plainPage === null || (isTailnetAddress(plainPage) && encryptedHosts.includes(plainPage));
+  const encrypted = encryptedLink(address, proves ? host : null, origin, null, onTailnet, encryptedHosts, machineAddresses);
   if (encrypted) return relayedLink === 'private' ? 'private' : 'encrypted';
   if (!isPrivateAddress(bareAddress(address))) return 'plain';
   if (httpsPage(origin)) return 'private';

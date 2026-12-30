@@ -506,7 +506,7 @@ test('in plain, a key travels only inside a private network, or from the proxy o
   for (const [origin, clients, is] of [
     [null, null, 'private'], ['http://nas:3773', '192.168.1.20', 'private'], ['http://tauri.localhost', 'fd12:3456::4, 172.18.0.2', 'private'],
     ['https://boite.example', '203.0.113.4', 'private'], ['http://boite.example', null, 'plain'], ['http://tauri.localhost', '203.0.113.4, 172.18.0.2', 'plain'],
-    [null, '2001:db8::4', 'plain'], [null, 'unknown', 'plain'],
+    [null, '2001:db8::4', 'plain'], [null, 'unknown', 'plain'], [null, '192.168.1.20, 203.0.113.4', 'plain'],
   ] as const) expect([origin, clients, linkOf('172.18.0.3', 'core:3773', origin, null, false, [], [], clients)]).toEqual([origin, clients, is]);
   // One of this machine that asks by a loopback name does not either.
   for (const [origin, clients, is] of [
@@ -514,6 +514,12 @@ test('in plain, a key travels only inside a private network, or from the proxy o
     ['http://nas:3773', null, 'private'], [null, '192.168.1.20', 'private'], ['http://boite.example', null, 'plain'], [null, '203.0.113.4', 'plain'],
     ['http://localhost:5173', '203.0.113.4', 'plain'],
   ] as const) expect([origin, clients, linkOf('127.0.0.1', '127.0.0.1:3773', origin, null, false, [], [], clients)]).toEqual([origin, clients, is]);
+  // A proxy that also serves the public name in plain hands it over as it is: the page tells how the client came.
+  for (const [address, host, origin, is] of [
+    ['127.0.0.1', 'boite.example', 'https://boite.example', 'encrypted'], ['127.0.0.1', 'boite.example', null, 'encrypted'],
+    ['127.0.0.1', 'boite.example', 'http://boite.example', 'plain'], ['192.0.2.10', 'boite.example', 'http://boite.example', 'plain'],
+    ['127.0.0.1', '100.64.0.15:3773', 'http://100.64.0.15:3773', 'encrypted'], ['127.0.0.1', '100.64.0.15:3773', 'http://boite.example', 'plain'],
+  ] as const) expect([address, host, origin, linkOf(address, host, origin, null, true, ['100.64.0.15', 'boite.example'], ['192.0.2.10'])]).toEqual([address, host, origin, is]);
   // The app's own page came with it.
   expect(link('192.168.1.20', 'boite.example', 'https://tauri.localhost')).toBe('plain');
   // The weaker of the two hops of a relayed socket counts.

@@ -150,17 +150,19 @@ to `hello` (`link`) and holds to when a value comes:
 1918, unique local, link-local, loopback or the tailnet's range). And either the
 page was opened over HTTPS, so that only the way from its proxy is plain, or the
 `Host` is a private address or a local name, an `http://` page is of one as
-well, and so is every client in `X-Forwarded-For`. The address alone proves
-nothing: a container hears its visitors from the internet by its gateway's. A
-group relay says the word of its client's own hop, and the weaker of the two
-counts. A core too old to say the word takes a value only where `secrets.list`
-answers `encrypted`. The rule is `linkOf` in `packages/core/src/server/peer.ts`
+well, and so is every client in `X-Forwarded-For`, or in `X-Real-IP` without it.
+The address alone proves nothing: a container hears its visitors from the
+internet by its gateway's. A group relay says the word of its client's own hop,
+and the weaker of the two counts. A core too old to say the word takes a value
+only where `secrets.list` answers `encrypted`. The rule is `linkOf` in `packages/core/src/server/peer.ts`
 and `overheard` in `crates/core/src/server/sealed.rs`.
 
 A forwarder on the core's machine (`systemd-socket-proxyd` on the tailnet
 address, a proxy serving the HTTPS public address) hands over a loopback socket:
 the core counts it as encrypted when the client dialled its tailnet address or
-the HTTPS public address's name.
+the HTTPS public address's name. Behind a page opened over `http://`, neither
+name counts, since a proxy may serve the public one in plain as well: only a
+page at the tailnet address does.
 
 When the core listens on a private address only, that forwarder's socket comes
 from the machine's own address instead of loopback. `encryptedLink`

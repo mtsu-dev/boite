@@ -260,7 +260,7 @@
               <!-- A test leaves the switch as it is: it only changes with its own click. -->
               <SettingSwitch aria-label={fill(t.toggle, { name: server.name })} checked={server.enabled} disabled={busy.has(server.id) && busy.get(server.id) !== 'test'} onclick={event => { event.preventDefault(); void toggle(server); }} />
             </div>
-            <McpConnect {store} {server} />
+            <McpConnect {store} {server} {link} />
             <div class="server-actions">
               <button type="button" class="ghost" disabled={blocked || busy.has(server.id)} aria-label={fill(t.testServer, { name: server.name })} onclick={() => test(server)}>
                 {#if busy.get(server.id) === 'test'}<LoaderCircle class="mcp-spinner" size={14} />{t.testing}

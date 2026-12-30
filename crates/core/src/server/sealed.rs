@@ -91,8 +91,13 @@ fn is_sealed(way: &Way, public: Option<&str>, own: &[IpAddr]) -> bool {
     let name = way.host.map(|host| name(host).to_ascii_lowercase()).unwrap_or_default();
     let address = name.parse::<IpAddr>().ok().map(|address| address.to_canonical());
     let public = public.filter(|url| starts_with(url, "https://")).map(|url| self::name(&url[8..]));
-    let is_known = public.is_some_and(|public| name.eq_ignore_ascii_case(public))
-        || address.is_some_and(|address| is_in_tailnet(&address) && own.contains(&address));
+    let is_ours = |address: IpAddr| is_in_tailnet(&address) && own.contains(&address);
+    // Whoever opened a page in plain came by its name, whatever name a proxy hands on.
+    let hides = way.page.is_none_or(|page| {
+        is_own(page) || self::name(&page[7..]).parse::<IpAddr>().is_ok_and(|address| is_ours(address.to_canonical()))
+    });
+    let is_known =
+        hides && (public.is_some_and(|public| name.eq_ignore_ascii_case(public)) || address.is_some_and(is_ours));
     let is_loopback = name == "localhost" || address.is_some_and(|address| address.is_loopback());
     if from.is_loopback() {
         // Another machine of the group may run beside this one, and says how its own part of the way is. A proxy says for
@@ -158,6 +163,11 @@ mod tests {
             (Anywhere, "127.0.0.1", "boite.example", None, Some("plain"), PUBLIC, HOME),
             (Anywhere, "127.0.0.1", "boite.example", None, None, Some("http://boite.example"), HOME),
             (Never, "127.0.0.1", "100.64.0.15:3773", Some("http://tauri.localhost"), None, None, TAILNET),
+            // A proxy that also serves the public name in plain hands it on as it is.
+            (Anywhere, "127.0.0.1", "boite.example", Some("http://boite.example"), None, PUBLIC, HOME),
+            (Anywhere, "192.0.2.10", "boite.example", Some("http://boite.example"), None, PUBLIC, HOME),
+            (Anywhere, "127.0.0.1", "100.64.0.15:3773", Some("http://boite.example"), None, PUBLIC, TAILNET),
+            (Never, "127.0.0.1", "100.64.0.15:3773", Some("http://100.64.0.15:3773"), None, None, TAILNET),
             // The tailnet. A carrier's range may be one, which nobody here can tell.
             (Never, "100.101.102.103", "100.64.0.15:7000", None, None, None, TAILNET),
             (Never, "::ffff:100.101.102.103", "100.64.0.15:7000", None, None, None, TAILNET),
