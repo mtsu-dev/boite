@@ -136,6 +136,8 @@ export const fr: Translation = {
     unfavorite: 'Retirer des favoris',
     favoritesEmpty: 'Mettez une étoile à un modèle pour le retrouver ici.',
     favoriteUnavailable: "Ce favori n'est plus proposé par le compte. Choisissez un autre modèle.",
+    favoriteUnavailableBadge: 'Indisponible',
+    favoriteAgentUnavailable: "{provider} n'est pas disponible sur cette machine.",
     compact: 'Compacter le contexte',
     compactBusy: 'Attendez la fin du tour en cours',
     compactUnavailable: "Cet agent n'a pas annoncé de compactage du contexte",
