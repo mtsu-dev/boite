@@ -80,7 +80,7 @@ pub fn runs_on(view: &View, profiles: &[Profile], node: &Node, step: Option<&Ste
     let effort = started.and_then(|one| one.effort.as_deref());
     let effort = effort.or_else(|| step?.effort.as_deref()).or_else(|| profile?.effort.as_deref());
     let there = started.and_then(|one| one.machine.as_ref().map(|there| there.name.clone()));
-    let effort = effort.filter(|_| model.is_some()).map(|effort| choices::effort(view, effort));
+    let effort = effort.filter(|_| model.is_some()).map(|effort| choices::effort(view.set.words, view.store, effort));
     model.into_iter().chain(effort).chain(there).collect::<Vec<_>>().join(", ")
 }
 

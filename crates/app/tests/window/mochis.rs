@@ -289,19 +289,26 @@ fn a_mochi_with_nothing_on_its_desk_is_given_a_task() {
     window.gone("Give it a task");
 }
 
-/// What reads a window on a device that was let in, which is no owner of the machine.
+#[cfg(unix)]
+impl Core {
+    /// The windows that open from now on are those of a device that was let in, which is no owner of the machine.
+    pub(super) fn takes_guests(&self) {
+        let link = self.call::<devices::Pair>(json!({})).url;
+        let (at, hello) = (format!("http://{}", self.address), reach::hello("a guest", &link));
+        let session = self.runtime.block_on(Client::open(&at, &hello)).unwrap().1.session.unwrap();
+        let path = self.folder.join("data/core.json");
+        let mut said: Value = from_slice(&fs::read(&path).unwrap()).unwrap();
+        said["token"] = json!(session.token);
+        fs::write(path, said.to_string()).unwrap();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_guest_gives_a_mochi_no_task() {
     let Some(core) = Core::paced("mochi-guest", 0) else { return };
     core.mochi("Olive", None);
-    let link = core.call::<devices::Pair>(json!({})).url;
-    let (at, hello) = (format!("http://{}", core.address), reach::hello("a guest", &link));
-    let session = core.runtime.block_on(Client::open(&at, &hello)).unwrap().1.session.unwrap();
-    let path = core.folder.join("data/core.json");
-    let mut said: Value = from_slice(&fs::read(&path).unwrap()).unwrap();
-    said["token"] = json!(session.token);
-    fs::write(path, said.to_string()).unwrap();
+    core.takes_guests();
     let mut window = core.window();
     window.press("Olive, Done");
     window.see("Nothing on its desk yet.");

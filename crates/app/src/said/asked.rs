@@ -60,7 +60,8 @@ pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f3
     let (set, theme, words) = (scene.set, scene.set.theme, scene.set.words);
     let part = &message.parts[index];
     let sign = (icon::ASKS, theme.subtle);
-    if let Some((said, more)) = asks::decision::receipt(words, part) {
+    let receipt = asks::decision::receipt(words, part).or_else(|| asks::setting::receipt(words, scene.store, part));
+    if let Some((said, more)) = receipt {
         let mut sheet = row(set, sign, line(set, [(&said, theme.foreground), ("", theme.muted)], width - LEFT - 28.0));
         if let Some(more) = more {
             sheet.tool(set, pos2(width - 11.0, runs::MIDDLE), icon::INFO, more, Act::Tells);

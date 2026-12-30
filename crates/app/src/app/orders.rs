@@ -4,7 +4,7 @@ use super::{App, Canvas, HOME, Seat, Shown, With, drafting::Handed};
 use crate::{
     aside::Aside,
     ask::Ask,
-    asks::answers,
+    asks::{answers, setting},
     back,
     composer::{Composer, change, cold},
     desk::{self, sure::Sure},
@@ -45,6 +45,7 @@ use api::{
     composer::{Choice, Queued},
     messages::Attachment,
     moves::Machines,
+    plugins::InspectParams,
     projects,
     questions::AnswerParams,
     settings,
@@ -131,6 +132,10 @@ pub enum Order {
     Pick(String),
     /// Answers a question with what was picked.
     Answer(Box<AnswerParams>),
+    /// Does what the card of a question asks for, which answers it.
+    Apply(QuestionId, Box<Self>),
+    /// It was not done, and why: the question waits for another answer.
+    NotApplied(QuestionId, String),
     /// Puts a project a place higher in the list, or lower.
     Shift(ProjectId, bool),
     /// Has the window start as this person likes to.
@@ -175,6 +180,8 @@ pub enum Order {
     Tall(Pulled, Option<f32>),
     /// Opens a page of the settings, on one of them when it is named.
     Setting(Page, Option<&'static str>),
+    /// Has the page of the extensions show what this address would add.
+    Preview(Box<InspectParams>),
     /// Takes back a prompt, to write it again.
     Edit(MessageId),
     /// Brings the files of a prompt in the box that is to replace it, and replaces it.
@@ -323,6 +330,8 @@ impl App {
             Order::InWriting(asked) => self.composer.answer(ctx, self.shown.thread()?, asked),
             Order::Pick(option) => {
                 let (asked, thread) = (self.question()?.clone(), self.shown.thread()?);
+                // A card whose answer is on its way leads nowhere any more.
+                let goes = setting::goes(&asked, &option).filter(|_| !self.composer.has_answer(asked.id));
                 let sent = self.composer.pick(&asked, option);
                 // Enter sends what is picked, unless it is to send something else.
                 let answers = self.composer.asked(&self.store, thread).and_then(Request::question).is_some();
@@ -331,12 +340,24 @@ impl App {
                 } else if answers || (asked.thread_id == thread && self.composer.is_blank(self.shown)) {
                     self.composer.reply(ctx);
                 }
+                if let Some(goes) = goes {
+                    self.obey(ctx, goes)?;
+                }
             }
             // Pressed twice, it leaves once.
             Order::Answer(answer) => {
                 if self.composer.answers(answer.question_id) {
                     self.obey(ctx, answers::sends(*answer))?;
                 }
+            }
+            Order::Apply(asked, order) => {
+                if self.composer.answers(asked) {
+                    self.obey(ctx, *order)?;
+                }
+            }
+            Order::NotApplied(asked, why) => {
+                self.composer.not_answered(asked, None);
+                self.store.problems.say(why);
             }
             Order::Shift(project, up) => self.sidebar.shift(project, up),
             Order::Mention(path) => {
@@ -394,6 +415,10 @@ impl App {
             // There is one page of the machines, that of this computer.
             Order::Setting(Page::Machines, key) if self.hub.seat != HOME => {
                 self.obey_at(ctx, HOME, Order::Setting(Page::Machines, key))?;
+            }
+            Order::Preview(wanted) => {
+                self.pages.previews(*wanted);
+                self.obey(ctx, Order::Setting(Page::Extensions, None))?;
             }
             Order::Setting(page, key) => {
                 self.pages.found(key);
