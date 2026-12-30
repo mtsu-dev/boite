@@ -22,7 +22,7 @@ use egui::{Id, vec2};
 use serde_json::json;
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -60,7 +60,7 @@ struct Hand {
     /// Under what those of each project were asked for, once they are to be seen.
     lists: Option<HashMap<ProjectId, Mark>>,
     /// Those that are being removed.
-    goes: HashMap<String, (ProjectId, Mark)>,
+    goes: Goes,
     /// The one that would lose something, and whose removal is asked about.
     asks: Option<String>,
     /// One folder for all is chosen, which is not said yet.
@@ -132,12 +132,12 @@ pub fn list(form: &mut Form) {
     if let Some(lists) = &mut mine.lists {
         // What was removed is gone from the list once the core says so.
         let mut again = Vec::new();
-        mine.goes.retain(|_, (project, mark)| {
-            let goes = store.facts.taken(*mark).is_none();
-            again.extend((!goes).then_some(*project));
+        mine.goes.retain(|_, going| {
+            let goes = store.facts.taken(going.mark).is_none();
+            again.extend((!goes).then_some(going.project));
             goes
         });
-        again.retain(|project| mine.goes.values().all(|(of, _)| of != project));
+        again.retain(|project| mine.goes.values().all(|going| going.project != *project));
         again.dedup();
         let marks = again.iter().filter_map(|project| Some((*project, *lists.get(project)?)));
         form.orders.extend(marks.map(|(project, mark)| ask(project, mark)));
@@ -153,13 +153,34 @@ pub fn list(form: &mut Form) {
             });
             form.part(one.id, true, |form| project(form, one, mark, &mut mine.goes, &mut mine.asks));
         }
+        form.orders.extend(asked(&mut mine.goes));
     } else if form.button(words.say(THEM), "", words.say(SHOW), Look::Outline) {
         mine.lists = Some(HashMap::new());
     }
     keep(form.ui.ctx(), store, id(), mine);
 }
 
-type Goes = HashMap<String, (ProjectId, Mark)>;
+type Goes = HashMap<String, Going>;
+
+/// One that is being removed.
+#[derive(Clone)]
+struct Going {
+    project: ProjectId,
+    mark: Mark,
+    /// What the core was not asked yet.
+    ask: Option<RemoveParams>,
+}
+
+/// Has the core remove them. It refuses one that holds another, so that one waits until the other is gone.
+fn asked(goes: &mut Goes) -> Vec<Order> {
+    let all: Vec<_> = goes.keys().cloned().collect();
+    let free = goes.iter_mut().filter(|(path, _)| {
+        let is_inside = |other: &String| other != *path && Path::new(other).starts_with(path);
+        !all.iter().any(is_inside)
+    });
+    let asks = free.filter_map(|(_, going)| Some((going.mark, going.ask.take()?)));
+    asks.map(|(mark, params)| Order::hands::<Remove>(mark, params, |_| News::Done)).collect()
+}
 
 fn project(form: &mut Form, of: &Project, mark: Mark, goes: &mut Goes, asks: &mut Option<String>) {
     let (set, words) = (form.view.set, form.view.set.words);
@@ -178,7 +199,7 @@ fn project(form: &mut Form, of: &Project, mark: Mark, goes: &mut Goes, asks: &mu
     if clean.is_empty() {
         form.told(&of.name, "", if all.is_empty() { words.say(EMPTY) } else { "" }, 0.0);
     } else if form.button(&of.name, "", &words.fill(SWEEP, clean.len()), Look::Outline) {
-        clean.iter().for_each(|one| remove(form, of.id, one, goes));
+        clean.iter().for_each(|one| remove(of.id, one, goes));
     }
     for one in all {
         form.part(&one.path, !goes.contains_key(&one.path), |form| line(form, of.id, one, goes, asks));
@@ -208,7 +229,7 @@ fn line(form: &mut Form, project: ProjectId, one: &Worktree, goes: &mut Goes, as
         if loses {
             *asks = asks.take().is_none_or(|path| path != one.path).then(|| one.path.clone());
         } else {
-            remove(form, project, one, goes);
+            remove(project, one, goes);
         }
     }
     if loses && asks.as_deref() == Some(&*one.path) {
@@ -217,16 +238,14 @@ fn line(form: &mut Form, project: ProjectId, one: &Worktree, goes: &mut Goes, as
         form.remark(&words.fill(LOSES, what.join(", ")), set.theme.foreground);
         if form.button(&words.fill(ANYWAY, name), "", does, Look::Outline) {
             *asks = None;
-            remove(form, project, one, goes);
+            remove(project, one, goes);
         }
     }
 }
 
-fn remove(form: &mut Form, project_id: ProjectId, one: &Worktree, goes: &mut Goes) {
-    let mark = Mark::next();
-    goes.insert(one.path.clone(), (project_id, mark));
+fn remove(project_id: ProjectId, one: &Worktree, goes: &mut Goes) {
     let params = RemoveParams { project_id, path: one.path.clone(), force: one.dirty || one.unmerged };
-    form.orders.push(Order::hands::<Remove>(mark, params, |_| News::Done));
+    goes.insert(one.path.clone(), Going { project: project_id, mark: Mark::next(), ask: Some(params) });
 }
 
 /// A conversation works there that is not over.
@@ -272,5 +291,21 @@ mod tests {
         assert!(!is_clean(&one(json!({ "dirty": true }))) && !is_clean(&one(json!({ "unmerged": true }))));
         assert!(!is_clean(&one(json!({ "threadId": thread }))));
         assert!(is_clean(&one(json!({ "threadId": thread, "threadArchived": true }))));
+    }
+
+    #[test]
+    fn one_that_holds_another_goes_after_it() {
+        let mut goes = Goes::new();
+        for path in ["/w/outer", "/w/outer-more", "/w/outer/cache/inner"] {
+            let project = ProjectId::new();
+            let params = RemoveParams { project_id: project, path: path.into(), force: false };
+            goes.insert(path.into(), Going { project, mark: Mark::next(), ask: Some(params) });
+        }
+        assert_eq!(asked(&mut goes).len(), 2);
+        assert_eq!(asked(&mut goes).len(), 0, "the outer one waits, and nothing is asked twice");
+        assert!(goes["/w/outer"].ask.is_some());
+        goes.remove("/w/outer/cache/inner");
+        assert_eq!(asked(&mut goes).len(), 1);
+        assert!(goes["/w/outer"].ask.is_none());
     }
 }

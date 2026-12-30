@@ -44,7 +44,7 @@ use api::{
         Cleanup, CleanupParams, List, RecoverFolder, Recoveries, Recovery, Remove, RemoveParams, Removed, Report,
     },
 };
-use emptied::{Inside, Leftovers};
+use emptied::Leftovers;
 use host::task::spawn_blocking;
 use listed::{Listed, key};
 use parking_lot::Mutex;
@@ -170,22 +170,8 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
     let left = if missing { Leftovers::default() } else { Leftovers::of(&Git::at(&one.path)).await? };
     if !missing {
         let staged = emptied::staged(&Git::at(&one.path)).await?;
-        match nested_repository(&one.path, &left, staged).await? {
-            Inside::None => {}
-            Inside::Repository(found) => refuse_nested(&project, one, &found.to_string_lossy())?,
-            Inside::TooMany => refuse!(
-                {
-                    "says": "worktree-many-files",
-                    "path": one.path,
-                    "max": emptied::SEARCHED,
-                    "projectId": project.id,
-                    "field": "path",
-                    "expected": "a worktree whose ignored and untracked folders can be checked"
-                },
-                "{} has over {} ignored or untracked files, too many to check for another repository inside it. Check it and remove it by hand.",
-                one.path,
-                emptied::SEARCHED
-            ),
+        if let Some(found) = nested_repository(&one.path, &left, staged).await? {
+            refuse_nested(&project, one, &found.to_string_lossy())?;
         }
     }
     let dirty = !left.changed.is_empty() || !left.untracked.is_empty();
@@ -224,15 +210,17 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
     Ok(Removed { ok: true, branch_deleted })
 }
 
-/// Another worktree of the repository that sits inside `one`.
+/// Another worktree of the repository that sits inside `one`. Git still lists one whose folder somebody deleted: there is
+/// nothing left to keep.
 fn nested_worktree<'a>(one: &Listed, all: &'a [Listed]) -> Option<&'a Listed> {
-    all.iter().find(|other| other.key != one.key && other.key.starts_with(&one.key))
+    let is_inside = |other: &&Listed| other.key != one.key && other.key.starts_with(&one.key);
+    all.iter().filter(is_inside).find(|other| Path::new(&other.path).exists())
 }
 
 /// Another git repository or worktree sitting in a tracked folder, gitlink, ignored folder or untracked folder of `folder`.
-async fn nested_repository(folder: &str, left: &Leftovers, staged: emptied::Staged) -> Result<Inside> {
+async fn nested_repository(folder: &str, left: &Leftovers, staged: emptied::Staged) -> Result<Option<PathBuf>> {
     if staged.dirs.is_empty() && staged.gitlinks.is_empty() && left.ignored.is_empty() && left.untracked.is_empty() {
-        return Ok(Inside::None);
+        return Ok(None);
     }
     let extra: Vec<PathBuf> = left.ignored.iter().chain(&left.untracked).cloned().collect();
     let root = PathBuf::from(folder);
@@ -248,19 +236,11 @@ async fn nested_repository(folder: &str, left: &Leftovers, staged: emptied::Stag
                 continue;
             }
             if emptied::is_repository(&path, !staged.tracks_bare(dir)) {
-                return Ok(Inside::Repository(path));
+                return Ok(Some(path));
             }
             real.insert(dir.as_path());
         }
-        let mut room = emptied::SEARCHED;
-        for name in staged.gitlinks.into_iter().chain(extra) {
-            match emptied::repository_in(&files::plain(&root.join(name)), &mut room)? {
-                Inside::None => {}
-                Inside::Repository(found) => return Ok(Inside::Repository(found)),
-                Inside::TooMany => return Ok(Inside::TooMany),
-            }
-        }
-        Ok(Inside::None)
+        emptied::repository_among(&root, staged.gitlinks.iter().chain(&extra), &staged)
     })
     .await?
 }
@@ -367,45 +347,49 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn listed(path: &str) -> Listed {
-        Listed { path: path.into(), key: PathBuf::from(path), head: None, branch: None, locked: None, is_main: false }
+    /// An empty folder of this test alone.
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("boite-{name}-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder
     }
 
     #[test]
-    fn nested_worktree_matches_only_children_not_siblings() {
-        let outer = listed("/w/outer");
-        let sibling = listed("/w/outer-more");
-        let inner = listed("/w/outer/cache/inner");
-        assert_eq!(nested_worktree(&outer, &[outer.clone(), sibling.clone()]), None);
-        assert_eq!(nested_worktree(&outer, &[outer.clone(), sibling, inner.clone()]), Some(&inner));
-    }
-
-    #[test]
-    fn repository_in_finds_nested_git_and_stops_at_links_or_budget() {
-        let base = std::env::temp_dir().join(format!("boite-nested-unit-{}", std::process::id()));
+    fn nested_worktree_matches_only_children_that_are_there() {
+        let base = folder("inside");
+        let listed = |path: &str| {
+            let key = base.join(path);
+            fs::create_dir_all(&key).unwrap();
+            Listed { path: key.display().to_string(), key, head: None, branch: None, locked: None, is_main: false }
+        };
+        let all = ["outer", "outer-more", "outer/cache/inner"].map(listed);
+        assert_eq!(nested_worktree(&all[0], &all[..2]), None);
+        assert_eq!(nested_worktree(&all[0], &all), Some(&all[2]));
+        fs::remove_dir_all(&all[2].key).unwrap();
+        assert_eq!(nested_worktree(&all[0], &all), None, "git still lists it, and it is gone");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn repository_in_finds_nested_git_and_stops_at_links() {
+        let base = folder("nested");
         let external = base.join("external");
         fs::create_dir_all(external.join(".git")).unwrap();
         let linked = base.join("link");
         host::link_folder(&external, &linked).unwrap();
-        let mut room = 100;
         let with_slash = files::plain(&PathBuf::from(format!("{}/", linked.display())));
-        assert_eq!(emptied::repository_in(&with_slash, &mut room).unwrap(), Inside::None);
+        assert_eq!(emptied::repository_in(&with_slash).unwrap(), None);
 
         let inside = base.join("cache").join("node_modules").join("inner");
         fs::create_dir_all(inside.join(".git")).unwrap();
-        let mut room = 100;
-        assert_eq!(emptied::repository_in(&base.join("cache"), &mut room).unwrap(), Inside::Repository(inside));
+        assert_eq!(emptied::repository_in(&base.join("cache")).unwrap(), Some(inside));
 
         let bare = base.join("mirrors").join("bare.git");
         fs::create_dir_all(bare.join("objects")).unwrap();
         fs::create_dir_all(bare.join("refs")).unwrap();
         fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-        let mut room = 100;
-        assert_eq!(emptied::repository_in(&base.join("mirrors"), &mut room).unwrap(), Inside::Repository(bare));
-
-        let mut tiny = 1;
-        assert_eq!(emptied::repository_in(&base.join("cache"), &mut tiny).unwrap(), Inside::TooMany);
+        assert_eq!(emptied::repository_in(&base.join("mirrors")).unwrap(), Some(bare));
         let _ = fs::remove_dir_all(&base);
     }
 }

@@ -16,19 +16,6 @@ use std::{
     time::SystemTime,
 };
 
-/// More files than this in what git ignores are not searched for another repository.
-pub(super) const SEARCHED: usize = 200_000;
-
-/// What a search for another repository inside a folder found.
-#[derive(Debug, PartialEq)]
-pub(super) enum Inside {
-    None,
-    /// Another worktree or git repository (standard or bare).
-    Repository(PathBuf),
-    /// Too many entries to check all of them.
-    TooMany,
-}
-
 /// Empties a worktree that was moved aside down to what ties it to the repository, if git has all that is in it.
 pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, began: bool) -> Result<()> {
     let folder = PathBuf::from(aside);
@@ -48,22 +35,14 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
     if let Some(last) = lost(git, &folder).await? {
         refuse!("the repository no longer has {last}: this may be its last copy");
     }
+    let staged = staged(git).await?;
     let tracked = git.run(["ls-files", "-z"]).await?;
     let fuller = fuller(git, &folder, &tracked).await?;
     let tracked: Vec<_> = records(&tracked).map(|name| String::from_utf8_lossy(name).into_owned()).collect();
     spawn_blocking(move || {
-        let mut room = SEARCHED;
-        for name in &left.ignored {
-            match repository_in(&files::plain(&folder.join(name)), &mut room)? {
-                Inside::None => {}
-                Inside::Repository(found) => {
-                    let found = found.strip_prefix(&folder).unwrap_or(&found).display();
-                    refuse!("the ignored folder {} holds a git repository ({found})", name.display());
-                }
-                Inside::TooMany => {
-                    refuse!("its ignored files are too many to check for a repository inside them (over {SEARCHED})");
-                }
-            }
+        if let Some(found) = repository_among(&folder, &left.ignored, &staged)? {
+            let found = found.strip_prefix(&folder).unwrap_or(&found).display();
+            refuse!("what git ignores in it holds a git repository ({found})");
         }
         for name in &left.ignored {
             drop_all(&folder.join(name))?;
@@ -168,15 +147,41 @@ pub(super) fn is_repository(folder: &Path, bare: bool) -> bool {
         && fs::symlink_metadata(folder.join("refs")).is_ok_and(|found| found.is_dir())
 }
 
-/// Another repository in a folder that git ignores or leaves untracked: that is somebody's work.
-pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
+/// Another repository in what git ignores or leaves untracked, or around it: git can name the files of a bare one one by
+/// one, as `mirror.git/HEAD`. That is somebody's work.
+pub(super) fn repository_among<'a>(
+    root: &Path,
+    names: impl IntoIterator<Item = &'a PathBuf>,
+    staged: &Staged,
+) -> Result<Option<PathBuf>> {
+    let mut known = HashSet::new();
+    for name in names {
+        let name = files::plain(name);
+        for dir in name.ancestors().skip(1).take_while(|dir| !dir.as_os_str().is_empty()) {
+            if !known.insert(dir.to_path_buf()) {
+                break;
+            }
+            let path = files::plain(&root.join(dir));
+            if is_repository(&path, !staged.tracks_bare(dir)) {
+                return Ok(Some(path));
+            }
+        }
+        if let Some(found) = repository_in(&files::plain(&root.join(name)))? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// It looks at all there is, as the removal that follows does.
+pub(super) fn repository_in(folder: &Path) -> Result<Option<PathBuf>> {
     let mut folders = vec![folder.to_path_buf()];
     while let Some(folder) = folders.pop() {
         if !fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir()) {
             continue;
         }
         if is_repository(&folder, true) {
-            return Ok(Inside::Repository(folder));
+            return Ok(Some(folder));
         }
         let entries = match fs::read_dir(&folder) {
             Ok(entries) => entries,
@@ -189,12 +194,8 @@ pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => refuse!("cannot check {} for another repository: {error}", folder.display()),
             };
-            let Some(left) = room.checked_sub(1) else {
-                return Ok(Inside::TooMany);
-            };
-            *room = left;
             if is_git_marker(&entry.file_name()) {
-                return Ok(Inside::Repository(folder));
+                return Ok(Some(folder));
             }
             let kind = match entry.file_type() {
                 Ok(kind) => kind,
@@ -206,7 +207,7 @@ pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
             }
         }
     }
-    Ok(Inside::None)
+    Ok(None)
 }
 
 /// Tracked folders, tracked files, and gitlinks (mode `160000`) read from the index.

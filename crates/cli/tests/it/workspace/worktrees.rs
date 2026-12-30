@@ -413,6 +413,47 @@ async fn manual_removal_keeps_a_bare_repository() {
     core.stop().await;
 }
 
+/// Where nothing matches the folder itself, git names what is in it file by file.
+#[tokio::test]
+async fn manual_removal_keeps_a_bare_repository_that_git_lists_by_its_files() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, ".git/info/exclude", "/cache/*/*\n");
+    git(&path, &["worktree", "add", "-b", "outer", "../Outer"]);
+    let outer = folder.path().join("Outer");
+    let mirror = outer.join("cache").join("mirror.git");
+    git(&path, &["init", "--bare", "-q", mirror.to_str().unwrap()]);
+    let status = git(&outer, &["status", "--porcelain", "--ignored=matching"]);
+    assert!(status.contains("!! cache/mirror.git/HEAD"), "{status}");
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    for force in [false, true] {
+        let removal = json!({ "projectId": project.id, "path": outer, "force": force });
+        let problem = core.refused::<worktrees::Remove>(removal).await;
+        assert!(mirror.join("HEAD").exists(), "lost the bare repository (force={force})");
+        assert_eq!(problem.data.unwrap()["nested"], json!(mirror));
+    }
+    core.stop().await;
+}
+
+/// Its folder was deleted by hand, and git still lists it.
+#[tokio::test]
+async fn a_worktree_that_is_gone_does_not_hold_the_one_around_it() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, ".git/info/exclude", "/cache/\n");
+    git(&path, &["worktree", "add", "-b", "outer", "../Outer"]);
+    let outer = folder.path().join("Outer");
+    let inner = outer.join("cache").join("inner");
+    git(&path, &["worktree", "add", "-b", "inner", inner.to_str().unwrap()]);
+    fs::remove_dir_all(&inner).unwrap();
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    core.ask::<worktrees::Remove>(json!({ "projectId": project.id, "path": outer, "force": false })).await;
+    assert!(!outer.exists());
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn manual_removal_allows_a_tracked_bare_fixture() {
     let folder = Folder::new();
