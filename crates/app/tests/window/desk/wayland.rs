@@ -26,7 +26,11 @@ impl Drop for Ends {
     }
 }
 
-struct Sway(Ends, PathBuf);
+struct Sway {
+    /// What its sockets are in.
+    place: PathBuf,
+    _runs: Ends,
+}
 
 impl Sway {
     fn open(folder: &Folder) -> Option<Self> {
@@ -42,14 +46,14 @@ impl Sway {
             eprintln!("skipped: sway is not installed here");
             return None;
         };
-        let sway = Self(Ends(sway), place);
+        let sway = Self { place, _runs: Ends(sway) };
         until("the compositor is there", || sway.says(&["-t", "get_version"]).is_some());
         Some(sway)
     }
 
     fn says(&self, words: &[&str]) -> Option<Value> {
         let said =
-            Command::new("swaymsg").arg("-s").arg(self.1.join("sway.sock")).arg("-r").args(words).output().ok()?;
+            Command::new("swaymsg").arg("-s").arg(self.place.join("sway.sock")).arg("-r").args(words).output().ok()?;
         serde_json::from_slice(&said.stdout).ok()
     }
 
@@ -74,13 +78,13 @@ fn it_hides_and_shows_under_wayland() {
     let _host = Host(tell).on(&bus);
     fs::create_dir(folder.data()).unwrap();
     fs::write(folder.data().join("window.json"), r#"{"stays":true}"#).unwrap();
-    let socket = fs::read_dir(&sway.1).unwrap().find_map(|file| {
+    let socket = fs::read_dir(&sway.place).unwrap().find_map(|file| {
         let name = file.unwrap().file_name().into_string().unwrap();
         (name.starts_with("wayland-") && !name.ends_with(".lock")).then_some(name)
     });
     let runs = |said: &[&str]| {
         let mut runs = folder.runs(env!("CARGO_BIN_EXE_boite-app"));
-        runs.args(said).env("DBUS_SESSION_BUS_ADDRESS", &bus.1).env("XDG_RUNTIME_DIR", &sway.1);
+        runs.args(said).env("DBUS_SESSION_BUS_ADDRESS", &bus.1).env("XDG_RUNTIME_DIR", &sway.place);
         runs.env("WAYLAND_DISPLAY", socket.as_ref().unwrap()).env_remove("DISPLAY").env_remove("WAYLAND_SOCKET");
         Ends(runs.spawn().unwrap())
     };
