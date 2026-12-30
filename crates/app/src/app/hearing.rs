@@ -37,6 +37,12 @@ impl App {
     pub(super) fn hear(&mut self, ctx: &Context, news: News) {
         match news {
             News::People(heard) => self.met(heard),
+            // It is of the link. What is known of the machine before, and of those of its group, stays until another one
+            // lets the phone in.
+            #[cfg(target_os = "android")]
+            News::Store(Change::Away(Away::Refused)) if self.hub.seat == HOME && crate::browser::page::has_before() => {
+                self.store.away = Away::Refused;
+            }
             News::Store(change) => {
                 let asks = self.store.asks_anew(&change);
                 let waits = telling::waits(&change);

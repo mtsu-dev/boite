@@ -163,12 +163,16 @@ impl Way {
         }
     }
 
-    pub async fn find(&mut self, _: &impl Fn(Away)) -> Result<Found, Away> {
+    pub async fn find(&mut self, say: &impl Fn(Away)) -> Result<Found, Away> {
         let home = match self {
             Self::Far(far) => return far.find().await,
             Self::Here(home) => &*home,
         };
         loop {
+            // What was said last is of another machine.
+            if page::is_led() {
+                say(Away::Looking);
+            }
             // It may be given another link meanwhile, and what comes of this one is then nothing to show.
             let (origin, given) = (browser::origin(), page::grant());
             let is_left = || browser::origin() != origin || page::grant().is_some_and(|now| Some(now) != given);

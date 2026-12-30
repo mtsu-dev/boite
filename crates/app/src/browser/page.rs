@@ -152,6 +152,11 @@ pub fn grant() -> Option<(String, String)> {
     kept.split_once(' ').map(|(grant, secret)| (grant.into(), secret.into()))
 }
 
+/// Whether a link brought it to another machine: that of a page is the one it came from.
+pub const fn is_led() -> bool {
+    false
+}
+
 /// Lets go of it: the core answered.
 pub fn granted(given: &str) {
     if grant().is_some_and(|(grant, _)| grant == given)

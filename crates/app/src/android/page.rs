@@ -35,6 +35,8 @@ static SIDES: Mutex<[i32; 4]> = Mutex::new([0; 4]);
 static BACK: Notify = Notify::const_new();
 /// Whether what is in the window is to be written down, and who waits for it.
 static LEFT: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+/// Whether a link, or the way back from it, leads to a machine that was not looked for yet.
+static LED: AtomicBool = AtomicBool::new(false);
 static DOWNLOADS: OnceLock<PathBuf> = OnceLock::new();
 
 /// Says something in the log of the system.
@@ -164,6 +166,7 @@ pub fn goes_to(origin: &str, grant: &str) {
         ways::goes_to(all, origin);
         all.insert(GRANT.into(), format!("{grant} {}", String::from_utf8_lossy(&secret)));
     });
+    LED.store(true, Relaxed);
     looks();
 }
 
@@ -179,8 +182,14 @@ pub fn goes_back() {
             all.remove(GRANT);
             ways::goes_back(all);
         });
+        LED.store(true, Relaxed);
         looks();
     }
+}
+
+/// Whether the way leads to another machine than the last time that this was asked.
+pub fn is_led() -> bool {
+    LED.swap(false, Relaxed)
 }
 
 /// Lets go of this one: the core answered. A newer link may have come meanwhile.
