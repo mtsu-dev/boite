@@ -1070,7 +1070,8 @@ output and does not retry or skip failures. Its default case deadline is
 60 seconds; pass `--timeout` to override. Use `bun test <file> -t <name>` for
 a focused regression. In core tests, `waitFor` and `client.next` count at most
 one second of a pause of the event loop: a hosted Mac can stand still for
-several, longer than the wait lasts. UI Vitest allows 15 seconds per test; the app's `waitFor`
+several, longer than the wait lasts. On an Intel Mac they allow
+[up to twice their limit](ci.md#the-intel-mac). UI Vitest allows 15 seconds per test; the app's `waitFor`
 uses eight seconds so failures include page text.
 
 Owner CLI fixtures remove `AGENT_ENV` from their child environment: an agent's

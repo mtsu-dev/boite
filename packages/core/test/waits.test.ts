@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { connect } from '../src/client.ts';
+import { connect, waitLimit } from '../src/client.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -10,6 +10,8 @@ import { thrown } from './settle.ts';
 
 const cores: TestCore[] = [];
 afterEach(async () => { for (const core of cores.splice(0)) await core.stop(); });
+// What gives a wait of `ms` once the machine it runs on has had its say.
+const lasting = (ms: number) => ms / waitLimit(1);
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 function settled(promise: Promise<unknown>): { value: string } {
   const state = { value: 'pending' };
@@ -19,7 +21,7 @@ function settled(promise: Promise<unknown>): { value: string } {
 
 test('a wait whose core stopped stays quiet when its predicate then throws', async () => {
   const h = await startTestCore();
-  const wait = settled(waitFor(() => h.core.journal.listThreads().length > 99, 60));
+  const wait = settled(waitFor(() => h.core.journal.listThreads().length > 99, lasting(60)));
   await h.stop();
   // The predicate now reads a closed journal, and the timeout has passed.
   await pause(150);
@@ -36,7 +38,7 @@ test('a predicate that throws on a live core rejects the wait', async () => {
 test('closing a client drops its pending event waits instead of timing them out later', async () => {
   const h = await startTestCore(); cores.push(h);
   const client = await h.connect();
-  const wait = settled(client.next('turn.finished', undefined, 50));
+  const wait = settled(client.next('turn.finished', undefined, lasting(50)));
   client.close();
   await pause(150);
   expect(wait.value).toBe('pending');
@@ -58,13 +60,18 @@ test('a core that goes away rejects a pending event wait at once', async () => {
   expect(Date.now() - started).toBeLessThan(4000);
 });
 
+test('a wait may take longer on an Intel Mac alone, and never much more than its limit', () => {
+  expect([300, 5_000, 15_000].map(ms => waitLimit(ms, 'darwin', 'x64'))).toEqual([600, 10_000, 20_000]);
+  expect([['darwin', 'arm64'], ['linux', 'x64'], ['win32', 'x64']].map(([platform, arch]) => waitLimit(5_000, platform, arch))).toEqual([5_000, 5_000, 5_000]);
+});
+
 test('a machine that stands still takes no more than a second from a wait, and a wait still ends at its limit', async () => {
   const h = await startTestCore(); cores.push(h);
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);
   let ready = false;
-  const event = client.next('thread.updated', thread => thread.id === threadId && thread.title === 'Later', 2_500);
-  const condition = waitFor(() => ready, 2_500);
+  const event = client.next('thread.updated', thread => thread.id === threadId && thread.title === 'Later', lasting(2_500));
+  const condition = waitFor(() => ready, lasting(2_500));
   const renamed = client.call('threads.update', { threadId, title: 'Later' });
   setTimeout(() => setTimeout(() => { ready = true; }, 50), 50);
   // Nothing in this process runs for longer than either wait may last.
