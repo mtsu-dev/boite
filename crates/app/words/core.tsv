@@ -694,6 +694,7 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #project-folder	The folder {folder} of the project {name} does not exist.	Le dossier {folder} du projet {name} n'existe pas.
 #worktree-gone	{path} is no longer a worktree of this project.	{path} n'est plus un worktree de ce projet.
 #worktree-main	{path} is the folder of the project itself, not a worktree to remove.	{path} est le dossier du projet lui-même, pas un worktree à supprimer.
+#worktree-nested	{path} contains another worktree or repository ({nested}). Remove or move it first.	{path} contient un autre worktree ou dépôt ({nested}). Supprimez-le ou déplacez-le d'abord.
 #compact-empty	There is nothing to compact yet. Say something in this conversation first.	Il n'y a encore rien à compacter. Écrivez d'abord dans cette conversation.
 #resume-late	This conversation went on since. There is nothing left to resume.	Cette conversation a continué depuis. Il n'y a plus rien à reprendre.
 #choice-changed	The account or the model of this conversation has just changed. Check them, then choose again.	Le compte ou le modèle de cette conversation vient de changer. Vérifiez-les, puis choisissez à nouveau.

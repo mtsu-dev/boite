@@ -76,6 +76,14 @@ test('removal refuses as the core does, and force takes what would be lost', asy
   const left = (await client.call('worktrees.list', { projectId: 'p-boite' })).map((entry) => entry.path);
   expect(left).not.toContain(`${ROOT}\\fix-the-login`);
   expect(left).not.toContain(`${ROOT}\\old-bench`);
+
+  await client.call('settings.set', { worktreeStorage: { mode: 'shared', directory: `${ROOT}\\try-a-bigger-cache\\ignored` } });
+  const nested = await client.call('threads.create', { projectId: 'p-boite', title: 'Inner', providerId: 'echo', accountId: 'a-echo', worktree: {} });
+  await client.call('threads.archive', { threadId: nested.id, archived: true });
+  await expect(remove(`${ROOT}/Try-A-Bigger-Cache`, true)).rejects.toMatchObject({
+    code: RpcErrorCode.Refused,
+    data: { says: 'worktree-nested', nested: nested.cwd, field: 'path' }
+  });
 });
 
 test('a thread restored after its worktree was removed is refused a turn by its folder', async () => {
