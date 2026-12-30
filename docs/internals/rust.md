@@ -1712,6 +1712,37 @@ without it, what was not sent goes with the page.
 `rust.yml` runs Clippy on the page. The window tests run on a computer: a change of
 the phone layout is seen in a browser.
 
+## The window on Android
+
+`crates/app` is an application for Android as well, without a page. It is on trial:
+nothing publishes it, and a phone has [the application of `apps/mobile`](android-native.md).
+Its package has another name, so both can be on one phone.
+
+```sh
+rustup target add aarch64-linux-android
+crates/app/android/build.sh boite.apk          # for a phone; `x86_64` after it for an emulator
+```
+
+The script needs a JDK and an SDK with its NDK, build tools and a platform of 35 or
+later in `ANDROID_HOME`, and no Gradle. It asks for Android 13.
+
+`src/android/` has under the same names what `src/browser/` has for a page, and the
+two share the rest: links that pair, far machines, the camera, the layout of a phone.
+`#[cfg(afar)]` (`build.rs`) is on for both: what only shows cores of elsewhere. The
+Java in `android/java/` is what the system gives to nobody else:
+
+- `Main` is the activity: the bars, the step back, the network that comes back, the
+  lists of files, the clipboard, and the key that seals what is kept.
+- `Keys` is a view that shows nothing and has the text of the field that is written
+  in. The keyboard needs the words around the caret to correct them, and egui has no
+  copy to give it. `src/android/keys.rs` keeps the two alike and `change.rs` says what
+  changed as the events of an input method. Each text that is given has a number:
+  what the keyboard did to an older one is left.
+
+What a page has and this does not yet: the camera that reads a code (the link is
+pasted), notifications, a reader of the screen, dictation other than that of the
+keyboard. The tests of `change.rs` run on a computer. The rest is seen on an emulator.
+
 ## Phones and tablets
 
 `core/src/mobiles/` works the devices of this machine through the tools of

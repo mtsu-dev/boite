@@ -286,6 +286,10 @@ The [Rust core](rust.md) is what the builds pack, and three workflows look at it
   request runs it when it changes `crates/app/page/`, since `rust.yml` already has
   the compiler read the rest for a browser. The nightly calls it first, and its
   desktop packages and server image wait for what it made.
+- `window-apk.yml` builds [the window on Android](rust.md#the-window-on-android). A
+  pull request runs it when it changes `crates/app/android/` or
+  `crates/app/src/android/`, and `rust.yml` has the compiler read the rest.
+  Nothing publishes what it makes.
 - `ci.yml` tests what the builds make of it. A change of `crates/` that reaches
   the program selects the desktop jobs, which pack it and open the installed
   package, the server images, `Bundle size`, and the E2E shards and the stress
