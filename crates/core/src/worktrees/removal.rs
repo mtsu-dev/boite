@@ -156,7 +156,8 @@ fn aside(path: &str) -> Result<(PathBuf, String)> {
 
 /// Gives the commits that only the log of a worktree knows a name in the repository: the log goes with it.
 async fn keep_lonely(git: &Git, path: &str) -> Result<()> {
-    let log = git.ask(["log", "--walk-reflogs", "--format=%H", "HEAD", "--"]).await?.unwrap_or_default();
+    let log = ["log", "--walk-reflogs", "--no-show-signature", "--format=%H", "HEAD", "--"];
+    let log = git.ask(log).await?.unwrap_or_default();
     let own = git.line(["for-each-ref", "--format=%(objectname)", "refs/worktree/", "refs/bisect/"]).await?;
     let known: BTreeSet<_> = log.lines().chain(own.lines()).filter(|commit| !commit.is_empty()).collect();
     if known.len() > LOGGED {
