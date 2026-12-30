@@ -250,10 +250,11 @@ fn card(db: &Db, app: &App) -> Result<Card> {
 /// Puts what this machine says of itself in the list, where another one may have an older word on it. As long as it does
 /// not listen everywhere yet, what it said before stands.
 fn speak(tx: &Tx, roster: &mut Roster) -> Result<()> {
+    let (card, rev) = (card(tx, tx.app)?, roster.next());
+    // Looked at last, for that is said before the addresses change.
     if !tx.app.reach.is_grouped() {
         return Ok(());
     }
-    let (card, rev) = (card(tx, tx.app)?, roster.next());
     if let Some(own) = roster.cores.get_mut(&card.core_id).filter(|own| own.card != card) {
         (own.card, own.rev) = (card, rev);
     }
