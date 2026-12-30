@@ -46,8 +46,10 @@ impl eframe::App for App {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(afar)]
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        #[cfg(target_os = "android")]
+        crate::browser::page::goes(|| self.leaves(ctx));
         self.adds(ctx, crate::over::left());
         crate::browser::page::hears(input);
         input.events.extend(crate::over::keys());
@@ -91,7 +93,7 @@ impl App {
         self.look(ctx);
         self.share(ctx);
         // Nothing is drawn then, and that is where the rest of it is written down.
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         if crate::browser::page::is_hidden() {
             self.gives(ctx);
         }
@@ -116,6 +118,9 @@ impl App {
             // Nothing stands around the page of a phone.
             theme.frame = theme.background;
         }
+        // What the bars of a phone and its keyboard leave.
+        #[cfg(target_os = "android")]
+        let ui = &mut crate::browser::page::inside(ui, theme.frame);
         let set = Setter { ctx: &ctx, theme: &theme, words: self.words };
         // A tip keeps the lower one, which is that of the context.
         ui.visuals_mut().popup_shadow = set.theme.shadow();
@@ -133,7 +138,7 @@ impl App {
             self.keep_written(&ctx);
             return;
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         if crate::browser::pairing::is_due(view) {
             crate::browser::pairing::show(ui, &set);
             crate::over::rest(&ctx, theme.frame);
@@ -169,7 +174,7 @@ impl App {
         set.theme.grained(&ctx);
         self.hold.show(&set, said);
         crate::lit::menu(ui, &set);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         crate::browser::pasting::tend(ui, &set);
         dropping::show(&set);
         let has_box = matches!(self.shown, Shown::Nothing | Shown::Draft(_) | Shown::Unsent(_) | Shown::Thread(_));
@@ -215,7 +220,7 @@ impl App {
         pictures::sweep(&ctx);
         self.surfs(&ctx, native);
         self.steps(&ctx);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         {
             let is_in = self.sidebar.listed_alone() != Some(true);
             crate::browser::page::is_in(is_in);

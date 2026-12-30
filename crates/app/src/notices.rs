@@ -3,6 +3,7 @@
 
 mod looks;
 #[cfg_attr(target_arch = "wasm32", path = "browser/notices.rs")]
+#[cfg_attr(target_os = "android", path = "android/notices.rs")]
 pub mod system;
 
 pub use looks::Looks;

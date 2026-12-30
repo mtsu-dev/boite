@@ -1,0 +1,272 @@
+package dev.mtsu.boite.window;
+
+import android.text.Editable;
+import android.text.InputType;
+import android.text.Selection;
+import android.text.TextUtils;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+
+/**
+ * What the keyboard writes in. It shows nothing: it has the text of the field that the window draws, so that the
+ * keyboard sees the words around the caret, and tells the window each time that the keyboard changed it.
+ */
+final class Keys extends View {
+    /** What a field is, as {@code src/android/keys.rs} says it. */
+    private static final int NONE = 0;
+    private static final int LINES = 2;
+    private static final int SECRET = 3;
+
+    private final Main main;
+    private final InputMethodManager keyboard;
+    private final Editable text = Editable.Factory.getInstance().newEditable("");
+    private int kind = NONE;
+    /** Which text of the window this one began with: what the keyboard did to an older one is worth nothing. */
+    private int serial;
+    private Wire wire;
+
+    Keys(Main main) {
+        super(main);
+        this.main = main;
+        keyboard = main.getSystemService(InputMethodManager.class);
+        setFocusable(true);
+        setFocusableInTouchMode(true);
+        setDefaultFocusHighlightEnabled(false);
+        setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
+    }
+
+    void field(int kind, String now, int from, int to, int serial) {
+        int had = this.kind;
+        this.kind = kind;
+        this.serial = serial;
+        WindowInsetsController bars = main.getWindow().getInsetsController();
+        if (kind == NONE) {
+            if (had != NONE && bars != null) {
+                bars.hide(WindowInsets.Type.ime());
+            }
+            return;
+        }
+        boolean same = TextUtils.equals(text, now);
+        BaseInputConnection.removeComposingSpans(text);
+        if (!same) {
+            text.replace(0, text.length(), now);
+        }
+        int most = text.length();
+        Selection.setSelection(text, Math.min(from, most), Math.min(to, most));
+        if (had == NONE) {
+            requestFocus();
+        }
+        if (had != kind || !same) {
+            keyboard.restartInput(this);
+        } else {
+            keyboard.updateSelection(this, from, to, -1, -1);
+        }
+        if (had == NONE && bars != null) {
+            bars.show(WindowInsets.Type.ime());
+        }
+    }
+
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return kind != NONE;
+    }
+
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo asked) {
+        if (kind == NONE) {
+            return null;
+        }
+        asked.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+        asked.inputType = InputType.TYPE_CLASS_TEXT;
+        if (kind == SECRET) {
+            asked.inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
+            asked.imeOptions |= EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        } else {
+            asked.inputType |= InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
+            if (kind == LINES) {
+                asked.inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+            } else {
+                asked.imeOptions |= EditorInfo.IME_ACTION_DONE;
+            }
+        }
+        asked.initialSelStart = Selection.getSelectionStart(text);
+        asked.initialSelEnd = Selection.getSelectionEnd(text);
+        asked.setInitialSurroundingText(text);
+        wire = new Wire();
+        return wire;
+    }
+
+    private final class Wire extends BaseInputConnection {
+        /** How many changes the keyboard began to give as one. */
+        private int within;
+        private boolean changed;
+        private ExtractedTextRequest follows;
+
+        Wire() {
+            super(Keys.this, true);
+        }
+
+        @Override
+        public Editable getEditable() {
+            return text;
+        }
+
+        private boolean did(boolean well) {
+            changed = true;
+            if (within == 0) {
+                tells();
+            }
+            return well;
+        }
+
+        private void tells() {
+            changed = false;
+            if (wire != this || kind == NONE) {
+                return;
+            }
+            int from = Selection.getSelectionStart(text);
+            int to = Selection.getSelectionEnd(text);
+            int began = getComposingSpanStart(text);
+            int ended = getComposingSpanEnd(text);
+            keyboard.updateSelection(Keys.this, from, to, began, ended);
+            if (follows != null) {
+                keyboard.updateExtractedText(Keys.this, follows.token, extracted());
+            }
+            Main.written(text.toString(), from, to, began, ended, serial);
+        }
+
+        @Override
+        public boolean beginBatchEdit() {
+            within++;
+            return true;
+        }
+
+        @Override
+        public boolean endBatchEdit() {
+            if (within > 0 && --within == 0 && changed) {
+                tells();
+            }
+            return within > 0;
+        }
+
+        @Override
+        public boolean commitText(CharSequence given, int caret) {
+            if (kind != LINES && TextUtils.equals(given, "\n")) {
+                return performEditorAction(EditorInfo.IME_ACTION_DONE);
+            }
+            return did(super.commitText(given, caret));
+        }
+
+        @Override
+        public boolean setComposingText(CharSequence given, int caret) {
+            return did(super.setComposingText(given, caret));
+        }
+
+        @Override
+        public boolean setComposingRegion(int from, int to) {
+            return did(super.setComposingRegion(from, to));
+        }
+
+        @Override
+        public boolean finishComposingText() {
+            return did(super.finishComposingText());
+        }
+
+        @Override
+        public boolean deleteSurroundingText(int before, int after) {
+            return did(super.deleteSurroundingText(before, after));
+        }
+
+        @Override
+        public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+            return did(super.deleteSurroundingTextInCodePoints(before, after));
+        }
+
+        @Override
+        public boolean setSelection(int from, int to) {
+            return did(super.setSelection(from, to));
+        }
+
+        @Override
+        public boolean performEditorAction(int action) {
+            finishComposingText();
+            Main.pressed(KeyEvent.KEYCODE_ENTER);
+            return true;
+        }
+
+        @Override
+        public boolean performContextMenuAction(int asked) {
+            int from = Math.min(Selection.getSelectionStart(text), Selection.getSelectionEnd(text));
+            int to = Math.max(Selection.getSelectionStart(text), Selection.getSelectionEnd(text));
+            if (asked == android.R.id.selectAll) {
+                return setSelection(0, text.length());
+            } else if (asked == android.R.id.paste || asked == android.R.id.pasteAsPlainText) {
+                Main.pasted(main.clip());
+                return true;
+            } else if ((asked == android.R.id.copy || asked == android.R.id.cut) && from < to && kind != SECRET) {
+                main.clips(text.subSequence(from, to).toString());
+                return asked == android.R.id.copy || commitText("", 1);
+            }
+            return false;
+        }
+
+        /** Some keyboards press a key rather than say what it does. */
+        @Override
+        public boolean sendKeyEvent(KeyEvent event) {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) {
+                return true;
+            }
+            int from = Selection.getSelectionStart(text);
+            int to = Selection.getSelectionEnd(text);
+            int letter = event.getUnicodeChar();
+            switch (event.getKeyCode()) {
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                    return commitText("\n", 1);
+                case KeyEvent.KEYCODE_DEL:
+                    if (from != to) {
+                        return commitText("", 1);
+                    } else if (from > 0) {
+                        finishComposingText();
+                        return deleteSurroundingTextInCodePoints(1, 0);
+                    }
+                    break;
+                case KeyEvent.KEYCODE_FORWARD_DEL:
+                    return from == to ? deleteSurroundingTextInCodePoints(0, 1) : commitText("", 1);
+                default:
+                    if (letter != 0 && !event.isCtrlPressed()) {
+                        return commitText(new String(Character.toChars(letter)), 1);
+                    }
+            }
+            Main.pressed(event.getKeyCode());
+            return true;
+        }
+
+        private ExtractedText extracted() {
+            ExtractedText all = new ExtractedText();
+            all.text = text.toString();
+            all.partialStartOffset = -1;
+            all.partialEndOffset = -1;
+            all.selectionStart = Selection.getSelectionStart(text);
+            all.selectionEnd = Selection.getSelectionEnd(text);
+            all.flags = kind == LINES ? 0 : ExtractedText.FLAG_SINGLE_LINE;
+            return all;
+        }
+
+        @Override
+        public ExtractedText getExtractedText(ExtractedTextRequest asked, int flags) {
+            if ((flags & GET_EXTRACTED_TEXT_MONITOR) != 0) {
+                follows = asked;
+            }
+            return extracted();
+        }
+    }
+}

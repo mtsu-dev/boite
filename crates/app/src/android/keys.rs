@@ -1,0 +1,253 @@
+//! The keyboard of a phone, and the field it writes in.
+//!
+//! A keyboard of Android corrects the words around the caret, so it needs the whole text and not only the letters that
+//! come. `Keys.java` holds a copy of it: the keyboard writes there, and here each change of the copy becomes what egui
+//! hears from the input method of a desktop. What the window changes by itself goes the other way. Each text that is
+//! given has a number, and what the keyboard did to an older one is left.
+
+use super::{
+    change::{Copy, changes, press, put},
+    copies, java, page,
+};
+use crate::composer;
+use egui::{
+    Context, Event, IMEPurpose, Id, Key, Modifiers, OutputCommand, RawInput, Role, output::IMEOutput,
+    text_edit::TextEditState,
+};
+use std::{cell::RefCell, collections::VecDeque, ops::Range, sync::Mutex};
+
+/// What a field is, as `Keys.java` says it.
+const NONE: i32 = 0;
+const LINE: i32 = 1;
+const LINES: i32 = 2;
+const SECRET: i32 = 3;
+
+/// The keys that are of use to a window and that a keyboard on the screen may have, by the numbers of Android.
+const KEYS: [(i32, Key); 13] = [
+    (19, Key::ArrowUp),
+    (20, Key::ArrowDown),
+    (21, Key::ArrowLeft),
+    (22, Key::ArrowRight),
+    (61, Key::Tab),
+    (66, Key::Enter),
+    (67, Key::Backspace),
+    (92, Key::PageUp),
+    (93, Key::PageDown),
+    (111, Key::Escape),
+    (112, Key::Delete),
+    (122, Key::Home),
+    (123, Key::End),
+];
+
+#[derive(Debug)]
+pub enum Came {
+    /// All of the text, what is selected of it, the word that the keyboard is at, and the number of what it was given.
+    Written {
+        text: Vec<char>,
+        held: (usize, usize),
+        word: Option<Range<usize>>,
+        serial: i32,
+    },
+    Pressed(i32),
+    Pasted(String),
+}
+
+static CAME: Mutex<VecDeque<Came>> = Mutex::new(VecDeque::new());
+
+/// Hears it, on the thread of Java.
+pub fn came(one: Came) {
+    if let Ok(mut all) = CAME.lock() {
+        // The last text holds all that the ones before it changed.
+        if matches!((all.back(), &one), (Some(Came::Written { .. }), Came::Written { .. })) {
+            all.pop_back();
+        }
+        all.push_back(one);
+    }
+    page::wakes();
+}
+
+struct Field {
+    id: Id,
+    kind: i32,
+    copy: Copy,
+}
+
+#[derive(Default)]
+struct Keys {
+    field: Option<Field>,
+    serial: i32,
+    /// The box of a message in this frame, and whether something is offered over it.
+    laid: Option<(String, bool)>,
+    offers: bool,
+    /// What the field that has the keyboard held last.
+    known: Option<(Id, String)>,
+    focused: Option<Id>,
+    /// Where the caret goes once the letters are in.
+    goes: Option<(usize, usize)>,
+    typed: bool,
+    /// Whether the field was pressed since the keyboard was last there. A press that came and went between two frames
+    /// finds a field that has no caret yet, and asks for no keyboard before the next one.
+    pressed: u8,
+}
+
+thread_local!(static ALL: RefCell<Keys> = RefCell::default());
+
+/// The text of the box of a message, before the keys of this frame.
+pub fn hears(text: &str, offers: bool) {
+    ALL.with_borrow_mut(|keys| keys.laid = Some((text.into(), offers)));
+}
+
+/// Has the window hear what the keyboard did since the last frame.
+pub fn gives(ctx: &Context, input: &mut RawInput) {
+    ALL.with_borrow_mut(|keys| {
+        let Ok(mut all) = CAME.lock() else { return };
+        let mut had = false;
+        while let Some(one) = all.pop_front() {
+            match one {
+                Came::Written { serial, .. } if serial != keys.serial => continue,
+                // Where it goes is said before a frame, once.
+                Came::Written { .. } if had => {
+                    all.push_front(one);
+                    ctx.request_repaint();
+                    return;
+                }
+                Came::Written { text, held, word, .. } => {
+                    let Some(field) = &mut keys.field else { continue };
+                    let now = Copy { text, held, word };
+                    let (at, events) = changes(&field.copy, &now, keys.offers && field.id == composer::field());
+                    if let Some(at) = at {
+                        put(ctx, field.id, at);
+                    }
+                    input.events.extend(events);
+                    keys.goes = now.word.is_none().then_some(now.held);
+                    field.copy = now;
+                }
+                Came::Pressed(code) => {
+                    if let Some((_, key)) = KEYS.iter().find(|(known, _)| *known == code) {
+                        press(&mut input.events, *key, Modifiers::NONE);
+                    }
+                }
+                Came::Pasted(text) => input.events.push(Event::Paste(text)),
+            }
+            had = true;
+        }
+    });
+}
+
+fn halves(text: &[char], letters: usize) -> i32 {
+    text.iter().take(letters).map(|letter| letter.len_utf16() as i32).sum()
+}
+
+impl Keys {
+    /// Has the keyboard write in this field, or in none.
+    fn opens(&mut self, field: Option<Field>) {
+        self.serial = self.serial.wrapping_add(1);
+        (self.goes, self.pressed) = (None, 0);
+        match &field {
+            Some(Field { kind, copy: Copy { text, held, .. }, .. }) => {
+                let held = (halves(text, held.0), halves(text, held.1));
+                java::field(*kind, &text.iter().collect::<String>(), held, self.serial);
+            }
+            None => java::field(NONE, "", (0, 0), self.serial),
+        }
+        self.field = field;
+    }
+
+    fn rest(&mut self, ctx: &Context, asked: Option<IMEOutput>, said: Option<String>) {
+        let laid = self.laid.take();
+        self.offers = laid.as_ref().is_some_and(|(_, offers)| *offers);
+        let had = std::mem::replace(&mut self.focused, ctx.memory(egui::Memory::focused));
+        // The person put the keyboard away, which leaves the field as it is until it is pressed again.
+        let typed = page::typed();
+        let shut = std::mem::replace(&mut self.typed, typed) && !typed;
+        self.pressed = if had == self.focused { self.pressed.saturating_sub(1) } else { 0 };
+        let is_there = |id: &Id| ctx.read_response(*id).is_some() && TextEditState::load(ctx, *id).is_some();
+        let Some(id) = self.focused.filter(is_there) else {
+            if self.field.is_some() {
+                self.opens(None);
+            }
+            return;
+        };
+        let is_open = self.field.as_ref().is_some_and(|field| field.id == id);
+        if shut && is_open {
+            return self.opens(None);
+        }
+        let is_box = id == composer::field();
+        let laid = laid.filter(|_| is_box).map(|(text, _)| text);
+        let known = self.known.take().filter(|(of, _)| *of == id).map(|(_, text)| text);
+        let Some(text) = said.or(laid).or(known) else { return };
+        self.known = Some((id, text.clone()));
+        if !is_open {
+            // That of a message has the keys of a computer at any time: here only a press opens the keyboard.
+            if ctx.read_response(id).is_some_and(|field| field.clicked()) {
+                self.pressed = 3;
+            }
+            if self.pressed > 0 && asked.is_none() {
+                ctx.request_repaint();
+            }
+            if asked.is_none() || self.pressed == 0 && (is_box || had == Some(id)) {
+                if self.field.is_some() {
+                    self.opens(None);
+                }
+                return;
+            }
+        }
+        let kind = match (&asked, &self.field) {
+            (Some(asked), _) if asked.purpose == IMEPurpose::Password => SECRET,
+            (Some(asked), _) if is_box || asked.rect.height() > asked.cursor_rect.height() * 1.9 => LINES,
+            (None, Some(field)) if is_open => field.kind,
+            _ => LINE,
+        };
+        let held = TextEditState::load(ctx, id).and_then(|state| state.cursor.char_range());
+        let held = held.map_or((0, 0), |range| {
+            let [from, to] = [range.primary.index.0, range.secondary.index.0];
+            (from.min(to), from.max(to))
+        });
+        self.agrees(ctx, (id, kind), (text.chars().collect(), held));
+    }
+
+    /// Has the keyboard know of the text as it is, unless it knows already.
+    fn agrees(&mut self, ctx: &Context, (id, kind): (Id, i32), (text, mut held): (Vec<char>, (usize, usize))) {
+        let goes = self.goes.take();
+        let mut was_word = false;
+        if let Some(Field { copy, .. }) = self.field.as_ref().filter(|field| field.id == id && field.kind == kind) {
+            // What is secret is said as so many points.
+            let same = if kind == SECRET { copy.text.len() == text.len() } else { copy.text == text };
+            let touched = ctx.input(|input| input.pointer.any_down() || input.pointer.any_released());
+            if same && let Some(goes) = goes.filter(|goes| *goes != held && !touched) {
+                put(ctx, id, goes);
+                ctx.request_repaint();
+                return;
+            }
+            let expects = copy.word.as_ref().map_or(copy.held, |word| (word.start, word.end));
+            if same && held == expects {
+                return;
+            }
+            was_word = copy.word.is_some();
+        }
+        if was_word && held.0 != held.1 {
+            // egui selects the word that is being written, which the keyboard goes on after.
+            held.0 = held.1;
+            put(ctx, id, held);
+        }
+        self.opens(Some(Field { id, kind, copy: Copy { text, held, word: None } }));
+    }
+}
+
+/// Ends a frame: the keyboard hears what the window left in the field, and the system what it was asked for.
+pub fn rest(ctx: &Context) {
+    let (asked, said, asks) = ctx.output_mut(|output| {
+        let said = output.events.iter().map(|event| event.widget_info()).filter(|info| info.role == Role::TextInput);
+        let said = said.filter_map(|info| info.current_text_value.clone()).next_back();
+        // The keyboard is opened here, and not by winit.
+        (output.ime.take(), said, std::mem::take(&mut output.commands))
+    });
+    for ask in asks {
+        match ask {
+            OutputCommand::CopyText(text) => copies(&text),
+            OutputCommand::OpenUrl(to) => java::follow(&to.url),
+            _ => {}
+        }
+    }
+    ALL.with_borrow_mut(|keys| keys.rest(ctx, asked, said));
+}

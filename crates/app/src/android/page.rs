@@ -1,0 +1,364 @@
+//! Where the window begins on a phone, what it keeps there, and what the system tells it: that it is put away, what the
+//! bars and the keyboard take of the screen, and the step back.
+
+use super::{ORIGIN, TOKEN, java, keys};
+use crate::{App, Desk, Words, kept::On, notices::system};
+use eframe::NativeOptions;
+use egui::{Color32, Context, Event, Popup, RawInput, Rect, SafeAreaInsets, Theme, Ui, UiBuilder, epaint::MarginF32};
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    ffi::{CString, c_char, c_int},
+    fs, io,
+    path::PathBuf,
+    sync::{
+        Condvar, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    time::Duration,
+};
+use tokio::sync::Notify;
+use winit::platform::android::activity::AndroidApp;
+
+/// How long the system waits for the window to write down what is in it, before it is put away.
+const LEAVES: Duration = Duration::from_millis(400);
+
+static CTX: OnceLock<Context> = OnceLock::new();
+static HIDDEN: AtomicBool = AtomicBool::new(false);
+static WENT: AtomicBool = AtomicBool::new(false);
+static TYPED: AtomicBool = AtomicBool::new(false);
+static DARK: AtomicBool = AtomicBool::new(false);
+static SIDES: Mutex<[i32; 4]> = Mutex::new([0; 4]);
+static BACK: Notify = Notify::const_new();
+/// Whether what is in the window is to be written down, and who waits for it.
+static LEFT: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+static DOWNLOADS: OnceLock<PathBuf> = OnceLock::new();
+
+/// Says something in the log of the system.
+#[expect(unsafe_code, reason = "the log of the system is written through a pointer")]
+fn say(what: &str) {
+    #[link(name = "log")]
+    unsafe extern "C" {
+        fn __android_log_write(level: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    }
+    let what = CString::new(what.replace('\0', "")).unwrap_or_default();
+    // SAFETY: both end with a zero, and outlive the call. 5 is a warning.
+    unsafe { __android_log_write(5, c"boite".as_ptr(), what.as_ptr()) };
+}
+
+/// What Android calls once its activity is there, on a thread for the window.
+#[expect(unsafe_code, reason = "Android finds it by its name")]
+#[unsafe(no_mangle)]
+fn android_main(app: AndroidApp) {
+    std::panic::set_hook(Box::new(|why| say(&why.to_string())));
+    if let Err(error) = open(app) {
+        say(&format!("the window did not open: {error}"));
+    }
+}
+
+fn open(app: AndroidApp) -> eframe::Result {
+    if let Err(error) = java::begin(&app) {
+        say(&format!("no activity: {error}"));
+    }
+    let folder = app.internal_data_path().unwrap_or_default();
+    // Each app has a folder that the person finds with those of the phone, and that asks for no permission.
+    let _ = DOWNLOADS.set(app.external_data_path().unwrap_or_else(|| folder.clone()).join("Download"));
+    KEPT.lock().iter_mut().for_each(|kept| kept.begin(folder.clone()));
+    let options = NativeOptions { android_app: Some(app), ..NativeOptions::default() };
+    eframe::run_native(
+        "boite",
+        options,
+        Box::new(move |cc| {
+            let _ = CTX.set(cc.egui_ctx.clone());
+            // What a finger that rests does comes as soon as elsewhere on a phone.
+            cc.egui_ctx.options_mut(|options| options.input_options.max_click_duration = 0.5);
+            let app = App::on(&cc.egui_ctx, Desk::plain(folder), Words::of_system())?.telling(system::desk());
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+/// Has the window draw, from whichever thread.
+pub fn wakes() {
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
+}
+
+/// What a page keeps in its browser, in a file that only this app reads.
+struct Kept {
+    folder: PathBuf,
+    all: BTreeMap<String, String>,
+}
+
+static KEPT: Mutex<Kept> = Mutex::new(Kept { folder: PathBuf::new(), all: BTreeMap::new() });
+const FILE: &str = "phone.json";
+
+impl Kept {
+    fn begin(&mut self, folder: PathBuf) {
+        let read = fs::read(folder.join(FILE)).ok().and_then(|text| serde_json::from_slice(&text).ok());
+        *self = Self { folder, all: read.unwrap_or_default() };
+    }
+
+    /// All of it or nothing, whatever happens meanwhile.
+    fn write(&self) -> io::Result<()> {
+        let new = self.folder.join("phone.new");
+        fs::write(&new, serde_json::to_vec(&self.all)?)?;
+        fs::rename(new, self.folder.join(FILE))
+    }
+}
+
+/// What was kept under this name.
+pub fn kept(name: &str) -> Option<String> {
+    KEPT.lock().ok()?.all.get(name).cloned()
+}
+
+/// Keeps it, or nothing any more.
+pub fn keep_as(name: &str, value: Option<&str>) {
+    let Ok(mut kept) = KEPT.lock() else { return };
+    let changed = match value {
+        Some(value) => kept.all.insert(name.into(), value.into()).as_deref() != Some(value),
+        None => kept.all.remove(name).is_some(),
+    };
+    if changed && let Err(error) = kept.write() {
+        say(&format!("this phone keeps nothing: {error}"));
+    }
+}
+
+/// Where what a person saves goes.
+pub fn downloads() -> Option<PathBuf> {
+    DOWNLOADS.get().cloned()
+}
+
+const GRANT: &str = "grant";
+/// Whether what was chosen in the list showed.
+const IN: &str = "in";
+
+/// What a pairing link gave, and the secret that says that it is the same phone that asks again. It is good for one
+/// device, so it stays until the core answers, whatever the network does.
+pub fn grant() -> Option<(String, String)> {
+    kept(GRANT)?.split_once(' ').map(|(grant, secret)| (grant.into(), secret.into()))
+}
+
+pub fn grants(grant: &str) {
+    let secret = api::random::<32>("non_");
+    keep_as(GRANT, Some(&format!("{grant} {}", String::from_utf8_lossy(&secret))));
+}
+
+/// Lets go of it: the core answered.
+pub fn granted() {
+    keep_as(GRANT, None);
+}
+
+/// The notification that opened the window: there is none yet.
+pub const fn pressed() -> Option<(Option<String>, On)> {
+    None
+}
+
+pub fn is_in(now: bool) {
+    keep_as(IN, now.then_some("yes"));
+}
+
+pub fn was_in() -> bool {
+    kept(IN).is_some()
+}
+
+pub fn is_hidden() -> bool {
+    HIDDEN.load(Relaxed)
+}
+
+/// Until the window is seen again, or its phone has a network again.
+pub async fn is_back() {
+    BACK.notified().await;
+}
+
+/// Has what waits for the core look for it at once.
+pub fn looks() {
+    BACK.notify_waiters();
+}
+
+fn of(core: &str) -> String {
+    format!("{TOKEN}.{core}")
+}
+
+/// The other machines that gave this phone a key.
+pub fn cores() -> Vec<String> {
+    let Ok(kept) = KEPT.lock() else { return Vec::new() };
+    kept.all.keys().filter_map(|name| Some(name.strip_prefix(TOKEN)?.strip_prefix('.')?.into())).collect()
+}
+
+/// Keeps what lets this phone in from now on.
+pub fn keep(token: &str) {
+    keep_as(TOKEN, Some(token));
+}
+
+/// Lets go of this one, which lets nobody in any more.
+pub fn lose(token: Option<&str>) {
+    if token.is_some() && super::token().as_deref() == token {
+        keep_as(TOKEN, None);
+    }
+}
+
+/// The key that another machine of the group gave this phone.
+pub fn key(core: &str) -> Option<String> {
+    kept(&of(core)).filter(|key| !key.is_empty())
+}
+
+pub fn keep_of(core: &str, key: &str) {
+    keep_as(&of(core), Some(key));
+}
+
+pub fn drop(core: &str) {
+    keep_as(&of(core), None);
+}
+
+/// Forgets the machine that this phone was of, for another one.
+pub fn lets_go() {
+    cores().iter().for_each(|core| drop(core));
+    keep_as(TOKEN, None);
+    keep_as(ORIGIN, None);
+}
+
+/// Hears what is taken of each side, in pixels, and whether the keyboard is there or on its way.
+pub fn around(sides: [i32; 4], typed: bool) {
+    if let Ok(mut kept) = SIDES.lock() {
+        *kept = sides;
+    }
+    TYPED.store(typed, Relaxed);
+    wakes();
+}
+
+/// Whether the keyboard takes a part of the screen.
+pub fn typed() -> bool {
+    TYPED.load(Relaxed)
+}
+
+pub fn is_dark(dark: bool) {
+    DARK.store(dark, Relaxed);
+    wakes();
+}
+
+/// Hears that the window is put away, and comes back once it wrote down what is in it: the system may end it then
+/// without a word, and has it draw nothing more.
+pub fn hides() {
+    HIDDEN.store(true, Relaxed);
+    let Some(ctx) = CTX.get() else { return };
+    let Ok(mut due) = LEFT.0.lock() else { return };
+    *due = true;
+    ctx.request_repaint();
+    let _ = LEFT.1.wait_timeout_while(due, LEAVES, |due| *due);
+}
+
+/// Has it written down when that is due.
+pub fn goes(writes: impl FnOnce()) {
+    if LEFT.0.lock().is_ok_and(|due| *due) {
+        writes();
+        LEFT.0.lock().iter_mut().for_each(|due| **due = false);
+        LEFT.1.notify_all();
+    }
+}
+
+pub fn returns() {
+    HIDDEN.store(false, Relaxed);
+    looks();
+    wakes();
+}
+
+pub fn went() {
+    WENT.store(true, Relaxed);
+    wakes();
+}
+
+/// Whether the person went back to the list from what was chosen in it, given whether that shows.
+pub fn back(ctx: &Context, inside: bool) -> bool {
+    if !inside || !WENT.swap(false, Relaxed) {
+        return false;
+    }
+    if Popup::is_any_open(ctx) {
+        // What is over it goes first, and the next one is for the list.
+        Popup::close_all(ctx);
+        ctx.request_repaint();
+        return false;
+    }
+    true
+}
+
+/// What the sides leave of this, in points.
+fn margin(ctx: &Context) -> MarginF32 {
+    let [left, top, right, bottom] = SIDES.lock().map_or([0; 4], |sides| *sides);
+    let points = |side: i32| side as f32 / ctx.pixels_per_point();
+    MarginF32 { left: points(left), right: points(right), top: points(top), bottom: points(bottom) }
+}
+
+/// Where the window is drawn: all of the screen has its ground, and the bars and the keyboard are over that alone.
+pub fn inside(ui: &mut Ui, ground: Color32) -> Ui {
+    let all = ui.max_rect();
+    ui.painter().rect_filled(all, 0, ground);
+    ui.new_child(UiBuilder::new().max_rect(all - margin(ui.ctx())))
+}
+
+/// Gives the window what winit does not.
+pub fn hears(input: &mut RawInput) {
+    let Some(ctx) = CTX.get() else { return };
+    thread_local!(static SAID: Cell<bool> = const { Cell::new(false) });
+    if !SAID.replace(true) {
+        // There is a screen to touch before the first finger comes, or that one would not scroll.
+        input.events.push(Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(u64::MAX),
+            phase: egui::TouchPhase::Cancel,
+            pos: egui::Pos2::ZERO,
+            force: None,
+        });
+    }
+    input.safe_area_insets = Some(SafeAreaInsets(margin(ctx)));
+    input.system_theme = Some(if DARK.load(Relaxed) { Theme::Dark } else { Theme::Light });
+    pastes(input);
+    keys::gives(ctx, input);
+}
+
+/// Keeps for itself the finger that presses the word that pastes: no field is to lose the keyboard for it.
+fn pastes(input: &mut RawInput) {
+    thread_local!(static HOLDS: Cell<bool> = const { Cell::new(false) });
+    let Ok(mut pastes) = super::PASTES.lock() else { return };
+    let place = pastes.0;
+    let is_on =
+        |event: &Event| matches!(event, Event::PointerButton { pos, pressed: true, .. } if place.contains(*pos));
+    if place != Rect::ZERO && place.is_positive() && input.events.iter().any(is_on) {
+        HOLDS.set(true);
+    }
+    if HOLDS.get() {
+        input.events.retain(|event| {
+            if matches!(event, Event::PointerButton { pressed: false, .. }) {
+                HOLDS.set(false);
+                pastes.1 = true;
+            }
+            !matches!(
+                event,
+                Event::PointerButton { .. } | Event::PointerMoved(_) | Event::PointerGone | Event::Touch { .. }
+            )
+        });
+    }
+}
+
+/// Ends a frame, given what is around the window.
+pub fn rest(ctx: &Context, ground: Color32) {
+    thread_local!(static GROUND: Cell<Option<bool>> = const { Cell::new(None) });
+    let is_light = ground.intensity() > 0.5;
+    if GROUND.replace(Some(is_light)) != Some(is_light) {
+        java::bars(is_light);
+    }
+    // The first picture is on its way to the screen once the next one is drawn.
+    thread_local!(static DRAWN: Cell<u8> = const { Cell::new(0) });
+    match DRAWN.get() {
+        0 => ctx.request_repaint(),
+        1 => java::drawn(),
+        _ => {}
+    }
+    DRAWN.set(DRAWN.get().saturating_add(1).min(2));
+    keys::rest(ctx);
+    // Nothing in the window had a use for the step back.
+    if WENT.swap(false, Relaxed) {
+        java::goes();
+    }
+}

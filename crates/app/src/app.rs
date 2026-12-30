@@ -259,7 +259,7 @@ impl App {
         let mut app = Self {
             link: Link::new(&desk, move || wake.request_repaint())?,
             // A page is on no disk of a machine, not even of the one it came from.
-            store: Store { afar: cfg!(target_arch = "wasm32"), ..Store::default() },
+            store: Store { afar: cfg!(afar), ..Store::default() },
             words,
             shown: Shown::Nothing,
             past: Vec::new(),

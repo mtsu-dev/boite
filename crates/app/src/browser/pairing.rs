@@ -1,6 +1,6 @@
 //! What a page shows that no machine lets in: the way into the group of one, by the code that it draws or by its link.
 
-use super::pasting;
+use super::{camera, pasting};
 use crate::{
     app::{HOME, View},
     form::button,
@@ -14,31 +14,18 @@ use egui::{
     Align2, Color32, Frame, Id, Key, Margin, Rect, Role, ScrollArea, Sense, Shape, StrokeKind, TextEdit, TextFormat,
     Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
-use js_sys::Promise;
-use rqrr::PreparedImage;
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
-use wasm_bindgen::{closure::Closure, prelude::wasm_bindgen};
-use wasm_bindgen_futures::{JsFuture, spawn_local};
-
-#[wasm_bindgen]
-extern "C" {
-    /// Shows what the camera sees until it reads the link of a machine, and says it. Says `paste` when the person would
-    /// rather paste one. `reads` finds a code in a picture in grey, where the browser cannot.
-    #[wasm_bindgen(js_namespace = ["window", "boite"])]
-    fn scan(looks: &str, reads: &wasm_bindgen::JsValue) -> Promise;
-    /// What was copied, if the browser gives it.
-    #[wasm_bindgen(js_namespace = ["window", "boite"])]
-    fn copied() -> Promise;
-    /// Goes to the machine of a link, or says that it is none.
-    #[wasm_bindgen(js_namespace = ["window", "boite"])]
-    fn pairs(link: &str) -> bool;
-}
 
 const TITLE: Text = Text("Your Boite, on your phone", "Votre Boite, sur votre téléphone");
 const HOW: Text = Text(
     "On any of your machines, open Settings, Machines and updates, Add a device, then scan its QR code here.",
     "Sur l'une de vos machines, ouvrez Réglages, Machines et mises à jour, Ajouter un appareil, puis scannez son QR code ici.",
+);
+/// The same where no camera reads the code.
+const HOW_PASTED: Text = Text(
+    "On any of your machines, open Settings, Machines and updates, Add a device, copy its link, then paste it here.",
+    "Sur l'une de vos machines, ouvrez Réglages, Machines et mises à jour, Ajouter un appareil, copiez son lien, puis collez-le ici.",
 );
 const ONCE: Text = Text(
     "The QR code works once and expires within minutes. This phone then reaches every machine of the group.",
@@ -111,7 +98,8 @@ pub fn is_due(view: &View) -> bool {
 pub fn show(ui: &mut Ui, set: &Setter) {
     let (theme, words) = (set.theme, set.words);
     let all = ui.max_rect();
-    ui.painter().rect_filled(all, 0, theme.background);
+    // Under the bars of a phone too.
+    ui.painter().rect_filled(ui.ctx().viewport_rect(), 0, theme.background);
     let wide = (all.width() - 44.0).min(WIDE);
     let pairs = PAIRS.with(Rc::clone);
     let known = Id::unique("pairing tall");
@@ -148,7 +136,8 @@ pub fn show(ui: &mut Ui, set: &Setter) {
         says(ui, words.say(TITLE), title, (0.0, Role::Heading));
         ui.add_space(12.0);
         let quiet = |size| TextFormat { line_height: Some(size * 1.6), ..Theme::text(Face::Text, size, theme.muted) };
-        says(ui, words.say(HOW), quiet(13.0), (0.0, Role::Label));
+        let how = if camera::SEES { HOW } else { HOW_PASTED };
+        says(ui, words.say(how), quiet(13.0), (0.0, Role::Label));
         ui.add_space(26.0);
         let (card, top) = (ui.painter().add(Shape::Noop), ui.cursor().top());
         ui.add_space(PAD);
@@ -164,11 +153,14 @@ pub fn show(ui: &mut Ui, set: &Setter) {
             ui.painter().galley(pos2(start + 23.0, place.center().y - said.size().y / 2.0), said, ink);
             (pressed.clicked(), place)
         };
-        if does(ui, (icon::SCAN, SCAN), Look::Primary).0 {
-            scans(ui.ctx().clone(), &looks(theme, words), pairs.clone());
+        if camera::SEES {
+            if does(ui, (icon::SCAN, SCAN), Look::Primary).0 {
+                scans(ui.ctx().clone(), &looks(theme, words), pairs.clone());
+            }
+            ui.add_space(8.0);
         }
-        ui.add_space(8.0);
-        let (asked, place) = does(ui, (icon::PASTE, PASTE), Look::Outline);
+        let look = if camera::SEES { Look::Outline } else { Look::Primary };
+        let (asked, place) = does(ui, (icon::PASTE, PASTE), look);
         if asked {
             pastes(ui.ctx().clone(), pairs.clone());
         }
@@ -219,13 +211,19 @@ pub fn show(ui: &mut Ui, set: &Setter) {
         let shield = set.icon(icon::SHIELD_CHECK, 16.0, theme.muted);
         ui.painter().galley(said.min + vec2(0.0, 2.0), shield, theme.muted);
         ui.add_space(26.0);
-        let host = super::location().and_then(|location| location.hostname().ok()).unwrap_or_default();
-        let host = set.line(&host, Theme::text(Face::Text, 13.0, theme.muted), wide - 20.0);
-        let screen = set.icon(icon::MONITOR, 14.0, theme.muted);
-        let place = lay(ui, host.size().y + 16.0);
-        let start = place.center_top() - vec2((host.size().x + 20.0) / 2.0, 0.0);
-        ui.painter().galley(start + vec2(0.0, (host.size().y - screen.size().y) / 2.0), screen, theme.muted);
-        ui.painter().galley(start + vec2(20.0, 0.0), host, theme.muted);
+        let host = super::host();
+        // Without its port, if it has one.
+        let is_port = |port: &str| port.bytes().all(|letter| letter.is_ascii_digit());
+        let host = host.rsplit_once(':').filter(|(_, port)| is_port(port)).map_or(&*host, |(name, _)| name);
+        let host = set.line(host, Theme::text(Face::Text, 13.0, theme.muted), wide - 20.0);
+        // An app that was given no machine yet has none to name.
+        if !host.text().is_empty() {
+            let screen = set.icon(icon::MONITOR, 14.0, theme.muted);
+            let place = lay(ui, host.size().y + 16.0);
+            let start = place.center_top() - vec2((host.size().x + 20.0) / 2.0, 0.0);
+            ui.painter().galley(start + vec2(0.0, (host.size().y - screen.size().y) / 2.0), screen, theme.muted);
+            ui.painter().galley(start + vec2(20.0, 0.0), host, theme.muted);
+        }
         let now = ui.cursor().top() - from;
         if (now - tall).abs() > 0.5 {
             ui.data_mut(|data| data.insert_temp(known, now));
@@ -244,7 +242,7 @@ fn head(ui: &Ui, set: &Setter, all: Rect) {
 }
 
 fn pairs_with(link: &str) -> bool {
-    pairs(link.trim())
+    camera::pairs(link.trim())
 }
 
 /// What the camera is shown with: it is of the browser, which knows neither the words nor the colours of the window.
@@ -265,12 +263,7 @@ fn looks(theme: &Theme, words: &Words) -> String {
 }
 
 fn scans(ctx: egui::Context, looks: &str, pairs: Rc<RefCell<Pairs>>) {
-    let reads = Closure::<dyn FnMut(Vec<u8>, usize, usize) -> Option<String>>::new(read);
-    // The browser opens the camera while the press that asked for it is heard.
-    let seen = scan(looks, reads.as_ref());
-    spawn_local(async move {
-        let went = JsFuture::from(seen).await.ok().and_then(|went| went.as_string());
-        drop(reads);
+    camera::scan(looks, move |went| {
         match went.as_deref() {
             Some("paste") => {
                 pairs.borrow_mut().link.get_or_insert_default();
@@ -281,12 +274,6 @@ fn scans(ctx: egui::Context, looks: &str, pairs: Rc<RefCell<Pairs>>) {
         }
         ctx.request_repaint();
     });
-}
-
-/// The code in a picture in grey, a byte for each point.
-fn read(greys: Vec<u8>, wide: usize, high: usize) -> Option<String> {
-    let mut seen = PreparedImage::prepare_from_greyscale(wide, high, |x, y| greys[y * wide + x]);
-    seen.detect_grids().iter().find_map(|code| code.decode().ok()).map(|(_, said)| said)
 }
 
 impl Pairs {
@@ -302,9 +289,7 @@ impl Pairs {
 
 /// Takes the link that was copied, or else leaves a field to write it in.
 fn pastes(ctx: egui::Context, pairs: Rc<RefCell<Pairs>>) {
-    let given = copied();
-    spawn_local(async move {
-        let given = JsFuture::from(given).await.ok().and_then(|given| given.as_string()).unwrap_or_default();
+    camera::copied(move |given| {
         pairs.borrow_mut().takes(&ctx, &given);
         ctx.request_repaint();
     });

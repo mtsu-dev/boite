@@ -331,7 +331,7 @@ impl App {
             let is_shown = self.shown == from;
             if is_shown {
                 // Up to the last letter.
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(afar)]
                 self.adds(ctx, crate::over::taken());
                 self.composer.follow(from, to);
             }

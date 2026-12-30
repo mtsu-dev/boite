@@ -198,6 +198,10 @@ impl Way {
 /// Goes to the core that served this page.
 async fn open(hello: &Hello) -> Result<Found, Away> {
     let origin = browser::origin();
+    if origin.is_empty() {
+        // A phone that no link brought to a machine yet.
+        return Err(Away::Refused);
+    }
     let (opens, late) = (pin!(Client::open(&origin, hello)), pin!(tasks::sleep(GREETS)));
     select! {
         opened = opens => opened.map_err(|error| away(&error)),

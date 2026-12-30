@@ -268,7 +268,7 @@ impl Line {
         let is_on = |value: Option<&Value>| value == Some(&Value::Bool(true));
         (!self.is_of_glass || !store.materials.is_empty())
             && !(self.is_wide && phone::is_on(view.set.ctx))
-            && !(self.is_of_program && cfg!(target_arch = "wasm32"))
+            && !(self.is_of_program && cfg!(afar))
             && self.feature.is_none_or(|feature| is_on(store.features.get(feature)))
             && self.under_key.is_none_or(|key| is_on(Some(kept(store, key))))
             && self.tried.is_none_or(|one| {

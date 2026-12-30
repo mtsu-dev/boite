@@ -84,12 +84,12 @@ pub(super) fn follow(path: String, (run, wide): (u64, u32), asks: &Asks) -> Opti
     Some(Held { _held: held, wide })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 async fn open(end: &Endpoint, path: &str) -> anyhow::Result<Pictures> {
     Pictures::open(&end.host, end.port, path).await
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 async fn open(_: &Endpoint, path: &str) -> anyhow::Result<Pictures> {
     Pictures::open(&crate::browser::origin(), path).await
 }

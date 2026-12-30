@@ -17,7 +17,7 @@ mod question;
 mod recall;
 
 pub use deck::is_plain;
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 pub use field::both;
 pub use field::{caret, field, put_caret};
 pub use mention::{DROP, offer, takes};

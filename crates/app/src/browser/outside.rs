@@ -24,8 +24,8 @@ pub fn show(_: &Link, _: &'static Words, _: PathBuf) {}
 /// one of a script would do as it likes with this page.
 pub fn address(_: &Link, _: &'static Words, address: String) {
     let known = ["mailto:", "steam:"].iter().any(|kind| address.starts_with(kind));
-    if known && let Some(window) = web_sys::window() {
-        let _ = window.open_with_url_and_target(&address, "_self");
+    if known {
+        crate::browser::follow(&address);
     }
 }
 

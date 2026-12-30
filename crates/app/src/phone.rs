@@ -70,7 +70,7 @@ pub fn is_one(size: Vec2) -> bool {
 
 /// Whether the window has room for one page only. A desktop shows its list beside the page, however narrow it is.
 pub fn is_on(ctx: &Context) -> bool {
-    cfg!(target_arch = "wasm32") && is_one(ctx.content_rect().size())
+    cfg!(afar) && is_one(ctx.content_rect().size())
 }
 
 /// How tall the foot is now: a keyboard takes its room.

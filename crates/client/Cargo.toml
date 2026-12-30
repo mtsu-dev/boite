@@ -22,6 +22,11 @@ futures-util.workspace = true
 tokio.workspace = true
 yawc.workspace = true
 
+# A phone reaches its core from outside, where that one is spoken to in secret. A program of a computer goes to its own.
+[target.'cfg(target_os = "android")'.dependencies]
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
 tokio = { version = "1", features = ["macros", "sync"] }

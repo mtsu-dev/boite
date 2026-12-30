@@ -8,7 +8,7 @@ pub use again::Again;
 
 use latest::Latest;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 use crate::desk::record::Record;
 use crate::{
     desk::{
@@ -475,22 +475,22 @@ pub fn is_unasked(problem: &Problem) -> bool {
 }
 
 /// Where the core of this folder listens.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 pub fn address(folder: &Path) -> Result<String, Problem> {
     Record::read(folder).map(|record| record.address()).ok_or_else(away)
 }
 
 /// The one that served this page.
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 pub fn address(_: &Path) -> Result<String, Problem> {
     Some(crate::browser::host()).filter(|host| !host.is_empty()).ok_or_else(away)
 }
 
 /// The same as the beginning of an address: a page is served by its core over HTTPS too.
 pub fn origin(folder: &Path) -> Result<String, Problem> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(afar))]
     return address(folder).map(|address| format!("http://{address}"));
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(afar)]
     return address(folder).map(|_| crate::browser::origin());
 }
 

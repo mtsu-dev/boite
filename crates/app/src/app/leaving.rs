@@ -1,9 +1,9 @@
 //! What a window writes down before it goes, whether a person closes it or something in it broke.
 
 use super::{App, standing};
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 use crate::over;
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 use egui::Context;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use web_time::{Duration, Instant};
@@ -51,7 +51,7 @@ impl App {
 }
 
 /// A page is not told that it goes: its system ends it once nobody sees it, and nothing can be waited for then.
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 impl App {
     /// Writes down all that was written here, now that the page may not be seen again.
     pub(crate) fn leaves(&mut self, ctx: &Context) {
