@@ -16,7 +16,7 @@ use crate::{
     diff::Laid,
     lit,
     order::State,
-    sheet::{Act, Setter, Sheet, Sign, meta},
+    sheet::{Act, Setter, Sheet, Sign, meta, whole},
     theme::{Ground, Theme},
 };
 use api::Time;
@@ -389,8 +389,8 @@ impl Item {
         }
     }
 
-    /// Its button, which is the first thing of its sheet, in the page with this name.
+    /// Its button, in the page with this name.
     fn named(&self, scope: Id) -> Id {
-        scope.with(&self.name).with(0_usize)
+        scope.with(&self.name).with(whole())
     }
 }

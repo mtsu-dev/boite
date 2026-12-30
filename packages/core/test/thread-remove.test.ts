@@ -114,14 +114,14 @@ test('a paired device deletes and restores a conversation, the deleted list stay
   expect(harness.core.journal.getThread(threadId)).not.toBeNull();
 });
 
-test('startup retains recoverable history with persisted zero days, then purges expired deletions with a saved delay', async () => {
+test('startup retains recoverable history with persistent data, then purges expired deletions with thirty days', async () => {
   const { threadId } = await echoThread(harness, client);
   const { threadId: recentId } = await echoThread(harness, client, 'recent deletion');
   for (const id of [threadId, recentId]) {
     const turn = await client.call('turns.start', { threadId: id, prompt: 'Retain this conversation history' });
     await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
   }
-  await client.call('settings.set', { threadDeletionRetentionDays: 0 });
+  await client.call('settings.set', { conversationStorage: 'persistent' });
   for (const id of [threadId, recentId]) await client.call('threads.remove', { threadId: id });
   const history = harness.core.journal.listMessages(threadId);
   harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 40 * 86_400_000, threadId);
@@ -129,17 +129,20 @@ test('startup retains recoverable history with persisted zero days, then purges 
   harness.core.journal.db.query('VACUUM INTO ?').run(join(dir, 'journal.db'));
   let restarted = new Core({ dataDir: dir, token: harness.token });
   try {
-    expect(restarted.settings.get().threadDeletionRetentionDays).toBe(0);
+    expect(restarted.settings.get().conversationStorage).toBe('persistent');
     expect(restarted.journal.listDeletedThreads().map(t => t.id).sort()).toEqual([threadId, recentId].sort());
     restarted.threads.restoreDeleted(threadId);
     expect(restarted.journal.listMessages(threadId)).toEqual(history);
     expect(restarted.procs.liveCount(threadId)).toBe(0);
     await restarted.threads.remove(threadId);
-    restarted.settings.set({ threadDeletionRetentionDays: 1 });
-    restarted.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 2 * 86_400_000, threadId);
+    restarted.settings.set({ conversationStorage: 'thirty-days' });
+    // The choice was made a month ago too.
+    const longAgo = Date.now() - 31 * 86_400_000;
+    restarted.journal.setSetting('thirty-days', longAgo);
+    restarted.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(longAgo, threadId);
     await restarted.close();
     restarted = new Core({ dataDir: dir, token: harness.token });
-    expect(restarted.settings.get().threadDeletionRetentionDays).toBe(1);
+    expect(restarted.settings.get().conversationStorage).toBe('thirty-days');
     expect(restarted.journal.listDeletedThreads().map(t => t.id)).toEqual([recentId]);
     expect(restarted.journal.listMessages(threadId)).toEqual([]);
     expect(() => restarted.threads.restoreDeleted(threadId)).toThrow('no recoverable deletion');
@@ -164,11 +167,10 @@ test('resident retention purges expired deletions and notifies clients without a
     const error = await client.call('settings.set', { threadDeletionRetentionDays: value as number }).catch(error => error);
     expect(error).toMatchObject({ rpc: { code: RpcErrorCode.InvalidParams, data: { field: 'threadDeletionRetentionDays' } } });
   }
-  await client.call('settings.set', { threadDeletionRetentionDays: 1 });
   await client.call('threads.remove', { threadId });
   let notifications = 0;
   client.on('thread.deletionsUpdated', () => { notifications++; });
-  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 2 * 86_400_000, threadId);
+  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 31 * 86_400_000, threadId);
   await waitFor(() => harness.core.journal.listDeletedThreads().length === 0 && notifications > 0, 5_000);
   expect(harness.core.journal.listMessages(threadId)).toEqual([]);
 });

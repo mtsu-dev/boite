@@ -51,7 +51,7 @@ use std::{
 };
 pub use system::{
     Changes, FOLLOWS, METERS, Orphans, Tree, adapters, certificates, documents, fence, give_back_memory, graphics,
-    is_heard, is_open, launcher, machine, read_once, share_memory, start_key,
+    is_heard, launcher, machine, read_once, share_memory, start_key,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

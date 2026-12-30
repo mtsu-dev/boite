@@ -147,7 +147,6 @@
     "src/components/RightPanel.remote.test.ts": 0.9,
     "src/components/RightPanel.strip.test.ts": 1.8,
     "src/components/SecretCard.test.ts": 1.5,
-    "src/components/SettingDays.svelte.test.ts": 0.7,
     "src/components/SettingRequestCard.test.ts": 1.3,
     "src/components/Sidebar.test.ts": 1.4,
     "src/components/SubscriptionProxyDashboard.test.ts": 1,

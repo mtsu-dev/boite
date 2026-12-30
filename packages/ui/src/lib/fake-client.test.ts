@@ -38,17 +38,17 @@ test('a fake server refuses to install a build that cannot read its data, as the
 
 test('done expiry mirrors the core while manual archives and restored history remain recoverable', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
-  expect((await client.call('settings.get', {})).threadDoneRetentionDays).toBe(3);
+  expect((await client.call('settings.get', {})).threadDoneRetentionDays).toBe(30);
   const source = await client.call('threads.get', { threadId: 't-parser' });
   const thread = await client.call('threads.create', { projectId: source.projectId!, providerId: source.providerId, accountId: source.accountId, model: source.model ?? undefined });
   const done = await client.call('threads.archive', { threadId: thread.id, onlyIfIdle: true });
   expect(done.doneAt).toBeTypeOf('number');
-  const clock = vi.spyOn(Date, 'now').mockReturnValue(done.doneAt! + 4 * 86_400_000);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(done.doneAt! + 31 * 86_400_000);
   try {
-    await client.call('settings.set', { threadDoneRetentionDays: 0 });
+    await client.call('settings.set', { conversationStorage: 'persistent' });
     await client.sweepDoneThreads();
     expect((await client.call('threads.list', { includeArchived: true })).some(row => row.id === thread.id)).toBe(true);
-    await client.call('settings.set', { threadDoneRetentionDays: 3 });
+    await client.call('settings.set', { conversationStorage: 'thirty-days' });
     await client.sweepDoneThreads();
     expect((await client.call('threads.list', { includeArchived: true })).some(row => row.id === thread.id)).toBe(false);
     expect((await client.call('threads.get', { threadId: 't-parser' })).archived).toBe(true);
@@ -1448,18 +1448,52 @@ test('deleted fake conversations survive closing and reconnecting with their his
   expect((await client.call('threads.get', { threadId: 't-trace' })).messages).toEqual(history);
 });
 
-test('fake retention keeps indefinite deletions and applies a shorter saved delay to existing deletions', async ({ createClient }) => {
+test('one choice says how long conversations stay, and the older settings follow it', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const kept = async () => {
+    const { conversationStorage, threadDoneRetentionDays, threadDeletionRetentionDays } = await client.call('settings.get', {});
+    return [conversationStorage, threadDoneRetentionDays, threadDeletionRetentionDays];
+  };
+  const files = async () => (await client.call('settings.get', {})).transcriptStorage?.custom;
+  expect(await kept()).toEqual(['thirty-days', 30, 30]);
+  await client.call('settings.set', { threadDoneRetentionDays: 0 });
+  expect(await kept(), 'an older app keeps them for ever').toEqual(['persistent', 0, 0]);
+  await client.call('settings.set', { threadDoneRetentionDays: 3, threadDeletionRetentionDays: 3, transcriptStorage: { mode: 'delete' } });
+  expect(await kept()).toEqual(['thirty-days', 30, 30]);
+  expect(await files(), 'the older mode erases with the choice').toEqual({ idleCompactDays: null, deletedCompactDays: null, deletedEraseDays: 30, imagesEraseDays: null });
+  await client.call('settings.set', { transcriptStorage: { mode: 'storage' } });
+  expect(await kept(), 'a mode that erased nothing').toEqual(['persistent', 0, 0]);
+  expect(await files()).toEqual({ idleCompactDays: 30, deletedCompactDays: null, deletedEraseDays: null, imagesEraseDays: null });
+  await client.call('settings.set', { conversationStorage: 'persistent' });
+  await client.call('settings.set', { threadDeletionRetentionDays: 3 });
+  expect(await kept(), 'an older app erases nothing of what was chosen to stay').toEqual(['persistent', 0, 0]);
+  await expect(client.call('settings.set', { conversationStorage: 'later' as 'persistent' })).rejects.toMatchObject({ code: RpcErrorCode.InvalidParams, data: { field: 'conversationStorage' } });
+});
+
+test('a deletion leaves on its day where an older app had picked a mode', async ({ createClient }) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const client = await createClient({ delayMs: 0 });
-  await client.call('settings.set', { threadDeletionRetentionDays: 0 });
+  await client.call('settings.set', { transcriptStorage: { mode: 'delete' } });
+  await client.call('threads.remove', { threadId: 't-trace' });
+  vi.setSystemTime((await client.call('threads.deleted', {}))[0]!.erasedAt! + 1);
+  expect(await client.call('threads.deleted', {})).toEqual([]);
+});
+
+test('fake retention keeps indefinite deletions, and thirty days more once the choice turns', async ({ createClient }) => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const client = await createClient({ delayMs: 0 });
+  await client.call('settings.set', { conversationStorage: 'persistent' });
   await client.call('threads.remove', { threadId: 't-trace' });
   vi.setSystemTime(Date.now() + 40 * 86_400_000);
   expect((await client.call('threads.deleted', {})).map(t => t.id)).toEqual(['t-trace']);
   let notifications = 0;
   client.on('thread.deletionsUpdated', () => { notifications++; });
-  await client.call('settings.set', { threadDeletionRetentionDays: 7 });
+  await client.call('settings.set', { conversationStorage: 'thirty-days' });
+  expect(notifications, 'each has a date now').toBe(1);
+  expect((await client.call('threads.deleted', {}))[0]?.erasedAt).toBe(Date.now() + 30 * 86_400_000);
+  vi.setSystemTime(Date.now() + 31 * 86_400_000);
   expect(await client.call('threads.deleted', {})).toEqual([]);
-  expect(notifications).toBe(1);
+  expect(notifications).toBe(2);
   await expect(client.call('threads.restore', { threadId: 't-trace' })).rejects.toMatchObject({ code: RpcErrorCode.NotFound });
 });
 

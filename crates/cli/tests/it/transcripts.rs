@@ -6,14 +6,14 @@ use crate::{
     core::{Core, Folder, PIXEL, commands, soon},
     outside::{claude, codex, write},
     stage::Say,
-    threads::purged,
+    threads::{hasten, purged, turned_long_ago},
 };
 use api::{
-    ThreadId,
+    ThreadId, Time,
     accounts::{self, Account},
     imports::Run,
     projects, settings, threads,
-    transcripts::{CompactUnlinked, Failures, List, Open, Preview, Progress, Record},
+    transcripts::{Failures, List, Open, Progress, Record},
     turns::TurnStatus,
 };
 use serde_json::{Value, json};
@@ -26,9 +26,9 @@ use std::{
 
 const MONTH: i64 = 31 * 24 * 60 * 60 * 1000;
 
-/// Has the person choose, and waits until what is due is done.
-async fn choose(core: &mut Core, storage: Value) -> Progress {
-    core.ask::<settings::Set>(json!({ "transcriptStorage": storage })).await;
+/// Has the files of old ones packed, as an older app did, and waits until that is done.
+async fn pack(core: &mut Core) -> Progress {
+    core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "storage" } })).await;
     over(core).await
 }
 
@@ -77,8 +77,9 @@ async fn kept_by(
     (home, of)
 }
 
+/// For whoever had them packed before how long conversations stay was one choice.
 #[tokio::test]
-async fn old_ones_are_packed_and_erased_as_the_person_chose() {
+async fn the_files_of_old_ones_are_packed_and_leave_with_them() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let (home, of) = kept(&folder, &core, &["idle", "gone", "shared", "copy", "linked", "loose"]).await;
@@ -96,175 +97,52 @@ async fn old_ones_are_packed_and_erased_as_the_person_chose() {
     fs::rename(file("linked"), &own).unwrap();
     // Windows lets only some people do this.
     let _ = host::link_file(&own, &file("linked"));
-    core.ask::<threads::Remove>(json!({ "threadId": of["gone"] })).await;
-    journal.execute("UPDATE trash SET at = at - ?1", [MONTH]).unwrap();
+    let long_deleted = async |core: &Core, session: &str| {
+        core.ask::<threads::Remove>(json!({ "threadId": of[session] })).await;
+        journal.execute("UPDATE trash SET at = at - ?1", [MONTH]).unwrap();
+    };
+    long_deleted(&core, "gone").await;
 
-    let storage =
-        json!({ "idleCompactDays": 30, "deletedCompactDays": 30, "deletedEraseDays": null, "imagesEraseDays": null });
-    let forecast = core.ask::<Preview>(json!({ "policy": storage })).await;
-    assert_eq!((forecast.compact.threads, forecast.erase.threads, forecast.unlinked.sessions), (3, 0, 1));
-    assert!(forecast.kept_ratio.unwrap() < 0.1 && forecast.freed_bytes > whole.len() as u64);
-    assert!(file("idle").exists() && file("gone").exists(), "a look changes nothing");
-
-    let done = choose(&mut core, json!({ "mode": "storage" })).await;
-    assert_eq!((done.compacted, done.erased), (3, 0));
+    let done = pack(&mut core).await;
+    assert_eq!((done.compacted, done.erased), (2, 0));
     let packed = folder.data().join("packed");
-    let (idle, gone) = (packed.join(of["idle"].to_string()), packed.join(of["gone"].to_string()));
+    let idle = packed.join(of["idle"].to_string());
     assert_eq!(unpacked(&idle.join("idle/idle.jsonl.zst")), whole);
     assert!(idle.join("idle/idle/subagents/agent-1.jsonl.zst").exists() && !home.join("idle").exists());
-    assert!(!file("idle").exists() && !file("gone").exists());
-    assert!(file("shared").exists() && file("loose").exists() && own.exists());
-    assert!(packed.join(of["copy"].to_string()).join("copy/copy.jsonl.zst").exists() && !file("copy").exists());
-    assert!(unpacked(&gone.join("journal.jsonl.zst")).contains("List the files"));
-    let left = journal.query_row("SELECT count(*) FROM trash", [], |row| row.get::<_, i64>(0)).unwrap();
-    assert_eq!((left, core.messages(of["idle"]).await.len()), (0, 3), "one leaves the app, the other stays whole");
+    assert!(packed.join(of["copy"].to_string()).join("copy/copy.jsonl.zst").exists());
+    let left = ["idle", "copy", "gone", "shared", "loose"].map(|session| file(session).exists());
+    assert_eq!((left, own.exists()), ([false, false, true, true, true], true));
+    assert_eq!(core.messages(of["idle"]).await.len(), 3, "it stays whole in the app");
     for (one, goes_on_from) in [("idle", None), ("copy", Some("shared"))] {
         let session = "SELECT data ->> 'sessionId' FROM threads WHERE id = ?1";
         let session = journal.query_row(session, [of[one].to_string()], |row| row.get::<_, Option<String>>(0)).unwrap();
         assert_eq!(session.as_deref(), goes_on_from);
     }
 
-    let custom =
-        json!({ "idleCompactDays": null, "deletedCompactDays": null, "deletedEraseDays": 30, "imagesEraseDays": null });
-    let done = choose(&mut core, json!({ "mode": "custom", "custom": custom })).await;
-    assert_eq!((done.compacted, done.erased, gone.exists(), idle.exists()), (0, 1, false, true));
-
-    for wrong in [json!({}), json!({ "days": -1 })] {
-        let refusal = core.refused::<CompactUnlinked>(wrong).await;
-        assert_eq!(refusal.data.unwrap()["field"], "days", "{}", refusal.message);
-    }
-    core.ask::<CompactUnlinked>(json!({ "days": 0 })).await;
-    assert_eq!(over(&mut core).await.compacted, 1);
-    assert!(packed.join("session-loose/loose/loose.jsonl.zst").exists() && !file("loose").exists());
-    assert!(file("shared").exists() && own.exists());
-    core.stop().await;
-}
-
-/// In the folders of the person's own logins too, for only they know whether they still go back to one in a terminal.
-#[tokio::test]
-async fn what_no_conversation_uses_is_packed_by_itself_if_the_person_says_so() {
-    let folder = Folder::new();
-    let mut core = Core::start(&folder).await;
-    let (home, _) = kept(&folder, &core, &["named", "loose"]).await;
-    let path = folder.path().join("project");
-    let project = core.ask::<projects::Add>(json!({ "path": path })).await.id;
-    let own = async |provider: &str, label: &str| {
-        let asked = json!({ "providerId": provider, "label": label, "useDefaultLocation": true });
-        core.ask::<accounts::Add>(asked).await.id
+    // An older version packed those that were deleted, and took them off the journal.
+    let old = packed.join("thr_00000000000000000009");
+    let about = json!({ "title": "Old", "deletedAt": Time::now().0 - MONTH });
+    write(&old.join("about.json"), &[about]);
+    let count = |from: &str| {
+        journal.query_row(&format!("SELECT count(*) FROM {from}"), [], |row| row.get::<_, i64>(0)).unwrap()
     };
-    // Two accounts of the same login: what one of them has a conversation in is no loose end of the other.
-    let (one, _, _) = (own("claude", "one").await, own("claude", "other").await, own("codex", "one").await);
-    let cwd = path.to_string_lossy();
-    let projects = project_home(folder.home().join(".claude"), &path);
-    let [taken, left, recent] = ["taken", "left", "recent"].map(|name| projects.join(format!("{name}.jsonl")));
-    let day = folder.path().join("home/.codex/sessions/2026/09/11");
-    let codexes = [("x-1", json!("cli")), ("x-2", spawned("x-1")), ("x-3", spawned("taken")), ("x-4", spawned("x-3"))];
-    let [alone, child, helper, below] = codexes.map(|(session, source)| {
-        let file = day.join(format!("rollout-2026-09-11T08-00-00-{session}.jsonl"));
-        write(&file, &codex(&cwd, session, source));
-        file
-    });
-    for file in [&taken, &left, &recent] {
-        write(file, &claude(&cwd));
-    }
-    core.ask::<Run>(json!({ "projectId": project, "accountId": one, "sessionId": "taken" })).await;
-    let (named, loose) = (home.join("named.jsonl"), home.join("loose.jsonl"));
-    let long_ago = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
-    // Codex packs the old ones itself.
-    let old = day.join("rollout-2026-09-11T08-00-00-x-5.jsonl.zst");
-    write(&old, &codex(&cwd, "x-5", spawned("taken")));
-    fs::write(&old, zstd::encode_all(&*fs::read(&old).unwrap(), 3).unwrap()).unwrap();
-    for file in [&named, &loose, &taken, &left, &alone, &child, &helper, &below, &old] {
-        fs::File::options().append(true).open(file).unwrap().set_modified(long_ago).unwrap();
-    }
-
-    assert_eq!(choose(&mut core, json!({ "mode": "classic" })).await.compacted, 0, "nobody said so");
-    let done = choose(&mut core, json!({ "mode": "classic", "unlinked": true })).await;
-    assert_eq!((done.compacted, done.erased), (3, 0), "one that another began goes with it");
-    assert!([&loose, &left, &alone, &child].iter().all(|file| !file.exists()));
-    assert!([&named, &taken, &recent, &helper, &below, &old].iter().all(|file| file.exists()));
-    let packed = folder.data().join("packed");
-    assert!(unpacked(&packed.join("session-left/left/left.jsonl.zst")).contains("List the files"));
-    let forecast = core.ask::<Preview>(json!({ "policy": settings::TranscriptPolicy::default() })).await;
-    assert_eq!(forecast.unlinked.sessions, 1, "the one that is not old yet");
+    // It may have ended before the last words of one were off the journal.
+    journal.execute("INSERT INTO documents VALUES ('leaving/thr_00000000000000000009', '[]')", []).unwrap();
+    core.ask::<settings::Set>(json!({ "conversationStorage": "persistent" })).await;
+    soon("the journal is done with it", async || count("documents WHERE id GLOB 'leaving/*'") == 0).await;
+    assert_eq!((count("trash"), old.exists()), (1, true), "nobody said that they go");
+    turned_long_ago(&core, &folder).await;
+    purged(&folder).await;
+    soon("the pack is erased", async || !old.exists()).await;
+    assert_eq!([&file("gone"), &idle].map(|path| path.exists()), [false, true]);
+    long_deleted(&core, "idle").await;
+    hasten(&core).await;
+    purged(&folder).await;
+    assert!(!idle.exists() && packed.join(of["copy"].to_string()).exists());
     core.stop().await;
 }
 
-/// Nobody but the person knows what they still do in a terminal, so what a program has open stays, and what one waits in.
-#[tokio::test]
-async fn what_somebody_uses_is_never_packed() {
-    let folder = Folder::new();
-    let mut core = Core::start(&folder).await;
-    let usual = json!({ "providerId": "claude", "label": "usual", "useDefaultLocation": true });
-    core.ask::<accounts::Add>(usual).await;
-    let path = folder.path().join("project");
-    let home = folder.home().join(".claude");
-    let [open, waits, left] = ["open", "waits", "left"].map(|name| {
-        let file = project_home(&home, &path).join(format!("{name}.jsonl"));
-        write(&file, &claude(&path.to_string_lossy()));
-        let long_ago = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
-        fs::File::options().append(true).open(&file).unwrap().set_modified(long_ago).unwrap();
-        file
-    });
-    let program = home.join("sessions/4321.json");
-    write(&program, &[json!({ "pid": 4321, "sessionId": "waits" })]);
-    let held = fs::File::open(&open).unwrap();
-
-    choose(&mut core, json!({ "mode": "classic" })).await;
-    let forecast = core.ask::<Preview>(json!({ "policy": settings::TranscriptPolicy::default() })).await;
-    assert_eq!((forecast.unlinked.sessions, forecast.automatic.sessions), (0, 3), "it says what it would take");
-    assert!(forecast.automatic.freed_bytes > 0);
-    let done = choose(&mut core, json!({ "mode": "classic", "unlinked": true })).await;
-    assert_eq!(done.compacted, 1);
-    assert_eq!([&open, &waits, &left].map(|file| file.exists()), [true, true, false]);
-
-    // A program that opens it for each line, as Claude Code does, and never makes it anew.
-    let (stop, stopped) = std::sync::mpsc::channel::<()>();
-    let (begins, begun) = tokio::sync::oneshot::channel::<()>();
-    let written = open.clone();
-    let writer = std::thread::spawn(move || {
-        use std::io::Write;
-        let (mut lines, mut begins) = (String::new(), Some(begins));
-        while stopped.try_recv().is_err() {
-            let line = format!("{{\"line\":{}}}\n", lines.len());
-            match fs::File::options().append(true).open(&written) {
-                Ok(mut file) => file.write_all(line.as_bytes()).unwrap(),
-                // Windows gives it to nobody else in the moment in which the core asks whether it is open.
-                Err(_) if written.exists() => continue,
-                Err(gone) => panic!("{gone}"),
-            }
-            lines += &line;
-            // The core is asked from here on.
-            begins.take().into_iter().for_each(|begins| begins.send(()).unwrap());
-        }
-        lines
-    });
-    begun.await.unwrap();
-    drop(held);
-    core.ask::<CompactUnlinked>(json!({ "days": 0 })).await;
-    let done = over(&mut core).await;
-    stop.send(()).unwrap();
-    let lines = writer.join().unwrap();
-    assert_eq!(done.compacted, 0);
-    assert!(!lines.is_empty() && fs::read_to_string(&open).unwrap().ends_with(&lines), "all of it is there");
-
-    fs::remove_file(program).unwrap();
-    // Nobody uses them any more, but for a child of another test that has all that is open here until it is a program.
-    let mut packed = 0;
-    while packed < 2 {
-        core.ask::<CompactUnlinked>(json!({ "days": 0 })).await;
-        packed += over(&mut core).await.compacted;
-    }
-    assert!(unpacked(&folder.data().join("packed/session-open/open/open.jsonl.zst")).ends_with(&lines));
-    core.stop().await;
-}
-
-/// How a Codex says that another began it.
-fn spawned(parent: &str) -> Value {
-    json!({ "subagent": { "thread_spawn": { "parent_thread_id": parent, "depth": 1 } } })
-}
-
-/// Until the person chooses to keep them, and never what another conversation needs or a file of the person's own.
+/// Never what another conversation needs, or a file of the person's own.
 #[tokio::test]
 async fn what_an_agent_kept_goes_with_a_conversation_that_is_gone() {
     let folder = Folder::new();
@@ -293,10 +171,10 @@ async fn what_an_agent_kept_goes_with_a_conversation_that_is_gone() {
 
     let all = ["now", "before", "away", "shared", "loose"];
     core.ask::<threads::Remove>(json!({ "threadId": of["now"] })).await;
-    core.ask::<settings::Set>(json!({ "threadDeletionRetentionDays": 30 })).await;
+    hasten(&core).await;
     assert!(all.iter().all(|session| file(session).exists()), "it may come back");
     journal.execute("UPDATE trash SET at = at - ?1", [MONTH]).unwrap();
-    core.ask::<settings::Set>(json!({ "threadDeletionRetentionDays": 29 })).await;
+    hasten(&core).await;
     purged(&folder).await;
     // A core does not end before its work on the disk is done.
     core.stop().await;
@@ -306,7 +184,7 @@ async fn what_an_agent_kept_goes_with_a_conversation_that_is_gone() {
 
 /// The person may have the same in a terminal, where nothing tells this core.
 #[tokio::test]
-async fn beside_the_usual_login_only_what_the_person_chose_takes_files() {
+async fn beside_the_usual_login_only_what_nobody_uses_is_packed() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let usual = json!({ "providerId": "claude", "label": "usual", "useDefaultLocation": true });
@@ -327,26 +205,24 @@ async fn beside_the_usual_login_only_what_the_person_chose_takes_files() {
         journal.execute("UPDATE trash SET at = at - ?1", [MONTH]).unwrap();
     };
 
-    delete(&core, "before").await;
-    core.ask::<settings::Set>(json!({ "threadDeletionRetentionDays": 29 })).await;
+    for session in ["before", "gone"] {
+        delete(&core, session).await;
+    }
+    hasten(&core).await;
     purged(&folder).await;
     // A core does not end before its work on the disk is done.
     core.stop().await;
-    assert_eq!(all.map(|session| file(session).exists()), [true; 7], "nobody chose yet");
+    assert_eq!(all.map(|session| file(session).exists()), [true; 7], "they are not of this Boite alone");
 
+    // Only a machine whose person never made the choice still hears of the mode that packs them.
+    let never = "UPDATE documents SET data = json_remove(data, '$.conversationStorage') WHERE id = 'settings'";
+    journal.execute(never, []).unwrap();
     core = Core::start(&folder).await;
-    delete(&core, "gone").await;
-    let storage =
-        json!({ "idleCompactDays": 30, "deletedCompactDays": 30, "deletedEraseDays": null, "imagesEraseDays": null });
-    let forecast = core.ask::<Preview>(json!({ "policy": storage })).await;
-    assert_eq!((forecast.compact.threads, forecast.unlinked.sessions), (2, 0));
-    assert_eq!(choose(&mut core, json!({ "mode": "storage" })).await.compacted, 2);
-    core.ask::<CompactUnlinked>(json!({ "days": 0 })).await;
-    assert_eq!(over(&mut core).await.compacted, 0);
+    assert_eq!(pack(&mut core).await.compacted, 1);
     let left = all.map(|session| file(session).exists());
-    assert_eq!(left, [true, false, true, false, true, true, true]);
-    let pack = folder.data().join("packed").join(of["idle"].to_string()).join("idle/idle.jsonl.zst");
-    assert!(unpacked(&pack).contains("List the files"));
+    assert_eq!(left, [true, false, true, true, true, true, true]);
+    let packed = folder.data().join("packed").join(of["idle"].to_string()).join("idle/idle.jsonl.zst");
+    assert!(unpacked(&packed).contains("List the files"));
     core.stop().await;
 }
 
@@ -375,9 +251,9 @@ async fn all_that_codex_kept_of_a_conversation_is_packed_with_it() {
     // Its parent is not here: it is of no conversation.
     write(&file(&day, "four"), &codex(&cwd, "four", by("lost")));
 
-    assert_eq!(choose(&mut core, json!({ "mode": "storage" })).await.compacted, 1);
-    let pack = folder.data().join("packed").join(id.to_string()).join("one");
-    let kept = ["one", "two", "three"].map(|session| unpacked(&file(&pack, session).with_extension("jsonl.zst")));
+    assert_eq!(pack(&mut core).await.compacted, 1);
+    let folder = folder.data().join("packed").join(id.to_string()).join("one");
+    let kept = ["one", "two", "three"].map(|session| unpacked(&file(&folder, session).with_extension("jsonl.zst")));
     assert_eq!(kept[0].as_bytes(), said);
     assert!(kept[1].contains(r#""id":"two""#) && kept[2].contains(r#""id":"three""#));
     let left = [&packed, &file(&day, "two"), &file(&next, "three"), &file(&day, "four")].map(|file| file.exists());
@@ -446,6 +322,24 @@ async fn the_database_that_an_agent_holds_goes_with_its_core() {
     assert!(!database.exists());
 }
 
+/// An older version put what was said in a conversation that was deleted beside its files.
+fn add_journal(pack: &Path) {
+    let said = |role: &str, at: u64, parts: Value| {
+        json!({ "k": "message", "message": { "role": role, "createdAt": at }, "parts": parts }).to_string()
+    };
+    let lines = [
+        json!({ "k": "turn", "turn": { "queuedAt": 1 } }).to_string(),
+        said("user", 2, json!([{ "type": "text", "text": "List the files" }])),
+        said("assistant", 3, json!([{ "type": "tool", "name": "Bash" }, { "type": "text", "text": "Many files" }])),
+    ];
+    fs::write(pack.join("journal.jsonl.zst"), zstd::encode_all(lines.join("\n").as_bytes(), 3).unwrap()).unwrap();
+    let mut about: Value = serde_json::from_slice(&fs::read(pack.join("about.json")).unwrap()).unwrap();
+    about["deletedAt"] = json!(4);
+    let journal = json!({ "id": "journal", "file": "journal.jsonl.zst", "records": lines.len(), "firstAt": 1 });
+    about["sessions"].as_array_mut().unwrap().push(journal);
+    fs::write(pack.join("about.json"), about.to_string()).unwrap();
+}
+
 /// By the owner and by an agent, and by both with a command.
 #[tokio::test]
 async fn what_is_packed_is_read_line_by_line() {
@@ -466,15 +360,13 @@ async fn what_is_packed_is_read_line_by_line() {
     write(&home.join("one.jsonl"), &lines);
     let asked = json!({ "projectId": project, "accountId": account.id, "sessionId": "one" });
     let id = core.ask::<Run>(asked).await.read().unwrap().id;
-    core.ask::<threads::Remove>(json!({ "threadId": id })).await;
-    folder.journal().execute("UPDATE trash SET at = at - ?1", [MONTH]).unwrap();
-    assert_eq!(choose(&mut core, json!({ "mode": "storage" })).await.compacted, 1);
+    assert_eq!(pack(&mut core).await.compacted, 1);
+    add_journal(&folder.data().join("packed").join(id.to_string()));
 
     let found = core.ask::<List>(json!({ "query": "LISTING" })).await;
     let [one] = &found[..] else { panic!("{found:?}") };
     assert_eq!((one.thread_id.clone(), one.title.as_str(), one.sessions), (id.to_string(), "Folder listing", 2));
-    assert!(one.deleted_at.is_some());
-    assert_eq!((one.failures, one.records > lines.len() as u64), (2, true), "the journal has it too");
+    assert_eq!((one.deleted_at, one.failures, one.records), (Some(Time(4)), 1, lines.len() as u64 + 3));
     assert_eq!(one.project_path.as_deref(), path.to_str());
     assert!(core.ask::<List>(json!({ "query": "nowhere" })).await.is_empty());
 
@@ -526,7 +418,7 @@ async fn what_is_packed_is_read_line_by_line() {
     }
 
     let said = boite(&folder, &["transcripts"]).unwrap();
-    assert!(said.starts_with(&format!("{id}  ")) && said.contains(", 2 failures  Folder listing"), "{said}");
+    assert!(said.starts_with(&format!("{id}  ")) && said.contains(", 1 failures  Folder listing"), "{said}");
     let said = boite(&folder, &["transcripts", "failures"]).unwrap();
     assert!(said.contains(&format!("2026-09-10T08:00:03Z  {id} one:4  tool Bash: No such folder")), "{said}");
     let words = id.to_string();
@@ -571,7 +463,7 @@ async fn one_whose_files_are_packed_goes_on() {
     scene.folder.journal().execute(backdate, [MONTH]).unwrap();
     scene.core = start(&scene.folder, &scene.stage).await;
     scene.core.subscribe(thread).await;
-    assert_eq!(choose(&mut scene.core, json!({ "mode": "storage" })).await.compacted, 1);
+    assert_eq!(pack(&mut scene.core).await.compacted, 1);
     assert_eq!(kept(), 0);
 
     assert_eq!(scene.core.turn(thread, "Who am I?").await.status, TurnStatus::Done);

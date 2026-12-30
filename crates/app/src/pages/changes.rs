@@ -8,7 +8,7 @@ use super::{
         Control::{Choice, Number},
         Line,
     },
-    titles, transcripts, worktrees,
+    titles, worktrees,
 };
 use crate::{
     store::Store,
@@ -24,19 +24,16 @@ const NEVER: Text = Text("Never", "Jamais");
 const AT_ONCE: Text = Text("Released at once", "Libéré tout de suite");
 
 /// What zero is where it is no number.
-const ZERO: [(&str, Text); 7] = [
+const ZERO: [(&str, Text); 5] = [
     ("agentCpuCapPercent", NO_CAP),
     ("threadMemoryCapMb", titles::AUTO),
     ("memoryReserveMb", titles::AUTO),
-    ("threadDoneRetentionDays", NEVER),
-    ("threadDeletionRetentionDays", NEVER),
     ("storageCleanup.worktreeIdleDays", NEVER),
     ("warmProcessMinutes", AT_ONCE),
 ];
 
 /// The rules of one kind of conversations are written as those of all of them.
 const KINDS: &str = "compactionByType.";
-const DELAYS: &str = "transcriptStorage.custom.";
 
 /// One part of a setting, in words.
 #[derive(Debug, PartialEq)]
@@ -47,12 +44,12 @@ pub struct Change {
     pub is: String,
 }
 
-/// All that is not the same.
+/// All that is not the same, else what it is.
 pub fn changes(words: &Words, store: &Store, key: &str, was: &Value, is: &Value) -> Vec<Change> {
     let mut reads = Reads { words, store, all: Vec::new() };
     reads.compare("", key, Some(was), is);
     if reads.all.is_empty() {
-        reads.all.push(Change { name: reads.name(key), was: Some(was.to_string()), is: is.to_string() });
+        reads.all.push(Change { name: reads.name(key), was: None, is: reads.value(key, is) });
     }
     reads.all
 }
@@ -111,13 +108,9 @@ impl Reads<'_> {
             "autoCompact.moments" => Some(WHEN),
             "worktreeStorage.mode" => names::name("worktreeStorage"),
             "worktreeStorage.directory" => Some(FOLDER_HERE),
-            "transcriptStorage.mode" => Some(transcripts::MODE),
-            "transcriptStorage.unlinked" => Some(transcripts::ALWAYS),
-            "transcriptStorage.custom" => named("transcriptStorage.mode", "custom"),
             _ => {
                 let kind = key.strip_prefix(KINDS).and_then(compaction::kind);
-                let delay = || key.strip_prefix(DELAYS).and_then(transcripts::delay);
-                kind.or_else(delay).or_else(|| names::name(key)).or_else(|| Some(line(key)?.name))
+                kind.or_else(|| names::name(key)).or_else(|| Some(line(key)?.name))
             }
         };
         // One of a newer Boite.
@@ -135,7 +128,7 @@ impl Reads<'_> {
             ("autoCompact.cacheExpiryMinTokens", None) => return words.say(ANY_SIZE).into(),
             ("autoCompact.tokens" | "autoCompact.cacheExpiryMinTokens", Some(number)) => return tokens(number),
             ("autoCompact.cacheExpiryMinCacheSeconds", _) => return compaction::lasts(words, number),
-            _ if key.starts_with(DELAYS) => return transcripts::when(words, number),
+            ("threadDoneRetentionDays" | "threadDeletionRetentionDays", Some(0)) => return words.say(NEVER).into(),
             _ => {}
         }
         self.of_table(key, value, number).unwrap_or_else(|| match value {
@@ -200,7 +193,7 @@ fn unsaid(key: &str) -> Value {
     match key {
         "autoCompact.cacheExpiryMinTokens" => LEAST_TOKENS.into(),
         "autoCompact.cacheExpiryMinCacheSeconds" => LEAST_SECONDS.into(),
-        "transcriptStorage.unlinked" | "backgroundCompaction" => false.into(),
+        "backgroundCompaction" => false.into(),
         _ => Value::Null,
     }
 }
@@ -214,9 +207,6 @@ fn named(key: &str, choice: &str) -> Option<Text> {
             "shared" => Some(worktrees::SHARED),
             _ => None,
         },
-        "transcriptStorage.mode" => {
-            transcripts::MODES.iter().find(|(mode, ..)| is(&serde_json::json!(mode))).map(|(_, name, _)| *name)
-        }
         "autoCompact.moments" => {
             let mut all = [Moment::TurnEnd, Moment::Background, Moment::CacheExpiry].into_iter();
             all.find(|moment| is(&serde_json::json!(moment))).map(compaction::when)
@@ -275,13 +265,28 @@ mod tests {
                 json!(["https://a.example"]),
                 "Allowed browser origins: https://a.example, https://b.example -> https://a.example",
             ),
+            (
+                "conversationStorage",
+                json!("thirty-days"),
+                json!("persistent"),
+                "Keep conversations: 30 days -> Persistent data",
+            ),
+            ("threadDoneRetentionDays", json!(3), json!(0), "Delete done conversations after: 3 -> Never"),
             ("ofANewerBoite", json!(1), json!(2), "ofANewerBoite: 1 -> 2"),
+            // Another window may have changed it since it was asked.
+            ("shortAnswers", json!(false), json!(false), "Short answers: Off"),
+            (
+                "autoCompact",
+                json!({ "tokens": null, "moments": ["cache-expiry"] }),
+                json!({ "moments": ["cache-expiry"] }),
+                "Automatic compaction: Idle moments: Before the prompt cache expires",
+            ),
         ] {
             assert_eq!(told("en", key, was, is), [wanted]);
         }
         assert_eq!(
-            told("fr", "threadDoneRetentionDays", json!(1), json!(30)),
-            ["Supprimer les conversations terminées après: 1\u{a0}jour -> 30\u{a0}jours"]
+            told("fr", "warmProcessMinutes", json!(1), json!(30)),
+            ["Garder un agent chargé après son tour: 1\u{a0}minute -> 30\u{a0}minutes"]
         );
     }
 
@@ -326,24 +331,6 @@ mod tests {
         assert_eq!(
             told("en", "worktreeStorage", json!({ "mode": "project", "directory": null }), shared),
             ["Storage location: In each project -> One shared folder", "Folder on this machine: None -> /work"]
-        );
-        let mode = json!({ "mode": "custom", "custom": { "idleCompactDays": 30, "deletedCompactDays": 0, "deletedEraseDays": null } });
-        assert_eq!(
-            told("en", "transcriptStorage", mode.clone(), json!({ "mode": "classic" })),
-            [
-                "As it ages: Custom -> Classic",
-                "Custom: Quiet conversation, compacted: 30 days\nDeleted conversation, compacted: at once\n\
-                 Deleted conversation, erased: never -> None",
-            ]
-        );
-        assert_eq!(
-            told("en", "transcriptStorage", json!({ "mode": "classic" }), mode),
-            [
-                "As it ages: Classic -> Custom",
-                "Quiet conversation, compacted: 30 days",
-                "Deleted conversation, compacted: at once",
-                "Deleted conversation, erased: never",
-            ]
         );
     }
 }

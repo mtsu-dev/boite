@@ -2,7 +2,7 @@
 
 use crate::core::{Core, Folder, soon};
 use api::{
-    Empty, MessageId, ProjectId, QuestionId, ThreadId,
+    Empty, MessageId, ProjectId, QuestionId, ThreadId, Time,
     branches::{self, ForkParams, Memory, PointParams, RewindParams},
     capabilities,
     devices::Focus,
@@ -19,8 +19,27 @@ use api::{
 };
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 use tokio::time::sleep;
+
+async fn keep(core: &Core, how: &str) {
+    core.ask::<settings::Set>(json!({ "conversationStorage": how })).await;
+}
+
+/// Has the core look now at what was put away for long.
+pub async fn hasten(core: &Core) {
+    keep(core, "thirty-days").await;
+}
+
+/// As on a machine whose person turned to thirty days long ago.
+pub async fn turned_long_ago(core: &Core, folder: &Folder) {
+    hasten(core).await;
+    folder.journal().execute("UPDATE documents SET data = '1' WHERE id = 'thirty-days'", []).unwrap();
+    hasten(core).await;
+}
 
 /// Nothing is left of what was in the trash for long, which nobody is told.
 pub async fn purged(folder: &Folder) {
@@ -355,16 +374,59 @@ async fn a_conversation_somebody_writes_in_leaves_by_their_hand_alone() {
         let sql = "SELECT count(*) FROM trash WHERE id = ?1";
         folder.journal().query_row(sql, [id.to_string()], |row| row.get::<_, i64>(0)).unwrap() == 1
     };
-    for (unsent, days, leaves) in [(unsent(&[id], false), 20, false), (unsent(&[], false), 21, true)] {
+    for (unsent, leaves) in [(unsent(&[id], false), false), (unsent(&[], false), true)] {
         core.ask::<Focus>(unsent).await;
         let other = core.thread(&folder).await.id;
         core.ask::<threads::Archive>(put_away(other)).await;
         folder.journal().execute(long_ago, []).unwrap();
-        // Another choice has the core look at what was done for long: the first of them before the last.
-        core.ask::<settings::Set>(json!({ "threadDoneRetentionDays": days })).await;
+        // The first of them leaves before the last.
+        hasten(&core).await;
         soon("one that nobody writes in leaves", async || is_deleted(other)).await;
         assert_eq!(is_deleted(id), leaves);
     }
+    core.stop().await;
+}
+
+/// Whoever turns to thirty days by mistake has them to see it: only then does anything leave for good.
+#[tokio::test]
+async fn a_choice_erases_nothing_that_day() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    keep(&core, "persistent").await;
+    let [deleted, done] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    core.ask::<threads::Remove>(json!({ "threadId": deleted })).await;
+    core.ask::<threads::Archive>(json!({ "threadId": done, "onlyIfIdle": true })).await;
+    let long_ago = "UPDATE trash SET at = 1; UPDATE threads SET data = json_set(data, '$.doneAt', 1) WHERE done > 0";
+    folder.journal().execute_batch(long_ago).unwrap();
+    let trash = async || {
+        let trash = core.call::<trash::Deleted>(Empty {}).await.read().unwrap();
+        trash.into_iter().map(|one| (one.thread.id, one.erased_at)).collect::<HashMap<_, _>>()
+    };
+    assert_eq!(trash().await, HashMap::from([(deleted, None)]));
+
+    keep(&core, "thirty-days").await;
+    soon("one that is done goes to the trash", async || trash().await.contains_key(&done)).await;
+    let then = trash().await[&deleted].unwrap();
+    assert!(then > Time::now() + Duration::from_secs(29 * 24 * 60 * 60));
+
+    turned_long_ago(&core, &folder).await;
+    soon("the other goes for good", async || !trash().await.contains_key(&deleted)).await;
+    core.stop().await;
+}
+
+/// An older app, or the machine that this one follows, may turn it by the settings that the choice took the place of.
+#[tokio::test]
+async fn whatever_turns_it_erases_nothing_that_day() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let set = async |change: Value| core.ask::<settings::Set>(change).await;
+    set(json!({ "threadDoneRetentionDays": 0 })).await;
+    let id = core.thread(&folder).await.id;
+    core.ask::<threads::Remove>(json!({ "threadId": id })).await;
+    folder.journal().execute("UPDATE trash SET at = 1", []).unwrap();
+    set(json!({ "threadDoneRetentionDays": 3 })).await;
+    let trash = core.call::<trash::Deleted>(Empty {}).await.read().unwrap();
+    assert!(trash[0].erased_at.unwrap() > Time::now() + Duration::from_secs(29 * 24 * 60 * 60));
     core.stop().await;
 }
 

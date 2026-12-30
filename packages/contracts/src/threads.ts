@@ -380,7 +380,7 @@ export interface ThreadRetry {
   turnId: TurnId;
   /** When the core tries again. */
   at: Timestamp;
-  /** This try's number, from 1; always 1 for a usage limit. */
+  /** This try's number, from 1 (1 for the reset wait, 2..=attempts for post-reset retries). */
   attempt: number;
   attempts: number;
   /** When the spent window resets; null for other retries and a quota check after switching. */

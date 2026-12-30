@@ -38,6 +38,8 @@ export interface AgentContact extends AgentAddress {
   lastCompletedAt?: Timestamp | null;
   /** Its project is put away; delivering work restores the project. Missing on older cores. */
   projectArchived?: boolean;
+  /** It was put away: it may still be read, and takes no message. Missing on older cores and while it is open. */
+  away?: 'done' | 'archived' | 'deleted';
   /** Automatic delivery is paused, even when the thread remains discoverable. Missing on older cores. */
   paused?: boolean;
   /** Only for an explicitly associated project, attested by its owning contact link. */

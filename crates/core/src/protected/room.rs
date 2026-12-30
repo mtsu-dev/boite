@@ -140,6 +140,7 @@ mod tests {
         assert!(published.unwrap_err().problem().message.contains("host file changed since capture"));
         assert_eq!(read("new/b.txt"), "by the person");
         drop(room);
-        fs::remove_dir_all(base).unwrap();
+        // Its folder goes at the same time, on a thread of its own.
+        crate::protected::copy::wipe(&base);
     }
 }

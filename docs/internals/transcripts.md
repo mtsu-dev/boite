@@ -2,16 +2,19 @@
 
 What a machine keeps of a conversation as it ages: the agents' own session
 files are rewritten into one compact format, kept for audits, and erased when
-the owner's mode says so. Settings > General > Conversation storage picks the
-mode; the user's page is [Conversations](../conversations.md#conversation-storage).
+the owner's choice says so. Settings > General > Conversation storage has that
+choice; the user's page is [Conversations](../conversations.md#conversation-storage).
 
-Nothing runs until a mode is saved. With `transcriptStorage` unset the engine
-plans and measures only, and the older delay (`threadDeletionRetentionDays`)
-keeps purging deleted conversations as before.
+There is one choice, `conversationStorage`: `persistent` erases nothing by
+itself, `thirty-days` deletes a done conversation after 30 days and erases it 30
+days later (`packages/contracts/src/conversation-storage.ts`, and
+`crates/core/src/settings/storage.rs` in Rust). The older settings are answered
+with what it does. Whoever never chose keeps what an older mode set, below, and
+is shown the choice nearest to it.
 
-## Modes
+## The older modes
 
-A mode is a `TranscriptPolicy` of four delays in days, `null` for never
+No screen sets these any more. A mode is a `TranscriptPolicy` of four delays in days, `null` for never
 (`packages/contracts/src/transcripts.ts`):
 
 | | `idleCompactDays` | `deletedCompactDays` | `deletedEraseDays` | `imagesEraseDays` |
@@ -143,35 +146,9 @@ A pass stops before
 its next step, and removes no more files, when the setting it was planned
 for changes.
 
-`transcripts.preview` runs the same plan for any policy and writes nothing.
-The bytes a step would erase are exact, an image several conversations share
-counted once when the plan takes every hold on it; the bytes compaction frees are the
-planned bytes times a ratio measured on up to six of the machine's own
-sessions (64 MiB read at most, cached for an hour).
-
-Sessions no conversation names (left by conversations purged earlier, or by
-agents working for agents) are counted in the preview. Only
-`transcripts.compactUnlinked` archives them, under `session:<id>`, only in
-account directories Boite made, and no mode erases them.
-
-The Rust core (`crates/core/src/transcripts/`) runs its pass once a day. With
-`transcriptStorage.unlinked` (`features.unlinkedSessions`, off by default) that
-pass packs the sessions no conversation names too, once nothing wrote to them for
-seven days. It then also reads the folders of the logins the person has on the
-machine (`Whose::Theirs`), and so do the preview and `transcripts.compactUnlinked`.
-It is off by default because a session begun in a terminal is one that no
-conversation names, and its program no longer resumes it from a pack. An id that a
-conversation names under any account stays, and so does a Codex rollout begun by
-the agent of one (`parent_thread_id`). `Forecast.automatic` says what that pass
-would take today, whether it is on or not.
-
-Such a session is asked about once more just before it is packed and again
-before its files go (`used.rs`): it stays when a file of it changed, when a
-program has one open (`host::is_open`: `/proc` on Linux, `proc_listpidspath` on
-macOS, an exclusive open on Windows), when a conversation names it by now, or
-when `sessions/*.json` beside a Claude login says that a Claude Code is in it. A
-session that comes back under a name already packed gets a pack of its own
-(`session-<id>-2`), so no pack replaces another.
+The Rust core (`crates/core/src/transcripts/`) runs its pass once a day. It never
+touches a session that no conversation names. A session that comes back under a
+name already packed gets a pack of its own, so no pack replaces another.
 
 ## Limits
 

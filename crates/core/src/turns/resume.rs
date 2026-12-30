@@ -64,8 +64,9 @@ pub struct Trouble {
     pub review: Option<TurnId>,
     /// Its agent had lost the conversation, and another was told it.
     told_again: bool,
-    /// The last reset it went on after. A plan that is still used up then is not waited for again.
+    /// The last reset it went on after, and how many times it already tried again after that reset.
     pub reset: Option<Time>,
+    pub limit_tries: usize,
     pub first: First,
     /// The turn that a person let be: only they go on with it.
     pub let_be: Option<TurnId>,
@@ -224,7 +225,7 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let is_limit = retry.kind == RetryKind::UsageLimit;
     if is_limit && is_held(tx, &thread)? {
         // A turn that waits is not asked again whether it still may: its plan, the settings and its agent can change.
-        return timers::set(tx, &Timer::Retry(thread.id), tx.now + HELD);
+        return limited::defer(tx, thread.id, tx.now + HELD);
     }
     if is_limit && limited::still_waits(tx, &thread, &turn)? {
         return Ok(());
@@ -370,6 +371,7 @@ pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
     if other.is_none() {
         return Ok(turn);
     }
+    note(tx, thread.id, |trouble| (trouble.reset, trouble.limit_tries) = (None, 0))?;
     tx.edit(turn.id, |turn: &mut Turn| turn.execution.frozen_selection = Some(true))
 }
 

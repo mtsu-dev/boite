@@ -6,6 +6,17 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+/// What becomes of a conversation that nobody needs any more.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConversationStorage {
+    /// What was said in it is never erased by itself.
+    Persistent,
+    /// One that is done is deleted after 30 days, and one that was deleted is erased 30 days later.
+    ThirtyDays,
+}
+
+/// How an older version kept the files that agents have of old conversations.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TranscriptStorage {

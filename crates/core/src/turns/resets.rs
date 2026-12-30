@@ -10,15 +10,33 @@ const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "au
 /// No plan is shut for longer.
 const LONGEST: i64 = 31 * 86_400;
 
-/// When what a failure waits for is back: as its agent counted it, or else as its message says it.
-pub fn after(why: Failure, message: &str, now: Time) -> Option<Time> {
-    let counted = match why {
+/// When the agent's own structured limit says the plan resets, even if that moment just passed.
+fn counted(why: Failure, now: Time) -> Option<Time> {
+    match why {
         Failure::Limit { resets_at } | Failure::Cap { resets_at } => resets_at.map(Time),
         Failure::LimitFor { millis } => Some(Time(now.0 + millis)),
         _ => None,
-    };
+    }
+}
+
+/// When a failure repeats a reset near `before`: returns any structured reset (even if past) or parses an explicit
+/// timestamp / bare clock time anchored `window` milliseconds before `before`, so a clock time that just passed does
+/// not roll forward 24 hours.
+pub fn repeated(why: Failure, message: &str, before: Time, window: u64, now: Time) -> Option<Time> {
+    if let Some(at) = counted(why, now) {
+        return Some(at);
+    }
+    if !matches!(why, Failure::Limit { .. }) {
+        return None;
+    }
+    let anchor = Timestamp::from_millisecond(before.0.saturating_sub(window as i64)).ok()?;
+    moment(message).or_else(|| by_the_clock(message, anchor)).map(|at| Time(at.as_millisecond()))
+}
+
+/// When what a failure waits for is back: as its agent counted it, or else as its message says it.
+pub fn after(why: Failure, message: &str, now: Time) -> Option<Time> {
     let is_said = matches!(why, Failure::Limit { .. });
-    counted.filter(|at| *at > now).or_else(|| if is_said { read(message, now) } else { None })
+    counted(why, now).filter(|at| *at > now).or_else(|| if is_said { read(message, now) } else { None })
 }
 
 /// As a moment, as a while from now, or as the time of a clock: `resets Nov 23, 5:30pm (Europe/Paris)`.
@@ -182,5 +200,35 @@ mod tests {
         for said in ["You have hit your limit", "resets soon", "try again in a while", "in 90 days", "resets 5"] {
             assert_eq!(read(said, now), None, "{said}");
         }
+    }
+
+    #[test]
+    fn a_repeated_clock_time_stays_on_the_window_that_just_passed() {
+        let parse = |iso: &str| Time(iso.parse::<Timestamp>().unwrap().as_millisecond());
+        let before = parse("2026-11-23T16:00:00Z"); // 5pm Europe/Paris
+        let now = parse("2026-11-23T16:01:00Z");
+        let limit = Failure::Limit { resets_at: None };
+
+        // Same bare clock text after 5pm stays on today's 5pm instead of rolling to tomorrow.
+        let same = super::repeated(limit, "You've hit your limit · resets 5pm (Europe/Paris)", before, 120_000, now);
+        assert_eq!(same, Some(before));
+
+        // Even when the prior reset was slightly skewed after the top of the hour.
+        let skewed = parse("2026-11-23T16:00:30Z");
+        let same = super::repeated(limit, "resets 5pm (Europe/Paris)", skewed, 120_000, now);
+        assert_eq!(same, Some(before));
+
+        // A later hour or explicit future date is NOT the same window.
+        let later = super::repeated(limit, "resets 10pm (Europe/Paris)", before, 120_000, now);
+        assert_eq!(later, Some(parse("2026-11-23T21:00:00Z")));
+        let next_day = super::repeated(limit, "resets Nov 24, 5pm (Europe/Paris)", before, 120_000, now);
+        assert_eq!(next_day, Some(parse("2026-11-24T16:00:00Z")));
+
+        // Relative durations return None from repeated() so after() handles them relative to now.
+        assert_eq!(super::repeated(limit, "Try again in 2 hours.", before, 120_000, now), None);
+
+        // Structured past resets are preserved verbatim.
+        let structured = Failure::Limit { resets_at: Some(before.0) };
+        assert_eq!(super::repeated(structured, "resets 5pm (Europe/Paris)", before, 120_000, now), Some(before));
     }
 }

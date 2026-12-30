@@ -37,7 +37,7 @@ fn a_film_gives_its_pictures_in_time() {
         assert_eq!(colour(&frame, 0.5, 0.5), colour(&frame, 0.99, 0.999));
         all.push((frame.at, colour(&frame, 0.5, 0.5)));
     }
-    assert_eq!(all.len(), 75);
+    assert_eq!(all.len(), 75, "{all:?}");
     assert!(all.is_sorted_by(|one, next| one.0 < next.0));
     let at = |second: f64| all.iter().rfind(|(at, _)| *at <= second).unwrap().1;
     assert_eq!([0.5, 1.5, 2.5].map(at), ["red", "green", "blue"]);

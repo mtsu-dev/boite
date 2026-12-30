@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { RpcErrorCode } from '@boite/contracts';
 import { Core } from '../src/core.ts';
 import type { CoreClient } from '../src/client.ts';
+import { purgeExpiredThreads } from '../src/threads/deletion-retention.ts';
 import { deleteExpiredDoneThreads } from '../src/threads/done-retention.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -15,11 +16,11 @@ beforeEach(async () => { harness = await startTestCore(); client = await harness
 afterEach(async () => { await harness.stop(); });
 
 test('done expiry starts on Mark done, keeps manual archives, and resets after restoring', async () => {
-  expect((await client.call('settings.get', {})).threadDoneRetentionDays).toBe(3);
+  await client.call('settings.set', { conversationStorage: 'thirty-days' });
   const { threadId } = await echoThread(harness, client);
   const { threadId: manual } = await echoThread(harness, client, 'manual archive');
   const { threadId: unread } = await echoThread(harness, client, 'unread completed turn');
-  const old = Date.now() - 10 * DAY;
+  const old = Date.now() - 40 * DAY;
   for (const id of [threadId, manual, unread]) {
     harness.core.journal.putThread({ ...harness.core.threads.require(id), createdAt: old, updatedAt: old, unread: true });
   }
@@ -35,7 +36,7 @@ test('done expiry starts on Mark done, keeps manual archives, and resets after r
   expect((await client.call('threads.archive', { threadId, archived: false })).doneAt).toBeNull();
   await client.call('threads.archive', { threadId, onlyIfIdle: true });
   expect(harness.core.threads.require(threadId).doneAt).toBeGreaterThanOrEqual(done.doneAt!);
-  harness.core.journal.db.query('UPDATE threads SET done_at = ? WHERE id = ?').run(Date.now() - 4 * DAY, threadId);
+  harness.core.journal.db.query('UPDATE threads SET done_at = ? WHERE id = ?').run(Date.now() - 31 * DAY, threadId);
   const removed: string[] = [];
   client.on('thread.removed', event => { removed.push(event.threadId); });
   await deleteExpiredDoneThreads(harness.core);
@@ -57,16 +58,16 @@ test('expiry observes the exact deadline, disabled retention and active descenda
   harness.core.journal.putThread({ ...harness.core.threads.require(childId), parentThreadId: threadId });
   await client.call('threads.archive', { threadId, onlyIfIdle: true });
   const now = Date.now();
-  harness.core.journal.db.query('UPDATE threads SET done_at = ? WHERE id = ?').run(now - 3 * DAY, threadId);
+  harness.core.journal.db.query('UPDATE threads SET done_at = ? WHERE id = ?').run(now - 30 * DAY, threadId);
   const clock = spyOn(Date, 'now').mockReturnValue(now - 1);
   try {
     await deleteExpiredDoneThreads(harness.core);
     expect(harness.core.journal.getThread(threadId)).not.toBeNull();
     clock.mockReturnValue(now);
-    await client.call('settings.set', { threadDoneRetentionDays: 0 });
+    await client.call('settings.set', { conversationStorage: 'persistent' });
     await deleteExpiredDoneThreads(harness.core);
     expect(harness.core.journal.getThread(threadId)).not.toBeNull();
-    await client.call('settings.set', { threadDoneRetentionDays: 3 });
+    await client.call('settings.set', { conversationStorage: 'thirty-days' });
     harness.core.journal.putThread({ ...harness.core.threads.require(childId), status: 'waiting' });
     await deleteExpiredDoneThreads(harness.core);
     expect(harness.core.journal.getThread(threadId)).not.toBeNull();
@@ -89,16 +90,16 @@ test('startup uses persisted done dates and settings after time offline', async 
   const { threadId } = await echoThread(harness, client);
   const turn = await client.call('turns.start', { threadId, prompt: 'kept history' });
   await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
-  await client.call('settings.set', { threadDoneRetentionDays: 7 });
+  await client.call('settings.set', { conversationStorage: 'persistent' });
   await client.call('threads.archive', { threadId, onlyIfIdle: true });
-  harness.core.journal.db.query('UPDATE threads SET done_at = ? WHERE id = ?').run(Date.now() - 4 * DAY, threadId);
+  harness.core.journal.db.query('UPDATE threads SET done_at = ? WHERE id = ?').run(Date.now() - 31 * DAY, threadId);
   const dir = mkdtempSync(join(tmpdir(), 'boite-done-restart-'));
   harness.core.journal.db.query('VACUUM INTO ?').run(join(dir, 'journal.db'));
   let restarted = new Core({ dataDir: dir, token: harness.token });
   try {
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(restarted.journal.getThread(threadId)).not.toBeNull();
-    restarted.settings.set({ threadDoneRetentionDays: 3 });
+    restarted.settings.set({ conversationStorage: 'thirty-days' });
     await restarted.close();
     restarted = new Core({ dataDir: dir, token: harness.token });
     await waitFor(() => restarted.journal.getThread(threadId) === null);
@@ -117,7 +118,7 @@ test('done retention rejects invalid delays through RPC', async () => {
 test('failed cleanup retains the done deadline so startup retries removal', async () => {
   const { threadId } = await echoThread(harness, client);
   await client.call('threads.archive', { threadId, onlyIfIdle: true });
-  const doneAt = Date.now() - 4 * DAY;
+  const doneAt = Date.now() - 31 * DAY;
   harness.core.journal.db.query('UPDATE threads SET done_at = ? WHERE id = ?').run(doneAt, threadId);
   const stop = spyOn(harness.core.procs, 'stopAndWait').mockRejectedValueOnce(new Error('cleanup interrupted'));
   try {
@@ -135,4 +136,39 @@ test('failed cleanup retains the done deadline so startup retries removal', asyn
     await deleteExpiredDoneThreads(restarted);
     expect(restarted.journal.getThread(threadId)).not.toBeNull();
   } finally { await restarted.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('how long conversations stay is one choice, read from the older settings until it is made', async () => {
+  const told = async () => {
+    const { conversationStorage, threadDoneRetentionDays, threadDeletionRetentionDays } = await client.call('settings.get', {});
+    return [conversationStorage, threadDoneRetentionDays, threadDeletionRetentionDays];
+  };
+  const kept = () => harness.core.journal.getSetting('settings') as Record<string, unknown>;
+  expect((await told())[0]).toBe('thirty-days');
+  await client.call('settings.set', { threadDoneRetentionDays: 3, threadDeletionRetentionDays: 90 });
+  // What the page says is what the core does, whoever chose nothing included.
+  expect(await told()).toEqual(['persistent', 0, 0]);
+  expect(kept()).not.toHaveProperty('conversationStorage');
+  expect(kept()).toMatchObject({ threadDoneRetentionDays: 3, threadDeletionRetentionDays: 90 });
+  await client.call('settings.set', { conversationStorage: 'thirty-days' });
+  expect(await told()).toEqual(['thirty-days', 30, 30]);
+  expect(kept()).toMatchObject({ conversationStorage: 'thirty-days', threadDoneRetentionDays: 30 });
+  // An older app has no say in it any more.
+  await client.call('settings.set', { threadDeletionRetentionDays: 2, transcriptStorage: { mode: 'storage' } });
+  expect(await told()).toEqual(['thirty-days', 30, 30]);
+  expect(kept()).not.toHaveProperty('transcriptStorage');
+});
+
+test('turning to thirty days by mistake erases nothing that day', async () => {
+  const { threadId } = await echoThread(harness, client);
+  await client.call('settings.set', { conversationStorage: 'persistent' });
+  await client.call('threads.remove', { threadId });
+  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE thread_id = ?').run(Date.now() - 90 * DAY, threadId);
+  const inTrash = async () => (await client.call('threads.deleted', {})).some(row => row.id === threadId);
+  await client.call('settings.set', { conversationStorage: 'thirty-days' });
+  purgeExpiredThreads(harness.core);
+  expect(await inTrash()).toBe(true);
+  harness.core.journal.setSetting('thirty-days', Date.now() - 31 * DAY);
+  purgeExpiredThreads(harness.core);
+  expect(await inTrash()).toBe(false);
 });

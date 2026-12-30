@@ -424,7 +424,9 @@ impl App {
     pub(super) fn holder(&self, to: Shown) -> Seat {
         let elsewhere = |thread| {
             let has = |store: &Store| store.thread(thread).is_some();
-            if has(&self.store) { None } else { self.hub.sides.iter().find(|side| has(&side.store)) }
+            // One that is away is still gone to when nobody else has it: the window says so, and opens it once it is back.
+            let others = self.hub.sides.iter().filter(|side| has(&side.store));
+            if has(&self.store) { None } else { others.min_by_key(|side| !side.store.connected) }
         };
         to.thread().and_then(elsewhere).map_or(self.hub.seat, |side| side.seat)
     }

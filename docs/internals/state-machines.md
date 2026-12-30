@@ -133,7 +133,7 @@ row (`archived` flag plus the deletion staging tables):
 | present | archive (Mark done is the same write) | none | archived | turns stopped and waited for, cards cleared, subagent teams paused, PR watches ended, warm session released | `packages/core/src/threads.ts:420` `archive`, `packages/core/src/threads.ts:476` `#endArchivedWork` |
 | archived | restore | project still exists | present | `thread.created` re-emitted per family member | `packages/core/src/threads.ts:529` `restoreDeleted` (deletions), archive flag cleared by update |
 | present | `threads.remove` | top-level conversation, not already being deleted | staged deletion (undoable) | family archived in one commit, workflows stopped, turns and processes waited for, rows staged not erased | `packages/core/src/threads.ts:498` `remove` |
-| staged deletion | retention expires | `threadDeletionRetentionDays` passed since deletion | purged | native transcripts removed | `packages/core/src/threads.ts:545` `purgeDeleted` |
+| staged deletion | retention expires | `thirty-days` is the choice, and 30 days passed since the deletion and since the machine turned to it | purged | native transcripts removed | `packages/core/src/threads.ts:545` `purgeDeleted` |
 | present, incognito | `threads.remove` | work stopped | erased (not undoable) | folder and transcripts deleted with the rows | `packages/core/src/threads/incognito.ts:27` `eraseIncognito` |
 | archived with a worktree | checkout cleanup | exact tip merged, or checkout clean | worktree removed (`ThreadWorktreeRemoval`) | thread stays readable, cannot continue in the gone folder | `packages/contracts/src/threads.ts` (type), `docs/internals/architecture.md` worktree cleanup |
 

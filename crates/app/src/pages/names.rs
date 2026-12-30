@@ -5,7 +5,6 @@ use super::{
     Page,
     lines::CARDS,
     table::{Control::Holds, Line},
-    transcripts,
 };
 use crate::{
     experiments::Experiment,
@@ -15,7 +14,7 @@ use crate::{
     words::Words,
 };
 use api::settings::{Language, Preferences};
-use std::{borrow::Cow, mem};
+use std::{borrow::Cow, collections::HashMap, mem, sync::LazyLock};
 
 /// The pages by the names that the core has for them.
 const PAGES: [(&str, Page); 14] = [
@@ -35,8 +34,15 @@ const PAGES: [(&str, Page); 14] = [
     ("experiments", Page::Experiments),
 ];
 
-/// The settings that no line of a page has.
-const OTHERS: [(&str, Text); 2] = [("transcriptStorage", transcripts::TITLE), (ALONE_KEY, ALONE)];
+/// The setting that no line of a page has.
+const OTHER: (&str, Text) = (ALONE_KEY, ALONE);
+
+/// Those that one choice took the place of, which an older card names, and the card of an older machine.
+const OLDER: [(&str, Text); 3] = [
+    ("threadDoneRetentionDays", Text("Delete done conversations after", "Supprimer les conversations terminées après")),
+    ("threadDeletionRetentionDays", Text("Keep deleted conversations for", "Garder les conversations supprimées")),
+    ("transcriptStorage", Text("Conversation storage", "Stockage des conversations")),
+];
 
 /// Those of this window that the core knows, by the names it has for them.
 const TRIED: [(Experiment, &str, &str); 6] = [
@@ -69,20 +75,20 @@ pub(super) fn keys(page: Page, line: &Line) -> impl Iterator<Item = String> {
 }
 
 /// What each setting and each page is called. The last name of a key is the one it has.
-fn names() -> impl Iterator<Item = (String, Text)> {
+static NAMES: LazyLock<HashMap<String, Text>> = LazyLock::new(|| {
     // A setting of several lines has the name of their card, unless one of them has it whole.
     let parts = CARDS.iter().flat_map(|card| card.lines.iter().filter_map(|line| Some((card.title?, line.key))));
     let parts = parts.filter_map(|(title, key)| Some((key.split_once('.')?.0.to_owned(), title)));
     let lines = CARDS.iter().flat_map(|card| card.lines.iter().map(|line| (card.page, line)));
     let lines = lines.flat_map(|(page, line)| keys(page, line).map(|key| (key, line.name)));
     let pages = PAGES.iter().map(|(name, page)| ((*name).to_owned(), page.name()));
-    let others = OTHERS.iter().map(|(key, name)| ((*key).to_owned(), *name));
-    parts.filter(|(key, _)| key != "window").chain(lines).chain(others).chain(pages)
-}
+    parts.filter(|(key, _)| key != "window").chain(lines).chain([(OTHER.0.to_owned(), OTHER.1)]).chain(pages).collect()
+});
 
 /// What this window calls a setting, if it knows it.
 pub fn name(key: &str) -> Option<Text> {
-    names().filter(|(named, _)| named == key).last().map(|(_, name)| name)
+    let older = || OLDER.iter().find(|(named, _)| *named == key).map(|(_, name)| *name);
+    NAMES.get(key).copied().or_else(older)
 }
 
 /// The key that a setting has now, where an older card has that of the experiment it was: `experiment.device-stream` is
@@ -119,7 +125,7 @@ pub fn told(kept: &Kept, words: &Words) -> Preferences {
         app: kept.app.clone(),
         language: if words.french { Language::Fr } else { Language::En },
         experiments: api::rules::Items(on.map(str::to_owned).collect()),
-        labels: names().map(|(key, name)| (key, words.say(name).into())).collect(),
+        labels: NAMES.iter().map(|(key, name)| (key.clone(), words.say(*name).into())).collect(),
     }
 }
 
@@ -164,5 +170,8 @@ mod tests {
             assert_eq!(told.labels[key], name);
         }
         assert!(told.labels.keys().all(|key| !key.starts_with("window")));
+        assert_eq!(told.labels["conversationStorage"], "Garder les conversations");
+        let older = "threadDoneRetentionDays";
+        assert!(name(older).is_some() && !told.labels.contains_key(older), "only a card still names it");
     }
 }

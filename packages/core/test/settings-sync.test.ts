@@ -21,6 +21,26 @@ test('a machine that follows its group keeps what it changed: known keys, and th
   } finally { await h.stop(); }
 });
 
+test('a machine that kept everything by itself does not erase it because its home does', async () => {
+  const h = await startTestCore();
+  try {
+    const owner = await h.connect();
+    const follow = async () => (await owner.call('settings.follow', { patch: { conversationStorage: 'thirty-days' } })).conversationStorage;
+    // To keep another setting is no choice: an older app still has a say.
+    await owner.call('settings.set', { syncOverrides: ['focusGuard'] });
+    expect(await owner.call('settings.set', { threadDoneRetentionDays: 0 })).toMatchObject({ conversationStorage: 'persistent', syncOverrides: ['focusGuard'] });
+    await owner.call('settings.set', { syncOverrides: [], threadDoneRetentionDays: 3, transcriptStorage: { mode: 'storage' } });
+    expect((await owner.call('settings.get', {})).syncOverrides).toEqual(['conversationStorage']);
+    expect(await follow()).toBe('persistent');
+    // A choice made here stays here, until the user gives it back.
+    expect((await owner.call('settings.set', { conversationStorage: 'persistent' })).syncOverrides).toEqual(['conversationStorage']);
+    expect(await follow()).toBe('persistent');
+    await owner.call('settings.set', { syncOverrides: [] });
+    expect(await follow()).toBe('thirty-days');
+    owner.close();
+  } finally { await h.stop(); }
+});
+
 test('the copy from the home leaves out what the follower keeps at the moment it writes, and only synced settings come this way', async () => {
   const h = await startTestCore();
   try {

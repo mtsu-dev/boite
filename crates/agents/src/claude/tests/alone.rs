@@ -28,6 +28,26 @@ fn a_summary_keeps_what_the_person_wants() {
 }
 
 #[test]
+fn a_call_waits_while_the_files_are_copied() {
+    let mut talk = begun();
+    let input = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash" });
+    assert_eq!(hook(&mut talk, "PreToolUse", input.clone()).1, json!({}));
+    let line = |id: &str| {
+        let request = json!({ "subtype": "hook_callback", "callback_id": "PreToolUse", "input": input });
+        json!({ "type": "control_request", "request_id": id, "request": request }).to_string()
+    };
+    talk.0.holds_calls();
+    for id in ["h2", "h3"] {
+        assert_eq!(talk.does(|codec, out| codec.line(&line(id), out)).1, [Value::Null; 0]);
+    }
+    let (_, told) = talk.does(|codec, out| codec.frees_calls(out));
+    let told: Vec<_> = told.iter().map(|told| &told["response"]["request_id"]).collect();
+    assert_eq!(told, ["h2", "h3"]);
+    assert!(!talk.0.is_holding());
+    assert_eq!(hook(&mut talk, "PreToolUse", input).1, json!({}));
+}
+
+#[test]
 fn it_has_ninety_seconds_to_begin_unless_it_sums_up_first() {
     let mut talk = Talk::new(&Session::default());
     talk.does(|codec, out| codec.command(Command::Prompt(Prompt::default()), out));

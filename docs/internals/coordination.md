@@ -2,9 +2,10 @@
 
 Ordinary conversations have communication on, including existing conversations
 without saved communication settings. Their agents can find, read and message
-other unarchived conversations, as far as the machine's reach allows and when
-the destination owner permits remote reading, and a
-message can wake an idle agent.
+other conversations, as far as the machine's reach allows and when the
+destination owner permits remote reading, and a message can wake an idle agent.
+A conversation that was put away can still be found and read, and takes no
+message.
 
 ## Reach
 
@@ -446,6 +447,23 @@ project, branch, provider and model, resources or chat, and returns up to 20
 contacts per core with up to three chat excerpts each. Search results identify the
 contact; read its allowed conversation before
 acting on a secondhand description.
+
+It also finds the conversations that were put away: done, archived, in the
+trash, or gone with a removed project, whose name is not searched any more. Each
+says so (`away` in the answer, `done: to read only` in the CLI), `read` opens it
+and it takes no message. Those that can answer come first; the others get the
+rest of the 20 places, and at least five. The same rights hold as for an open
+one, but an incognito conversation that was put away is never found, and only
+the one that gave it its work still reads it. What was erased for good, by a
+person or by the storage setting, is gone here too. One of an older Boite whose
+own Communication setting has not come in yet is left out until it has. SQL
+leaves out what the asker may not read before any row is opened, so thousands of
+them cost one query (`find_all` in `crates/core/src/talk/directory.rs`).
+
+Another machine answers with those it put away only if it lets this one read,
+and only a core that knows of them asks for them (`away` in the question). The
+CLI prints their address with the whole core id: no list has them, so the name
+of the machine would lead nowhere.
 
 `read` returns the newest entries, 10 by default and at most 100, each a preview
 of its first 500 characters. The whole serialized page (the contact card, each

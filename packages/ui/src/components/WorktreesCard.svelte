@@ -82,7 +82,9 @@
 
   async function sweep(project: Project, entries: WorktreeEntry[]) {
     busy = true;
-    for (const entry of entries.filter(sweepable)) await removeOne(project, entry, false);
+    for (const entry of entries.filter(sweepable).sort((a, b) => b.path.length - a.path.length)) {
+      await removeOne(project, entry, false);
+    }
     await reload(project);
     busy = false;
   }

@@ -39,7 +39,7 @@ pub struct Line {
     /// What is written under its name beside the `i`.
     under: Option<Text>,
     /// What comes of each choice, written under the name of the line in the place of what it is for.
-    says: &'static [Text],
+    pub says: &'static [Text],
     /// Drawn before the name of each choice.
     signs: Option<Signs>,
     /// The key of another that must be on, or chosen, for this one to do anything.
@@ -157,8 +157,13 @@ impl Line {
         Self { is_of_windows: true, ..self }
     }
 
-    pub const fn says(self, says: &'static [Text], signs: Signs) -> Self {
-        Self { says, signs: Some(signs), ..self }
+    /// What each of its choices does. An older core that does not have the setting has no such line.
+    pub const fn says(self, says: &'static [Text]) -> Self {
+        Self { says, ..self }
+    }
+
+    pub const fn signs(self, signs: Signs) -> Self {
+        Self { signs: Some(signs), ..self }
     }
 
     pub const fn under(self, said: Text) -> Self {
@@ -271,6 +276,7 @@ impl Line {
             && !(self.is_of_program && cfg!(target_arch = "wasm32"))
             && self.feature.is_none_or(|feature| is_on(store.features.get(feature)))
             && self.under_key.is_none_or(|key| is_on(Some(kept(store, key))))
+            && (self.says.is_empty() || !store.has_settings() || !kept(store, self.key).is_null())
             && self.tried.is_none_or(|one| {
                 kept(store, "window.experiments").as_array().is_some_and(|tried| tried.iter().any(|name| name == one))
             })

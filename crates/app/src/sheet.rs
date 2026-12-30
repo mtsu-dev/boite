@@ -2,10 +2,12 @@
 //! drawing. A sheet is made by a [`Setter`] and placed in others.
 
 mod draw;
+mod known;
 mod lines;
 mod press;
 
 pub use draw::{COPIED, IS_COPIED, meta, spinner};
+pub use known::whole;
 pub use lines::Lines;
 pub use press::{extent, icon_button, ink, part, press, ring, taken, told_button, turning};
 

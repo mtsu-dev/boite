@@ -55,7 +55,11 @@ impl Claude {
         let is_own = !input["agent_id"].is_string();
         let turn = self.turn.as_mut().filter(|turn| is_own && !turn.interrupted && !turn.swaps);
         let held = Held { request: id.into(), calls: vec![], sums_up: false, is_open: true };
-        turn.map(|turn| turn.held = Some(held)).is_some()
+        turn.map(|turn| {
+            turn.foreground = None;
+            turn.held = Some(held);
+        })
+        .is_some()
     }
 
     /// It is about to sum up its conversation. Whether it waits for the core, that may have a copy.
@@ -82,7 +86,11 @@ impl Claude {
     fn holds(&mut self, input: &Value, held: Held) -> bool {
         let is_ours = self.has_copies && !input["agent_id"].is_string() && self.message.size.grown().is_some();
         let turn = self.turn.as_mut().filter(|turn| is_ours && !turn.interrupted && !turn.swaps);
-        turn.map(|turn| turn.held = Some(held)).is_some()
+        turn.map(|turn| {
+            turn.foreground = None;
+            turn.held = Some(held);
+        })
+        .is_some()
     }
 
     /// Where it waits, once the results of its calls came.
@@ -97,6 +105,9 @@ impl Claude {
         let Some(turn) = &mut self.turn else { return };
         let Some(Held { request: id, sums_up, .. }) = turn.held.take() else { return };
         turn.swaps = for_copy;
+        if for_copy {
+            turn.foreground = None;
+        }
         // An answer alone does not end a turn that is about to sum up.
         if for_copy && (sums_up || !turn.waiting.is_empty()) {
             request(out, &json!({ "subtype": "interrupt", "cancel_queued": true }));

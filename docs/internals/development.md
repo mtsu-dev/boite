@@ -298,9 +298,11 @@ Its entries include:
 | `threadId`, `threadTitle`, `threadArchived` | A thread in that folder or below it; active threads take priority |
 
 `worktrees.remove { projectId, path, force? }` is owner-only. It refuses paths
-outside Git's list, the main checkout and a worktree held by an unarchived
-thread, even with `force`. Without `force`, it also refuses dirty or unmerged
-worktrees. Removal uses `git worktree remove` and branch deletion, never
+outside Git's list, the main checkout, a worktree held by an unarchived thread
+and a worktree containing another worktree, git repository or initialized
+submodule, even with `force`. One whose folder is gone does not count. Without
+`force`, it also refuses dirty or unmerged worktrees.
+Removal uses `git worktree remove` and branch deletion, never
 `git worktree prune`, which would also drop the HEAD and index of any other
 worktree that is only unavailable for now. A manual removal of a missing
 directory drops its registration and then, like any manual removal, its
@@ -314,8 +316,9 @@ A thread counts as a holder only when it belongs to the project or its folder,
 as written, lies in the project, its worktree folder or a listed worktree.
 
 Settings > Worktrees and Manage project offer the same controls. Removing clean
-worktrees requires no force; ignored dependencies and build output leave with
-the directory. Dirty or unmerged removal asks first. Archive alone never removes
+worktrees requires no force; plain ignored dependencies and build output leave
+with the directory, while nested worktrees or git repositories refuse removal.
+Dirty or unmerged removal asks first. Archive alone never removes
 a branch or worktree. Restoring a thread whose worktree was removed retains its
 `cwd`. A turn in a thread whose worktree folder is gone, from `turns.start` or
 one the core starts itself (a subagent's result, a resume, a pull-request wake),
@@ -404,10 +407,9 @@ or **retires** it (folder only, the branch keeps every commit and
   `any-local-files`. Otherwise, once the checkout is staged in its private
   folder with no thread or process in it (below), and only when every status
   record is ignored, each ignored path git names is checked to resolve inside
-  the staged folder and searched for a `.git` entry (rebuilt folders such as
-  `node_modules` are not entered; over 200,000 entries keeps the worktree);
-  a nested repository keeps the whole worktree. Then each path is deleted
-  with `fs.rm`, which unlinks a symbolic link without following it. The
+  the staged folder and searched for a `.git` entry or bare repository, as are
+  the folders around it; a nested repository keeps the whole worktree. Then
+  each path is deleted with `fs.rm`, which unlinks a symbolic link without following it. The
   status check that follows still sees anything written meanwhile. Before
   the folder goes, commits only the worktree's HEAD reflog,
   `refs/worktree/` or `refs/bisect/` reach (none of the branches, tags and

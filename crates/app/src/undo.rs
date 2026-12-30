@@ -31,8 +31,6 @@ const IS_DELETED: Text = Text(
     "Deleted \"{}\". Restore it from Deleted conversations, in Settings, General.",
     "«\u{a0}{}\u{a0}» supprimée. Restaurez-la depuis Conversations supprimées, dans Réglages, Général.",
 );
-const IS_BRIEF: Text =
-    Text("\"{}\" deleted. Undo before cleanup.", "«\u{a0}{}\u{a0}» supprimée. Annulation possible avant le nettoyage.");
 const TASK_GONE: Text = Text("Removed \"{}\"", "«\u{a0}{}\u{a0}» supprimée");
 const GOAL_GONE: Text = Text("Removed goal \"{}\"", "Objectif «\u{a0}{}\u{a0}» retiré");
 const LOOP_GONE: Text = Text("Removed the loop", "Boucle retirée");
@@ -150,7 +148,7 @@ pub fn put_away(view: &View, thread: &Thread, done: bool) -> Order {
     }
     let (words, thread_id) = (view.set.words, thread.id);
     let said = if done {
-        let date = Some(number(view, "threadDoneRetentionDays", 3)).filter(|days| *days > 0);
+        let date = Some(number(view, "threadDoneRetentionDays", 30)).filter(|days| *days > 0);
         let date = date.and_then(|days| day(words, days)).map(|date| words.fill(GOES_ON, date));
         words.fill(IS_DONE, &thread.title) + &date.unwrap_or_default()
     } else {
@@ -170,8 +168,7 @@ pub fn delete(view: &View, thread: &Thread) -> Order {
     if thread.incognito {
         return Order::tell::<Remove>(params);
     }
-    let soon = number(view, "threadDeletionRetentionDays", 30) == 0;
-    let said = view.set.words.fill(if soon { IS_BRIEF } else { IS_DELETED }, &thread.title);
+    let said = view.set.words.fill(IS_DELETED, &thread.title);
     Offer::new(said, vec![Order::fork::<Restore>(params)]).after::<Remove>(params)
 }
 
