@@ -1417,11 +1417,14 @@ nightly that has this bench:
 
 A runner shares its machine, and anything can be slow there once. So only the best
 of the repeats counts, answers are judged with the journal in memory, and a change
-has to hold the journal in each repeat. The limits come from hosted machines
-(2026-12-30, about a minute each with the setup). The core of this change passed on
-eight of them: the journal was held over 10 ms 15 times in all, by the disk of the
-machine, and never by the same change in each repeat. The core from before `recover`
-was made quick failed on three, held for 40.1 to 45.0 ms at the best of five starts.
+has to hold the journal in each repeat. A start reads the journal from the disk, as
+a person's does; the questions and the writes are asked of a copy in `/dev/shm`,
+since the disk of a runner held one change for 18 to 104 ms in four repeats of five.
+
+The limits come from hosted machines, on 2026-12-30, at about a minute and a half
+each. The core of this change passed on the six that ran the bench as it is now, and
+no change held the journal over 10 ms there. The core from before `recover` was made
+quick fails on that change alone: 29.5 ms at the best of five starts.
 
 What the bench does not see:
 
