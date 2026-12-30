@@ -901,15 +901,16 @@ size, the first one the executable.
 Additional executable files declare `executable: true`; the installer gives
 those files execute permissions on Linux and macOS. An optional `arch` field
 names `x64` or `arm64`. An agent whose archives are all for another processor
-is not offered for install. `install` can also be a list, one release per
+has no install state (`installs::state`), so no client offers it, and a call to
+install it is refused before downloading. `install` can also be a list, one release per
 processor, as the macOS profiles have it: the core keeps the one this machine
 runs. Antigravity's pinned archives support x64
 on Windows/Linux and ARM64 on macOS.
 
 `format` defaults to `zip`. A `binary` download installs one executable directly;
 its single `files` entry must have the same size as `archiveBytes`. `tgz` is a
-gzipped tar, the shape of an npm package tarball: its members sit under
-`package/`, and `files` names them with that prefix. Every format verifies the
+gzipped tar, and `files` names its members as they are in it: an npm package
+tarball has them under `package/`, Codex's own archive at its root. Every format verifies the
 download's length and SHA-256 before making it available. Claude on
 Windows uses the official x64 binary this way. Its managed copy lives under
 Boite's data directory, without replacing a CLI installation elsewhere.
