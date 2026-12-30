@@ -20,36 +20,37 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{sync::mpsc, thread, time::Duration};
 
-/// How long a disk may take as the window goes.
+/// How long a disk may take as the window goes. Android ends one that has it wait for five seconds.
 #[cfg(not(target_arch = "wasm32"))]
-const DISK: Duration = Duration::from_secs(20);
+const DISK: Duration = Duration::from_secs(if cfg!(target_os = "android") { 2 } else { 20 });
 /// What was written and not sent.
 const UNSENT: &str = "unsent.json";
-/// Which machine a phone is of, among what it keeps.
-#[cfg(target_os = "android")]
-const CORE: &str = "core";
 /// The same in the app of before, for this computer beside the rest and for another one in its folder.
 const OLD: &str = "window-unsaved.json";
 
 /// Where what is known of a machine is kept. This computer has nothing of its own core there.
-pub(super) fn folder(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf> {
-    far::folder(home, if seat == HOME { vault::OWN? } else { core })
+pub(super) fn folder(home: &Path, of: (Seat, &str)) -> Option<PathBuf> {
+    (of.0 != HOME || vault::OWN.is_some()).then(|| place(home, of))?
 }
 
-/// Which folder has what a person writes for the machine that this window is of. A phone may go to another machine, which
-/// is not to have what was written for the one before.
+fn place(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf> {
+    let own = Some(own(home)).filter(|own| seat == HOME && own != home);
+    own.or_else(|| far::folder(home, if seat == HOME { "home" } else { core }))
+}
+
+/// Which folder has what is of the machine that this window is of. A phone may go to another machine, which is to have
+/// neither the list of the one before nor what was written for it.
 pub(super) fn own(home: &Path) -> PathBuf {
     #[cfg(target_os = "android")]
-    if let Some(folder) = browser::kept(CORE).and_then(|core| far::folder(home, &core)) {
+    if let Some(folder) = browser::kept(far::CORE).and_then(|core| far::folder(home, &core)) {
         return folder;
     }
     home.into()
 }
 
 /// Where what was written there and not sent is. The core of this computer ends too, and what waited for it stays.
-pub(super) fn unsent(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf> {
-    let own = Some(own(home)).filter(|own| seat == HOME && own != home);
-    Some(own.or_else(|| far::folder(home, if seat == HOME { "home" } else { core }))?.join(UNSENT))
+pub(super) fn unsent(home: &Path, of: (Seat, &str)) -> Option<PathBuf> {
+    Some(place(home, of)?.join(UNSENT))
 }
 
 /// Reads its list, and what was written there.
@@ -117,13 +118,13 @@ impl App {
     /// The machine that the phone is of answered. What was written for another one stays in the folder of that one, for
     /// when the phone is of it again, and what waited there for this one is taken up.
     pub(super) fn is_of(&mut self) {
-        let before = browser::kept(CORE);
+        let before = browser::kept(far::CORE);
         if self.hub.seat != HOME || before.as_ref() == Some(&self.store.core) {
             return;
         }
         self.composer.drafts.leave();
         self.composer.hold_last(&self.link, unsent(&self.folder, (HOME, "")));
-        browser::keep(CORE, Some(&self.store.core));
+        browser::keep(far::CORE, Some(&self.store.core));
         self.composer.drafts.begins_elsewhere(&own(&self.folder));
         if before.is_some() {
             // What was in view is not on this machine.

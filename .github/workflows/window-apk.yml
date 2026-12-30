@@ -9,6 +9,7 @@ on:
       - crates/app/android/**
       - crates/app/src/android/**
       - crates/app/Cargo.toml
+      - crates/app/build.rs
       - vendor/winit/**
       - Cargo.lock
       - apps/mobile/src-tauri/gen/android/app/src/main/res/*/ic_launcher*
@@ -39,7 +40,7 @@ jobs:
         with:
           shared-key: window-apk
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: crates/app/android/build.sh "$RUNNER_TEMP/apk/boite-window.apk"
+      - run: bash crates/app/android/build.sh "$RUNNER_TEMP/apk/boite-window.apk"
       # Signed with a debug key of this runner: a phone that has another one removes it first.
       - uses: ./.github/actions/upload-artifact
         with:

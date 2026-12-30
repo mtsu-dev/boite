@@ -12,7 +12,8 @@ use super::{
 use crate::{app::late, composer};
 use egui::{
     Context, Event, IMEPurpose, Id, ImeEvent, Key, Modifiers, OutputCommand, PlatformOutput, RawInput, Role,
-    output::IMEOutput, text_edit::TextEditState,
+    output::{IMEOutput, OutputEvent},
+    text_edit::TextEditState,
 };
 use std::{cell::RefCell, collections::VecDeque, ops::Range, sync::Mutex};
 
@@ -364,8 +365,11 @@ pub fn asks(output: &mut PlatformOutput) {
 /// Ends a frame: the keyboard hears what the window left in the field.
 pub fn rest(ctx: &Context) {
     let (asked, said) = ctx.output_mut(|output| {
-        let said = output.events.iter().map(|event| event.widget_info()).filter(|info| info.role == Role::TextInput);
-        let said = said.filter_map(|info| info.current_text_value.clone()).next_back();
+        // Only a field that was pressed or that changed is there. The one before may be, if its last letter came with
+        // the press on this one.
+        let said = output.events.iter().filter(|event| event.widget_info().role == Role::TextInput);
+        let said = said.max_by_key(|event| !matches!(event, OutputEvent::ValueChanged(_)));
+        let said = said.and_then(|event| event.widget_info().current_text_value.clone());
         // The keyboard is opened here, and not by winit.
         (output.ime.take(), said)
     });

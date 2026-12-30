@@ -21,7 +21,7 @@ use std::{
 use tokio::sync::Notify;
 use winit::platform::android::activity::AndroidApp;
 
-/// How long the system waits for the window to write down what is in it, before it is put away.
+/// How long the system waits for the window to begin to write down what is in it, before it is put away.
 const LEAVES: Duration = Duration::from_millis(400);
 
 static CTX: OnceLock<Context> = OnceLock::new();
@@ -185,9 +185,11 @@ pub fn goes_back() {
 
 /// Lets go of this one: the core answered. A newer link may have come meanwhile.
 pub fn granted(given: &str) {
-    if grant().is_some_and(|(grant, _)| grant == given) {
-        keep_as(GRANT, None);
-    }
+    turns(|all| {
+        if all.get(GRANT).and_then(|kept| kept.split_once(' ')).is_some_and(|(grant, _)| grant == given) {
+            all.remove(GRANT);
+        }
+    });
 }
 
 /// The notification that opened the window: there is none yet.
@@ -247,9 +249,11 @@ pub fn keep(origin: &str, token: &str) {
 
 /// Lets go of this one, which lets nobody in any more.
 pub fn lose(token: Option<&str>) {
-    if token.is_some() && super::token().as_deref() == token {
-        keep_as(TOKEN, None);
-    }
+    turns(|all| {
+        if token.is_some() && all.get(TOKEN).map(String::as_str) == token {
+            all.remove(TOKEN);
+        }
+    });
 }
 
 /// The key that another machine of the group gave this phone.
@@ -300,9 +304,12 @@ pub fn goes(writes: impl FnOnce()) {
     if !keys::is_heard() {
         return;
     }
-    if LEFT.0.lock().is_ok_and(|due| *due) {
+    // Held until all of it is written: once that began, the system waits for its end.
+    if let Ok(mut due) = LEFT.0.lock()
+        && *due
+    {
         writes();
-        LEFT.0.lock().iter_mut().for_each(|due| **due = false);
+        *due = false;
         LEFT.1.notify_all();
     }
 }

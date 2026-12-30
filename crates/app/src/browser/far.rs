@@ -31,6 +31,9 @@ const ANSWERS: Duration = Duration::from_secs(10);
 const BACK: Duration = Duration::from_secs(4);
 const BUSY: Duration = Duration::from_secs(25);
 
+/// Which machine a phone is of, among what it keeps: it may go to another one.
+pub const CORE: &str = "core";
+
 pub type Found = (Client, Welcome, Events);
 
 pub enum Way {
@@ -222,7 +225,8 @@ impl Way {
                 // What was written here and not sent stays: this device may be let in again. A link that is worth
                 // nothing says nothing of the machine before.
                 if token.is_some() {
-                    vault::OWN.into_iter().for_each(|own| forget(home, own));
+                    let known = if cfg!(target_os = "android") { browser::kept(CORE) } else { None };
+                    known.as_deref().or(vault::OWN).into_iter().for_each(|own| forget(home, own));
                 }
                 // The other machines let it in for this one, and what they said is no more to be read here either.
                 page::cores().iter().for_each(|core| forget(home, core));
