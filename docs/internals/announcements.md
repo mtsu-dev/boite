@@ -83,6 +83,8 @@ imported on the first call, so nothing loads or fetches at startup.
 - A failed fetch (network, HTTP status, timeout, a refused file) keeps the
   cached list and sets `error`. A successful one replaces the list, clears
   `error` and forgets the read ids of items no longer in the file.
+  In the Rust core, a 404 while no fetch has ever succeeded sets no `error`:
+  nothing is published yet.
 - `announcements.markRead` takes up to 200 ids. It ignores unknown ids.
   Each change sends `announcements.changed` with the whole state.
 - `BOITE_ANNOUNCEMENTS_URL` replaces the address. Tests serve the file locally

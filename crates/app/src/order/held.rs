@@ -12,7 +12,7 @@ impl Row {
     }
 
     /// The same one as it stands by now, unless it is no more.
-    fn again(&self, machines: Machines, crews: &HashMap<ThreadId, Vec<Self>>) -> Option<Self> {
+    pub fn again(&self, machines: Machines, crews: &HashMap<ThreadId, Vec<Self>>) -> Option<Self> {
         let thread = machines.store(self.seat)?.thread(self.thread)?;
         let Self { seat, mixed, placed, mochi, desk, .. } = *self;
         let crew = crews.get(&self.thread).map_or(&[][..], |crew| crew);

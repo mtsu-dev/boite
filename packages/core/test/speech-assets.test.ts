@@ -5,7 +5,7 @@ import { SPEECH_CATALOGUE } from '@boite/contracts';
 import { NEMOTRON_FILES, sherpaModel } from '../src/speech-artifacts.ts';
 import { defaultSpeechModel, usableMemory } from '../src/speech-models.ts';
 import { WINDOW_MAX, speechWindows } from '../src/speech-native-worker.ts';
-import { DEFAULT_SPEECH, decodeSpeechAudio } from '../src/speech.ts';
+import { DEFAULT_SPEECH, SpeechStore, decodeSpeechAudio } from '../src/speech.ts';
 import { transcribeWhistle } from '../src/speech-whistle.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -77,6 +77,14 @@ test('a new configuration takes the most accurate model the machine affords, whi
   harness.core.speech.configure({ ...DEFAULT_SPEECH, model: 'large-v3-turbo-q5_0' });
   expect(harness.core.speech.get().model).toBe('large-v3-turbo-q5_0');
   expect(harness.core.speech.status().models.find(model => model.id === 'large-v3-turbo-q5_0')?.legacy).toBe(true);
+});
+
+test('a model that only the Rust core runs leaves the rest of its configuration in use', () => {
+  writeFileSync(join(harness.dataDir, 'speech.json'), JSON.stringify({ ...DEFAULT_SPEECH, language: 'fr', model: 'cohere-nano', groqKey: 'kept' }));
+  const speech = new SpeechStore(harness.core);
+  expect(speech.get()).toEqual({ ...DEFAULT_SPEECH, language: 'fr' });
+  expect(speech.status()).toMatchObject({ error: null, groqKeySet: true });
+  expect(() => speech.configure({ ...DEFAULT_SPEECH, model: 'cohere-nano' })).toThrow('speech.model must be one of cohere-transcribe');
 });
 
 test('a long Cohere recording splits at its pauses into windows the model writes whole', () => {

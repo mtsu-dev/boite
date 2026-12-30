@@ -70,6 +70,8 @@ fn listen(name: &str, closed: &Receiver<()>, tell: &Tell) {
         return play(file.as_ref(), closed, tell);
     }
     match device(name).and_then(|device| stream(&device, tell).map_err(|error| before(error.kind(), name))) {
+        // A Mac without any names one that does not exist.
+        Err(Trouble::Failed) if name.is_empty() && names().is_empty() => tell(Err(Trouble::Missing)),
         Ok(_heard) => drop(closed.recv()),
         Err(trouble) => tell(Err(trouble)),
     }

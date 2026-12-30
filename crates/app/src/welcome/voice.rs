@@ -25,7 +25,7 @@ use std::time::Duration;
 
 const GET: Text = Text("Install local dictation", "Installer la dictée locale");
 const WEIGHS: Text =
-    Text("About 200 MB. Audio stays on this computer.", "Environ 200\u{a0}Mo. Le son reste sur cet ordinateur.");
+    Text("About 530 MB. Audio stays on this computer.", "Environ 530\u{a0}Mo. Le son reste sur cet ordinateur.");
 const COMES: Text = Text("Downloading voice engine", "Téléchargement du moteur vocal");
 const GIVE_UP: Text = Text("Cancel download", "Annuler le téléchargement");
 const CAN: Text = Text(

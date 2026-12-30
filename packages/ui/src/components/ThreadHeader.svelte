@@ -14,6 +14,7 @@
   import { pickThreadAction, threadMenuItems, threadToolItems } from '../lib/thread-menu';
   import { closeCoordination, coordinationRequest, openCoordination } from '../lib/coordination-request.svelte';
   import type { MenuItem } from '../lib/menu';
+  import { rowToShow } from '../lib/sidebar-rows.svelte';
   import { fill, strings } from '../lib/strings';
   import { work } from '../lib/work-prefs.svelte';
   import type { Store } from '../lib/store.svelte';
@@ -62,10 +63,10 @@
    * taken its column, scrolled to this thread's row, which takes the focus.
    */
   async function backToList() {
-    const id = store.openThread?.id;
+    const id = store.openThread?.id, owner = workspace.machinesOr(store).find(m => m.store === store)?.id;
     if (store.sidebarCollapsed) store.toggleSidebar();
     await tick();
-    const row = id ? document.querySelector<HTMLElement>(`[data-testid="thread-row"][data-thread-id="${CSS.escape(id)}"]`) : null;
+    const row = id && owner ? rowToShow(document.documentElement, id, owner) : null;
     row?.scrollIntoView({ block: 'nearest' });
     row?.focus({ preventScroll: true });
   }

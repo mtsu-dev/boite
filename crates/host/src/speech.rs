@@ -95,7 +95,7 @@ pub fn run(library: &str, model: &str, voice: &str, threads: &str) -> Result<()>
     let stopped = unwanted.clone();
     thread::spawn(move || listen(&asks, &stopped));
     say(&Answer::Ready)?;
-    let mut ear = Ear { recognizer: &recognizer, is_live: voice == Voice::Nemotron, stream: None, unwanted: &unwanted };
+    let mut ear = Ear { recognizer: &recognizer, voice, stream: None, unwanted: &unwanted };
     for (Ask { id, what }, sound) in asked {
         match ear.answer(id, what, &sound) {
             Ok(Some(text)) => say(&Answer::Heard { id, text })?,
@@ -131,8 +131,7 @@ fn say(answer: &Answer) -> Result<()> {
 
 struct Ear<'a> {
     recognizer: &'a Recognizer,
-    /// The model hears as the sound arrives.
-    is_live: bool,
+    voice: Voice,
     stream: Option<Stream<'a>>,
     unwanted: &'a AtomicU64,
 }
@@ -145,7 +144,7 @@ impl Ear<'_> {
         match what {
             What::Stop => self.stream = None,
             _ if self.is_unwanted(id) => {}
-            What::Hear { language } if self.is_live => {
+            What::Hear { language } if self.voice == Voice::Nemotron => {
                 self.stream = Some(self.recognizer.stream(&language)?);
                 return self.follow(id, &samples, true);
             }
@@ -171,7 +170,13 @@ impl Ear<'_> {
                 return Ok(None);
             }
             let stream = self.recognizer.stream(language)?;
-            stream.hear(piece);
+            if self.voice == Voice::Cohere {
+                // The library lets it write six tokens for a second of sound, silence included, and stops it there.
+                // Fast French passes that: 13.2 % of its words were wrong, and 6.4 % with half as much silence after it.
+                stream.hear(&[piece, &vec![0.; piece.len() / 2]].concat());
+            } else {
+                stream.hear(piece);
+            }
             stream.step();
             texts.push(stream.text().trim().to_string());
         }

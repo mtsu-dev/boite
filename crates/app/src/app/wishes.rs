@@ -45,6 +45,11 @@ impl App {
                 login::keep();
             }
         });
+        // A window that is no part of its desktop leaves the menu as it is: that of a test is on another thread.
+        #[cfg(target_os = "macos")]
+        if looks {
+            self.menu = crate::desk::menu::Bar::make(self.words, self.teller(ctx));
+        }
         let shown = ctx.clone();
         let tell = self.teller(ctx);
         instance.listen(move || {
@@ -83,6 +88,10 @@ impl App {
         }
         if let Some(tray) = &mut self.tray {
             tray.speak(self.words);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.menu {
+            menu.tend(self.words, crate::web::holds(ctx));
         }
         self.tend_update(ctx);
         self.glance.tend(ctx);

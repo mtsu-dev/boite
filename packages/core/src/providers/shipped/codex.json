@@ -51,7 +51,42 @@
     "macos": {
       "detect": {},
       "update": { "args": ["update"], "latestNpm": "@openai/codex" },
-      "executable": [{ "kind": "path", "value": "codex" }],
+      "executable": [
+        { "kind": "file", "value": "{agentsDir}/bin/codex" },
+        { "kind": "path", "value": "codex" }
+      ],
+      "install": [
+        {
+          "arch": "arm64",
+          "format": "tgz",
+          "version": "0.179.0",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-aarch64-apple-darwin.tar.gz",
+          "sha256": "f5ddaf7d46079c0129c96a7f338aaa45720dc01ff0c27354c211e7beeecc9333",
+          "archiveBytes": 175895402,
+          "files": [
+            { "path": "bin/codex", "bytes": 298985840 },
+            { "path": "bin/codex-code-mode-host", "bytes": 59678976, "executable": true },
+            { "path": "bin/codex-exec-server", "bytes": 67683232, "executable": true },
+            { "path": "codex-package.json", "bytes": 241 },
+            { "path": "codex-path/rg", "bytes": 3849760, "executable": true }
+          ]
+        },
+        {
+          "arch": "x64",
+          "format": "tgz",
+          "version": "0.179.0",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-x86_64-apple-darwin.tar.gz",
+          "sha256": "5010d99ff76640592280ef1a9af4b784ea7dd035baddca03894bc32892c03f61",
+          "archiveBytes": 190376738,
+          "files": [
+            { "path": "bin/codex", "bytes": 319283872 },
+            { "path": "bin/codex-code-mode-host", "bytes": 62412976, "executable": true },
+            { "path": "bin/codex-exec-server", "bytes": 72520928, "executable": true },
+            { "path": "codex-package.json", "bytes": 240 },
+            { "path": "codex-path/rg", "bytes": 4273072, "executable": true }
+          ]
+        }
+      ],
       "launch": { "args": ["app-server"] },
       "isolation": { "CODEX_HOME": "{isolationDir}" },
       "close": { "processes": ["codex"] }

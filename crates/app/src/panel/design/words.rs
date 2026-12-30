@@ -185,5 +185,5 @@ const ALL: &[(&str, Text)] = &[
 ];
 
 pub fn all(words: &Words) -> Map<String, Value> {
-    ALL.iter().map(|(name, text)| ((*name).into(), words.say(*text).into())).collect()
+    ALL.iter().map(|(name, text)| ((*name).into(), crate::chords::here(words.say(*text)).into())).collect()
 }

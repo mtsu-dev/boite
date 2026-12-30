@@ -1,6 +1,7 @@
 //! Leaving by the keyboard: the key is held, or pressed twice, so that no slip of a finger closes the window.
 
 use crate::{
+    chords::here,
     sheet::Setter,
     texts::Text,
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, TITLEBAR, Theme},
@@ -49,15 +50,16 @@ impl Hold {
     pub fn show(&self, set: &Setter, under: f32) {
         let Some(since) = self.since else { return };
         let (theme, words) = (set.theme, set.words);
+        let held = here(words.say(HOLD));
         let share = ((set.ctx.input(|input| input.time) - since) / HOLDS).clamp(0.0, 1.0) as f32;
-        let does = set.line(words.say(HOLD), Theme::text(Face::Title, TEXT_BODY, theme.foreground), f32::INFINITY);
+        let does = set.line(&held, Theme::text(Face::Title, TEXT_BODY, theme.foreground), f32::INFINITY);
         let or = set.line(words.say(OR_TWICE), Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
         let size = vec2(does.size().x + or.size().x + 32.0, does.size().y + 26.0);
         let all = set.ctx.content_rect();
         let place = Rect::from_min_size(pos2(all.center().x - size.x / 2.0, (TITLEBAR + 12.0).max(under + 8.0)), size);
         Area::new(Id::unique("quit hint")).order(Order::Tooltip).fixed_pos(place.min).show(set.ctx, |ui| {
             let told = ui.allocate_rect(place, Sense::hover());
-            told.widget_info(|| WidgetInfo::labeled(Role::Label, true, words.say(HOLD)));
+            told.widget_info(|| WidgetInfo::labeled(Role::Label, true, &held));
             let paint = ui.painter();
             paint.add(theme.shadow().as_shape(place, RADIUS_LG));
             paint.rect(place, RADIUS_LG, theme.overlay(), Theme::hairline(theme.edge), StrokeKind::Inside);

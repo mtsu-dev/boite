@@ -31,7 +31,7 @@ pub fn check(language: &str) -> Result<()> {
 pub fn trouble(chosen: &str) -> Option<String> {
     (!chosen.is_empty() && !COHERE.contains(&chosen)).then(|| {
         format!(
-            "Cohere Transcribe does not transcribe \"{chosen}\"; it knows {}. Take Parakeet v3 or another language in \
+            "Cohere does not transcribe \"{chosen}\"; it knows {}. Take Parakeet v3 or another language in \
              the Voice settings.",
             COHERE.join(", ")
         )

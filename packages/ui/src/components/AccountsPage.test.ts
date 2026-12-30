@@ -180,6 +180,31 @@ test('a missing agent behind a gateway offers installation without a personal or
   expect(agent()?.textContent).toContain('via Douane');
 });
 
+test('one press installs an agent and then signs in, though its program answers before the install is over', async ({ ready }) => {
+  const { store, client } = await ready();
+  const release = { version: '2.0.0', operationId: 'inst_1' };
+  const absent = provider({ available: false, executable: null, install: { state: 'absent', version: '2.0.0', archiveBytes: 10 } });
+  store.providers = [absent];
+  store.installStates = { claude: absent.install! };
+  store.accounts = [account({ status: 'unauthenticated' })];
+  vi.spyOn(store, 'installProvider').mockResolvedValue(true);
+  const signIn = vi.spyOn(store, 'loginAccount').mockResolvedValue(true);
+  const heard = vi.spyOn(client, 'on');
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  press(row('claude'), 'provider-connect');
+  press(row('claude'), 'install-start');
+  const extracting = provider({ install: { state: 'extracting', ...release } });
+  store.providers = [extracting];
+  store.installStates = { claude: extracting.install! };
+  for (const [event, handler] of heard.mock.calls) if (event === 'providers.updated') (handler as (sent: unknown) => void)({ loaded: [extracting], rejected: [] });
+  flushSync();
+  expect(signIn).not.toHaveBeenCalled();
+  store.installStates = { claude: { state: 'installed', version: '2.0.0', installedAt: 1, available: '2.0.0' } };
+  flushSync();
+  await vi.waitFor(() => expect(signIn).toHaveBeenCalledOnce());
+});
+
 test('a proxied provider shows only the gateway account, without actions, and its local accounts come back', async ({ ready }) => {
   const { store, client } = await ready({ delayMs: 0 });
   await store.reload();

@@ -1,8 +1,8 @@
 //! The keys that go from one region of the window to the next.
 
-use super::{Core, Window};
+use super::{Core, Window, cards::keeps, clicks::SORTED};
 use app::App;
-use egui::{Key, Modifiers, accesskit::Role, vec2};
+use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, accesskit::Role, pos2, vec2};
 use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
@@ -25,6 +25,31 @@ impl Window<'_> {
         // It stays there.
         self.harness.run_steps(3);
         assert!(has(&self.harness, role, name));
+    }
+
+    /// Goes from region to region until the keyboard is there.
+    #[track_caller]
+    fn comes_to(&mut self, name: &str) {
+        let mut met = Vec::new();
+        for _ in 0..4 {
+            self.key(Modifiers::NONE, Key::F6);
+            self.harness.run_steps(4);
+            if has(&self.harness, Role::Button, name) {
+                return;
+            }
+            met.extend(self.harness.query_by(|node| node.is_focused()).map(|node| node.accesskit_node().label()));
+        }
+        panic!("the keyboard never comes to {name}, but to {met:?}");
+    }
+
+    /// Turns the wheel to the head of the list, where this is.
+    fn goes_up(&mut self, name: &str) {
+        self.harness.event(Event::PointerMoved(pos2(150.0, 150.0)));
+        let (unit, phase, source) = (MouseWheelUnit::Point, TouchPhase::Move, MouseWheelSource::Wheel);
+        let (delta, modifiers) = (vec2(0.0, 9000.0), Modifiers::NONE);
+        self.harness.event(Event::MouseWheel { unit, delta, phase, source, modifiers });
+        self.until(name, |window| window.query_by_role_and_label(Role::Button, name).is_some());
+        self.points_away();
     }
 }
 
@@ -73,4 +98,32 @@ fn the_keyboard_goes_from_region_to_region() {
     window.arrives(before, Role::Button, "One");
     let row = window.harness.query_by(|node| node.is_focused()).unwrap().rect();
     assert!(row.top() > 40.0 && row.bottom() <= 260.0, "{row:?}");
+}
+
+#[test]
+fn the_keyboard_goes_to_what_a_mochi_has_in_hand() {
+    let Some(core) = keeps("regions-mochi", SORTED) else { return };
+    let basil = core.mochi("Basil", None);
+    core.mochis_rest();
+    core.quiet("Garden", 7);
+    for nth in 0..7 {
+        core.puts_on_desk(basil, core.titled(&format!("Garden {nth}")).id, true);
+    }
+    let stack = "Basil: 7 conversations";
+    let mut window = core.window();
+    // Its project is folded: the list has it under the mochi alone.
+    window.click("Garden");
+    window.press(stack);
+    window.press("Garden 6");
+    window.wait();
+    // Its row is out of sight, where nothing is drawn.
+    window.harness.set_size(vec2(1280.0, 300.0));
+    window.goes_up(stack);
+    window.comes_to("Garden 6");
+    let row = window.harness.query_by(|node| node.is_focused()).unwrap().rect();
+    assert!(row.top() > 40.0 && row.bottom() <= 260.0, "{row:?}");
+    // Folded again, that line stands for it.
+    window.goes_up(stack);
+    window.press(stack);
+    window.comes_to(stack);
 }

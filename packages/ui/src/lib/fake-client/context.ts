@@ -72,7 +72,7 @@ import {
   type Turn,
   type Usage,
 } from '@boite/contracts';
-import { effectiveExperiments, holdExperimentalSettings } from '@boite/contracts';
+import { SPEECH_DEFAULT_MODEL, effectiveExperiments, holdExperimentalSettings } from '@boite/contracts';
 import { CLOSED_AGENT_DEFAULTS, OPEN_AGENT_DEFAULTS } from '@boite/contracts';
 
 /** `?agents=closed`: the two agent settings and contacts as a new install holds them. */
@@ -98,7 +98,7 @@ import { delegationConfig, watchSubagentParents, workflowAnswer, workflowAgain, 
 import { FakePlugins } from './plugins';
 import { initialHarnessUpdates } from './provider-installs';
 import { DATA_DIR, T0, toSummary } from './shared';
-import { FAKE_SPEECH_MODEL, fakeSpeechModels } from './speech';
+import { fakeSpeechModels } from './speech';
 import { createAgentSession, threadMethods } from './threads';
 import { startTurn, stopTurn } from './turns';
 import { FakeWorkflows } from './workflows';
@@ -424,7 +424,7 @@ export class FakeContext {
     return holdExperimentalSettings({ ...this.settings }, this.core.version);
   }
 
-  speech: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: FAKE_SPEECH_MODEL };
+  speech: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: SPEECH_DEFAULT_MODEL };
   readonly speechStatus: SpeechStatus = { revision: 'fake-voice', engine: 'local', ready: true, localReady: true, groqKeySet: false, openrouterKeySet: false, groqKeyState: 'unchecked', openrouterKeyState: 'unchecked', installing: false, downloadedBytes: 0, totalBytes: 0, error: null, canInstallRuntime: true, models: fakeSpeechModels(), downloading: null, runtimeOutdated: false };
   readonly speechRequests = new Map<string, symbol>();
   /** A file with one moved chord, one taken away, and one line the core refused. */

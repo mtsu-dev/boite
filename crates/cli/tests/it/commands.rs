@@ -213,7 +213,19 @@ async fn a_machine_with_no_window_is_led_from_its_terminal() {
     assert!(joined.starts_with("group Home, 2 machines, 0 devices\n"), "{joined}");
     assert_eq!(at_the_server(&there, &["group", "leave"], ""), alone);
 
+    // The options may come first, and `boite core` beside the app is started another way.
+    #[cfg(unix)]
+    for before in [&["core"][..], &["cli", "core"]] {
+        let mut app = Command::new(env!("CARGO_BIN_EXE_boite"));
+        std::os::unix::process::CommandExt::arg0(&mut app, "boite-core");
+        app.args(before).args(["--port", "0", "--data-dir"]).arg(here.data()).args(["group", "status"]);
+        let ran = app.output().unwrap();
+        assert!(ran.stdout.starts_with(b"group Home, "), "{before:?}: {ran:?}");
+    }
+
     let (_, _, said) = at_the_server(&here, &["tailscale", "of"], "");
+    assert_eq!(said, "boite-core tailscale: tailscale takes status, on or off, got of\n");
+    let (_, _, said) = at_the_server(&here, &["--replace", "tailscale", "--port", "0", "of"], "");
     assert_eq!(said, "boite-core tailscale: tailscale takes status, on or off, got of\n");
     drop(server);
 }

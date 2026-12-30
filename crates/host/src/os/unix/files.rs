@@ -180,11 +180,6 @@ pub fn disk(name: String) -> Option<Disk> {
     (disk.total > 0).then_some(disk)
 }
 
-/// The program to start for `git`.
-pub fn git() -> PathBuf {
-    "git".into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

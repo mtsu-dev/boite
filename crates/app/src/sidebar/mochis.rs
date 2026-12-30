@@ -1,12 +1,14 @@
 //! The category of the mochis, above the projects: those with a pin, then those that need the person, then those at
-//! work, then those at rest, in the order the person gave them. The one on screen shows what it has in hand.
+//! work, then those at rest, in the order the person gave them. What each has in hand is stacked in one line under it.
 
 mod order;
+pub(super) mod stack;
 
 use super::{
     LINE, Line, Sidebar,
     anchor::Spot,
     fold::{Fold, more},
+    landing::FOOT,
     toggle,
 };
 use crate::{
@@ -26,12 +28,13 @@ use egui::{
     Align, Align2, CursorIcon, EventFilter, Frame, Id, Key, Margin, Modifiers, PointerButton, Rangef, Rect, Sense,
     StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
 };
-use order::{Entry, Held, Zone, drawn, is_of, moved};
+pub(super) use order::key;
+use order::{Entry, Held, Ranks, Zone, drawn, is_of, moved};
 use std::collections::{HashMap, HashSet};
 
 const HINT: Text = Text(
-    "Your mochis: the ones that need you first, then the ones at work. Each lists the conversations it still handles.",
-    "Vos mochis : ceux qui vous attendent, puis ceux au travail. Chacun affiche ses conversations en cours.",
+    "Your mochis: the ones that need you first, then the ones at work. Under each, a press unfolds the conversations it still handles.",
+    "Vos mochis : ceux qui vous attendent, puis ceux au travail. Sous chacun, un clic déplie ses conversations en cours.",
 );
 const NONE_YET: Text = Text(
     "No mochis yet. A mochi keeps its name, memory and routines, and works on its own.",
@@ -60,6 +63,8 @@ pub(super) struct Mochis {
     sought: Option<Sought>,
     /// What each has in hand, wherever that is.
     desks: HashMap<(Seat, MochiId), Vec<Row>>,
+    /// How what each has in hand is put in order, until nobody uses the list.
+    pub ranks: HashMap<(Seat, MochiId), Ranks>,
     /// Among whom each was when the pointer came over the list.
     zones: HashMap<(Seat, MochiId), Zone>,
     /// Those that were in view then.
@@ -82,6 +87,8 @@ struct Asked {
     /// The one that is under the pointer, past its middle: above the one that is dragged or under it.
     over: Vec<(String, bool)>,
     crews: Vec<ThreadId>,
+    /// Those whose conversations are to be unfolded, or folded again.
+    turned: Vec<(String, (Seat, MochiId))>,
     all: bool,
     spots: Vec<Spot>,
 }
@@ -131,7 +138,7 @@ impl Sidebar {
         }
         ui.add_space(3.0);
         let mut own = std::mem::take(&mut self.mochis);
-        let entries = own.entries(&stores, (&self.kept.mochi_order, &self.stays.mochis));
+        let entries = own.entries(&stores, (&self.kept.mochi_order, &self.kept.mochis_open, &self.stays.mochis));
         let top = ui.cursor().top();
         let mut asked = Asked::default();
         if entries.is_empty() {
@@ -160,7 +167,7 @@ impl Sidebar {
             own.all = !own.all;
             own.forgets_seen();
             if !own.all {
-                self.folds_mochis(view, &own);
+                self.folds_mochis(view);
             }
         }
         if let Some(key) = asked.lifted {
@@ -177,6 +184,10 @@ impl Sidebar {
         }
         self.mochis = own;
         asked.crews.into_iter().for_each(|thread| toggle(&mut self.crews, thread));
+        for (key, mochi) in asked.turned {
+            toggle(&mut self.kept.mochis_open, key);
+            self.mochis.sorts(mochi);
+        }
     }
 
     /// The order of the person from now on. A mochi of a machine that is not there keeps its place among the others.
@@ -238,10 +249,11 @@ impl Sidebar {
                 tall += BREAK;
             }
             let read = self.stays.replies.get(&(entry.seat, entry.mochi.id)).copied().unwrap_or_default();
-            let head = card::lay(&view, entry.mochi, wide - 8.0, (if entry.open { &[] } else { entry.desk }, read));
+            let head = card::lay(&view, entry.mochi, wide - 8.0, read);
             let lines: Vec<_> = entry.desk.iter().filter(|_| entry.open).flat_map(|row| self.with_crew(row)).collect();
             let rows = lines.iter().map(|line| line.height(&view)).sum::<f32>();
-            let own = 8.0 + head.tall + if lines.is_empty() { 0.0 } else { 2.0 + rows };
+            let rows = glide(ui.ctx(), head.id.with("rows"), rows);
+            let own = 8.0 + head.tall + if entry.desk.is_empty() { 0.0 } else { 2.0 + stack::TALL + rows };
             placed.push((*entry, view, head, lines, tall..tall + own));
             tall += own + GAP;
         }
@@ -250,6 +262,16 @@ impl Sidebar {
         let shut = self.kept.mochis_shut;
         let seen = glide(ui.ctx(), Id::unique("mochis open"), if shut { 0.0 } else { tall });
         let place = ui.allocate_response(vec2(wide, seen), Sense::hover()).rect;
+        // It can be in a card that is out of sight.
+        let mut goals = placed.iter().filter(|_| !shut);
+        let goal = goals.find_map(|(entry, view, head, lines, at)| {
+            self.goal_under(view, entry, lines, place.top() + at.start + 6.0 + head.tall)
+        });
+        if let Some(goal) = goal {
+            let goal = Rect::from_x_y_ranges(place.x_range(), goal);
+            ui.scroll_to_rect(goal.with_max_y(goal.bottom() + FOOT), None);
+            self.stands_in(ui, Some(goal).filter(|goal| !ui.is_rect_visible(*goal)));
+        }
         if seen > 0.0 && ui.is_rect_visible(place) {
             let ui = &mut ui.new_child(UiBuilder::new().max_rect(place).id_salt("mochi cards"));
             ui.set_clip_rect(ui.clip_rect().intersect(place));
@@ -259,14 +281,17 @@ impl Sidebar {
                     let line = place.x_range().shrink(8.0);
                     ui.painter().hline(line, card.top() - 8.5, Theme::hairline(theme.border));
                 }
-                let mut top = card.top() + 6.0 + head.tall;
+                let under = card.top() + 6.0 + head.tall;
+                let mut top = under + if entry.desk.is_empty() { 0.0 } else { stack::TALL };
+                let stack = Rangef::new(under, top);
                 let places = lines.iter().map(|line| {
                     let place = Rangef::new(top, top + line.height(view));
                     top = place.max;
                     (line.id(), place)
                 });
-                let lines_at = places.collect();
-                asked.spots.push(Spot { id: head.id, range: card.y_range(), lines: lines_at });
+                let line = (!entry.desk.is_empty()).then(|| (stack::id((entry.seat, entry.mochi.id)), stack));
+                let has = line.into_iter().chain(places).collect();
+                asked.spots.push(Spot { id: head.id, range: card.y_range(), lines: has });
                 if let Some(at) = pointer.filter(|at| card.expand2(vec2(0.0, GAP / 2.0)).contains(*at)) {
                     asked.over.push((entry.key.clone(), at.y > card.center().y));
                 }
@@ -299,6 +324,20 @@ impl Sidebar {
         ui.painter().hline(end.x_range(), end.top() + 0.5, Theme::hairline(theme.border));
     }
 
+    /// Where what is to be brought in view is, when it is of what this one has in hand, which begins at `top`.
+    fn goal_under(&self, view: &View, entry: &Entry, lines: &[Line], mut top: f32) -> Option<Rangef> {
+        let goal = self.goal.filter(|_| !entry.desk.is_empty())?;
+        if goal == stack::id((entry.seat, entry.mochi.id)) {
+            return Some(Rangef::new(top, top + stack::TALL));
+        }
+        top += stack::TALL;
+        lines.iter().find_map(|line| {
+            let place = Rangef::new(top, top + line.height(view));
+            top = place.max;
+            matches!(line, Line::Row(row) if crate::row::id_of(row) == goal).then_some(place)
+        })
+    }
+
     /// One card, and under it what its mochi has in hand.
     fn one(
         &self,
@@ -328,16 +367,22 @@ impl Sidebar {
             let to = keys.into_iter().find(|key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, *key)));
             asked.moved = asked.moved.take().or(to.map(|to| (entry.key.clone(), to)));
         }
-        let mut top = place.bottom() + 2.0;
+        if entry.desk.is_empty() {
+            return;
+        }
+        let (id, name) = (stack::id((entry.seat, entry.mochi.id)), &*entry.mochi.name);
+        let place = Rect::from_min_size(place.left_bottom() + vec2(0.0, 2.0), vec2(inside.width(), stack::TALL));
+        if ui.is_rect_visible(place) && stack::show(ui, view, (id, name), (entry.desk, entry.open), place).clicked() {
+            asked.turned.push((entry.key.clone(), (entry.seat, entry.mochi.id)));
+        }
+        // They come out from under it.
+        let clip = ui.clip_rect();
+        ui.set_clip_rect(clip.intersect(card));
+        let mut top = place.bottom();
         for line in lines {
             let tall = line.height(view);
             let place = Rect::from_min_size(pos2(inside.left(), top), vec2(inside.width(), tall));
             top += tall;
-            if let Line::Row(row) = line
-                && self.goal == Some(crate::row::id_of(row))
-            {
-                ui.scroll_to_rect(place, None);
-            }
             let nothing = &crate::order::Card::default();
             if ui.is_rect_visible(place)
                 && self.line(ui, view, (nothing, line), place, &mut None, orders)
@@ -346,6 +391,7 @@ impl Sidebar {
                 asked.crews.push(row.thread);
             }
         }
+        ui.set_clip_rect(clip);
     }
 }
 

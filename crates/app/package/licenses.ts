@@ -1,10 +1,12 @@
 /**
  * The licences of what the window is made of and its core is not, after those of the core that
  * `apps/shell/scripts/crate-licenses.ts` writes for every package. A crate whose licence Boite cannot ship stops the build.
+ *
+ * An application that comes without a core has both in one file: `bun crates/app/package/licenses.ts <file> <target>`.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { cratesOf, isAllowed } from '../../../apps/shell/scripts/crate-licenses.ts';
+import { crateLicenses, cratesOf, isAllowed } from '../../../apps/shell/scripts/crate-licenses.ts';
 
 type Metadata = Parameters<typeof cratesOf>[0];
 type Crate = Metadata['packages'][number];
@@ -23,7 +25,7 @@ export function own(metadata: Metadata): Crate[] {
 /** `beside`: the packages of the system whose files come with the window. */
 export function windowLicenses(target: string, beside: string[] = []): string {
   // On Linux the window comes with the program that draws its pages.
-  const page = target.includes('linux') ? ['--features', 'boite-page/webkit'] : [];
+  const page = target.includes('-linux-gnu') ? ['--features', 'boite-page/webkit'] : [];
   const command = ['cargo', 'metadata', '--format-version', '1', '--locked', '--filter-platform', target, ...page];
   const said = Bun.spawnSync(command, { cwd: join(import.meta.dir, '..', '..', '..'), stdout: 'pipe', stderr: 'inherit', windowsHide: true });
   if (said.exitCode !== 0) throw new Error('cargo metadata failed');
@@ -50,4 +52,10 @@ export function windowLicenses(target: string, beside: string[] = []): string {
   }
   const line = `\n\n${'-'.repeat(80)}\n\n`;
   return `${line.trimStart()}${[...texts].map(([text, names]) => `${names.join('\n')}\n\n${text}`.trim()).join(line)}\n`;
+}
+
+if (import.meta.main) {
+  const [file, target] = process.argv.slice(2);
+  if (file === undefined || target === undefined) throw new Error('licenses.ts <file> <target>');
+  writeFileSync(file, crateLicenses([target]) + windowLicenses(target));
 }

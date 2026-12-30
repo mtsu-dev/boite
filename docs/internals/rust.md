@@ -1402,6 +1402,11 @@ The window is a program of its computer (`app/src/desk/`):
   show again it asks the compositor for a place as a new window does
   (`window/state/presence.rs`). One that starts at sign-in is hidden before its
   first frame, so nobody sees it come and go.
+- A Mac has its menu bar (`menu.rs`). Its **Edit** menu is there only while a page
+  of the web has the keyboard, which copies and pastes through it alone; anywhere
+  else its keys would be taken from the window. **Quit** has its key at the same
+  time only, since such a page says nothing of Cmd+Q: it then quits at once.
+  Anywhere else Cmd+Q stays the one that is held.
 - Where the person chose no colours, it is dark or light as the desktop is. On
   Linux that is asked of the desktop's portal too, which also tells a change
   (`shade.rs`). A desktop without one gets the light colours.
@@ -1739,17 +1744,22 @@ the phone layout is seen in a browser.
 
 ## The window on Android
 
-`crates/app` is an application for Android as well, without a page. It is on trial:
-nothing publishes it, and a phone has [the application of `apps/mobile`](android-native.md).
-Its package has another name, so both can be on one phone.
+`crates/app` is an application for Android as well, without a page. It is on trial
+beside [the application of `apps/mobile`](android-native.md), which stays the one of a
+phone. Its package has another name, so both can be on one phone. The nightly attaches
+it as `boite-window_<version>_android.apk`, signed with the key of the other Android
+applications, and goes out without it when it could not be built. Nothing tells a phone
+that there is a newer one: that of the next nightly is installed over it by hand.
 
 ```sh
 rustup target add aarch64-linux-android
 crates/app/android/build.sh boite.apk          # for a phone; `x86_64` after it for an emulator
 ```
 
-The script needs `zip`, a JDK and an SDK with its NDK, build tools and a platform of 35
+The script needs Bun, `zip`, a JDK and an SDK with its NDK, build tools and a platform of 35
 or later in `ANDROID_HOME`, and no Gradle. It asks for Android 13.
+The licences of what is in the application are in its `assets/`, and one that Boite cannot
+ship stops the build (`package/licenses.ts`).
 
 `src/android/` has under the same names what `src/browser/` has for a page, and the
 two share the rest: the page that pairs, far machines, the layout of a phone.

@@ -240,12 +240,15 @@ describe('codex driver', () => {
     await client.call('threads.subscribe', { threadId });
     const starts = () => fakeLog().split('\n').filter(line => line.startsWith('turn/start ')).slice(base);
     const base = fakeLog().split('\n').filter(line => line.startsWith('turn/start ')).length;
-    const soon = Math.ceil(Date.now() / 1000) + 4, later = Math.floor(Date.now() / 1000) + 3600;
+    // Counted from the first reading that finds Spark spent: a reset already past by then would leave no plan to wait for.
+    let soon = 0;
+    const later = Math.floor(Date.now() / 1000) + 3600;
     // Spark has room until its one turn spends it; the general bucket always has room.
     const sparkSpent = () => fakeLog().includes('limited model gpt-5.3-codex-spark\n');
     const window = (usedPercent: number, resetsAt: number) => ({ usedPercent, windowDurationMins: 300, resetsAt });
     spyOn(core.quotas, 'readAccount').mockImplementation(async id => {
-      const spark = sparkSpent() ? window(100, soon) : window(20, later);
+      if (sparkSpent()) soon ||= Math.ceil(Date.now() / 1000) + 4;
+      const spark = soon ? window(100, soon) : window(20, later);
       return {
         accountId: id, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
         status: 'ready', checkedAt: Date.now(), error: null, ...codexQuotaReading({
