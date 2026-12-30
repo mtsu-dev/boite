@@ -10,7 +10,7 @@ use api::{
     ThreadId, Time,
     letters::End,
     messages::{Head, Part, Tool},
-    talk::{Contact, ENTRIES, ENTRY, ENTRY_PAGE, Entry, Page, Transcript},
+    talk::{Contact, ENTRIES, ENTRY, ENTRY_PAGE, Entry, NOT_HERE, Page, Transcript},
     turns::Turn,
 };
 use serde::{Deserialize, Serialize};
@@ -58,7 +58,7 @@ pub fn read(view: &View, own: ThreadId, target: ThreadId, asked: &Page) -> Resul
 /// A page of one of this machine. `veil` has each text whole, before anything of it is cut.
 pub fn transcript(db: &Db, contact: Contact, asked: &Page, veil: fn(String) -> String) -> Result<Transcript> {
     let Page { limit, before, entry, offset, tool } = asked;
-    let Some(target) = contact.thread_id.thread() else { refuse!("target: no reachable thread has this address") };
+    let Some(target) = contact.thread_id.thread() else { refuse!("{NOT_HERE}") };
     if let Some(entry) = entry {
         let found = one(db, target, entry, offset.unwrap_or(0), tool.as_deref(), veil)?;
         return Ok(Transcript { contact, entries: vec![found], more: false });

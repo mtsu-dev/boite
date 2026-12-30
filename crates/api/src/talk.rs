@@ -24,6 +24,8 @@ pub const ENTRIES: u32 = 10;
 pub const ENTRY: usize = 500;
 /// What a page of one entry holds, in characters.
 pub const ENTRY_PAGE: usize = 16_000;
+/// Why a core refuses the address of a conversation that it does not have: another machine may have it.
+pub const NOT_HERE: &str = "target: no reachable thread has this address";
 
 /// What a conversation lets others say to its agent, and its agent say to others.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

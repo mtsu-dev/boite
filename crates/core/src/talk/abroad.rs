@@ -15,7 +15,7 @@ use api::{
     Empty, ThreadId,
     letters::{Address, HERE, Mode},
     settings::Reach,
-    talk::{Contact, Directory, DirectoryParams, Match, Matches, ReadParams, SearchParams, Transcript},
+    talk::{Contact, Directory, DirectoryParams, Match, Matches, NOT_HERE, ReadParams, SearchParams, Transcript},
     threads::Thread,
 };
 use futures_util::future::join_all;
@@ -211,7 +211,7 @@ pub async fn read(Ctx { app, .. }: Ctx, asked: ReadParams) -> Result<Transcript>
     let ReadParams { thread_id, target, page } = asked;
     let target = address(app, target);
     if target.core_id == HERE {
-        let Some(target) = target.thread_id.thread() else { refuse!("target: no reachable thread has this address") };
+        let Some(target) = target.thread_id.thread() else { refuse!("{NOT_HERE}") };
         let mut found = app.read(|view| read::read(view, thread_id, target, &page))?;
         name_us(app, &mut found.contact.core_id, &mut found.contact.machine);
         return Ok(found);

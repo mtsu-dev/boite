@@ -14,7 +14,7 @@ use api::{
     letters::{HERE, Mode},
     messages::{Part, Text},
     settings::Reach,
-    talk::{Archived, Away, Config, Contact, Match, Named, UnarchiveParams},
+    talk::{Archived, Away, Config, Contact, Match, NOT_HERE, Named, UnarchiveParams},
     threads::{ArchiveParams, Thread, ThreadParams},
 };
 use rusqlite::Params;
@@ -371,7 +371,7 @@ pub fn readable(db: &Db, own: ThreadId, target: ThreadId) -> Result<Contact> {
     let is_shut =
         |thread: &Thread| thread.is_private() && ![Some(thread.id), thread.parent_thread_id].contains(&Some(own));
     let found = anywhere(db, target)?.filter(|(thread, away)| away.is_none() || !is_shut(thread));
-    let Some((thread, state)) = found else { refuse!("target: no reachable thread has this address") };
+    let Some((thread, state)) = found else { refuse!("{NOT_HERE}") };
     if own != target {
         let away = Thread { archived: false, ..thread.clone() };
         let reader = db.get::<Thread>(own)?;

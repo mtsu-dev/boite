@@ -12,8 +12,8 @@ use api::{
     Time,
     letters::{Address, End, LetterStatus, Mode},
     talk::{
-        Contact, Directory, DirectoryParams, ENTRIES, Get, ListContacts, Page, Read, ReadParams, Search, SearchParams,
-        Seen, Send, SendParams, Talk, Wait, WaitParams,
+        Contact, Directory, DirectoryParams, ENTRIES, Get, ListContacts, NOT_HERE, Page, Read, ReadParams, Search,
+        SearchParams, Seen, Send, SendParams, Talk, Wait, WaitParams,
     },
     threads::ThreadParams,
 };
@@ -28,8 +28,6 @@ const PAGE: usize = 16_384;
 const COMPACT: usize = 600;
 pub const NOBODY: &str = "no other thread is reachable; the user can turn communication on in the thread's \
     Communication settings and link machines in Machines";
-/// What the core says of a conversation that it does not have.
-const NOT_HERE: &str = "target: no reachable thread has this address";
 const UNKNOWN: &str = "warning: recipient activity is unknown; sending or replying may wake an inactive thread and \
     restore its archived project. Check boite threads or threads read before contacting it.";
 
