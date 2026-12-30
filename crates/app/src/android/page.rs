@@ -222,6 +222,7 @@ pub fn drop(core: &str) {
 pub fn lets_go() {
     cores().iter().for_each(|core| drop(core));
     keep_as(TOKEN, None);
+    keep_as(GRANT, None);
     keep_as(ORIGIN, None);
 }
 

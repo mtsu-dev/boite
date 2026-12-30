@@ -69,9 +69,10 @@ pub fn is_one(size: Vec2) -> bool {
 }
 
 /// Whether the window has room for one page only. A desktop shows its list beside the page, however narrow it is. What
-/// the bars and the keyboard of a phone are over counts too, or it would change as a person begins to write.
+/// the bars and the keyboard of an Android are over counts too, or it would change as a person begins to write.
 pub fn is_on(ctx: &Context) -> bool {
-    cfg!(afar) && is_one(ctx.viewport_rect().size())
+    let room = if cfg!(target_os = "android") { ctx.viewport_rect() } else { ctx.content_rect() };
+    cfg!(afar) && is_one(room.size())
 }
 
 /// How tall the foot is now: a keyboard takes its room.

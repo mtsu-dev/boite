@@ -9,7 +9,7 @@ use super::{
     change::{Copy, changes, press, put},
     copies, java, page,
 };
-use crate::composer;
+use crate::{app::late, composer};
 use egui::{
     Context, Event, IMEPurpose, Id, ImeEvent, Key, Modifiers, OutputCommand, RawInput, Role, output::IMEOutput,
     text_edit::TextEditState,
@@ -242,11 +242,8 @@ impl Keys {
         let shut = std::mem::replace(&mut self.typed, typed) && !typed;
         self.pressed = if had == self.focused { self.pressed.saturating_sub(1) } else { 0 };
         let is_shell = asked.as_ref().is_some_and(|asked| asked.purpose == IMEPurpose::Terminal);
-        // To read its response would take the keyboard from it in the frame of a click elsewhere, as one that sends.
-        let is_drawn = |id: Id| {
-            ctx.viewport(|now| [&now.this_pass, &now.prev_pass].iter().any(|pass| pass.widgets.get(id).is_some()))
-        };
-        let is_there = |id: &Id| is_drawn(*id) && (is_shell || TextEditState::load(ctx, *id).is_some());
+        let is_there =
+            |id: &Id| late::drawn(ctx, *id).is_some() && (is_shell || TextEditState::load(ctx, *id).is_some());
         let Some(id) = self.focused.filter(is_there) else {
             if self.field.is_some() {
                 self.opens(None);
@@ -255,6 +252,13 @@ impl Keys {
         };
         let is_open = self.field.as_ref().is_some_and(|field| field.id == id);
         if shut && is_open {
+            let is_last = |one: &Came| matches!(one, Came::Written { serial, .. } if *serial == self.serial);
+            if CAME.lock().is_ok_and(|all| all.iter().any(is_last)) {
+                // What it wrote as it went is read first.
+                self.typed = true;
+                ctx.request_repaint();
+                return;
+            }
             return self.opens(None);
         }
         let is_box = id == composer::field();

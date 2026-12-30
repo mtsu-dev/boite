@@ -172,6 +172,7 @@ impl File {
             .inner
         });
         self.laid = laid;
+        crate::over::says(id, &edit.text);
         let (field, top) = (shown.inner.response.response, shown.inner.galley_pos.y);
         ui.ctx().accesskit_node_builder(id, |node| node.set_label(set.words.say(CONTENTS)));
         let seen = shown.inner_rect;

@@ -1739,10 +1739,11 @@ Java in `android/java/` is what the system gives to nobody else:
   changed as the events of an input method. Each text that is given has a number:
   what the keyboard did to an older one is left.
 
-What the phone keeps, its keys among it, is in the folder of the application, which
-no other one reads, and goes to no backup and to no other phone (`page.rs`). What was
-written and not sent is kept by machine: a phone that is paired with another one gives
-that one nothing of it, and has it again with the first.
+What the phone keeps, its keys among it, is in the folder of the application, which no
+other one reads (`page.rs`), and goes to no backup and to no other phone
+(`android/res/xml/stays.xml`). What was written and not sent is kept by machine: a phone
+that is paired with another one gives that one nothing of it, and has it again with the
+first.
 
 A link of `http` is taken for a machine on a network of one's own alone. The key of the
 phone goes there in clear at each connection, also to whoever has the same address on
