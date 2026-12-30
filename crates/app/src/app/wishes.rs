@@ -38,7 +38,13 @@ impl App {
         self.store.broke = self.desk.broke.take().map(|path| self.words.fill(BROKE, path.display()));
         let (tell, looks) = (self.teller(ctx), self.desk.tray);
         // Either may wait for the system, and the window does not.
-        thread::spawn(move || tell(Wish::Has { tray: looks && tray::is_there(), login: login::is_on() }));
+        thread::spawn(move || {
+            tell(Wish::Has { tray: looks && tray::is_there(), login: login::is_on() });
+            #[cfg(target_os = "linux")]
+            if looks && let Err(error) = login::keep() {
+                eprintln!("boite: the start at sign-in keeps its limits: {error}");
+            }
+        });
         let shown = ctx.clone();
         let tell = self.teller(ctx);
         instance.listen(move || {

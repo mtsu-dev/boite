@@ -18,6 +18,12 @@ pub fn set(on: bool) -> io::Result<()> {
     if on { system::add(&own()?) } else { system::remove() }
 }
 
+/// What an earlier Boite left out when it was told to start by itself.
+#[cfg(target_os = "linux")]
+pub fn keep() -> io::Result<()> {
+    if is_on() { system::stays() } else { Ok(()) }
+}
+
 #[cfg(windows)]
 mod system {
     use super::ALONE;
@@ -95,13 +101,36 @@ mod system {
         path::{Path, PathBuf},
     };
 
+    /// A desktop may have systemd start it, which ends all of a service when the kernel ends one program of it for its
+    /// memory. A heavy page would take the core along, and nothing starts that again.
+    #[cfg(target_os = "linux")]
+    const STAYS: &str = "systemd/user/app-com.boite.two@autostart.service.d/boite.conf";
+
+    fn home() -> io::Result<PathBuf> {
+        env::var_os("HOME").map(PathBuf::from).ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    /// Where the programs of a person keep their settings.
+    fn settings() -> io::Result<PathBuf> {
+        let said = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
+        said.map_or_else(|| Ok(home()?.join(".config")), Ok)
+    }
+
     fn entry() -> io::Result<PathBuf> {
-        let home = env::var_os("HOME").map(PathBuf::from).ok_or(io::ErrorKind::NotFound)?;
         if cfg!(target_os = "macos") {
-            return Ok(home.join("Library/LaunchAgents/com.boite.two.plist"));
+            return Ok(home()?.join("Library/LaunchAgents/com.boite.two.plist"));
         }
-        let settings = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
-        Ok(settings.unwrap_or_else(|| home.join(".config")).join("autostart/com.boite.two.desktop"))
+        Ok(settings()?.join("autostart/com.boite.two.desktop"))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn stays() -> io::Result<()> {
+        let path = settings()?.join(STAYS);
+        if path.exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(path.parent().ok_or(io::ErrorKind::NotFound)?)?;
+        fs::write(path, "[Service]\nOOMPolicy=continue\n")
     }
 
     /// What starts it, as each system writes it.
@@ -148,13 +177,19 @@ mod system {
         } else {
             format!("[Desktop Entry]\nType=Application\nName=Boite\n{line}\nTerminal=false\n")
         };
-        fs::write(entry, written)
+        fs::write(entry, written)?;
+        #[cfg(target_os = "linux")]
+        stays()?;
+        Ok(())
     }
 
     pub fn remove() -> io::Result<()> {
-        match fs::remove_file(entry()?) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        #[cfg(target_os = "linux")]
+        gone(&settings()?.join(STAYS))?;
+        gone(&entry()?)
+    }
+
+    fn gone(path: &Path) -> io::Result<()> {
+        fs::remove_file(path).or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
     }
 }

@@ -210,6 +210,19 @@ fn a_start() {
             is(false);
             login::set(true).unwrap();
             is(true);
+            #[cfg(target_os = "linux")]
+            {
+                let unit = ".config/systemd/user/app-com.boite.two@autostart.service.d/boite.conf";
+                let unit = PathBuf::from(std::env::var_os("HOME").unwrap()).join(unit);
+                // One that was told so by an earlier Boite has it too.
+                std::fs::remove_file(&unit).unwrap();
+                login::keep().unwrap();
+                assert!(std::fs::read_to_string(&unit).unwrap().contains("OOMPolicy=continue"));
+                login::set(false).unwrap();
+                assert!(!unit.exists());
+                login::keep().unwrap();
+                assert!(!unit.exists());
+            }
             login::set(false).unwrap();
             is(false);
             login::set(false).unwrap();
