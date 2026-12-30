@@ -2,7 +2,7 @@
 
 use crate::{
     app::{Order, View},
-    chip, menu, phone,
+    chip, choices, menu, phone,
     sheet::{Look, press},
     texts::{DEFAULT, EFFORT, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
@@ -31,8 +31,11 @@ pub struct Levels<'a> {
 impl<'a> Levels<'a> {
     pub fn of(model: &'a Model, choice: &composer::Choice) -> Option<Self> {
         let efforts = model.effort.as_ref().filter(|efforts| !efforts.levels.is_empty())?;
-        let level = choice.effort.as_ref().or(efforts.default.as_ref());
-        Some(Self { all: &efforts.levels, at: efforts.levels.iter().position(|known| Some(&known.id) == level) })
+        let level = choices::chosen_effort(model, choice).or(efforts.default.as_deref());
+        Some(Self {
+            all: &efforts.levels,
+            at: efforts.levels.iter().position(|known| Some(known.id.as_str()) == level),
+        })
     }
 
     pub fn name(&self, view: &View, at: Option<usize>) -> &'a str {

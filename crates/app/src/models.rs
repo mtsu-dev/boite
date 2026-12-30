@@ -7,7 +7,7 @@ pub use seats::named;
 
 use crate::{
     app::{Order, Shown, View},
-    chip, logo,
+    chip, choices, logo,
     pages::Page,
     phone,
     sheet::{Look, press},
@@ -85,7 +85,9 @@ impl Picker {
         let card = ui.allocate_response(size, Sense::hover()).rect;
         let store = view.store;
         // The last star that goes leaves the person where they are.
-        self.starred.get_or_insert(!store.favorites.is_empty());
+        let has_stars =
+            store.favorites.iter().any(|star| store.provider(&star.provider_id.0).is_some_and(|agent| agent.enabled));
+        self.starred.get_or_insert(has_stars);
         let agent = self.agent.as_deref().unwrap_or(&choice.provider_id);
         let Some(agent) = store.provider(agent).or_else(|| store.providers.first()) else {
             return;
@@ -244,17 +246,22 @@ impl Picker {
         view: &View,
         choice: &Choice,
         agent: &Provider,
-        (id, model): (&str, Option<&Model>),
+        (id, model, preset): (&str, Option<&Model>, Option<&str>),
         orders: &mut Vec<Order>,
     ) {
         let same = agent.id == choice.provider_id;
         let account = view.store.account(&agent.id).map(|account| account.id);
         let account = self.account.or(if same { Some(choice.account_id) } else { account });
         let Some(account_id) = account else { return };
-        // The effort stays when the other model has it.
+        // An alias effort wins when the model offers it; otherwise the current effort stays when it fits.
         let levels = model.and_then(|model| model.effort.as_ref()).map(|known| &known.levels);
         let has = |level: &String| levels.is_some_and(|levels| levels.iter().any(|one| one.id == *level));
-        let (provider_id, effort) = (agent.id.clone(), choice.effort.clone().filter(has));
+        let current = choices::model(view.store, choice)
+            .and_then(|known| choices::chosen_effort(known, choice))
+            .or(choice.effort.as_deref())
+            .map(str::to_string);
+        let effort = preset.map(str::to_string).filter(has).or_else(|| current.filter(has));
+        let provider_id = agent.id.clone();
         let taken =
             Choice { provider_id, account_id, model: Some(id.into()), effort, speed: Some(None), ..choice.clone() };
         if same || !matches!(view.shown, Shown::Thread(_)) {

@@ -32,7 +32,7 @@ use api::{
 };
 use std::{
     collections::HashSet,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -293,8 +293,8 @@ impl Pass {
 /// Refuses one with files that no commit has.
 async fn unsaved(one: &Listed, ignored: bool) -> Unless<()> {
     let left = Leftovers::of(&Git::at(&one.path)).await.map_err(unread)?;
-    let some = |files: &[String], what: &str| {
-        let names = files.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", ");
+    let some = |files: &[PathBuf], what: &str| {
+        let names = files.iter().take(3).map(|file| file.display().to_string()).collect::<Vec<_>>().join(", ");
         (!files.is_empty()).then(|| format!("{} {what} ({names})", files.len()))
     };
     let changed = left.changed.len();

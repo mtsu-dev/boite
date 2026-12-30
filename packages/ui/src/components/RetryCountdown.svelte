@@ -20,8 +20,9 @@
     return () => clearInterval(timer);
   });
 
+  let isLimitRetry = $derived(retry.kind === 'usage-limit' && retry.resetsAt !== null && retry.attempt > 1);
   let left = $derived(elapsed(Math.max(0, retry.at - now)));
-  let body = $derived(retry.kind === 'capacity'
+  let body = $derived(retry.kind === 'capacity' || isLimitRetry
     ? fill(strings.thread.retryCapacityBody, { time: left, attempt: String(retry.attempt), attempts: String(retry.attempts) })
     : retry.kind === 'auto-continue'
       ? fill(strings.thread.retryContinueBody, { time: left, attempt: String(retry.attempt), attempts: String(retry.attempts) })
@@ -30,7 +31,7 @@
 </script>
 
 <span class="countdown" role="timer" aria-live="off" data-testid="retry-countdown">{body}</span>
-{#if retry.kind === 'usage-limit' && retry.resetsAt !== null}
+{#if retry.kind === 'usage-limit' && retry.resetsAt !== null && !isLimitRetry}
   <span>{fill(strings.thread.resumeKnownReset, { time: clockTime(retry.resetsAt, now) })}</span>
 {/if}
 

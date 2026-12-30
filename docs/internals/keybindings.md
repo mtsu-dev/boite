@@ -116,7 +116,7 @@ A chord is modifiers, then one key, joined with `+`, case and spaces ignored.
 | `close-surface` | `mod+w` | The active surface of the panel, never the window |
 | `settings` | `mod+,` | Settings |
 | `stash` | `mod+shift+s` | Put the composer text aside, or take it back |
-| `send-and-draft` | `mod+enter` | Send, then a fresh draft on the same choice |
+| `send-and-draft` | `mod+enter` | Send; from a draft, open a fresh draft on the same choice; in an existing conversation, stay in it |
 | `add-project` | none | The folder dialog in the shell, General in a browser |
 | `pin` | none | Pin or unpin the open thread |
 | `rename` | none | Rename the open thread |

@@ -138,7 +138,9 @@ fn all(
 fn add(form: &mut Form, config: &Config) -> Option<Config> {
     let (words, store) = (form.view.set.words, form.view.store);
     let choice = choices::first(store)?;
-    let model = choices::model(store, &choice)?.id.clone();
+    let known = choices::model(store, &choice)?;
+    let model = known.id.clone();
+    let effort = choices::chosen_effort(known, &choice).map(str::to_owned);
     let name = words.say(ADD_ONE);
     let rect = form.room(CONTROL + 24.0);
     let place = rect.with_max_x(rect.left() + button_wide(form.view.set, name));
@@ -157,7 +159,7 @@ fn add(form: &mut Form, config: &Config) -> Option<Config> {
         provider_id: choice.provider_id,
         account_id: choice.account_id,
         model,
-        effort: choice.effort,
+        effort,
     });
     Some(config)
 }

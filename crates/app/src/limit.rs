@@ -188,6 +188,7 @@ fn about(words: &Words, retry: Option<&Retry>, cut: Option<&Recovery>) -> (Vec<S
             (RetryKind::Capacity, _) => tries(TRIES),
             (RetryKind::AutoContinue, _) => tries(RESUMES),
             (RetryKind::UsageLimit, None) => (vec![words.say(CHECKS).into()], f32::INFINITY),
+            (RetryKind::UsageLimit, Some(_)) if retry.attempt > 1 => tries(TRIES),
             (RetryKind::UsageLimit, Some(resets)) => {
                 let is_same = (resets.0 - retry.at.0).abs() < 60_000;
                 let resets = (!is_same).then(|| words.is_back(resets));
@@ -224,6 +225,12 @@ mod tests {
         assert!(turns <= 1.001, "it counts the seconds: {turns}");
         let (lines, turns) = about(words, Some(&retry(RetryKind::UsageLimit, None)), None);
         assert_eq!((&*lines[0], turns), (CHECKS.0, f32::INFINITY));
+        let late = retry(RetryKind::UsageLimit, Some(Time(1)));
+        let (lines, turns) = about(words, Some(&late), None);
+        assert_eq!(lines, ["Trying again in 42s, try 2 of 5."]);
+        assert!(turns <= 1.001, "it counts the seconds on a post-reset try: {turns}");
+        let first = Retry { attempt: 1, attempts: 4, resets_at: Some(Time(at.0 - 60_000)), ..late };
+        assert!(about(words, Some(&first), None).0[0].contains("once the limit is reset"));
 
         let cut = |kind, detail: Option<&str>| {
             let detail = detail.map(Into::into);
