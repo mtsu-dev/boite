@@ -28,7 +28,7 @@ pub struct Message {
     id: String,
     model: String,
     /// It comes in pieces, and none says yet how it ends.
-    is_open: bool,
+    pub(super) is_open: bool,
     /// What comes without a name is of this one, until the results of its calls came.
     takes_unnamed: bool,
     /// How full the window was for it, and is by now.
@@ -98,6 +98,7 @@ impl Claude {
                 self.begin(&event["message"], out);
                 self.message.is_open = true;
                 self.measure(&event["message"]["usage"], By::Pass, out);
+                self.check_room(out);
             }
             "content_block_start" => {
                 let block = &event["content_block"];
@@ -138,6 +139,7 @@ impl Claude {
                     turn.declined.push(self.message.id.clone());
                 }
                 self.message.is_open &= delta["stop_reason"].is_null();
+                self.check_room(out);
             }
             _ => {}
         }
@@ -252,6 +254,7 @@ impl Claude {
         if let Some(turn) = self.turn.as_mut().filter(|_| self.message.entry.is_none()) {
             turn.keeps(line);
         }
+        self.check_room(out);
     }
 
     /// A call that the message before made says that this is the rest of that one.
@@ -295,6 +298,7 @@ impl Claude {
             }
             out.event(Event::Tool(Box::new(tool)));
         }
+        self.check_room(out);
     }
 
     /// The connection was cut in the middle of an answer, which comes again from its beginning.
@@ -305,6 +309,7 @@ impl Claude {
                 turn.calls.retain(|id, _| !self.message.calls(id));
             }
             out.event(Event::TakeBack(self.message.id.clone()));
+            self.check_room(out);
         }
     }
 }

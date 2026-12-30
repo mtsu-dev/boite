@@ -30,7 +30,10 @@ use crate::{
     words,
 };
 use agents::{Codec, Command, Out, TOKEN};
-use api::{ThreadId, Time, threads::Thread};
+use api::{
+    ThreadId, Time,
+    threads::{Thread, ThreadStatus},
+};
 use bytes::BytesMut;
 use host::{Child, Exit, Output, Status};
 use std::{
@@ -70,7 +73,7 @@ pub struct Agent {
     /// What it has yet to answer before its first turn, and until when that is waited for.
     pub opening: Option<(String, Instant)>,
     pub kill_at: Option<Instant>,
-    pub wake_at: Option<Instant>,
+    pub wake_at: Option<(u64, Instant)>,
     /// It had something running since its last answer, of which it may have to tell.
     pub lingers: bool,
     /// It was made ready for whoever has its conversation on a screen.
@@ -262,6 +265,9 @@ impl Agent {
             }
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
+            if run.turn.is_some() && codec.steers() && codec.lets_in() && thread.status == ThreadStatus::Waiting {
+                codec.makes_room(false, true, &mut out);
+            }
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
             for (seq, data) in waiting {
                 if data == LEAVE {
@@ -320,6 +326,17 @@ impl Agent {
             if !full {
                 live::follow(run, codec, tx, &mut out)?;
                 step(run, codec, tx, &mut out)?;
+            }
+            if let Some(turn) = run.turn.filter(|_| codec.steers() && codec.lets_in()) {
+                let asked = tx.get::<Thread>(run.thread)?.status == ThreadStatus::Waiting;
+                let waits = !asked
+                    && !full
+                    && !run.is_deaf
+                    && !run.interrupted
+                    && !run.swaps
+                    && !codec.is_between()
+                    && drafts::may_join(tx, turn)?;
+                codec.makes_room(waits, asked, &mut out);
             }
             if codec.is_between() && codec.stands().is_none() && codec.waits().is_none() {
                 // It has all that was added.
