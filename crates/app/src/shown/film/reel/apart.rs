@@ -240,8 +240,11 @@ mod tests {
     fn a_film_that_no_reader_reads_says_so() {
         for (fails, why) in [(false, SLOW), (true, GONE)] {
             let mut film = film(usize::MAX, 1, fails);
-            film.patience[1] = Duration::from_millis(50);
             film.next().unwrap();
+            // One that says why has the time to.
+            if !fails {
+                film.patience[1] = Duration::from_millis(50);
+            }
             assert_eq!(film.next().map(|_| ()), Err(why.into()));
             assert_eq!(film.to(1.0), Err(why.into()));
         }
