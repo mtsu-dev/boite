@@ -31,6 +31,9 @@ impl App {
             // What did not come is asked for again.
             pictures::again(ctx);
             open.shapes = pictures::sizes(ctx);
+            if open.before.is_some() {
+                self.prompts(open.thread);
+            }
             self.store.open(*open);
             self.timeline.reopened();
             self.plans();

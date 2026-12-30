@@ -801,6 +801,10 @@ for is read once, when it is written (`agents/src/deeds.rs`): most agents do
 nearly everything in a shell, so the programs of a command decide, not the name
 of the tool.
 
+A window opens a long conversation at its last messages. `messages.prompts` gives
+the first words of each prompt of all of it, so that the bars at its side are all
+there at once; a press on one reads the pages between, larger ones, and goes there.
+
 What the core asks a model for itself, a title or a side question, is no turn:
 `ask.rs` runs the agent's own program in an empty folder, with no tool and
 nothing kept (`Session::bare`), and ends it with the answer. The row says what is

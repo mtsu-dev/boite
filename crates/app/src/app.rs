@@ -392,6 +392,7 @@ impl App {
         if to == self.shown {
             return;
         }
+        self.timeline.goal = None;
         if let Shown::Thread(thread) = to {
             self.recall_thread(thread);
             self.open(thread, self.shown.thread());

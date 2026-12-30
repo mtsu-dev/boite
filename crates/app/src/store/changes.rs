@@ -42,6 +42,7 @@ impl Store {
         // Who works for it is asked again, and is on screen until then.
         if let Some(open) = &mut before {
             (conversation.team, conversation.told) = (open.team.take(), mem::take(&mut open.told));
+            conversation.prompts = open.prompts.take();
             (conversation.runs, conversation.natives) = (mem::take(&mut open.runs), mem::take(&mut open.natives));
             (conversation.steps, conversation.flows) = (mem::take(&mut open.steps), open.flows);
             // What they were drawn at is not told again. One that could not be drawn is tried once more.

@@ -6,7 +6,7 @@ use crate::{
 };
 use api::{
     MochiId, ThreadId, Time, capabilities, code,
-    messages::Role,
+    messages::{Prompts, Role},
     mochis::{
         Approve, Brain, Changed, Configure, Create, CreateAnswer, Get, GetBrain, GetConfig, GetParams, MochiParams,
         NewSession, PutOnDesk, Root, Save, SaveBrain, SetLimits, SetRoot, Snapshot, Tell, WatchState, Who,
@@ -16,7 +16,7 @@ use api::{
     routines::{self, Outcome, Routine},
     settings::SettingAsk,
     talk,
-    threads::Thread,
+    threads::{Thread, ThreadParams},
     turns::{Finished, Operation, Turn},
 };
 use serde_json::{Value, json};
@@ -303,6 +303,8 @@ async fn it_leads_the_conversations_it_starts() {
     core.hear::<Finished>(|ended| ended.0.thread_id == watch.thread_id).await;
     let read = core.messages(watch.thread_id).await;
     assert!(read.iter().any(|message| crate::core::words(&message.parts).contains("Then print again.")));
+    let written = core.call::<Prompts>(ThreadParams { thread_id: watch.thread_id }).await.prompts;
+    assert!(written.is_empty(), "a person wrote none of it: {written:?}");
     let by = &json!(read)[0]["parts"][0]["startedBy"];
     assert_eq!(
         (&by["title"], &by["project"]),

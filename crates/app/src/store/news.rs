@@ -33,7 +33,7 @@ use api::{
     keybindings::Keybindings,
     logs::Line,
     mcp::SignIn,
-    messages::{self, Attachment, Part},
+    messages::{self, Attachment, Part, Prompt as Start},
     mochis::Snapshot,
     moves::Target,
     panel_apps::Summary,
@@ -276,6 +276,8 @@ pub enum Change {
 pub enum Said {
     /// The page before the first one, and where the one before that ends.
     Older(Older),
+    /// The start of each prompt of all of it, when the core said it.
+    Prompts(Option<Vec<Start>>),
     Message(Box<messages::Message>),
     Delta(messages::Delta),
     Part(MessageId, usize, Box<Part>),

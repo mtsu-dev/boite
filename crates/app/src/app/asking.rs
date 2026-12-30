@@ -16,7 +16,7 @@ use api::{
     composer::{Key, ListPage, PageParams},
     installs, keybindings,
     mcp::{Server, Standing},
-    messages::{self, Light, Part},
+    messages::{self, Light, Part, Prompts},
     mochis, permissions, policy,
     projects::{self, Project},
     providers, pulls, questions,
@@ -229,8 +229,17 @@ impl App {
         });
     }
 
+    /// Asks what a person said before what is known of a conversation. An older core has no way to say it.
+    pub(super) fn prompts(&self, thread_id: ThreadId) {
+        self.link.try_ask::<Prompts>(threads::ThreadParams { thread_id }, move |answer| {
+            News::Said(thread_id, Said::Prompts(answer.ok().map(|answer| answer.prompts)))
+        });
+    }
+
     pub(super) fn older(&self, thread_id: ThreadId, before: MessageId) {
-        let (limit, max_bytes, light) = (Some(PAGE), Some(PAGE_BYTES), Light::PAGE);
+        // Whoever goes to a message goes past all that is between, and waits for it.
+        let times = if self.timeline.goal.is_some() { 5 } else { 1 };
+        let (limit, max_bytes, light) = (Some(times * PAGE), Some(times * PAGE_BYTES), Light::PAGE);
         let params =
             messages::ListParams { thread_id, before: Some(before), after: None, from: None, limit, max_bytes, light };
         self.link.try_ask::<messages::List>(params, move |older| {

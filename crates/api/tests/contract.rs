@@ -9,7 +9,7 @@ use std::{
 };
 
 /// What only the window in Rust asks for.
-const OURS: [&str; 2] = ["turns.steps", "turn.step"];
+const OURS: [&str; 3] = ["turns.steps", "turn.step", "messages.prompts"];
 
 /// The strings of the declaration `name` in `text`: all of them, or the first of each line.
 fn listed<'a>(text: &'a str, name: &str, only_first: bool) -> HashSet<&'a str> {
