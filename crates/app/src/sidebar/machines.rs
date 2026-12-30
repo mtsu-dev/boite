@@ -40,6 +40,8 @@ impl Reached {
         match self {
             Self::Offline => Some(RECONNECT),
             Self::Refused => Some(AGAIN),
+            // A phone may go to another machine from there.
+            Self::Apart if cfg!(target_os = "android") => Some(RECONNECT),
             Self::Ready | Self::Connecting | Self::Apart => None,
         }
     }

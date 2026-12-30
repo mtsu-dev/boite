@@ -31,6 +31,9 @@ const ANSWERS: Duration = Duration::from_secs(10);
 const BACK: Duration = Duration::from_secs(4);
 const BUSY: Duration = Duration::from_secs(25);
 
+/// Which machine a phone is of, among what it keeps: it may go to another one.
+pub const CORE: &str = "core";
+
 pub type Found = (Client, Welcome, Events);
 
 pub enum Way {
@@ -69,21 +72,22 @@ impl Far {
     }
 
     async fn find(&self) -> Result<Found, Away> {
-        let here = browser::token().ok_or(Away::Off)?;
+        let (origin, here, _) = known();
+        let here = (&*origin, &*here.ok_or(Away::Off)?);
         let key = page::key(&self.core);
         let had_one = key.is_some();
-        let mut found = self.reach(&here, key).await;
+        let mut found = self.reach(here, key).await;
         // The other machine ends the keys it gave when its address changes. Whoever the group still lets in has a new one.
         if had_one && matches!(found, Err(Away::Refused)) {
-            found = self.reach(&here, None).await;
+            found = self.reach(here, None).await;
         }
-        if matches!(found, Err(Away::Refused)) {
+        if matches!(found, Err(Away::Refused)) && browser::origin() == origin {
             forget(&self.home, &self.core);
         }
         found
     }
 
-    async fn reach(&self, here: &str, key: Option<String>) -> Result<Found, Away> {
+    async fn reach(&self, here: (&str, &str), key: Option<String>) -> Result<Found, Away> {
         let (joins, late) = (pin!(self.join(here, key)), pin!(tasks::sleep(GREETS)));
         select! {
             joined = joins => joined.map_err(|error| match away(&error) {
@@ -94,31 +98,42 @@ impl Far {
         }
     }
 
-    /// Says hello with the key it has, or else with what lets it in once.
-    async fn join(&self, here: &str, key: Option<String>) -> anyhow::Result<Found> {
+    /// Says hello with the key it has, or else with what lets it in once. Another link may be given meanwhile: what lets
+    /// this page in goes to its own core only.
+    async fn join(&self, (origin, here): (&str, &str), key: Option<String>) -> anyhow::Result<Found> {
         let ticket = if key.is_none() {
             // What this machine has against it is no refusal of the other one.
-            Some(self.ticket(here).await.map_err(|error| anyhow::anyhow!("{error:#}"))?)
+            Some(self.ticket((origin, here)).await.map_err(|error| anyhow::anyhow!("{error:#}"))?)
         } else {
             None
         };
         let hello = Hello { token: key, ticket, ..hello() };
-        let address = format!("{}/group/relay/{}", browser::origin(), self.core);
+        let address = format!("{origin}/group/relay/{}", self.core);
         let (client, mut welcome, events) = Client::open(&address, &Passed { hello, relay: here }).await?;
         // The next one says hello with what this one was given.
-        if let Some(session) = welcome.session.take() {
+        if let Some(session) = welcome.session.take().filter(|_| browser::origin() == origin) {
             page::keep_of(&self.core, &session.token);
         }
         Ok((client, welcome, events))
     }
 
     /// What lets this page in there, once.
-    async fn ticket(&self, here: &str) -> anyhow::Result<String> {
+    async fn ticket(&self, (origin, here): (&str, &str)) -> anyhow::Result<String> {
         let hello = Hello { token: Some(here.into()), ..hello() };
-        let (client, ..) = Client::open(&browser::origin(), &hello).await.context("the core of this page")?;
+        let (client, ..) = Client::open(origin, &hello).await.context("the core of this page")?;
         let ticket = client.call::<GetTicket>(&TicketParams { core_id: self.core.clone(), url: None }).await;
         client.close().await;
         Ok(ticket?.ticket)
+    }
+}
+
+/// Where the core of this page is, with what lets the page in there. A link may name another one between two of these.
+fn known() -> (String, Option<String>, Option<(String, String)>) {
+    loop {
+        let read = (browser::origin(), browser::token(), page::grant());
+        if browser::origin() == read.0 {
+            return read;
+        }
     }
 }
 
@@ -148,33 +163,67 @@ impl Way {
         }
     }
 
-    pub async fn find(&mut self, _: &impl Fn(Away)) -> Result<Found, Away> {
+    pub async fn find(&mut self, say: &impl Fn(Away)) -> Result<Found, Away> {
         let home = match self {
             Self::Far(far) => return far.find().await,
-            Self::Here(home) => home,
+            Self::Here(home) => &*home,
         };
-        let (token, grant) = (browser::token(), page::grant());
+        loop {
+            // What was said last is of another machine.
+            if page::is_led() {
+                say(Away::Looking);
+            }
+            // It may be given another link meanwhile, and what comes of this one is then nothing to show.
+            let (origin, given) = (browser::origin(), page::grant());
+            let is_left = || browser::origin() != origin || page::grant().is_some_and(|now| Some(now) != given);
+            let mut tries = pin!(Self::try_here(home));
+            loop {
+                select! {
+                    found = &mut tries => {
+                        if is_left() {
+                            break;
+                        }
+                        return found;
+                    }
+                    () = page::is_back() => {
+                        if is_left() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    async fn try_here(home: &Path) -> Result<Found, Away> {
+        let (origin, token, grant) = known();
+        let granted = || grant.iter().for_each(|(grant, _)| page::granted(grant));
         let mut found = Err(Away::Refused);
         if let Some((grant, nonce)) = grant.clone() {
-            found = open(&Hello { grant: Some(grant), nonce: Some(nonce), ..hello() }).await;
+            found = open(&origin, &Hello { grant: Some(grant), nonce: Some(nonce), ..hello() }).await;
         }
         // A link that is worth nothing any more takes nothing from a device that was let in before.
         let is_known = grant.is_none() || token.is_some();
         if is_known && matches!(found, Err(Away::Refused)) {
-            found = open(&Hello { token: token.clone(), ..hello() }).await;
+            found = open(&origin, &Hello { token: token.clone(), ..hello() }).await;
         }
         match &found {
             Ok((_, welcome, _)) => {
+                // A phone may have gone to another machine meanwhile, which is not to have the key of this one.
                 if let Some(session) = &welcome.session {
-                    page::keep(&session.token);
+                    page::keep(&origin, &session.token);
                 }
-                page::granted();
+                granted();
             }
             Err(Away::Refused) => {
-                page::granted();
+                granted();
                 page::lose(token.as_deref());
-                // What was written here and not sent stays: this device may be let in again.
-                vault::OWN.into_iter().for_each(|own| forget(home, own));
+                // What was written here and not sent stays: this device may be let in again. A link that is worth
+                // nothing says nothing of the machine before.
+                if token.is_some() {
+                    let known = if cfg!(target_os = "android") { browser::kept(CORE) } else { None };
+                    known.as_deref().or(vault::OWN).into_iter().for_each(|own| forget(home, own));
+                }
                 // The other machines let it in for this one, and what they said is no more to be read here either.
                 page::cores().iter().for_each(|core| forget(home, core));
             }
@@ -196,9 +245,12 @@ impl Way {
 }
 
 /// Goes to the core that served this page.
-async fn open(hello: &Hello) -> Result<Found, Away> {
-    let origin = browser::origin();
-    let (opens, late) = (pin!(Client::open(&origin, hello)), pin!(tasks::sleep(GREETS)));
+async fn open(origin: &str, hello: &Hello) -> Result<Found, Away> {
+    if origin.is_empty() {
+        // A phone that no link brought to a machine yet.
+        return Err(Away::Refused);
+    }
+    let (opens, late) = (pin!(Client::open(origin, hello)), pin!(tasks::sleep(GREETS)));
     select! {
         opened = opens => opened.map_err(|error| away(&error)),
         () = late => Err(Away::Looking),
@@ -208,11 +260,15 @@ async fn open(hello: &Hello) -> Result<Found, Away> {
 /// Until the other side answers no more. Nobody tells a page that its way there broke: a phone slept, or went to another
 /// network.
 pub async fn is_cut(client: Client) {
+    let origin = browser::origin();
     loop {
         let is_back = select! {
             () = page::is_back() => true,
             () = tasks::sleep(QUIET) => false,
         };
+        if browser::origin() != origin {
+            return;
+        }
         if page::is_hidden() {
             continue;
         }

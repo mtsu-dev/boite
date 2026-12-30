@@ -1725,6 +1725,52 @@ without it, what was not sent goes with the page.
 `rust.yml` runs Clippy on the page. The window tests run on a computer: a change of
 the phone layout is seen in a browser.
 
+## The window on Android
+
+`crates/app` is an application for Android as well, without a page. It is on trial:
+nothing publishes it, and a phone has [the application of `apps/mobile`](android-native.md).
+Its package has another name, so both can be on one phone.
+
+```sh
+rustup target add aarch64-linux-android
+crates/app/android/build.sh boite.apk          # for a phone; `x86_64` after it for an emulator
+```
+
+The script needs `zip`, a JDK and an SDK with its NDK, build tools and a platform of 35
+or later in `ANDROID_HOME`, and no Gradle. It asks for Android 13.
+
+`src/android/` has under the same names what `src/browser/` has for a page, and the
+two share the rest: the page that pairs, far machines, the layout of a phone.
+`#[cfg(afar)]` (`build.rs`) is on for both: what only shows cores of elsewhere. The
+Java in `android/java/` is what the system gives to nobody else:
+
+- `Main` is the activity: the bars, the step back, the network that comes back, the
+  lists of files and the clipboard.
+- `Keys` is a view that shows nothing and has the text of the field that is written
+  in. The keyboard needs the words around the caret to correct them, and egui has no
+  copy to give it. `src/android/keys.rs` keeps the two alike and `change.rs` says what
+  changed as the events of an input method. Each text that is given has a number:
+  what the keyboard did to an older one is left.
+
+What the phone keeps, its keys among it, is in the folder of the application, which no
+other one reads (`page.rs`), and goes to no backup and to no other phone
+(`android/res/xml/stays.xml`). The list, the conversations and what was written and not
+sent are kept by machine: a phone that is paired with another one gives that one nothing
+of them, and has them again with the first.
+
+A link of `http` is taken for a machine on a network of one's own alone, whatever its
+name leads to. The key of the phone goes there in clear at each connection, also to
+whoever has the same address on another network: `https` is the way for a phone that
+leaves the house. A machine that no longer answers is tried again with `Reconnect`,
+which also takes another link: its address may have changed. What let the phone in to
+the machine before stays aside until the one of the link lets it in (`ways.rs`).
+
+What a page has and this does not yet: the camera that reads a code (the link is
+pasted), notifications, a reader of the screen, films, the copy of a picture,
+dictation other than that of the keyboard. Nor does a letter held with `Ctrl`
+reach the terminal. The tests of `change.rs` and `ways.rs` run on a computer. The
+rest is seen on an emulator.
+
 ## Phones and tablets
 
 `core/src/mobiles/` works the devices of this machine through the tools of

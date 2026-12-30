@@ -8,10 +8,13 @@ use anyhow::Result;
 use api::browser::{Page, StreamAsked, StreamTold};
 #[cfg(not(target_arch = "wasm32"))]
 use futures_util::{SinkExt, StreamExt};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use tokio::net::TcpStream;
 #[cfg(not(target_arch = "wasm32"))]
 use yawc::{Frame, OpCode, Options, WebSocket};
+
+#[cfg(target_os = "android")]
+type TcpStream = Box<dyn crate::way::Speaks>;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Pictures(WebSocket<TcpStream>);
@@ -27,12 +30,21 @@ pub enum Said {
 
 impl Pictures {
     /// `path` is what the core answered to `browser.remoteStream`. It opens once.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub async fn open(host: &str, port: u16, path: &str) -> Result<Self> {
         let stream = TcpStream::connect((host, port)).await?;
         stream.set_nodelay(true)?;
         let options = Options::default().with_limits(LARGEST, LARGEST).without_compression();
         Ok(Self(WebSocket::handshake(format!("ws://{host}:{port}{path}").parse()?, stream, options).await?))
+    }
+
+    /// The same on a phone, from the core at `url`.
+    #[cfg(target_os = "android")]
+    pub async fn open(url: &str, path: &str) -> Result<Self> {
+        let host = url.split_once("://").map_or(url, |(_, host)| host).trim_end_matches('/');
+        let options = Options::default().with_limits(LARGEST, LARGEST).without_compression();
+        let stream = crate::way::open(url).await?;
+        Ok(Self(WebSocket::handshake(format!("ws://{host}{path}").parse()?, stream, options).await?))
     }
 
     /// The same in a page, from the core at `url`.

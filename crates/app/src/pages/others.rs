@@ -50,9 +50,10 @@ pub fn under(form: &mut Form, card: &Card) {
         form.lives();
     }
     // Under how a conversation goes, and under what a person is told of.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(afar)]
     match first {
         Some("window.reading.files") => crate::browser::screen::card(form),
+        #[cfg(target_arch = "wasm32")]
         Some("window.notices.on") => {
             crate::browser::waking::card(form);
             crate::browser::installing::card(form);

@@ -1,6 +1,6 @@
 //! The regions of the window that F6 goes through: the list, what was said, the box and the panel.
 
-use super::{App, Machines, View};
+use super::{App, Machines, View, late};
 use crate::{composer, conversation, sheet::Setter, theme::Theme, welcome};
 use egui::{Context, Id, Popup, Rect};
 
@@ -55,7 +55,7 @@ impl App {
             _ => None,
         };
         // The panel can be over the others.
-        let at = ctx.read_response(held).map(|held| held.rect.center());
+        let at = late::drawn(ctx, held).map(|held| held.center());
         self.regions.iter().rposition(|(region, place)| match own {
             Some(own) => own == *region,
             None => at.is_some_and(|at| place.contains(at)),

@@ -5,17 +5,17 @@ mod allowed;
 mod channel;
 mod place;
 mod release;
-#[cfg_attr(target_arch = "wasm32", path = "../browser/seal.rs")]
+#[cfg_attr(afar, path = "../browser/seal.rs")]
 mod seal;
 mod shelf;
 // The one check of a signature that Boite has, which its servers bring their releases with.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 #[path = "../../../core/src/update/sign.rs"]
 mod sign;
-#[cfg_attr(target_arch = "wasm32", path = "../browser/stop.rs")]
+#[cfg_attr(afar, path = "../browser/stop.rs")]
 pub mod stop;
 mod updater;
-#[cfg_attr(target_arch = "wasm32", path = "../browser/feed.rs")]
+#[cfg_attr(afar, path = "../browser/feed.rs")]
 mod web;
 mod why;
 
@@ -62,7 +62,7 @@ const AGAIN: Duration = Duration::from_secs(5 * 60);
 
 impl Source {
     /// That of the program that runs. Nothing when no package brought it: whoever built it has the next one.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(afar))]
     pub fn of_this() -> Option<Self> {
         if cfg!(debug_assertions) {
             return None;

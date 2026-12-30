@@ -1,5 +1,5 @@
-//! Gives the program its icon, which Windows shows in the task bar and beside its file, and the version of the journal
-//! that it writes: a release that reads less is no update.
+//! Gives the program its icon, which Windows shows in the task bar and beside its file, the version of the journal that
+//! it writes: a release that reads less is no update, and whether its core is on another machine.
 
 use std::{env, fs};
 
@@ -8,6 +8,12 @@ const STEPS: &str = "../core/src/store/steps.rs";
 fn main() {
     println!("cargo:rerun-if-changed={STEPS}");
     println!("cargo:rustc-env=BOITE_JOURNAL={}", journal());
+    // A window whose core is on another machine: a page of a browser, and that of a phone.
+    println!("cargo:rustc-check-cfg=cfg(afar)");
+    let is = |what: &str, name: &str| env::var(what).is_ok_and(|value| value == name);
+    if is("CARGO_CFG_TARGET_ARCH", "wasm32") || is("CARGO_CFG_TARGET_OS", "android") {
+        println!("cargo:rustc-cfg=afar");
+    }
     // As `src/desk/brand.rs` tells them apart.
     println!("cargo:rerun-if-env-changed=BOITE_VERSION");
     let is_nightly = env::var("BOITE_VERSION").is_ok_and(|version| version.contains("-nightly."));

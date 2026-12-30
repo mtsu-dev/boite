@@ -68,9 +68,11 @@ pub fn is_one(size: Vec2) -> bool {
     size.x < 720.0 || crate::over::is_touched() && size.x <= 960.0 && size.y <= 500.0
 }
 
-/// Whether the window has room for one page only. A desktop shows its list beside the page, however narrow it is.
+/// Whether the window has room for one page only. A desktop shows its list beside the page, however narrow it is. What
+/// the bars and the keyboard of an Android are over counts too, or it would change as a person begins to write.
 pub fn is_on(ctx: &Context) -> bool {
-    cfg!(target_arch = "wasm32") && is_one(ctx.content_rect().size())
+    let room = if cfg!(target_os = "android") { ctx.viewport_rect() } else { ctx.content_rect() };
+    cfg!(afar) && is_one(room.size())
 }
 
 /// How tall the foot is now: a keyboard takes its room.

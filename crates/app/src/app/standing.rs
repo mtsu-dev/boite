@@ -2,6 +2,8 @@
 //! was written there and not sent.
 
 use super::{App, HOME, Seat, Shown};
+#[cfg(target_os = "android")]
+use crate::browser;
 use crate::{
     composer::Composer,
     desk::far,
@@ -18,22 +20,37 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{sync::mpsc, thread, time::Duration};
 
-/// How long a disk may take as the window goes.
+/// How long a disk may take as the window goes. Android ends one that has it wait for five seconds.
 #[cfg(not(target_arch = "wasm32"))]
-const DISK: Duration = Duration::from_secs(20);
+const DISK: Duration = Duration::from_secs(if cfg!(target_os = "android") { 2 } else { 20 });
 /// What was written and not sent.
 const UNSENT: &str = "unsent.json";
 /// The same in the app of before, for this computer beside the rest and for another one in its folder.
 const OLD: &str = "window-unsaved.json";
 
 /// Where what is known of a machine is kept. This computer has nothing of its own core there.
-pub(super) fn folder(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf> {
-    far::folder(home, if seat == HOME { vault::OWN? } else { core })
+pub(super) fn folder(home: &Path, of: (Seat, &str)) -> Option<PathBuf> {
+    (of.0 != HOME || vault::OWN.is_some()).then(|| place(home, of))?
+}
+
+fn place(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf> {
+    let own = Some(own(home)).filter(|own| seat == HOME && own != home);
+    own.or_else(|| far::folder(home, if seat == HOME { "home" } else { core }))
+}
+
+/// Which folder has what is of the machine that this window is of. A phone may go to another machine, which is to have
+/// neither the list of the one before nor what was written for it.
+pub(super) fn own(home: &Path) -> PathBuf {
+    #[cfg(target_os = "android")]
+    if let Some(folder) = browser::kept(far::CORE).and_then(|core| far::folder(home, &core)) {
+        return folder;
+    }
+    home.into()
 }
 
 /// Where what was written there and not sent is. The core of this computer ends too, and what waited for it stays.
-pub(super) fn unsent(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf> {
-    Some(far::folder(home, if seat == HOME { "home" } else { core })?.join(UNSENT))
+pub(super) fn unsent(home: &Path, of: (Seat, &str)) -> Option<PathBuf> {
+    Some(place(home, of)?.join(UNSENT))
 }
 
 /// Reads its list, and what was written there.
@@ -44,9 +61,17 @@ pub(super) fn recall(link: &Link, home: &Path, of: (Seat, &str), drafts: &Drafts
         });
     }
     let Some(file) = unsent(home, of) else { return };
-    let old = if of.0 == HOME { home.join(OLD) } else { file.with_file_name(OLD) };
+    reads(link, file, of.0, home, drafts);
+}
+
+/// Reads what was written there and not sent.
+fn reads(link: &Link, file: PathBuf, seat: Seat, home: &Path, drafts: &Drafts) {
+    let old = if seat == HOME { home.join(OLD) } else { file.with_file_name(OLD) };
     let left = drafts.left();
-    link.later(move || async move { News::Held(left.read(&file, Some(&old)).await) });
+    link.later(move || async move {
+        let held = left.read(&file, Some(&old)).await;
+        News::Held(file, held)
+    });
 }
 
 impl Composer {
@@ -85,6 +110,30 @@ impl Composer {
             keep.write(&file).await;
             News::Inside
         });
+    }
+}
+
+#[cfg(target_os = "android")]
+impl App {
+    /// The machine that the phone is of answered. What was written for another one stays in the folder of that one, for
+    /// when the phone is of it again, and what waited there for this one is taken up.
+    pub(super) fn is_of(&mut self, core: &str) {
+        let before = browser::kept(far::CORE);
+        if self.hub.seat != HOME || before.as_deref() == Some(core) {
+            return;
+        }
+        self.composer.drafts.leave();
+        self.composer.hold_last(&self.link, unsent(&self.folder, (HOME, "")));
+        browser::keep(far::CORE, Some(core));
+        if before.is_some() {
+            self.begins_elsewhere();
+            // Nothing that was in view is there.
+            self.sidebar.lists(true);
+        } else {
+            self.composer.drafts.begins_elsewhere(&own(&self.folder));
+        }
+        let Some(now) = unsent(&self.folder, (HOME, "")) else { return };
+        reads(&self.link, now, HOME, &self.folder, &self.composer.drafts);
     }
 }
 
@@ -130,5 +179,48 @@ impl App {
         let now = self.composer.now(ctx);
         let file = unsent(&self.folder, (self.hub.seat, &self.store.core));
         self.composer.hold(ctx, now, (&self.link, !self.store.connected), file);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::words::Words;
+    use api::{composer::Queued, terminals::TerminalId};
+    use serde_json::json;
+
+    /// A phone was paired with another machine, which was asked for the terminals of the one before.
+    #[test]
+    fn a_window_that_goes_to_another_machine_has_nothing_of_the_one_before() {
+        let folder = std::env::temp_dir().join(format!("boite-elsewhere-{}", ThreadId::new()));
+        // No core answers there.
+        let mut app = App::new(&Context::default(), folder.clone(), Words::of("en")).unwrap();
+        let (thread, shell) = (ThreadId::new(), TerminalId::Beside(ThreadId::new(), 1));
+        app.shown = Shown::Thread(thread);
+        app.past.push((HOME, app.shown));
+        let sent: Queued = serde_json::from_value(json!({ "id": "1", "text": "Sent", "attachments": [] })).unwrap();
+        app.early.push((app.shown, Box::new(sent), false));
+        app.stays.insert("Asked for".into());
+        app.link.shells.expect(shell, (80, 24));
+        app.store.heard = [true; 3];
+        app.store.listed = true;
+        app.store.settings.extend([("window".into(), json!(1)), ("theme".into(), json!(2))]);
+        (app.store.reading.outside, app.store.follows, app.store.designs) = (true, true, true);
+        let version = app.store.version;
+        app.composer.drafts.of(app.shown).text = "Only for the first".into();
+        app.begins_elsewhere();
+        assert!(app.shown == Shown::Nothing && app.past.is_empty());
+        assert!(app.early.is_empty() && app.stays.is_empty());
+        assert!(!app.store.is_told() && app.store.version > version);
+        assert!(app.composer.is_blank(Shown::Thread(thread)));
+        // The link gives what a shell prints to the ones that the window draws.
+        assert!(app.link.shells.get(shell).is_none());
+        app.link.shells.expect(shell, (80, 24));
+        assert!(app.store.shells.get(shell).is_some());
+        // What is of the window stays.
+        assert_eq!(app.store.settings, serde_json::Map::from_iter([("window".into(), json!(1))]));
+        assert!(app.store.reading.outside && app.store.follows && app.store.designs);
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

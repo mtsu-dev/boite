@@ -84,7 +84,7 @@ impl App {
         if let Shown::Settings(page) = self.shown {
             page.asks().iter().for_each(|ask| ask.run(&self.link));
             // The list of the pages, which a phone goes back to from any of them, says whether dictation is ready.
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(afar)]
             Ask::learn::<api::speech::Read>(Empty {}).run(&self.link);
             self.ask_sights(&self.store.projects);
         }
