@@ -117,24 +117,20 @@ impl Composer {
 impl App {
     /// The machine that the phone is of answered. What was written for another one stays in the folder of that one, for
     /// when the phone is of it again, and what waited there for this one is taken up.
-    pub(super) fn is_of(&mut self) {
+    pub(super) fn is_of(&mut self, core: &str) {
         let before = browser::kept(far::CORE);
-        if self.hub.seat != HOME || before.as_ref() == Some(&self.store.core) {
+        if self.hub.seat != HOME || before.as_deref() == Some(core) {
             return;
         }
         self.composer.drafts.leave();
         self.composer.hold_last(&self.link, unsent(&self.folder, (HOME, "")));
-        browser::keep(far::CORE, Some(&self.store.core));
-        self.composer.drafts.begins_elsewhere(&own(&self.folder));
+        browser::keep(far::CORE, Some(core));
         if before.is_some() {
-            // What was in view is not on this machine, nor is anything in the list.
-            self.store.begins_elsewhere();
-            // What the one before did not answer is among what was written for it, and not to be asked here.
-            self.early.clear();
-            self.cut.clear();
-            self.stays.clear();
-            self.shown = Shown::Nothing;
+            self.begins_elsewhere();
+            // Nothing that was in view is there.
             self.sidebar.lists(true);
+        } else {
+            self.composer.drafts.begins_elsewhere(&own(&self.folder));
         }
         let Some(now) = unsent(&self.folder, (HOME, "")) else { return };
         reads(&self.link, now, HOME, &self.folder, &self.composer.drafts);
@@ -183,5 +179,46 @@ impl App {
         let now = self.composer.now(ctx);
         let file = unsent(&self.folder, (self.hub.seat, &self.store.core));
         self.composer.hold(ctx, now, (&self.link, !self.store.connected), file);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::words::Words;
+    use api::{composer::Queued, terminals::TerminalId};
+    use serde_json::json;
+
+    /// A phone was paired with another machine, which was asked for the terminals of the one before.
+    #[test]
+    fn a_window_that_goes_to_another_machine_has_nothing_of_the_one_before() {
+        let folder = std::env::temp_dir().join(format!("boite-elsewhere-{}", ThreadId::new()));
+        // No core answers there.
+        let mut app = App::new(&Context::default(), folder.clone(), Words::of("en")).unwrap();
+        let (thread, shell) = (ThreadId::new(), TerminalId::Beside(ThreadId::new(), 1));
+        app.shown = Shown::Thread(thread);
+        app.past.push((HOME, app.shown));
+        let sent: Queued = serde_json::from_value(json!({ "id": "1", "text": "Sent", "attachments": [] })).unwrap();
+        app.early.push((app.shown, Box::new(sent), false));
+        app.stays.insert("Asked for".into());
+        app.link.shells.expect(shell, (80, 24));
+        app.store.heard = [true; 3];
+        app.store.listed = true;
+        app.store.settings.extend([("window".into(), json!(1)), ("theme".into(), json!(2))]);
+        let version = app.store.version;
+        app.composer.drafts.of(app.shown).text = "Only for the first".into();
+        app.begins_elsewhere();
+        assert!(app.shown == Shown::Nothing && app.past.is_empty());
+        assert!(app.early.is_empty() && app.stays.is_empty());
+        assert!(!app.store.is_told() && app.store.version > version);
+        assert!(app.composer.is_blank(Shown::Thread(thread)));
+        // The link gives what a shell prints to the ones that the window draws.
+        assert!(app.link.shells.get(shell).is_none());
+        app.link.shells.expect(shell, (80, 24));
+        assert!(app.store.shells.get(shell).is_some());
+        // What is of the window stays.
+        assert_eq!(app.store.settings, serde_json::Map::from_iter([("window".into(), json!(1))]));
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

@@ -1767,8 +1767,9 @@ the machine before stays aside until the one of the link lets it in (`ways.rs`).
 
 What a page has and this does not yet: the camera that reads a code (the link is
 pasted), notifications, a reader of the screen, films, the copy of a picture,
-dictation other than that of the keyboard. Nor does a letter held with `Ctrl` reach the terminal. The tests of
-`change.rs` and `ways.rs` run on a computer. The rest is seen on an emulator.
+dictation other than that of the keyboard. Nor does a letter held with `Ctrl`
+reach the terminal. The tests of `change.rs` and `ways.rs` run on a computer. The
+rest is seen on an emulator.
 
 ## Phones and tablets
 

@@ -80,6 +80,12 @@ impl Shells {
         self.0.lock().remove(&id);
     }
 
+    /// They are of a machine that this window is of no more.
+    #[cfg(any(test, target_os = "android"))]
+    pub fn clear(&self) {
+        self.0.lock().clear();
+    }
+
     /// Attaches to a shell, which starts if it does not run.
     pub fn open(&self, link: &Link, id: TerminalId) {
         let Some(shell) = self.get(id) else { return };

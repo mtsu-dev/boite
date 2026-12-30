@@ -363,11 +363,11 @@ impl App {
 
     /// Everything is asked again: the core is new, or was away.
     fn connected(&mut self, core: CoreInfo) {
+        #[cfg(target_os = "android")]
+        self.is_of(&core.core_id);
         self.name_machine(&core);
         self.store.connected(core);
         self.stood();
-        #[cfg(target_os = "android")]
-        self.is_of();
         self.composer.again(&self.link);
         self.panel.again();
         self.drawer.again();
