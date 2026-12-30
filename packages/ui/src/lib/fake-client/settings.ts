@@ -125,7 +125,10 @@ export function settingsMethods(ctx: FakeContext) {
     ctx.storageChosen = merged.isChosen;
     const next = withConversationStorage(merged.settings, merged.isChosen);
     if (ctx.settings.conversationStorage === 'persistent' && next.conversationStorage === 'thirty-days') ctx.storageTurned = Date.now();
+    const isTurned = ctx.settings.conversationStorage !== next.conversationStorage;
     ctx.settings = next;
+    // When each of the deleted ones is erased goes by it.
+    if (isTurned) ctx.emit('thread.deletionsUpdated', {});
     // As the core's `setting.changed`: the other members' cards about this machine settle.
     for (const key of MACHINE_SETTINGS) {
       if ((ctx.settings[key] === true) === before[key]) continue;

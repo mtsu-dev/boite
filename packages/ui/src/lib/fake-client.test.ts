@@ -1489,10 +1489,11 @@ test('fake retention keeps indefinite deletions, and thirty days more once the c
   let notifications = 0;
   client.on('thread.deletionsUpdated', () => { notifications++; });
   await client.call('settings.set', { conversationStorage: 'thirty-days' });
+  expect(notifications, 'each has a date now').toBe(1);
   expect((await client.call('threads.deleted', {}))[0]?.erasedAt).toBe(Date.now() + 30 * 86_400_000);
   vi.setSystemTime(Date.now() + 31 * 86_400_000);
   expect(await client.call('threads.deleted', {})).toEqual([]);
-  expect(notifications).toBe(1);
+  expect(notifications).toBe(2);
   await expect(client.call('threads.restore', { threadId: 't-trace' })).rejects.toMatchObject({ code: RpcErrorCode.NotFound });
 });
 

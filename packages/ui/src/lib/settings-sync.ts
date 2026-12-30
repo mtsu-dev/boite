@@ -1,7 +1,6 @@
 import { errorText } from './errors';
 import {
   DEFAULT_THREAD_DELETION_RETENTION_DAYS,
-  DEFAULT_THREAD_DONE_RETENTION_DAYS,
   KEYBINDING_COMMANDS,
   SYNCED_BRAIN,
   SYNCED_DEFAULTS,
@@ -68,7 +67,7 @@ export function portable(settings: Settings, kept: ReadonlySet<string> = new Set
 
 /** What a core older than the one choice of conversations has in its place. */
 const OLDER_DAYS = {
-  threadDoneRetentionDays: DEFAULT_THREAD_DONE_RETENTION_DAYS,
+  threadDoneRetentionDays: 3,
   threadDeletionRetentionDays: DEFAULT_THREAD_DELETION_RETENTION_DAYS
 } as const;
 

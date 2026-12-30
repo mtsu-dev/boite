@@ -483,7 +483,8 @@ recoverable deletion record commits, so interrupted cleanup can retry after rest
 
 Deletion stops a conversation and its children before hiding them behind durable
 markers. Restore retains history and previous archive flags without restarting
-agents. The same choice purges them 30 days after the deletion, or never.
+agents. The same choice purges them 30 days after the deletion, and after the
+machine turned to it when that was later, or never.
 Startup and minute passes purge expired families, one per turn of the event loop, each checked again when
 its turn comes: a family restored meanwhile stays. One transaction removes the
 family's threads, turns, settings and trash markers and keeps its usage; from

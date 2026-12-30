@@ -136,14 +136,17 @@ test('a core older than the choice of conversations takes it in days, and the re
 test('a home that turns to thirty days erases nothing that day on a core older than the choice', async () => {
   const from = await machine(), to = await machine();
   const sent: unknown[] = [];
-  const old = (days: number) => older(to, (method, params) => {
-    if (method === 'settings.get') return Promise.resolve({ autoCompact: DEFAULT_AUTO_COMPACT, threadDoneRetentionDays: 0, threadDeletionRetentionDays: days } as never);
+  const old = (days: object) => older(to, (method, params) => {
+    if (method === 'settings.get') return Promise.resolve({ autoCompact: DEFAULT_AUTO_COMPACT, ...days } as never);
     if (method === 'settings.follow') { sent.push((params as { patch: unknown }).patch); return Promise.resolve({} as never); }
     return null;
   });
   await from.call('settings.set', { conversationStorage: 'thirty-days' });
-  for (const days of [0, 90, 3]) await syncSettings(await end(from), { client: old(days) });
-  expect(sent).toEqual([{ threadDoneRetentionDays: 30 }, { threadDoneRetentionDays: 30 }, { threadDoneRetentionDays: 30, threadDeletionRetentionDays: 30 }]);
+  for (const threadDeletionRetentionDays of [0, 90, 3]) await syncSettings(await end(from), { client: old({ threadDoneRetentionDays: 0, threadDeletionRetentionDays }) });
+  expect(sent.splice(0)).toEqual([{ threadDoneRetentionDays: 30 }, { threadDoneRetentionDays: 30 }, { threadDoneRetentionDays: 30, threadDeletionRetentionDays: 30 }]);
+  // One that leaves them out has what was usual by then: three days, and thirty more.
+  await syncSettings(await end(from), { client: old({}) });
+  expect(sent).toEqual([{ threadDoneRetentionDays: 30 }]);
 });
 
 test('a core without a brain is skipped, not failed', async () => {
