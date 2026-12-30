@@ -109,7 +109,7 @@ impl App {
         self.composer.attach(ctx, &self.link, shown, files);
     }
 
-    pub(super) fn prepend(&mut self, thread: ThreadId, asked: MessageId, older: Result<Older, String>) {
+    pub(super) fn prepend(&mut self, thread: ThreadId, asked: MessageId, older: Result<Older, Option<String>>) {
         // The conversation was left, or read again since, or this was asked for twice.
         if self.store.open.as_ref().is_none_or(|open| open.thread != thread || open.before != Some(asked)) {
             return;
@@ -118,7 +118,7 @@ impl App {
             Ok(older) => older,
             Err(why) => {
                 self.timeline.miss();
-                return self.store.problems.say(why);
+                return why.into_iter().for_each(|why| self.store.problems.say(why));
             }
         };
         self.timeline.shifted(older.messages.len());

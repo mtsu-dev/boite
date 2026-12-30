@@ -15,7 +15,10 @@ use api::{
     threads::{BackgroundKind, BackgroundWait, Thread, ThreadStatus},
 };
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse, collections::HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 /// What a person chose to see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +121,8 @@ pub struct Listing {
     pub shelf: Vec<(Seat, ProjectId)>,
     /// The subagents of each conversation, those at work first.
     pub crews: HashMap<ThreadId, Vec<Row>>,
+    /// The cards are those at rest, as nothing else would show.
+    pub woken: bool,
 }
 
 /// When the person last spoke in a conversation. `updated_at` moves with every event: rows would jump.
@@ -222,7 +227,8 @@ impl Display {
 }
 
 impl Listing {
-    pub fn of(store: &Store, mut display: Display) -> Self {
+    /// What the list shows of this machine. `stay` are the projects that are in it whatever goes on there.
+    pub fn of(store: &Store, mut display: Display, stay: &HashSet<ProjectId>) -> Self {
         display.only = display.only(store);
         let crews = crews(store);
         let row = |thread: &Thread| Row::of(thread, crews.get(&thread.id).map_or(&[], |crew| crew));
@@ -259,7 +265,7 @@ impl Listing {
             let part = |part, rows| Card { part: Some(part), rows, ..Card::default() };
             let away = away.into_iter().map(|(_, row)| *row).collect();
             let parts = vec![part(Part::Working, working), asleep, part(Part::Archived, away)];
-            return Self { cards: vec![card], idle: Vec::new(), parts, shelf, crews };
+            return Self { cards: vec![card], parts, shelf, crews, ..Self::default() };
         }
         let projects = store.projects.iter().filter(|project| project.archived != Some(true));
         let mut totals = HashMap::<_, usize>::new();
@@ -289,8 +295,8 @@ impl Listing {
             let (project, total) = (Some(project.id), totals.get(&Some(project.id)).copied().unwrap_or_default());
             Card { project, category, rows: listed(&own), total, done, archived, last, ..Card::default() }
         });
-        let (cards, idle) = idle::part(cards.collect(), store, display);
-        Self { cards, idle, parts: vec![asleep], shelf, crews }
+        let (cards, idle) = idle::part(cards.collect(), store, (display, stay));
+        Self { cards, idle, parts: vec![asleep], shelf, crews, woken: false }
     }
 
     /// The projects in this order, by category when they are in some. One that is not in it comes last.
@@ -451,7 +457,7 @@ mod tests {
                 threads: threads.into(),
                 ..Store::default()
             };
-            let listing = Listing::of(&store, Display { group_idle: false, ..Display::default() });
+            let listing = Listing::of(&store, Display { group_idle: false, ..Display::default() }, &HashSet::new());
             let order: Vec<_> = listing.cards.iter().filter_map(|card| card.project).collect();
             assert_eq!(order, [garden, shop], "{more}");
             assert_eq!(listing.cards[0].total, if more["archived"] == true { 1 } else { 2 });

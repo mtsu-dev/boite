@@ -3,16 +3,16 @@
 use super::Mochis;
 use crate::{
     app::{Seat, View},
-    mochis::{Mochi, card, hand},
+    mochis::{Mochi, hand},
     order::{Row, State},
     store::Store,
 };
 use api::{
-    ThreadId,
+    MochiId, ThreadId,
     mochis::{Get, Origin, PullState, Watch, WatchState},
 };
 use egui::Key;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// How many at rest are shown before the others are folded.
 const CALM: usize = 4;
@@ -46,9 +46,8 @@ pub struct Entry<'a> {
     pub key: String,
     pub desk: &'a [Row],
     pub zone: Zone,
-    /// Its conversation, or one that it has in hand, is on screen.
+    /// Its conversation was on screen. What it has in hand is under it, and pushes away what follows.
     pub open: bool,
-    on: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,9 +98,20 @@ impl Mochis {
         }
     }
 
-    /// Whether it is drawn under a mochi that has it in hand.
-    pub fn has_row(&self, open: (Seat, ThreadId)) -> bool {
-        self.desks.values().flatten().any(|row| (row.seat, row.thread) == open)
+    /// The mochis that have it in hand.
+    pub fn with(&self, open: (Seat, ThreadId)) -> impl Iterator<Item = (Seat, MochiId)> {
+        let has = move |desk: &[Row]| desk.iter().any(|row| (row.seat, row.thread) == open);
+        self.desks.iter().filter(move |(_, desk)| has(desk)).map(|(mochi, _)| *mochi)
+    }
+
+    /// Whether it has something in hand.
+    pub fn has_desk(&self, mochi: &(Seat, MochiId)) -> bool {
+        self.desks.contains_key(mochi)
+    }
+
+    /// Whether it is drawn under a mochi that has it in hand, one of those whose card is open.
+    pub fn has_row(&self, open: (Seat, ThreadId), mochis: &HashSet<(Seat, MochiId)>) -> bool {
+        self.with(open).any(|mochi| mochis.contains(&mochi))
     }
 }
 
@@ -127,39 +137,37 @@ pub fn moved(order: &[String], group: &[&str], key: &str, to: Key) -> Option<Vec
 }
 
 impl Mochis {
-    /// Every mochi of them, in the order they are drawn.
-    pub fn entries<'a>(&'a self, view: &View<'a>, stores: &[(Seat, &'a Store)], order: &[String]) -> Vec<Entry<'a>> {
+    /// Every mochi of them, in the order they are drawn, and which of their cards are open.
+    pub fn entries<'a>(
+        &'a self,
+        stores: &[(Seat, &'a Store)],
+        (order, open): (&[String], &HashSet<(Seat, MochiId)>),
+    ) -> Vec<Entry<'a>> {
         let mut entries = Vec::new();
         for (seat, store) in stores {
-            let Some(view) = view.at(*seat) else { continue };
             for mochi in &store.mochis {
-                let on = card::is_on(&view, mochi);
+                let open = open.contains(&(*seat, mochi.id));
                 let desk = self.desks.get(&(*seat, mochi.id)).map_or(&[][..], |desk| desk);
                 let key = format!("{}/{}", store.core, mochi.id);
-                entries.push(Entry { seat: *seat, mochi, key, desk, zone: Zone::of(mochi), open: on, on });
+                entries.push(Entry { seat: *seat, mochi, key, desk, zone: Zone::of(mochi), open });
             }
         }
         let order = self.held.as_ref().map_or(order, |held| &held.order);
         let place = |entry: &Entry| order.iter().position(|key| is_of(&entry.key, key)).unwrap_or(usize::MAX);
         entries.sort_by_cached_key(|entry| (entry.zone, place(entry), entry.mochi.since));
-        if !entries.iter().any(|entry| entry.on) {
-            let shown = view.shown.thread();
-            let holds =
-                |entry: &&mut Entry| entry.desk.iter().any(|row| row.seat == view.seat && Some(row.thread) == shown);
-            entries.iter_mut().find(holds).into_iter().for_each(|entry| entry.open = true);
-        }
         entries
     }
 }
 
-/// Those that are shown, and how many are folded. One that has something in hand, or is on screen, never is.
+/// Those that are shown, and how many are folded, or would be. One that has something in hand never is, nor one that
+/// was opened.
 pub fn drawn<'a, 'b>(entries: &'b [Entry<'a>], all: bool) -> (Vec<&'b Entry<'a>>, usize) {
     let mut calm = 0;
     let (shown, folded): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| {
-        let may_fold = entry.zone == Zone::Rests && entry.desk.is_empty() && !entry.on;
-        calm += usize::from(may_fold);
-        !may_fold || calm <= CALM
+        let is_calm = entry.zone == Zone::Rests && entry.desk.is_empty();
+        calm += usize::from(is_calm);
+        !is_calm || calm <= CALM || entry.open
     });
-    let count = folded.len();
-    (if all { entries.iter().collect() } else { shown }, count)
+    // Where all are shown, a click on one leaves the line that folds them.
+    if all { (entries.iter().collect(), calm.saturating_sub(CALM)) } else { (shown, folded.len()) }
 }

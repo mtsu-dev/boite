@@ -143,6 +143,16 @@ impl Link {
         self.try_ask::<M>(params, |answer| News::or_refused(answer, news));
     }
 
+    /// The same for what the window shows by itself: what is lost with the connection is asked again with the next one, and
+    /// the window says meanwhile that there is none.
+    pub fn show<M: Method<Params: Send + 'static>>(
+        &self,
+        params: M::Params,
+        news: impl FnOnce(M::Answer) -> News + Send + 'static,
+    ) {
+        self.try_ask::<M>(params, |answer| News::unless_cut(answer, |answer| News::or_refused(answer, news)));
+    }
+
     /// The same for what only the store has to know, all of it.
     pub fn keep<M: Method<Params: Send + 'static>>(
         &self,
@@ -150,7 +160,9 @@ impl Link {
         change: impl FnOnce(M::Answer) -> Change + Send + 'static,
     ) {
         let what = serde_json::to_string(&params).unwrap_or_default();
-        self.latest::<M>(what, params, |answer| News::or_refused(answer, |answer| change(answer).into()));
+        self.latest::<M>(what, params, |answer| {
+            News::unless_cut(answer, |answer| News::or_refused(answer, |answer| change(answer).into()))
+        });
     }
 
     /// The same for what is asked again whenever it changes: an answer to an earlier question about `what` is not heard

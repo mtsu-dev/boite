@@ -20,6 +20,9 @@ function prefix(session, nodes) {
   return { start: nodes[first].seq, end: nodes[keep - 1].seq, input: { messages, ...(tools ? { tools } : {}) } };
 }
 
+// What dsh says beside them, such as its own count of the tokens, changes from one version to the next.
+const isSame = (a, b) => isDeepStrictEqual([a.tools, a.messages], [b.tools, b.messages]);
+
 export default class BoiteCompaction extends BasicCompactionEngine {
   copies = new WeakMap();
   failures = new WeakMap();
@@ -50,7 +53,7 @@ export default class BoiteCompaction extends BasicCompactionEngine {
   async summarize(input, agent, signal) {
     const session = agent.session;
     const copy = this.copies.get(session);
-    if (copy?.result && copy.take && isDeepStrictEqual(copy.input, input)) {
+    if (copy?.result && copy.take && isSame(copy.input, input)) {
       this.swapping.add(session);
       return copy.result;
     }
@@ -96,7 +99,9 @@ export default class BoiteCompaction extends BasicCompactionEngine {
         const timeout = AbortSignal.timeout(ratios.timeoutMs);
         const abort = AbortSignal.any([controller.signal, signal, timeout]);
         this.copies.set(session, job);
-        job.ready = this.summarizePrefix(job.input, agent, abort).then(result => {
+        // At most: dsh keeps room for the answer by it.
+        const input = { ...job.input, inputTokens: tokens };
+        job.ready = this.summarizePrefix(input, agent, abort).then(result => {
           abort.throwIfAborted();
           job.result = result;
         }).catch(() => {

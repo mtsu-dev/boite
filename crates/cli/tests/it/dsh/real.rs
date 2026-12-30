@@ -2,7 +2,7 @@
 
 use super::{Set, is_fenced};
 use crate::{
-    core::{Core, PIXEL, tools, write},
+    core::{Core, PIXEL, soon, tools, write},
     stage::{Line, Say, installed},
 };
 use api::{
@@ -144,6 +144,27 @@ async fn dsh_can_be_steered_asked_and_stopped() {
     core.stop().await;
 }
 
+/// Its process has it, so it stays for that, and goes on by itself once it is over.
+#[tokio::test]
+async fn what_dsh_left_running_goes_on_and_is_read_once_it_ends() {
+    let mut build = json!({ "command": "sleep 4; echo built", "description": "Build it" });
+    build["run_in_background"] = json!(true);
+    let script = [vec![Say::Call("bash", build)], vec![Say::Text("It builds.")], vec![Say::Text("It is built.")]];
+    let Some(set) = open(script).await else { return };
+    let (mut core, thread) = set.begin().await;
+    core.set(json!({ "warmProcessMinutes": 0 })).await;
+    core.change(thread.id, json!({ "title": "Mine", "permissionMode": "yolo" })).await;
+    assert_eq!(core.answer(thread.id, "build").await, "It builds.");
+    assert!(core.row(thread.id).await.background_work.is_some());
+    soon("it goes on", async || core.last_words(thread.id).await == "It is built.").await;
+    let asked = set.gateway.asked().pop().unwrap()["messages"].to_string();
+    assert!(asked.contains("finished [status: completed"), "{asked}");
+    core.rests(thread.id).await;
+    assert!(core.row(thread.id).await.background_work.is_none());
+    assert_eq!(core.open(thread.id).await["backgroundHistory"][0]["state"], "completed");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_conversation_that_gets_full_is_summed_up_while_dsh_works() {
     let read = || Say::Call("read", json!({ "file_path": "here" }));
@@ -164,7 +185,8 @@ async fn a_conversation_that_gets_full_is_summed_up_while_dsh_works() {
     });
     assert_eq!(cut, Some((Trigger::Auto, true, Some(true))), "{shown:?}");
     let asked = set.gateway.asked().pop().unwrap()["messages"].to_string();
-    assert!(asked.contains("aside") && !asked.contains("Hi there Hi there"), "{asked}");
+    // dsh may quote the last thing that was said beside the summary, but the message itself is gone.
+    assert!(asked.contains("aside") && !asked.contains(r#""text":"You run in Boite"#), "{asked}");
     core.stop().await;
 }
 

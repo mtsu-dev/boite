@@ -27,8 +27,12 @@ On a phone the card opens only when you press the button, as a sheet.
 Settings, Machines and updates has the same controls in its Updates tab,
 beside the Machines tab: the installed version, the release found with its
 changelog, the channel, Check for updates and Update. The tab counts what it
-would install. Under it, On each machine lists a server's own channel and what
-failed there, with Retry. Each machine's row on the Machines tab reads Up to
+would install. Under it, On each machine lists this computer and your other
+machines, with the Boite each one runs, a server's own channel, and what failed
+there with Retry. Update all on a line brings the Boite and the agents of that
+machine. A computer that you cannot update from here reads Update to install on
+that computer once its own window found a new version, or once another of your
+machines runs one. Each machine's row on the Machines tab reads Up to
 date, Update available, Updating or Update failed; any state but Up to date
 opens the Updates tab. In a browser, a paired phone included, the Updates tab
 shows the version of the machine it shows and Check for updates: the channel,

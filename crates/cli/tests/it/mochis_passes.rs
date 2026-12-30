@@ -640,6 +640,46 @@ async fn a_day_that_an_older_core_cut_is_read_again_once_and_nothing_is_written_
     core.stop().await;
 }
 
+/// As a pass after an answer, it is asked once more, and keeps the rest of what it said.
+#[tokio::test]
+async fn a_night_whose_memory_is_too_long_is_asked_for_a_shorter_one() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let path = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await.path;
+    core.turn(thread, "/slow 0\nMore.").await;
+    until(&mut core, |shown| shown.status[0].memory.as_ref().is_some_and(|last| last.status != PassStatus::Running))
+        .await;
+    // What it reads of its memory is what it is told to say, and then what it is told to say of that.
+    let kept = format!("- The shop has a notebook.\n- {}", "b".repeat(6_000));
+    let shorter = format!("/pass SUMMARY: Shorter.\n<~~memory>\n{kept}\n</~~memory>");
+    let long = format!(
+        "/pass SUMMARY: More.\n<memory>\n{shorter}\n{}\n</memory>\n<notebook name=\"shop\">\nIt is on the corner.\n</notebook>\n<note>\nThe shop has a notebook.\n</note>",
+        "a".repeat(17_000)
+    );
+    fs::write(format!("{path}/MEMORY.md"), long).unwrap();
+    let day = 24 * 60 * 60 * 1_000;
+    let yesterday = format!(
+        "UPDATE messages SET data = json_set(data, '$.createdAt', (data ->> 'createdAt') - {day});
+         DELETE FROM documents WHERE id LIKE 'nights/%'; UPDATE timers SET at = 0 WHERE what LIKE '%ight%'"
+    );
+    let core = back_later(core, &folder, &yesterday).await;
+    let is_over = async || !core.ask::<ListTidies>(json!({ "agentId": id })).await.notes.is_empty();
+    soon("a night that is over", is_over).await;
+    let note = core.ask::<ListTidies>(json!({ "agentId": id })).await.notes.remove(0);
+    assert!(note.status == TidyStatus::Done && note.note.starts_with("The shop has a notebook."), "{note:?}");
+    assert_eq!(memory(&path), format!("{kept}\n"));
+    assert_eq!(fs::read_to_string(format!("{path}/notebooks/shop.md")).unwrap(), "# shop\n\nIt is on the corner.\n");
+    let asked = |what: &str| {
+        let its = "SELECT id FROM threads WHERE data ->> 'title' LIKE 'Tidy%'";
+        count(&folder, &format!("SELECT {what} FROM turns WHERE thread IN ({its})"))
+    };
+    assert_eq!(asked("count(*)"), 2);
+    let used = note.usage.unwrap().output_tokens;
+    assert_eq!(asked("sum(data ->> '$.usage.outputTokens')"), i64::try_from(used).unwrap());
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_mochi_that_is_put_away_at_birth_introduces_itself_later() {
     let folder = Folder::new();

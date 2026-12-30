@@ -56,7 +56,7 @@ impl Core {
 
     /// Waits until every mochi has answered and has kept what it takes from its answer. Until then the core refuses to
     /// merge them, to write in their notebooks and to move their folders.
-    fn mochis_rest(&self) {
+    pub fn mochis_rest(&self) {
         let works =
             || self.call::<Preview>(json!({ "agentIds": [] })).candidates.iter().any(|one| one.blocked.is_some());
         let start = Instant::now();
