@@ -416,8 +416,8 @@ export const strings = {
       keep: 'Keep conversations',
       choices: { persistent: 'Persistent data', 'thirty-days': '30 days' },
       effects: {
-        persistent: 'What was said is never erased by itself.',
-        'thirty-days': 'A done conversation is deleted after 30 days, can be restored for 30 more, then is erased.',
+        persistent: 'What was said is never erased by itself. Pictures from tools go after an hour, other pictures and the details of steps after 7 days.',
+        'thirty-days': 'A done conversation is deleted after 30 days, can be restored for 30 more, then is erased. Pictures from tools go after an hour, other pictures and the details of steps after 7 days.',
       },
     },
     /** The worktrees a thread leaves on disk, and their removal by hand. */
