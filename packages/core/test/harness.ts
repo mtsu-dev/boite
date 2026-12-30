@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OPEN_AGENT_DEFAULTS, testBuildVersion, type RpcEvents, type Settings, type Turn } from '@boite/contracts';
-import { connect, LONGEST_PAUSE_MS } from '../src/client.ts';
+import { connect, LONGEST_PAUSE_MS, waitLimit } from '../src/client.ts';
 import type { CoreClient } from '../src/client.ts';
 import { Core, CORE_VERSION, type CoreOptions } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
@@ -261,9 +261,10 @@ export function rolledBackArchive(harness: TestCore, threadId: string): unknown 
  * (its predicate now reading a closed journal) would otherwise fail the next test,
  * whose own wait then fails the one after, down the whole file.
  * One pause takes at most `LONGEST_PAUSE_MS` from the limit: CI runners stand still for seconds.
+ * On an Intel Mac the limit is that of `waitLimit`.
  */
 export function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
-  let left = timeoutMs, seen = performance.now();
+  let left = waitLimit(timeoutMs), seen = performance.now();
   const generation = stops;
   // Capture the waiting fixture, before the timer loses its caller's stack.
   const timeout = new Error('timed out waiting for a condition');
