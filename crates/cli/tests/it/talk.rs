@@ -75,6 +75,32 @@ async fn an_agent_finds_the_last_things_that_were_said_of_something() {
     assert_eq!(find("lick door").await[..2], ["At last a lick of paint", "Open the door"]);
 }
 
+/// Somebody may ask much later why something was done so.
+#[tokio::test]
+async fn an_agent_finds_and_reads_what_was_put_away() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let own = core.thread(&folder).await.id;
+    let mut away = vec![];
+    for how in ["done", "archived", "deleted"] {
+        let id = core.thread(&folder).await.id;
+        core.turn(id, "We paint the door blue").await;
+        match how {
+            "deleted" => drop(core.ask::<threads::Remove>(json!({ "threadId": id })).await),
+            _ => drop(core.ask::<threads::Archive>(json!({ "threadId": id, "onlyIfIdle": how == "done" })).await),
+        }
+        away.push((id, how));
+    }
+    let told = said(&mut core, own, &commands(["threads find door blue", "threads"])).await;
+    for (id, how) in away {
+        assert_eq!(told.matches(&id.to_string()).count(), 1, "it is found, and no list has it:\n{told}");
+        holds(&told, &[&format!("{how}: to read only")]);
+        let lines = [&format!("threads read {id}"), &format!("send {id} Is it dry?")];
+        holds(&said(&mut core, own, &commands(lines)).await, &["We paint the door blue", "error: "]);
+    }
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_conversation_puts_itself_away_once_read() {
     let folder = Folder::new();

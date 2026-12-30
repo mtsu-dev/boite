@@ -12,8 +12,8 @@ use api::{
     Time,
     letters::{Address, End, LetterStatus, Mode},
     talk::{
-        Contact, Directory, DirectoryParams, ENTRIES, Get, ListContacts, Page, Read, ReadParams, Search, SearchParams,
-        Seen, Send, SendParams, Talk, Wait, WaitParams,
+        Contact, Directory, DirectoryParams, ENTRIES, Get, ListContacts, NOT_HERE, Page, Read, ReadParams, Search,
+        SearchParams, Seen, Send, SendParams, Talk, Wait, WaitParams,
     },
     threads::ThreadParams,
 };
@@ -177,11 +177,7 @@ pub async fn read(boite: &Boite) -> Result<Said> {
             usage!("threads read {option} goes with --entry <id>{made}");
         }
     }
-    let thread_id = boite.thread()?;
-    // What a new session is given of its own past leads to its own calls.
-    let is_own = typed.trim_start_matches('@') == thread_id.to_string();
-    let around = around(boite, if is_own { "@" } else { typed }).await?;
-    let target = if is_own { around.own.clone() } else { resolve(typed, &around)? };
+    let (thread_id, own) = (boite.thread()?, own(boite).await?.own);
     let limit = args.value("--last")?;
     let page = Page {
         limit,
@@ -190,8 +186,20 @@ pub async fn read(boite: &Boite) -> Result<Said> {
         offset: args.value("--offset")?,
         tool: args.own("--tool"),
     };
-    let page = boite.call::<Read>(ReadParams { thread_id, target, page }).await?;
-    let mut lines = vec![recipient(&page.contact, &around.own.core_id)];
+    let ask = |target| boite.call::<Read>(ReadParams { thread_id, target, page: page.clone() });
+    let elsewhere = async || ask(resolve(typed, &around(boite, typed).await?)?).await;
+    // What a new session is given of its own past leads to its own calls.
+    let is_own = typed.trim_start_matches('@') == thread_id.to_string();
+    let page = match typed.parse::<End>().ok().filter(|_| typed.starts_with("thr_")) {
+        _ if is_own => ask(own.clone()).await?,
+        // No list has one of this machine that was put away, and the others are asked only for what is not here.
+        Some(thread_id) => match ask(Address { core_id: own.core_id.clone(), thread_id }).await {
+            Err(error) if error.to_string() == NOT_HERE => elsewhere().await?,
+            answer => answer?,
+        },
+        None => elsewhere().await?,
+    };
+    let mut lines = vec![recipient(&page.contact, &own.core_id)];
     if let (true, Some(first)) = (page.more, page.entries.first()) {
         let is_short = page.entries.len() < limit.unwrap_or(ENTRIES) as usize;
         let stopped = if is_short { format!("stopped at {PAGE} characters; ") } else { String::new() };

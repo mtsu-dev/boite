@@ -4,7 +4,7 @@ use crate::boite::word;
 use api::{
     Time,
     letters::{Address, End, Letter, LetterStatus},
-    talk::{Contact, Relation, Seen},
+    talk::{Away, Contact, Relation, Seen},
     threads::ThreadStatus,
 };
 use serde_json::json;
@@ -19,9 +19,14 @@ pub fn dashed(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join("-")
 }
 
-/// What to type to reach a conversation: its id, with its machine before it where that is another one.
+/// What to type to reach a conversation: its id, with its machine before it where that is another one. No list has one
+/// that was put away, by which the name of its machine would be known: that one gets the whole id.
 pub fn short(one: &Contact, own: &str) -> String {
-    if one.core_id == own { one.thread_id.to_string() } else { format!("{}/{}", dashed(&one.machine), one.thread_id) }
+    match one.away {
+        _ if one.core_id == own => one.thread_id.to_string(),
+        Some(_) => format!("{}/{}", one.core_id, one.thread_id),
+        None => format!("{}/{}", dashed(&one.machine), one.thread_id),
+    }
 }
 
 pub fn is_active(status: ThreadStatus) -> bool {
@@ -30,7 +35,7 @@ pub fn is_active(status: ThreadStatus) -> bool {
 
 pub fn is_inactive(one: &Contact) -> bool {
     let is_recent = one.last_completed_at.is_some_and(|at| (0..=RECENT).contains(&(Time::now().0 - at.0)));
-    one.status != ThreadStatus::Error && !is_active(one.status) && !is_recent
+    one.away.is_none() && one.status != ThreadStatus::Error && !is_active(one.status) && !is_recent
 }
 
 /// One conversation, for a core that has this id. A list warns once, under all of them.
@@ -45,15 +50,20 @@ pub fn contact(one: &Contact, own: &str) -> String {
         one.branch.clone(),
         one.active_at.map(|at| format!("active {}", ago(at))),
         Some(one.last_completed_at.map_or(never.into(), |at| format!("last completed {}", ago(at)))),
+        one.away.map(|away| match away {
+            Away::Done => "done: to read only".into(),
+            Away::Archived => "archived: to read only".into(),
+            Away::Deleted => "deleted: to read only".into(),
+        }),
         one.paused.then(|| "coordination paused".into()),
-        one.project_archived.then(|| "project archived; delivery will restore it".into()),
+        (one.project_archived && one.away.is_none()).then(|| "project archived; delivery will restore it".into()),
     ];
     let facts = facts.into_iter().flatten().filter(|fact| !fact.is_empty()).collect::<Vec<_>>().join(", ");
     let mut line = format!("{}  {}  ({facts})", short(one, own), json!(one.title));
     if !one.resources.is_empty() {
         line += &format!("\n    resources: {}", one.resources);
     }
-    if one.status == ThreadStatus::Error {
+    if one.status == ThreadStatus::Error && one.away.is_none() {
         // What it was at is unfinished, unlike one that is only done.
         line += "\n    note: its last turn failed; a message wakes it to resume.";
     }

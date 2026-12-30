@@ -4,21 +4,23 @@
 use super::{OUT_OF_REACH, are_near, hidden, letter::agent, reach, too_far};
 use crate::{
     error::{Result, refuse},
+    import::IN_PARTS,
     messages, order, projects, search,
     store::{Db, Tx, View},
     team, threads, words,
 };
 use api::{
-    ThreadId, Time,
+    ProjectId, ThreadId, Time,
     letters::{HERE, Mode},
     messages::{Part, Text},
-    talk::{Archived, Config, Contact, Match, Named, UnarchiveParams},
+    settings::Reach,
+    talk::{Archived, Away, Config, Contact, Match, NOT_HERE, Named, UnarchiveParams},
     threads::{ArchiveParams, Thread, ThreadParams},
 };
 use rusqlite::Params;
 use std::{
     cmp::Reverse,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
 };
 
 /// How many conversations a list has, the last to move first.
@@ -28,10 +30,11 @@ pub const LIVING: &str = "NOT archived AND data ->> 'councilId' IS NULL";
 /// Those that are not [private](Thread::is_private).
 pub const PUBLIC: &str = "data ->> 'incognito' IS NOT 1 AND data ->> 'incognitoParent' IS NOT 1";
 const FOUND: usize = 20;
+/// How many of them were put away at least, where there are that many.
+const PUT_AWAY: usize = 5;
 const EXCERPTS: usize = 3;
 const EXCERPT: usize = 160;
 const WORDS: usize = 8;
-
 /// Those of this machine that a conversation may write to: the last of its own project, then those of the others that
 /// are among the last of all.
 pub fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
@@ -43,11 +46,20 @@ pub fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
         Some(project) => last(db, false, "id <> ?1 AND project = ?2", (id, project))?,
         None => vec![],
     };
-    // The others are open to it, or not one of them is.
-    let is_wide = too_far(&config, &Config::default(), reach).is_none();
-    let others = if is_wide { last(db, true, "id <> ?1", [id])? } else { vec![] };
+    let others = if is_wide(&config, reach) { last(db, true, "id <> ?1", [id])? } else { vec![] };
     let others = others.into_iter().filter(|other| !are_near(&own, other));
     near.into_iter().chain(others).map(|other| contact(db, &other, super::config(db, other.id)?)).collect()
+}
+
+/// Whether the other projects are open to a conversation, or not one of them is.
+fn is_wide(config: &Config, reach: Reach) -> bool {
+    too_far(config, &Config::default(), reach).is_none()
+}
+
+/// Where a conversation looks for what was put away.
+pub fn reached(db: &Db, id: ThreadId) -> Result<Reached> {
+    let is_wide = is_wide(&super::config(db, id)?, reach(db, id)?);
+    Ok(Reached { near: db.get::<Thread>(id)?.project_id, is_wide })
 }
 
 /// The last to move of those that a condition selects and that agents may write to, from other projects too where
@@ -78,6 +90,7 @@ pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
         branch: thread.branch.clone(),
         active_at: Some(thread.updated_at),
         last_completed_at: last_completed(db, thread.id)?,
+        away: put_away(thread),
         shared_thread: None,
         paused: config.paused,
     })
@@ -163,28 +176,93 @@ pub enum Chat {
     Closed,
 }
 
+/// Where each word was said.
+type Said = HashMap<String, HashMap<ThreadId, Vec<i64>>>;
+
 pub fn find(db: &Db, among: Vec<Contact>, words: &[String], chat: &Chat) -> Result<Vec<Match>> {
-    let mut said = HashMap::new();
-    let found = among.into_iter().map(|contact| matched(db, contact, words, chat, &mut said));
+    of_these(db, among, words, chat, &mut HashMap::new())
+}
+
+fn of_these(db: &Db, among: Vec<Contact>, words: &[String], chat: &Chat, said: &mut Said) -> Result<Vec<Match>> {
+    let found = among.into_iter().map(|contact| matched(db, contact, words, chat, said));
     found.filter_map(Result::transpose).collect()
 }
 
+/// Which of those that were put away a search goes through.
+pub struct Reached {
+    /// The project of whoever looks.
+    pub near: Option<ProjectId>,
+    /// Whether it looks in the others too.
+    pub is_wide: bool,
+}
+
+/// Those that were put away, the last to move first, with all that a search goes by but their words. What may not be
+/// read is left out here: there can be thousands, and whoever looks opens the ones that it shows. So is one of an older
+/// Boite [whose setting is not here](is_unsettled).
+fn put_aside(db: &Db, Reached { near, is_wide }: Reached) -> Result<Vec<(ThreadId, String)>> {
+    let sql = format!(
+        "SELECT away.id, concat_ws(' ', away.data ->> 'title', projects.data ->> 'name', away.data ->> 'branch',
+           away.data ->> 'providerId', away.data ->> 'model', talk.data ->> '$.config.resources')
+         FROM (SELECT id, data FROM
+             (SELECT id, data FROM threads WHERE archived UNION ALL SELECT id, data FROM trash
+              UNION ALL SELECT id, data FROM shelved)
+           WHERE data ->> 'councilId' IS NULL AND {PUBLIC}) AS away
+         LEFT JOIN projects ON projects.id = away.data ->> 'projectId'
+         LEFT JOIN documents AS talk ON talk.id = 'talk/' || away.id
+         WHERE talk.data ->> '$.config.mode' IS NOT 'off' AND (talk.id IS NOT NULL OR away.id NOT IN
+             (SELECT substr(id, 10) FROM documents
+              WHERE id >= 'imported:thr_' AND id < 'imported:thr`' AND {IN_PARTS}))
+           AND (away.data ->> 'projectId' = ?1 OR ?2 AND talk.data ->> '$.config.remote' IS NOT 0)
+         ORDER BY away.data ->> 'updatedAt' DESC"
+    );
+    db.all(&sql, (near, is_wide), |row| Ok((row.get(0)?, row.get::<_, String>(1)?.to_lowercase())))
+}
+
+/// The same with those that were put away, however long ago, of which `may` says whether one that lives would be found.
+pub fn find_all(
+    db: &Db,
+    among: Vec<Contact>,
+    words: &[String],
+    reached: Reached,
+    may: impl Fn(&Thread) -> Result<bool>,
+) -> Result<Vec<Match>> {
+    let mut said = HashMap::new();
+    let mut found = of_these(db, among, words, &Chat::Open, &mut said)?;
+    for word in words {
+        places(db, word, &Chat::Open, &mut said)?;
+    }
+    let mut away = put_aside(db, reached)?;
+    away.retain(|(id, called)| words.iter().all(|word| called.contains(word) || said[word].contains_key(id)));
+    order::by_key(&mut away, |(_, called)| Reverse(words.iter().filter(|word| called.contains(*word)).count()));
+    let most = found.len() + FOUND;
+    for (id, _) in away {
+        let Some((thread, state)) = anywhere(db, id)? else { continue };
+        if !thread.is_private() && may(&Thread { archived: false, ..thread.clone() })? {
+            let contact = Contact { away: state, ..contact(db, &thread, super::config(db, id)?)? };
+            found.extend(matched(db, contact, words, &Chat::Open, &mut said)?);
+        }
+        if found.len() == most {
+            break;
+        }
+    }
+    Ok(found)
+}
+
+/// Those that can answer come first, and leave some room for those that were put away.
 pub fn best(mut matches: Vec<Match>) -> Vec<Match> {
     // What a conversation is called says more than what was said in it once.
     let named = |found: &Match| found.matched.iter().filter(|field| *field != "chat").count();
-    order::by_key(&mut matches, |found| Reverse((named(found), found.contact.active_at)));
+    let is_away = |found: &Match| found.contact.away.is_some();
+    order::by_key(&mut matches, |found| (is_away(found), Reverse((named(found), found.contact.active_at))));
+    let away = matches.iter().filter(|found| is_away(found)).count();
+    let open = matches.len() - away;
+    matches.drain(open.min(FOUND - away.min(PUT_AWAY))..open);
     matches.truncate(FOUND);
     matches
 }
 
 /// A conversation that has every word, in one of its fields or in what was said. `said` keeps where each word was said.
-fn matched(
-    db: &Db,
-    contact: Contact,
-    words: &[String],
-    chat: &Chat,
-    said: &mut HashMap<String, HashMap<ThreadId, Vec<i64>>>,
-) -> Result<Option<Match>> {
+fn matched(db: &Db, contact: Contact, words: &[String], chat: &Chat, said: &mut Said) -> Result<Option<Match>> {
     let fields = [
         ("title", Some(&contact.title)),
         ("project", contact.project.as_ref()),
@@ -200,11 +278,8 @@ fn matched(
         .collect();
     let mut found = vec![];
     for word in words {
-        if !said.contains_key(word) {
-            let places = if matches!(chat, Chat::Closed) { HashMap::new() } else { search::said(db, word)? };
-            said.insert(word.clone(), places);
-        }
-        let places = contact.thread_id.thread().and_then(|thread| said[word].get(&thread));
+        let places = places(db, word, chat, said)?;
+        let places = contact.thread_id.thread().and_then(|thread| places.get(&thread));
         let its = places.map_or(Ok(vec![]), |places| excerpts(db, places, word, chat))?;
         if its.is_empty() && !fields.iter().any(|(_, value)| has(*value, word)) {
             return Ok(None);
@@ -220,6 +295,16 @@ fn matched(
         matched.push("chat".into());
     }
     Ok(Some(Match { contact, matched, excerpts }))
+}
+
+/// Where a word was said, which is looked for once.
+fn places<'a>(db: &Db, word: &str, chat: &Chat, said: &'a mut Said) -> Result<&'a HashMap<ThreadId, Vec<i64>>> {
+    Ok(match said.entry(word.into()) {
+        Entry::Occupied(known) => known.into_mut(),
+        Entry::Vacant(new) => {
+            new.insert(if matches!(chat, Chat::Closed) { HashMap::new() } else { search::said(db, word)? })
+        }
+    })
 }
 
 /// What is around a word in the last texts that have it, but for those that whoever looks may not read.
@@ -249,9 +334,44 @@ fn around(text: &str, word: &str) -> String {
     format!("{before}{}{after}", shown.trim())
 }
 
-/// A conversation that an agent may read: any that it finds, done or not.
+/// Whether nobody knows here what one that comes from an older Boite allowed: that comes with the rest of it.
+fn is_unsettled(db: &Db, id: ThreadId) -> Result<bool> {
+    let sql = format!(
+        "SELECT 1 FROM documents WHERE id = 'imported:' || ?1 AND {IN_PARTS}
+           AND NOT EXISTS (SELECT 1 FROM documents WHERE id = 'talk/' || ?1)"
+    );
+    Ok(db.one::<i64>(&sql, [id])?.is_some())
+}
+
+/// A conversation of this machine wherever it is, and how it was put away. A deleted one is in the trash, or went with
+/// its project.
+pub fn anywhere(db: &Db, id: ThreadId) -> Result<Option<(Thread, Option<Away>)>> {
+    let (thread, away) = match db.find::<Thread>(id)? {
+        Some(thread) => {
+            let away = put_away(&thread);
+            (thread, away)
+        }
+        None => {
+            let sql = "SELECT data FROM trash WHERE id = ?1 UNION ALL SELECT data FROM shelved WHERE id = ?1";
+            let Some(row) = db.one::<String>(sql, [id])? else { return Ok(None) };
+            (serde_json::from_str::<Thread>(&row)?, Some(Away::Deleted))
+        }
+    };
+    let is_shut = away == Some(Away::Deleted) && thread.is_private() || away.is_some() && is_unsettled(db, id)?;
+    Ok((!is_shut).then_some((thread, away)))
+}
+
+fn put_away(thread: &Thread) -> Option<Away> {
+    thread.archived.then_some(if thread.done_at.is_some() { Away::Done } else { Away::Archived })
+}
+
+/// A conversation that an agent may read: any that it finds, also one that was put away.
 pub fn readable(db: &Db, own: ThreadId, target: ThreadId) -> Result<Contact> {
-    let Some(thread) = db.find::<Thread>(target)? else { refuse!("target: no reachable thread has this address") };
+    // A private one that ended is read by whoever gave it its work, and no search has its address.
+    let is_shut =
+        |thread: &Thread| thread.is_private() && ![Some(thread.id), thread.parent_thread_id].contains(&Some(own));
+    let found = anywhere(db, target)?.filter(|(thread, away)| away.is_none() || !is_shut(thread));
+    let Some((thread, state)) = found else { refuse!("{NOT_HERE}") };
     if own != target {
         let away = Thread { archived: false, ..thread.clone() };
         let reader = db.get::<Thread>(own)?;
@@ -266,13 +386,13 @@ pub fn readable(db: &Db, own: ThreadId, target: ThreadId) -> Result<Contact> {
         }
     }
     let config = super::config(db, target)?;
-    contact(db, &thread, config)
+    Ok(Contact { away: state, ..contact(db, &thread, config)? })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::{AccountId, CouncilId, ProjectId};
+    use api::{AccountId, CouncilId};
     use serde_json::{Value, json};
 
     fn put(db: &Db, table: &str, id: &str, row: &Value) {
@@ -345,5 +465,90 @@ mod tests {
         assert_eq!(public.len(), LISTED);
         let shared = last(&db, true, &format!("project = ?1 AND {PUBLIC}"), [there]).unwrap();
         assert_eq!((shared.len(), shared[0].id, shared[59].id), (LISTED, all[0], all[118]));
+    }
+
+    fn found(db: &Db, own: ThreadId, query: &str) -> Vec<Match> {
+        let (words, reached) = (words(query).unwrap(), reached(db, own).unwrap());
+        let may = |thread: &Thread| {
+            assert!(super::super::is_found(db, own, thread).unwrap(), "{} was to be left out before", thread.title);
+            Ok(true)
+        };
+        best(find_all(db, reachable(db, own).unwrap(), &words, reached, may).unwrap())
+    }
+
+    /// Whoever looks opens only what it shows: what it may not read never stands in the way of what it may.
+    #[test]
+    fn what_was_put_away_is_found_as_far_as_the_one_who_looks_reaches() {
+        let (db, here, there) = (Db::empty(), ProjectId::new(), ProjectId::new());
+        let own = thread(&db, Some(here), 9_000, &json!({}));
+        let away = |project, updated, more: Value| {
+            let mut row = json!({ "archived": true, "title": "The barn door" });
+            row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            thread(&db, Some(project), updated, &row)
+        };
+        let (near, far) = (away(here, 100, json!({})), away(there, 101, json!({})));
+        for (at, more) in (200..).zip([
+            json!({ "councilId": CouncilId::new() }),
+            json!({ "incognito": true }),
+            json!({ "incognitoParent": true }),
+        ]) {
+            away(here, at, more);
+        }
+        allow(&db, away(here, 300, json!({})), "off", true);
+        allow(&db, away(there, 301, json!({})), "off", true);
+        let kept = away(there, 302, json!({}));
+        allow(&db, kept, "brief", false);
+        let named = away(here, 50, json!({ "title": "Something else" }));
+        let resources =
+            json!({ "config": { "mode": "brief", "resources": "the barn", "remote": false, "paused": false } });
+        put(&db, "documents", &format!("talk/{named}"), &resources);
+        // What an older Boite had allowed in these is still there.
+        let unsettled = [0, 1, 2].map(|mark| {
+            let id = away(here, 400 + mark, json!({}));
+            put(&db, "documents", &format!("imported:{id}"), &json!(mark));
+            id
+        });
+        put(&db, "documents", &format!("imported:{near}"), &json!(2));
+        allow(&db, near, "brief", true);
+        let those = |query| {
+            found(&db, own, query).into_iter().map(|one| one.contact.thread_id.thread().unwrap()).collect::<Vec<_>>()
+        };
+
+        assert_eq!(those("barn"), [near, named], "the setting keeps it in its project");
+        assert!(unsettled.iter().all(|id| readable(&db, own, *id).is_err()) && readable(&db, own, near).is_ok());
+        put(&db, "documents", "settings", &json!({ "coordinationReach": "machine" }));
+        assert_eq!(those("barn door"), [far, near]);
+        assert_eq!(those("barn"), [far, near, named]);
+    }
+
+    #[test]
+    fn a_private_one_that_ended_is_read_by_whoever_gave_it_its_work() {
+        let (db, here) = (Db::empty(), ProjectId::new());
+        let [own, other] = [(); 2].map(|()| thread(&db, Some(here), 9_000, &json!({ "incognito": true })));
+        let more = json!({ "archived": true, "incognitoParent": true, "parentThreadId": own });
+        let child = thread(&db, Some(here), 100, &more);
+        assert!(readable(&db, own, child).is_ok() && readable(&db, other, child).is_err());
+    }
+
+    #[test]
+    fn those_that_can_answer_come_first_and_leave_room_for_the_others() {
+        let (db, here) = (Db::empty(), ProjectId::new());
+        let own = thread(&db, Some(here), 1, &json!({ "title": "Mine" }));
+        let of = |open: usize, away: usize| {
+            for (count, archived) in [(open, false), (away, true)] {
+                for at in 0..count {
+                    // Those put away moved later and have the word in two places.
+                    let more =
+                        json!({ "title": "The barn", "archived": archived, "branch": archived.then_some("barn") });
+                    thread(&db, Some(here), 100 + i64::try_from(at).unwrap() + 1_000 * i64::from(archived), &more);
+                }
+            }
+            let is_away = found(&db, own, "barn").iter().map(|one| one.contact.away.is_some()).collect::<Vec<_>>();
+            assert!(is_away.is_sorted(), "{is_away:?}");
+            (is_away.iter().filter(|is| !**is).count(), is_away.iter().filter(|is| **is).count())
+        };
+        assert_eq!(of(3, 2), (3, 2));
+        assert_eq!(of(0, 28), (3, 17));
+        assert_eq!(of(27, 0), (15, 5));
     }
 }
