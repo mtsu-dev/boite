@@ -132,6 +132,9 @@ pub struct Composer {
     crew: bool,
     /// What is above it alone.
     over: f32,
+    /// It was written in with the keyboard of a phone in the last frame. The click that sends takes the keyboard from it
+    /// before it is laid out.
+    wrote: bool,
 }
 
 /// The box of a new conversation has more air around it, and grows down, until its first prompt is sent. On a phone it
@@ -285,6 +288,7 @@ impl Composer {
         let send = if busy { disc(ui.ctx()) } else { send_wide(view, asked, self.drafts.get(shown)) };
         let heard_tall = heard.as_ref().map_or(0.0, |heard| heard.tall);
         let places = self.places(view, area, (head, heard_tall), send);
+        self.wrote = places.writes;
         let rect = places.rect;
         let above = self.above(ui, view, rect, orders);
         self.over = above;
@@ -354,7 +358,12 @@ impl Composer {
         if busy {
             round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), false);
         } else {
+            let asks = orders.len();
             self.act(ui, view, asked, (end, entered || enters), orders);
+            if places.writes && orders.len() > asks {
+                // The person goes on writing.
+                ui.memory_mut(|memory| memory.request_focus(field()));
+            }
         }
         self.asks(ui, view, orders);
         self.seen.take_if(|seen| !seen.show(ui, view));
@@ -406,7 +415,8 @@ impl Composer {
         let field = (lines * LEADING_READING).min(view.set.ctx.content_rect().height() * 0.4);
         let is_told = view.thread().is_some_and(|thread| context::is_shown(view, thread));
         // While a person writes, the keyboard leaves room for the words alone.
-        let writes = over::is_typed() && view.set.ctx.memory(|memory| memory.has_focus(field::field()));
+        let had = self.wrote && view.set.ctx.input(|input| input.pointer.any_click());
+        let writes = over::is_typed() && (had || view.set.ctx.memory(|memory| memory.has_focus(field::field())));
         let is_told = is_told && !writes;
         let under = if writes { 14.0 } else { 69.0 };
         let height = deck + pad.y + files + field + heard + under + if is_told { 52.0 } else { 0.0 };

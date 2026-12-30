@@ -218,8 +218,11 @@ impl Keys {
         let shut = std::mem::replace(&mut self.typed, typed) && !typed;
         self.pressed = if had == self.focused { self.pressed.saturating_sub(1) } else { 0 };
         let is_shell = asked.as_ref().is_some_and(|asked| asked.purpose == IMEPurpose::Terminal);
-        let is_there =
-            |id: &Id| ctx.read_response(*id).is_some() && (is_shell || TextEditState::load(ctx, *id).is_some());
+        // To read its response would take the keyboard from it in the frame of a click elsewhere, as one that sends.
+        let is_drawn = |id: Id| {
+            ctx.viewport(|now| [&now.this_pass, &now.prev_pass].iter().any(|pass| pass.widgets.get(id).is_some()))
+        };
+        let is_there = |id: &Id| is_drawn(*id) && (is_shell || TextEditState::load(ctx, *id).is_some());
         let Some(id) = self.focused.filter(is_there) else {
             if self.field.is_some() {
                 self.opens(None);
