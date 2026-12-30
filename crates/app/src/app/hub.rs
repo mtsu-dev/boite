@@ -308,6 +308,7 @@ impl App {
     /// Goes to the machines that came, and lets go of those that left.
     pub(super) fn follow_group(&mut self, ctx: &Context) {
         let Some(group) = self.hub.group.take() else { return };
+        let own = group.as_ref().map(|group| group.own.clone());
         let others = group.map_or_else(Vec::new, |mut group| {
             group.cores.retain(|core| core.core_id != group.own);
             group.cores
@@ -323,7 +324,10 @@ impl App {
             // It has yet to take some of what was written there, and may come back.
             side.composer.drafts.leave();
             let file = standing::unsent(&self.folder, (side.seat, &side.store.core));
-            side.composer.hold_last(&side.link, file);
+            // A phone that is of that machine itself now has taken up what was there.
+            if own.as_ref() != Some(&side.store.core) {
+                side.composer.hold_last(&side.link, file);
+            }
             far::forget(&self.folder, &side.store.core);
         }
         for machine in others {

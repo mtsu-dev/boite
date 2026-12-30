@@ -4,7 +4,7 @@
 use crate::first;
 use std::{
     io::{self, ErrorKind, Read, Write},
-    net::TcpStream,
+    net::{IpAddr, SocketAddr, TcpStream},
     sync::Arc,
     time::Duration,
 };
@@ -59,9 +59,27 @@ fn named(name: String) -> io::Result<ServerName<'static>> {
     ServerName::try_from(name).map_err(|error| io::Error::new(ErrorKind::InvalidInput, error))
 }
 
+/// Whether this address is of a network of the person's own.
+pub fn is_near(at: IpAddr) -> bool {
+    match at {
+        IpAddr::V4(at) => {
+            // The last is that of a private network over the internet, which has secrets of its own.
+            let [first, second, ..] = at.octets();
+            at.is_loopback() || at.is_private() || at.is_link_local() || first == 100 && second & 0xc0 == 64
+        }
+        IpAddr::V6(at) => at.is_loopback() || at.is_unique_local() || at.is_unicast_link_local(),
+    }
+}
+
+/// The way to a machine, without a secret yet. One that stays without goes nowhere else, whatever its name leads to.
+async fn reach(at: String, is_secret: bool) -> io::Result<tokio::net::TcpStream> {
+    let places: Vec<SocketAddr> = lookup_host(at).await?.filter(|at| is_secret || is_near(at.ip())).collect();
+    first::connect(places).await
+}
+
 pub async fn open(url: &str) -> io::Result<Box<dyn Speaks>> {
     let (is_secret, name, at) = parts(url)?;
-    let stream = first::connect(lookup_host(at).await?).await?;
+    let stream = reach(at, is_secret).await?;
     stream.set_nodelay(true)?;
     if !is_secret {
         return Ok(Box::new(stream));
@@ -69,10 +87,10 @@ pub async fn open(url: &str) -> io::Result<Box<dyn Speaks>> {
     Ok(Box::new(TlsConnector::from(config()?).connect(named(name)?, stream).await?))
 }
 
-/// The same way without a secret yet, for a thread that waits.
-fn connects(at: String) -> io::Result<TcpStream> {
+/// The same for a thread that waits.
+fn connects(at: String, is_secret: bool) -> io::Result<TcpStream> {
     let runtime = runtime::Builder::new_current_thread().enable_all().build()?;
-    let answers = async { timeout(ANSWERS, async { first::connect(lookup_host(at).await?).await }).await? };
+    let answers = async { timeout(ANSWERS, reach(at, is_secret)).await? };
     let stream = runtime.block_on(answers)?.into_std()?;
     stream.set_nonblocking(false)?;
     Ok(stream)
@@ -81,7 +99,7 @@ fn connects(at: String) -> io::Result<TcpStream> {
 /// The same for a thread that waits, and that gives up once nothing came for so long.
 pub fn still(url: &str, silent: Duration) -> io::Result<Box<dyn Still>> {
     let (is_secret, name, at) = parts(url)?;
-    let stream = connects(at)?;
+    let stream = connects(at, is_secret)?;
     stream.set_read_timeout(Some(silent))?;
     if !is_secret {
         return Ok(Box::new(stream));

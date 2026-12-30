@@ -566,6 +566,10 @@ impl App {
         if matches!(wish, terminal::Wish::Toggle) && is_open && crate::phone::is_on(ctx) {
             // The page of a panel lies over the one the shells are in.
             self.grant(panel::Wish::Toggle);
+            let deck = self.shown.thread().and_then(|thread| self.sidebar.kept.shells.of(thread));
+            if deck.is_some_and(|deck| deck.open) {
+                return;
+            }
         }
         let problem = self.drawer.grant(ctx, wish, &mut self.sidebar.kept.shells, &self.store.shells);
         problem.into_iter().for_each(|text| self.store.problems.say(self.words.fill(text, MOST)));

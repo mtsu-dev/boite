@@ -177,7 +177,13 @@ impl Way {
     }
 
     async fn try_here(home: &Path) -> Result<Found, Away> {
-        let (origin, token, grant) = (browser::origin(), browser::token(), page::grant());
+        // What a link gives is for its own machine, which it may name between two of these.
+        let (origin, token, grant) = loop {
+            let read = (browser::origin(), browser::token(), page::grant());
+            if browser::origin() == read.0 {
+                break read;
+            }
+        };
         let granted = || grant.iter().for_each(|(grant, _)| page::granted(grant));
         let mut found = Err(Away::Refused);
         if let Some((grant, nonce)) = grant.clone() {

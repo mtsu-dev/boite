@@ -7,7 +7,7 @@ use crate::{
     form::button,
     logo,
     sheet::{Look, Setter, press},
-    texts::{CONNECT, LINK_FROM, Text},
+    texts::{CLOSE, CONNECT, LINK_FROM, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
     words::Words,
 };
@@ -16,7 +16,10 @@ use egui::{
     Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use serde_json::json;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 const TITLE: Text = Text("Your Boite, on your phone", "Votre Boite, sur votre téléphone");
 const HOW: Text = Text(
@@ -102,19 +105,35 @@ struct Pairs {
 }
 
 thread_local!(static PAIRS: Rc<RefCell<Pairs>> = Rc::default());
+// Whether the person asked for it, as the machine may have another address now.
+thread_local!(static ASKED: Cell<bool> = const { Cell::new(false) });
+
+/// Shows it until the machine answers, or until the person leaves it.
+pub fn asks(shows: bool) {
+    ASKED.set(shows);
+}
+
+/// Whether there is something behind it to go back to.
+pub fn may_leave() -> bool {
+    ASKED.get() && super::token().is_some()
+}
 
 /// Whether the machine that this page is of does not let it in.
 pub fn is_due(view: &View) -> bool {
     // A phone that was given a link waits for its machine here: it may be the wrong one.
     let waits = cfg!(target_os = "android") && super::token().is_none();
-    view.machines.store(HOME).is_some_and(|own| !own.connected && (waits || own.away == Away::Refused))
+    let Some(own) = view.machines.store(HOME) else { return false };
+    if own.connected {
+        asks(false);
+    }
+    !own.connected && (waits || ASKED.get() || own.away == Away::Refused)
 }
 
 /// Why the machine of the link that was given does not let this phone in.
 pub fn trouble(view: &View) -> Option<Text> {
     let own = view.machines.store(HOME).filter(|_| cfg!(target_os = "android") && !super::origin().is_empty())?;
     match (&own.away, super::page::grant()) {
-        (Away::Off, Some(_)) => Some(SILENT),
+        (Away::Off, given) if given.is_some() || ASKED.get() => Some(SILENT),
         (Away::Apart, _) => Some(APART),
         // Until the next link is tried.
         (Away::Refused, None) => Some(REFUSED),
@@ -193,6 +212,12 @@ pub fn show(ui: &mut Ui, set: &Setter, trouble: Option<Text>) {
         }
         if let Some(given) = pasting::on(ui.ctx(), place, words.say(PASTE)) {
             pairs.borrow_mut().takes(ui.ctx(), &given);
+        }
+        if may_leave() {
+            ui.add_space(8.0);
+            if does(ui, (icon::CLOSE, CLOSE), Look::Outline).0 {
+                asks(false);
+            }
         }
         // What the browser gives comes without waking the window.
         ui.ctx().request_repaint_after_secs(0.2);

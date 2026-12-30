@@ -192,13 +192,19 @@ final class Keys extends View {
             if (kind != LINES && TextUtils.equals(given, "\n")) {
                 return performEditorAction(EditorInfo.IME_ACTION_DONE);
             }
-            return did(super.commitText(given, caret));
+            return did(super.commitText(fits(given), caret));
+        }
+
+        /** What is copied may have several lines, which a field of one has no room for. */
+        private CharSequence fits(CharSequence given) {
+            boolean isOne = kind != LINES && kind != SHELL;
+            return isOne && given != null ? given.toString().replaceAll("[\\r\\n]+", " ") : given;
         }
 
         /** What some keyboards correct a word with, from Android 14 on. */
         @Override
         public boolean replaceText(int from, int to, CharSequence given, int caret, TextAttribute about) {
-            return did(super.replaceText(from, to, given, caret, about));
+            return did(super.replaceText(from, to, fits(given), caret, about));
         }
 
         @Override

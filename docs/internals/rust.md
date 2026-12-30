@@ -1745,9 +1745,11 @@ other one reads (`page.rs`), and goes to no backup and to no other phone
 that is paired with another one gives that one nothing of it, and has it again with the
 first.
 
-A link of `http` is taken for a machine on a network of one's own alone. The key of the
-phone goes there in clear at each connection, also to whoever has the same address on
-another network: `https` is the way for a phone that leaves the house.
+A link of `http` is taken for a machine on a network of one's own alone, whatever its
+name leads to. The key of the phone goes there in clear at each connection, also to
+whoever has the same address on another network: `https` is the way for a phone that
+leaves the house. A machine that no longer answers is tried again with `Reconnect`,
+which also takes another link: its address may have changed.
 
 What a page has and this does not yet: the camera that reads a code (the link is
 pasted), notifications, a reader of the screen, dictation other than that of the

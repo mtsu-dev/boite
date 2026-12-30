@@ -28,6 +28,8 @@ static CTX: OnceLock<Context> = OnceLock::new();
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 static WENT: AtomicBool = AtomicBool::new(false);
 static TYPED: AtomicBool = AtomicBool::new(false);
+/// Whether what was chosen in the list shows.
+static INSIDE: AtomicBool = AtomicBool::new(false);
 static DARK: AtomicBool = AtomicBool::new(false);
 static SIDES: Mutex<[i32; 4]> = Mutex::new([0; 4]);
 static BACK: Notify = Notify::const_new();
@@ -93,21 +95,22 @@ struct Kept {
 
 static KEPT: Mutex<Kept> = Mutex::new(Kept { folder: PathBuf::new(), all: BTreeMap::new() });
 const FILE: &str = "phone.json";
+/// It is there while the person is in what they chose. It changes too often to write the keys of the phone again with it.
+const IN: &str = "in";
 
 impl Kept {
     fn begin(&mut self, folder: PathBuf) {
         let read = fs::read(folder.join(FILE)).ok().and_then(|text| serde_json::from_slice(&text).ok());
+        INSIDE.store(folder.join(IN).exists(), Relaxed);
         *self = Self { folder, all: read.unwrap_or_default() };
     }
 
-    /// All of it or nothing, whatever happens meanwhile. `surely` even if the phone stops at once.
-    fn write(&self, surely: bool) -> io::Result<()> {
+    /// All of it or nothing, even if the phone stops at once.
+    fn write(&self) -> io::Result<()> {
         let new = self.folder.join("phone.new");
         let mut file = fs::File::create(&new)?;
         file.write_all(&serde_json::to_vec(&self.all)?)?;
-        if surely {
-            file.sync_all()?;
-        }
+        file.sync_all()?;
         fs::rename(new, self.folder.join(FILE))
     }
 }
@@ -124,7 +127,7 @@ pub fn keep_as(name: &str, value: Option<&str>) {
         Some(value) => kept.all.insert(name.into(), value.into()).as_deref() != Some(value),
         None => kept.all.remove(name).is_some(),
     };
-    if changed && let Err(error) = kept.write(name != IN) {
+    if changed && let Err(error) = kept.write() {
         say(&format!("this phone keeps nothing: {error}"));
     }
 }
@@ -135,8 +138,6 @@ pub fn downloads() -> Option<PathBuf> {
 }
 
 const GRANT: &str = "grant";
-/// Whether what was chosen in the list showed.
-const IN: &str = "in";
 
 /// What a pairing link gave, and the secret that says that it is the same phone that asks again. It is good for one
 /// device, so it stays until the core answers, whatever the network does.
@@ -162,11 +163,18 @@ pub const fn pressed() -> Option<(Option<String>, On)> {
 }
 
 pub fn is_in(now: bool) {
-    keep_as(IN, now.then_some("yes"));
+    if INSIDE.swap(now, Relaxed) == now {
+        return;
+    }
+    let Ok(file) = KEPT.lock().map(|kept| kept.folder.join(IN)) else { return };
+    let done = if now { fs::write(file, "") } else { fs::remove_file(file) };
+    if let Err(error) = done {
+        say(&format!("where the person is was not kept: {error}"));
+    }
 }
 
 pub fn was_in() -> bool {
-    kept(IN).is_some()
+    INSIDE.load(Relaxed)
 }
 
 pub fn is_hidden() -> bool {

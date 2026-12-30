@@ -65,12 +65,7 @@ fn is_near(host: &str) -> bool {
     let name = host.rsplit_once(':').filter(|(_, port)| is_port(port)).map_or(host, |(name, _)| name);
     let name = name.trim_matches(['[', ']']).to_ascii_lowercase();
     match name.parse::<IpAddr>() {
-        Ok(IpAddr::V4(at)) => {
-            // The last is that of a private network over the internet, which has secrets of its own.
-            let [first, second, ..] = at.octets();
-            at.is_loopback() || at.is_private() || at.is_link_local() || first == 100 && second & 0xc0 == 64
-        }
-        Ok(IpAddr::V6(at)) => at.is_loopback() || at.is_unique_local() || at.is_unicast_link_local(),
+        Ok(at) => client::way::is_near(at),
         Err(_) => {
             // A number is an address too, and says nothing of where it is.
             let is_name = !name.starts_with(|first: char| first.is_ascii_digit());

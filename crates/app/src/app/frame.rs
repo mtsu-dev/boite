@@ -140,6 +140,10 @@ impl App {
         }
         #[cfg(afar)]
         if crate::browser::pairing::is_due(view) {
+            #[cfg(target_os = "android")]
+            if crate::over::back(&ctx, crate::browser::pairing::may_leave()) {
+                crate::browser::pairing::asks(false);
+            }
             crate::browser::pairing::show(ui, &set, crate::browser::pairing::trouble(view));
             crate::over::rest(&ctx, theme.frame);
             self.keep_written(&ctx);
