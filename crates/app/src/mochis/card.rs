@@ -5,10 +5,9 @@ use super::{Mochi, builtin, face, said, sheet::MORNING, step};
 use crate::{
     app::{Order, Shown, View},
     menu,
-    order::{Row, State},
+    order::State,
     portraits::Stand,
     sheet::{Look, Setter, meta, press, spinner},
-    sidebar::rollup::Rollup,
     state,
     store::Request,
     texts::{PAUSED, Text, WORKS},
@@ -44,7 +43,6 @@ pub struct Head {
     wake: Option<Arc<Galley>>,
     date: Option<Arc<Galley>>,
     unread: Option<Arc<Galley>>,
-    rollup: Option<Rollup>,
 }
 
 /// Whether its conversation is the one on screen.
@@ -99,9 +97,9 @@ fn soon(words: &Words, at: Time) -> String {
     }
 }
 
-/// Lays one out, in a card this wide. `rows` are the conversations it hides, and `read` how many replies it had when it
-/// was opened: with their room gone what it says would take fewer lines, and all under it would go up.
-pub fn lay(view: &View, mochi: &Mochi, wide: f32, (rows, read): (&[Row], u32)) -> Head {
+/// Lays one out, in a card this wide. `read` is how many replies it had when it was opened: with their room gone what it
+/// says would take fewer lines, and all under it would go up.
+pub fn lay(view: &View, mochi: &Mochi, wide: f32, read: u32) -> Head {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let id = Id::unique(("mochi", view.seat, mochi.id));
     let mut room = wide - TEXT - 6.0;
@@ -124,15 +122,13 @@ pub fn lay(view: &View, mochi: &Mochi, wide: f32, (rows, read): (&[Row], u32)) -
     let line = clamp(set, said, ink, (room - since.as_ref().map_or(0.0, |since| since.size().x + 4.0), most));
     let date = mochi.wake.as_ref().filter(|_| set.ctx.memory(|memory| memory.has_focus(id)));
     let date = date.map(|wake| clamp(set, words.due(wake.at), theme.muted, (room, 2)));
-    let rollup = Rollup::of(rows.iter());
-    let beside = rollup.map_or(0.0, |rollup| rollup.wide(set) + 5.0)
-        + if mochi.builtin { builtin::width(set) + 5.0 } else { 0.0 };
+    let beside = if mochi.builtin { builtin::width(set) + 5.0 } else { 0.0 };
     let name = Theme::text(Face::Title, TEXT_META, theme.foreground);
     let name = set.line(&mochi.name, name, (room - beside).max(24.0));
     let lines = line.rows.len() as f32 * LINE;
     let under = date.as_ref().map_or(0.0, |date| date.rows.len() as f32 * LINE);
     let tall = (10.0 + NAME + lines + under).max(42.0);
-    Head { id, tall, on: is_on(view, mochi), name, line, lines, since, wake, date, unread, rollup }
+    Head { id, tall, on: is_on(view, mochi), name, line, lines, since, wake, date, unread }
 }
 
 /// A text on this many lines at most.
@@ -156,11 +152,7 @@ impl Head {
             ui.painter().rect_filled(place, RADIUS_MD, theme.active);
         }
         let says = said(view, mochi);
-        let mut name = says.join(", ");
-        if let Some(rollup) = self.rollup {
-            name = format!("{name}, {}", rollup.said(set.words));
-        }
-        let pressed = press(ui, self.id, place, &name, Look::Bare, theme).on_hover_text(says.join("\n"));
+        let pressed = press(ui, self.id, place, &says.join(", "), Look::Bare, theme).on_hover_text(says.join("\n"));
         if menu::is_beside(ui, self.id) && !pressed.hovered() {
             ui.painter().rect_filled(place, RADIUS_MD, theme.hover);
         }
@@ -211,12 +203,8 @@ impl Head {
     fn words(&self, ui: &Ui, set: &Setter, mochi: &Mochi, at: Pos2) {
         let (theme, middle) = (set.theme, at.y + NAME / 2.0);
         ui.painter().galley(pos2(at.x, middle - self.name.size().y / 2.0), self.name.clone(), theme.foreground);
-        let mut left = at.x + self.name.size().x + 5.0;
         if mochi.builtin {
-            left = builtin::sign(ui, set, pos2(left, middle)).right() + 5.0;
-        }
-        if let Some(rollup) = self.rollup {
-            rollup.show(ui, set, self.id.with("rollup"), pos2(left, middle));
+            builtin::sign(ui, set, pos2(at.x + self.name.size().x + 5.0, middle));
         }
         let top = at.y + NAME;
         ui.painter().galley(pos2(at.x, top), self.line.clone(), theme.muted);

@@ -205,18 +205,28 @@ async function folds(page: BrowserPage): Promise<void> {
   }
 }
 
-/** A card's head opens its conversation: its threads unfold under it, and it does not move. */
+/** A card's head opens its conversation, then the line under it unfolds its threads and folds them: neither moves the list. */
 async function unfolds(page: BrowserPage): Promise<void> {
   const nova = named('Nova');
+  const stack = `${nova}.parentElement.querySelector('${id('sidebar-mochi-stack')}')`;
+  const rows = `document.getElementById(${stack}.getAttribute('aria-controls')).getBoundingClientRect().height`;
+  const at = () => page.evaluate<{ scrollTop: number; nova: number; stack: number }>(`({ scrollTop: ${list}.scrollTop, nova: ${top(nova)}, stack: ${top(stack)} })`);
   await bring(page, nova);
-  const before = await page.evaluate<{ scrollTop: number; nova: number }>(`({ scrollTop: ${list}.scrollTop, nova: ${top(nova)} })`);
+  const before = await at();
   expect(before.scrollTop).toBeGreaterThan(0);
-  await press(page, nova);
-  await page.waitFor(`${nova}.getAttribute('aria-expanded') === 'true'`);
-  await page.settleAnimations();
-  await rest(page);
-  const after = await page.evaluate<{ scrollTop: number; nova: number }>(`({ scrollTop: ${list}.scrollTop, nova: ${top(nova)} })`);
-  expect(after).toEqual(before);
+  const pressed = async (element: string, done: string) => {
+    await press(page, element);
+    await page.waitFor(done);
+    await page.settleAnimations();
+    await rest(page);
+    expect(await at()).toEqual(before);
+  };
+  await pressed(nova, `${nova}.getAttribute('aria-current') === 'page'`);
+  expect(await page.evaluate<number>(rows)).toBe(0);
+  await pressed(stack, `${stack}.getAttribute('aria-expanded') === 'true'`);
+  expect(await page.evaluate<number>(rows)).toBeGreaterThan(20);
+  await pressed(stack, `${stack}.getAttribute('aria-expanded') === 'false'`);
+  expect(await page.evaluate<number>(rows)).toBe(0);
 }
 
 test('folding and opening the category keeps its header under the pointer', () => withList(page => folds(page)), 60_000);
@@ -244,7 +254,7 @@ test('"N more at rest" opens and folds the cards under it without moving the lis
     }
   }), 60_000);
 
-test('a card opened from the category unfolds its threads under it without moving the list', () => withList(page => unfolds(page)), 60_000);
+test('a card opens its conversation, and its line its threads under it, without moving the list', () => withList(page => unfolds(page)), 60_000);
 
 test('a card dragged within the category leaves the list where it is', () =>
   withList(async (page, made) => {

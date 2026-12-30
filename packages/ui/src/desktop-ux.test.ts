@@ -20,6 +20,8 @@ import { announcements } from './lib/announcements.svelte';
 import { projectThreadView } from './lib/project-threads.svelte';
 import { agentDirectory } from './lib/agent-directory.svelte';
 import { agentsPage } from './lib/agents-views';
+import { mochiStacks } from './lib/mochi-stacks.svelte';
+import { atWork, needsYou } from './lib/status-order';
 
 // A loaded CI runner can take most of a wait to transform the mochis page on its first open: load it before the clocks start.
 beforeAll(async () => {
@@ -335,55 +337,69 @@ test('the Mochis category lists what needs you first, then what works, then the 
   }
 });
 
-test("a card folds the threads its mochi still handles until it opens, its line keeping their most urgent state; opened, each lists with its project, one card at a time, and they stay in their project's card", async () => {
+test("a card stacks the threads its mochi still handles in one line that says what they do; a click unfolds them, each with its project, those that need the user first, and they stay in their project's card", async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
+  let unfolded: string | null = null;
   try {
     const head = (name: string) => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochis-category] [data-testid=sidebar-mochi]')]
       .find(item => item.querySelector('.name')?.textContent === name);
     const card = (name: string) => head(name)!.closest<HTMLElement>('[data-testid=sidebar-mochi-card]')!;
+    const stack = (name: string) => card(name).querySelector<HTMLButtonElement>('[data-testid=sidebar-mochi-stack]');
     const desk = (name: string) => [...card(name).querySelectorAll<HTMLElement>('[data-testid=sidebar-mochi-desk] [data-testid=thread-row]')];
-    const fold = (name: string) => document.getElementById(head(name)!.getAttribute('aria-controls') ?? '');
+    const fold = (name: string) => document.getElementById(stack(name)!.getAttribute('aria-controls') ?? '');
     await waitFor(() => !!head('Nova') && !!head('Iris') && desk('Nova').length > 0);
     const snapshot = await store.client!.call('agents.snapshot', {});
     const handled = snapshot.watches.filter(watch => watch.agentId === head('Nova')!.dataset['agentId'] && watch.origin !== 'touched').map(watch => watch.threadId);
-    expect(desk('Nova').every(item => handled.includes(item.dataset['threadId']!))).toBe(true);
-    // A thread no mochi handles on screen, so none of their cards has a reason to open.
-    const elsewhere = store.threads.find(entry => !entry.agentSessionId && !snapshot.watches.some(watch => watch.threadId === entry.id))!;
-    await store.open(elsewhere.id);
-    await waitFor(() => store.openThread?.id === elsewhere.id);
+    const ids = desk('Nova').map(item => item.dataset['threadId']!);
+    expect(ids.every(id => handled.includes(id))).toBe(true);
 
-    // Folded at first: the card is its head, the threads out of reach, and the one that waits on the user shows on the
-    // line as on a folded project's (ProjectRollup). A card without threads folds nothing.
-    expect(head('Nova')!.getAttribute('aria-expanded')).toBe('false');
+    // Stacked: the threads out of reach, one line that counts them, those that need the user and those at work.
+    const states = ids.map(id => store.stateOf(id));
+    const needs = states.filter(needsYou).length, working = states.filter(atWork).length;
+    expect(needs).toBeGreaterThan(0);
+    expect(states.map(state => needsYou(state) ? 0 : atWork(state) ? 1 : 2)).toEqual([...states.map(state => needsYou(state) ? 0 : atWork(state) ? 1 : 2)].sort());
+    expect(stack('Nova')!.getAttribute('aria-expanded')).toBe('false');
     expect(fold('Nova')!.inert).toBe(true);
-    expect(card('Nova').querySelector('[data-testid=project-rollup]')?.getAttribute('data-state')).toBe('waiting');
-    expect(head('Iris')!.hasAttribute('aria-expanded')).toBe(false);
+    const told = [`Needs you ${needs}`, ...(working ? [`Working ${working}`] : [])].join(', ');
+    expect(stack('Nova')!.getAttribute('aria-label')).toBe(`Nova: ${ids.length === 1 ? '1 conversation' : `${ids.length} conversations`}, ${told}`);
+    // A card without threads has no stack.
+    expect(stack('Iris')).toBeNull();
 
-    // A click opens its conversation and its threads, which stay open while it is on screen.
+    // The mochi's conversation opened leaves the list as it was.
     head('Nova')!.click();
-    await waitFor(() => head('Nova')!.getAttribute('aria-current') === 'page' && head('Nova')!.getAttribute('aria-expanded') === 'true');
-    expect(fold('Nova')!.inert).toBe(false);
-    expect(card('Nova').querySelector('[data-testid=project-rollup]')).toBeNull();
-    const row = desk('Nova')[0]!;
-    const thread = store.threads.find(entry => entry.id === row.dataset['threadId'])!;
-    const project = store.projects.find(entry => entry.id === thread.projectId)!;
-    expect(row.closest('.thread')?.querySelector('[data-testid=thread-project]')?.textContent).toBe(project.name);
+    await waitFor(() => head('Nova')!.getAttribute('aria-current') === 'page');
+    expect(stack('Nova')!.getAttribute('aria-expanded')).toBe('false');
 
-    // Another mochi opened folds it again: one card open at a time.
-    head('Iris')!.click();
-    await waitFor(() => head('Iris')!.getAttribute('aria-current') === 'page' && head('Nova')!.getAttribute('aria-expanded') === 'false');
-
-    // One of its threads opened, from its project's card, unfolds it: the same thread lists there too.
+    // One of its threads opened from its project's card lights the stack that holds it, without unfolding it.
     store.showChat();
+    const thread = store.threads.find(entry => entry.id === ids[0])!;
+    const project = store.projects.find(entry => entry.id === thread.projectId)!;
     const projectCard = query(`[data-testid=project][data-project-id="${project.id}"]`);
     const more = projectCard.querySelector<HTMLButtonElement>('[data-testid=project-more][aria-expanded=false]');
     if (more) { more.click(); flushSync(); }
     const inProject = document.querySelector<HTMLElement>(`[data-testid=project] [data-testid=thread-row][data-thread-id="${thread.id}"]`);
     expect(inProject).not.toBeNull();
     inProject!.click();
-    await waitFor(() => store.openThread?.id === thread.id && head('Nova')!.getAttribute('aria-expanded') === 'true');
+    await waitFor(() => store.openThread?.id === thread.id && stack('Nova')!.classList.contains('lit'));
+    expect(stack('Nova')!.getAttribute('aria-expanded')).toBe('false');
+
+    stack('Nova')!.click();
+    unfolded = 'Nova';
+    await waitFor(() => stack('Nova')!.getAttribute('aria-expanded') === 'true');
+    expect(fold('Nova')!.inert).toBe(false);
+    expect(stack('Nova')!.classList.contains('lit')).toBe(false);
+    expect(desk('Nova')[0]!.closest('.thread')?.querySelector('[data-testid=thread-project]')?.textContent).toBe(project.name);
+
+    // Another mochi opened leaves it unfolded.
+    head('Iris')!.click();
+    await waitFor(() => head('Iris')!.getAttribute('aria-current') === 'page');
+    expect(stack('Nova')!.getAttribute('aria-expanded')).toBe('true');
+    stack('Nova')!.click();
+    await waitFor(() => stack('Nova')!.getAttribute('aria-expanded') === 'false');
+    unfolded = null;
   } finally {
+    if (unfolded) for (const key of [...mochiStacks.open]) mochiStacks.toggle(key);
     store.showChat();
   }
 });
