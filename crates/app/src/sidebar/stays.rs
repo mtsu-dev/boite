@@ -26,9 +26,9 @@ pub(super) struct Stays {
     /// The projects that are cards of the list. They stay cards when nothing goes on there any more.
     pub projects: HashSet<ProjectId>,
     /// The conversations that were on screen, which are not folded for being at work or at rest.
-    pub rows: HashSet<ThreadId>,
+    pub rows: HashSet<(Seat, ThreadId)>,
     /// The projects where how many are at work has its own line, as others there needed the person.
-    pub lines: HashSet<ProjectId>,
+    pub lines: HashSet<(Seat, ProjectId)>,
     /// The mochis whose conversation was on screen: their cards are open.
     pub mochis: HashSet<(Seat, MochiId)>,
     /// How many replies these had to read when their conversation came on screen: the card keeps the room of that.
@@ -105,6 +105,7 @@ impl Sidebar {
             let mochis = hands.filter(|mochi| self.stays.mochis.contains(mochi)).collect();
             let (used, clicked) = (self.stays.used, self.stays.clicked);
             (self.stays, self.made) = (Stays { used, clicked, mochis, ..Stays::default() }, None);
+            self.mochis.forgets_seen();
         }
         let last = (view.seat, view.shown, view.store.here);
         let before = self.stays.last.replace(last);
@@ -133,10 +134,10 @@ impl Sidebar {
             let card = self.listing.cards.iter().find(is_it);
             let counts = card.zip(view.store.project(project)).map(|(card, project)| self.counts(project, card));
             if counts.is_some_and(|counts| counts.needs() > 0 && counts.working > 0) {
-                self.stays.lines.insert(project);
+                self.stays.lines.insert((view.seat, project));
             }
         }
-        self.stays.rows.extend(thread.filter(|_| is_listed || !in_place));
+        self.stays.rows.extend(thread.filter(|_| is_listed || !in_place).map(|thread| (view.seat, thread)));
         if let Some((mochi, replies)) = own {
             self.stays.mochis.insert(mochi);
             self.stays.replies.extend((replies > 0).then_some((mochi, replies)));
@@ -151,10 +152,14 @@ impl Sidebar {
     /// A person folded a part of this card, or opened it. What stayed in view there is folded with it, but for what is
     /// on screen.
     pub(super) fn folds(&mut self, card: &Card, is_open: bool) {
-        let shown = self.stays.last.and_then(|(_, shown, _)| shown.thread());
+        let shown = self.stays.last.and_then(|(seat, shown, _)| Some((seat, shown.thread()?)));
+        // It shows at once, under the pointer too.
+        if let Some(project) = card.project {
+            self.before.remove(&(card.seat, project));
+        }
         if !is_open {
-            card.rows.iter().filter(|row| Some(row.thread) != shown).for_each(|row| {
-                self.stays.rows.remove(&row.thread);
+            card.rows.iter().map(|row| (row.seat, row.thread)).filter(|row| Some(*row) != shown).for_each(|row| {
+                self.stays.rows.remove(&row);
             });
         }
     }

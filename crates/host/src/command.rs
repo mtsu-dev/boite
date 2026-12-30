@@ -274,9 +274,18 @@ mod tests {
         assert!(matches!(left, Ok(Ok(0) | Err(_))), "the helper is still there");
     }
 
+    /// In a program of its own: one that another test starts meanwhile would hold the script open, and it is refused then.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_script_that_names_no_shell_runs() {
+        let said = part("runs_a_script").output().await.unwrap();
+        assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stdout));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "it is what the test above starts"]
+    async fn runs_a_script() {
         let script = env::temp_dir().join(format!("boite-bare-{}", process::id()));
         fs::write(&script, "echo \"$1\"\n").unwrap();
         crate::make_program(&script).unwrap();

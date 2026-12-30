@@ -2,6 +2,7 @@
 
 use super::{
     LINE, Sidebar,
+    anchor::Spot,
     drag::{What, dashes},
     fold::Fold,
     prompt::Prompt,
@@ -158,6 +159,7 @@ impl Sidebar {
         });
         let whole = empty.as_ref().map_or(place, |(under, _)| place.union(*under));
         self.over_category(ui, view, (group.own.first().map(|(_, category)| *category), open), whole);
+        self.anchor.meets(&Spot::line(what.slides(), place.y_range()));
         let slid = vec2(0.0, self.slide.at(what.slides(), place.top()));
         if let Some((under, said)) = empty {
             ui.painter().galley(under.min + slid + vec2(10.0, 4.0), said, set.theme.muted);
