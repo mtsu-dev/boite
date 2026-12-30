@@ -16,6 +16,9 @@ use tray_icon::{
 };
 
 const QUIT: Text = Text("Quit", "Quitter");
+/// What a click is known by: the menu bar of a Mac has the same `QUITS`.
+const SHOWS: &str = "show";
+pub const QUITS: &str = "quit";
 
 pub struct Tray {
     _icon: TrayIcon,
@@ -48,10 +51,22 @@ fn spot(rect: &tray_icon::Rect) -> Spot {
     [at.x, at.y, at.x + size.width, at.y + size.height]
 }
 
+/// Has what is chosen in a menu said there. The last one to ask is told.
+pub fn hear(tell: impl Fn(Wish) + Send + Sync + 'static) {
+    MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+        if event.id == SHOWS {
+            tell(Wish::Show);
+        } else if event.id == QUITS {
+            tell(Wish::Quit);
+        }
+    })));
+}
+
 impl Tray {
     /// On the thread of the window. `tell` hears what a person does there.
     pub fn make(words: &'static Words, tell: impl Fn(Wish) + Clone + Send + Sync + 'static) -> Option<Self> {
-        let (show, quit) = (MenuItem::new(words.say(SHOW), true, None), MenuItem::new(words.say(QUIT), true, None));
+        let show = MenuItem::with_id(SHOWS, words.say(SHOW), true, None);
+        let quit = MenuItem::with_id(QUITS, words.say(QUIT), true, None);
         let menu = Menu::with_items(&[&show, &quit]).ok()?;
         let drawn = icon();
         let icon = TrayIconBuilder::new()
@@ -63,14 +78,7 @@ impl Tray {
             .with_menu_on_left_click(cfg!(target_os = "macos"))
             .build()
             .ok()?;
-        let (shows, quits, tells) = (show.id().clone(), quit.id().clone(), tell.clone());
-        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            if event.id == shows {
-                tells(Wish::Show);
-            } else if event.id == quits {
-                tells(Wish::Quit);
-            }
-        })));
+        hear(tell.clone());
         let over = AtomicBool::new(false);
         TrayIconEvent::set_event_handler(Some(move |event| {
             // The pointer that came there and left at once says nothing else on Windows, so what counts is that it moves.

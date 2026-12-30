@@ -152,6 +152,26 @@ async fn a_person_looks_through_folders_to_add_one() {
     core.stop().await;
 }
 
+/// The disk of a Mac opens `photos` when `Photos` is there. A link keeps its name, and not that of what it leads to.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_folder_is_one_project_however_it_is_spelled() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (real, link) = (folder.path().join("Photos/Été"), folder.path().join("Lien"));
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(folder.path().join("Photos"), &link).unwrap();
+    let first = add(&core, &real).await;
+    for spelled in ["photos/été", "PHOTOS/E\u{301}te\u{301}"] {
+        let again = add(&core, &folder.path().join(spelled)).await;
+        assert_eq!((again.id, &again.path), (first.id, &first.path), "{spelled}");
+    }
+    assert!(add(&core, &link).await.path.ends_with("/Lien"));
+    let renamed = folder.path().join("PHOTOS");
+    fs::rename(folder.path().join("Photos"), &renamed).unwrap();
+    assert_eq!(add(&core, &renamed.join("Été")).await.id, first.id, "one that was written before");
+}
+
 #[tokio::test]
 async fn a_project_follows_its_folder() {
     let folder = Folder::new();

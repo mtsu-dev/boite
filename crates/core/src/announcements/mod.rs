@@ -154,7 +154,11 @@ fn look(tx: &mut Tx, kept: Kept) -> Result<()> {
             let source = env::var("BOITE_ANNOUNCEMENTS_URL").ok().filter(|url| !url.is_empty());
             let source = source.unwrap_or_else(|| SOURCE.into());
             let found = fetch(&source).await;
-            if let Err(error) = app.write(|tx| keep(tx, &source, found.and_then(|text| check::parse(tx, &text)))) {
+            let kept = app.write(|tx| {
+                let items = found.and_then(|text| text.map(|text| check::parse(tx, &text)).transpose());
+                keep(tx, &source, items)
+            });
+            if let Err(error) = kept {
                 log!("announcements: {error:?}");
             }
         });
@@ -162,20 +166,27 @@ fn look(tx: &mut Tx, kept: Kept) -> Result<()> {
     Ok(())
 }
 
-async fn fetch(source: &str) -> anyhow::Result<String> {
+/// `None` when there is no such file.
+async fn fetch(source: &str) -> anyhow::Result<Option<String>> {
     let answer = web::whole(web::follow(source, LIMIT), LIMIT, check::LARGEST).await?;
+    if answer.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
     ensure!(answer.status() == StatusCode::OK, "HTTP {}", answer.status().as_u16());
-    Ok(String::from_utf8(answer.into_body().into())?)
+    Ok(Some(String::from_utf8(answer.into_body().into())?))
 }
 
-fn keep(tx: &mut Tx, source: &str, found: anyhow::Result<Vec<Announcement>>) -> Result<()> {
+fn keep(tx: &mut Tx, source: &str, found: anyhow::Result<Option<Vec<Announcement>>>) -> Result<()> {
     // It was forbidden meanwhile.
     if blocked().is_some() {
         return Ok(());
     }
     let mut kept = known(tx)?;
     match found {
-        Ok(items) => {
+        // Nothing was ever published there, which is no trouble. One that was, and is gone, is.
+        Ok(None) if kept.fetched.is_none() => kept.error = None,
+        Ok(None) => kept.error = Some(format!("Could not fetch {source}: HTTP 404")),
+        Ok(Some(items)) => {
             let ours = tx.app.coming.notice();
             kept.read.retain(|id| items.iter().chain(&ours).any(|item| item.id == *id));
             (kept.items, kept.fetched, kept.error) = (items, Some(kept.looked), None);

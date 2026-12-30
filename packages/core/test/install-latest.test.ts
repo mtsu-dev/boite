@@ -2,6 +2,7 @@ import { tmpdir } from 'node:os';
 import { describe, expect, test } from 'bun:test';
 import type { ProviderInstall } from '@boite/contracts';
 import { resolveLatestInstall } from '../src/providers/install-latest.ts';
+import { checkInstalls } from '../src/providers/validate-install.ts';
 import { Rejection, validateDescriptor } from '../src/providers/validate.ts';
 import claudeShipped from '../src/providers/shipped/claude.json';
 import codexShipped from '../src/providers/shipped/codex.json';
@@ -114,5 +115,19 @@ describe('the shipped Codex release for Windows', () => {
     expect(agent).toBe('codex-x86_64-pc-windows-msvc.exe');
     // Without the code-mode host every tool call fails to spawn it (#648).
     expect(helpers.sort()).toEqual(['codex-code-mode-host.exe', 'codex-command-runner.exe', 'codex-windows-sandbox-setup.exe']);
+  });
+});
+
+describe('a release for each processor', () => {
+  const release = (arch: string) => ({ arch, version: arch, url: 'https://downloads.example/a.zip', sha256: SHA, archiveBytes: 5, files: [{ path: 'agent', bytes: 5 }] });
+
+  test('the one this machine runs is kept, and a wrong one is named by its place', () => {
+    const here = process.arch === 'arm64' ? 'arm64' : 'x64';
+    const other = here === 'arm64' ? 'x64' : 'arm64';
+    expect(checkInstalls([release(other), release(here)], 'a.json', 'install').version).toBe(here);
+    expect(checkInstalls(release(here), 'a.json', 'install').version).toBe(here);
+    expect(checkInstalls([release(other)], 'a.json', 'install').arch).toBe(other);
+    expect(() => checkInstalls([], 'a.json', 'install')).toThrow(/a release, or one for each processor/);
+    expect(() => checkInstalls([release(here), { ...release(other), sha256: 'no' }], 'a.json', 'install')).toThrow(/install\[1\]\.sha256/);
   });
 });
