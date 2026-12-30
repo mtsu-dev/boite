@@ -235,6 +235,9 @@ async fn all_that_was_said_before_is_here() {
         let moved = params![answer.to_string(), field, data, codec];
         before.db.execute("INSERT INTO part_blobs VALUES (?1, 0, ?2, ?3, ?4)", moved).unwrap();
     }
+    // Of what is long over, less comes.
+    let now = params![api::Time::now().0, recent.to_string()];
+    before.db.execute("UPDATE turns SET started_at = ?1 WHERE thread_id = ?2", now).unwrap();
 
     let mut core = before.taken_over(&folder, old).await;
     let accounts = core.call::<accounts::List>(Empty {}).await;

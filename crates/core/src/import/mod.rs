@@ -50,7 +50,7 @@ pub use trash::wake;
 use crate::{
     App, announcements,
     error::{Error, Result, log, refuse},
-    messages::remove_all,
+    messages::{came_late, remove_all},
     projects, speech, turns,
 };
 use api::{AccountId, ProjectId, ThreadId, Time, threads::Thread, turns::Turn};
@@ -347,6 +347,7 @@ impl Old {
         let turns = self.turns(&thread)?;
         self.app.write(|tx| {
             turns.iter().try_for_each(|turn| tx.put(turn))?;
+            came_late(tx, id)?;
             tx.put(&thread)?;
             beside.take_over(tx, id)?;
             tx.put_document(&mark(id), &thread.updated_at)

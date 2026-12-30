@@ -30,7 +30,6 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
@@ -38,13 +37,12 @@ use std::{
     time::{Duration, Instant},
 };
 use steps::{STEPS, migrate};
-use tokio::task::block_in_place;
+use tokio::{sync::SetOnce, task::block_in_place};
 
 /// How many pages of 4 KiB the file keeps for what is written next, when something large was erased. The others go back
-/// to the disk, so many at a time, with a pause in which others write.
+/// to the disk, for so long at a time. How many that is depends on how many there are: SQLite looks for each among all.
 const SPARE: i64 = 4096;
-const PIECE: i64 = 1024;
-const PAUSE: Duration = Duration::from_millis(50);
+const PIECE: Duration = Duration::from_millis(10);
 /// What the log may cost. A commit survives a crash of the core without waiting for the disk. A power cut can lose the
 /// last ones, never tear the file. After a burst the log gives its room back, as the next start reads all of it.
 const LOG: &str = "PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 16777216;";
@@ -64,7 +62,7 @@ pub struct Store {
     is_closed: AtomicBool,
     readers: Mutex<Vec<Db>>,
     /// Rung after a change, once the journal is [this program's](Store::keep).
-    wrote: OnceLock<mpsc::SyncSender<()>>,
+    wrote: SetOnce<mpsc::SyncSender<()>>,
 }
 
 impl Store {
@@ -79,20 +77,34 @@ impl Store {
             writer: Mutex::new(writer),
             is_closed: AtomicBool::new(false),
             readers: Mutex::default(),
-            wrote: OnceLock::new(),
+            wrote: SetOnce::new(),
         })
     }
 
     /// This program stays. Until then all it changed is in the log alone, and [`take_back`] undoes it.
     pub fn keep(&self) -> Result<()> {
         let (wrote, written) = mpsc::sync_channel(1);
-        let db = Db::open(&self.path, LOG)?;
-        let mut log = self.path.clone().into_os_string();
-        log.push("-wal");
-        thread::Builder::new().name("checkpoint".into()).spawn(move || checkpoint(&db, log.as_ref(), &written))?;
+        let (db, log) = (Db::open(&self.path, LOG)?, self.log());
+        thread::Builder::new().name("checkpoint".into()).spawn(move || checkpoint(&db, &log, &written))?;
         let _ = wrote.try_send(());
         let _ = self.wrote.set(wrote);
         Ok(())
+    }
+
+    /// Waits until it does, for whoever erases what no log brings back.
+    pub async fn kept(&self) {
+        self.wrote.wait().await;
+    }
+
+    /// Makes sure of what was committed right now and not a moment later, for the same.
+    pub fn make_sure(&self) -> Result<()> {
+        Ok(sync(&self.log())?)
+    }
+
+    fn log(&self) -> PathBuf {
+        let mut log = self.path.clone().into_os_string();
+        log.push("-wal");
+        log.into()
     }
 
     fn wrote(&self) {
@@ -131,6 +143,12 @@ impl Store {
         if self.wrote.get().is_some() { Db::open(&self.path, "")?.checkpoint() } else { Ok(()) }
     }
 
+    /// The same for whoever erases as much, while nobody waits for it: it also gives the disk back what was erased, before
+    /// there is so much of it that this takes for ever.
+    pub fn tidy(&self) -> Result<()> {
+        if self.wrote.get().is_some() { Db::open(&self.path, LOG)?.tidy() } else { Ok(()) }
+    }
+
     /// Keeps a few connections for the next readers, and closes the others.
     fn give_back(&self, db: Db) {
         let mut readers = self.readers.lock();
@@ -164,15 +182,8 @@ fn checkpoint(db: &Db, log: &Path, written: &mpsc::Receiver<()>) {
             Err(RecvTimeoutError::Disconnected) => return,
         }
         since = None;
-        loop {
-            match db.tidy() {
-                Ok(true) => thread::sleep(PAUSE),
-                Ok(false) => break,
-                Err(error) => {
-                    log!("journal: could not move the log into the file: {error:?}");
-                    break;
-                }
-            }
+        if let Err(error) = db.tidy() {
+            log!("journal: could not move the log into the file: {error:?}");
         }
     }
 }
@@ -232,16 +243,20 @@ impl Db {
         })
     }
 
-    /// Moves the log into the file, and gives the disk back a piece of what that does not use. Whether there may be more.
-    fn tidy(&self) -> Result<bool> {
+    /// Moves the log into the file, and gives the disk back what that does not use.
+    fn tidy(&self) -> Result<()> {
         self.checkpoint()?;
         if self.shrink()? {
-            return Ok(true);
+            while self.shrink()? {
+                if self.logged()? > FULL {
+                    self.checkpoint()?;
+                }
+            }
+            self.checkpoint()?;
         }
         // The first change after that waits for the disk, as it begins the log again. It would be that of a person who
         // comes back to Boite, so here is one, which changes nothing.
-        self.0.execute_batch("PRAGMA application_id = 0")?;
-        Ok(false)
+        Ok(self.0.execute_batch("PRAGMA application_id = 0")?)
     }
 
     fn checkpoint(&self) -> Result<()> {
@@ -253,15 +268,21 @@ impl Db {
         Ok(self.0.query_row("PRAGMA wal_checkpoint(NOOP)", [], |row| row.get(1))?)
     }
 
-    /// Gives the disk back a piece of what the file does not use. Whether it could.
+    /// Gives the disk back a piece of what the file does not use, then leaves the journal to others for as long as it
+    /// took. Whether it could.
     fn shrink(&self) -> Result<bool> {
         let unused = || self.one::<i64>("PRAGMA freelist_count", []).map(Option::unwrap_or_default);
         let before = unused()?;
-        let more = (before - SPARE).min(PIECE);
-        if more > 0 {
-            // A page for each row that is asked for.
-            self.all(&format!("PRAGMA incremental_vacuum({more})"), [], |_| Ok(()))?;
+        if before <= SPARE {
+            return Ok(false);
         }
+        let since = Instant::now();
+        let mut pages = self.0.prepare(&format!("PRAGMA incremental_vacuum({})", before - SPARE))?;
+        let mut page = pages.query([])?;
+        // One for each row that is asked for. What went back by then has, whether or not more is.
+        while page.next()?.is_some() && since.elapsed() < PIECE {}
+        drop(page);
+        thread::sleep(since.elapsed());
         Ok(unused()? < before)
     }
 
@@ -398,7 +419,7 @@ mod tests {
         let write = |id: &str| store.writer.lock().0.execute("INSERT INTO documents VALUES (?1, '{}')", [id]).unwrap();
         write("one");
         let first = begun();
-        assert!(!Db::open(&store.path, LOG).unwrap().tidy().unwrap());
+        Db::open(&store.path, LOG).unwrap().tidy().unwrap();
         let rested = begun();
         write("two");
         assert_eq!((rested != first, begun()), (true, rested));
@@ -420,12 +441,15 @@ mod tests {
         let bytes = || fs::metadata(&path).unwrap().len() as i64;
         let whole = bytes();
         writer.0.execute("DELETE FROM documents", []).unwrap();
-        while writer.shrink().unwrap() {}
-        writer.checkpoint().unwrap();
-        assert!(whole > 3 * SPARE * 4096 / 2 && bytes() < SPARE * 4096 * 11 / 10, "from {whole} to {}", bytes());
         drop(writer);
+        // Kept, without the thread that does the same.
+        store.wrote.set(mpsc::sync_channel(1).0).unwrap();
+        store.flush().unwrap();
+        assert_eq!(bytes(), whole, "somebody may wait for a flush");
+        store.tidy().unwrap();
+        assert!(whole > 3 * SPARE * 4096 / 2 && bytes() < SPARE * 4096 * 11 / 10, "from {whole} to {}", bytes());
         drop(store);
-        fs::remove_dir_all(folder).unwrap();
+        remove(&folder);
     }
 
     /// Where the log stands: which one it is, and how far the file followed it.
@@ -454,13 +478,18 @@ mod tests {
         let since = Instant::now();
         while stands(&folder).0 == first.0 {
             assert!(since.elapsed() < MOVES / 2, "a long log stays");
-            thread::sleep(PAUSE);
+            thread::sleep(PIECE);
         }
         drop(store);
-        // Its thread may still have the file open, which Windows does not remove then.
-        while let Err(error) = fs::remove_dir_all(&folder) {
+        remove(&folder);
+    }
+
+    /// The thread of a journal that was kept may still have it open, which Windows does not remove then.
+    fn remove(folder: &Path) {
+        let since = Instant::now();
+        while let Err(error) = fs::remove_dir_all(folder) {
             assert!(since.elapsed() < MOVES, "{error}");
-            thread::sleep(PAUSE);
+            thread::sleep(PIECE);
         }
     }
 

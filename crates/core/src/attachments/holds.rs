@@ -105,14 +105,22 @@ pub(super) fn await_prompt(tx: &mut Tx, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Something no longer holds these files. Those that nothing else does leave.
+/// Something no longer holds these files. Those that nothing else does leave, once a power cut cannot bring back what
+/// named them.
 pub fn let_go(tx: &mut Tx, files: Vec<String>) -> Result<()> {
+    let unused = "DELETE FROM files WHERE id = ?1 AND until IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM holds WHERE file = files.id)";
+    let mut left = vec![];
     for id in files {
-        let unused = "DELETE FROM files WHERE id = ?1 AND until IS NULL
-                      AND NOT EXISTS (SELECT 1 FROM holds WHERE file = files.id)";
         if tx.execute(unused, [&id])? > 0 {
-            tx.then(move |app| erase(app, &id));
+            left.push(id);
         }
+    }
+    if !left.is_empty() {
+        tx.then(move |app| match app.store.make_sure() {
+            Ok(()) => left.iter().for_each(|id| erase(app, id)),
+            Err(error) => log!("files: {} stay on the disk: {error:?}", left.len()),
+        });
     }
     Ok(())
 }
