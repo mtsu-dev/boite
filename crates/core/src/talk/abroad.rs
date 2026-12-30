@@ -1,7 +1,7 @@
 //! The conversations of the other machines, of the group or linked: who is found there, and what an agent reads of them. The
 //! letters that go between are in [`mail`](super::mail).
 
-use super::{config, directory, name_us, out_of_reach, reach, read};
+use super::{config, directory, is_found, name_us, out_of_reach, reach, read};
 use crate::{
     App, contacts,
     error::{Error, Result, refuse},
@@ -32,6 +32,9 @@ pub const TITLE: usize = 200;
 #[derive(Serialize, Deserialize)]
 pub struct Words {
     words: Vec<String>,
+    /// Whether whoever asks knows of those that were put away. A core that does not would write to them.
+    #[serde(default)]
+    away: bool,
 }
 
 /// An address as this core writes it, where it may have been given its own name.
@@ -187,12 +190,13 @@ pub async fn search(Ctx { app, .. }: Ctx, SearchParams { thread_id, query }: Sea
     if own.0 || own.1.mode == Mode::Off {
         return Ok(Matches { matches: vec![], unavailable: vec![] });
     }
-    let asked = everywhere::<ask::Search>(app, machines, Words { words: words.clone() });
+    let asked = everywhere::<ask::Search>(app, machines, Words { words: words.clone(), away: true });
     let ((found, mut unavailable), others) = tokio::join!(asked, contacts::search(app, thread_id, &words));
     let others = others?;
     let ((still, may), mut matches) = app.read(|view| {
         let still = still(view, thread_id, own.1.remote)?;
-        Ok((still, directory::find(view, directory::reachable(view, thread_id)?, &words, &directory::Chat::Open)?))
+        let (near, reached) = (directory::reachable(view, thread_id)?, directory::reached(view, thread_id)?);
+        Ok((still, directory::find_all(view, near, &words, reached, |thread| is_found(view, thread_id, thread))?))
     })?;
     matches.iter_mut().for_each(|Match { contact, .. }| name_us(app, &mut contact.core_id, &mut contact.machine));
     for (from, all) in left(found, &still) {
@@ -241,13 +245,19 @@ pub async fn listed(app: &'static App, _: Member, _: Empty) -> Result<Vec<Contac
     Ok(app.read(|view| open(view))?.into_iter().map(|one| ours(app, one)).collect())
 }
 
-pub async fn searched(app: &'static App, from: Member, Words { words }: Words) -> Result<Vec<Match>> {
+pub async fn searched(app: &'static App, from: Member, Words { words, away }: Words) -> Result<Vec<Match>> {
     let words = directory::words(&words.join(" "))?;
     let found = app.read(|view| {
-        let mut found = directory::find(view, open(view)?, &words, &directory::Chat::Open)?;
-        if !links::may_read(view, app, &from.card.core_id)? {
-            found.retain(|one| !one.matched.iter().any(|field| field == "chat"));
+        let machine = &from.card.core_id;
+        let may_read = links::may_read(view, app, machine)?;
+        if may_read && away {
+            let all = directory::Reached { near: None, is_wide: true };
+            return directory::find_all(view, open(view)?, &words, all, |thread| {
+                Ok(refusal(view, thread, machine)?.is_none())
+            });
         }
+        let mut found = directory::find(view, open(view)?, &words, &directory::Chat::Open)?;
+        found.retain(|one| may_read || !one.matched.iter().any(|field| field == "chat"));
         Ok(found)
     })?;
     Ok(directory::best(found).into_iter().map(|one| Match { contact: ours(app, one.contact), ..one }).collect())
@@ -262,13 +272,14 @@ pub async fn shown(app: &'static App, from: Member, asked: read::Query) -> Resul
                  destination"
             );
         }
-        let thread = asked.thread_id.thread().map(|id| view.find::<Thread>(id)).transpose()?.flatten();
-        let thread = thread.map(|thread| Thread { archived: false, ..thread });
-        let thread = match thread {
-            Some(thread) if refusal(view, &thread, &from.card.core_id)?.is_none() => thread,
+        let thread = asked.thread_id.thread().map(|id| directory::anywhere(view, id)).transpose()?.flatten();
+        let thread = thread.map(|(thread, away)| (Thread { archived: false, ..thread }, away));
+        let (thread, away) = match thread {
+            Some((thread, away)) if refusal(view, &thread, &from.card.core_id)?.is_none() => (thread, away),
             _ => refuse!("read.threadId: not a thread open to other machines"),
         };
-        let contact = ours(app, directory::contact(view, &thread, config(view, thread.id)?)?);
+        let contact = Contact { away, ..directory::contact(view, &thread, config(view, thread.id)?)? };
+        let contact = ours(app, contact);
         read::transcript(view, contact, &asked.page, |text| text)
     })
 }

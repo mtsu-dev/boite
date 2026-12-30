@@ -31,7 +31,7 @@ async fn two_without_a_project_find_each_other_only_across_projects() {
     holds(&told, &["no reachable thread matches", &unknown, &refused]);
     let is_listed = |told: &str| told.lines().any(|line| line.starts_with(&other.to_string()));
     assert!(!is_listed(&told), "{told}");
-    assert_eq!(told.matches(&unknown).count(), 2, "{told}");
+    assert_eq!((told.matches(&refused).count(), told.matches(&unknown).count()), (2, 1), "{told}");
     assert!(!told.contains("The tray is grey"), "{told}");
 
     // A letter goes to whoever has the address.

@@ -235,8 +235,20 @@ pub struct Contact {
     /// A letter brings the project back.
     #[serde(default)]
     pub project_archived: bool,
+    /// Why it only is to be read: it takes no letter.
+    #[serde(default, skip_serializing_if = "none")]
+    pub away: Option<Away>,
     #[serde(default)]
     pub paused: bool,
+}
+
+/// How a conversation was put away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Away {
+    Done,
+    Archived,
+    Deleted,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

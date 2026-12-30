@@ -74,6 +74,7 @@ fn met(machine: String, there: Correspondent, active_at: Time) -> Contact {
         active_at: Some(active_at),
         last_completed_at: None,
         project_archived: false,
+        away: None,
         paused: false,
         shared_thread: None,
     }
