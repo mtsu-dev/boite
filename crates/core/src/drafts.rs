@@ -12,7 +12,7 @@ mod terminal;
 
 pub use given::{let_go_of, taken, untell};
 pub use launch::{back, start};
-pub use queue::{is_due, join, next, pause, waits};
+pub use queue::{is_due, join, may_join, next, pause, waits};
 
 use crate::{
     App,
@@ -165,12 +165,14 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
                 queue::leave(tx, thread)?;
             } else if !now {
                 queue::catch_up(tx, thread)?;
+                turns::review(tx, thread);
             }
         }
         (Section::Inputs, Ok(thread)) if before.as_ref().is_some_and(|before| !before.input.queued.is_empty()) => {
             if !waits(tx, thread)? {
                 team::unfollowed(tx, thread)?;
             }
+            turns::review(tx, thread);
         }
         // One that is on its way already has nothing to be told.
         (Section::Drafts, _) if head != queue::head(before.as_ref()).map(|first| &first.id) => {

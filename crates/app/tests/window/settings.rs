@@ -152,6 +152,12 @@ fn a_person_finds_a_setting() {
     window.page("General");
     let field = "Search settings";
     window.until(field, |window| window.query_by_role_and_label(Role::TextInput, field).is_some());
+    // By what comes of one of its choices too.
+    window.harness.get_by_role_and_label(Role::TextInput, field).focus();
+    window.harness.get_by_role_and_label(Role::TextInput, field).type_text("restored erased");
+    window.harness.step();
+    window.click("Keep conversations");
+    window.see("A done conversation is deleted after 30 days, can be restored for 30 more, then is erased.");
     window.harness.get_by_role_and_label(Role::TextInput, field).focus();
     window.harness.get_by_role_and_label(Role::TextInput, field).type_text("prompt cache warm");
     window.harness.step();

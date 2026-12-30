@@ -146,8 +146,8 @@ ${PLUGIN_HELP}
   todo claim <id>                mark a card finished, awaiting the user
   report <title>                 report an incident
   incidents [action]             list or update
-  threads find <words>           locate threads by words of their chat, title,
-                                 project, branch or model
+  threads find <words>           by chat, title, project, branch, model,
+                                 even done, archived or deleted
   threads read <thread>          its conversation (--last <n>, --before <ms>; --entry <id> --offset <n>: the rest of a cut entry; --entry <id> --tool <id> [--offset <n>]: your own thread's tool output)
   send <to> <text>               write to a thread or your parent, steer a subagent
                                  or answer a message id. --wait waits for a coordination

@@ -32,16 +32,14 @@ export const TRANSCRIPT_MODES: readonly TranscriptMode[] = ['delete', 'classic',
 export const TRANSCRIPT_POLICY_FIELDS: readonly (keyof TranscriptPolicy)[] = ['idleCompactDays', 'deletedCompactDays', 'deletedEraseDays', 'imagesEraseDays'];
 export const TRANSCRIPT_DAYS_MAX = 3650;
 
-/** The setting: a mode, and the delays of Custom, kept when another mode is picked. */
+/**
+ * What `Settings.conversationStorage` replaced, still kept beside it: a mode,
+ * and the delays of Custom, kept when another mode is picked.
+ */
 export interface TranscriptStorage {
   mode: TranscriptMode;
   custom?: TranscriptPolicy;
-  /**
-   * The daily pass also compacts the sessions no conversation names, once
-   * nothing wrote to them for seven days, in the agents' own folders
-   * (`~/.claude`, `~/.codex`) too. Behind `features.unlinkedSessions`; missing
-   * means no, since a session started in a terminal no longer resumes there.
-   */
+  /** No longer read: an older version also compacted the sessions no conversation names. */
   unlinked?: boolean;
 }
 
@@ -60,41 +58,6 @@ export function transcriptPolicyValid(value: unknown): value is TranscriptPolicy
   const fields = value as Record<string, unknown>;
   return Object.keys(fields).every(key => (TRANSCRIPT_POLICY_FIELDS as readonly string[]).includes(key))
     && TRANSCRIPT_POLICY_FIELDS.every(key => fields[key] === null || (typeof fields[key] === 'number' && Number.isInteger(fields[key]) && fields[key] >= 0 && fields[key] <= TRANSCRIPT_DAYS_MAX));
-}
-
-/** One step of a preview: how many conversations it takes now, and the bytes they hold on disk. */
-export interface TranscriptStep {
-  threads: number;
-  bytes: number;
-}
-
-/**
- * What applying a policy would do right now, computed without changing
- * anything. `freedBytes` is an estimate: what erasing frees is exact, what
- * compacting keeps is `keptRatio` of the bytes read, measured on a sample of
- * this machine's own transcripts (null when there was none to sample).
- */
-export interface TranscriptPreview {
-  policy: TranscriptPolicy;
-  /** Provider transcripts and the archive, as files on disk. */
-  totalBytes: number;
-  archiveBytes: number;
-  compact: TranscriptStep;
-  erase: TranscriptStep;
-  /** Images of compacted conversations due to go. */
-  images: { count: number; bytes: number };
-  freedBytes: number;
-  keptRatio: number | null;
-  /**
-   * Provider sessions on disk that no conversation names: `transcripts.compactUnlinked` archives them. Those in the
-   * agents' own folders are among them once `TranscriptStorage.unlinked` is on.
-   */
-  unlinked: { sessions: number; bytes: number };
-  /**
-   * What the daily pass would compact today with `TranscriptStorage.unlinked` on, the agents' own folders included:
-   * known before a person turns it on. `freedBytes` is an estimate. Missing from a core without `features.unlinkedSessions`.
-   */
-  automatic?: { sessions: number; freedBytes: number };
 }
 
 /** The pass that applies the policy: what it did since the core started. */
@@ -144,10 +107,7 @@ export const TRANSCRIPT_READ_MAX_RECORDS = 500;
 export const TRANSCRIPT_READ_MAX_BYTES = 262_144;
 
 export interface TranscriptsRpcMethods {
-  'transcripts.preview': { params: { policy: TranscriptPolicy }; result: TranscriptPreview };
   'transcripts.progress': { params: Record<string, never>; result: TranscriptProgress };
-  /** Archives the provider sessions no conversation names, idle for `days`; never erases one. */
-  'transcripts.compactUnlinked': { params: { days: number }; result: TranscriptProgress };
   /**
    * Archived conversations, newest first, optionally those whose title or
    * folder holds `query`. In the three reads below `threadId` is the calling

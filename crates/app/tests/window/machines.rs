@@ -7,7 +7,7 @@ use super::{
     told::Desk,
     unlost::types,
 };
-use api::{Empty, devices, group};
+use api::{Empty, ThreadId, devices, group, threads::Archive};
 use app::notices::Heard;
 use client::Client;
 use egui::{Key, Modifiers, accesskit::Role};
@@ -166,6 +166,49 @@ fn a_person_goes_to_a_conversation_of_another_machine_and_back() {
         assert_eq!(fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600);
     }
     assert!(!desk.shown().is_empty() && !format!("{:?}", desk.shown()).contains(&fs::read_to_string(key).unwrap()));
+}
+
+/// What names a conversation says nothing of the machine it is on: a card that a turn failed, a link in an answer.
+#[test]
+fn a_conversation_opens_on_the_machine_that_has_it() {
+    let Some(core) = Core::paced("whose", 0) else { return };
+    let Some(other) = Core::paced("whose-other", 0) else { return };
+    core.joins(&other);
+    let there = other.conversation("Garden", "The roses of the other machine");
+    other.rests(there);
+    let (away, gone) = (other.conversation("Attic", "What was put away there"), ThreadId::new());
+    other.rests(away);
+    other.does::<Archive>(json!({ "threadId": away, "archived": true }));
+    core.rests(
+        core.conversation("Here", &format!("[Over there]({there}), [in the attic]({away}) or [nowhere]({gone})")),
+    );
+    let mut window = core.window();
+    window.click("Here");
+    window.see("Over there");
+    window.see("Garden");
+    other.conversation("Breaks", "/fail The oven is cold");
+    window.click("Open conversation");
+    window.gone("Open conversation");
+    window.see("The oven is cold");
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+    window.follow("Over there");
+    window.see("The roses of the other machine");
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+    // The list has none of what was put away: that machine is asked.
+    window.follow("in the attic");
+    window.see("What was put away there");
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+
+    // One that no machine has says so, and does not look as if it was still to come.
+    window.follow("nowhere");
+    for _ in 0..2 {
+        window.see("This conversation did not open");
+        window.see("It is no longer on this machine.");
+        assert!(window.harness.query_by_label_contains("unknown thread").is_none(), "it is said once, in words");
+        window.click("Retry");
+    }
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+    window.see("Over there");
 }
 
 #[test]

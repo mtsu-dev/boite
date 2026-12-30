@@ -63,11 +63,11 @@ export function standsAlone(part: ToolPart, groupChanges: boolean): boolean {
 }
 
 /**
- * Whether a reasoning step has anything to show: its words, a running clock, or
- * at least a whole second spent. An empty step that took no time is noise.
+ * Whether a reasoning step has anything to show: its words, the title left of
+ * those Boite no longer keeps, a running clock, or at least a whole second spent. An empty step that took no time is noise.
  */
 export function thinkingShown(part: ThinkingStep, live: boolean): boolean {
-  if (live || part.text.trim() !== '') return true;
+  if (live || part.text.trim() !== '' || part.title) return true;
   return part.startedAt !== undefined && part.finishedAt != null && part.finishedAt - part.startedAt >= 1000;
 }
 

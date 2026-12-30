@@ -30,7 +30,7 @@ use crate::{
 use api::{
     MessageId,
     composer::{Asset, AssetGet},
-    messages::{Outline, Part},
+    messages::{Artifact, File, Image, Outline, Part},
 };
 use egui::{
     Color32, Context, CornerRadius, CursorIcon, Event, EventFilter, Id, Key, Modal, Modifiers, Pos2, Rect, Response,
@@ -492,6 +492,13 @@ fn gallery(open: &Conversation) -> Vec<(Seen, String)> {
             return None;
         }
         let name = match of {
+            Part::Image(Image { outline, .. })
+            | Part::File(File { outline, .. })
+            | Part::Artifact(Artifact { outline, .. })
+                if outline.gone.is_some() =>
+            {
+                return None;
+            }
             Part::Artifact(file) if file.mime_type.starts_with("video/") => {
                 return Some((filmed((message, part), &file.name, &file.outline), file.name.clone()));
             }

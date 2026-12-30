@@ -5,6 +5,7 @@ mod answers;
 mod asks;
 mod changes;
 mod fits;
+mod room;
 mod starts;
 mod steps;
 mod words;

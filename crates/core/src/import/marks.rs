@@ -21,6 +21,8 @@ pub const ASLEEP: Time = Time(1);
 /// The same of one whose words are here, and that nobody had on the list when they came: what was kept beside it comes
 /// [with its row](super::trash::wake).
 pub const WORDS: Time = Time(2);
+/// Whether a mark is one of these three, in a statement: what was kept beside the conversation is not here.
+pub const IN_PARTS: &str = "data IN ('0', '1', '2')";
 
 /// The document that says up to when something came in.
 pub fn mark(what: impl Display) -> String {

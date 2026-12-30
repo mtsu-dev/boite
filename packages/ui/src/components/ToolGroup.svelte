@@ -109,10 +109,10 @@
   let said = $derived(verdict ? verdictSaid(verdict) : null);
   let issueLabel = $derived(fill(issues === 1 ? strings.chat.toolIssueOne : strings.chat.toolIssueMany, { count: String(issues) }));
   // Live, the thought being written; otherwise the last one that has words.
-  let thought = $derived(thinking ? parts.at(-1) as ThinkingStep : parts.findLast((part): part is ThinkingStep => part.type === 'thinking' && part.text.trim() !== ''));
+  let thought = $derived(thinking ? parts.at(-1) as ThinkingStep : parts.findLast((part): part is ThinkingStep => part.type === 'thinking' && (part.text.trim() !== '' || !!part.title)));
   // A text that does not extend the last one starts the scan over: another thought needs no reset.
   const titles = new ThoughtTitleScan();
-  let label = $derived(running ? liveLabel(running) : thinking || tools.length === 0 ? (thought?.textDeferred ? thought.title : titles.title(thought?.text ?? '')) ?? strings.chat.thinking : agentSummary(tools) ?? runSummary(tools));
+  let label = $derived(running ? liveLabel(running) : thinking || tools.length === 0 ? thought?.title ?? titles.title(thought?.text ?? '') ?? strings.chat.thinking : agentSummary(tools) ?? runSummary(tools));
   let Glyph = $derived(running ? ICONS[familyOf(running)] : thinking || tools.length === 0 ? Brain : ICONS[familyOf(tools.at(-1)!)]);
   let busy = $derived(tools.some((part) => isBackground(part.toolId)));
 
@@ -164,6 +164,7 @@
       outputDeferred={part.outputDeferred ?? false}
       inputDeferred={part.inputDeferred ?? false}
       documentsDeferred={part.documentsDeferred ?? false}
+      gone={part.gone}
       loadOutput={loadOutput ? () => loadOutput!(part.toolId) : undefined}
       acquireOutput={acquireOutput ? () => acquireOutput!(part.toolId) : undefined}
       status={part.status}

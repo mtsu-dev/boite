@@ -80,6 +80,23 @@ pub trait Codec: Send {
         Some(true)
     }
 
+    /// Whether it asks before each call that may change a file. Its prompt need not wait for the copy of the files then.
+    fn asks_first(&self) -> bool {
+        false
+    }
+
+    /// The copy is still being made: these calls wait until they are [let go](Self::frees_calls).
+    fn holds_calls(&mut self) {}
+
+    /// Whether they wait, or would.
+    fn is_holding(&self) -> bool {
+        false
+    }
+
+    fn frees_calls(&mut self, out: &mut Out) {
+        let _ = out;
+    }
+
     /// Whether the agent hears a [`Command::Interrupt`] now. One that does not is ended instead.
     fn hears(&self) -> bool {
         true
@@ -131,6 +148,11 @@ pub trait Codec: Send {
         None
     }
 
+    /// Distinguishes what [waits](Codec::waits) is waiting for so a new wait gets a fresh deadline.
+    fn wait_kind(&self) -> u64 {
+        0
+    }
+
     fn woken(&mut self, out: &mut Out) {
         let _ = out;
     }
@@ -149,6 +171,12 @@ pub trait Codec: Send {
     /// middle of something. Only for one that does not [steer](Codec::steers).
     fn yields(&mut self, out: &mut Out) {
         let _ = out;
+    }
+
+    /// Whether a message waits in the composer for this turn, and whether the thread waits on a person outside the codec,
+    /// before the agent is [between](Self::is_between) two requests.
+    fn makes_room(&mut self, waiting: bool, asked: bool, out: &mut Out) {
+        let _ = (waiting, asked, out);
     }
 
     /// Whether the agent may have something scheduled in its process that it has not listed yet. It is kept until it has.

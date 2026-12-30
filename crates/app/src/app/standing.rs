@@ -105,9 +105,12 @@ impl App {
     }
 
     pub(super) fn stood_open(&mut self, ctx: &Context, mut open: Box<crate::store::Conversation>) {
-        let is_late = self.store.open.as_ref().is_some_and(|known| known.thread == open.thread);
+        let is_known = self.store.open.as_ref().is_some_and(|known| known.thread == open.thread);
+        let is_late = is_known || self.timeline.refused.as_ref().is_some_and(|(refused, _)| *refused == open.thread);
         if self.shown == Shown::Thread(open.thread) && !is_late {
             open.shapes = pictures::sizes(ctx);
+            // Nobody says what the other prompts are.
+            open.prompts = (!self.store.connected).then(Vec::new);
             self.store.open(*open);
             self.timeline.reopened();
         }

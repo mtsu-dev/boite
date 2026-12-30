@@ -7,13 +7,14 @@ pub mod archived;
 mod brain;
 pub mod browser;
 mod buttons;
+pub mod changes;
 pub mod colours;
 mod compaction;
 mod dexter;
 mod diagnostics;
 mod extensions;
 mod fonts;
-mod found;
+pub mod found;
 mod halves;
 mod home;
 mod hooks;
@@ -24,7 +25,7 @@ pub mod limits;
 mod lines;
 pub mod machines;
 pub mod mcp;
-mod names;
+pub mod names;
 pub mod others;
 pub mod policy;
 mod reach;
@@ -39,7 +40,6 @@ pub mod table;
 mod tasks;
 mod telemetry;
 mod titles;
-mod transcripts;
 mod unlisted;
 pub mod usage;
 pub mod versions;
@@ -57,7 +57,7 @@ use crate::{
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
     updates,
 };
-use api::{Empty, devices, installs, update};
+use api::{Empty, devices, installs, plugins::InspectParams, update};
 use egui::{Context, Frame, Id, Key, Margin, Rect, ScrollArea, Sense, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2};
 use found::PLACES;
 use lines::CARDS;
@@ -244,7 +244,7 @@ impl Page {
     }
 
     /// Whether this window has it: some belong to the one that a machine is of.
-    fn is_there(self, view: &View) -> bool {
+    pub fn is_there(self, view: &View) -> bool {
         let is_owned = matches!(
             self,
             Self::Worktrees
@@ -270,7 +270,6 @@ impl Page {
             Self::Experiments => vec![Ask::learn::<api::desktop::PointerKey>(Default::default())],
             Self::General => vec![
                 Ask::learn::<api::telemetry::Get>(Empty {}),
-                Ask::learn::<api::transcripts::Read>(Empty {}),
                 #[cfg(target_arch = "wasm32")]
                 Ask::learn::<api::push::Status>(Empty {}),
             ],
@@ -398,6 +397,11 @@ impl Pages {
         self.sought.clear();
     }
 
+    /// The page of the extensions is to show this one.
+    pub fn previews(&mut self, wanted: InspectParams) {
+        self.extensions.wanted = Some(wanted);
+    }
+
     /// The settings open to be looked through: the keyboard is in the field then.
     pub fn open(&mut self, ctx: &Context) {
         self.found(None);
@@ -469,7 +473,7 @@ impl Pages {
                 Page::Mcp => self.servers.show(form),
                 Page::Extensions => self.extensions.show(form),
                 Page::Voice => self.voice.show(form),
-                Page::Machines if self.machines.is_on_updates(form, goal.is_some()) => {
+                Page::Machines if self.machines.is_on_updates(form, goal) => {
                     others::above(form, page);
                     return updates::each::show(form);
                 }

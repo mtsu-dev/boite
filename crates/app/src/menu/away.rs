@@ -69,7 +69,7 @@ fn blocks(view: &View, thread: &Thread) -> Option<Text> {
 /// Where one that is done goes, and for how long.
 pub fn kept(view: &View) -> String {
     let words = view.set.words;
-    let kept = words.after(days(view.store, "threadDoneRetentionDays", 3), DONE, DONE_DAY);
+    let kept = words.after(days(view.store, "threadDoneRetentionDays", 30), DONE, DONE_DAY);
     kept.unwrap_or_else(|| words.say(DONE_FOR_GOOD).into())
 }
 

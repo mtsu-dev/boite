@@ -13,7 +13,7 @@ use api::{
     residents::View,
     talk::Get,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
     sync::{Arc, Mutex},
@@ -279,7 +279,8 @@ impl Drop for Still {
     }
 }
 
-/// Ada answers once her other machine did. She changes her mind meanwhile, and Bob is done with a work of his own.
+/// Ada answers once her other machine did. She changes her mind meanwhile, and Bob puts away a work of his own, which is
+/// still found as that.
 #[cfg(unix)]
 #[tokio::test]
 async fn what_is_closed_while_an_answer_is_made_is_not_in_it() {
@@ -321,9 +322,11 @@ async fn what_is_closed_while_an_answer_is_made_is_not_in_it() {
         bob.core().call::<Archive>(ArchiveParams { thread_id: other, archived: None, only_if_idle: false }).await;
         drop(still);
     });
-    let (found, [there, closed, done]) =
-        (found["matches"].to_string(), [barn.thread, ada.thread, other].map(|id| id.to_string()));
-    assert!(found.contains(&there) && !found.contains(&closed) && !found.contains(&done), "{found}");
+    // One of her other machine has more behind its id.
+    let is_of = |one: &Value, id: api::ThreadId| one["threadId"].as_str().unwrap().starts_with(&id.to_string());
+    let of = |id: api::ThreadId| found["matches"].as_array().unwrap().iter().find(|one| is_of(one, id));
+    assert!(of(barn.thread).is_some() && of(ada.thread).is_none(), "{found}");
+    assert_eq!(of(other).unwrap()["away"], "archived");
 
     let (still, before) = (Still::new(barn.core()), road.times(ASK));
     let (found, ()) = tokio::join!(list(&bob), async {

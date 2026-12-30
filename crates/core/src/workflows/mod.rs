@@ -232,7 +232,7 @@ pub fn news(tx: &mut Tx, root: ThreadId) -> Result<Option<(String, String)>> {
 
 /// A core starts. Its runs go on, unless somebody closed the last one or it was long ago.
 pub fn recover(tx: &mut Tx, closed: bool, old: Time) -> Result<()> {
-    for run in tx.rows::<Run>("WHERE state = 'running'", [])? {
+    for run in tx.rows::<Run>("INDEXED BY workflows_running WHERE state = 'running'", [])? {
         let recent = "SELECT 1 FROM runs JOIN threads ON threads.id = runs.id
                        WHERE parent = ?1 AND runs.data ->> 'seen' > ?2 LIMIT 1";
         let is_recent = run.updated_at > old || tx.one::<i64>(recent, (run.root_thread_id, old))?.is_some();

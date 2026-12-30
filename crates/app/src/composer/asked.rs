@@ -213,6 +213,11 @@ impl Composer {
         self.asked.goes(asked)
     }
 
+    /// Whether the answer to a question is on its way.
+    pub fn has_answer(&self, asked: QuestionId) -> bool {
+        self.asked.is_going(asked)
+    }
+
     /// The core did not take an answer, whose words come back where they were written.
     pub fn not_answered(&mut self, asked: QuestionId, given: Option<(Shown, Queued)>) {
         self.asked.refused(given.as_ref().and_then(|(shown, _)| shown.thread()), asked);

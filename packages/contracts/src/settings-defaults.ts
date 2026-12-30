@@ -4,6 +4,7 @@ import { DEFAULT_AUTO_COMPACT } from './settings-validation';
 /** A fresh set of the defaults shared by the persisted and in-memory cores. */
 export function defaultSettings(): Settings {
   return {
+    conversationStorage: 'thirty-days',
     threadDoneRetentionDays: DEFAULT_THREAD_DONE_RETENTION_DAYS,
     threadDeletionRetentionDays: DEFAULT_THREAD_DELETION_RETENTION_DAYS,
     worktreeStorage: { mode: 'project', directory: null },

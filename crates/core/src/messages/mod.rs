@@ -31,8 +31,9 @@ use api::{
     Json, MessageId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
     messages::{
-        Attachment, Completed, File, Head, Image, Kind, List, Message, MessageState, Outline, Part, PartParams, Role,
-        Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer, ToolPart,
+        Attachment, Completed, File, Head, Image, Kind, List, Message, MessageState, Outline, Part, PartParams,
+        Prompts, PromptsAnswer, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput,
+        ToolOutputAnswer, ToolPart,
     },
     turns::{Operation, Turn},
 };
@@ -42,6 +43,7 @@ use serde_json::{Value, json};
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(|view, asked| pages::asked(view, &asked));
+    routes.read::<Prompts>(|view, asked| Ok(PromptsAnswer { prompts: pages::starts(view, asked.thread_id)? }));
     routes.read::<ToolPart>(|view, asked| {
         let part = match shown::call(view, &asked)? {
             Part::Tool(tool) if asked.diffs_only => Part::Tool(diffs::only(tool)),
@@ -58,6 +60,9 @@ pub fn routes(routes: &mut Routes) {
         _ => Err(Error::Gone("There is no reasoning there.".into(), json!({ "says": "part-reasoning" }))),
     });
 }
+
+/// What an agent reads in the place of what a call gave, once it is [gone](api::messages::Gone).
+pub const GONE: &str = "[Boite no longer keeps the details of this step.]";
 
 /// Where a part is: the place of its message in the journal, then its own in the message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -424,6 +429,9 @@ fn sent_in(db: &Db, message: i64) -> Result<(Vec<Text>, Vec<Attachment>)> {
     let (mut said, mut attachments) = (vec![], vec![]);
     for index in 0..count {
         let (kind, mime_type, data, name) = match read(db, "message = ?1 AND idx = ?2", (message, index))? {
+            // Nobody can be given what is gone.
+            Part::Image(Image { outline: Outline { gone: Some(true), .. }, .. })
+            | Part::File(File { outline: Outline { gone: Some(true), .. }, .. }) => continue,
             Part::Image(Image { mime_type, data, alt, .. }) => (Kind::Image, mime_type, data, alt),
             Part::File(File { mime_type, data, name, .. }) => (Kind::File, mime_type, data, name),
             Part::Text(text) => {

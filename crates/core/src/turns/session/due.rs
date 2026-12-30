@@ -56,7 +56,13 @@ impl Agent {
         if self.closed {
             return Ok(());
         }
-        self.wake_at = self.codec.waits().map(|wait| self.wake_at.unwrap_or(now + wait));
+        self.wake_at = self.codec.waits().map(|wait| {
+            let kind = self.codec.wait_kind();
+            match self.wake_at {
+                Some((was, at)) if was == kind => (kind, at),
+                _ => (kind, now + wait),
+            }
+        });
         // A prompt waits for its word, or has a turn already.
         let is_unsure = self.codec.is_fit().is_none();
         let step = if is_unsure || self.run.turn.is_some() { self.codec.unanswered() } else { None };
@@ -114,7 +120,7 @@ impl Agent {
             (self.close_at, Due::Close),
             (gives_up, Due::GiveUp),
             (self.kill_at, Due::Kill),
-            (self.wake_at, Due::Wake),
+            (self.wake_at.map(|(_, at)| at), Due::Wake),
         ];
         let first = dues.into_iter().filter_map(|(at, due)| Some((at?, due))).min_by_key(|(at, _)| *at);
         first.unwrap_or((Instant::now() + Duration::from_secs(3600), Due::Nothing))

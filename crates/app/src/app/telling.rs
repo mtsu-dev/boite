@@ -74,8 +74,9 @@ impl App {
             Heard::Limit(alert) => self.notices.limit(on, &alert),
             Heard::Pressed((seat, to)) => {
                 self.hub.pressed = Some((Ok(seat), to, Instant::now()));
-                ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-                ctx.send_viewport_cmd(ViewportCommand::Focus);
+                // The person comes for that one: another that is open stays unread.
+                self.hidden &= (self.hub.seat, self.shown) == (seat, to);
+                self.appear(ctx);
                 self.follow_press();
             }
             #[cfg(target_arch = "wasm32")]
@@ -148,7 +149,7 @@ impl App {
         match line.thread_id {
             Some(thread) => {
                 let title = self.store.thread(thread).map_or("Boite", |thread| &thread.title).to_string();
-                self.store.problems.failed(thread, title);
+                self.store.problems.failed((self.hub.seat, thread), title);
             }
             None => self.store.problems.say(self.words.kept(&line.message)),
         }
@@ -201,7 +202,7 @@ impl App {
     /// Puts away what was there long enough, and what the person has in front of them.
     pub(super) fn expire(&mut self, ctx: &Context) {
         if let Some(thread) = self.faces(ctx) {
-            self.store.problems.seen(thread);
+            self.store.problems.seen((self.hub.seat, thread));
         }
         let Some((_, until, _)) = &self.offered else {
             return;

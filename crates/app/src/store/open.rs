@@ -10,7 +10,7 @@ use crate::{
 use api::{
     MessageId, RunId, ThreadId, TurnId,
     activity::{Activity, ActivityKind, Course, CourseStatus, Suggestion},
-    messages::{self, Head, MessageState, Part, Role},
+    messages::{self, Head, MessageState, Part, Prompt, Role},
     pulls::LinkedPullRequest,
     team::{Child, Native},
     threads::{BackgroundRecord, BackgroundTask, Command, Snapshot, Thread},
@@ -29,6 +29,8 @@ pub struct Conversation {
     pub messages: Vec<Message>,
     /// Where the page before these ends.
     pub before: Option<MessageId>,
+    /// The start of each prompt of all of it, once that was read: these may be only the last ones.
+    pub prompts: Option<Vec<Prompt>>,
     pub turns: Vec<Turn>,
     /// What its agent does when a prompt begins with `/` and one of these.
     pub commands: Vec<Command>,
@@ -126,6 +128,7 @@ impl From<Snapshot> for Conversation {
             thread: thread.id,
             messages: page(&shown.messages),
             before: shown.messages_before,
+            prompts: None,
             turns: shown.turns,
             commands: shown.commands,
             waits: false,
@@ -166,6 +169,7 @@ impl Conversation {
             thread,
             messages,
             before: None,
+            prompts: None,
             turns,
             commands: Vec::new(),
             waits: false,
@@ -203,6 +207,7 @@ impl Conversation {
                 older.turns.append(&mut self.turns);
                 (self.messages, self.turns, self.before) = (older.messages, older.turns, older.before);
             }
+            Said::Prompts(prompts) => self.prompts = prompts.or(self.prompts.take()).or(Some(Vec::new())),
             Said::Message(message) => {
                 self.taken = None;
                 self.touch();

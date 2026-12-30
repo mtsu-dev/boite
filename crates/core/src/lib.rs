@@ -405,6 +405,7 @@ impl App {
         let survivors = plugins::recover(self, survivors)?;
         let survivors = providers::updates::recover(self, survivors)?;
         asks::always::start(self)?;
+        settings::asked::start(self)?;
         root::start(self)?;
         protected::start(self);
         turns::recover(self, survivors)?;

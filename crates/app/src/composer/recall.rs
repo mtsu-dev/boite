@@ -18,7 +18,7 @@ use crate::{
 };
 use api::{
     MessageId, ThreadId, attachments,
-    messages::{Attachment, Kind, Part, PartParams, Role},
+    messages::{Attachment, File as FilePart, Image, Kind, Outline, Part, PartParams, Role},
     references::PreviewReference,
 };
 use egui::{Galley, Id, Key, Modifiers, Popup, Pos2, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
@@ -145,6 +145,9 @@ impl Composer {
         let mut files = Vec::new();
         for (part_index, part) in message.parts.iter().enumerate() {
             let (kind, mime_type, name) = match part {
+                // Nobody has it to send again.
+                Part::Image(Image { outline: Outline { gone: Some(_), .. }, .. })
+                | Part::File(FilePart { outline: Outline { gone: Some(_), .. }, .. }) => continue,
                 Part::Image(image) => (Kind::Image, image.mime_type.clone(), image.alt.clone()),
                 Part::File(file) => (Kind::File, file.mime_type.clone(), file.name.clone()),
                 _ => continue,

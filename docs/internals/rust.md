@@ -664,13 +664,27 @@ free. What the agent has to be told waits in the `commands` table (`tell`), and
 a bell wakes the task of that conversation (`turns/session.rs`). The task gives
 each command to the codec, commits what that changes, then writes to the agent.
 The other way, it reads what the agent wrote at most every 16 ms, has the codec
-turn the lines into events, and applies them in one change (`turns/run.rs`).
+turn the lines into events, and applies them in one change (`turns/run.rs`). What
+the agent asks of the core is read at once, since it does nothing until it has
+its answer.
 
 The prompt of a turn is held in `commands` until its folder is ready
 (`turns::prepare`): a worktree that went is checked out again from its branch,
 and `checkpoints` notes the files as they are. Sessions read the `ready` view,
-where nothing passes a held command, so a warm agent never works before the
-copy is made. One that is not there yet starts meanwhile (`ahead::expect`).
+where nothing passes a held command. An agent that is not there yet starts
+meanwhile (`ahead::expect`).
+
+One that asks before each call that may change a file (`Codec::asks_first`,
+Claude Code) has its prompt as soon as only the copy is missing. The document
+`copying/<thread>` names the turns that went ahead of theirs
+(`checkpoints::Copying`), and while there is one the calls of whichever agent the
+conversation has wait (`claude/gate.rs`): no call changes a file that was not
+copied. What runs without a call is not held: a command like `/compact` waits for
+the copy, as the prompts of the other agents do, but a hook of the person's own
+that writes files as it hears the prompt may be ahead of it. A turn that is over
+before its copy left the files as they are (`checkpoints::before`), and a rewind
+makes the copy that is missing first. A core that starts makes the copies the last
+one had not.
 
 The agent of a conversation on a screen is ready before its prompt
 (`turns/ahead.rs`), and takes it only if it was started with what that prompt
@@ -777,6 +791,11 @@ the row is written every two seconds while an answer grows.
   `root.rs` and shown by `asks/root.rs`. It is a permission like the others, but no
   mode and no `always` allows it: a person does, on its card. The end of the turn
   refuses it.
+- The card of a setting that an agent suggests is in the app
+  (`crates/app/src/asks/setting.rs`). It says its name and where it is in the words
+  of the pages (`names.rs` and `found.rs` in `crates/app/src/pages/`), so a setting
+  without a line there has no name on its card either. It sets the value as the page
+  does, and the core answers the card.
 - An answer goes to the command that waits for it (`boite ask --wait`,
   `asks/wait.rs`) or to the agent as a message, never to both. The command takes its
   place in the change that asks. What it did not take when it ends, because its time
@@ -811,6 +830,10 @@ steps of a turn, and `turn.step` each one as it starts and ends. What a call is
 for is read once, when it is written (`agents/src/deeds.rs`): most agents do
 nearly everything in a shell, so the programs of a command decide, not the name
 of the tool.
+
+A window opens a long conversation at its last messages. `messages.prompts` gives
+the first words of each prompt of all of it, so that the bars at its side are all
+there at once; a press on one reads the pages between, larger ones, and goes there.
 
 What the core asks a model for itself, a title or a side question, is no turn:
 `ask.rs` runs the agent's own program in an empty folder, with no tool and
@@ -1028,8 +1051,9 @@ merges.
   A folder in no repository has one of ours, in `<data>/copies`, which goes with
   the last conversation that used it.
 - The first command of a turn is `held` in the mailbox until its folder is there
-  (`worktrees::ready`) and its checkpoint is made (`checkpoints::before`). A core
-  that ends meanwhile starts both again.
+  (`worktrees::ready`) and its checkpoint is made (`checkpoints::before`), or only
+  being made for an agent that asks before each call. A core that ends meanwhile
+  starts both again.
 - A rewind takes the files back with the messages, all or none: one that changed
   since is a refusal, and a write that fails puts back what was written.
 - The turns of the Boite before have their copies as that one kept them: a list
@@ -1241,19 +1265,26 @@ signature of the archive makes any of it true (`sign.rs`).
 - `outside.rs` lists what the agents keep on the disk of conversations that no
   Boite holds, and brings one in as if it had been had here. Each agent's crate
   half reads its own files (`agents/src/<agent>/past.rs`), a line at a time.
-- `transcripts/` packs the files of old conversations, then erases them, as the
-  person chose. It looks once a day (`Timer::Pack`) and touches only the files of
-  one conversation at rest. A file leaves once its pack was read back and it did
-  not change since. Whoever has not chosen has no packs: these files go when a
-  deleted conversation is forgotten (`gone.rs`). Either way those of a session
-  that another conversation names stay, with the sessions that only its turns
-  name.
+- How long conversations stay is one choice, `conversationStorage`
+  (`settings/storage.rs`): `persistent` or `thirty-days`. The settings it took
+  the place of (`threadDoneRetentionDays`, `threadDeletionRetentionDays`,
+  `transcriptStorage`) are still answered, with what the choice does, for the
+  apps that read them. Whoever never chose has the choice nearest to those, which
+  erases nothing sooner than they did. The day a machine turns to thirty days is
+  kept (`documents`, `thirty-days`): nothing that was in the trash by then, and
+  no pack, is erased for thirty days after it. The pack of a conversation that an
+  older version took off the journal goes by the choice alone.
+- `transcripts/` erases the packs of conversations deleted long ago, where the
+  choice is thirty days, and packs the files of an open conversation at rest
+  only for whom an older mode did. It looks once a day (`Timer::Pack`). A file
+  leaves once its pack was read back and it did not change since. These files go
+  otherwise when a deleted conversation is forgotten (`gone.rs`). Either way
+  those of a session that another conversation names stay, with the sessions that
+  only its turns name.
 - The person may use the login that an agent has by itself (`~/.claude`,
-  `~/.codex`) in a terminal too. What is beside it goes only by that choice, and
-  only for sessions that a conversation here names: never with a conversation
-  that is forgotten, and as a session that no conversation uses only with
-  `unlinked`, which the person turns on by itself, and while nobody uses it
-  (`used.rs`). A file of an open conversation also stays until nobody wrote to it
+  `~/.codex`) in a terminal too. What is beside it is packed only for sessions
+  that a conversation here names, and never goes with a conversation that is
+  forgotten. A file of an open conversation also stays until nobody wrote to it
   for as long. On a trial beside another Boite nothing of it is touched.
 - A pack is a folder, `packed/<conversation>/`, with the lines as the agent wrote
   them. `about.json` says what it is about and which sessions it has,
@@ -1365,6 +1396,11 @@ The window is a program of its computer (`app/src/desk/`):
 - `bar.rs` draws the bar with its buttons. Closing hides the window only while
   something shows its icon beside the clock (`tray.rs`): on Linux that is asked
   of the desktop over D-Bus, without GTK.
+- Wayland has no request that hides a window, and winit does nothing there.
+  `vendor/winit` is winit with one: it takes the picture off the surface, and to
+  show again it asks the compositor for a place as a new window does
+  (`window/state/presence.rs`). One that starts at sign-in is hidden before its
+  first frame, so nobody sees it come and go.
 - Where the person chose no colours, it is dark or light as the desktop is. On
   Linux that is asked of the desktop's portal too, which also tells a change
   (`shade.rs`). A desktop without one gets the light colours.
@@ -1375,7 +1411,8 @@ The window is a program of its computer (`app/src/desk/`):
   (`Theme::overlay`). A window that the compositor refused is opaque, and
   `logs/shell.0.ndjson` says why (`shell.window.material`).
 - Whether it starts at sign-in is what the system says, read at each start
-  (`login.rs`).
+  (`login.rs`). Where a desktop of Linux has systemd start it, a drop-in of that
+  service keeps the core when the kernel ends one page of it for its memory.
 - `update/` brings the next release of an installed window, from the same feed
   and with the same key as the shell. The file is checked before anything is
   replaced: its signature, whose key made it, and the version that the key signed

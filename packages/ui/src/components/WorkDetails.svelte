@@ -14,6 +14,7 @@
   import ToolCard from './ToolCard.svelte';
   import WindowCaptureCard from './WindowCaptureCard.svelte';
   import ChatFile from './ChatFile.svelte';
+  import GoneFile from './GoneFile.svelte';
 
   let { store, thread, close }: { store: Store; thread: Thread; close: () => void } = $props();
 
@@ -78,6 +79,8 @@
   {#each files as { messageId, index, part } (messageId + ':' + index)}
     {#if part.type === 'window_capture'}
       <WindowCaptureCard {part} {store} threadId={thread.id} {messageId} />
+    {:else if part.gone}
+      <GoneFile name={part.name} mimeType={part.mimeType} />
     {:else}
       <ChatFile file={part} {store} threadId={thread.id} {messageId} partIndex={index} />
     {/if}
@@ -88,7 +91,7 @@
   <div class="logs">
     {#each calls.slice(0, shown) as { messageId, index, part } (messageId + ':' + index)}
       <ToolCard name={part.name} input={part.input} inputText={part.inputText} output={part.output}
-        outputDeferred={part.outputDeferred} inputDeferred={part.inputDeferred} documentsDeferred={part.documentsDeferred}
+        outputDeferred={part.outputDeferred} inputDeferred={part.inputDeferred} documentsDeferred={part.documentsDeferred} gone={part.gone}
         acquireOutput={() => store.acquireToolOutput(thread.id, messageId, part.toolId)}
         status={part.status} exitCode={part.exitCode} documents={part.documents}
         startedAt={part.startedAt} finishedAt={part.finishedAt} background={running.some(task => task.toolId === part.toolId)}

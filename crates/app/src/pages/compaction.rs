@@ -7,6 +7,7 @@ use crate::{
     store::Store,
     texts::{RECOMMENDED, TOKENS, Text},
     theme::{Face, TEXT_META, Theme, icon},
+    words::Words,
 };
 use api::{
     rules::{Items, Whole},
@@ -22,7 +23,7 @@ const OWN_HINT: Text = Text(
     "Each type inherits the common settings until customized. Customizing copies the common compaction policy. Turn this off to restore inheritance.",
     "Chaque type hérite des réglages communs tant qu'il n'est pas personnalisé. La personnalisation reprend la politique de compaction commune. Désactivez-la pour rétablir l'héritage.",
 );
-const INHERITS: Text = Text("Uses the common settings.", "Utilise les réglages communs.");
+pub(super) const INHERITS: Text = Text("Uses the common settings.", "Utilise les réglages communs.");
 const BY_ITSELF: Text = Text(
     "Conversations compact at your own token limit and at the idle moments you pick",
     "Les conversations se compactent à votre limite de jetons et aux moments calmes choisis",
@@ -31,7 +32,7 @@ const BEHIND: Text = Text(
     "Automatic compactions run in the background while you work",
     "Les compactions automatiques se font en arrière-plan pendant que vous travaillez",
 );
-const WHEN: Text = Text("Idle moments", "Moments d'inactivité");
+pub(super) const WHEN: Text = Text("Idle moments", "Moments d'inactivité");
 const SIZE: Text = Text("Context size", "Taille du contexte");
 const NO_LIMIT: Text = Text(
     "Off: no token limit. The turn-end and background moments can compact at any size; cache expiry keeps its smallest context below.",
@@ -41,14 +42,14 @@ const LIMIT: Text = Text(
     "Compacts when this limit is reached, regardless of selected moments: at the next safe native tool boundary where supported, otherwise between turns. Turn-end and background moments compact from 85% of it (at least 64,000 tokens); cache expiry does not wait for it.",
     "Compacte dès cette limite atteinte, quels que soient les moments sélectionnés\u{a0}: au prochain point sûr entre outils natifs si le protocole le permet, sinon entre deux tours. Les moments de fin de tour et d'arrière-plan compactent à partir de 85\u{a0}% de cette limite (au moins 64\u{a0}000 jetons)\u{a0}; l'expiration du cache reste indépendante.",
 );
-const ANY_SIZE: Text = Text("Any size", "Toute taille");
+pub(super) const ANY_SIZE: Text = Text("Any size", "Toute taille");
 const ANY_LIFE: Text = Text("Any lifetime", "Toute durée");
-const NATIVE: Text = Text("Native summary prompt", "Résumé natif");
+pub(super) const NATIVE: Text = Text("Native summary prompt", "Résumé natif");
 const RANGE: Text = Text("A whole number from 1000 to 10000000.", "Un nombre entier de 1000 à 10000000.");
 
 /// What the core does where a rule names none: `packages/contracts/src/settings.ts`.
-const LEAST_TOKENS: u32 = 100_000;
-const LEAST_SECONDS: u32 = 3600;
+pub(super) const LEAST_TOKENS: u32 = 100_000;
+pub(super) const LEAST_SECONDS: u32 = 3600;
 /// What the limit is when it is turned on.
 const FIRST: u32 = 200_000;
 const LIMITS: [Option<u32>; 4] = [Some(100_000), Some(200_000), Some(400_000), Some(800_000)];
@@ -85,6 +86,37 @@ impl Kind {
             Self::Subagent => Some(&mut all.subagent),
             Self::Bot => Some(&mut all.bot),
         }
+    }
+}
+
+/// The conversations that a rule of their own is for, by its key.
+pub(super) fn kind(key: &str) -> Option<Text> {
+    let kind = match key {
+        "agent" => Kind::Agent,
+        "subagent" => Kind::Subagent,
+        "bot" => Kind::Bot,
+        _ => return None,
+    };
+    Some(kind.name())
+}
+
+/// When nobody waits for a conversation.
+pub(super) const fn when(moment: Moment) -> Text {
+    match moment {
+        Moment::CacheExpiry => Text("Before the prompt cache expires", "Avant l'expiration du cache de prompt"),
+        Moment::Background => {
+            Text("While the agent waits on background work", "Pendant que l'agent attend un travail en arrière-plan")
+        }
+        Moment::TurnEnd => Text("As soon as the agent has finished", "Dès que l'agent a terminé"),
+    }
+}
+
+/// How long a cache lasts.
+pub(super) fn lasts(words: &Words, seconds: Option<u32>) -> String {
+    match seconds {
+        None => words.say(ANY_LIFE).into(),
+        Some(life) if life.is_multiple_of(3600) => format!("{}\u{a0}h", life / 3600),
+        Some(life) => format!("{}\u{a0}min", (life + 30) / 60),
     }
 }
 
@@ -357,12 +389,7 @@ pub fn life(form: &mut Form, name: &'static str) {
         let mut lives = LIVES.to_vec();
         lives.extend((!LIVES.contains(&now)).then_some(now));
         lives.sort_unstable();
-        let text = |life: Option<u32>| match life {
-            None => words.say(ANY_LIFE).into(),
-            Some(life) if life.is_multiple_of(3600) => format!("{}\u{a0}h", life / 3600),
-            Some(life) => format!("{}\u{a0}min", (life + 30) / 60),
-        };
-        let all: Vec<_> = lives.into_iter().map(|life| (life, text(life))).collect();
+        let all: Vec<_> = lives.into_iter().map(|life| (life, lasts(words, life))).collect();
         let chips = form.chips_in(form.in_tile(), &all, 0.0);
         let tile = Tile { sign: icon::CLOCK_FADING, name, says: "", on: None };
         let place = form.tile(tile, chips.tall).0;

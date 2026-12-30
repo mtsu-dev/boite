@@ -41,6 +41,39 @@ async fn on_branches<const N: usize>(core: &Core, path: &Path, branches: [&str; 
     made.try_into().unwrap()
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn cleanup_does_not_run_the_signature_program() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let [thread] = on_branches(&core, &path, ["signed"]).await;
+    let cwd = Path::new(&thread.cwd);
+    let first = git(cwd, &["cat-file", "commit", "HEAD"]);
+    let signature = "\ngpgsig -----BEGIN PGP SIGNATURE-----\n test\n -----END PGP SIGNATURE-----\n\n";
+    let signed = first.replacen("\n\n", signature, 1);
+    write(folder.path(), "commit", format!("{signed}\n"));
+    let file = folder.path().join("commit");
+    let id = git(cwd, &["hash-object", "-w", "-t", "commit", file.to_str().unwrap()]);
+    git(cwd, &["update-ref", "HEAD", &id]);
+    git(cwd, &["reset", "--hard", "main"]);
+    let program = folder.path().join("verify");
+    write(folder.path(), "verify", "#!/bin/sh\n: > \"$0.called\"\n");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    git(cwd, &["config", "gpg.program", program.to_str().unwrap()]);
+    git(cwd, &["config", "log.showSignature", "true"]);
+    archive(&core, thread.id).await;
+    long_ago(&folder);
+
+    let item = weighed(&core, true, &thread.cwd).await;
+    assert!(!program.with_extension("called").exists(), "cleanup ran the signature program");
+    assert_eq!(item.action, Action::Remove, "{item:?}");
+    assert_eq!(git(&path, &["for-each-ref", "--format=%(objectname)", "refs/boite/kept/"]), id);
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_pull_request_proves_that_a_branch_is_merged() {
     let folder = Folder::new();

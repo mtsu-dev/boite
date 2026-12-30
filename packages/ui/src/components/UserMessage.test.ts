@@ -3,7 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import type { Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
-import { SENDING_PREFIX } from '../lib/composer-queue';
+import { SENDING_PREFIX, sentPrompt } from '../lib/composer-queue';
 import { DRAFT_STASH_KEY } from '../lib/prefs';
 import { strings } from '../lib/strings';
 import ComposerAttachments from './ComposerAttachments.svelte';
@@ -36,6 +36,23 @@ test('a prompt a plugin sent in the owner\'s name says which plugin, and the own
   } finally {
     client.close();
   }
+});
+
+test('files and pictures that are gone are named, open nothing and do not come back with an edited prompt', () => {
+  const message: Message = {
+    id: 'm-gone', threadId: 't-trace', turnId: 'turn-gone', role: 'user', state: 'complete', createdAt: 0,
+    parts: [
+      { type: 'text', text: 'Look' },
+      { type: 'image', mimeType: 'image/png', data: '', alt: 'pic.png', gone: true },
+      { type: 'file', mimeType: 'video/mp4', data: '', name: 'clip.mp4', gone: true }
+    ],
+  };
+  mounted = mount(UserMessage, { target: document.body, props: { store: new Store(), message, turn: undefined, accepted: true, responded: true } });
+  flushSync();
+  expect(document.querySelector('[data-testid=gone-file]')?.textContent).toMatch(new RegExp(`clip.mp4.*${strings.chat.gone.file}`, 's'));
+  expect(document.querySelector<HTMLElement>('[data-testid=image-gone]')?.title).toBe(`pic.png · ${strings.chat.gone.picture}`);
+  expect(document.querySelector('[data-testid=image-open], [data-testid=file-part]')).toBeNull();
+  expect(sentPrompt(message)).toMatchObject({ text: 'Look', attachments: [] });
 });
 
 test('a picture shows no name under it, only in its tooltip', async () => {

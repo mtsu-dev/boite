@@ -16,7 +16,7 @@ const LONG = 200;
 /** What the tests call a thing of a newer version, which passes through and which no contract knows yet. */
 const NEWER = 'ofTomorrow';
 /** What only the window in Rust asks for: `OURS` in `crates/api/tests/contract.rs`. */
-const OURS = ['turns.steps', 'turn.step'];
+const OURS = ['turns.steps', 'turn.step', 'messages.prompts'];
 
 interface Said {
   kind: 'result' | 'event';
