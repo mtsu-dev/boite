@@ -147,6 +147,7 @@ export const fr: Translation = {
     'plugin-runtime': "Il n'y a pas de {runtime} pour {os} sur {arch}, dont ce plugin a besoin.",
     'panel-apps': 'Les apps de panneau sont une expérience de la Nightly.',
     'draft-folder': 'Le dossier de ce brouillon ne peut pas être créé dans {folder} : {error}.',
+    'provider-absent': "{name} n'est pas installé sur cette machine. Installez-le dans Réglages, Fournisseurs.",
     'provider-unknown': 'Cette version de Boite ne sait pas encore lancer {name}.',
     'models-late': "{name} n'a pas donné la liste de ses modèles en {seconds} s.",
     'models-moved': "Les modèles de {name} viennent d'ailleurs depuis. Demandez-les à nouveau.",

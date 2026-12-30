@@ -146,6 +146,7 @@ export const strings = {
     'plugin-runtime': 'There is no {runtime} for {os} on {arch}, which this plugin runs with.',
     'panel-apps': 'Panel apps are an experiment of the Nightly.',
     'draft-folder': 'The folder of this draft cannot be made in {folder}: {error}.',
+    'provider-absent': '{name} is not installed on this machine. Install it in Settings, Providers.',
     'provider-unknown': 'This version of Boite cannot run {name} yet.',
     'models-late': '{name} did not list its models within {seconds} s.',
     'models-moved': '{name} has its models from somewhere else since. Ask for them again.',

@@ -474,6 +474,7 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #plugin-runtime	There is no {runtime} for {os} on {arch}, which this plugin runs with.	Il n'y a pas de {runtime} pour {os} sur {arch}, dont ce plugin a besoin.
 #panel-apps	Panel apps are an experiment of the Nightly.	Les apps de panneau sont une expérience de la Nightly.
 #draft-folder	The folder of this draft cannot be made in {folder}: {error}.	Le dossier de ce brouillon ne peut pas être créé dans {folder} : {error}.
+#provider-absent	{name} is not installed on this machine. Install it in Settings, Providers.	{name} n'est pas installé sur cette machine. Installez-le dans Réglages, Fournisseurs.
 #provider-unknown	This version of Boite cannot run {name} yet.	Cette version de Boite ne sait pas encore lancer {name}.
 #models-late	{name} did not list its models within {seconds} s.	{name} n'a pas donné la liste de ses modèles en {seconds} s.
 #models-moved	{name} has its models from somewhere else since. Ask for them again.	Les modèles de {name} viennent d'ailleurs depuis. Demandez-les à nouveau.
