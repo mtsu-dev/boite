@@ -1579,8 +1579,10 @@ after it left, and for `warmProcessMinutes` after a turn
 (`crates/core/src/turns/ahead.rs`, `session/due.rs`).
 
 A turn whose agent does not run yet starts it while the files of the folder are
-copied for a later rewind. The prompt waits for both. Git answers its questions
-about the folder at once instead of one after the other.
+copied for a later rewind. The prompt waits for the agent. With Claude Code it does
+not wait for the copy, which its calls wait for instead; with the others it waits
+for both (`rust.md`, A turn). Git answers its questions about the folder at once
+instead of one after the other.
 
 Selected attachments upload before Send, once: the draft that waits for them
 names the same upload (`features.sharedUploads`), Send waits for one that is on

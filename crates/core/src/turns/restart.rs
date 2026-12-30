@@ -155,7 +155,10 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
     survivors.into_keys().for_each(|child| app.host.discard(child));
     let (told, held) = app.read(|view| {
         let told = view.all("SELECT DISTINCT thread FROM commands", [], |row| row.get(0))?;
-        let held = "SELECT thread, held FROM commands WHERE held IS NOT NULL";
+        // One that went ahead of its copy may have been told, and even be over.
+        let held = "SELECT thread, held FROM commands WHERE held IS NOT NULL
+                    UNION SELECT substr(documents.id, 9), value FROM documents, json_each(data)
+                           WHERE documents.id GLOB 'copying/*'";
         Ok((told, view.all(held, [], |row| Ok((row.get(0)?, row.get(1)?)))?))
     })?;
     told.into_iter().for_each(|thread| wake(app, thread));
