@@ -39,7 +39,7 @@ pub struct Line {
     /// What is written under its name beside the `i`.
     under: Option<Text>,
     /// What comes of each choice, written under the name of the line in the place of what it is for.
-    says: &'static [Text],
+    pub says: &'static [Text],
     /// Drawn before the name of each choice.
     signs: Option<Signs>,
     /// The key of another that must be on, or chosen, for this one to do anything.

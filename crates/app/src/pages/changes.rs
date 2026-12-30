@@ -128,6 +128,7 @@ impl Reads<'_> {
             ("autoCompact.cacheExpiryMinTokens", None) => return words.say(ANY_SIZE).into(),
             ("autoCompact.tokens" | "autoCompact.cacheExpiryMinTokens", Some(number)) => return tokens(number),
             ("autoCompact.cacheExpiryMinCacheSeconds", _) => return compaction::lasts(words, number),
+            ("threadDoneRetentionDays" | "threadDeletionRetentionDays", Some(0)) => return words.say(NEVER).into(),
             _ => {}
         }
         self.of_table(key, value, number).unwrap_or_else(|| match value {
@@ -270,7 +271,7 @@ mod tests {
                 json!("persistent"),
                 "Keep conversations: 30 days -> Persistent data",
             ),
-            ("threadDoneRetentionDays", json!(3), json!(30), "Delete done conversations after: 3 -> 30"),
+            ("threadDoneRetentionDays", json!(3), json!(0), "Delete done conversations after: 3 -> Never"),
             ("ofANewerBoite", json!(1), json!(2), "ofANewerBoite: 1 -> 2"),
         ] {
             assert_eq!(told("en", key, was, is), [wanted]);

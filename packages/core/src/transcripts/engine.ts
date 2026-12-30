@@ -94,7 +94,9 @@ export class Transcripts {
   policy(): TranscriptPolicy | null {
     const settings = this.#core.settings.get();
     if (settings.transcriptStorage === undefined) return null;
-    const policy = transcriptPolicy(settings.transcriptStorage, settings.threadDeletionRetentionDays ?? DEFAULT_THREAD_DELETION_RETENTION_DAYS);
+    const days = settings.threadDeletionRetentionDays ?? DEFAULT_THREAD_DELETION_RETENTION_DAYS;
+    // When a deleted conversation goes is for the storage choice to say, whatever the older mode did.
+    const policy = { ...transcriptPolicy(settings.transcriptStorage, days), deletedEraseDays: days === 0 ? null : days };
     // As long as the trash itself is left alone.
     return this.#core.settings.erasesAfter(policy.deletedEraseDays ?? 0) ? policy : { ...policy, deletedEraseDays: null };
   }

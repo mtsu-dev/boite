@@ -232,14 +232,14 @@ fn find(view: &View, sought: &str) -> Vec<Found> {
     let (words, is_phone) = (view.set.words, phone::is_on(view.set.ctx));
     let mut all: Vec<(bool, Found)> = Vec::new();
     let mut seen = HashSet::new();
-    let mut look = |page: Page, name: Text, others: &[Option<Text>], card: Option<Text>, goal| {
+    let mut look = |page: Page, name: Text, others: &[Text], card: Option<Text>, goal| {
         let page = page.at(is_phone);
         let name = words.say(name);
         let family = FAMILIES.iter().find(|(_, pages)| pages.contains(&page.at(false))).and_then(|(family, _)| *family);
         let own = plain(name);
         let is_named = has(&own, sought);
         let mut text = own;
-        for other in others.iter().copied().chain([card, Some(page.name()), family]).flatten() {
+        for other in others.iter().copied().chain([card, Some(page.name()), family].into_iter().flatten()) {
             text.push(' ');
             text.push_str(&plain(words.say(other)));
         }
@@ -258,7 +258,10 @@ fn find(view: &View, sought: &str) -> Vec<Found> {
         if let (Some(title), Some(first)) = (card.title, lines.peek()) {
             look(card.page, title, &[], None, Some(first.key));
         }
-        lines.for_each(|line| look(card.page, line.name, &[line.about], card.title, Some(line.key)));
+        lines.for_each(|line| {
+            let others: Vec<_> = line.about.iter().chain(line.says).copied().collect();
+            look(card.page, line.name, &others, card.title, Some(line.key));
+        });
     }
     for (page, name, card) in PLACES {
         look(page, name, &[], Some(card), Some(card.0));

@@ -403,7 +403,7 @@ test('Classic compacts a deleted conversation after 7 days, keeps its usage, and
   expect(existsSync(file)).toBe(true);
   expect((await client.call('threads.deleted', {})).map(thread => thread.id)).toEqual([threadId]);
 
-  age(threadId, file, 8);
+  age(threadId, file, 31);
   await harness.core.transcripts.run();
   expect(harness.core.transcripts.progress().lastError).toBeNull();
   expect(harness.core.journal.getThread(threadId)).toBeNull();
@@ -430,12 +430,15 @@ test('Classic compacts a deleted conversation after 7 days, keeps its usage, and
   const { store } = harness.core.transcripts;
   const before = ['index.db', 'index.db-wal'].map(name => ({ path: join(store.dir, name), bytes: readFileSync(join(store.dir, name)) }));
 
-  // Delete mode erases what is compacted 7 days after the deletion; the turns stay in the index.
+  // Delete mode is the thirty days of the storage choice, no longer its own 7; the turns stay in the index.
   await client.call('settings.set', { transcriptStorage: { mode: 'delete' } });
   await harness.core.transcripts.run();
   // From a mode that keeps everything, it waits as long as it lets the trash be: this may be a mistake.
   expect((await client.call('transcripts.list', {})).length).toBe(1);
   harness.core.journal.setSetting('thirty-days', Date.now() - 8 * DAY);
+  await harness.core.transcripts.run();
+  expect((await client.call('transcripts.list', {})).length).toBe(1);
+  harness.core.journal.setSetting('thirty-days', Date.now() - 31 * DAY);
   await harness.core.transcripts.run();
   expect(await client.call('transcripts.list', {})).toEqual([]);
   expect((await client.call('transcripts.read', { conversation: threadId })).records).toEqual([]);

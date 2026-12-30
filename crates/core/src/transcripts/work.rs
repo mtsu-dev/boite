@@ -55,7 +55,10 @@ fn work(app: &'static App) -> Result<()> {
             }
             step(app, old.len() - index, || put_away(app, one));
         }
-        // Those of an older version, which are of no conversation here any more.
+        // Those of an older version, which are of no conversation here any more. Each has to be opened to tell.
+        if policy.deleted_erase_days.is_none() {
+            continue;
+        }
         for folder in folders(app) {
             if !is_wanted()? {
                 break;
