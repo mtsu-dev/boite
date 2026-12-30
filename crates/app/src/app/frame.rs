@@ -483,17 +483,10 @@ impl App {
 fn conversation(
     ui: &mut Ui,
     view: &View,
-    mut page: Rect,
+    page: Rect,
     (timeline, composer): (&mut Timeline, &mut Composer),
     orders: &mut Vec<Order>,
 ) {
-    let score = timeline.score.as_mut().filter(|score| score.open);
-    let team = view.store.open.as_ref().and_then(|open| open.team.as_ref());
-    if let Some((score, team)) = score.zip(team.filter(|team| !team.members.is_empty())) {
-        let (above, foot) = page.split_top_bottom_at_y(page.bottom() - score.tall(team, page));
-        score.show(ui, view.set, team, foot, orders);
-        page = above;
-    }
     // In a narrow page it goes further on both sides than what is said.
     let air = if phone::is_on(ui.ctx()) { phone::BOX } else { vec2(21.0, 17.0) };
     let width = (page.width() - 2.0 * air.x).min(Theme::column(ui.ctx()));

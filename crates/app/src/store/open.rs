@@ -305,11 +305,6 @@ impl Conversation {
                 self.frames.insert(which, frame);
                 self.again(which.0);
             }
-            Said::Worked(works) => {
-                if let Some(team) = &mut self.team {
-                    team.read(works);
-                }
-            }
         }
     }
 

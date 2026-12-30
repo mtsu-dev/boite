@@ -1,20 +1,11 @@
-//! What a frame of the conversation is laid out from, and the turn that a wave or a score stands for.
+//! What a frame of the conversation is laid out from, and the turn that a wave stands for.
 
-use crate::{
-    said::Scene,
-    sheet::Sheet,
-    store::{Conversation, Message},
-    strip::Turn,
-    team::{State, Team},
-    work::Course,
-};
+use crate::{said::Scene, sheet::Sheet, store::Message, strip::Turn, work::Course};
 use api::messages::Role;
 
 /// What a frame shows, and what it is laid out from.
 pub(super) struct Shown<'a> {
     pub scene: Scene<'a>,
-    /// The team that shows as its score, and not as a card.
-    pub score: Option<&'a Team>,
     /// What the agent is at when it does nothing yet.
     pub phase: Option<&'static str>,
     pub tail: Sheet,
@@ -24,7 +15,7 @@ impl<'a> Shown<'a> {
     /// The turn whose wave stands over an item: over the first of its answers, or at the end while it has none.
     pub fn turn(&self, item: usize) -> Option<Turn<'a>> {
         let open = self.scene.open;
-        if self.score.is_none() && !self.scene.wave {
+        if !self.scene.wave {
             return None;
         }
         let answers = |message: &&Message| message.head.role != Role::User;
@@ -44,16 +35,6 @@ impl<'a> Shown<'a> {
             None => Course::of_messages(&messages)?,
         };
         let last = open.messages.last().is_none_or(|last| last.head.turn_id == id) || course.to.is_none();
-        let team = self.score.filter(|team| team.turn == id);
-        if team.is_none() && !self.scene.wave {
-            return None;
-        }
-        Some(Turn { id, course, messages, last, waits: open.waits(), phase: self.phase, team })
+        Some(Turn { id, course, messages, last, waits: open.waits(), phase: self.phase })
     }
-}
-
-/// Whether a team is worth its score: nothing was asked since, or some of it is not done.
-pub(super) fn scored(open: &Conversation, team: &Team) -> bool {
-    let last = open.messages.last().is_none_or(|last| last.head.turn_id == team.turn);
-    last || team.count(State::Done) < team.members.len()
 }

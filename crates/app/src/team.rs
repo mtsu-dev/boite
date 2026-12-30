@@ -1,5 +1,4 @@
-//! The subagents of the conversation on screen: who they are, how each of them is, and what they did since the turn that
-//! gave them work.
+//! The subagents of the conversation on screen: who they are, how each of them is, and how to stop them.
 
 use crate::{
     app::Order,
@@ -12,14 +11,12 @@ use crate::{
     words::Words,
 };
 use api::{
-    ThreadId, Time, TurnId,
-    steps::{self, Stepped},
+    ThreadId, Time,
     team::{Child, MemberParams, Native, Need, StopTeam},
     threads::{BackgroundWait, Interruption, Phase, Thread},
     turns::{Stop, StopParams, Turn, TurnStatus},
     workflows::{Action, Control, ControlParams, Run},
 };
-use std::{collections::HashMap, mem};
 
 pub const STOP_ONE: Text = Text("Stop \"{}\"?", "Arrêter «\u{a0}{}\u{a0}»\u{a0}?");
 const STOP_MANY: Text = Text("Stop {} subagents?", "Arrêter {} sous-agents\u{a0}?");
@@ -181,7 +178,6 @@ pub struct Member {
     /// From when to when its last turn went.
     pub from: Option<Time>,
     pub to: Option<Time>,
-    pub turns: Vec<steps::Work>,
 }
 
 impl Member {
@@ -212,21 +208,14 @@ impl Member {
             created: native.started_at,
             from: Some(native.started_at),
             to: None,
-            turns: Vec::new(),
         }
     }
 }
 
 pub struct Team {
-    /// The turn that gave them work, and when it began: everything is on its clock.
-    pub turn: TurnId,
-    pub from: Time,
     pub members: Vec<Member>,
-    /// Another number at each change, and at each one that is more than another step of their work.
-    pub revision: u64,
+    /// Another number at each change.
     pub looks: u64,
-    /// What each did is known: those who did nothing are left out.
-    is_read: bool,
 }
 
 impl Team {
@@ -243,60 +232,11 @@ impl Team {
         let far: Vec<_> = far.map(|(thread, child)| member(thread, Some(child))).collect();
         members.extend(far);
         members.sort_by_key(|member| member.created.0);
-        let last = members.last()?.created;
-        let began = open.turns.iter().filter_map(|turn| Some((turn.id, turn.started_at?)));
-        let began = began.filter(|(_, at)| at.0 <= last.0).max_by_key(|(_, at)| at.0);
-        // The turn that gave them work may be on a page that nobody read yet.
-        let (turn, from) = began.or_else(|| Some((open.turns.first()?.id, last)))?;
-        let Some(mut before) = before else {
-            return Some(Self { turn, from, members, revision: revision(), looks: revision(), is_read: false });
-        };
-        let of = before.members.iter_mut().map(|known| (known.thread, mem::take(&mut known.turns)));
-        let mut turns: HashMap<_, _> = of.collect();
-        if before.is_read {
-            let did = |id: &ThreadId| turns.get(id).is_some_and(|turns| !turns.is_empty());
-            members.retain(|member| did(&member.thread) || member.goes_on());
+        if members.is_empty() {
+            return None;
         }
-        let is_same = before.turn == turn && before.members == members;
-        for member in &mut members {
-            member.turns = turns.remove(&member.thread).unwrap_or_default();
-        }
-        let (revision, looks) = if is_same { (before.revision, before.looks) } else { (revision(), revision()) };
-        Some(Self { turn, from, members, revision, looks, is_read: before.is_read })
-    }
-
-    /// Keeps what they did, and only those who did something since then.
-    pub fn read(&mut self, works: Vec<steps::Work>) {
-        self.members.iter_mut().for_each(|member| member.turns.clear());
-        for work in works {
-            let member = self.members.iter_mut().find(|member| member.thread == work.thread_id);
-            member.into_iter().for_each(|member| member.turns.push(work.clone()));
-        }
-        self.members.retain(|member| !member.turns.is_empty() || member.goes_on());
-        (self.is_read, self.revision, self.looks) = (true, revision(), revision());
-    }
-
-    /// One more thing that one of them did.
-    pub fn step(&mut self, Stepped { thread_id, turn_id, step }: Stepped) {
-        let Some(member) = self.members.iter_mut().find(|member| member.thread == thread_id) else {
-            return;
-        };
-        self.revision = revision();
-        let id = |step: &steps::Step| (step.message_id, step.part_index);
-        match member.turns.iter_mut().find(|turn| turn.turn_id == turn_id) {
-            Some(turn) => match turn.steps.iter_mut().find(|known| id(known) == id(&step)) {
-                Some(known) => *known = step,
-                None => turn.steps.push(step),
-            },
-            None => member.turns.push(steps::Work {
-                thread_id,
-                turn_id,
-                status: TurnStatus::Running,
-                started_at: Some(step.started_at),
-                finished_at: None,
-                steps: vec![step],
-            }),
-        }
+        let known = before.filter(|before| before.members == members);
+        Some(Self { members, looks: known.map_or_else(revision, |known| known.looks) })
     }
 
     pub fn count(&self, state: State) -> usize {
@@ -369,7 +309,6 @@ fn member(thread: &Thread, child: Option<&Child>) -> Member {
         from: from.or(goes_on.then_some(thread.created_at)),
         to: cut.as_ref().map(|(.., at)| *at).or(last.and_then(|turn| turn.finished_at)).filter(|_| !goes_on),
         cut: cut.map(|(what, why, _)| (what, why)),
-        turns: Vec::new(),
     }
 }
 
@@ -393,38 +332,6 @@ impl Member {
             created: Time(0),
             from: None,
             to: None,
-            turns: Vec::new(),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use api::{MessageId, steps::Kind};
-
-    #[test]
-    fn a_step_goes_to_the_agent_that_did_it() {
-        let (one, other, turn) = (ThreadId::new(), ThreadId::new(), TurnId::new());
-        let members = vec![Member::named(one, "One"), Member::named(other, "Other")];
-        let mut team = Team { turn, from: Time(0), members, revision: 0, looks: 0, is_read: false };
-        let step = steps::Step {
-            message_id: MessageId::new(),
-            part_index: 0,
-            kind: Kind::Run,
-            started_at: Time(5000),
-            finished_at: None,
-            lines: 0,
-            failed: false,
-        };
-        let told = Stepped { thread_id: one, turn_id: TurnId::new(), step };
-        team.step(told);
-        // The same one, over.
-        team.step(Stepped { step: steps::Step { finished_at: Some(Time(9000)), ..step }, ..told });
-        team.step(Stepped { thread_id: ThreadId::new(), ..told });
-        let turns: Vec<_> = team.members.iter().map(|member| member.turns.len()).collect();
-        assert_eq!(turns, [1, 0]);
-        assert_eq!(team.members[0].turns[0].steps, [steps::Step { finished_at: Some(Time(9000)), ..step }]);
-        assert_eq!((team.members[0].turns[0].started_at, team.count(State::Works)), (Some(Time(5000)), 2));
     }
 }

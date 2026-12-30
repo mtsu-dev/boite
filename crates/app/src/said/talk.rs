@@ -147,8 +147,8 @@ fn drawn(open: &Conversation, reads: Reads, lines: &[Fold], lay: impl Fn(&Scene)
     let mut frame = ctx.run_ui(RawInput::default(), |ui| {
         let set = &Setter { ctx: ui.ctx(), theme: &Theme::of(ui.ctx()), words: Words::of("en") };
         let (store, shapes, folds) = (&store, &shapes, &folds);
-        let (width, parent, wave, cards, failed, unread) = (640.0, None, false, &[][..], None, None);
-        let scene = Scene { set, store, open, width, parent, folds, shapes, wave, cards, failed, unread };
+        let (width, wave, cards, failed, unread) = (640.0, false, &[][..], None, None);
+        let scene = Scene { set, store, open, width, folds, shapes, wave, cards, failed, unread };
         lay(&scene).draw(ui, Id::unique("painted"), Pos2::ZERO, &mut Vec::new());
     });
     frame.textures_delta.clear();

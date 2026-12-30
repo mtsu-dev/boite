@@ -102,7 +102,6 @@ mod robots;
 mod row;
 mod runs;
 mod said;
-mod score;
 mod search;
 mod secret;
 mod sending;

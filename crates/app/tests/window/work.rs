@@ -126,27 +126,6 @@ fn a_person_follows_a_team() {
 }
 
 #[test]
-fn a_person_reads_the_score_of_a_team() {
-    let Some(core) = Core::start("score") else { return };
-    core.conversation("Count the bikes", "/run boite delegate spawn /ask now? --title Station\nI wait for it");
-    let mut window = core.window();
-    window.click("Count the bikes");
-    window.see("Station: Needs you");
-    // Its question comes as a letter that the agent answers, under the score, which goes up out of view.
-    window.see("in total");
-    window.switch("Score");
-    // What came of the command takes more lines where the folders have longer names.
-    for _ in 0..3 {
-        window.key(Modifiers::NONE, Key::PageUp);
-        window.harness.run_steps(10);
-    }
-    window.press("Open the score");
-    // The card and the line over the box name it too.
-    window.press("Station, ");
-    window.see("Given by");
-}
-
-#[test]
 fn subagents_fold_with_the_chip_that_shows_them() {
     let Some(core) = Core::paced("fold", 60) else { return };
     core.conversation("Count the bikes", "/run boite delegate spawn Count_the_station --title Station\nI wait for it");
