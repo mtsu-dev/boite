@@ -14,6 +14,7 @@
   import { claudeKeywords, promptCommand, promptSegments, promptText } from '../lib/message-display';
   import PreviewReferences from './PreviewReferences.svelte';
   import ChatImage from './ChatImage.svelte';
+  import GoneFile from './GoneFile.svelte';
   import UploadProgress from './UploadProgress.svelte';
   import { THUMB_HEIGHT } from '../lib/message-window';
   import MessageReceipts from './MessageReceipts.svelte';
@@ -194,6 +195,8 @@
       {/if}
 
       {#if part.omitted}<p class="text-omitted" data-testid="text-omitted">{fill(strings.chat.textOmitted, { count: count(part.omitted) })}</p>{/if}
+    {:else if part.type === 'file' && part.gone}
+      <GoneFile name={part.name} mimeType={part.mimeType} />
     {:else if part.type === 'file' && uploadedFile(part.data)}
       <span class="file-attachment" data-testid="file-part">
         <FileText size={20} strokeWidth={1.5} />
@@ -246,6 +249,11 @@
   {#if images.length > 0}
     <div class="images" class:unfolded bind:this={row} bind:contentRect={rowSize} style:--thumb="{THUMB_HEIGHT}px" data-testid="message-images">
       {#each images as { image, index }, at (at)}
+        {#if image.gone}
+          <span class="shot gone" title={image.alt ? `${image.alt} · ${strings.chat.gone.picture}` : strings.chat.gone.picture} data-testid="image-gone">
+            <ChatImage {store} threadId={message.threadId} messageId={message.id} partIndex={index} {image} tile={THUMB_HEIGHT} />
+          </span>
+        {:else}
         <!-- One box from the blur to the light copy to the original: nothing changes size. -->
         <button
           type="button"
@@ -259,6 +267,7 @@
           <ChatImage {store} threadId={message.threadId} messageId={message.id} partIndex={index} {image} tile={THUMB_HEIGHT} />
           {#if isSending(message)}<UploadProgress {store} data={image.data} written />{/if}
         </button>
+        {/if}
       {/each}
       {#if cover}
         <button
@@ -363,6 +372,8 @@
     overflow: hidden;
     cursor: zoom-in;
   }
+
+  .shot.gone { cursor: default; }
 
   .shot:hover:not(:disabled) {
     background: var(--color-surface);

@@ -5,6 +5,7 @@ mod order;
 
 use super::{
     LINE, Line, Sidebar,
+    anchor::Spot,
     fold::{Fold, more},
     toggle,
 };
@@ -22,11 +23,11 @@ use crate::{
 };
 use api::{MochiId, ThreadId, mochis::Get};
 use egui::{
-    Align, Align2, CursorIcon, EventFilter, Frame, Id, Key, Margin, Modifiers, PointerButton, Rect, Sense, StrokeKind,
-    TextEdit, Ui, UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
+    Align, Align2, CursorIcon, EventFilter, Frame, Id, Key, Margin, Modifiers, PointerButton, Rangef, Rect, Sense,
+    StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
 };
 use order::{Entry, Held, Zone, drawn, is_of, moved};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const HINT: Text = Text(
     "Your mochis: the ones that need you first, then the ones at work. Each lists the conversations it still handles.",
@@ -53,12 +54,18 @@ const BREAK: f32 = 9.0;
 #[derive(Default)]
 pub(super) struct Mochis {
     /// Those at rest are all shown.
-    all: bool,
+    pub all: bool,
     held: Option<Held>,
     /// What is looked for among them on a phone, while its field stands in the head.
     sought: Option<Sought>,
     /// What each has in hand, wherever that is.
     desks: HashMap<(Seat, MochiId), Vec<Row>>,
+    /// Among whom each was when the pointer came over the list.
+    zones: HashMap<(Seat, MochiId), Zone>,
+    /// Those that were in view then.
+    seen: HashSet<(Seat, MochiId)>,
+    /// Where each was drawn, with the lines around them.
+    pub spots: Vec<Spot>,
 }
 
 #[derive(Default)]
@@ -76,6 +83,7 @@ struct Asked {
     over: Vec<(String, bool)>,
     crews: Vec<ThreadId>,
     all: bool,
+    spots: Vec<Spot>,
 }
 
 impl Sidebar {
@@ -124,13 +132,18 @@ impl Sidebar {
         ui.add_space(3.0);
         let mut own = std::mem::take(&mut self.mochis);
         let entries = own.entries(&stores, (&self.kept.mochi_order, &self.stays.mochis));
-        let asked = if entries.is_empty() {
+        let top = ui.cursor().top();
+        let mut asked = Asked::default();
+        if entries.is_empty() {
             none(ui, view, orders);
-            Asked::default()
         } else {
             self.heading(ui, view, &entries, orders);
-            self.crowd(ui, view, &entries, &own, orders)
-        };
+        }
+        asked.spots.push(Spot::line(Id::unique("mochis"), Rangef::new(top, ui.cursor().top())));
+        if !entries.is_empty() {
+            self.crowd(ui, view, &entries, &own, (&mut asked, orders));
+        }
+        let shown: Vec<_> = drawn(&entries, own.all).0.iter().map(|entry| (entry.seat, entry.mochi.id)).collect();
         let order: Vec<_> = entries.iter().map(|entry| entry.key.clone()).collect();
         if let Some((key, to)) = asked.moved {
             let zone = entries.iter().find(|entry| entry.key == key).map(|entry| entry.zone);
@@ -141,8 +154,11 @@ impl Sidebar {
             }
         }
         drop(entries);
+        own.spots = asked.spots;
+        own.shows(shown.into_iter());
         if asked.all {
             own.all = !own.all;
+            own.forgets_seen();
             if !own.all {
                 self.folds_mochis(view, &own);
             }
@@ -203,11 +219,17 @@ impl Sidebar {
     }
 
     /// The cards, down to the line that parts them from the projects.
-    fn crowd(&self, ui: &mut Ui, view: &View, entries: &[Entry], own: &Mochis, orders: &mut Vec<Order>) -> Asked {
+    fn crowd(
+        &self,
+        ui: &mut Ui,
+        view: &View,
+        entries: &[Entry],
+        own: &Mochis,
+        (asked, orders): (&mut Asked, &mut Vec<Order>),
+    ) {
         let (wide, theme, all) = (ui.available_width(), view.set.theme, own.all);
         let pointer = ui.input(|input| input.pointer.latest_pos()).filter(|_| own.held.is_some());
         let (shown, folded) = drawn(entries, all);
-        let mut asked = Asked::default();
         let mut placed = Vec::new();
         let mut tall = 2.0;
         for (nth, entry) in shown.iter().enumerate() {
@@ -237,6 +259,14 @@ impl Sidebar {
                     let line = place.x_range().shrink(8.0);
                     ui.painter().hline(line, card.top() - 8.5, Theme::hairline(theme.border));
                 }
+                let mut top = card.top() + 6.0 + head.tall;
+                let places = lines.iter().map(|line| {
+                    let place = Rangef::new(top, top + line.height(view));
+                    top = place.max;
+                    (line.id(), place)
+                });
+                let lines_at = places.collect();
+                asked.spots.push(Spot { id: head.id, range: card.y_range(), lines: lines_at });
                 if let Some(at) = pointer.filter(|at| card.expand2(vec2(0.0, GAP / 2.0)).contains(*at)) {
                     asked.over.push((entry.key.clone(), at.y > card.center().y));
                 }
@@ -244,7 +274,7 @@ impl Sidebar {
                     let held = own.held.as_ref().is_some_and(|held| held.key == entry.key);
                     let mut own = Vec::new();
                     ui.set_opacity(if held { 0.55 } else { 1.0 });
-                    self.one(ui, view, (entry, head, lines), card, (&mut asked, &mut own));
+                    self.one(ui, view, (entry, head, lines), card, (asked, &mut own));
                     let own =
                         own.into_iter().map(|order: Order| if view.is_front() { order } else { order.on(view.seat) });
                     orders.extend(own);
@@ -258,6 +288,7 @@ impl Sidebar {
                 } else {
                     view.set.words.fill(RESTING, folded)
                 };
+                asked.spots.push(Spot::line(Id::unique("mochis at rest"), bar.y_range()));
                 asked.all = more(ui, view.set, Id::unique("mochis at rest"), bar, (all, &said));
             }
         }
@@ -266,7 +297,6 @@ impl Sidebar {
         }
         let end = ui.allocate_response(vec2(wide, 1.0 + AIR), Sense::hover()).rect;
         ui.painter().hline(end.x_range(), end.top() + 0.5, Theme::hairline(theme.border));
-        asked
     }
 
     /// One card, and under it what its mochi has in hand.

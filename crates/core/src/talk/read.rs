@@ -9,7 +9,7 @@ use crate::{
 use api::{
     ThreadId, Time,
     letters::End,
-    messages::{Head, Part, Tool},
+    messages::{Gone, Head, Part, Tool},
     talk::{Contact, ENTRIES, ENTRY, ENTRY_PAGE, Entry, NOT_HERE, Page, Transcript},
     turns::Turn,
 };
@@ -198,8 +198,11 @@ fn one(
         Part::Tool(call) if call.tool_id == tool => Some(call),
         _ => None,
     });
-    let Some(Tool { name, input, output, .. }) = call else { refuse!("tool: this message made no such call") };
-    let shown = format!("{name} {}\n{}", serde_json::to_string(&input)?, output.unwrap_or_default());
+    let Some(Tool { name, input, output, gone, .. }) = call else { refuse!("tool: this message made no such call") };
+    let mut shown = format!("{name} {}\n{}", serde_json::to_string(&input)?, output.unwrap_or_default());
+    if gone == Some(Gone::Details) {
+        shown += messages::GONE;
+    }
     cut(&head, &shown, vec![], Some(offset), ENTRY_PAGE)
 }
 

@@ -49,7 +49,8 @@ const HEAD: f32 = 32.0;
 const SAID: usize = 20;
 
 /// The settings of the table that a rule may hold.
-const HELD: [(&str, Rule); 5] = [
+const HELD: [(&str, Rule); 6] = [
+    ("autoInstallUpdates", Rule::UpdatesApp),
     ("autoUpdateHarnesses", Rule::UpdatesAgents),
     ("listenOnLan", Rule::NetworkLan),
     ("groupThreads", Rule::NetworkGroups),

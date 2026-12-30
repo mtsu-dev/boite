@@ -1,13 +1,12 @@
 //! The card of a mochi that waits for a go, that by which it may read mails, and what stays of a question once it is
 //! over.
 
-use super::{permission::Choice, plan, rows::Rows};
+use super::{card::Card, plan};
 use crate::{
     app::{Order, View},
-    sheet::{Look, Setter, Sheet},
+    sheet::{Look, Sheet},
     store::News,
     texts::{CHANGES, NOT_NOW, SEE, Text},
-    theme::{Face, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme},
     words::Words,
 };
 use api::{
@@ -16,7 +15,6 @@ use api::{
     panel::Surface,
     questions::{DecisionAsk, OpenPage, Question, QuestionAnswer, SkipParams},
 };
-use egui::{Color32, Rect, Vec2, pos2, vec2};
 
 const GOES: Text = Text("Exactly what goes:", "Voilà exactement ce qui part\u{a0}:");
 const UNDONE: Text = Text("Not done: {}", "Pas fait\u{a0}: {}");
@@ -68,46 +66,6 @@ fn said(words: &Words, title: &str, decision: &DecisionAsk) -> (String, Vec<Stri
     match &decision.mail {
         Some(mail) => plan::told(words, mail),
         None => (title.into(), decision.lines.clone(), decision.not_done.clone()),
-    }
-}
-
-struct Card<'a> {
-    set: &'a Setter<'a>,
-    sheet: Sheet,
-    width: f32,
-    top: f32,
-}
-
-impl<'a> Card<'a> {
-    fn new(set: &'a Setter<'a>, title: &str, width: f32) -> Self {
-        let theme = set.theme;
-        let mut sheet = Sheet::default();
-        let title = set.text(title, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), width - 80.0);
-        sheet.fill(Rect::from_center_size(pos2(22.0, 26.0), Vec2::splat(6.0)), 3, theme.live, Color32::TRANSPARENT);
-        let top = 14.0 + title.size().y + 8.0;
-        sheet.text(pos2(38.0, 14.0), title);
-        Self { set, sheet, width, top }
-    }
-
-    /// One of the things that go is in ink, and what is said of them is not.
-    fn line(&mut self, text: &str, goes: bool) {
-        let theme = self.set.theme;
-        let (size, ink) = if goes { (TEXT_BODY, theme.foreground) } else { (TEXT_META, theme.muted) };
-        let line = self.set.text(text, Theme::text(Face::Text, size, ink), self.width - 52.0);
-        let below = self.top + line.size().y + 5.0;
-        self.sheet.text(pos2(38.0, self.top), line);
-        self.top = below;
-    }
-
-    /// Its buttons, from the right.
-    fn foot<const N: usize>(mut self, ways: [Option<(Text, Look, Order)>; N]) -> Sheet {
-        let plain = |(name, look, order)| Choice::plain(self.set.words.say(name), look, order);
-        let rows = Rows::of(self.set, ways.into_iter().flatten().rev().map(plain), self.width - 28.0);
-        let foot = self.top + 49.0 + rows.more();
-        rows.put(&mut self.sheet, self.width - 14.0, self.top + 23.0);
-        let line = Rect::from_min_size(pos2(14.0, foot), vec2(self.width - 28.0, 1.0));
-        self.sheet.fill(line, 0, self.set.theme.border, Color32::TRANSPARENT);
-        self.sheet
     }
 }
 

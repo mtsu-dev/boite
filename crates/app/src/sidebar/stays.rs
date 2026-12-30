@@ -24,11 +24,11 @@ pub(super) struct Stays {
     /// What was on screen in the last frame, and its project.
     last: Option<(Seat, Shown, Option<ProjectId>)>,
     /// The projects that are cards of the list. They stay cards when nothing goes on there any more.
-    pub projects: HashSet<ProjectId>,
+    pub projects: HashSet<(Seat, ProjectId)>,
     /// The conversations that were on screen, which are not folded for being at work or at rest.
-    pub rows: HashSet<ThreadId>,
+    pub rows: HashSet<(Seat, ThreadId)>,
     /// The projects where how many are at work has its own line, as others there needed the person.
-    pub lines: HashSet<ProjectId>,
+    pub lines: HashSet<(Seat, ProjectId)>,
     /// The mochis whose conversation was on screen: their cards are open.
     pub mochis: HashSet<(Seat, MochiId)>,
     /// How many replies these had to read when their conversation came on screen: the card keeps the room of that.
@@ -105,6 +105,7 @@ impl Sidebar {
             let mochis = hands.filter(|mochi| self.stays.mochis.contains(mochi)).collect();
             let (used, clicked) = (self.stays.used, self.stays.clicked);
             (self.stays, self.made) = (Stays { used, clicked, mochis, ..Stays::default() }, None);
+            self.mochis.forgets_seen();
         }
         let last = (view.seat, view.shown, view.store.here);
         let before = self.stays.last.replace(last);
@@ -121,22 +122,22 @@ impl Sidebar {
         }
         let in_place = self.stays.in_place;
         if let Some(project) = view.store.here {
-            let is_it = |card: &&Card| card.project == Some(project);
+            let is_it = |card: &&Card| card.seat == view.seat && card.project == Some(project);
             // One at rest wakes only where its part of the list is folded, and would not show it.
             let is_folded = |card: &Card| !self.open.contains(&card.part.unwrap_or(Part::Idle));
             let wakes = || self.listing.idle.iter().find(is_it).is_none_or(is_folded);
             let is_card = || self.listing.cards.iter().any(|card| is_it(&card));
             if in_place && is_card() || !in_place && wakes() {
-                self.stays.projects.insert(project);
+                self.stays.projects.insert((view.seat, project));
             }
             // Those that need the person are fewer once it is read.
             let card = self.listing.cards.iter().find(is_it);
             let counts = card.zip(view.store.project(project)).map(|(card, project)| self.counts(project, card));
             if counts.is_some_and(|counts| counts.needs() > 0 && counts.working > 0) {
-                self.stays.lines.insert(project);
+                self.stays.lines.insert((view.seat, project));
             }
         }
-        self.stays.rows.extend(thread.filter(|_| is_listed || !in_place));
+        self.stays.rows.extend(thread.filter(|_| is_listed || !in_place).map(|thread| (view.seat, thread)));
         if let Some((mochi, replies)) = own {
             self.stays.mochis.insert(mochi);
             self.stays.replies.extend((replies > 0).then_some((mochi, replies)));
@@ -151,10 +152,14 @@ impl Sidebar {
     /// A person folded a part of this card, or opened it. What stayed in view there is folded with it, but for what is
     /// on screen.
     pub(super) fn folds(&mut self, card: &Card, is_open: bool) {
-        let shown = self.stays.last.and_then(|(_, shown, _)| shown.thread());
+        let shown = self.stays.last.and_then(|(seat, shown, _)| Some((seat, shown.thread()?)));
+        // It shows at once, under the pointer too.
+        if let Some(project) = card.project {
+            self.before.remove(&(card.seat, project));
+        }
         if !is_open {
-            card.rows.iter().filter(|row| Some(row.thread) != shown).for_each(|row| {
-                self.stays.rows.remove(&row.thread);
+            card.rows.iter().map(|row| (row.seat, row.thread)).filter(|row| Some(*row) != shown).for_each(|row| {
+                self.stays.rows.remove(&row);
             });
         }
     }
@@ -173,12 +178,13 @@ impl Sidebar {
         };
         let waits = self.listing.woken && self.machines(view).into_iter().any(is_awaited);
         let heard = |card: &&Card| !waits && view.machines.store(card.seat).is_some_and(|store| store.heard[2]);
-        let cards = self.listing.cards.iter().filter(heard).filter_map(|card| card.project);
+        let known = |card: &Card| Some((card.seat, card.project?));
+        let cards = self.listing.cards.iter().filter(heard).filter_map(known);
         self.stays.projects.extend(cards);
         // One at rest that is in view stays there. One that is not waits for the pointer to go, to be a card.
         let part = |card: &Card| if card.rows.is_empty() { Part::Bare } else { Part::Idle };
         let idle = self.listing.idle.iter().filter(|card| self.open.contains(&part(card)));
-        idle.filter_map(|card| card.project).for_each(|project| {
+        idle.filter_map(known).for_each(|project| {
             self.stays.projects.remove(&project);
         });
     }

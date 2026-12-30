@@ -7,13 +7,13 @@ use crate::{
     mochis::sheet::MORNING,
     order::{Awaited, State},
     team,
-    texts::{RUNNING, Text},
+    texts::{RUNNING, TURNED_OFF, Text},
     words::Words,
 };
 use api::{messages::Role, providers::Choice, pulls::PullState, steps::Deed, threads::Phase};
 
 /// The conversations of a project that are counted beside its name.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Counted {
     Waiting,
     Failed,
@@ -122,7 +122,7 @@ impl Words {
     pub fn level<'a>(&self, level: &'a Choice) -> &'a str {
         let text = match &*level.id {
             "none" => Text("None", "Aucun"),
-            "off" => Text("Off", "Désactivé"),
+            "off" => TURNED_OFF,
             "minimal" => Text("Minimal", "Minimal"),
             "low" => Text("Low", "Faible"),
             "medium" => Text("Medium", "Moyen"),

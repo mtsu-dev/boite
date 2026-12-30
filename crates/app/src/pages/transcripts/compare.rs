@@ -6,6 +6,7 @@ use crate::{
     texts::Text,
     theme::{Face, TEXT_META, Theme},
     tip,
+    words::Words,
 };
 use api::{rules::Whole, settings::TranscriptPolicy};
 use egui::{Rect, pos2, vec2};
@@ -55,6 +56,22 @@ type Days = Option<Whole<0, 3650>>;
 fn all(policy: &mut TranscriptPolicy) -> [&mut Days; 4] {
     let TranscriptPolicy { idle_compact_days, deleted_compact_days, deleted_erase_days, images_erase_days } = policy;
     [idle_compact_days, deleted_compact_days, deleted_erase_days, images_erase_days]
+}
+
+/// What one of the days of a policy is for, by its key.
+pub(in super::super) fn delay(key: &str) -> Option<Text> {
+    let all = ["idleCompactDays", "deletedCompactDays", "deletedEraseDays", "imagesEraseDays"];
+    let nth = all.iter().position(|one| *one == key)?;
+    Some(FIELDS[nth].0)
+}
+
+/// How long it waits.
+pub(in super::super) fn when(words: &Words, wait: Option<u32>) -> String {
+    match wait {
+        None => words.say(NEVER).into(),
+        Some(0) => words.say(AT_ONCE).into(),
+        Some(wait) => days(words, wait),
+    }
 }
 
 /// What was written as days: nothing is never.
@@ -109,11 +126,7 @@ pub(super) fn show(form: &mut Form, mine: &mut Hand, (picked, custom): (Option<M
                 }
                 continue;
             }
-            let said = match value {
-                None => words.say(NEVER).into(),
-                Some(Whole(0)) => words.say(AT_ONCE).into(),
-                Some(at) => days(words, at.0),
-            };
+            let said = when(words, value.map(|days| days.0));
             write(form, cell(row, nth), &said, if value.is_none() { theme.subtle } else { theme.foreground });
         }
     }

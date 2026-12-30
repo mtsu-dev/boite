@@ -22,7 +22,7 @@ use crate::{
 use add::Adding;
 use api::{
     ById, Empty, Method,
-    plugins::{Cancel, CheckParams, CheckUpdates, EnabledParams, List, Origin, Plugin, SetEnabled},
+    plugins::{Cancel, CheckParams, CheckUpdates, EnabledParams, InspectParams, List, Origin, Plugin, SetEnabled},
     policy::Rule,
 };
 use consent::Consent;
@@ -121,6 +121,8 @@ pub struct Extensions {
     is_looked: bool,
     /// Those of the page in the place they had first: none moves from under the pointer as it is installed.
     order: Vec<String>,
+    /// The one that a card leads to, until it is read.
+    pub wanted: Option<InspectParams>,
     /// Of when all of this is: it goes with the page, as the answers do.
     age: u64,
 }
@@ -129,7 +131,10 @@ impl Extensions {
     pub fn show(&mut self, form: &mut Form) {
         let (words, theme, facts) = (form.view.set.words, form.view.set.theme, &form.view.store.facts);
         if self.age != facts.age {
-            *self = Self { age: facts.age, ..Self::default() };
+            *self = Self { age: facts.age, wanted: self.wanted.take(), ..Self::default() };
+        }
+        if let Some(wanted) = self.wanted.take() {
+            self.add.previews(form, wanted);
         }
         let is_added = self.add.settle(form);
         if self.acts.settle(facts) | self.looks.settle(facts) | is_added {

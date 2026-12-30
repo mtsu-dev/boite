@@ -4,7 +4,7 @@ use super::Mochis;
 use crate::{
     app::{Seat, View},
     mochis::{Mochi, hand},
-    order::{Row, State},
+    order::{Row, State, held::settle},
     store::Store,
 };
 use api::{
@@ -12,7 +12,10 @@ use api::{
     mochis::{Get, Origin, PullState, Watch, WatchState},
 };
 use egui::Key;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    mem,
+};
 
 /// How many at rest are shown before the others are folded.
 const CALM: usize = 4;
@@ -48,6 +51,8 @@ pub struct Entry<'a> {
     pub zone: Zone,
     /// Its conversation was on screen. What it has in hand is under it, and pushes away what follows.
     pub open: bool,
+    /// Whether it was in view as the pointer came over the list, which leaves it so.
+    was: Option<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,9 +83,20 @@ impl Mochis {
         self.held = None;
     }
 
+    pub fn in_hand(&self) -> impl Iterator<Item = &Row> {
+        self.desks.values().flatten()
+    }
+
     /// What each has in hand: what it started, was given or follows, the first one first, until it is over.
-    pub fn read(&mut self, view: &View, machines: &[(Seat, &Store)], crews: &HashMap<ThreadId, Vec<Row>>) {
-        self.desks.clear();
+    /// The one that the pointer is on, `kept`, stays there.
+    pub fn read(
+        &mut self,
+        view: &View,
+        machines: &[(Seat, &Store)],
+        crews: &HashMap<ThreadId, Vec<Row>>,
+        kept: Option<Row>,
+    ) {
+        let before = mem::take(&mut self.desks);
         for (seat, store) in machines {
             let Some(known) = store.facts.known::<Get>() else { continue };
             let mut watches: Vec<_> = known.watches.iter().filter(|watch| is_in_hand(watch)).collect();
@@ -95,6 +111,41 @@ impl Mochis {
                 let row = Row { seat: at, mixed: true, placed, desk: true, mochi, ..row };
                 self.desks.entry((*seat, watch.agent_id)).or_default().push(row);
             }
+        }
+        for (mochi, old) in before {
+            if kept.is_some_and(|kept| old.iter().any(|row| row.is(&kept))) {
+                settle(self.desks.entry(mochi).or_default(), &old, kept);
+            }
+        }
+    }
+
+    /// Leaves each among those it was with as long as the pointer is over the list.
+    pub fn holds(&mut self, view: &View, held: bool) {
+        if !held {
+            self.zones.clear();
+            self.seen.clear();
+        } else if self.zones.is_empty() {
+            let all = view.machines.stores().flat_map(|(seat, store)| store.mochis.iter().map(move |one| (seat, one)));
+            self.zones.extend(all.map(|(seat, mochi)| ((seat, mochi.id), Zone::of(mochi))));
+        }
+    }
+
+    /// Among whom it is drawn. A pin is what a person chose, and shows at once.
+    fn zone(&self, seat: Seat, mochi: &Mochi) -> Zone {
+        let now = Zone::of(mochi);
+        let was = self.zones.get(&(seat, mochi.id)).copied();
+        was.filter(|was| (*was == Zone::Pinned) == mochi.pinned).unwrap_or(now)
+    }
+
+    /// Another list was asked for: what is in view of it is seen anew.
+    pub fn forgets_seen(&mut self) {
+        self.seen.clear();
+    }
+
+    /// Remembers those that are in view, until the pointer is away or a person asks for the others.
+    pub fn shows(&mut self, seen: impl Iterator<Item = (Seat, MochiId)>) {
+        if self.seen.is_empty() {
+            self.seen.extend(seen);
         }
     }
 
@@ -149,7 +200,9 @@ impl Mochis {
                 let open = open.contains(&(*seat, mochi.id));
                 let desk = self.desks.get(&(*seat, mochi.id)).map_or(&[][..], |desk| desk);
                 let key = format!("{}/{}", store.core, mochi.id);
-                entries.push(Entry { seat: *seat, mochi, key, desk, zone: Zone::of(mochi), open });
+                let id = (*seat, mochi.id);
+                let was = (self.zones.contains_key(&id) && !self.seen.is_empty()).then(|| self.seen.contains(&id));
+                entries.push(Entry { seat: *seat, mochi, key, desk, zone: self.zone(*seat, mochi), open, was });
             }
         }
         let order = self.held.as_ref().map_or(order, |held| &held.order);
@@ -166,7 +219,7 @@ pub fn drawn<'a, 'b>(entries: &'b [Entry<'a>], all: bool) -> (Vec<&'b Entry<'a>>
     let (shown, folded): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| {
         let is_calm = entry.zone == Zone::Rests && entry.desk.is_empty();
         calm += usize::from(is_calm);
-        !is_calm || calm <= CALM || entry.open
+        entry.was.unwrap_or(!is_calm || calm <= CALM) || entry.open
     });
     // Where all are shown, a click on one leaves the line that folds them.
     if all { (entries.iter().collect(), calm.saturating_sub(CALM)) } else { (shown, folded.len()) }

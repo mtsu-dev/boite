@@ -83,7 +83,7 @@ pub fn page((message, part): Which, runs: u32) -> String {
 
 /// The room of a page in its answer. None for one that has a card instead.
 pub fn live(scene: &Scene, of: Which, file: &Artifact, width: f32) -> Option<Sheet> {
-    let view = file.view.as_ref().filter(|_| web::draws())?;
+    let view = file.view.as_ref().filter(|_| web::draws() && file.outline.gone.is_none())?;
     let frame = scene.open.frames.get(&of).cloned().unwrap_or_default();
     if frame.failed {
         return None;

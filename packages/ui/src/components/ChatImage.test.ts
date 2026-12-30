@@ -146,3 +146,17 @@ test('a picture that came with its bytes reads its size from their header and as
   expect(document.querySelector('[data-testid=image-part]')?.getAttribute('src')).toBe(`data:image/png;base64,${WIDE}`);
   expect(loadMessageAttachment).not.toHaveBeenCalled();
 });
+
+test('a picture that is gone keeps its place and is never asked for', () => {
+  const show = observeBy();
+  const loadDisplayImage = vi.fn();
+  const store = { loadDisplayImage, reportError: vi.fn() } as unknown as Store;
+  const image: ImagePart = { type: 'image', mimeType: 'image/png', data: '', alt: 'shot', gone: true, width: 1280, height: 720 };
+  running = mount(ChatImage, { target: document.body, props: { store, threadId: 't', messageId: 'm', partIndex: 1, image, tile: 88 } });
+  flushSync();
+  show(true);
+  const box = document.querySelector<HTMLElement>('[data-testid=image-box]')!;
+  expect([box.style.width, box.dataset.state]).toEqual(['156px', 'gone']);
+  expect(document.querySelector('[data-testid=image-skeleton]')).toBeNull();
+  expect(loadDisplayImage).not.toHaveBeenCalled();
+});

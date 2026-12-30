@@ -35,6 +35,8 @@ mod wishes;
 
 pub use designing::Canvas;
 pub use following::{Step, With};
+#[cfg(test)]
+pub use hub::AWAY;
 pub use hub::{HOME, Seat};
 pub use machines::{Machines, Reached};
 pub use orders::Order;
@@ -390,6 +392,7 @@ impl App {
         if to == self.shown {
             return;
         }
+        self.timeline.goal = None;
         if let Shown::Thread(thread) = to {
             self.recall_thread(thread);
             self.open(thread, self.shown.thread());

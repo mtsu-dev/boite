@@ -150,6 +150,14 @@ test('a live thought whose machine goes away freezes the run clock at the last w
   expect([afterCall, elapsed()]).toEqual(['8s', '6s']);
 });
 
+test('a run of finished reasoning whose words are gone still reads the title that stayed', () => {
+  const first = { type: 'thinking', text: 'Reading the driver', startedAt: 1_000, finishedAt: 2_000 } as const;
+  const last = { type: 'thinking', text: '', title: 'Checking the tests', startedAt: 2_000, finishedAt: 3_000 } as const;
+  component = mount(ToolGroup, { target: document.body, props: { parts: [first, last], isBackground: () => false } });
+  flushSync();
+  expect(document.querySelector('[data-testid=tool-group-label]')?.textContent).toBe('Checking the tests');
+});
+
 test('a run of finished reasoning reads the title of its last step\'s whole text, and opening that step asks for the rest', async () => {
   const first = { type: 'thinking', text: 'Reading the driver', startedAt: 1_000, finishedAt: 2_000 } as const;
   const last = { type: 'thinking', text: '**Reading the tests** The first words', textDeferred: true, title: 'Checking the tests', startedAt: 2_000, finishedAt: 3_000 } as const;

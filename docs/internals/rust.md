@@ -766,6 +766,10 @@ the row is written every two seconds while an answer grows.
   `root.rs` and shown by `asks/root.rs`. It is a permission like the others, but no
   mode and no `always` allows it: a person does, on its card. The end of the turn
   refuses it.
+- The card of a setting that an agent suggests (`app/src/asks/setting.rs`) says its
+  name and where it is in the words of the pages (`pages/names.rs`,
+  `pages/found.rs`), so a setting without a line there has no name on its card
+  either. It sets the value as the page does, and the core answers the card.
 - An answer goes to the command that waits for it (`boite ask --wait`,
   `asks/wait.rs`) or to the agent as a message, never to both. The command takes its
   place in the change that asks. What it did not take when it ends, because its time
@@ -800,6 +804,10 @@ steps of a turn, and `turn.step` each one as it starts and ends. What a call is
 for is read once, when it is written (`agents/src/deeds.rs`): most agents do
 nearly everything in a shell, so the programs of a command decide, not the name
 of the tool.
+
+A window opens a long conversation at its last messages. `messages.prompts` gives
+the first words of each prompt of all of it, so that the bars at its side are all
+there at once; a press on one reads the pages between, larger ones, and goes there.
 
 What the core asks a model for itself, a title or a side question, is no turn:
 `ask.rs` runs the agent's own program in an empty folder, with no tool and

@@ -2,6 +2,8 @@ import { expect, test, vi } from 'vitest';
 import { RpcErrorCode, type Message, type Thread } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { DeferredParts } from './deferred-parts';
+import { DisplayImages } from './display-images';
+import { loadAttachments } from './reading-pages.svelte';
 import type { StoreContext } from './context';
 import type { ToolPart } from '../tool-groups';
 
@@ -36,6 +38,35 @@ test('last disclosure release restores only fetched fields, keeps stubs and refe
   expect(call).toHaveBeenCalledTimes(2);
   expect(compact.output).toBe('whole output');
   reopened.release();
+});
+
+test('what was cleaned up after the page loaded is marked once it is opened', async () => {
+  const { parts, compact, full, call } = fixture();
+  const documents = [{ kind: 'diff' as const, path: 'a.ts', oldText: '', newText: '' }];
+  call.mockResolvedValue({ part: { ...full, output: null, documents, gone: 'details' } });
+  const opened = parts.acquireToolOutput('thread', 'message', 'tool');
+  await opened.ready;
+  expect(compact).toMatchObject({ output: null, documents, gone: 'details' });
+  opened.release();
+  expect(compact.gone).toBe('details');
+});
+
+test('a picture that left after the page loaded is marked, and no longer keeps its prompt from being edited', async () => {
+  const picture = (): Extract<Message['parts'][number], { type: 'image' }> => ({ type: 'image', mimeType: 'image/png', data: '', alt: 'dot.png', dataDeferred: true });
+  const message = { id: 'message', parts: [{ type: 'text', text: 'Look' }, picture(), picture()] } as Message;
+  const call = vi.fn(async () => { throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'gone', data: { says: 'artifact-gone' } }); });
+  const ctx = { client: { call }, clientGeneration: 0, currentClient: () => true, currentNavigation: () => true, fail: vi.fn() } as unknown as StoreContext;
+  const parts = new DeferredParts(ctx, { messages: () => [message], threadSnapshots: () => [] });
+  (ctx as unknown as { threads: unknown }).threads = { openGeneration: 0, parts,
+    loadMessageAttachment: (...asked: Parameters<DeferredParts['attachment']>) => parts.attachment(...asked) };
+  expect(await loadAttachments(ctx, 'thread', message)).toBe(true);
+  expect(ctx.fail).not.toHaveBeenCalled();
+  expect(message.parts.slice(1)).toEqual([1, 2].map(() => ({ type: 'image', mimeType: 'image/png', data: '', alt: 'dot.png', gone: true })));
+
+  // The light copy that a page draws finds out the same way.
+  message.parts[1] = picture();
+  await expect(new DisplayImages(ctx).load('thread', 'message', 1, 'image/png')).rejects.toThrow('gone');
+  expect(message.parts[1]).toMatchObject({ gone: true });
 });
 
 test('close during fetch and a stale release cannot hydrate or release a later visit', async () => {
@@ -163,6 +194,16 @@ test('a reconnect while reasoning loads reads it again from the new client inste
   await parts.thinking('thread', 'message', 0);
   expect(fresh.call).toHaveBeenCalledWith('messages.thinking', { threadId: 'thread', messageId: 'message', partIndex: 0 });
   expect(preview).toEqual({ type: 'thinking', text: 'The first words and the rest.' });
+});
+
+test('reasoning that was cleaned up after the page loaded keeps its title and nothing to open', async () => {
+  const preview = { type: 'thinking', text: 'The first words', textDeferred: true, title: 'Checking the tests' } as Extract<Message['parts'][number], { type: 'thinking' }>;
+  const message = { id: 'message', parts: [preview] } as Message;
+  const call = vi.fn(async (): Promise<unknown> => ({ text: '' }));
+  const ctx = { client: { call }, clientGeneration: 0, currentClient: () => true, store: { core: { features: { deferredThinking: true } } } } as unknown as StoreContext;
+  const parts = new DeferredParts(ctx, { messages: () => [message], threadSnapshots: () => [{ messages: [message] } as Thread] });
+  await parts.thinking('thread', 'message', 0);
+  expect(preview).toEqual({ type: 'thinking', text: '', title: 'Checking the tests' });
 });
 
 test('a whole text that does not continue the preview fails instead of leaving the preview silently', async () => {

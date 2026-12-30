@@ -14,7 +14,7 @@ use crate::{
     models::Picker,
     sheet::Look,
     store::News,
-    texts::Text,
+    texts::{TURNED_OFF, Text},
 };
 use api::{
     Time,
@@ -95,7 +95,7 @@ impl Held {
 
 const fn reviewer(at: Reviewer) -> Text {
     match at {
-        Reviewer::Off => Text("Off", "Désactivé"),
+        Reviewer::Off => TURNED_OFF,
         Reviewer::Idle => Text("Ready", "Prêt"),
         Reviewer::Reviewing => Text("Reviewing", "Examen en cours"),
         Reviewer::Unavailable => Text("Unavailable", "Indisponible"),

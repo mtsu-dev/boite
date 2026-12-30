@@ -26,8 +26,9 @@ A mochi's conversations, the ones it started, was handed or
 follows and has not finished, stay folded under its card until you click it:
 its conversation opens and its conversations show, each with its project's name,
 while you stay on it or on one of them. Opening another mochi folds them again
-in a browser; in the desktop app they stay, so that the list does not move,
-until you have not used the window for five minutes.
+in a browser and in a Release desktop app; in the desktop window of a Nightly
+they stay, so that the list does not move, until you have not used the window
+for five minutes.
 Folded, a mark beside the name says what they do, as on a folded project: the
 amber dot when one waits on you, the red disc when one failed, the turning arc
 while one works. They stay in their project's card too. A mochi at rest without conversations shows only its line; past

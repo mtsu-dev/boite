@@ -1,5 +1,6 @@
 <script lang="ts">
   import { chatPreviewSize, imageSize, type ChatPreviewSize, type Message } from '@boite/contracts';
+  import { ImageOff } from '@lucide/svelte';
   import { onView } from '../lib/on-view';
   import ImageSkeleton from './ImageSkeleton.svelte';
   import { fill, strings } from '../lib/strings';
@@ -16,6 +17,7 @@
    * blur: the box shows the blur, asks for the bytes once it nears the screen,
    * and the blur fades off the picture. One that came with its bytes reads its
    * size from their header. Nothing around the box moves when the bytes land.
+   * One that Boite no longer keeps stays a blur.
    */
   let {
     store,
@@ -54,7 +56,7 @@
   /** The size the copy was asked at, the one to forget if its address breaks. */
   let requested: ChatPreviewSize = 320;
   function load(): void {
-    if (asked || original !== null) return;
+    if (asked || original !== null || image.gone) return;
     asked = true;
     const drawn = size === null ? width : Math.max(width / size.width, tile / size.height) * Math.max(size.width, size.height);
     requested = chatPreviewSize(drawn * (window.devicePixelRatio || 1));
@@ -62,8 +64,10 @@
       copy = url;
       failed = false;
     }, (error: unknown) => {
-      failed = true;
       asked = false;
+      // It left since the page was read, and the part says so now.
+      if (image.gone) return;
+      failed = true;
       store.reportError(error, 'minor');
     });
   }
@@ -89,14 +93,16 @@
   style:height="{tile}px"
   title={failed ? strings.chat.imageUnavailable : undefined}
   data-testid="image-box"
-  data-state={shown ? 'shown' : failed ? 'failed' : src ? 'loading' : 'waiting'}
+  data-state={shown ? 'shown' : image.gone ? 'gone' : failed ? 'failed' : src ? 'loading' : 'waiting'}
   use:onView={load}
 >
   {#if src}
     <img class="picture" data-testid="image-part" {src} alt={image.alt ?? ''} decoding="async" onload={() => (shown = true)} onerror={broke} />
   {/if}
-  <ImageSkeleton preview={image.preview} previewId="image-preview" {shown} {failed} />
-  {#if !image.preview && !src && !shown}
+  <ImageSkeleton preview={image.preview} previewId="image-preview" {shown} failed={failed || image.gone} />
+  {#if image.gone}
+    <span class="over" role="img" aria-label={strings.chat.gone.picture}><ImageOff size={18} strokeWidth={1.75} /></span>
+  {:else if !image.preview && !src && !shown}
     <span class="waiting" aria-hidden="true">{image.bytes ? fill(strings.chat.partLoading, { size: transferBytes(image.bytes) }) : ''}</span>
   {/if}
 </span>
@@ -119,6 +125,14 @@
     height: 100%;
     object-fit: cover;
     opacity: 0;
+  }
+
+  .over {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--color-muted-foreground);
   }
 
   .waiting {
