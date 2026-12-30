@@ -4,11 +4,7 @@ pub use super::work::{gpus, held};
 use super::{super::unix::disk, kilobytes, line};
 use crate::machine::{Disk, Memory, Times};
 use rustix::system::uname;
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::PathBuf,
-};
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 /// What the system calls itself. A phone has no such file: there it is the kernel.
 pub fn label() -> Option<String> {
