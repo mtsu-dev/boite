@@ -89,11 +89,6 @@ impl Way {
         }
     }
 
-    /// Which machine this is the way to.
-    pub fn place(&self) -> String {
-        self.leads()
-    }
-
     pub async fn find(&mut self, say: &impl Fn(Away)) -> Result<Found, Away> {
         match self {
             Self::Here(finder) => finder.find(say).await,

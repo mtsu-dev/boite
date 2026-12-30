@@ -313,7 +313,12 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
     };
     // What a page asks meanwhile waits for the core that is being found.
     let mut early = Vec::new();
-    let mut place = finder.place();
+    // Which machine this window is of. A phone may have had the link of another one before it was closed.
+    let mut place = String::new();
+    #[cfg(target_os = "android")]
+    if finder.leads().is_empty() {
+        place = crate::browser::kept(far::CORE).unwrap_or_default();
+    }
     loop {
         let found = tokio::select! {
             found = finder.find(&say) => found,
@@ -322,7 +327,7 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
         match found {
             Ok((client, welcome, events)) => {
                 said.take();
-                goes(&mut place, finder.place(), &mut early, &news);
+                goes(&mut place, welcome.core.core_id.clone(), &mut early, &news);
                 news.tell(News::Connected(Box::new(welcome.core), welcome.principal));
                 let asked = (&mut early, &mut asks);
                 if talk(&client, events, asked, &news, &shells, &mut finder).await.is_none() {
@@ -542,10 +547,10 @@ mod tests {
         let news = Teller { tell, wake: Arc::new(|| {}) };
         let asks = || vec![Ask { post: Box::new(|_| Err(away())), then: Some(Box::new(|_| News::Done)) }];
         let (mut place, mut early) = (String::new(), asks());
-        for (now, stays) in [("https://a", true), ("https://a", true), ("https://b", false)] {
+        for (now, stays) in [("first", true), ("first", true), ("second", false)] {
             goes(&mut place, now.into(), &mut early, &news);
             assert_eq!((early.len(), heard.try_recv().is_err()), (usize::from(stays), stays), "{now}");
         }
-        assert_eq!(place, "https://b");
+        assert_eq!(place, "second");
     }
 }
