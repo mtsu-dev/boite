@@ -2,6 +2,7 @@
 //! link is not sent what a desk is. Chrome draws only for them, and only when the page changed.
 
 use crate::{
+    program::SCALE,
     tab::{Page, Tab},
     wire::{Event, Session},
 };
@@ -41,6 +42,8 @@ const TALLEST: u32 = 4320;
 const MOVES: usize = 4;
 const MOVES_WITHIN: Duration = Duration::from_millis(300);
 const MOVING_QUALITY: u32 = 50;
+/// How often a page is drawn again for a picture at its full size, later each time.
+const REDRAWS: u32 = 4;
 /// A page in a panel is no wider: it scrolls as sharp as it rests.
 const NARROW: u32 = 960;
 
@@ -61,12 +64,13 @@ impl Picture {
 
     /// Whether it shows a page of that size. Chrome goes back to the size of its window when it shows another tab, and
     /// says the size that a page has as the picture leaves, which can have another shape than what is in it. Or the page
-    /// is in it, shrunk into that window: such a picture is narrower than both the page and `least`, what was asked.
-    fn is_of(&self, size: Option<(u32, u32)>, least: u32) -> bool {
+    /// is in it, shrunk into that window: such a picture is narrower than both `least`, what was asked, and the page
+    /// at `scale`.
+    fn is_of(&self, size: Option<(u32, u32)>, least: u32, scale: u32) -> bool {
         let (width, height) = (f64::from(self.width), f64::from(self.height));
         let is_whole = size_of(&self.jpeg).is_none_or(|(wide, high)| {
             let ratio = height / width;
-            let least = f64::from(least).min(width).min(f64::from(TALLEST) / ratio);
+            let least = f64::from(least).min(width * f64::from(scale)).min(f64::from(TALLEST) / ratio);
             // Each side of a smaller one is rounded, and one may follow from the other: a pixel of the height of a wide
             // page is several of its width.
             (f64::from(high) - f64::from(wide) * ratio).abs() <= 1.0 + ratio
@@ -88,6 +92,10 @@ pub struct Screen {
     width: u32,
     /// The width asked for before, when it was smaller, until a picture has the new one.
     least: u32,
+    /// How many pixels a picture has for one of the page. More than it has costs a few redraws.
+    scale: u32,
+    /// How often the page was drawn again since a picture had its full size.
+    redraws: u32,
     quality: u32,
     last: Vec<u8>,
     on_their_way: Arc<AtomicU32>,
@@ -157,6 +165,8 @@ impl Tab {
             look,
             width,
             least: width,
+            scale: *SCALE,
+            redraws: 0,
             quality,
             last: vec![],
             on_their_way: Arc::default(),
@@ -243,22 +253,23 @@ impl Screen {
                 self.again = Some(at + RESTS);
             }
             let size = self.look.tab.page().size;
-            let is_full = picture.is_of(size, self.width);
+            let is_full = picture.is_of(size, self.width, self.scale);
             if is_full {
-                self.least = self.width;
+                (self.least, self.redraws) = (self.width, 0);
             }
-            let is_shown = is_full || picture.is_of(size, moving_width(self.least));
+            let is_shown = is_full || picture.is_of(size, moving_width(self.least), 1);
             let was_off = std::mem::replace(&mut self.is_off, !is_shown);
             if self.is_off {
                 if !was_off {
                     self.look.tab.hold_size();
                 }
                 self.again.get_or_insert(at + TURNS);
-            } else if picture.jpeg != self.last {
+            } else if !is_full && self.again.is_none() && self.redraws < REDRAWS {
                 // One of a movement, or shrunk into a window that is not much smaller: it does until the next.
-                if !is_full {
-                    self.again.get_or_insert(at + TURNS);
-                }
+                self.redraws += 1;
+                self.again = Some(at + TURNS * self.redraws);
+            }
+            if !self.is_off && picture.jpeg != self.last {
                 self.last.clone_from(&picture.jpeg);
                 return Some(picture);
             }
@@ -341,11 +352,12 @@ mod tests {
     /// Chrome shrinks the page into the window that it had, and says the size of the page.
     #[test]
     fn a_picture_smaller_than_what_was_asked_is_not_of_the_page() {
-        let is_of = |(wide, high): (u16, u16), (width, height), least| {
+        let is_at = |(wide, high): (u16, u16), (width, height), least, scale| {
             let ([w, x], [h, y]) = (wide.to_be_bytes(), high.to_be_bytes());
             let jpeg = vec![0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, h, y, w, x, 3, 0];
-            Picture::still(jpeg, width, height).is_of(Some((width, height)), least)
+            Picture::still(jpeg, width, height).is_of(Some((width, height)), least, scale)
         };
+        let is_of = |drawn, page, least| is_at(drawn, page, least, 1);
         assert!(!is_of((111, 200), (780, 1400), 390));
         assert!(is_of((390, 700), (780, 1400), 390));
         // No wider than the page, on any screen, and no taller than any picture.
@@ -353,6 +365,8 @@ mod tests {
         assert!(is_of((216, 4320), (400, 8000), 390));
         // What Chrome draws of a page that is wide and low.
         assert!(is_of((947, 148), (1920, 300), 950) && !is_of((900, 141), (1920, 300), 950));
+        // On a card a whole picture has twice the pixels of the page.
+        assert!(is_at((1560, 2400), (780, 1200), 1560, 2) && !is_at((927, 1426), (780, 1200), 1560, 2));
     }
 
     /// Around a change of size, and once Chrome showed another tab.
@@ -418,6 +432,14 @@ mod tests {
         while ordered.try_recv().is_ok() {}
         drawn((1268, 713));
         assert!(next(&mut screen).await == 1268 && screen.again.is_some());
+        // The window can be as small once it is drawn again. It is not for ever, should no picture be larger.
+        for redraws in 2..=REDRAWS + 1 {
+            screen.again = None;
+            drawn((1268, 713));
+            assert!(timeout(Duration::from_millis(50), screen.next()).await.is_err(), "it is the same");
+            screen.on_their_way.store(0, Relaxed);
+            assert_eq!(screen.again.is_some(), redraws <= REDRAWS);
+        }
         drawn((600, 338));
         let starts = async { while !ordered.recv().await.unwrap().contains("startScreencast") {} };
         let both = async {

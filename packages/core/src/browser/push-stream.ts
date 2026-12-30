@@ -70,6 +70,7 @@ export class PushStream {
   #scale = 1;
   #settle?: ReturnType<typeof setTimeout>;
   #refresh?: ReturnType<typeof setTimeout>;
+  #redraw?: ReturnType<typeof setTimeout>;
   /** Acknowledgements waiting for their pace, in the order their pictures came. One timer sends them, so they never overtake each other. */
   #acks: { due: number; sessionId: unknown; session: string }[] = [];
   #ackTimer?: ReturnType<typeof setTimeout>;
@@ -172,12 +173,22 @@ export class PushStream {
     (this.#settle as { unref?: () => void }).unref?.();
     let acked = false;
     const jpeg = Buffer.from(frame.data, 'base64');
-    const { maxWidth } = this.#options, full = screencastSurface(frame, jpeg, maxWidth);
-    if (full?.width === (frame.metadata as { deviceWidth?: number } | undefined)?.deviceWidth) this.#least = maxWidth;
-    // One of a movement, or shrunk into a window not much smaller: it does until the still.
-    else if (!repeat && !this.#motion) this.refresh();
+    const { maxWidth } = this.#options, page = frame.metadata as { deviceWidth?: number; deviceHeight?: number } | undefined;
+    const isPage = (surface?: Surface) => surface?.width === page?.deviceWidth && surface?.height === page?.deviceHeight;
+    const isFull = isPage(screencastSurface(frame, jpeg, maxWidth, MAX_HEIGHT, this.#renderScale));
+    if (isFull) this.#least = maxWidth;
+    const surface = screencastSurface(frame, jpeg, this.#least * motionScale(this.#least), MAX_HEIGHT * motionScale(maxWidth));
+    // A still ends a movement by itself.
+    if (isFull || this.#motion) clearTimeout(this.#redraw);
+    // The last one of a movement, or shrunk into a window not much smaller: it does until the still. Whoever refuses
+    // a smaller one asks for a still too.
+    else if (!repeat && isPage(surface)) {
+      clearTimeout(this.#redraw);
+      this.#redraw = setTimeout(() => void this.still(), REFRESH_MS);
+      (this.#redraw as { unref?: () => void }).unref?.();
+    }
     this.#push({
-      surface: screencastSurface(frame, jpeg, this.#least * motionScale(this.#least), MAX_HEIGHT * motionScale(maxWidth)),
+      surface,
       jpeg,
       ack: () => {
         if (acked) return;
@@ -264,14 +275,14 @@ export class PushStream {
     if (this.closed || maxWidth === this.#options.maxWidth) return;
     this.#options.maxWidth = maxWidth;
     this.#least = Math.min(this.#least, maxWidth);
-    void this.#startScreencast(this.#scale);
+    void this.#startScreencast(this.#motion ? motionScale(maxWidth) : 1);
     this.refresh();
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    clearTimeout(this.#settle); clearTimeout(this.#refresh);
+    clearTimeout(this.#settle); clearTimeout(this.#refresh); clearTimeout(this.#redraw);
     this.#off?.(); this.#off = null;
     this.#output = []; this.#take = null;
     void this.#params.then(async () => {

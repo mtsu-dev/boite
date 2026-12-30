@@ -1207,8 +1207,9 @@ on a busy machine is not always the one it was drawn on, so a picture of other
 proportions than its announced surface is a mismatch too. So is one smaller
 than the pictures of a scrolled page: Chromium shrinks the page into the window
 it had, 111 by 200 pixels for a page of 780 by 1400 asked for at 390. One in
-between, for a viewer wider than 960 pixels, is shown and the page is drawn
-again. `Picture::is_of` does the same in the Rust core
+between is shown, and the page is drawn again: a whole picture has the width
+asked for, or that of the page at the scale the browser draws at.
+`Picture::is_of` does the same in the Rust core
 (`crates/browser/src/screen.rs`).
 For stills it uses
 the JPEG dimensions before shrinking, divided by the rendering scale. Viewers
