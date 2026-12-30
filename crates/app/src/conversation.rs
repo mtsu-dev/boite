@@ -6,6 +6,7 @@ mod finger;
 mod marks;
 mod opening;
 mod place;
+mod room;
 mod shown;
 mod unread;
 
@@ -32,6 +33,7 @@ use egui::{Context, Event, EventFilter, Id, Key, Pos2, Rect, Role::Label, Sense,
 use finger::Finger;
 use marks::{Marks, Spots};
 use place::{Place, arrange};
+use room::Room;
 use shown::{Shown, scored};
 use std::{
     collections::{HashMap, HashSet, hash_map::DefaultHasher},
@@ -114,6 +116,7 @@ pub struct Timeline {
     came: Vec<(MessageId, f64)>,
     /// Since when what the person just sent is on its way under them all.
     goes: Option<f64>,
+    room: Room,
     /// The messages whose turn had all of its changes asked for, and what was done by then.
     whole: HashMap<MessageId, u64>,
     /// The message to show, once it is known.
@@ -225,6 +228,28 @@ impl Timeline {
         (self.place, self.unread.first, self.goal) = (Place::End, None, None);
     }
 
+    /// The same for a person who asks for it, also where a prompt had the page to itself.
+    pub fn leaves_for_end(&mut self) {
+        self.room.ends();
+        self.go_to_end();
+    }
+
+    /// The person sent a prompt, which begins a turn after all that this conversation has.
+    pub fn sends(&mut self, open: Option<&Conversation>) {
+        self.go_to_end();
+        self.room.sends(open);
+    }
+
+    /// It is back in the box.
+    pub fn returns(&mut self) {
+        self.room.returns();
+    }
+
+    /// It is over the box.
+    pub fn waits(&mut self) {
+        self.room.waits();
+    }
+
     /// Older messages came before the known ones: the person stays where they are.
     pub fn shifted(&mut self, by: usize) {
         if let Place::At(item, _) = &mut self.place {
@@ -295,10 +320,13 @@ impl Timeline {
             failed,
             unread,
         };
-        let shown = Shown { scene, score, phase, tail: said::tail(&scene, phase) };
+        let (tail, over) = said::tail(&scene, phase);
+        let shown = Shown { scene, score, phase, tail, over };
         let count = open.messages.len() + 1;
         lit::shifted(ui.ctx(), own(open.thread), std::mem::take(&mut self.older));
         let moved = self.moved(ui, view);
+        self.reserve(store, open);
+        self.make_room(&shown, view.height());
         self.turn_to(&shown, view.height());
         let was = self.place;
         self.meet(ui, open);
@@ -529,7 +557,7 @@ impl Timeline {
             (self.place, self.goal) = (Place::At(0, 0.0), None);
         }
         if held > 0.0 && ui.input(|input| input.key_pressed(Key::End)) {
-            self.go_to_end();
+            self.leaves_for_end();
         }
         let taken = self.thread.map_or(0.0, |thread| self.finger.takes(ui, view, own(thread)));
         let pushed = pushed + taken;
@@ -566,7 +594,7 @@ impl Timeline {
             };
         }
         let Some(message) = scene.open.messages.get(item) else {
-            return height + shown.tail.size.y + BOTTOM;
+            return height + shown.tail.size.y + BOTTOM + self.room.tall;
         };
         let id = message.head.id;
         let laid = self.laid.entry(id).or_default();

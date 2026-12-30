@@ -147,6 +147,8 @@ mod points;
 #[cfg(unix)]
 #[path = "window/programs.rs"]
 mod programs;
+#[path = "window/raised.rs"]
+mod raised;
 #[path = "window/reach.rs"]
 mod reach;
 #[path = "window/read.rs"]
