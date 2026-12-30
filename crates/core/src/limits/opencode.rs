@@ -38,10 +38,9 @@ pub async fn ask(app: &'static App, account: &Account, is_new: bool) -> Result<L
         None => written(&root.join("opencode/auth.json"))?,
     };
     let Some(key) = key else {
-        let command = if is_new { "opencode2 auth login --standalone" } else { "opencode auth login" };
         refuse!(
-            { "says": "limits-command", "name": NAME, "command": command },
-            "Connect OpenCode Go with {command}, then refresh."
+            { "says": "limits-signed-out", "name": NAME },
+            "{NAME} is not signed in to a subscription. Connect it in Providers, then refresh."
         );
     };
     let Some(said) = page::read(NAME, PAGE, &key, None).await? else { return page::expired(NAME) };
