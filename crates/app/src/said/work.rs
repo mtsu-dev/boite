@@ -159,6 +159,17 @@ mod tests {
     }
 
     #[test]
+    fn a_thought_whose_title_comes_last_says_it() {
+        let mut open = works(&[thought(""), call("a"), text("Found it.")]).open();
+        let (steps, mut laid) = ([Fold::Steps(open.messages[0].head.turn_id)], Laid::default());
+        told_by(&open, 0, &steps, &mut laid);
+        let Part::Thinking(thought) = &mut open.messages[0].parts[0] else { unreachable!() };
+        thought.title = Some("Where the queue is read".into());
+        let says = told_by(&open, 0, &steps, &mut laid);
+        assert_eq!(says[0], "Where the queue is read", "{says:?}");
+    }
+
+    #[test]
     fn what_a_turn_is_at_stays_until_something_else_shows() {
         let page = makes(&json!({ "kind": "markdown", "title": "Plan", "text": "One." }));
         let question = json!({ "type": "question", "questionId": api::QuestionId::new(), "text": "Which?", "options": [],

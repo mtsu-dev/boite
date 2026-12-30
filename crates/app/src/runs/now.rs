@@ -95,7 +95,9 @@ pub fn state(message: &Message, (run, apart): (&[usize], &[usize])) -> u64 {
                 (discriminant(&call.status), call.finished_at.map(|at| at.0), call.gone.is_some()).hash(&mut state);
             }
             Part::Thinking(thought) => {
-                (thought.text.len(), thought.finished_at.flatten().map(|at| at.0)).hash(&mut state);
+                // Its title may come after all the rest.
+                let (title, end) = (thought.title.as_deref(), thought.finished_at.flatten().map(|at| at.0));
+                (thought.text.len(), title, thought.text_deferred, end).hash(&mut state);
             }
             _ => message.made.hash(&mut state),
         }
