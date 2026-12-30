@@ -10,6 +10,9 @@ on:
       - crates/app/android/**
       - crates/app/src/android/**
       - crates/app/package/licenses.ts
+      - crates/app/fonts/*-OFL.txt
+      - apps/shell/scripts/crate-licenses.ts
+      - packages/ui/public/theme-licenses.txt
       - crates/app/Cargo.toml
       - crates/app/build.rs
       - vendor/winit/**

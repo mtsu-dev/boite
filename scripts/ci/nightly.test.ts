@@ -71,6 +71,8 @@ test('a nightly is published once every build passed, and whatever became of the
   const { needs, if: when } = jobs.publish!;
   // `prepare` is what each of them needs. nightly-retry.ts knows the one left out by this name.
   expect(needs!.filter((job) => job !== 'prepare' && !when!.includes(`needs.${job}.result == 'success'`))).toEqual(['window-apk']);
+  // Without a word on the state of the run, GitHub asks that every one of them passed, that one too.
+  expect(when).toContain('!cancelled()');
   expect(when).toContain('!inputs.dry-run');
   expect(jobs['window-apk']!.name).toBe('Window on Android');
 });
