@@ -218,9 +218,22 @@ impl App {
         if !self.store.has_settings() {
             return;
         }
+        let models = self.store.provider(&agent).map_or(Vec::new(), |provider| provider.models.clone());
         let stars = &mut self.store.favorites;
         let before = stars.len();
         stars.retain(|star| star.provider_id.0 != agent || star.model.id.0 != id);
+        // Unstarring a model from its agent's list removes a favorite saved under an older alias too.
+        stars.retain(|star| {
+            if star.provider_id.0 != agent {
+                return true;
+            }
+            let Some((resolved, alias)) = api::providers::resolve(&models, &star.model.id.0) else {
+                return true;
+            };
+            let effort = alias.and_then(|alias| alias.effort.as_deref());
+            let default = resolved.effort.as_ref().and_then(|effort| effort.default.as_deref());
+            !(resolved.id == id && (effort.is_none() || effort == default))
+        });
         if stars.len() == before {
             let model = FavoriteModel { id: Name(id), name: Name(name) };
             stars.push(ModelFavorite { provider_id: Name(agent), model, account: None });

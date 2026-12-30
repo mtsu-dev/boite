@@ -532,6 +532,12 @@ export class Models {
     return this.confirmed.has(key) && resolveModelSelection(this.probedModels[key] ?? [], model) !== undefined;
   }
 
+  /** Whether this instance has a live-confirmed model list from this connection to check favorites against. */
+  catalogKnown(providerId: ProviderId, accountId: string): boolean {
+    const key = probeKey(providerId, accountId);
+    return this.confirmed.has(key) && this.probedModels[key] !== undefined;
+  }
+
   /** Every list the client holds came from another connection or a reloaded core. */
   forgetConfirmed(): void {
     this.confirmed.clear();

@@ -3,11 +3,7 @@
 use super::{App, HOME, Machines, Order, Shown, View, late};
 use crate::{
     asks::Verdict,
-    chip,
-    composer::{
-        self,
-        cold::{self, Cold},
-    },
+    chip, composer,
     desk::sure::Sure,
     export::To,
     find, incidents,
@@ -269,14 +265,14 @@ impl App {
         Some(on(order))
     }
 
-    /// Sends what is written, and begins another conversation in the same project.
+    /// Sends what is written, and from a draft begins another conversation in the same project.
     fn send_and_go(&mut self, ctx: &Context) -> Option<()> {
         if self.composer.cold.is_some() || self.late.is_on() {
             return None;
         }
-        // One that is private is erased when it is left. An answer or a command is not work to leave behind either.
+        // An existing conversation, a private draft, an answer or a command stays in place.
         let set = Setter { ctx, theme: &Theme::of(ctx), words: self.words };
-        if self.is_private(self.shown) || !self.composer.is_prompt(&self.view(&set)) {
+        if self.shown.draft().is_none() || self.is_private(self.shown) || !self.composer.is_prompt(&self.view(&set)) {
             // The box takes it once it is drawn.
             (self.composer.enters, self.sheet) = (true, None);
             return Some(());
@@ -288,25 +284,15 @@ impl App {
         if !written.is_ready() {
             return None;
         }
-        if let Some(mut cold) = Cold::of(&self.store, self.shown, written) {
-            cold.goes = true;
-            return self.cold(ctx, cold::Wish::Weigh(cold.into()));
-        }
         let (prompt, from) = (written.leave(), self.shown);
-        if from.draft().is_some() {
-            self.stays.insert(prompt.id.clone());
-        }
+        self.stays.insert(prompt.id.clone());
         self.obey(ctx, Order::Send(from, prompt.into(), false));
         self.go_on(from)
     }
 
     /// Opens another draft in the project of what was just sent.
-    pub(super) fn go_on(&mut self, from: Shown) -> Option<()> {
-        let project = match from {
-            Shown::Thread(thread) => Some(self.store.thread(thread)?.project_id?),
-            _ => from.draft()?,
-        };
-        self.visit(self.vacant(Shown::draft_of(project)));
+    fn go_on(&mut self, from: Shown) -> Option<()> {
+        self.visit(self.vacant(Shown::draft_of(from.draft()?)));
         Some(())
     }
 
