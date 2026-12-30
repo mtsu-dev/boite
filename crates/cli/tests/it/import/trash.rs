@@ -1,16 +1,13 @@
 //! What is in the trash of the Boite before this one stays in its journal until somebody asks for it.
 
 use super::{Before, next::all_here, work::started_a_run};
-use crate::{
-    core::{Core, Folder, soon},
-    threads::purged,
-};
+use crate::core::{Core, Folder, soon};
 use api::{
     Empty, ThreadId, Time, projects,
     pulls::{Linked, LookParams},
-    settings, talk,
+    talk,
     threads::{AboutParams, ThreadParams},
-    transcripts, trash, usage,
+    trash, usage,
     workflows::{self, RunStatus},
 };
 use rusqlite::params;
@@ -84,6 +81,20 @@ async fn what_is_in_the_trash_comes_when_somebody_takes_it_out() {
     assert_eq!(core.last_words(helper).await, "words of 3");
     let used = core.call::<usage::Get>(AboutParams::default()).await.total.input_tokens;
     assert!((400..500).contains(&used), "each turn once: {used}");
+    core.stop().await;
+}
+
+/// A person who turned to thirty days there by mistake has as long to come back from it.
+#[tokio::test]
+async fn what_was_in_the_trash_when_a_person_turned_to_thirty_days_there_stays() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    four(&before);
+    before.keep("thirty-days", &json!(Time::now()));
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    assert_eq!(in_the_trash(&core).await, 2);
     core.stop().await;
 }
 
@@ -194,38 +205,6 @@ async fn no_words_come_without_their_conversation() {
     core.stop().await;
 }
 
-/// Before it is packed, all of it comes. When its journal is gone, it leaves with what there is.
-#[tokio::test]
-async fn what_is_packed_out_of_the_trash_has_its_words() {
-    let folder = Folder::new();
-    let before = Before::in_place(&folder);
-    let [first, last] = [1, 2].map(|number| before.thread(number, 900 - number));
-    for (number, thread, days) in [(1, first, 9), (2, last, 5)] {
-        before.turn(thread, number, "done", &format!("words of {number}"));
-        before.deleted(thread, thread, days);
-    }
-    before.keep("settings", &json!({ "transcriptStorage": { "mode": "classic" } }));
-    before.left();
-    let mut core = Core::start(&folder).await;
-    all_here(&folder).await;
-    let packed = folder.data().join("packed");
-    let words = |thread: ThreadId| {
-        let pack = fs::File::open(packed.join(thread.to_string()).join("journal.jsonl.zst")).unwrap();
-        String::from_utf8(zstd::decode_all(pack).unwrap()).unwrap()
-    };
-
-    assert_eq!(pack_after(&mut core, 7).await, None);
-    assert!(words(first).contains("words of 1") && !packed.join(last.to_string()).exists());
-    // Windows removes no file that its reader still holds.
-    let journal = folder.data().join("journal.db");
-    soon("nobody reads it any more", async || fs::remove_file(&journal).is_ok()).await;
-    assert_eq!(pack_after(&mut core, 3).await, None);
-    assert!(words(last).contains("\"k\":\"turn\"") && !words(last).contains("words of 2"));
-    purged(&folder).await;
-    assert_eq!(here(&folder, [first, last]), [(0, 0); 2]);
-    core.stop().await;
-}
-
 /// What is kept beside a conversation: a goal, a pull request, and who may write to it.
 fn beside(before: &Before, thread: ThreadId) {
     let goal = json!({ "objective": "Paint the shed", "status": "active", "iterations": 1, "error": null });
@@ -301,11 +280,4 @@ async fn a_project_off_the_list_loses_nothing_of_what_was_to_come() {
     assert_eq!(runs.iter().map(|run| run.status).collect::<Vec<_>>(), [RunStatus::Stopped]);
     assert_eq!(core.row(thread).await.pull_request_watches, []);
     core.stop().await;
-}
-
-/// Has what is that old in the trash packed. Gives what went wrong.
-async fn pack_after(core: &mut Core, days: u32) -> Option<String> {
-    let policy = json!({ "idleCompactDays": null, "deletedCompactDays": days, "deletedEraseDays": null, "imagesEraseDays": null });
-    core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "custom", "custom": policy } })).await;
-    core.hear::<transcripts::Progress>(|progress| !progress.running).await.last_error
 }

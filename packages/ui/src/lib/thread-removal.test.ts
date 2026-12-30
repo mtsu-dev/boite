@@ -6,7 +6,7 @@ import { UNDO_MS, undo } from './undo.svelte';
 import { confirm } from './confirm.svelte';
 import { deleteThread } from './thread-removal';
 import { RpcFailure } from './client';
-import { RpcErrorCode, type ThreadSummary } from '@boite/contracts';
+import { RpcErrorCode, type Settings, type ThreadSummary } from '@boite/contracts';
 import { strings } from './strings';
 import { closed } from './archive-history';
 
@@ -22,6 +22,12 @@ async function ready() {
   stores.push(store);
   store.attach(new FakeClient({ delayMs: 0 }));
   await store.connect();
+  return store;
+}
+/** A machine whose core is older than the one storage choice, and still follows a mode. */
+async function older(settings: Partial<Settings>) {
+  const store = await ready();
+  store.settings = { ...store.settings!, conversationStorage: undefined, ...settings };
   return store;
 }
 
@@ -223,13 +229,15 @@ test('an older core keeps the conversation and explains which machine needs an u
 });
 
 test.each([
-  [0, 'You can restore it anytime in Settings > General.'],
-  [1, 'Restore it in Settings > General within 1 day.'],
-  [12, 'Restore it in Settings > General within 12 days.'],
-  [30, 'Restore it in Settings > General within 30 days.'],
-] as const)('deletion explains how long you can restore it (%s days) and offers Archive', async (days, explanation) => {
+  [{ conversationStorage: 'persistent' }, 'You can restore it anytime in Settings > General.'],
+  [{ conversationStorage: 'thirty-days' }, 'Restore it in Settings > General within 30 days.'],
+  // A core older than the choice has any number of days.
+  [{ threadDeletionRetentionDays: 1 }, 'Restore it in Settings > General within 1 day.'],
+  [{ threadDeletionRetentionDays: 12 }, 'Restore it in Settings > General within 12 days.'],
+] as const)('deletion explains how long you can restore it (%o) and offers Archive', async (kept, explanation) => {
   const store = await ready();
-  await store.saveSettings({ threadDeletionRetentionDays: days });
+  if ('conversationStorage' in kept) await store.saveSettings(kept);
+  else store.settings = { ...store.settings!, ...kept };
   const thread = store.threads.find(t => t.id === 't-trace')!;
   const removal = deleteThread(store, thread);
   try {
@@ -293,8 +301,7 @@ test.each([
   ['storage', 'Restore it in Settings > General within 30 days. After that, only an audit copy remains.', false],
   ['delete', 'You can undo this until the next cleanup. The history is erased after 7 days.', true],
 ] as const)('deletion follows the %s storage policy instead of the legacy delay', async (mode, line, nextCleanup) => {
-  const store = await ready();
-  await store.saveSettings({ threadDeletionRetentionDays: 12, transcriptStorage: { mode } });
+  const store = await older({ threadDeletionRetentionDays: 12, transcriptStorage: { mode } });
   const removal = deleteThread(store, store.threads.find(t => t.id === 't-trace')!);
   try {
     expect(confirm.current?.body).toContain(line);
@@ -305,8 +312,7 @@ test.each([
 });
 
 test('a custom rule can end recovery before permanent deletion', async () => {
-  const store = await ready();
-  await store.saveSettings({ transcriptStorage: { mode: 'custom', custom: {
+  const store = await older({ transcriptStorage: { mode: 'custom', custom: {
     idleCompactDays: null, deletedCompactDays: 1, deletedEraseDays: 14, imagesEraseDays: null,
   } } });
   const removal = deleteThread(store, store.threads.find(t => t.id === 't-trace')!);
@@ -316,8 +322,7 @@ test('a custom rule can end recovery before permanent deletion', async () => {
 });
 
 test('deletion due for cleanup still offers undo while the core can restore it', async () => {
-  const store = await ready();
-  await store.saveSettings({ transcriptStorage: { mode: 'delete' } });
+  const store = await older({ transcriptStorage: { mode: 'delete' } });
   const removal = deleteThread(store, store.threads.find(t => t.id === 't-trace')!);
   confirm.answer(true);
   expect(await removal).toBe(true);

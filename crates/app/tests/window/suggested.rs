@@ -4,7 +4,7 @@
 use super::{Core, Window, settings::write};
 use api::{
     ThreadId,
-    settings::{Prefer, Request, Set},
+    settings::{ConversationStorage, Prefer, Request, Set},
 };
 use egui::{Event, MissingGlyphPolicy, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, accesskit::Role, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -54,13 +54,13 @@ fn a_person_applies_the_setting_that_an_agent_suggests() {
     window.gone("Suggested setting");
 
     // One that guards the machine says so, and is only that of the person.
-    core.suggests(thread, "threadDoneRetentionDays", json!(0));
+    core.suggests(thread, "conversationStorage", json!("persistent"));
     window.see("Sensitive setting");
-    window.see("3\u{a0}days → Never");
+    window.see("30 days → Persistent data");
     window.see("Check this one before changing it");
     window.click("Refuse");
-    window.see("Refused: Delete done conversations after");
-    assert_eq!(core.settings().thread_done_retention_days.0, 3);
+    window.see("Refused: Keep conversations");
+    assert_eq!(core.settings().conversation_storage, ConversationStorage::ThirtyDays);
 
     // Its page is a click away, and what is changed there closes the card.
     let line = "Keep an agent loaded after its turn";

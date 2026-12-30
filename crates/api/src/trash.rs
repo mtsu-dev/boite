@@ -21,6 +21,9 @@ pub struct DeletedThread {
     #[serde(flatten, deserialize_with = "crate::apart")]
     pub thread: Thread,
     pub deleted_at: Time,
+    /// When it is erased for good, unless it never is.
+    #[serde(default)]
+    pub erased_at: Option<Time>,
 }
 
 events! {

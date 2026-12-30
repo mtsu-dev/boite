@@ -95,6 +95,13 @@ test('an old card about a finished experiment reads as words, never as its key',
   }
 });
 
+test('an old card about a setting that the one storage choice replaced reads as words, never as its key', () => {
+  const reads = (key: string, value: unknown) => `${settingLabel(key as RequestableKey)}: ${settingValueText(key as RequestableKey, value)}`;
+  expect(reads('threadDoneRetentionDays', 0)).toBe('Delete done conversations after: Never');
+  expect(reads('threadDeletionRetentionDays', 30)).toBe('Purge deleted conversations after: 30 days');
+  expect(reads('transcriptStorage', { mode: 'storage' })).toBe('Conversation storage mode: Storage');
+});
+
 // The owner's two conversation cards and the auto-resume card had no name and the wrong reach.
 test('the owner-only conversation cards are named, and offered to the owner alone, phone included', () => {
   expect(settingsSectionLabel('agents-alone')).toBe(strings.agentsAlone.heading);
