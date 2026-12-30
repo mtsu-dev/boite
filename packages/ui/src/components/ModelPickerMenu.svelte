@@ -135,7 +135,29 @@
   }
 
   function pickFavorite(entry: ResolvedFavorite) {
+    const entryProvider = store.providerOf(entry.providerId);
+    if (!entryProvider || !entryProvider.available) {
+      store.error = fill(strings.composer.favoriteAgentUnavailable, { provider: entryProvider?.name ?? entry.providerId });
+      return;
+    }
     return applyPick(entry, entry.model.id, true, entry.effort);
+  }
+
+  function favoriteUnavailable(entry: ResolvedFavorite): 'agent' | 'model' | null {
+    const entryProvider = store.providerOf(entry.providerId);
+    if (!entryProvider || !entryProvider.available) return 'agent';
+    if (agentListsModels(entryProvider.protocol) && !store.catalogKnown(entry.providerId, entry.accountId)) return null;
+    return resolveModelSelection(store.modelsOf(entry.providerId, entry.accountId), entry.model.id) ? null : 'model';
+  }
+
+  function favoriteTitle(entry: ResolvedFavorite, unavailable: 'agent' | 'model' | null): string {
+    const rawId = entry.items[0]?.model.id ?? entry.model.id;
+    const providerName = store.providerOf(entry.providerId)?.name ?? entry.providerId;
+    if (unavailable === 'agent') {
+      return `${fill(strings.composer.favoriteAgentUnavailable, { provider: providerName })} (${rawId})`;
+    }
+    if (unavailable === 'model') return `${providerName}: ${strings.composer.favoriteUnavailable} (${rawId})`;
+    return rawId;
   }
 
   let provider = $derived(choice ? store.providerOf(choice.providerId) : null);
@@ -473,9 +495,10 @@
       <div class="head"><span class="provider-name ui-label">{strings.composer.favorites}</span></div>
       <div class="model-list">
       {#each favorites as entry (`${entry.providerId}:${entry.accountId}:${entry.model.id}:${entry.effort ?? ''}`)}
-        <div class="model-entry">
-          <button type="button" class="row model favorite-row" role="menuitem" data-row data-testid="favorite-model" title={entry.items[0]?.model.id ?? entry.model.id} disabled={disabled || pickPending || !store.providerOf(entry.providerId)?.available} onclick={() => void pickFavorite(entry)}>
-            <ProviderLogo providerId={entry.providerId} size={16} /><span class="name">{entry.model.name}{#if entry.effort}<span class="account-label">{entry.model.effort?.levels.find(level => level.id === entry.effort)?.label ?? entry.effort}</span>{/if}{#if entry.providerId !== DSH_PROVIDER_ID && modelSource(entry.model)}<span class="account-label">{modelSource(entry.model)}</span>{/if}{#if multipleAccounts.has(favoriteKey(entry))}<span class="account-label">{store.accountOf(entry.accountId)?.label}</span>{/if}</span>
+        {@const unavailable = favoriteUnavailable(entry)}
+        <div class="model-entry" class:unavailable={unavailable !== null}>
+          <button type="button" class="row model favorite-row" class:unavailable={unavailable !== null} role="menuitem" data-row data-testid="favorite-model" title={favoriteTitle(entry, unavailable)} disabled={disabled || pickPending} onclick={() => void pickFavorite(entry)}>
+            <ProviderLogo providerId={entry.providerId} size={16} /><span class="name">{entry.model.name}{#if entry.effort}<span class="account-label">{entry.model.effort?.levels.find(level => level.id === entry.effort)?.label ?? entry.effort}</span>{/if}{#if entry.providerId !== DSH_PROVIDER_ID && modelSource(entry.model)}<span class="account-label">{modelSource(entry.model)}</span>{/if}{#if multipleAccounts.has(favoriteKey(entry))}<span class="account-label">{store.accountOf(entry.accountId)?.label}</span>{/if}</span>{#if unavailable !== null}<span class="badge unavailable-badge ui-label-box" data-testid="favorite-unavailable"><span class="ui-label">{strings.composer.favoriteUnavailableBadge}</span></span>{/if}
           </button>
           {#if store.owner}
             <button type="button" class="favorite-button" aria-label={strings.composer.unfavorite} title={strings.composer.unfavorite} onclick={() => store.removeFavorite(entry)}><Star size={14} fill="currentColor" /></button>
@@ -605,7 +628,7 @@
   .model-entry.current { background: var(--color-accent-soft); }
   .model-entry:not(.current):has(> .row:focus-visible) { background: var(--color-hover); }
   @media (hover: hover) {
-    .model-entry:not(.current):hover:has(> .row:not(:disabled)) { background: var(--color-hover); }
+    .model-entry:not(.current):not(.unavailable):hover:has(> .row:not(:disabled)) { background: var(--color-hover); }
     .model-entry > .row:hover:not(:disabled) { background: transparent; }
   }
   .model-entry > .row:focus-visible { background: transparent; }
@@ -617,6 +640,9 @@
   .levels-mark { display: inline-flex; margin-left: auto; padding-left: 8px; color: var(--color-muted-foreground); }
   .account-label { margin-left: 8px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .row.favorite-row { min-height: 42px; }
+  .favorite-row.unavailable { cursor: not-allowed; }
+  .favorite-row.unavailable > :global(:not(.unavailable-badge)) { opacity: 0.55; }
+  .favorite-row.unavailable .name { color: var(--color-muted-foreground); }
   .popover.legacy-menu { width: min(320px, calc(100vw - 24px)); height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); z-index: 41; }
   .popover {
     position: fixed;
@@ -787,6 +813,7 @@
     border: 1px solid var(--color-edge);
     color: var(--color-muted-foreground);
   }
+  .unavailable-badge { flex: none; margin-left: auto; padding: 1px 6px; text-transform: none; letter-spacing: normal; font-weight: 500; background: var(--color-hover); border-color: transparent; }
 
   .fold {
     margin-top: 4px;

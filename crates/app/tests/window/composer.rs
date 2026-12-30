@@ -193,7 +193,7 @@ fn a_message_that_cannot_be_sent_again_comes_back_with_its_file() {
     window.see("Remove notes.md");
 }
 
-/// Enter waits for a file that is still on its way, and so does the key that goes on with another conversation.
+/// Enter waits for a file that is still on its way, even if the person opens another conversation meanwhile.
 #[cfg(unix)]
 #[test]
 fn a_message_goes_with_its_file_once_its_person_is_elsewhere() {
@@ -210,7 +210,9 @@ fn a_message_goes_with_its_file_once_its_person_is_elsewhere() {
         window.harness.input_mut().dropped_files.push(Arc::new(Dropped(file)));
         window.harness.get_by_role(Role::MultilineTextInput).type_text("Look at my notes");
         window.harness.run_steps(3);
-        window.key(Modifiers::COMMAND, Key::Enter);
+        window.key(Modifiers::NONE, Key::Enter);
+        window.harness.run_steps(2);
+        window.key(Modifiers::COMMAND, Key::N);
         window.see("Start a conversation in");
         assert_eq!(window.text(), "", "the next one begins with nothing");
     });
@@ -224,6 +226,34 @@ fn a_message_goes_with_its_file_once_its_person_is_elsewhere() {
     window.until("the question and its answer", |window| window.query_all(said()).count() == 2);
     window.see("Open notes.md");
     assert_eq!(window.text(), "", "nothing of it is left to send");
+}
+
+#[test]
+fn ctrl_enter_stays_in_an_existing_thread_and_opens_a_fresh_draft_from_a_draft() {
+    let Some(core) = Core::start("ctrl-enter") else { return };
+    let existing = core.conversation("Stay here", "First turn");
+    core.rests(existing);
+    let mut window = core.window();
+    // From a draft, Ctrl+Enter sends and opens a fresh empty draft in the same project.
+    window.see("Start a conversation in");
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("From a draft");
+    window.harness.step();
+    window.key(Modifiers::COMMAND, Key::Enter);
+    window.until("the created conversation", |_| core.threads().len() == 2);
+    window.see("Start a conversation in");
+    assert_eq!(window.text(), "", "a fresh draft opens empty");
+
+    // In an existing conversation, Ctrl+Enter sends without leaving the conversation.
+    window.click("Stay here");
+    window.see("First turn");
+    window.gone("Stop");
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("Follow up");
+    window.harness.step();
+    window.key(Modifiers::COMMAND, Key::Enter);
+    let said = || kittest::By::new().role(Role::Label).label_contains("Follow up");
+    window.until("the follow-up and its answer", |window| window.query_all(said()).count() == 2);
+    window.see("First turn");
+    assert!(window.harness.query_by_label_contains("Start a conversation in").is_none());
 }
 
 /// A file as the system of a person gives it.
@@ -295,13 +325,14 @@ fn the_card_of_the_models_opens_on_the_favorites_and_one_press_takes_one() {
         named.max_by(|one, other| one.left().total_cmp(&other.left()))
     });
     window.gone("Remove from favorites");
-    // One that its agent has no more can only lose its star.
+    // One that its agent has no more says so, explains on click, and can lose its star.
     let star = json!({ "providerId": "echo", "model": { "id": "gone", "name": "A model of last year" } });
     core.call::<settings::Set>(json!({ "modelFavorites": { "at": Time::now().0 + 1000, "items": [star] } }));
     window.wait();
     window.click("Model: Echo");
+    window.see("Unavailable");
     window.click("A model of last year");
-    window.harness.run_steps(3);
+    window.see("This favorite is no longer offered by the account. Choose another model.");
     window.see("Model: Echo");
     window.click("Remove from favorites");
     window.gone("A model of last year");
@@ -456,4 +487,124 @@ fn a_card_stands_right_over_its_control_however_tall_the_box_is() {
     for (short, long) in short.into_iter().zip(long) {
         assert!(short >= 0.0 && (short - long).abs() < 1.0, "{long} over the control, and {short} in a small box");
     }
+}
+
+#[test]
+fn a_favorite_whose_model_was_renamed_resolves_through_its_alias() {
+    let started = Core::among("favorite-alias", 0, |folder| {
+        let profile = json!({
+            "executable": [{ "kind": "file", "value": super::program().unwrap() }],
+            "isolation": {},
+        });
+        let models = json!([
+            { "id": "echo", "name": "Echo", "default": true },
+            {
+                "id": "gemini-4-neon",
+                "name": "Gemini 4 Neon",
+                "effort": {
+                    "default": "high",
+                    "levels": [
+                        { "id": "high", "label": "High" },
+                        { "id": "xhigh", "label": "Extra high" },
+                    ],
+                },
+                "aliases": [
+                    { "id": "gemini-4-neon-xhigh", "effort": "xhigh" },
+                    { "id": "gemini-4-neon-high", "effort": "high" },
+                ],
+            },
+        ]);
+        let agent = json!({
+            "schemaVersion": 1, "id": "aliaser", "name": "Aliaser", "shortName": "Aliaser", "protocol": "echo",
+            "models": models,
+            "capabilities": { "approvals": true, "hooks": false, "checkpoint": false, "images": true,
+                "planMode": false, "resume": true },
+            "auth": { "kind": "none", "session": [] },
+            "roots": ["{isolationDir}"],
+            "profiles": { std::env::consts::OS: profile },
+        });
+        let path = folder.join("data/providers/aliaser.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec(&agent).unwrap()).unwrap();
+        vec![]
+    });
+    let Some(core) = started else { return };
+    // A thread stored directly under an alias ID without an explicit effort still shows the alias effort.
+    let project = core.does::<api::projects::Add>(json!({ "path": core.folder.join("site") })).id;
+    let accounts = core.does::<api::accounts::List>(json!({}));
+    let account = accounts.iter().find(|account| account.provider_id == "aliaser").unwrap().id;
+    core.does::<api::threads::Create>(json!({
+        "projectId": project, "title": "Aliased thread", "providerId": "aliaser",
+        "accountId": account, "model": "gemini-4-neon-xhigh", "permissionMode": "default",
+    }));
+    let stars = json!([
+        { "providerId": "aliaser", "model": { "id": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)" } },
+        { "providerId": "aliaser", "model": { "id": "gemini-4-neon", "name": "Gemini 4 Neon" } },
+        { "providerId": "aliaser", "model": { "id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)" } },
+    ]);
+    core.call::<settings::Set>(json!({ "modelFavorites": { "at": 1, "items": stars } }));
+    let mut window = core.window();
+    window.see("Start a conversation");
+    // Initial draft inherits the last thread's aliased choice and resolves both its name and alias effort.
+    window.see("Model: Gemini 4 Neon");
+    window.see("Effort: Extra high");
+
+    // Re-picking the canonical model from its provider list keeps the alias effort instead of dropping to High.
+    window.click("Model: Gemini 4 Neon");
+    window.see("Favorites");
+    window.click("Aliaser");
+    window.click("Gemini 4 Neon");
+    window.see("Model: Gemini 4 Neon");
+    window.see("Effort: Extra high");
+
+    // Switch to Echo on the draft so picking the aliased favorite exercises a real model change.
+    window.click("Model: Gemini 4 Neon");
+    window.see("Favorites");
+    window.click("Echo");
+    window.harness.get_all_by_label("Echo").last().unwrap().click();
+    window.harness.step();
+    window.see("Model: Echo");
+
+    // The aliased favorite resolves to the canonical model and is selectable, never marked Unavailable.
+    window.click("Model: Echo");
+    window.see("Favorites");
+    window.see("Gemini 4 Neon");
+    window.gone("Unavailable");
+    window.harness.get_all_by_label("Gemini 4 Neon").next().unwrap().click();
+    window.harness.step();
+    window.see("Model: Gemini 4 Neon");
+    window.see("Effort: Extra high");
+
+    // Unstarring the canonical model from its provider list clears both the canonical entry and its default-effort alias in one click.
+    window.click("Model: Gemini 4 Neon");
+    window.see("Favorites");
+    window.click("Aliaser");
+    window.see("Remove from favorites");
+    window.click("Remove from favorites");
+    window.until("canonical and default-effort alias removed together", |_| {
+        let kept = core.settings();
+        let ids: Vec<_> = kept.model_favorites.items.0.iter().map(|item| item.model.id.0.as_str()).collect();
+        ids == ["gemini-4-neon-xhigh"]
+    });
+    window.key(Modifiers::NONE, Key::Escape);
+
+    // Opening the thread stored under the xhigh alias with no explicit effort displays Extra high, not the default High.
+    window.click("Aliased thread");
+    window.see("Model: Gemini 4 Neon");
+    window.see("Effort: Extra high");
+
+    // A disabled provider's favorite is hidden; an unavailable agent's favorite shows Unavailable and explains on click.
+    let later = json!([
+        { "providerId": "aliaser", "model": { "id": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)" } },
+        { "providerId": "claude", "model": { "id": "claude-old", "name": "Claude Old" } },
+    ]);
+    core.call::<settings::Set>(json!({ "modelFavorites": { "at": Time::now().0 + 60_000, "items": later } }));
+    core.call::<api::providers::SetEnabled>(json!({ "providerId": "aliaser", "enabled": false }));
+    window.click("Model: Gemini 4 Neon");
+    window.see("Favorites");
+    window.see("Claude Old");
+    window.see("Unavailable");
+    window.gone("Gemini 4 Neon");
+    window.click("Claude Old");
+    window.see("This agent is not available on this machine.");
 }

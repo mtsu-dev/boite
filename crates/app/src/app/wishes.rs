@@ -120,7 +120,14 @@ impl App {
         match wish {
             Wish::Restart => self.sure = Some(Sure::restart(self.words)),
             Wish::RestartNow => drop(self.at(HOME, |app| app.link.restart())),
-            Wish::Reconnect => self.link.restart(),
+            Wish::Reconnect => {
+                self.link.restart();
+                // The machine that a phone is of may have another address now, which only a link says.
+                #[cfg(target_os = "android")]
+                if self.hub.seat == HOME {
+                    crate::browser::pairing::asks(true);
+                }
+            }
             Wish::NightlyThere => {
                 self.sure = Some(Sure::nightly(self.words, follow(Channel::Nightly).on(self.hub.seat)));
             }

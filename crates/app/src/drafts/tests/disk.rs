@@ -116,6 +116,30 @@ fn a_draft_that_goes_to_another_project_is_there_in_the_next_window() {
     assert_eq!([from, to].map(|shown| next.of(shown).text.clone()), ["", "Look at this"]);
 }
 
+/// A phone was paired with another machine, which was sent what had been written for the first one.
+#[test]
+fn what_was_written_for_a_machine_is_for_no_other() {
+    let ([first, second], thread) = ([(); 2].map(|()| Folder::new()), thread());
+    let mut drafts = first.next();
+    writes(&mut drafts, thread, "Only for the first", 0.0);
+    sends(&mut drafts, thread);
+    writes(&mut drafts, thread, "Not sent", 1.0);
+    drafts.aside.swap(Aside::place(thread, false), Some("For later".into()));
+    first.leaves(&mut drafts);
+    drafts.begins_elsewhere(&second.0);
+    second.gives_back(&mut drafts);
+    drafts.again();
+    assert!(drafts.due(f64::MAX).0.is_empty());
+    assert_eq!(has(&mut drafts, thread), (vec![], String::new()));
+    assert!(!drafts.aside.has(&Aside::place(thread, false)));
+    // It is there once the phone is of the first one again.
+    second.leaves(&mut drafts);
+    drafts.begins_elsewhere(&first.0);
+    first.gives_back(&mut drafts);
+    assert_eq!(has(&mut drafts, thread), (vec!["Only for the first".into()], "Not sent".into()));
+    assert!(drafts.aside.has(&Aside::place(thread, false)));
+}
+
 pub(super) fn all_of(name: &str) -> Attachment {
     Attachment { kind: Kind::File, mime_type: "text/plain".into(), data: "aGVsbG8=".into(), name: Some(name.into()) }
 }

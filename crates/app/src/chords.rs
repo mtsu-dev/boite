@@ -59,7 +59,7 @@ commands! { ALL
     "archive" "" ARCHIVE "Archive this conversation" "Archiver cette conversation" true;
     "copy-answer" "mod+alt+c" COPY "Copy the last answer" "Copier la dernière réponse" true;
     "reopen-thread" "mod+shift+t" AGAIN "Reopen the conversation archived last" "Rouvrir la dernière conversation archivée" false;
-    "send-and-draft" "mod+enter" ARROW_UP "Send, then begin another conversation" "Envoyer, puis commencer une autre conversation" false;
+    "send-and-draft" "mod+enter" ARROW_UP "Send the message" "Envoyer le message" false;
     "stash" "mod+shift+s" INBOX "Put the message aside, or take it back" "Mettre le message de côté, ou le reprendre" false;
     "composer-model" "mod+shift+m" SPARKLES "Choose the model" "Choisir le modèle" false;
     "composer-effort" "" ZAP "Choose the effort" "Choisir l'effort" false;

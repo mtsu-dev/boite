@@ -1037,3 +1037,48 @@ test('one click takes a model and closes the picker, which has no level of effor
   await waitFor(() => store.draftChoice?.model === other.dataset['model']);
   expect(query('[data-testid=composer-picker]').getAttribute('aria-expanded')).toBe('false');
 });
+
+test('a favorite whose model or agent is unavailable shows a badge and explains on hover and click', async () => {
+  await mountAt('recent');
+  const providerId = store.openThread!.providerId;
+  const accountId = store.openThread!.accountId;
+  // Probe once so the provider's catalog is confirmed, then present a stale favorite.
+  await store.probeModels(providerId, accountId, true);
+  vi.spyOn(store, 'favorites', 'get').mockReturnValue([
+    {
+      providerId,
+      accountId,
+      model: { id: 'renamed-model-old', name: 'Renamed Model' },
+      items: [{ providerId, model: { id: 'renamed-model-old', name: 'Renamed Model' } }],
+    },
+  ]);
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => document.querySelector('[data-testid=favorite-model]') !== null);
+  const row = query<HTMLButtonElement>('[data-testid=favorite-model]');
+  expect(row.classList.contains('unavailable')).toBe(true);
+  expect(query('[data-testid=favorite-unavailable]').textContent?.trim()).toBe(strings.composer.favoriteUnavailableBadge);
+  const provider = store.providerOf(providerId)!;
+  expect(row.title).toContain(provider.name);
+  expect(row.title).toContain(strings.composer.favoriteUnavailable);
+  expect(row.title).toContain('renamed-model-old');
+  row.click();
+  await waitFor(() => store.error === strings.composer.favoriteUnavailable);
+
+  // The star stays active so the user can remove an unavailable favorite directly.
+  const removeFavorite = vi.spyOn(store, 'removeFavorite');
+  const star = query<HTMLButtonElement>(`[aria-label="${strings.composer.unfavorite}"]`);
+  expect(star.disabled).toBe(false);
+  star.click();
+  expect(removeFavorite).toHaveBeenCalledTimes(1);
+
+  // When the favorite's provider is unavailable, clicking still works and explains why.
+  provider.available = false;
+  store.error = null;
+  flushSync();
+  expect(row.disabled).toBe(false);
+  expect(row.classList.contains('unavailable')).toBe(true);
+  expect(row.title).toContain(provider.name);
+  expect(row.title).toContain('renamed-model-old');
+  row.click();
+  await waitFor(() => store.error === strings.composer.favoriteAgentUnavailable.replace('{provider}', provider.name));
+});

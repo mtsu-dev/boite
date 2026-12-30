@@ -1,7 +1,7 @@
 //! What the window opens on: the machine, and the conversation or the page, that it was last on.
 
 use super::{App, HOME, Shown, hub::Side};
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 use crate::browser::page;
 use crate::kept::{Known, On, Spot};
 use api::group::Machine;
@@ -20,7 +20,7 @@ impl App {
             let _ = self.composer.drafts.carried.write();
             Some(Spot { machine, on: On::Home })
         });
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         let last = match page::pressed() {
             Some((core, on)) => {
                 self.sidebar.enters();

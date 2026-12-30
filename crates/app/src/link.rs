@@ -8,7 +8,7 @@ pub use again::Again;
 
 use latest::Latest;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 use crate::desk::record::Record;
 use crate::{
     desk::{
@@ -30,7 +30,7 @@ use client::{Client, Events, Told};
 use std::{
     cell::RefCell,
     collections::HashMap,
-    mem::take,
+    mem::{replace, take},
     path::{Path, PathBuf},
     pin::pin,
     sync::{
@@ -313,6 +313,12 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
     };
     // What a page asks meanwhile waits for the core that is being found.
     let mut early = Vec::new();
+    // Which machine this window is of. A phone may have had the link of another one before it was closed.
+    let mut place = String::new();
+    #[cfg(target_os = "android")]
+    if finder.leads().is_empty() {
+        place = crate::browser::kept(far::CORE).unwrap_or_default();
+    }
     loop {
         let found = tokio::select! {
             found = finder.find(&say) => found,
@@ -321,6 +327,7 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
         match found {
             Ok((client, welcome, events)) => {
                 said.take();
+                goes(&mut place, welcome.core.core_id.clone(), &mut early, &news);
                 news.tell(News::Connected(Box::new(welcome.core), welcome.principal));
                 let asked = (&mut early, &mut asks);
                 if talk(&client, events, asked, &news, &shells, &mut finder).await.is_none() {
@@ -346,7 +353,11 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
                 let restarts = tokio::select! {
                     restarts = until_restart(&mut asks, &news) => Some(restarts),
                     () = sleep(wait) => None,
-                    () = is_back() => None,
+                    () = is_back() => {
+                        // Something changed: what failed before says nothing of now.
+                        wait = SOON;
+                        None
+                    }
                 };
                 match restarts {
                     Some(true) => {
@@ -363,6 +374,15 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
                 }
             }
         }
+    }
+}
+
+/// Refuses what was asked of the machine before, once a link brought this device to another one: that one is told
+/// nothing of it.
+fn goes(place: &mut String, now: String, early: &mut Vec<Ask>, news: &Teller) {
+    let before = replace(place, now);
+    if !before.is_empty() && before != *place {
+        early.drain(..).for_each(|ask| ask.refuse(news));
     }
 }
 
@@ -475,22 +495,22 @@ pub fn is_unasked(problem: &Problem) -> bool {
 }
 
 /// Where the core of this folder listens.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 pub fn address(folder: &Path) -> Result<String, Problem> {
     Record::read(folder).map(|record| record.address()).ok_or_else(away)
 }
 
 /// The one that served this page.
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 pub fn address(_: &Path) -> Result<String, Problem> {
     Some(crate::browser::host()).filter(|host| !host.is_empty()).ok_or_else(away)
 }
 
 /// The same as the beginning of an address: a page is served by its core over HTTPS too.
 pub fn origin(folder: &Path) -> Result<String, Problem> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(afar))]
     return address(folder).map(|address| format!("http://{address}"));
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(afar)]
     return address(folder).map(|_| crate::browser::origin());
 }
 
@@ -518,5 +538,19 @@ mod tests {
         let problem = Problem { code: code::INTERNAL, ..away() };
         assert!(strange.sent(Err(problem), &mut waiting, &news).is_none());
         assert!(matches!(heard.try_recv(), Ok(News::Done)), "that one would fail again");
+    }
+
+    /// A message written for a machine that was away went to the one of the link that was opened next.
+    #[test]
+    fn what_was_asked_of_a_machine_is_not_asked_of_the_next_one() {
+        let (tell, heard) = channel();
+        let news = Teller { tell, wake: Arc::new(|| {}) };
+        let asks = || vec![Ask { post: Box::new(|_| Err(away())), then: Some(Box::new(|_| News::Done)) }];
+        let (mut place, mut early) = (String::new(), asks());
+        for (now, stays) in [("first", true), ("first", true), ("second", false)] {
+            goes(&mut place, now.into(), &mut early, &news);
+            assert_eq!((early.len(), heard.try_recv().is_err()), (usize::from(stays), stays), "{now}");
+        }
+        assert_eq!(place, "second");
     }
 }

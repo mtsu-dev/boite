@@ -25,9 +25,9 @@ client.workspace = true
 # The microphone, read in `src/voice/microphone.rs` alone.
 cpal = "0.18"
 egui = { version = "0.38", default-features = false }
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "links", "system_fonts", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "system_fonts"] }
 # The fonts of the computer, in `src/theme/own.rs` and for the words of a picture in `src/pictures/shapes/letters.rs`. eframe has it already, for the letters that ours lack.
-fontique = { version = "0.13", default-features = false, features = ["fontconfig-dlopen", "system"] }
+fontique = { version = "0.13", default-features = false, features = ["system"] }
 iana-time-zone = "0.1"
 image.workspace = true
 percent-encoding.workspace = true
@@ -57,26 +57,41 @@ vello_cpu = { version = "0.4", default-features = false, features = ["std", "u8_
 web-time.workspace = true
 zeroize = { workspace = true, features = ["serde"] }
 
-# What a program has of its computer, and a page of a browser does not.
+# What each has but a phone, whose reader of the screen speaks to no window of this kind, and whose keyboard, clipboard and
+# links are asked of Java (`src/android`).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "links", "wayland", "x11"] }
+fontique = { version = "0.13", default-features = false, features = ["fontconfig-dlopen"] }
+
+# What a program has of its system, and a page of a browser does not.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio.workspace = true
+# What eframe opens the window with, to place it on its screen.
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+
+# The window of a phone, whose core is on another machine as that of a page is.
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
+# What `src/android/java.rs` speaks to its activity with. The way to it is the one that eframe opened, of this version.
+jni = "0.22"
+
+# What a program has of its computer.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 # With `ring`: who signed an update, in `src/desk/update` alone.
 blake2.workspace = true
 rfd = "0.18"
 ring.workspace = true
 # What an update is read from the internet with, like `ureq`.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-tokio.workspace = true
 # The icon beside the clock. On Linux it speaks to the desktop itself, without GTK.
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider", "win-system-proxy"] }
-# What eframe opens the window with, to place it on its screen.
-winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 # The window as a page: the same, drawn in a canvas.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "wasmbind"] }
 js-sys.workspace = true
-# Reads the code of a machine in what the camera sees, in `src/browser/pairing.rs` alone: Safari has nothing that does.
+# Reads the code of a machine in what the camera sees, in `src/browser/camera.rs` alone: Safari has nothing that does.
 rqrr = { version = "0.11", default-features = false }
 sys-locale = { version = "0.3.2", features = ["js"] }
 tokio = { version = "1", features = ["macros", "sync"] }
@@ -121,7 +136,7 @@ block2 = "0.6"
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebsiteDataStore", "block2"] }
 sha2.workspace = true
 
-[target.'cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))'.dependencies]
+[target.'cfg(not(any(windows, target_os = "macos", target_os = "android", target_arch = "wasm32")))'.dependencies]
 # What the window and the program that draws the pages say to one another, without WebKit.
 page.workspace = true
 encoding_rs = "0.8"

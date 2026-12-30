@@ -129,7 +129,7 @@ impl Glance {
     }
 
     /// Its corner in pixels, on the screen of the icon, and how many of them make a point.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(afar))]
     fn place(&self, zoom: f32, native: &eframe::Frame) -> Option<([f64; 2], f32)> {
         let icon = self.icon.map(f64::from);
         let middle = (icon[0] + icon[2]) / 2.0;
@@ -145,7 +145,7 @@ impl Glance {
     }
 
     /// A page has no such icon.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(afar)]
     const fn place(&self, _: f32, _: &eframe::Frame) -> Option<([f64; 2], f32)> {
         None
     }

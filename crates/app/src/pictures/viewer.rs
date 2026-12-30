@@ -40,6 +40,8 @@ use std::sync::Arc;
 
 /// From the edge of the window to what stands at it.
 const EDGE: f32 = 16.0;
+/// Android takes a picture from an application that serves it, which this one does not.
+const COPIES: bool = !cfg!(target_os = "android");
 /// The height of a group of tools.
 const TALL: f32 = 42.0;
 /// A step of the buttons and of the keys.
@@ -311,7 +313,7 @@ impl Viewer {
             input.events.retain(|event| !matches!(event, Event::Copy));
             input.events.len() < before
         });
-        if copies {
+        if copies && COPIES {
             self.take(false, orders);
         }
     }

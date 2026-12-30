@@ -382,6 +382,7 @@ export const strings = {
     'project-folder': 'The folder {folder} of the project {name} does not exist.',
     'worktree-gone': '{path} is no longer a worktree of this project.',
     'worktree-main': '{path} is the folder of the project itself, not a worktree to remove.',
+    'worktree-nested': '{path} contains another worktree or repository ({nested}). Remove or move it first.',
     'compact-empty': 'There is nothing to compact yet. Say something in this conversation first.',
     'resume-late': 'This conversation went on since. There is nothing left to resume.',
     'choice-changed': 'The account or the model of this conversation has just changed. Check them, then choose again.',

@@ -1,0 +1,51 @@
+name: window-apk
+
+# The window as an application for Android (docs/internals/rust.md#the-window-on-android), on trial beside the one of
+# mobile.yml: nothing publishes it. rust.yml has the compiler look at it on every pull request that changes the crates.
+
+on:
+  pull_request:
+    paths:
+      - crates/app/android/**
+      - crates/app/src/android/**
+      - crates/app/Cargo.toml
+      - crates/app/build.rs
+      - vendor/winit/**
+      - Cargo.lock
+      - apps/mobile/src-tauri/gen/android/app/src/main/res/*/ic_launcher*
+      - .github/workflows/window-apk.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: window-apk-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  apk:
+    name: The window on Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: window-apk
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: bash crates/app/android/build.sh "$RUNNER_TEMP/apk/boite-window.apk"
+      # Signed with a debug key of this runner: a phone that has another one removes it first.
+      - uses: ./.github/actions/upload-artifact
+        with:
+          name: window-apk
+          path: ${{ runner.temp }}/apk/boite-window.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

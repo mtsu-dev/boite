@@ -1,7 +1,7 @@
 //! What makes the window a program of its computer: the core it starts and finds again, the one window of a folder, and
 //! what is left of one that broke.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 pub mod area;
 pub mod away;
 pub mod bar;
@@ -12,12 +12,12 @@ pub mod card;
 pub mod diary;
 pub mod dropping;
 pub mod failure;
-#[cfg_attr(target_arch = "wasm32", path = "browser/far.rs")]
+#[cfg_attr(afar, path = "browser/far.rs")]
 pub mod far;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 pub mod finder;
 pub mod hold;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 mod http;
 pub mod instance;
 #[cfg(target_os = "linux")]
@@ -26,22 +26,22 @@ pub mod login;
 pub mod material;
 #[cfg(target_os = "macos")]
 pub mod menu;
-#[cfg_attr(target_arch = "wasm32", path = "browser/opening.rs")]
+#[cfg_attr(afar, path = "browser/opening.rs")]
 pub mod opening;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 mod parts;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 mod program;
 pub mod record;
 #[cfg(windows)]
 pub mod rows;
-#[cfg(unix)]
+#[cfg(all(unix, not(afar)))]
 mod session;
 pub mod setting;
 #[cfg(target_os = "linux")]
 pub mod shade;
 pub mod sure;
-#[cfg_attr(target_arch = "wasm32", path = "browser/tray.rs")]
+#[cfg_attr(afar, path = "browser/tray.rs")]
 pub mod tray;
 pub mod update;
 
@@ -138,7 +138,7 @@ impl Desk {
     }
 
     /// The one window of its folder, or nothing when another has it, which shows itself.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(afar))]
     pub fn open(folder: PathBuf, alone: bool) -> Option<Self> {
         failure::watch(&folder);
         let instance = instance::Instance::claim(&folder, !alone)?;

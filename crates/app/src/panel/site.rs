@@ -9,7 +9,7 @@ use super::{
     page::{Writes, field, field_id},
 };
 use crate::{
-    app::{HOME, Order, View},
+    app::{HOME, Order, View, late},
     menu,
     pages::{
         Page,
@@ -200,8 +200,8 @@ impl Own {
 
     /// The keys that make the page larger or smaller, while the keyboard is in the bar.
     fn zooms(&self, ui: &Ui, bar: Rect, zoom: f32, orders: &mut Vec<Order>) {
-        let held = ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id));
-        if !held.is_some_and(|held| bar.contains(held.rect.center())) {
+        let held = ui.memory(|memory| memory.focused()).and_then(|id| late::drawn(ui.ctx(), id));
+        if !held.is_some_and(|held| bar.contains(held.center())) {
             return;
         }
         zoom::Own::Keys.keep(ui.ctx());
