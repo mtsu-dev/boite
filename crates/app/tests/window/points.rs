@@ -3,7 +3,7 @@
 
 use super::{Core, STUCK, Window};
 use api::composer::{List, Put, Record};
-use egui::{Key, Modifiers, accesskit::Role};
+use egui::{Key, Modifiers, accesskit::Role, vec2};
 use egui_kittest::kittest::{By, Queryable};
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -55,6 +55,8 @@ fn what_a_person_pointed_at_goes_with_its_name() {
     assert!(core.does::<Put>(written).accepted);
 
     let mut window = core.window();
+    // As high as the words and the whole answer: it follows its end, and what is out of view is not in the page.
+    window.harness.set_size(vec2(1280.0, 1400.0));
     window.click("Change the shop");
     holds(&mut window, "Make @Buy now bigger");
     window.harness.get_by_role(Role::MultilineTextInput).type_text(" please");
