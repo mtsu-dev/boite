@@ -135,6 +135,8 @@ pub struct Composer {
     /// It was written in with the keyboard of a phone in the last frame. The click that sends takes the keyboard from it
     /// before it is laid out.
     wrote: bool,
+    /// The frame in which something was last sent with the keyboard of a phone. The person goes on writing.
+    sent: Option<u64>,
 }
 
 /// The box of a new conversation has more air around it, and grows down, until its first prompt is sent. On a phone it
@@ -361,14 +363,21 @@ impl Composer {
             let asks = orders.len();
             self.act(ui, view, asked, (end, entered || enters), orders);
             if places.writes && orders.len() > asks {
-                // The person goes on writing.
-                ui.memory_mut(|memory| memory.request_focus(field()));
+                self.sent = Some(ui.ctx().cumulative_frame_nr());
             }
         }
         self.asks(ui, view, orders);
         self.seen.take_if(|seen| !seen.show(ui, view));
         let voice = self.voice.as_mut().filter(|voice| voice.is_of(shown));
         voice.into_iter().for_each(|voice| voice.show(ui, view, (rect, self.top), orders));
+    }
+
+    /// Has the box keep the keyboard of a phone in the frame that sends. Whatever looks at the box after a click elsewhere
+    /// takes it, and a second pass of that frame does so again with nothing left to send: this is said last.
+    pub fn stays(&self, ctx: &Context) {
+        if self.sent == Some(ctx.cumulative_frame_nr()) {
+            ctx.memory_mut(|memory| memory.request_focus(field()));
+        }
     }
 
     /// Lays the box out. A new conversation has more air around it, and its box grows down.

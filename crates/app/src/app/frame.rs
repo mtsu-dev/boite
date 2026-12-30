@@ -226,6 +226,7 @@ impl App {
             crate::browser::page::is_in(is_in);
             crate::browser::screen::tend(&self.store, self.shown, is_in && !self.is_covered(&ctx));
         }
+        self.composer.stays(&ctx);
         crate::over::rest(&ctx, theme.frame);
     }
 
