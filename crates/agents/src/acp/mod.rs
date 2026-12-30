@@ -378,6 +378,10 @@ impl Codec for Acp {
         self.work.beside().chain(self.ending.at_work()).map(Into::into).collect()
     }
 
+    fn may_have_unseen_work(&self) -> bool {
+        !self.launches.is_empty()
+    }
+
     fn save(&self) -> Box<RawValue> {
         written(self)
     }

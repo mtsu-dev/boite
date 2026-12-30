@@ -329,7 +329,7 @@ impl Run {
         self.note_outbound(outbound);
         // An idle process whose outbound source address changed may still hold a dead socket, so another resumes its
         // session.
-        let rests = self.turn.is_none() && !holds && !codec.may_wake();
+        let rests = self.turn.is_none() && !holds && !codec.may_wake() && !codec.may_have_unseen_work();
         let is_near = protocol == self.protocol && env == self.env && has_key && !(rests && self.outbound_moved);
         let takes =
             is_near && !codec.is_spent() && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
@@ -722,5 +722,58 @@ mod tests {
             || v4(1),
             &mut Out::default()
         ));
+    }
+
+    #[test]
+    fn keeps_acp_with_unseen_delegated_work_and_reopens_idle_acp() {
+        let drive = |title: &str| {
+            let session = Session { program: "hermes".into(), args: vec!["acp".into()], ..Session::default() };
+            let mut out = Out::default();
+            let mut codec = Protocol::Acp.open(&session, &mut out);
+            let last_id = |out: &Out| {
+                out.stdin
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter_map(|msg| msg["id"].as_u64())
+                    .next_back()
+                    .unwrap()
+            };
+            let init_id = last_id(&out);
+            let prompt =
+                agents::Prompt { text: "go".into(), attachments: vec![], earlier: 0, wordless: false, added: None };
+            codec.command(Command::Prompt(prompt), &mut out);
+            out.stdin.clear();
+            let can = json!({ "loadSession": true });
+            codec.line(
+                &json!({ "id": init_id, "result": { "agentInfo": {}, "agentCapabilities": can } }).to_string(),
+                &mut out,
+            );
+            let new_id = last_id(&out);
+            out.stdin.clear();
+            codec.line(&json!({ "id": new_id, "result": { "sessionId": "s" } }).to_string(), &mut out);
+            let prompt_id = last_id(&out);
+            let update =
+                json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": title, "status": "completed" });
+            codec.line(
+                &json!({ "method": "session/update", "params": { "sessionId": "s", "update": update } }).to_string(),
+                &mut out,
+            );
+            codec.line(&json!({ "id": prompt_id, "result": { "stopReason": "end_turn" } }).to_string(), &mut out);
+            let mut run = sample_run(Some(v4(1)));
+            run.protocol = Protocol::Acp;
+            run.session = session.clone().running();
+            (run, codec, session)
+        };
+
+        // Delegated task may still run after the turn: keep the process even when outbound changes.
+        let (mut run, mut codec, session) = drive("delegate_task: tests");
+        assert!(codec.may_have_unseen_work());
+        assert!(run.takes(&mut *codec, (Protocol::Acp, session, vec![]), || v4(2), &mut Out::default()));
+        assert!(run.outbound_moved);
+
+        // Ordinary completed tool call leaves no unseen work: reopen when outbound changes.
+        let (mut run, mut codec, session) = drive("ls");
+        assert!(!codec.may_have_unseen_work());
+        assert!(!run.takes(&mut *codec, (Protocol::Acp, session, vec![]), || v4(2), &mut Out::default()));
     }
 }

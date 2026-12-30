@@ -156,6 +156,11 @@ pub trait Codec: Send {
         false
     }
 
+    /// Whether the process may have delegated or background work that is not tracked in [`Self::lost`].
+    fn may_have_unseen_work(&self) -> bool {
+        false
+    }
+
     /// Whether its provider gave a sign of life since this was last asked, whatever else came of it.
     fn is_heard(&mut self) -> bool {
         false

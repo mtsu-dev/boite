@@ -336,6 +336,10 @@ impl Codec for Muse {
         self.state == State::Shut
     }
 
+    fn may_have_unseen_work(&self) -> bool {
+        true
+    }
+
     fn unanswered(&self) -> Option<(String, Duration)> {
         (self.state == State::Opening).then(|| (format!("the muse host did not answer {}", self.step), OPENS))
     }

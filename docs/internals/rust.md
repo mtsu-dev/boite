@@ -710,11 +710,15 @@ the row is written every two seconds while an answer grows.
 - An agent stays warm after its turn. A setting that changed goes to it through
   `Codec::adapt`, or a new process resumes its session. An idle agent whose
   machine changed outbound source address (`host::outbound`) is also reopened on
-  its next turn (including if the address moved during a turn or background work
-  and switched back), while one with an active turn, background work or
-  scheduled jobs stays open until it rests. `Protocol::Muse` skips this check
-  until its codec reports background work, and a route change that keeps the
-  same local source address is not detected.
+  its next turn (including if a move was observed at turn end or while work was
+  held and the address later switched back; a flip away and back while idle
+  between turns is not observed without OS route notifications), while one with
+  an active turn, background work, scheduled jobs or unseen delegated work
+  (`Codec::may_have_unseen_work`, which also exempts `Protocol::Muse` until its
+  codec reports background work) stays open until it rests. Private or
+  non-resumable conversations fall back to replaying their history when
+  reopened, and a route change that keeps the same local source address is not
+  detected.
 - A turn that ends badly says what that calls for (`Failure`, `turns/ends.rs`).
   The core waits for an agent that has no room, tells a conversation again to
   one that lost it, starts one again that could not open its own database

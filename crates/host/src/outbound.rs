@@ -210,9 +210,9 @@ mod tests {
             probe "$1"
 
             # An unrelated container/VM bridge must not alter the outbound address.
-            ip link add docker99 type dummy
-            ip addr add 172.31.0.1/24 dev docker99
-            ip link set docker99 up
+            ip link add br99 type dummy
+            ip addr add 172.31.0.1/24 dev br99
+            ip link set br99 up
             probe "$1"
 
             # IPv6 temporary address rotation within the same /64 keeps the old address deprecated and boundable.
