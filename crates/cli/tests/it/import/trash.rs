@@ -159,7 +159,7 @@ async fn what_nobody_reads_any_more_of_one_in_the_trash_never_comes() {
     let call = json!({ "type": "tool", "toolId": "t", "name": "Read", "input": {}, "output": "read ".repeat(200),
         "status": "done" });
     // The other is damaged.
-    let parts = json!([call, { "type": "thinking", "text": 7 }]).to_string();
+    let parts = json!([call, { "type": "thinking", "text": "", "omitted": -1 }]).to_string();
     let its_parts = "UPDATE messages SET parts = ?1 WHERE thread_id = ?2";
     before.db.execute(its_parts, params![parts, deleted.to_string()]).unwrap();
     let ended = "UPDATE turns SET finished_at = ?1 - (thread_id = ?2)";
