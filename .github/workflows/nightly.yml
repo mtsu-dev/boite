@@ -225,7 +225,11 @@ jobs:
   publish:
     name: Publish release
     needs: [prepare, desktop, rust, image, android-server, mobile, window-apk]
-    if: ${{ !inputs.dry-run }}
+    # Each by its name but window-apk, whose end is waited for and not judged: `continue-on-error` there says nothing of
+    # a job that ends cancelled, for want of a runner or of time.
+    if: >-
+      ${{ !cancelled() && !inputs.dry-run && needs.desktop.result == 'success' && needs.rust.result == 'success'
+      && needs.image.result == 'success' && needs.android-server.result == 'success' && needs.mobile.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -312,7 +316,9 @@ jobs:
           path: mobile
       # A pattern, which may match nothing: the job above may have made none.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        id: window
         if: steps.reserve.outputs.published != 'true'
+        continue-on-error: true
         with:
           pattern: window-apk
           merge-multiple: true
@@ -332,8 +338,11 @@ jobs:
           RELEASE_ANNOUNCEMENT: ${{ inputs.announcement }}
           NIGHTLY_SHA: ${{ needs.prepare.outputs.sha }}
           NIGHTLY_DRAFT: ${{ inputs.draft && 'true' || '' }}
+          WINDOW_APK: ${{ steps.window.outcome }}
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > released.json
+          # Half a file is none.
+          [[ "$WINDOW_APK" == success ]] || rm -rf window
           mkdir -p window
           bun scripts/ci/changelog.ts released.json artifacts/release-notes.md artifacts android-server mobile window
           bun scripts/ci/updater-manifest.ts artifacts

@@ -74,7 +74,7 @@ jobs:
         run: |
           [[ -n "$BOITE_VERSION" ]] || unset BOITE_VERSION
           bash crates/app/android/build.sh "$RUNNER_TEMP/apk/boite-window${BOITE_VERSION:+_$BOITE_VERSION}_android.apk"
-      # Packed again around the same library: the key is never there while the code of others is built.
+      # Packed again around the same library: the key is not there while the code of others is built.
       - name: Sign it for publication
         if: inputs.release
         env:

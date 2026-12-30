@@ -1260,7 +1260,7 @@ and the night was lost on `ended cancelled` (run 39226757576). The job writes th
 its `sha` output, and every later job checks out, tags and publishes that
 commit, never `github.sha`; the version step runs that commit's `nightly.ts`
 with `GITHUB_SHA` set to it. `desktop.yml`, `android-server.yml`, `mobile.yml`,
-`server.yml` and `server-verify.yml` take it as their `ref` input. The whole
+`server.yml`, `server-verify.yml`, `page.yml` and `window-apk.yml` take it as their `ref` input. The whole
 wait is bounded at two hours: 35 minutes behind the main run ahead, 35 for the
 followed run and 35 for its rerun.
 
@@ -1290,7 +1290,8 @@ A failed nightly is rerun when GitHub, not the code, failed it.
 `nightly-retry.yml` starts on `workflow_run` when a `boite (de nuit)` run
 completes as a failure. `scripts/ci/nightly-retry.ts` reads the run again and
 drops the event when a newer attempt has started since, then judges every job
-of that exact attempt that did not succeed or skip. A job no runner picked up
+of that exact attempt that did not succeed or skip, except the window on Android,
+which a nightly goes out without. A job no runner picked up
 ends `cancelled`, with "The job was not acquired by Runner of type hosted" in
 its annotations and no log (job 129797415964 of run 42806494714): that
 annotation is the one thing that makes a cancelled job infrastructure. A failed
@@ -1349,7 +1350,9 @@ since it decides which commit gets built, then computes the version on that
 commit; the desktop builds, APKs and native image builds follow on it,
 alongside one another. A scheduled run usually finds its CI long finished, so
 the wait costs nothing there; a dispatch right after a merge waits for that
-run before building. Only after all pass does `Publish release` start: it
+run before building. Only after all pass does `Publish release` start, but for
+[the window on Android](rust.md#the-window-on-android), which it waits for and does
+without when that job did not pass. It
 reserves the tag on the exact commit, promotes the tested image digests to
 `nightly`, the version and commit tags (the `server-manifest` action, which
 `server-manifest.yml` also runs for main), creates the release, moves the

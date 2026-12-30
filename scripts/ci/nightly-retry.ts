@@ -87,6 +87,9 @@ export const DRY_RUN_TITLE = /\bdry run\b/i;
 /** A job the retry judges: anything but a success or a skip (`failure`, `timed_out`, `cancelled`). */
 export const judged = (conclusion: string | null) => conclusion !== 'success' && conclusion !== 'skipped' && conclusion !== 'neutral';
 
+/** A job the nightly is published without (`window-apk` of nightly.yml): its end keeps no other from a rerun. */
+const SPARE = /^Window on Android \//;
+
 const second = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
 /**
@@ -205,7 +208,7 @@ export function decide({ runAttempt, currentAttempt, dryRun, jobs }: RetryInput)
   if (dryRun) return { rerun: false, reason: 'a dry run is never rerun' };
   if (runAttempt < currentAttempt) return { rerun: false, reason: `attempt ${runAttempt} is stale: the run is at attempt ${currentAttempt}` };
   if (runAttempt >= MAX_ATTEMPTS) return { rerun: false, reason: `attempt ${runAttempt} is the last one rerun automatically (bound ${MAX_ATTEMPTS})` };
-  const ended = jobs.filter((job) => judged(job.conclusion));
+  const ended = jobs.filter((job) => judged(job.conclusion) && !SPARE.test(job.name));
   if (ended.length === 0) return { rerun: false, reason: 'no failed job to judge' };
   const real = ended.filter((job) => infraCause(job) === undefined);
   if (real.length > 0) return { rerun: false, reason: `ended on a step or a cancel, not on infrastructure: ${real.map((job) => `${job.name} (${job.conclusion})`).join(', ')}` };

@@ -82,6 +82,12 @@ test('one real step failure among them stops the rerun and names that job', () =
     .toMatchObject({ rerun: false, reason: expect.stringContaining('Desktop / Windows x64') });
 });
 
+test('the application on trial, which a nightly goes out without, neither stops a rerun nor asks for one', () => {
+  const trial: Job = { ...realFailure, name: 'Window on Android / The window on Android' };
+  expect(decide({ ...first, jobs: [notAcquired, trial] })).toMatchObject({ rerun: true });
+  expect(decide({ ...first, jobs: [green, { ...notAcquired, name: trial.name }] })).toMatchObject({ rerun: false });
+});
+
 test('a 429 that is not a dependency download is a real failure', () => {
   const mixed: Job = { ...realFailure, log: '(pass) handles Too Many Requests\n(pass) retries on status code 429\nerror: expect(received).toBe(expected)\n(fail) installer keeps the data directory' };
   expect(decide({ ...first, jobs: [mixed] })).toMatchObject({ rerun: false });
