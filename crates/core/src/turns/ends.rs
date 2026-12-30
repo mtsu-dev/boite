@@ -97,6 +97,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         End::Said(Outcome::Done) => {
             set_status(tx, account, AccountStatus::Ok)?;
             if messages::ends_on_a_compaction(tx, &turn)? {
+                limited::cleared(tx, turn.thread_id)?;
                 go_on_after(tx, &turn, Cause::Compaction)?;
             } else {
                 resume::forget(tx, turn.thread_id)?;
@@ -131,7 +132,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             }
             Failure::Limit { .. } | Failure::LimitFor { .. } | Failure::Cap { .. } => {
                 if !waits_apart {
-                    limited::after_limit(tx, &turn, resets::after(why, &message, tx.now))?;
+                    limited::after_limit(tx, &turn, why, &message)?;
                 }
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
