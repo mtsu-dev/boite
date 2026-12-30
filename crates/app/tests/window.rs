@@ -179,6 +179,8 @@ mod stable;
 mod start;
 #[path = "window/starts.rs"]
 mod starts;
+#[path = "window/steady.rs"]
+mod steady;
 #[path = "window/steps.rs"]
 mod steps;
 #[path = "window/still.rs"]

@@ -35,6 +35,8 @@ mod wishes;
 
 pub use designing::Canvas;
 pub use following::{Step, With};
+#[cfg(test)]
+pub use hub::AWAY;
 pub use hub::{HOME, Seat};
 pub use machines::{Machines, Reached};
 pub use orders::Order;

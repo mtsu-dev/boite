@@ -40,6 +40,8 @@ fn the_work_of_a_conversation_opens_from_its_row() {
     // The same card is under the title.
     window.click(OF);
     window.see("Steps and logs");
+    // The first measure of its agent makes the card longer, and what is under its edge cannot be clicked.
+    window.see("CPU ");
     // Its last line is under its edge when it has more to say than room.
     window.turns_at(egui::pos2(998.0, 400.0), -600.0);
     window.click("Processes");

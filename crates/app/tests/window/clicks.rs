@@ -20,7 +20,7 @@ use std::{
 };
 
 /// Those at work and those at rest have a part of their own, and the projects stand as the person put them.
-const SORTED: &str = r#"{ "display": { "group_working": true, "group_idle": true, "own_order": true } }"#;
+pub(super) const SORTED: &str = r#"{ "display": { "group_working": true, "group_idle": true, "own_order": true } }"#;
 /// As wide as the list is.
 const WIDE: f32 = 312.0;
 
@@ -30,7 +30,7 @@ fn named(name: &str, count: usize) -> impl Iterator<Item = String> {
 }
 
 /// Where these are in the list, from the top. A mochi says how it is after its name.
-fn places(window: &Harness<App>, names: &[String]) -> Vec<(String, Rect)> {
+pub(super) fn places(window: &Harness<App>, names: &[String]) -> Vec<(String, Rect)> {
     let buttons = window.query_all_by_role(Role::Button);
     let mut all: Vec<_> = buttons
         .filter_map(|button| {
@@ -48,7 +48,7 @@ fn button(pos: Pos2, button: PointerButton) -> [Event; 2] {
 }
 
 impl Window<'_> {
-    fn points_away(&mut self) {
+    pub(super) fn points_away(&mut self) {
         self.harness.event(Event::PointerMoved(pos2(800.0, 300.0)));
         self.wait();
     }
@@ -103,7 +103,7 @@ impl Window<'_> {
 impl Core {
     /// One that waits for an answer of the person: until then it is at work, and listed elsewhere.
     #[track_caller]
-    fn asks(&self, name: &str) {
+    pub(super) fn asks(&self, name: &str) {
         let id = self.conversation(name, "/ask Which one?");
         let start = Instant::now();
         while self.threads().iter().any(|thread| thread.id == id && thread.status != ThreadStatus::Waiting) {
@@ -112,8 +112,8 @@ impl Core {
         }
     }
 
-    fn puts_on_desk(&self, mochi: api::MochiId, thread: ThreadId) {
-        self.call::<PutOnDesk>(json!({ "agentId": mochi, "watchThreadId": thread, "watched": true }));
+    pub(super) fn puts_on_desk(&self, mochi: api::MochiId, thread: ThreadId, watched: bool) {
+        self.call::<PutOnDesk>(json!({ "agentId": mochi, "watchThreadId": thread, "watched": watched }));
     }
 }
 
@@ -325,7 +325,7 @@ fn a_mochi_opens_under_the_hand_and_nothing_else_moves() {
     let painted = core.conversation("The kitchen", "/say Painted.");
     core.rests(painted);
     core.rests(core.conversation("The shed", "/say Swept."));
-    core.puts_on_desk(ids[1], painted);
+    core.puts_on_desk(ids[1], painted, true);
     let titles = ["site", "The kitchen", "The shed"];
     let names: Vec<_> = mochis.into_iter().chain(titles).map(String::from).collect();
     let mut window = core.window();
@@ -386,8 +386,8 @@ fn what_is_opened_under_a_mochi_is_not_added_to_its_project() {
     // The project of the next conversation is there, and stays a card.
     core.quiet("Attic", 1);
     let grows = core.threads().into_iter().find(|thread| thread.title == "Garden 0").unwrap().id;
-    core.puts_on_desk(ids[0], bakes);
-    core.puts_on_desk(ids[1], grows);
+    core.puts_on_desk(ids[0], bakes, true);
+    core.puts_on_desk(ids[1], grows, true);
     let names = ["Basil", "Olive", "site", "Asks", "Bakes", "Garden", "Garden 0", "Inactive · 1"].map(String::from);
     let count = |window: &Window, name: &str| {
         places(&window.harness, &names).into_iter().filter(|(own, _)| own == name).count()
@@ -436,7 +436,7 @@ fn what_a_mochi_has_in_hand_is_under_it_where_its_project_is_folded() {
     let painted = core.conversation("The kitchen", "/say Painted.");
     core.rests(painted);
     core.rests(core.conversation("The shed", "/say Swept."));
-    core.puts_on_desk(basil, painted);
+    core.puts_on_desk(basil, painted, true);
     let names = ["Basil", "site", "The kitchen", "The shed"].map(String::from);
     let mut window = core.window();
     window.opens_still(&names, "The kitchen");

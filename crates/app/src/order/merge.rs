@@ -59,10 +59,11 @@ impl Row {
 
 impl Listing {
     /// What the list shows of these machines.
-    pub fn of_all(machines: &[(Seat, &Store)], display: Display, stay: &HashSet<ProjectId>) -> Self {
+    pub fn of_all(machines: &[(Seat, &Store)], display: Display, stay: &HashSet<(Seat, ProjectId)>) -> Self {
         let mut all = Self::default();
         for (seat, store) in machines {
-            let mut one = Self::of(store, display, stay);
+            let stay = stay.iter().filter(|(of, _)| of == seat).map(|(_, project)| *project).collect();
+            let mut one = Self::of(store, display, &stay);
             if machines.len() == 1 && *seat == Seat::default() {
                 return one.wake();
             }
@@ -146,6 +147,7 @@ impl Listing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{AWAY, HOME};
 
     fn store(names: &[&str]) -> Store {
         let named = |name: &&str| Category { id: format!("{name} of {}", names.len()), name: (*name).into() };
@@ -168,5 +170,18 @@ mod tests {
     fn what_does_not_show_keeps_its_place_in_an_order() {
         assert_eq!(slots(&["a", "gone", "b", "c"], &["c", "a", "b", "new"]), ["c", "gone", "a", "b", "new"]);
         assert_eq!(slots(&[], &["b", "a"]), ["b", "a"]);
+    }
+
+    #[test]
+    fn a_project_stays_a_card_on_the_machine_where_it_was_one() {
+        let id = ProjectId::new();
+        let project = serde_json::json!({ "id": id, "name": "Garden", "path": "/garden", "createdAt": 0 });
+        // A copy of a data folder has the same projects.
+        let store =
+            Store { projects: vec![serde_json::from_value(project).unwrap()], heard: [true; 3], ..Store::default() };
+        let display = Display { group_idle: true, ..Display::default() };
+        let listing = Listing::of_all(&[(HOME, &store), (AWAY, &store)], display, &HashSet::from([(AWAY, id)]));
+        let seats = |cards: &[Card]| cards.iter().map(|card| card.seat).collect::<Vec<_>>();
+        assert_eq!((seats(&listing.cards), seats(&listing.idle)), (vec![AWAY], vec![HOME]));
     }
 }

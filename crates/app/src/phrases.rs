@@ -13,7 +13,7 @@ use crate::{
 use api::{messages::Role, providers::Choice, pulls::PullState, steps::Deed, threads::Phase};
 
 /// The conversations of a project that are counted beside its name.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Counted {
     Waiting,
     Failed,
