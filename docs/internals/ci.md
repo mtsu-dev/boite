@@ -1405,12 +1405,14 @@ unchanged ([Android server](android-server.md#publishing-the-app)).
 `nightly-bench.yml` starts when a `boite (de nuit)` run on `main` ends well. It
 takes the core out of the Debian package of that run, makes a journal of 1.2 GB
 and 651 conversations with `bench/heavy-journal.ts --scale 0.08`, and has
-`bench/answers.ts --limits` ask it everything a person asks, five times over. It
+`bench/answers.ts --limits` ask it everything a person asks, five times over. The
+bench is the one of the commit that was built, by the tag of the package. It
 fails when a change holds the journal, or an answer takes, longer than
 `bench/lib/limits.ts` says. It is a workflow of its own, so its result holds
-nothing back: the nightly is published by then, and a red job in the nightly's own
-run would keep `nightly-retry.yml` from running it again. A night that built no
-package and a dry run are passed over. By hand:
+nothing back: the nightly is out by then, as a draft or for everybody, and a red
+job in the nightly's own run would keep `nightly-retry.yml` from running it again.
+A night that built no package and a dry run are passed over. By hand, for a
+nightly that has this bench:
 `gh workflow run nightly-bench.yml -f run=<the id of a nightly>`.
 
 A runner shares its machine, and anything can be slow there once. So only the best
