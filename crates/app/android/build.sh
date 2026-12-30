@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The window as an application for Android, with the tools of its SDK alone (docs/internals/rust.md#the-window-on-android):
 # `build.sh <out.apk> [aarch64|x86_64]`. LIBRARY names one that is built already.
-# KEYSTORE and KEYSTORE_PASSWORD name the key that signs it. Without them it has the debug key of this computer, and a
-# phone that has the application from another one refuses it as an update.
+# KEYSTORE and KEYSTORE_PASSWORD name the key that signs it, KEYSTORE_ALIAS which one when there are several. Without
+# them it has the debug key of this computer, and a phone that has the application from another one refuses it as an
+# update. BOITE_VERSION is the release it is of, else that of Cargo.toml.
 set -euo pipefail
 out=$(realpath -m "$1") arch=${2:-aarch64}
 root=$(realpath "$(dirname "$0")/../../..")
@@ -41,9 +42,10 @@ icons=$root/apps/mobile/src-tauri/gen/android/app/src/main/res
 "$tools/aapt2" compile "$icons"/{drawable,mipmap-*}/ic_launcher* -o "$work/icons.zip"
 "$tools/aapt2" compile --dir "$here/res" -o "$work/res.zip"
 # Minutes since 2020, as .github/workflows/mobile.yml counts them.
+version=${BOITE_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)}
 "$tools/aapt2" link -o "$work/app.apk" -I "$platform" --manifest "$here/AndroidManifest.xml" \
   --version-code $((($(date +%s) - 1577836800) / 60)) \
-  --version-name "$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)" "$work/icons.zip" "$work/res.zip"
+  --version-name "$version" "$work/icons.zip" "$work/res.zip"
 javac -nowarn -Xlint:-options --release 17 -classpath "$platform" -d "$work/classes" "$here"/java/dev/mtsu/boite/window/*.java
 "$tools/d8" --release --min-api 33 --lib "$platform" --output "$work" "$work"/classes/dev/mtsu/boite/window/*.class
 cp "$library" "$work/lib/$abi/libapp.so"
@@ -58,6 +60,7 @@ if [ -z "${KEYSTORE:-}" ]; then
     -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
 fi
 export KEYSTORE_PASSWORD
-"$tools/apksigner" sign --v4-signing-enabled false --ks "$KEYSTORE" --ks-pass env:KEYSTORE_PASSWORD --out "$out" "$work/aligned.apk"
+"$tools/apksigner" sign --v4-signing-enabled false --ks "$KEYSTORE" --ks-pass env:KEYSTORE_PASSWORD \
+  ${KEYSTORE_ALIAS:+--ks-key-alias "$KEYSTORE_ALIAS"} --out "$out" "$work/aligned.apk"
 "$tools/apksigner" verify "$out"
 ls -l "$out"

@@ -290,7 +290,7 @@ The [Rust core](rust.md) is what the builds pack, and four workflows look at it:
   pull request runs it when it changes `crates/app/android/`,
   `crates/app/src/android/`, `crates/app/build.rs`, the dependencies, `vendor/winit`
   or the icons of the phone app, and `rust.yml` has the compiler read the rest.
-  Nothing publishes what it makes.
+  The nightly calls it too, signs what it makes and goes on without it when it fails.
 - `ci.yml` tests what the builds make of it. A change of `crates/` that reaches
   the program selects the desktop jobs, which pack it and open the installed
   package, the server images, `Bundle size`, and the E2E shards and the stress

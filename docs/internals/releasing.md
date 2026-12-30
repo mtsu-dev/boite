@@ -101,7 +101,8 @@ Android build. It is signed and listed the same way, under the `android-aarch64-
 target ([Android server](android-server.md#releases-and-updates)).
 
 The nightly also attaches the signed native Android app
-([Android app](android-native.md)) and Boite Server, the app that runs a core
+([Android app](android-native.md)), [the window on Android](rust.md#the-window-on-android),
+which is on trial and may be missing, and Boite Server, the app that runs a core
 on a phone, as `boite-server-android-<MAJOR.MINOR.PATCH>.apk`. That version
 belongs to Boite Server, not to the release: `apps/android-server/VERSION`
 holds `MAJOR.MINOR`, raised by hand, and the patch grows by one only when the

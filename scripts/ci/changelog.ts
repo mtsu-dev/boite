@@ -86,6 +86,7 @@ function downloadNotes(repository: string, tag: string, files: string[]): string
     ['Linux (x64)', [target('Debian / Ubuntu (.deb)', 'linux-x86_64-deb'), target('AppImage', 'linux-x86_64-appimage')]],
     ['Linux (ARM64)', [target('Debian / Ubuntu (.deb)', 'linux-aarch64-deb'), target('AppImage', 'linux-aarch64-appimage')]],
     ['Android (client, ARM64)', [match('Boite (.apk)', /^boite-mobile_[\w.-]+_android\.apk$/)]],
+    ['Android 13+ (client in Rust, on trial, ARM64)', [match('Boite Rust (.apk)', /^boite-window_[\w.-]+_android\.apk$/)]],
     ['Android (server, ARM64)', [match('Boite Server (.apk)', /^boite-server-android-\d+\.\d+\.\d+\.apk$/)]],
   ]);
   const server = table([
