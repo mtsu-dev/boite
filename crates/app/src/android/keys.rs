@@ -137,6 +137,9 @@ pub fn gives(ctx: &Context, input: &mut RawInput, own: &str, pasted: Option<Even
             // egui selects the word that is being written, and would paste in its place.
             put(ctx, field.id, field.copy.held);
         }
+        if had {
+            keys.pastes();
+        }
         input.events.extend(pasted);
         let Ok(mut all) = CAME.lock() else { return };
         while let Some(one) = all.pop_front() {
@@ -214,7 +217,10 @@ pub fn gives(ctx: &Context, input: &mut RawInput, own: &str, pasted: Option<Even
                         }
                     }
                 }
-                Came::Pasted(text, _) => input.events.push(Event::Paste(text)),
+                Came::Pasted(text, _) => {
+                    keys.pastes();
+                    input.events.push(Event::Paste(text));
+                }
             }
             had = true;
         }
@@ -226,6 +232,13 @@ fn halves(text: &[char], letters: usize) -> i32 {
 }
 
 impl Keys {
+    /// What is known of a secret is worth nothing once something is pasted there, were the new one as long.
+    fn pastes(&mut self) {
+        if let Some(field) = self.field.as_mut().filter(|field| field.kind == SECRET) {
+            field.copy.text.clear();
+        }
+    }
+
     /// Has the keyboard write in this field, or in none.
     fn opens(&mut self, field: Option<Field>) {
         self.serial = self.serial.wrapping_add(1);
