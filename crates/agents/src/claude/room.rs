@@ -93,7 +93,7 @@ impl Claude {
 
     /// Asks Claude Code to move the eligible foreground command to the background when past grace and a message waits.
     pub(super) fn ask_room(&mut self, out: &mut Out) {
-        if self.no_background || self.message.is_open || !self.asks.is_empty() {
+        if self.no_background || self.message.is_open || !self.asks.is_empty() || self.gate.is_some() {
             return;
         }
         let Some(turn) = &mut self.turn else { return };
@@ -131,7 +131,7 @@ impl Claude {
     }
 
     /// Handles the `control_response` to an in-flight `background_tasks` request.
-    pub(super) fn room_confirmed(&mut self, response: &Value, out: &mut Out) {
+    pub(super) fn room_confirmed(&mut self, response: &Value) {
         let id = words(&response["request_id"]);
         let Some(turn) = &mut self.turn else { return };
         let wants = turn.wants_room();
@@ -156,12 +156,11 @@ impl Claude {
         } else {
             foreground.state = State::Done;
         }
-        let _ = out;
     }
 
     /// When Claude Code announces the foreground task is listed, retry immediately instead of waiting out the second.
     pub(super) fn room_listed(&mut self, line: &Value, out: &mut Out) {
-        if line["is_backgrounded"] == true {
+        if self.gate.is_some() || line["is_backgrounded"] == true {
             return;
         }
         let Some(tool_id) = string(&line["tool_use_id"]) else { return };
@@ -181,6 +180,9 @@ impl Claude {
     }
 
     pub(super) fn room_waits(&self) -> Option<Duration> {
+        if self.gate.is_some() {
+            return None;
+        }
         let turn = self.turn.as_ref()?;
         if turn.interrupted || turn.swaps || turn.held.is_some() || turn.external_ask {
             return None;
@@ -193,6 +195,9 @@ impl Claude {
     }
 
     pub(super) fn room_wait_kind(&self) -> u64 {
+        if self.gate.is_some() {
+            return 0;
+        }
         let Some(turn) = self.turn.as_ref() else { return 0 };
         if turn.interrupted || turn.swaps || turn.held.is_some() || turn.external_ask {
             return 0;
@@ -207,8 +212,9 @@ impl Claude {
     }
 
     pub(super) fn room_woken(&mut self, out: &mut Out) {
+        let gated = self.gate.is_some();
         let Some(turn) = &mut self.turn else { return };
-        if turn.interrupted || turn.swaps || turn.held.is_some() || turn.external_ask {
+        if gated || turn.interrupted || turn.swaps || turn.held.is_some() || turn.external_ask {
             turn.foreground = None;
             return;
         }
@@ -232,7 +238,7 @@ impl Claude {
     }
 
     fn eligible_foreground(&self) -> Option<&str> {
-        if self.no_background || self.message.is_open || !self.asks.is_empty() {
+        if self.no_background || self.message.is_open || !self.asks.is_empty() || self.gate.is_some() {
             return None;
         }
         let turn = self.turn.as_ref()?;

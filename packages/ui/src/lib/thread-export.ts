@@ -9,7 +9,7 @@ import { renderMarkdown } from './markdown';
 import { desktopShell } from './shell-platform';
 import { fill, strings } from './strings';
 import { diffText, extractInputPatches, extractToolPatches } from './thread-export-diffs';
-import { turnDiffs } from './turn-files';
+import { changesFiles, turnDiffs } from './turn-files';
 
 export interface ExportOptions {
   format: 'markdown' | 'html';
@@ -228,9 +228,16 @@ function toolContent(part: Tool, options: ExportOptions): Content[] {
         details.push(`${attached.alt || doc.attachment} (${attached.mimeType})`);
       }
     }
+    if (part.gone === 'details') details.push(strings.chat.gone.details);
     content.push({ kind: 'details', title: `${part.name} (${part.status})`, text: details.filter(Boolean).join('\n\n') });
   }
-  if (options.includeDiffs && part.status === 'done') {
+  // Without its row, the file it changed is named here.
+  if (options.includeDiffs && !options.includeTools && part.status === 'done' && part.gone === 'details') {
+    const paths = part.documents?.some(document => document.kind === 'diff') || changesFiles(part) ? editPaths(part, changes) : [];
+    if (paths.length) content.push({ kind: 'markdown', text: `${paths.join(', ')}: ${strings.chat.gone.details}` });
+  }
+  // The start of a patch is none.
+  if (options.includeDiffs && part.status === 'done' && part.gone !== 'details') {
     const patches = new Map<string, boolean>();
     const addPatch = (text: string, unverified = false) => {
       if (!text) return;
@@ -280,7 +287,11 @@ function contentOf(message: Message, options: ExportOptions): Content[] {
       }
       case 'tool': return toolContent(part, options);
       case 'question': return [{ kind: 'question', text: questionText(part) }];
-      case 'thinking': return options.includeThinking ? [{ kind: 'details', title: doc.thinking, text: part.text }] : [];
+      case 'thinking': {
+        // One that is no longer kept has its title alone.
+        const text = part.text || part.title;
+        return options.includeThinking && text ? [{ kind: 'details', title: doc.thinking, text }] : [];
+      }
       case 'error': return part.message ? [{ kind: 'error', text: part.message }] : [];
       default: return [];
     }

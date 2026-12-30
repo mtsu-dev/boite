@@ -73,6 +73,8 @@ export interface SentPrompt {
 export function sentPrompt(message: Message): SentPrompt {
   const attachments: Attachment[] = [];
   for (const part of message.parts) {
+    // Nobody has it to send again.
+    if ((part.type === 'image' || part.type === 'file') && part.gone) continue;
     if (part.type === 'image') attachments.push({ kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt });
     else if (part.type === 'file') attachments.push({ kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name });
   }

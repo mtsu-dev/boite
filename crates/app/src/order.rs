@@ -1,6 +1,6 @@
 //! Which conversations the list shows, in which card and in what order: the rules of the Svelte interface.
 
-mod held;
+pub mod held;
 mod idle;
 mod merge;
 mod row;

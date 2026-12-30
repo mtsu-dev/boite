@@ -1,11 +1,13 @@
 //! What waits on a person: a permission, as a card in the conversation, and a question, above the box they type in.
 
 pub mod answers;
+pub mod card;
 pub mod decision;
 mod permission;
 pub mod pill;
 mod plan;
 pub mod rows;
+pub mod setting;
 
 pub use permission::{Verdict, command, permission};
 
@@ -14,7 +16,7 @@ use crate::{
     markdown,
     sheet::{Act, Look, Setter, Sheet, meta},
     store::Request,
-    texts::{ANSWER, OPEN, SKIP, Text},
+    texts::{ANSWER, OPEN, REFUSE, SKIP, Text},
     theme::{Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
     tool,
     words::Words,
@@ -77,7 +79,7 @@ pub fn looks(thread_id: ThreadId, asked: &Ask) -> [(Text, Look, Order); 3] {
     [
         (Text("Allow once", "Autoriser une fois"), Look::Primary, answer(Answer::Once)),
         (Text("Always for this project", "Toujours pour ce projet"), Look::Outline, answer(Answer::Always)),
-        (Text("Refuse", "Refuser"), Look::Outline, answer(Answer::Refuse)),
+        (REFUSE, Look::Outline, answer(Answer::Refuse)),
     ]
 }
 
@@ -154,6 +156,22 @@ fn card(
 /// How high the line is that says which subagent asks, over its question.
 pub const BY: f32 = 30.0;
 
+/// The line that says which subagent asks, and leads to it.
+pub fn by(set: &Setter, of: &Thread, width: f32) -> Sheet {
+    let (theme, middle, mut sheet) = (set.theme, 17.0, Sheet::default());
+    sheet.mark(Align2::CENTER_CENTER, pos2(22.0, middle), set.icon(icon::BOT, 14.0, theme.muted));
+    let by = Theme::text(Face::Text, TEXT_META, theme.muted);
+    let by = set.line(set.words.fill(ASKED_BY, &of.title), by, width - 160.0);
+    sheet.text(pos2(38.0, middle - by.size().y / 2.0), by);
+    let open = Theme::text(Face::Text, TEXT_META, theme.accent_text);
+    let open = set.line(set.words.say(OPEN), open, f32::INFINITY);
+    let size = vec2(open.size().x + 22.0, 26.0);
+    let place = Rect::from_min_size(pos2(width - 4.0 - size.x, middle - 13.0), size);
+    sheet.press(place, set.words.say(OPEN), Look::Bare, Order::Show(Shown::Thread(of.id)));
+    sheet.mark(Align2::CENTER_CENTER, place.center(), open);
+    sheet
+}
+
 /// What the sign before a question and the button that folds its card, at its two ends, take of its width.
 const BESIDE: f32 = 86.0;
 
@@ -180,17 +198,7 @@ pub fn question(
     let mut top = 0.0;
     if let Some(of) = of {
         top = BY;
-        let middle = 17.0;
-        sheet.mark(Align2::CENTER_CENTER, pos2(22.0, middle), set.icon(icon::BOT, 14.0, theme.muted));
-        let by = Theme::text(Face::Text, TEXT_META, theme.muted);
-        let by = set.line(set.words.fill(ASKED_BY, &of.title), by, width - 160.0);
-        sheet.text(pos2(38.0, middle - by.size().y / 2.0), by);
-        let open = Theme::text(Face::Text, TEXT_META, theme.accent_text);
-        let open = set.line(set.words.say(OPEN), open, f32::INFINITY);
-        let size = vec2(open.size().x + 22.0, 26.0);
-        let place = Rect::from_min_size(pos2(width - 4.0 - size.x, middle - 13.0), size);
-        sheet.press(place, set.words.say(OPEN), Look::Bare, Order::Show(Shown::Thread(of.id)));
-        sheet.mark(Align2::CENTER_CENTER, place.center(), open);
+        sheet.place(&by(set, of, width), Vec2::ZERO);
     }
     let dot = Rect::from_center_size(pos2(22.0, top + 26.0), Vec2::splat(6.0));
     sheet.fill(dot, 3, theme.live, Color32::TRANSPARENT);

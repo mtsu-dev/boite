@@ -110,32 +110,36 @@ impl Sidebar {
         !self.kept.mochis_shut && self.mochis.has_row(open, &self.stays.mochis)
     }
 
-    /// Brings in view what the keyboard goes to, if it is of this card. What is out of sight is not drawn.
+    /// Brings in view what the keyboard goes to, if it is of this card, and says where that is.
     pub(super) fn reveal<'a>(
         &self,
         ui: &Ui,
         view: &View,
         (card, place): (&Card, Rect),
         lines: impl Iterator<Item = (&'a Line<'a>, &'a f32)>,
-    ) {
-        let Some(goal) = self.goal else { return };
+    ) -> Option<Rect> {
+        let goal = self.goal?;
         let head = card.project.map(|project| (card::id(project), 0.0, HEAD));
         let rows = lines.filter_map(|(line, top)| match line {
             Line::Row(row) => Some((row::id(row.thread), *top, line.height(view))),
             _ => None,
         });
         let goal_is_row = head.is_some_and(|(id, ..)| id != goal);
-        if let Some((_, top, tall)) = head.into_iter().chain(rows).find(|(id, ..)| *id == goal) {
-            let top = place.top() + top;
-            let seen = Rect::from_min_max(pos2(place.left(), top), pos2(place.right(), top + tall));
-            // The head of the card stays over its rows, and the last ones melt at the foot.
-            let head = if goal_is_row { HEAD } else { 0.0 };
-            let clear = Rect::from_x_y_ranges(seen.x_range(), seen.top() - head..=seen.bottom() + FOOT);
-            ui.scroll_to_rect(clear, None);
-            // Out of sight it is drawn in the next frame, and would lose the keyboard in this one.
-            if !ui.is_rect_visible(seen) {
-                ui.interact(seen, goal, Sense::focusable_noninteractive());
-            }
+        let (_, top, tall) = head.into_iter().chain(rows).find(|(id, ..)| *id == goal)?;
+        let top = place.top() + top;
+        let seen = Rect::from_min_max(pos2(place.left(), top), pos2(place.right(), top + tall));
+        // The head of the card stays over its rows, and the last ones melt at the foot.
+        let head = if goal_is_row { HEAD } else { 0.0 };
+        let clear = Rect::from_x_y_ranges(seen.x_range(), seen.top() - head..=seen.bottom() + FOOT);
+        ui.scroll_to_rect(clear, None);
+        Some(seen)
+    }
+
+    /// Out of sight, what the keyboard goes to is drawn in the next frame, and would lose it in this one. One that is on
+    /// its way to another place can be in sight before that place is.
+    pub(super) fn stands_in(&self, ui: &Ui, away: Option<Rect>) {
+        if let Some((place, goal)) = away.zip(self.goal) {
+            ui.interact(place, goal, Sense::focusable_noninteractive());
         }
     }
 }

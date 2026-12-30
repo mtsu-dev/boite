@@ -446,3 +446,21 @@ fn consecutive_commands_get_distinct_wait_keys() {
     assert_ne!(second, 0);
     assert_ne!(first, second, "each foreground command must get a fresh grace deadline");
 }
+
+#[test]
+fn a_file_copy_gate_holds_the_grace_window_until_freed() {
+    let mut talk = begun();
+    talk.0.holds_calls();
+    talk.reads(bash("b1", json!({ "command": "sleep 30" })));
+    assert_eq!(talk.0.waits(), None, "grace timer must not start while files are still being copied");
+
+    let mut out = Out::default();
+    talk.0.makes_room(true, false, &mut out);
+    assert!(out.stdin.is_empty());
+
+    talk.0.frees_calls(&mut out);
+    assert_eq!(talk.0.waits(), Some(Duration::from_secs(3)), "grace window starts once the copy gate opens");
+    talk.0.woken(&mut out);
+    let sent: Vec<Value> = out.stdin.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+    assert_eq!(bg_request(&sent).map(|(_, tool)| tool), Some("b1".into()));
+}

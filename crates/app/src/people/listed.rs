@@ -33,6 +33,20 @@ pub enum Listed<'a> {
     Refused(&'a str),
 }
 
+impl Listed<'_> {
+    /// What it is known by among those of its project.
+    pub fn id(&self) -> Id {
+        match self {
+            Self::Here(_) => Id::unique("shared here"),
+            Self::Them(one, _) => Id::unique(("shared by", &one.shared.id)),
+            Self::Thread(open, thread) => {
+                Id::unique(("shared conversation", &open.scope.shared_project_id, thread.place.thread_id.as_str()))
+            }
+            Self::Says(_) | Self::Refused(_) => Id::unique("shared says"),
+        }
+    }
+}
+
 /// Whether there can be something shared: a contact whose Boite knows how, while they are on.
 fn can(view: &View) -> bool {
     let state = view.store.people.state.as_ref().filter(|_| is_on(view.store));
@@ -117,8 +131,7 @@ pub fn line(ui: &mut Ui, view: &View, line: &Listed, place: Rect) {
             });
         }
         Listed::Thread(open, thread) => {
-            let id =
-                Id::unique(("shared conversation", &open.scope.shared_project_id, thread.place.thread_id.as_str()));
+            let id = line.id();
             let title = &thread.agent.title;
             let contact = open.view.as_ref().map_or("", |one| &one.contact.name);
             let name = format!("{title}, {}", words.fill(over::WITH, contact));

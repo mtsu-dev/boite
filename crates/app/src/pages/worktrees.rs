@@ -26,8 +26,8 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-const IN_PROJECT: Text = Text("In each project", "Dans chaque projet");
-const SHARED: Text = Text("One shared folder", "Un dossier commun");
+pub(super) const IN_PROJECT: Text = Text("In each project", "Dans chaque projet");
+pub(super) const SHARED: Text = Text("One shared folder", "Un dossier commun");
 const PATH: Text = Text("Absolute folder path", "Chemin absolu du dossier");
 pub const CHOOSE: Text = Text("Choose a folder", "Choisir un dossier");
 const THEM: Text = Text("Show worktrees", "Afficher les worktrees");

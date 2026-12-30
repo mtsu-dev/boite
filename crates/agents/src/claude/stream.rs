@@ -44,7 +44,7 @@ impl Claude {
             "control_response" => {
                 let response = &line["response"];
                 self.confirms(response, out);
-                self.room_confirmed(response, out);
+                self.room_confirmed(response);
                 commands(&response["response"]["commands"], out);
                 if let Some(rows) = response["response"]["models"].as_array() {
                     out.event(Event::Models(models::listed(rows)));

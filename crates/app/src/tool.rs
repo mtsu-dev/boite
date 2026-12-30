@@ -11,13 +11,13 @@ use crate::{
     pictures::Picture,
     runs::Fold,
     sheet::{Look, Setter, Sheet, meta},
-    texts::{DENIED, SHOW_ALL, Text},
+    texts::{DENIED, GONE_DETAILS, GONE_PICTURE, SHOW_ALL, Text},
     theme::{Face, RADIUS_SM, TEXT_BODY, Theme},
     words::Words,
     work::Source,
 };
 use api::{
-    messages::{Document, Part, Tool, ToolStatus},
+    messages::{Document, Gone, Part, Tool, ToolStatus},
     questions::QuestionAnswer,
     steps::Deed,
 };
@@ -179,6 +179,7 @@ pub fn opens(part: &Part) -> bool {
                 || !call.documents.is_empty()
                 || call.output.as_deref().is_some_and(|output| !output.trim().is_empty())
                 || subject(call).is_some()
+                || call.gone.is_some()
         }
         _ => false,
     }
@@ -209,8 +210,14 @@ struct Card<'a> {
 
 impl Card<'_> {
     fn call(&mut self, call: &Tool) {
+        let is_bare = call.gone == Some(Gone::Details);
         for (index, document) in call.documents.iter().enumerate() {
             match document {
+                Document::Image { .. } if is_bare => {}
+                Document::Image { .. } if call.gone.is_some() => self.told(GONE_PICTURE),
+                Document::Diff { path: name, .. } | Document::Markdown { title: Some(name), .. } if is_bare => {
+                    self.head(name);
+                }
                 Document::Diff { path, old_text, new_text } => {
                     self.head(path);
                     self.change(path, old_text, new_text);
@@ -237,6 +244,17 @@ impl Card<'_> {
                 self.text(output);
             }
         }
+        if is_bare {
+            self.told(GONE_DETAILS);
+        }
+    }
+
+    /// A line of Boite about the step.
+    fn told(&mut self, says: Text) {
+        let line = meta(self.set, self.set.words.say(says), self.set.theme.muted);
+        let place = Rect::from_min_size(pos2(0.0, self.top()), line.size());
+        self.sheet.told(place, line.text(), false);
+        self.sheet.mark(Align2::LEFT_TOP, place.min, line);
     }
 
     fn head(&mut self, name: &str) {
@@ -329,6 +347,13 @@ mod tests {
         assert_eq!(said(edit).changed, (2, 1));
         let light = Tool { lines: Some(38), ..call("Edit", Deed::Edit, json!({ "file_path": "a" })) };
         assert_eq!(said(light).changed, (38, 0));
+    }
+
+    #[test]
+    fn a_step_whose_details_are_gone_opens_to_say_so() {
+        let bare = call("Todo", Deed::Other, json!({}));
+        assert!(!opens(&Part::Tool(bare.clone())));
+        assert!(opens(&Part::Tool(Tool { gone: Some(Gone::Details), ..bare })));
     }
 
     #[test]

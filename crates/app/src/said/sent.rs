@@ -8,8 +8,8 @@ use crate::{
     runs::Fold,
     sheet::{Look, Sheet},
     shown,
-    texts::ATTACH_MORE,
-    theme::{Face, RADIUS_MD, RADIUS_SM, Theme},
+    texts::{ATTACH_MORE, GONE_PICTURE},
+    theme::{Face, RADIUS_MD, RADIUS_SM, Theme, icon},
 };
 use api::messages::{Image, Part};
 use egui::{Align2, Color32, Galley, Rect, Vec2, vec2};
@@ -104,6 +104,11 @@ fn tile(
     let most = made(image).map_or(inner.size(), |made| made * (inner.size() / made).max_elem());
     let picture = Picture { message: message.head.id, part: index, document: None, side: 0 };
     sheet.fill(place, RADIUS_MD, theme.card, theme.border);
+    if image.outline.gone.is_some() {
+        sheet.mark(Align2::CENTER_CENTER, place.center(), set.icon(icon::IMAGE, 20.0, theme.muted));
+        sheet.told(place, format!("{name}. {}", set.words.say(GONE_PICTURE)), true);
+        return;
+    }
     sheet.picture(inner, picture.at(most.max_elem(), set.ctx.pixels_per_point()), RADIUS_MD - 1, true);
     if covered {
         return;
@@ -152,6 +157,9 @@ pub(super) fn links(scene: &Scene, message: &Message, galley: &Galley, sheet: &m
     let all: Vec<_> = pictures(message).collect();
     for (number, place) in numbered::places(galley, all.len()) {
         let (index, image) = all[number - 1];
+        if image.outline.gone.is_some() {
+            continue;
+        }
         let (order, _) = looks(message, index, image);
         let place = place.expand2(vec2(2.0, -2.0));
         let mut lit = Sheet::default();

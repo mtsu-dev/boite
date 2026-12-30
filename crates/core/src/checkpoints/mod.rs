@@ -23,7 +23,7 @@ use crate::{
     git::Git,
     incognito,
     snapshot::{Change, PATIENCE, Repository, Snapshot, drop_store, held, refuse_vast},
-    store::{Db, Row, Tx},
+    store::{Db, Document, Row, Tx},
 };
 use api::{ThreadId, Time, TurnId, threads::Thread, turns::Turn};
 use heads::{Brought, Head, brought};
@@ -91,6 +91,35 @@ impl Checkpoint {
     }
 }
 
+/// The turns of a conversation that went ahead of their copy. While there is one, the calls of its agent wait.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Copying(Vec<TurnId>);
+
+impl Document for Copying {
+    const NAME: &'static str = "copying";
+    type Id = ThreadId;
+}
+
+impl Copying {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn begin(tx: &mut Tx, thread: ThreadId, turn: TurnId) -> Result<()> {
+        let mut copying = Self::of(tx, thread)?;
+        if !copying.0.contains(&turn) {
+            copying.0.push(turn);
+        }
+        copying.put(tx, thread)
+    }
+
+    pub fn end(tx: &mut Tx, thread: ThreadId, turn: TurnId) -> Result<()> {
+        let mut copying = Self::of(tx, thread)?;
+        copying.0.retain(|other| *other != turn);
+        if copying.0.is_empty() { Self::forget(tx, thread) } else { copying.put(tx, thread) }
+    }
+}
+
 /// Where the copies of a folder are that is in no repository. Those of an incognito conversation leave with its folder.
 fn copies(app: &App, folder: &Path) -> PathBuf {
     let incognito = incognito::root(app);
@@ -147,7 +176,8 @@ fn working(app: &App, db: &Db, root: &Path, store: &Path) -> Result<Vec<Checkpoi
     Ok(running)
 }
 
-/// Notes the files a turn starts from.
+/// Notes the files a turn starts from. One that is over by now went ahead of this, and its calls did not: it left them as
+/// they are.
 pub async fn before(app: &'static App, thread: &Thread, turn: TurnId) {
     let root = PathBuf::from(&thread.cwd);
     if has_none(app, thread) || app.disks.heavy.lock().contains(&root) {
@@ -174,16 +204,26 @@ pub async fn before(app: &'static App, thread: &Thread, turn: TurnId) {
         spent += started.elapsed();
         let before = before??;
         let (root, store) = (root.clone(), repository.store);
-        app.write(|tx| {
-            let mut reason = None;
-            for other in working(tx.app, tx, &root, &store)? {
+        let late = app.write(|tx| {
+            let Some(now) = tx.find::<Turn>(turn)? else { return Ok(None) };
+            let (is_over, mut reason) = (now.finished_at.is_some(), None);
+            if is_over && tx.find::<Checkpoint>(turn)?.is_some() {
+                return Ok(None);
+            }
+            let after = is_over.then(|| before.clone());
+            let others = if is_over { vec![] } else { working(tx.app, tx, &root, &store)? };
+            for other in others.into_iter().filter(|other| other.turn != turn) {
                 reason = Some(SHARED.to_owned());
                 tx.put(&Checkpoint { reason: reason.clone(), ..other })?;
             }
             let (thread, is_blind, head) = (thread.id, head.is_err(), head.ok().flatten());
             let brought = Brought::default();
-            tx.put(&Checkpoint { turn, thread, root, store, before, after: None, head, is_blind, brought, reason })
-        })
+            let noted = Checkpoint { turn, thread, root, store, before, after, head, is_blind, brought, reason };
+            tx.put(&noted)?;
+            Ok(is_over.then_some(noted))
+        })?;
+        late.into_iter().for_each(|late| keep(app, late));
+        Ok(())
     };
     let noted: Result<()> = noted.await;
     if let Err(error) = noted {
@@ -235,7 +275,7 @@ pub async fn after(app: &'static App, turn: TurnId) {
                 }
             })
         })?;
-        spawn(async move { tidy(app, &open).await.unwrap_or_else(|error| log!("checkpoint: {error:?}")) });
+        keep(app, open);
         Ok(())
     };
     noted.await.unwrap_or_else(|error: Error| log!("checkpoint: {error:?}"));
@@ -358,6 +398,10 @@ pub async fn touched(app: &'static App, turns: &[TurnId], folders: &[PathBuf]) -
         }
     }
     Ok(false)
+}
+
+fn keep(app: &'static App, last: Checkpoint) {
+    spawn(async move { tidy(app, &last).await.unwrap_or_else(|error| log!("checkpoint: {error:?}")) });
 }
 
 /// Lets go of what is older than the turns that are kept, and has git keep the rest.

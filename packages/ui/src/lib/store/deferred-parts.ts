@@ -17,6 +17,10 @@ export interface ToolDisclosure {
   release(): void;
 }
 
+/** Whether the core no longer has the file: it left between the page and this read. */
+export const isGone = (error: unknown): boolean =>
+  error instanceof RpcFailure && (error.data as { says?: unknown } | undefined)?.says === 'artifact-gone';
+
 interface ToolConsumers {
   users: Set<symbol>;
   restore: (() => void)[];
@@ -73,6 +77,8 @@ export class DeferredParts {
   }
 
   #hydrate(part: ToolPart, full: Partial<ToolPart>, held: ToolConsumers): void {
+    // It may have been cleaned up since the page loaded.
+    if (full.gone) part.gone = full.gone;
     if (part.outputDeferred && full.output !== undefined) {
       const before = part.output, fetched = full.output;
       part.output = fetched; delete part.outputDeferred;
@@ -151,7 +157,15 @@ export class DeferredParts {
 
   readonly #attachments = new Map<string, { client: NonNullable<StoreContext['client']>; visit: number; promise: Promise<string | null> }>();
 
-  /** Share duplicate downloads; null cancels a visit that no longer wants the bytes. */
+  /** Says in every copy that a file is no longer kept, as a page read now would: nothing asks for it again. */
+  markGone(threadId: ThreadId, messageId: string, partIndex: number): void {
+    for (const message of this.threads.messages(threadId, messageId)) {
+      const part = message.parts[partIndex];
+      if (part?.type === 'file' || part?.type === 'image') { part.gone = true; delete part.dataDeferred; }
+    }
+  }
+
+  /** Share duplicate downloads; null cancels a visit that no longer wants the bytes, or means that the file is gone. */
   attachment(threadId: ThreadId, messageId: string, partIndex: number): Promise<string | null> {
     const client = this.ctx.client;
     if (!client) return Promise.reject(new Error(strings.connection.unavailable));
@@ -160,6 +174,10 @@ export class DeferredParts {
     const held = this.#attachments.get(key);
     if (held?.client === client && held.visit === visit) return held.promise;
     const promise = client.call('messages.attachment', { threadId, messageId, partIndex }).catch(async error => {
+      if (isGone(error)) {
+        this.markGone(threadId, messageId, partIndex);
+        return null;
+      }
       if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.MethodNotFound) throw error;
       const message = await fullMessage(client, this.threads.threadSnapshots(threadId), threadId, messageId, () => this.ctx.client === client && visit === this.#visit);
       // Leaving during the fallback walk cancels the download, just like a tool disclosure.
@@ -213,6 +231,8 @@ export class DeferredParts {
       for (const message of this.threads.messages(threadId, messageId)) {
         const part = message.parts[partIndex];
         if (part?.type !== 'thinking' || !part.textDeferred) continue;
+        // Cleaned up since the page loaded: its title is what is left.
+        if (full.text === '') { part.text = ''; delete part.textDeferred; continue; }
         if (!full.text.startsWith(part.text)) { drifted = true; continue; }
         part.text = full.text; delete part.textDeferred; delete part.title;
       }

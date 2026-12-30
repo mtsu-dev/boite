@@ -8,7 +8,9 @@ use super::{
 use crate::{
     App, accounts, agent,
     attachments::for_agent,
-    background, browser, checkpoints, drafts,
+    background, browser,
+    checkpoints::{self, Copying},
+    drafts,
     error::{Result, log},
     guide, import, letters,
     logs::{
@@ -135,7 +137,8 @@ fn hears_of_losses(tx: &Tx, turn: &Turn) -> Result<bool> {
     })
 }
 
-/// Makes what a prompt is held for: a folder to work in, and a copy of its files as they are. Then it is told.
+/// Makes what a prompt is held for: a folder to work in, and a copy of its files as they are. Then it is told. One whose
+/// agent [asks before each call](agents::Codec::asks_first) is told while the copy is made, and its calls wait for it.
 pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
     host::task::spawn(async move {
         let ready = async {
@@ -145,19 +148,36 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
                 checkpoints::before(app, &now, turn).await;
                 pace::mark(thread, Step::Copied);
             };
-            let agent = async { protected::ready(app, thread).await.inspect(|()| ahead::expect(app, thread)) };
+            let agent = async {
+                protected::ready(app, thread).await?;
+                ahead::expect(app, thread);
+                // Only its files are missing from here on, and some agents need not wait for them.
+                let goes = app.write(|tx| {
+                    can_run(tx, turn)?;
+                    if is_untold(tx, turn)? { Copying::begin(tx, thread, turn) } else { Ok(()) }
+                });
+                if goes.is_ok() {
+                    session::ring(app, thread);
+                }
+                Ok(())
+            };
             join!(copied, agent).1
         };
         let ready = ready.await;
-        let told = app.write(|tx| match ready.and_then(|_| can_run(tx, turn)) {
-            Ok(()) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
+        let told = app.write(|tx| {
             // What it needed ended with this core. The next one [makes it again](super::recover).
-            Err(_) if app.ending.borrow().is_some() => Ok(()),
-            Err(error) if tx.find::<Turn>(turn)?.is_some_and(|turn| turn.status == TurnStatus::Running) => {
-                end(tx, turn, End::Cut { why: error.problem().message, again: Again::IfAsked }, None)
+            let is_ending = app.ending.borrow().is_some();
+            if !is_ending {
+                Copying::end(tx, thread, turn)?;
             }
-            // Somebody stopped it meanwhile.
-            Err(_) => Ok(()),
+            match ready.and_then(|_| can_run(tx, turn)) {
+                Ok(()) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
+                Err(error) if !is_ending && is_untold(tx, turn)? => {
+                    end(tx, turn, End::Cut { why: error.problem().message, again: Again::IfAsked }, None)
+                }
+                // Its agent works already, or somebody stopped it meanwhile.
+                Err(_) => Ok(()),
+            }
         });
         if let Err(error) = told {
             log!("turn {turn}: {error:?}");
@@ -165,6 +185,11 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
         pace::mark(thread, Step::Free);
         session::wake(app, thread);
     });
+}
+
+/// Whether the prompt of a turn still waits for what is made ready.
+fn is_untold(tx: &Tx, turn: TurnId) -> Result<bool> {
+    Ok(tx.one::<i64>("SELECT 1 FROM commands WHERE held = ?1", [turn])?.is_some())
 }
 
 /// Refuses to go on with a turn whose account was signed out since it was asked for, or taken from its mochi.

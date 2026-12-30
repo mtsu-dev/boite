@@ -80,6 +80,23 @@ pub trait Codec: Send {
         Some(true)
     }
 
+    /// Whether it asks before each call that may change a file. Its prompt need not wait for the copy of the files then.
+    fn asks_first(&self) -> bool {
+        false
+    }
+
+    /// The copy is still being made: these calls wait until they are [let go](Self::frees_calls).
+    fn holds_calls(&mut self) {}
+
+    /// Whether they wait, or would.
+    fn is_holding(&self) -> bool {
+        false
+    }
+
+    fn frees_calls(&mut self, out: &mut Out) {
+        let _ = out;
+    }
+
     /// Whether the agent hears a [`Command::Interrupt`] now. One that does not is ended instead.
     fn hears(&self) -> bool {
         true

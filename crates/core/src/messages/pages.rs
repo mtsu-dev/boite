@@ -10,10 +10,11 @@ use crate::{
     error::{Error, Result, refuse},
     hub::Running,
     store::{Db, View},
+    words,
 };
 use api::{
     Json, MessageId, ThreadId, TurnId, merge,
-    messages::{Head, Light, ListParams, Message, MessageState, Page, Part},
+    messages::{Head, Light, ListParams, Message, MessageState, Page, Part, Prompt},
     turns::Turn,
 };
 use sha2::{Digest, Sha256};
@@ -21,6 +22,8 @@ use sha2::{Digest, Sha256};
 /// How many messages a page has when nobody says, and the most it ever has.
 pub const PAGE: usize = 120;
 pub const MOST: usize = 200;
+/// How many letters of a message tell it from the others of its conversation.
+const HINT: usize = 160;
 /// How much a page weighs at most, but for a message that is alone in it.
 const MOST_BYTES: usize = 12 << 20;
 /// The same for one message, when its reader can fetch what it leaves out.
@@ -103,6 +106,30 @@ pub fn asked(view: &View, asked: &ListParams) -> Result<Page> {
         messages: found.rows.into_iter().map(|row| row.message).collect(),
         turns: found.turns,
     })
+}
+
+/// The start of all that a person said in a conversation, whatever part of it is on their screen: not the work that
+/// another conversation gave, nor each round of a goal or of a loop, nor what asked for a compaction in an older Boite.
+pub fn starts(db: &Db, thread: ThreadId) -> Result<Vec<Prompt>> {
+    let sql = "SELECT messages.id, substr(coalesce(head ->> 'displayText', head ->> 'text', ''), 1, ?2) FROM messages
+        LEFT JOIN parts ON message = messages.seq AND head ->> 'type' = 'text'
+        LEFT JOIN turns ON turns.id = messages.turn
+        WHERE messages.thread = ?1 AND messages.data ->> 'role' = 'user' AND head ->> 'startedBy' IS NULL
+        AND coalesce(head ->> '$.activity.iteration', 1) <= 1
+        AND coalesce(turns.data ->> '$.execution.operation', '') <> 'compact'
+        AND (messages.seq > (SELECT min(seq) FROM messages WHERE thread = ?1)
+            OR NOT EXISTS (SELECT 1 FROM threads WHERE id = ?1 AND parent IS NOT NULL))
+        ORDER BY messages.seq, idx";
+    let said = db.all(sql, (thread, 2 * HINT as i64), |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+    let mut prompts: Vec<Prompt> = Vec::with_capacity(said.len());
+    for (id, text) in said {
+        // Its first words are enough, and a message of several texts is there once for each.
+        if prompts.last().is_none_or(|last| last.id != id) {
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            prompts.push(Prompt { id, text: words::start(&words, HINT) });
+        }
+    }
+    Ok(prompts)
 }
 
 impl Found {

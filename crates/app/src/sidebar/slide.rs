@@ -29,12 +29,12 @@ pub(super) struct Slide {
 }
 
 impl Slide {
-    /// Before the first of them is drawn.
-    pub fn begin(&mut self, ctx: &Context, (layout, top): (u64, f32)) {
+    /// Before the first of them is drawn. A list that is `held` takes its new order without a move.
+    pub fn begin(&mut self, ctx: &Context, (layout, top): (u64, f32), held: bool) {
         self.were.clear();
         mem::swap(&mut self.were, &mut self.are);
         self.top = top;
-        self.turns = self.layout.replace(layout).is_some_and(|known| known != layout);
+        self.turns = self.layout.replace(layout).is_some_and(|known| known != layout) && !held;
         if self.turns {
             // For who asked for no motion it is in its new order at once.
             (self.began, self.left) = (ctx.input(|input| input.time), if is_still(ctx) { 0.0 } else { 1.0 });
@@ -43,6 +43,11 @@ impl Slide {
         } else if self.left > 0.0 {
             self.left = 1.0 - since(ctx, self.began);
         }
+    }
+
+    /// Whether the list has another order in this frame.
+    pub fn turns(&self) -> bool {
+        self.turns
     }
 
     /// How far from its place this one is drawn.
@@ -108,7 +113,7 @@ mod tests {
             let mut off = [0.0; 2];
             let input = RawInput { time: Some(time), ..RawInput::default() };
             let mut frame = ctx.run_ui(input, |ui| {
-                slide.begin(ui.ctx(), (layout, 0.0));
+                slide.begin(ui.ctx(), (layout, 0.0), false);
                 off = [slide.at(one, places[0]), slide.at(other, places[1])];
             });
             frame.textures_delta.clear();

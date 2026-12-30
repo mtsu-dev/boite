@@ -12,6 +12,7 @@
  * old     the next message of a conversation whose agent is gone
  * shown   the same once that conversation was on a screen for three seconds
  * next    the next message, right after an answer
+ * calls   from the first to the last request of an answer that runs ten commands, for one of them. Claude alone
  * queued  a message sent while the agent answers another one. It starts at the last word of that answer
  * stop    an answer without an end that is stopped
  * again   a message written for three seconds after a stop, which took the agent with it
@@ -29,7 +30,7 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ThreadId, Turn } from '../packages/contracts/src/index.ts';
 import { connect, type CoreClient } from '../packages/core/src/client.ts';
-import { ENDLESS, startModel, type Asked, type Model } from './lib/model.ts';
+import { CALLS, ENDLESS, MANY_CALLS, startModel, type Asked, type Model } from './lib/model.ts';
 import { median } from './lib/report.ts';
 
 const AGENTS = ['claude', 'codex', 'opencode', 'pi', 'muse'];
@@ -38,7 +39,7 @@ const { values: options, positionals: cores } = parseArgs({
   options: {
     agents: { type: 'string', default: AGENTS.join() }, runs: { type: 'string', default: '5' },
     files: { type: 'string', default: '3000' }, json: { type: 'string' }, busy: { type: 'string', default: '0' },
-    cases: { type: 'string', default: 'new,old,shown,next,queued,stop,again,typed,eight' },
+    cases: { type: 'string', default: 'new,old,shown,next,calls,queued,stop,again,typed,eight' },
     data: { type: 'string' }, skills: { type: 'string', default: '0' },
   },
 });
@@ -238,6 +239,18 @@ function heard(client: CoreClient, threadId: ThreadId): Promise<number> {
   });
 }
 
+/** What one command costs that takes no time itself, from the end of the answer that has it to the request after it. */
+async function calls(side: Side, model: Model, threadId: ThreadId): Promise<Times> {
+  const before = model.asked.length;
+  const end = side.client.next('turn.finished', (turn) => turn.threadId === threadId, 60_000);
+  await side.client.call('turns.start', { threadId, prompt: `run ${crypto.randomUUID()} ${CALLS}` });
+  assert.equal((await end).status, 'done');
+  // The agent may ask for something else once the answer is over.
+  const asked = model.asked.slice(before, before + MANY_CALLS + 1);
+  assert.equal(asked.length, MANY_CALLS + 1, 'one request for each command, and one for the answer');
+  return { 'one command': median(asked.slice(1).map((one, n) => one.at - asked[n]!.said!)) };
+}
+
 /** What a message that waits behind an answer takes, from the last word of that one. */
 async function queued(side: Side, model: Model, threadId: ThreadId): Promise<Times> {
   const [one, two, ends] = [`one ${crypto.randomUUID()}`, `two ${crypto.randomUUID()}`, [] as Turn[]];
@@ -307,6 +320,7 @@ async function run(side: Side, model: Model): Promise<Record<string, Times>> {
   await Bun.sleep(WRITING);
   await measure('shown', () => answer(side, model, () => first));
   await measure('next', () => answer(side, model, () => first));
+  if (side.where.providerId === 'claude') await measure('calls', () => calls(side, model, first));
   await measure('queued', () => queued(side, model, first));
   await measure('stop', () => stop(side, model, first));
   if (wanted.includes('again')) await side.client.call('threads.focus', { threadId: first, protectedThreadIds: [first] });

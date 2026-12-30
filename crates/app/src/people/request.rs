@@ -10,7 +10,7 @@ use crate::{
     form::{CONTROL, Field, Form, Sent},
     sheet::Look,
     store::News,
-    texts::{CANCEL, SEND, Text},
+    texts::{CANCEL, REFUSE, SEND, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
     words::Words,
 };
@@ -39,7 +39,6 @@ const PLAN_TIP: Text = Text(
     "Does what the Operator picked. No project is shared.",
     "Fait ce que la Standardiste a choisi. Aucun projet n'est partagé.",
 );
-pub const REFUSE: Text = Text("Refuse", "Refuser");
 const REFUSED: Text = Text("Refused", "Refusée");
 const DUPLICATE: Text = Text("Same request as one already accepted", "Même demande qu'une autre déjà acceptée");
 const REASON: Text = Text("Reason", "Raison");

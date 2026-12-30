@@ -12,13 +12,15 @@ use super::{
 use crate::{
     App, accounts,
     agent::{self, door},
-    attachments, background, drafts,
+    attachments, background,
+    checkpoints::Copying,
+    drafts,
     error::Result,
     logs::{pace, story},
-    moves, plugins, processes,
+    messages, moves, plugins, processes,
     providers::updates,
     secrets::mask::Mask,
-    store::Tx,
+    store::{Document, Tx},
     turns::{
         LEAVE, active, ahead,
         alone::slip_letters,
@@ -29,7 +31,7 @@ use crate::{
     },
     words,
 };
-use agents::{Codec, Command, Out, TOKEN};
+use agents::{Codec, Command, Out, Prompt, TOKEN};
 use api::{
     ThreadId, Time,
     threads::{Thread, ThreadStatus},
@@ -46,6 +48,17 @@ use tokio::time::Instant;
 /// Lines read in one change, so that the others do not wait behind a long replay.
 const MOUTHFUL: usize = 1 << 20;
 const STEER: &str = "data LIKE '{\"Steer\"%'";
+/// What an agent may be told now, as in the view `ready`, and what is held for one of these turns.
+const READY: &str = "SELECT seq, data FROM commands AS told
+                      WHERE thread = ?1 AND NOT EXISTS (SELECT 1 FROM commands
+                                     WHERE thread = told.thread AND seq <= told.seq AND held IS NOT NULL
+                                       AND held NOT IN (SELECT value FROM json_each(?2)))";
+
+/// Whether an agent may have this while its files are copied: its calls wait then, but a command of its own may run
+/// something without one.
+fn may_go_ahead(codec: &dyn Codec, prompt: &Prompt) -> bool {
+    codec.asks_first() && !messages::is_command(&prompt.text)
+}
 
 pub struct Agent {
     pub app: &'static App,
@@ -264,11 +277,20 @@ impl Agent {
                 drafts::join(tx, turn, codec.says_taken())?;
             }
             // What a person adds comes after what it is added to.
-            let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
+            let copying = Copying::of(tx, run.thread)?;
+            let is_copying = !copying.is_empty();
+            if is_copying && codec.asks_first() {
+                codec.holds_calls();
+            } else if codec.is_holding() {
+                codec.frees_calls(&mut out);
+            }
             if run.turn.is_some() && codec.steers() && codec.lets_in() && thread.status == ThreadStatus::Waiting {
                 codec.makes_room(false, true, &mut out);
             }
-            let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+            let sql = format!("{READY} ORDER BY {STEER}, seq");
+            let waiting = tx.all(&sql, (run.thread, serde_json::to_string(&copying)?), |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
             for (seq, data) in waiting {
                 if data == LEAVE {
                     if run.turn.is_none() {
@@ -292,6 +314,9 @@ impl Agent {
                             // It says soon whether it can have it.
                             break;
                         }
+                        if is_copying && !matches!(&command, Command::Prompt(prompt) if may_go_ahead(codec, prompt)) {
+                            break;
+                        }
                         let turn = active(tx, run.thread)?.into_iter().next();
                         if let Some(turn) = &turn {
                             story::attempted(turn, &thread, api::to_value(&run.protocol)?);
@@ -310,6 +335,7 @@ impl Agent {
                     // It stays, for the turn or for the next, or for the copy where the turn goes on.
                     Command::Steer(_) if run.turn.is_none() || run.swaps || !codec.steers() => continue,
                     Command::Steer(prompt) if run.is_deaf && prompt.added.is_some() => continue,
+                    Command::Steer(prompt) if is_copying && !may_go_ahead(codec, prompt) => continue,
                     Command::Steer(_) | Command::Answer { .. } => {}
                 }
                 if let Command::Prompt(prompt) | Command::Steer(prompt) = &mut command {
