@@ -36,15 +36,20 @@ pub(super) fn folder(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf>
     far::folder(home, if seat == HOME { vault::OWN? } else { core })
 }
 
+/// Which folder has what a person writes for the machine that this window is of. A phone may go to another machine, which
+/// is not to have what was written for the one before.
+pub(super) fn own(home: &Path) -> PathBuf {
+    #[cfg(target_os = "android")]
+    if let Some(folder) = browser::kept(CORE).and_then(|core| far::folder(home, &core)) {
+        return folder;
+    }
+    home.into()
+}
+
 /// Where what was written there and not sent is. The core of this computer ends too, and what waited for it stays.
 pub(super) fn unsent(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf> {
-    // A phone may go to another machine, which is not to have what was written for the one before.
-    #[cfg(target_os = "android")]
-    let own = browser::kept(CORE);
-    #[cfg(not(target_os = "android"))]
-    let own = None::<String>;
-    let own = own.as_deref().unwrap_or("home");
-    Some(far::folder(home, if seat == HOME { own } else { core })?.join(UNSENT))
+    let own = Some(own(home)).filter(|own| seat == HOME && own != home);
+    Some(own.or_else(|| far::folder(home, if seat == HOME { "home" } else { core }))?.join(UNSENT))
 }
 
 /// Reads its list, and what was written there.
@@ -112,21 +117,14 @@ impl App {
     /// The machine that the phone is of answered. What was written for another one stays in the folder of that one, for
     /// when the phone is of it again, and what waited there for this one is taken up.
     pub(super) fn is_of(&mut self) {
-        let had = browser::kept(CORE);
-        if self.hub.seat != HOME || had.as_ref() == Some(&self.store.core) {
+        if self.hub.seat != HOME || browser::kept(CORE).as_ref() == Some(&self.store.core) {
             return;
         }
-        let of = (HOME, "");
-        let before = unsent(&self.folder, of).filter(|_| had.is_some());
+        self.composer.drafts.leave();
+        self.composer.hold_last(&self.link, unsent(&self.folder, (HOME, "")));
         browser::keep(CORE, Some(&self.store.core));
-        let Some(now) = unsent(&self.folder, of) else { return };
-        if before.is_some() {
-            self.composer.drafts.leave();
-            self.composer.hold_last(&self.link, before);
-            self.composer.drafts.begins_elsewhere();
-        } else {
-            self.composer.drafts.writes_again();
-        }
+        self.composer.drafts.begins_elsewhere(&own(&self.folder));
+        let Some(now) = unsent(&self.folder, (HOME, "")) else { return };
         reads(&self.link, now, HOME, &self.folder, &self.composer.drafts);
     }
 }

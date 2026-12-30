@@ -92,8 +92,8 @@ impl App {
         self.follow_press();
         self.look(ctx);
         self.share(ctx);
-        // Nothing is drawn then, and that is where the rest of it is written down.
-        #[cfg(afar)]
+        // Nothing is drawn then, and that is where the rest of it is written down. A phone draws once more for it.
+        #[cfg(target_arch = "wasm32")]
         if crate::browser::page::is_hidden() {
             self.gives(ctx);
         }

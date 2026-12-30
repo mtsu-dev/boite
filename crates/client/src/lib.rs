@@ -6,6 +6,10 @@
 //! while let Some(event) = events.next().await {}
 //! ```
 
+/// The core goes to the servers of others the same way.
+#[cfg(target_os = "android")]
+#[path = "../../core/src/web/first.rs"]
+mod first;
 pub mod folder;
 pub mod pictures;
 #[cfg(target_arch = "wasm32")]

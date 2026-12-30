@@ -82,6 +82,10 @@ struct Keys {
     serial: i32,
     /// The number of the first text that this field was given: a key of an older one was for another field.
     since: i32,
+    /// The number of the last text that the keyboard has, and the keys that it pressed before that: a letter that came
+    /// with one of them is in what it says of that text.
+    has: i32,
+    early: Vec<Came>,
     /// The box of a message in this frame, and whether something is offered over it.
     laid: Option<(String, bool)>,
     offers: bool,
@@ -131,6 +135,11 @@ pub fn gives(ctx: &Context, input: &mut RawInput, own: &str) {
                 if serial.wrapping_sub(keys.since) < 0 {
                     continue;
                 }
+                let is_shell = keys.field.as_ref().is_some_and(|field| field.kind == SHELL);
+                if *serial != keys.serial && keys.has != keys.serial && !is_shell {
+                    keys.early.push(one);
+                    continue;
+                }
                 // It moves the caret from where the keyboard left it.
                 keys.goes = None;
             }
@@ -170,6 +179,8 @@ pub fn gives(ctx: &Context, input: &mut RawInput, own: &str) {
                     }
                     input.events.extend(events);
                     field.copy = now;
+                    keys.has = keys.serial;
+                    keys.early.drain(..).rev().for_each(|early| all.push_front(early));
                 }
                 Came::Pressed(code, _) => {
                     if let Some((_, key)) = KEYS.iter().find(|(known, _)| *known == code) {
@@ -207,7 +218,8 @@ impl Keys {
         (self.goes, self.pressed) = (None, 0);
         let had = self.field.as_ref().zip(field.as_ref()).filter(|(had, now)| had.id == now.id && had.kind == now.kind);
         if had.is_none() {
-            self.since = self.serial;
+            (self.since, self.has) = (self.serial, self.serial);
+            self.early.clear();
         }
         match &field {
             Some(Field { kind, copy: Copy { text, held, .. }, .. }) => {

@@ -124,17 +124,20 @@ fn what_was_written_for_a_machine_is_for_no_other() {
     writes(&mut drafts, thread, "Only for the first", 0.0);
     sends(&mut drafts, thread);
     writes(&mut drafts, thread, "Not sent", 1.0);
+    drafts.aside.swap(aside::Aside::place(thread, false), Some("For later".into()));
     first.leaves(&mut drafts);
-    drafts.begins_elsewhere();
+    drafts.begins_elsewhere(&second.0);
     second.gives_back(&mut drafts);
     drafts.again();
     assert!(drafts.due(f64::MAX).0.is_empty());
     assert_eq!(has(&mut drafts, thread), (vec![], String::new()));
+    assert!(!drafts.aside.has(&aside::Aside::place(thread, false)));
     // It is there once the phone is of the first one again.
     second.leaves(&mut drafts);
-    drafts.begins_elsewhere();
+    drafts.begins_elsewhere(&first.0);
     first.gives_back(&mut drafts);
     assert_eq!(has(&mut drafts, thread), (vec!["Only for the first".into()], "Not sent".into()));
+    assert!(drafts.aside.has(&aside::Aside::place(thread, false)));
 }
 
 pub(super) fn all_of(name: &str) -> Attachment {

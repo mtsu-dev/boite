@@ -1744,6 +1744,10 @@ no other one reads, and goes to no backup and to no other phone (`page.rs`). Wha
 written and not sent is kept by machine: a phone that is paired with another one gives
 that one nothing of it, and has it again with the first.
 
+A link of `http` is taken for a machine on a network of one's own alone. The key of the
+phone goes there in clear at each connection, also to whoever has the same address on
+another network: `https` is the way for a phone that leaves the house.
+
 What a page has and this does not yet: the camera that reads a code (the link is
 pasted), notifications, a reader of the screen, dictation other than that of the
 keyboard. The tests of `change.rs` run on a computer. The rest is seen on an emulator.

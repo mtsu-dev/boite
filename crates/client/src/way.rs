@@ -1,13 +1,19 @@
 //! The way of a phone to a core at an address that it was given, such as `https://name:port`: encrypted when that says so,
 //! with those that the internet trusts as its witnesses.
 
+use crate::first;
 use std::{
     io::{self, ErrorKind, Read, Write},
-    net::{TcpStream, ToSocketAddrs},
+    net::TcpStream,
     sync::Arc,
     time::Duration,
 };
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::lookup_host,
+    runtime,
+    time::timeout,
+};
 use tokio_rustls::{
     TlsConnector,
     rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned, crypto::ring, pki_types::ServerName},
@@ -55,7 +61,7 @@ fn named(name: String) -> io::Result<ServerName<'static>> {
 
 pub async fn open(url: &str) -> io::Result<Box<dyn Speaks>> {
     let (is_secret, name, at) = parts(url)?;
-    let stream = tokio::net::TcpStream::connect(at).await?;
+    let stream = first::connect(lookup_host(at).await?).await?;
     stream.set_nodelay(true)?;
     if !is_secret {
         return Ok(Box::new(stream));
@@ -63,22 +69,19 @@ pub async fn open(url: &str) -> io::Result<Box<dyn Speaks>> {
     Ok(Box::new(TlsConnector::from(config()?).connect(named(name)?, stream).await?))
 }
 
-/// Connects to the first of the addresses of a machine that answers.
-fn connects(at: &str) -> io::Result<TcpStream> {
-    let mut why = ErrorKind::NotFound.into();
-    for place in at.to_socket_addrs()? {
-        match TcpStream::connect_timeout(&place, ANSWERS) {
-            Ok(stream) => return Ok(stream),
-            Err(error) => why = error,
-        }
-    }
-    Err(why)
+/// The same way without a secret yet, for a thread that waits.
+fn connects(at: String) -> io::Result<TcpStream> {
+    let runtime = runtime::Builder::new_current_thread().enable_all().build()?;
+    let answers = async { timeout(ANSWERS, async { first::connect(lookup_host(at).await?).await }).await? };
+    let stream = runtime.block_on(answers)?.into_std()?;
+    stream.set_nonblocking(false)?;
+    Ok(stream)
 }
 
 /// The same for a thread that waits, and that gives up once nothing came for so long.
 pub fn still(url: &str, silent: Duration) -> io::Result<Box<dyn Still>> {
     let (is_secret, name, at) = parts(url)?;
-    let stream = connects(&at)?;
+    let stream = connects(at)?;
     stream.set_read_timeout(Some(silent))?;
     if !is_secret {
         return Ok(Box::new(stream));

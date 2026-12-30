@@ -14,6 +14,7 @@ import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.TextAttribute;
 
 /**
  * What the keyboard writes in. It shows nothing: it has the text of the field that the window draws, so that the
@@ -49,8 +50,7 @@ final class Keys extends View {
         int had = this.kind;
         String typed = text.toString();
         // The keyboard went on meanwhile: the window hears of it once more, with what it changed itself.
-        boolean more = heard != null && had == kind && !typed.equals(heard);
-        if (more) {
+        if (heard != null && !typed.equals(heard)) {
             boolean same = now.equals(heard);
             String both = same ? typed : Main.both(heard, now, typed);
             now = both == null ? typed : both;
@@ -86,7 +86,8 @@ final class Keys extends View {
         if (had == NONE && bars != null) {
             bars.show(WindowInsets.Type.ime());
         }
-        if (more) {
+        if (heard != null && kind != SHELL) {
+            // The keys that were pressed before this wait for it, also when nothing was written.
             Main.written(now, from, to, -1, -1, serial);
         }
     }
@@ -192,6 +193,12 @@ final class Keys extends View {
                 return performEditorAction(EditorInfo.IME_ACTION_DONE);
             }
             return did(super.commitText(given, caret));
+        }
+
+        /** What some keyboards correct a word with, from Android 14 on. */
+        @Override
+        public boolean replaceText(int from, int to, CharSequence given, int caret, TextAttribute about) {
+            return did(super.replaceText(from, to, given, caret, about));
         }
 
         @Override

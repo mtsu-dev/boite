@@ -325,7 +325,7 @@ impl App {
         app.store.typed = Typed::new(&app.folder);
         app.store.aside = Asides::new(app.sidebar.kept.unsent.clone());
         app.store.materials = app.desk.glass.offers();
-        app.composer.drafts = Drafts::new(&app.folder);
+        app.composer.drafts = Drafts::new(&standing::own(&app.folder));
         let taken = app.keeps && app.take_glass();
         app.wear(ctx);
         unread.into_iter().for_each(|why| app.store.problems.say(app.words.fill(UNREADABLE, why)));
