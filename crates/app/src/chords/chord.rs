@@ -8,8 +8,7 @@ const MAC: bool = cfg!(target_os = "macos");
 
 /// A sentence that names Ctrl, as a person reads it on this keyboard.
 pub fn here(text: &str) -> String {
-    let text = text.replace("Ctrl", COMMAND);
-    if MAC { text.replace(" Win ", " Ctrl ").replace(" Win,", " Ctrl,") } else { text }
+    text.replace("Ctrl", COMMAND)
 }
 
 /// The keys that the file names otherwise than egui does.

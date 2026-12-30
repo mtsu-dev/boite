@@ -170,7 +170,7 @@ fn roster(group: &Group) -> String {
 
 /// `on` takes the address of the tailnet from what it leads to only with `--replace`.
 async fn tailscale(typed: &[&str]) -> Result<ExitCode> {
-    let action = typed.first().copied().filter(|word| !word.starts_with("--")).unwrap_or("status");
+    let action = words(typed).first().copied().unwrap_or("status");
     if !["status", "on", "off"].contains(&action) {
         bail!("tailscale takes status, on or off, got {action}");
     }

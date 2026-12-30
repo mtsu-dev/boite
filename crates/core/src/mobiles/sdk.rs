@@ -44,7 +44,7 @@ impl Ran {
 pub async fn run(tool: &Path, args: &[&str], limit: Duration) -> Ran {
     let mut command = Command::new(tool);
     // The tools of Xcode came since this core started without them.
-    if let Some((name, _)) = host::hushed() {
+    if let Some((name, None)) = host::hushed() {
         command.env_remove(name);
     }
     command.args(args);

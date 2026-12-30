@@ -225,5 +225,7 @@ async fn a_machine_with_no_window_is_led_from_its_terminal() {
 
     let (_, _, said) = at_the_server(&here, &["tailscale", "of"], "");
     assert_eq!(said, "boite-core tailscale: tailscale takes status, on or off, got of\n");
+    let (_, _, said) = at_the_server(&here, &["--replace", "tailscale", "--port", "0", "of"], "");
+    assert_eq!(said, "boite-core tailscale: tailscale takes status, on or off, got of\n");
     drop(server);
 }

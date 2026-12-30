@@ -46,8 +46,6 @@ pub fn found() -> (PathBuf, Vec<String>, String, ShellKind) {
 pub fn around(app: &App, thread: Option<ThreadId>) -> Result<Env> {
     let mut env = agent::command(app, env::var_os("PATH").unwrap_or_default())?;
     env.extend([(URL.into(), None), (TOKEN.into(), None), (THREAD.into(), thread.map(|thread| thread.to_string()))]);
-    // A person who types `git` on a Mac without it is told by the system how to get it.
-    env.extend(host::hushed().map(|(name, _)| (name.into(), None)));
     Ok(env)
 }
 
@@ -72,6 +70,8 @@ pub fn spec(app: &App, size: Size, thread: Option<ThreadId>) -> Result<(Spec, Sh
     let looks = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
     let mut env = around(app, thread)?;
     env.extend(looks.map(|(name, value)| (name.into(), Some(value.into()))));
+    // A person who types `git` on a Mac without it is told by the system how to get it.
+    env.extend(host::hushed().map(|(name, _)| (name.into(), None)));
     let (program, terminal) = (program.to_string_lossy().into_owned(), Some(size));
     let spec = Spec { program, args, env, terminal, left: Left::GoesOn, ..Spec::default() };
     Ok((spec, Shell { name, kind, integrated }))
@@ -80,6 +80,8 @@ pub fn spec(app: &App, size: Size, thread: Option<ThreadId>) -> Result<(Spec, Sh
 /// The same shell, which runs a command before anything is typed. What that draws stays above the first prompt.
 pub fn after(app: &App, size: Size, first: Vec<String>) -> Result<(Spec, Shell)> {
     let (mut spec, shell) = spec(app, size, None)?;
+    // What runs first is no person, and opens no window of the system for want of git.
+    spec.env.extend(host::hushed().map(|(name, value)| (name.into(), value.map(Into::into))));
     match shell.kind {
         ShellKind::Posix => {
             let quoted = |word: &String| format!("'{}'", word.replace('\'', r"'\''"));

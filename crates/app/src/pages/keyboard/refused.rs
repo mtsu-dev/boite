@@ -56,16 +56,16 @@ const KEYS: [(&str, Text); 9] = [
     (
         "has ",
         Text(
-            "Only Ctrl, Alt, Shift or Win can come before the last key.",
-            "Seuls Ctrl, Alt, Maj ou Win peuvent précéder la dernière touche.",
+            "Only Ctrl, Alt or Shift can come before the last key.",
+            "Seuls Ctrl, Alt ou Maj peuvent précéder la dernière touche.",
         ),
     ),
     ("is a key, and ", ON_WHEEL),
     (
         "is the wheel, ",
         Text(
-            "This command runs on keys: give it a key with Ctrl, Alt or Win, not the wheel.",
-            "Cette commande se lance au clavier\u{a0}: donnez-lui une touche avec Ctrl, Alt ou Win, pas la molette.",
+            "This command runs on keys: give it a key with Ctrl or Alt, not the wheel.",
+            "Cette commande se lance au clavier\u{a0}: donnez-lui une touche avec Ctrl ou Alt, pas la molette.",
         ),
     ),
 ];
