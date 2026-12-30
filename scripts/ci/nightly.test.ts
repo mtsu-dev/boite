@@ -65,6 +65,21 @@ test('a draft nightly reaches no app and no server', () => {
   expect(edits.map((line) => line.includes('--draft=false'))).toEqual([false, true]);
 });
 
+test('the bench of a nightly measures what was published, and holds nothing back', () => {
+  type Workflow = { name: string; on: { workflow_run: { workflows: string[] } }; jobs: Record<string, { if?: string; permissions?: object; steps?: { run?: string }[] }> };
+  const load = (file: string) => Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows', file), 'utf8')) as Workflow;
+  const [nightly, bench] = [load('nightly.yml'), load('nightly-bench.yml')];
+  expect(bench.on.workflow_run.workflows).toEqual([nightly.name]);
+  expect(JSON.stringify(nightly)).not.toContain('bench');
+  const job = bench.jobs.bench!;
+  expect(job.permissions).toEqual({ actions: 'read', contents: 'read' });
+  for (const part of ["conclusion == 'success'", "head_branch == 'main'", "!contains(github.event.workflow_run.display_title, 'dry run')"]) expect(job.if).toContain(part);
+  // What desktop.yml names the packages of Linux x64, and what they hold.
+  const run = job.steps!.map((step) => step.run ?? '').join('\n');
+  expect(run).toContain('--name desktop-bundle-linux-x64');
+  expect(run).toMatch(/bench\/answers\.ts .*--limits/);
+});
+
 test('the reservation creates a missing tag, keeps its own and refuses another commit or a failed read', () => {
   const { jobs } = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/nightly.yml'), 'utf8')) as { jobs: Record<string, { steps?: { id?: string; run?: string }[] }> };
   const run = jobs.publish!.steps!.find((step) => step.id === 'reserve')!.run!;

@@ -1400,6 +1400,29 @@ volumes ([server](server.md)). The signed native Android app is required too
 with the same key or reused while `apps/android-server` outside `termux/` is
 unchanged ([Android server](android-server.md#publishing-the-app)).
 
+### The bench of a nightly
+
+`nightly-bench.yml` starts when a `boite (de nuit)` run on `main` ends well. It
+takes the core out of the Debian package of that run, makes a journal of 1.2 GB
+and 651 conversations with `bench/heavy-journal.ts --scale 0.08`, and has
+`bench/answers.ts --limits` ask it everything a person asks, five times over. It
+fails when a change holds the journal, or an answer takes, longer than
+`bench/lib/limits.ts` says. It is a workflow of its own, so its result holds
+nothing back: the nightly is published by then, and a red job in the nightly's own
+run would keep `nightly-retry.yml` from running it again. A night that built no
+package and a dry run are passed over. By hand:
+`gh workflow run nightly-bench.yml -f run=<the id of a nightly>`.
+
+A runner shares its machine, and anything can be slow there once. So only the best
+of the repeats counts, answers are judged with the journal in memory, and a change
+has to hold the journal in each repeat. The limits come from five runs on four
+processors with four other programs at work, 39 seconds each: the journal was held
+over 10 ms three times in all, 10.8 at most and never in each repeat. The core from
+before `recover` was made quick held it for 39.5 ms at the best of five starts.
+
+An answer that is known to be slow has a ceiling of its own in `KNOWN`. Whoever
+makes it quick takes it off that list.
+
 ## Pull request reviews
 
 mtsu-patrol reviews each ready head; it is not a required check.
