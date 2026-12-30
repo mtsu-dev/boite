@@ -407,9 +407,9 @@ or **retires** it (folder only, the branch keeps every commit and
   `any-local-files`. Otherwise, once the checkout is staged in its private
   folder with no thread or process in it (below), and only when every status
   record is ignored, each ignored path git names is checked to resolve inside
-  the staged folder and searched for a `.git` entry (rebuilt folders such as
-  `node_modules` are not entered; over 200,000 entries keeps the worktree);
-  a nested repository keeps the whole worktree. Then each path is deleted
+  the staged folder and searched for a `.git` entry (over 200,000 entries keeps
+  the worktree); a nested repository keeps the whole worktree. Then each path is
+  deleted
   with `fs.rm`, which unlinks a symbolic link without following it. The
   status check that follows still sees anything written meanwhile. Before
   the folder goes, commits only the worktree's HEAD reflog,

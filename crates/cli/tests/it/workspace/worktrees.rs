@@ -347,6 +347,20 @@ async fn nested_removal(linked: bool) {
         let problem = core.refused::<worktrees::Remove>(removal).await;
         assert!(untracked.join("notes").exists(), "lost staged gitlink repository under force");
         assert_eq!(problem.data.unwrap()["nested"], json!(untracked));
+
+        git(&outer, &["rm", "-q", "-f", "--cached", "sub/nested"]);
+        host::remove_folder(&outer.join("sub")).unwrap();
+        let tracked = outer.join("src");
+        git(&path, &["init", "-q", tracked.to_str().unwrap()]);
+        git(&tracked, &["add", "main.rs"]);
+        git(&tracked, &["commit", "-qm", "inner"]);
+        assert_eq!(git(&outer, &["status", "--porcelain"]), "");
+        for force in [false, true] {
+            let removal = json!({ "projectId": project.id, "path": targets[0], "force": force });
+            let problem = core.refused::<worktrees::Remove>(removal).await;
+            assert!(tracked.join(".git").exists(), "lost repository inside tracked folder (force={force})");
+            assert_eq!(problem.data.unwrap()["nested"], json!(tracked));
+        }
     }
     core.stop().await;
 }

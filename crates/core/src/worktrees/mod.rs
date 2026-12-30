@@ -169,8 +169,8 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
     let missing = !Path::new(&one.path).is_dir();
     let left = if missing { Leftovers::default() } else { Leftovers::of(&Git::at(&one.path)).await? };
     if !missing {
-        let links = emptied::gitlinks(&Git::at(&one.path)).await?;
-        match nested_repository(&one.path, &left, links).await? {
+        let staged = emptied::staged(&Git::at(&one.path)).await?;
+        match nested_repository(&one.path, &left, staged).await? {
             Inside::None => {}
             Inside::Repository(found) => refuse_nested(&project, one, &found.to_string_lossy())?,
             Inside::TooMany => refuse!(
@@ -229,21 +229,29 @@ fn nested_worktree<'a>(one: &Listed, all: &'a [Listed]) -> Option<&'a Listed> {
     all.iter().find(|other| other.key != one.key && other.key.starts_with(&one.key))
 }
 
-/// Another git repository or worktree sitting in a gitlink, ignored folder or untracked folder of `folder`.
-async fn nested_repository(folder: &str, left: &Leftovers, links: Vec<PathBuf>) -> Result<Inside> {
-    let names: Vec<PathBuf> = left.ignored.iter().chain(&left.untracked).cloned().collect();
-    if links.is_empty() && names.is_empty() {
+/// Another git repository or worktree sitting in a tracked folder, gitlink, ignored folder or untracked folder of `folder`.
+async fn nested_repository(folder: &str, left: &Leftovers, staged: emptied::Staged) -> Result<Inside> {
+    let names: Vec<PathBuf> =
+        staged.gitlinks.into_iter().chain(left.ignored.iter().cloned()).chain(left.untracked.iter().cloned()).collect();
+    if staged.dirs.is_empty() && names.is_empty() {
         return Ok(Inside::None);
     }
     let root = PathBuf::from(folder);
     spawn_blocking(move || {
-        for link in links {
-            let path = files::plain(&root.join(link));
-            if std::fs::symlink_metadata(&path).is_ok_and(|found| found.is_dir())
-                && std::fs::symlink_metadata(path.join(".git")).is_ok()
-            {
+        let mut real = HashSet::from([PathBuf::new()]);
+        for dir in staged.dirs {
+            let parent = dir.parent().unwrap_or(Path::new(""));
+            if !real.contains(parent) {
+                continue;
+            }
+            let path = files::plain(&root.join(&dir));
+            if !std::fs::symlink_metadata(&path).is_ok_and(|found| found.is_dir()) {
+                continue;
+            }
+            if std::fs::symlink_metadata(path.join(".git")).is_ok() {
                 return Ok(Inside::Repository(path));
             }
+            real.insert(dir);
         }
         let mut room = emptied::SEARCHED;
         for name in names {

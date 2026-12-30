@@ -168,8 +168,17 @@ pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
         if fs::symlink_metadata(&marker).is_ok() {
             return Ok(Inside::Repository(marker));
         }
-        for entry in fs::read_dir(&folder)? {
-            let entry = entry?;
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => refuse!("cannot check {} for another repository: {error}", folder.display()),
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => refuse!("cannot check {} for another repository: {error}", folder.display()),
+            };
             let Some(left) = room.checked_sub(1) else {
                 return Ok(Inside::TooMany);
             };
@@ -177,7 +186,12 @@ pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
             if is_git_marker(&entry.file_name()) {
                 return Ok(Inside::Repository(entry.path()));
             }
-            if entry.file_type()?.is_dir() {
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => refuse!("cannot check {} for another repository: {error}", entry.path().display()),
+            };
+            if kind.is_dir() {
                 folders.push(entry.path());
             }
         }
@@ -185,16 +199,30 @@ pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
     Ok(Inside::None)
 }
 
-/// Paths registered in the index as gitlinks (mode `160000`), such as submodules or staged embedded repositories.
-pub(super) async fn gitlinks(git: &Git) -> Result<Vec<PathBuf>> {
+/// Tracked folders and gitlinks (mode `160000`) read from the index.
+pub(super) struct Staged {
+    pub dirs: std::collections::BTreeSet<PathBuf>,
+    pub gitlinks: Vec<PathBuf>,
+}
+
+pub(super) async fn staged(git: &Git) -> Result<Staged> {
     let output = git.run(["ls-files", "--stage", "-z"]).await?;
-    Ok(records(&output)
-        .filter_map(|record| {
-            let rest = record.strip_prefix(b"160000 ")?;
-            let tab = rest.iter().position(|byte| *byte == b'\t')?;
-            Some(path_from_bytes(&rest[tab + 1..]))
-        })
-        .collect())
+    let (mut dirs, mut gitlinks) = (std::collections::BTreeSet::new(), Vec::new());
+    for record in records(&output) {
+        let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
+        let path = path_from_bytes(&record[tab + 1..]);
+        let mut parent = path.parent();
+        while let Some(dir) = parent.filter(|dir| !dir.as_os_str().is_empty()) {
+            if !dirs.insert(dir.to_path_buf()) {
+                break;
+            }
+            parent = dir.parent();
+        }
+        if record.starts_with(b"160000 ") {
+            gitlinks.push(path);
+        }
+    }
+    Ok(Staged { dirs, gitlinks })
 }
 
 fn is_git_marker(name: &OsStr) -> bool {
